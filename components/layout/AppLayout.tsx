@@ -23,6 +23,7 @@ import { HelpWidget } from "@/components/help/HelpWidget";
 import { GlobalNotificationBell } from "@/components/layout/GlobalNotificationBell";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
+import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
@@ -212,6 +213,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             sees who they are acting as and can exit. Anonymous visitors never
             mount it (no session → no act-as session possible). */}
         {status === "authenticated" && <AdminImpersonationBanner />}
+        {status === "authenticated" && <PreviewRoleBanner />}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -225,6 +227,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           shell-full path, e.g. /dashboard where the register redirect lands). */}
       {canResolvePendingInvite && <PendingInviteResolver />}
       <AdminImpersonationBanner />
+      <PreviewRoleBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
         {/* Global notification bell — see GlobalNotificationBell.tsx for the

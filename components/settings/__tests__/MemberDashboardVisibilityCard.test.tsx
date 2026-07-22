@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+/**
+ * MemberDashboardVisibilityCard — the org-level member-dashboard toggles.
+ *
+ * Pins the THIRD toggle added for community-wide analytics visibility
+ * (`showMemberCommunityAnalytics`) alongside the existing roadmap/to-dos
+ * toggles:
+ *   - GET-on-mount hydrates ALL THREE toggles;
+ *   - Save PATCHes all three, including showMemberCommunityAnalytics;
+ *   - default is ON (analytics shown) when the field is absent.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemberDashboardVisibilityCard } from "../MemberDashboardVisibilityCard";
+
+const { toastSuccess, toastError } = vi.hoisted(() => ({
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: toastSuccess,
+    error: toastError,
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
+const ENDPOINT = "/api/community/settings";
+
+function bodyOf(init?: RequestInit): Record<string, unknown> {
+  return init?.body ? JSON.parse(init.body as string) : {};
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("MemberDashboardVisibilityCard — community analytics toggle", () => {
+  it("hydrates all three toggles from GET (analytics OFF here)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        // The card reads GET via safeJson (res.text()); provide both.
+        text: async () =>
+          JSON.stringify({
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: false,
+            showMemberCommunityAnalytics: false,
+          }),
+        json: async () => ({
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: false,
+          showMemberCommunityAnalytics: false,
+        }),
+      })),
+    );
+
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("show-member-community-analytics-toggle"),
+      ).toHaveAttribute("aria-checked", "false"),
+    );
+    expect(
+      screen.getByTestId("show-member-dashboard-roadmap-toggle"),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByTestId("show-member-dashboard-todos-toggle"),
+    ).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("defaults analytics ON when the field is absent (legacy payload)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+          }),
+      })),
+    );
+
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("show-member-community-analytics-toggle"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+  });
+
+  it("Save PATCHes showMemberCommunityAnalytics along with the other two", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        // PATCH response is read via res.json() directly.
+        return { ok: true, json: async () => bodyOf(init) };
+      }
+      // GET is read via safeJson (res.text()).
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+            showMemberCommunityAnalytics: true,
+          }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("show-member-community-analytics-toggle"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+
+    // Turn analytics OFF, then Save.
+    await userEvent.click(
+      screen.getByTestId("show-member-community-analytics-toggle"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
+      );
+      expect(patch).toBeTruthy();
+      const sent = bodyOf(patch![1] as RequestInit);
+      expect(sent).toHaveProperty("showMemberCommunityAnalytics", false);
+      expect(sent).toHaveProperty("showMemberDashboardRoadmap");
+      expect(sent).toHaveProperty("showMemberDashboardTodos");
+    });
+  });
+});

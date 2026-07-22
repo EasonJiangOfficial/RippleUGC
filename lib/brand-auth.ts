@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
+import { applyPreviewRoleCap } from "@/lib/org/preview-role";
 
 type TeamRole = "OWNER" | "MANAGER";
 
@@ -86,7 +87,11 @@ export async function requireOrgSession(
     return {
       userId,
       brandId: userId,
-      teamRole: "OWNER",
+      // "Preview as a team-member role": when the OWNER has a live preview
+      // cookie for THIS org, cap their effective teamRole down to a non-owner
+      // seat so every owner-only gate 403s as it would for a real Manager.
+      // No-op (byte-identical) off-preview. See lib/org/preview-role.ts.
+      teamRole: await applyPreviewRoleCap(userId, orgKind, "OWNER"),
       error: null,
     };
   }
@@ -117,7 +122,13 @@ export async function requireOrgSession(
     return {
       userId,
       brandId: membership.brandId,
-      teamRole: membership.role === "OWNER" ? "OWNER" : "MANAGER",
+      // Same preview cap at the team-member site — only an OWNER seat is ever
+      // capped (monotonic-down); a real MANAGER seat is returned unchanged.
+      teamRole: await applyPreviewRoleCap(
+        membership.brandId,
+        orgKind,
+        membership.role === "OWNER" ? "OWNER" : "MANAGER",
+      ),
       error: null,
     };
   }

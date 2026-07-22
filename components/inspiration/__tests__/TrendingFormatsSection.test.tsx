@@ -1,0 +1,317 @@
+// @vitest-environment jsdom
+/**
+ * TrendingFormatsSection — the "Trending formats" block on the public
+ * Inspiration page (/inspiration). The formats API
+ * (GET /api/inspiration/trending-formats) returns the FULL published list
+ * (no limit/offset support — see lib/inspiration/trending-formats.ts, which
+ * filters in JS after the query), so pagination here is CLIENT-SIDE over the
+ * already-fetched list: one fetch on mount/niche-change, then Prev/Next just
+ * re-slices in memory (owner 2026-07-21: "a load limit of like five formats
+ * and then add pages").
+ *
+ * Pinned:
+ *  - Initial render caps at 5 formats even when more are loaded.
+ *  - Prev/Next re-slice the SAME in-memory list — no extra fetch — with a
+ *    1-based "X–Y of N" indicator, matching the house pager idiom from
+ *    BrandTopVideosSection / LatestPostsSection.
+ *  - Disabled states at both bounds; no pager at all when everything fits on
+ *    one page (≤5 after the recency-window filter).
+ *  - Switching the recency window (Week/Month/All) or the niche resets back
+ *    to page 1.
+ *  - Loading skeleton and error+retry states are unaffected by paging.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+// Cached per-tag passthrough — GlassCard/EmptyState use framer-motion, and an
+// uncached Proxy mock would hand out a NEW component identity every render,
+// remounting the format cards (and their thumbnail state) on every page nav.
+vi.mock("framer-motion", () => {
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const {
+            initial: _i,
+            animate: _a,
+            exit: _e,
+            transition: _t,
+            whileTap: _wt,
+            whileHover: _wh,
+            ...rest
+          } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+import { TrendingFormatsSection } from "@/components/inspiration/TrendingFormatsSection";
+import type { TrendingFormatCardData } from "@/components/inspiration/TrendingFormatCard";
+
+/** 1 day ago — safely inside every recency window ("week"/"month"/"all"). */
+const RECENT_POSTED_AT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+function makeFormat(id: string, postedAt: string | null = RECENT_POSTED_AT): TrendingFormatCardData {
+  return {
+    id,
+    name: `Format ${id}`,
+    description: `Description for ${id}`,
+    currentNicheIds: [],
+    experimentalNicheIds: [],
+    exampleVideos: [
+      {
+        id: `${id}-ev1`,
+        platform: "INSTAGRAM",
+        postUrl: `https://www.instagram.com/p/${id}/`,
+        caption: "caption",
+        thumbnailUrl: null,
+        viewCount: 100,
+        postedAt,
+      },
+    ],
+  };
+}
+
+/** Mocks `fetch` for both endpoints the section calls: trending-formats + format-rankings. */
+function mockFetch(formats: TrendingFormatCardData[]) {
+  return vi.fn(async (url: string) => {
+    if (url.startsWith("/api/inspiration/trending-formats")) {
+      return {
+        ok: true,
+        json: async () => ({ formats }),
+      } as Response;
+    }
+    if (url.startsWith("/api/inspiration/format-rankings")) {
+      return {
+        ok: true,
+        json: async () => ({ rankings: [] }),
+      } as Response;
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+}
+
+const defaultProps = {
+  selectedNiche: null as string | null,
+  selectedNicheName: null as string | null,
+  nicheNames: {} as Record<string, string>,
+};
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", mockFetch([]));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("TrendingFormatsSection · initial page cap", () => {
+  it("renders only the first 5 formats when more than 5 are loaded", async () => {
+    const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    expect(await screen.findByText("Format f0")).toBeInTheDocument();
+    expect(screen.getByText("Format f4")).toBeInTheDocument();
+    expect(screen.queryByText("Format f5")).toBeNull();
+    expect(screen.queryByText("Format f11")).toBeNull();
+  });
+
+  it("shows the 1-based 'X–Y of N' indicator and Prev disabled on page 1", async () => {
+    const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "1–5 of 12",
+    );
+    expect(screen.getByText("Prev")).toBeDisabled();
+    expect(screen.getByText("Next")).toBeEnabled();
+  });
+
+  it("no pager at all when the loaded list already fits on one page (≤5)", async () => {
+    const formats = Array.from({ length: 3 }, (_, i) => makeFormat(`f${i}`));
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    expect(screen.queryByText("Prev")).toBeNull();
+    expect(screen.queryByText("Next")).toBeNull();
+    expect(screen.queryByLabelText("Trending formats page")).toBeNull();
+  });
+});
+
+describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)", () => {
+  it('"Next" reveals the next 5 formats WITHOUT another fetch', async () => {
+    const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
+    const fetcher = mockFetch(formats);
+    vi.stubGlobal("fetch", fetcher);
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    const fetchCallsBefore = fetcher.mock.calls.length;
+
+    fireEvent.click(screen.getByText("Next"));
+
+    expect(await screen.findByText("Format f5")).toBeInTheDocument();
+    expect(screen.getByText("Format f9")).toBeInTheDocument();
+    expect(screen.queryByText("Format f0")).toBeNull();
+    expect(screen.queryByText("Format f10")).toBeNull();
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "6–10 of 12",
+    );
+    // No new network call — the page was already in memory.
+    expect(fetcher.mock.calls.length).toBe(fetchCallsBefore);
+  });
+
+  it('a final partial page shows correctly and disables "Next"', async () => {
+    const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    fireEvent.click(screen.getByText("Next"));
+    await screen.findByText("Format f5");
+    fireEvent.click(screen.getByText("Next"));
+
+    expect(await screen.findByText("Format f10")).toBeInTheDocument();
+    expect(screen.getByText("Format f11")).toBeInTheDocument();
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "11–12 of 12",
+    );
+    expect(screen.getByText("Next")).toBeDisabled();
+    expect(screen.getByText("Prev")).toBeEnabled();
+  });
+
+  it('"Prev" steps back one page and re-disables at the first page', async () => {
+    const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    fireEvent.click(screen.getByText("Next"));
+    await screen.findByText("Format f5");
+
+    fireEvent.click(screen.getByText("Prev"));
+    expect(await screen.findByText("Format f0")).toBeInTheDocument();
+    expect(screen.queryByText("Format f5")).toBeNull();
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "1–5 of 12",
+    );
+    expect(screen.getByText("Prev")).toBeDisabled();
+  });
+});
+
+describe("TrendingFormatsSection · paging resets", () => {
+  it("switching the recency window (Week/Month/All) resets back to page 1", async () => {
+    // All 12 formats carry a recent postedAt so they pass every window filter —
+    // only the FILTER changes, not the underlying dataset, isolating the reset
+    // behavior from the filter's own logic.
+    const formats = Array.from({ length: 12 }, (_, i) => makeFormat(`f${i}`));
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    fireEvent.click(screen.getByText("Next"));
+    await screen.findByText("Format f5");
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "6–10 of 12",
+    );
+
+    // Switch the recency tab — back to page 1 of the (still 12-item) filtered list.
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+        "1–5 of 12",
+      ),
+    );
+    expect(screen.getByText("Format f0")).toBeInTheDocument();
+  });
+
+  it("changing the selected niche (new fetch) resets back to page 1", async () => {
+    const pageA = Array.from({ length: 12 }, (_, i) => makeFormat(`a${i}`));
+    const pageB = Array.from({ length: 8 }, (_, i) => makeFormat(`b${i}`));
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.startsWith("/api/inspiration/trending-formats")) {
+        const formats = url.includes("nicheId=niche-b") ? pageB : pageA;
+        return { ok: true, json: async () => ({ formats }) } as Response;
+      }
+      return { ok: true, json: async () => ({ rankings: [] }) } as Response;
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const { rerender } = render(<TrendingFormatsSection {...defaultProps} />);
+    await screen.findByText("Format a0");
+    fireEvent.click(screen.getByText("Next"));
+    await screen.findByText("Format a5");
+
+    rerender(
+      <TrendingFormatsSection
+        {...defaultProps}
+        selectedNiche="niche-b"
+        selectedNicheName="Niche B"
+      />,
+    );
+
+    expect(await screen.findByText("Format b0")).toBeInTheDocument();
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "1–5 of 8",
+    );
+  });
+});
+
+describe("TrendingFormatsSection · loading/error/empty states unaffected", () => {
+  it("shows the skeleton grid before the fetch resolves (no pager)", () => {
+    let resolveFetch!: (v: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      ),
+    );
+    const { container } = render(<TrendingFormatsSection {...defaultProps} />);
+    expect(container.querySelector("[aria-hidden]")).not.toBeNull();
+    expect(screen.queryByText("Prev")).toBeNull();
+    // Resolve to avoid an unhandled-rejection warning after the test ends.
+    resolveFetch({ ok: true, json: async () => ({ formats: [] }) } as Response);
+  });
+
+  it("shows the error+retry state on a failed fetch (no pager)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/inspiration/trending-formats")) {
+          return { ok: false, json: async () => ({}) } as Response;
+        }
+        return { ok: true, json: async () => ({ rankings: [] }) } as Response;
+      }),
+    );
+    render(<TrendingFormatsSection {...defaultProps} />);
+    expect(
+      await screen.findByText("Failed to load trending formats"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Prev")).toBeNull();
+  });
+
+  it("shows the empty state when no formats are published (no pager)", async () => {
+    vi.stubGlobal("fetch", mockFetch([]));
+    render(<TrendingFormatsSection {...defaultProps} />);
+    expect(await screen.findByText("No formats published yet")).toBeInTheDocument();
+    expect(screen.queryByText("Prev")).toBeNull();
+  });
+});

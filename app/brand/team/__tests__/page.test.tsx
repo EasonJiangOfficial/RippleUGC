@@ -8,8 +8,14 @@
  * cluster next to a min-w-0 flex-1 identity block. Locks the CLASS CONTRACT
  * (jsdom cannot measure layout): the member row carries flex-wrap.
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  cleanup,
+} from "@testing-library/react";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -80,5 +86,73 @@ describe("BrandTeamPage · overflow hardening", () => {
     await waitFor(() => {
       expect(screen.getByText("MANAGER")).toBeInTheDocument();
     });
+  });
+});
+
+describe("BrandTeamPage · Preview as a role (owner-only entry point)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a 'View as this role' button on a non-owner row and POSTs the start route", async () => {
+    const assignMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      value: { assign: assignMock },
+      writable: true,
+    });
+
+    const team = {
+      team: [
+        {
+          id: "m1",
+          userId: "owner-1",
+          name: "Owner",
+          email: "owner@example.com",
+          image: null,
+          role: "OWNER",
+          isOwner: true,
+          emailOnCreatorAlerts: false,
+        },
+        {
+          id: "m2",
+          userId: "u2",
+          name: "Manager Person",
+          email: "manager@example.com",
+          image: null,
+          role: "MANAGER",
+          isOwner: false,
+          emailOnCreatorAlerts: true,
+        },
+      ],
+      viewerRole: "OWNER",
+      viewerMembershipRole: "OWNER",
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).includes("/api/org/preview-role")) {
+        return { ok: true, json: async () => ({ ok: true, redirect: "/brand/dashboard" }) };
+      }
+      return { ok: true, json: async () => team };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<BrandTeamPage />);
+    const btn = await screen.findByRole("button", { name: /view as this role/i });
+
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes("/api/org/preview-role") &&
+          (init as RequestInit | undefined)?.method === "POST",
+      );
+      expect(call).toBeTruthy();
+      expect(String(call![0])).toContain("orgKind=brand");
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        targetUserId: "u2",
+      });
+    });
+    await waitFor(() => expect(assignMock).toHaveBeenCalledWith("/brand/dashboard"));
   });
 });
