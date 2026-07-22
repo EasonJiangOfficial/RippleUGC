@@ -41,7 +41,20 @@ function parseExpectation(body: unknown): CloseExpectation {
     typeof b.expectedWiseSetDigest === "string" && b.expectedWiseSetDigest.length > 0
       ? b.expectedWiseSetDigest
       : undefined;
-  return { expectedRoute, expectedTotalDebitCents, expectedWiseSetDigest };
+  // Phase D (G11): the CONNECT immutable-PLAN digest the modal previewed. Same fail-closed
+  // parse — a non-string/missing value resolves to undefined → the service enforces
+  // PREVIEW_REQUIRED on a money-moving CONNECT close (never silently downgrade a pay action).
+  const expectedConnectPlanDigest =
+    typeof b.expectedConnectPlanDigest === "string" &&
+    b.expectedConnectPlanDigest.length > 0
+      ? b.expectedConnectPlanDigest
+      : undefined;
+  return {
+    expectedRoute,
+    expectedTotalDebitCents,
+    expectedWiseSetDigest,
+    expectedConnectPlanDigest,
+  };
 }
 
 export async function POST(
@@ -100,9 +113,15 @@ export async function POST(
     // which rolls back — a ROUTE_DRIFT / DEBIT_DRIFT / PREVIEW_REQUIRED leaves ZERO side
     // effects (no Payment rows, no PaymentIntent, no queue job, cycle stays OPEN).
     const closed = await closePayCycle(id, { expectation });
+    // Phase D (spec 3.2 / §5 row 1 / G6): the close COMMITTED. Answer the truthful
+    // transactional-outbox contract — { closed: true, dispatchPending } — never a generic
+    // 500 after commit. `dispatchPending` is true when the post-commit rail dispatch did
+    // not (yet) succeed; the durable PayoutDispatch outbox row + worker sweeper recover it.
     // Serialize Decimal money columns to plain numbers (audit P1-8).
     return NextResponse.json({
       ...closed,
+      closed: true,
+      dispatchPending: closed.dispatchPending,
       totalAmount: toNum(closed.totalAmount),
       entries: closed.entries.map((e) => ({
         ...e,

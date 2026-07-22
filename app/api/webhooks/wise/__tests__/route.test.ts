@@ -1,7 +1,11 @@
 /**
- * Codex G6(F6): the Wise webhook route must AWAIT the handler and map its outcome —
- * a business no-op returns 200, an infra/DB failure returns 500 (so Wise redelivers),
- * and signature failures keep their 401.
+ * Route contract for POST /api/webhooks/wise.
+ *
+ * - missing / genuinely-invalid signature            → 401 (handler never runs)
+ * - key-fetch INFRA failure (verifyWiseWebhook infra) → 503 (retryable; handler never runs)
+ * - valid signature + malformed JSON                  → 400 (handler never runs)
+ * - valid signature + handler resolves                → 200
+ * - valid signature + handler THROWS (infra/DB)       → 500 (Wise redelivers)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -10,7 +14,7 @@ const mockVerify = vi.hoisted(() => vi.fn());
 const mockHandle = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/payout/wise-webhook", () => ({
-  verifyWiseSignatureAsync: (...a: unknown[]) => mockVerify(...a),
+  verifyWiseWebhook: (...a: unknown[]) => mockVerify(...a),
   handleWiseWebhookEvent: (...a: unknown[]) => mockHandle(...a),
 }));
 
@@ -37,25 +41,44 @@ describe("POST /api/webhooks/wise", () => {
   it("missing signature → 401, handler never runs", async () => {
     const res = await POST(req(validBody, { "x-signature-sha256": "" }));
     expect(res.status).toBe(401);
+    expect(mockVerify).not.toHaveBeenCalled();
     expect(mockHandle).not.toHaveBeenCalled();
   });
 
   it("invalid signature → 401, handler never runs", async () => {
-    mockVerify.mockResolvedValue(false);
+    mockVerify.mockResolvedValue({ status: "invalid" });
     const res = await POST(req(validBody));
     expect(res.status).toBe(401);
     expect(mockHandle).not.toHaveBeenCalled();
   });
 
+  it("G9(3): key-fetch INFRA failure → 503 (retryable), handler never runs", async () => {
+    mockVerify.mockResolvedValue({
+      status: "infra_error",
+      detail: "unexpected status 429",
+    });
+    const res = await POST(req(validBody));
+    // 5xx — Wise redelivers. A 401 here would LOSE the event to a transient outage.
+    expect(res.status).toBe(503);
+    expect(mockHandle).not.toHaveBeenCalled();
+  });
+
   it("valid signature + malformed JSON → 400, handler never runs", async () => {
-    mockVerify.mockResolvedValue(true);
+    mockVerify.mockResolvedValue({ status: "valid" });
     const res = await POST(req("not-json"));
     expect(res.status).toBe(400);
     expect(mockHandle).not.toHaveBeenCalled();
   });
 
+  it("valid signature + non-object payload → 400, handler never runs", async () => {
+    mockVerify.mockResolvedValue({ status: "valid" });
+    const res = await POST(req(JSON.stringify({ nope: true })));
+    expect(res.status).toBe(400);
+    expect(mockHandle).not.toHaveBeenCalled();
+  });
+
   it("valid signature + handler resolves (success / business no-op) → 200", async () => {
-    mockVerify.mockResolvedValue(true);
+    mockVerify.mockResolvedValue({ status: "valid" });
     mockHandle.mockResolvedValue(undefined);
     const res = await POST(req(validBody));
     expect(res.status).toBe(200);
@@ -64,7 +87,7 @@ describe("POST /api/webhooks/wise", () => {
   });
 
   it("valid signature + handler THROWS (infra/DB failure) → 500 so Wise redelivers", async () => {
-    mockVerify.mockResolvedValue(true);
+    mockVerify.mockResolvedValue({ status: "valid" });
     mockHandle.mockRejectedValue(new Error("db down"));
     const res = await POST(req(validBody));
     expect(res.status).toBe(500);

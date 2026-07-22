@@ -251,39 +251,42 @@ describe("PATCH /api/admin/settings — stripeConnectEnabled toggle", () => {
   });
 });
 
-// Codex G2(F7): the Wise kill switch must round-trip through the PATCH schema — it
-// was previously ABSENT from the schema, so zod silently STRIPPED it and the toggle
-// never persisted. These lock in that it is a real, admin-only, persisted boolean.
-describe("PATCH /api/admin/settings — wisePayoutsEnabled toggle (Wise kill switch)", () => {
-  it("admin sets Wise payouts OFF → persisted false on BOTH branches + cache invalidated", async () => {
+// Codex G2(F7) + wave-2.5 item 7: the automatic Wise switch must round-trip through the
+// PATCH schema. Post Wise-launch RENAME the Prisma field is `wiseAutoBatchEnabled`
+// (@map("wisePayoutsEnabled")); the legacy `wisePayoutsEnabled` KEY is still ACCEPTED but
+// NORMALIZED to the canonical field (writing the legacy key straight to Prisma would be an
+// unknown-argument error). These lock in that normalization + the new switches/allowlist.
+describe("PATCH /api/admin/settings — legacy wisePayoutsEnabled alias → wiseAutoBatchEnabled", () => {
+  it("legacy alias OFF is NORMALIZED to wiseAutoBatchEnabled on BOTH branches; the legacy key is NOT persisted", async () => {
     asAdmin();
     const res = await PATCH(patchReq({ wisePayoutsEnabled: false }), undefined);
     expect(res.status).toBe(200);
     expect(upsert).toHaveBeenCalledTimes(1);
-    // The key is no longer stripped — it reaches both upsert branches.
-    expect(upsert.mock.calls[0][0].update.wisePayoutsEnabled).toBe(false);
-    expect(upsert.mock.calls[0][0].create.wisePayoutsEnabled).toBe(false);
+    // Normalized to the canonical Prisma field on both upsert branches...
+    expect(upsert.mock.calls[0][0].update.wiseAutoBatchEnabled).toBe(false);
+    expect(upsert.mock.calls[0][0].create.wiseAutoBatchEnabled).toBe(false);
+    // ...and the legacy key is NEVER written to Prisma (would be an unknown-arg error).
+    expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
     expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
-    const json = await res.json();
-    expect(json.wisePayoutsEnabled).toBe(false);
   });
 
-  it("admin sets Wise payouts ON → persisted true", async () => {
+  it("legacy alias ON is normalized to wiseAutoBatchEnabled=true", async () => {
     asAdmin();
     const res = await PATCH(patchReq({ wisePayoutsEnabled: true }), undefined);
     expect(res.status).toBe(200);
-    expect(upsert.mock.calls[0][0].update.wisePayoutsEnabled).toBe(true);
+    expect(upsert.mock.calls[0][0].update.wiseAutoBatchEnabled).toBe(true);
+    expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
   });
 
-  it("is INDEPENDENT of stripeConnectEnabled — both persist together", async () => {
+  it("canonical wiseAutoBatchEnabled WINS when both keys are sent", async () => {
     asAdmin();
     const res = await PATCH(
-      patchReq({ wisePayoutsEnabled: false, stripeConnectEnabled: true }),
+      patchReq({ wisePayoutsEnabled: false, wiseAutoBatchEnabled: true }),
       undefined,
     );
     expect(res.status).toBe(200);
-    expect(upsert.mock.calls[0][0].update.wisePayoutsEnabled).toBe(false);
-    expect(upsert.mock.calls[0][0].update.stripeConnectEnabled).toBe(true);
+    expect(upsert.mock.calls[0][0].update.wiseAutoBatchEnabled).toBe(true);
+    expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
   });
 
   it("non-admin can NOT flip the Wise switch → 403, no DB write", async () => {
@@ -300,18 +303,68 @@ describe("PATCH /api/admin/settings — wisePayoutsEnabled toggle (Wise kill swi
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it("unknown-key stripping no longer applies to wisePayoutsEnabled (it survives PATCH)", async () => {
-    asAdmin();
-    const res = await PATCH(patchReq({ wisePayoutsEnabled: false }), undefined);
-    expect(res.status).toBe(200);
-    // If the key were still stripped it would be absent from the update payload.
-    expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(true);
-  });
-
-  it("leaves the Wise switch untouched when the field is omitted", async () => {
+  it("leaves the Wise switch untouched when omitted (no canonical, no legacy key)", async () => {
     asAdmin();
     const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
     expect(res.status).toBe(200);
+    expect("wiseAutoBatchEnabled" in upsert.mock.calls[0][0].update).toBe(false);
     expect("wisePayoutsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});
+
+// Wave-2.5 item 7 (spec 3.1): the emergency stop + the per-brand launch allowlist round-trip
+// through the PATCH schema so an admin can actually operate the launch gate.
+describe("PATCH /api/admin/settings — wiseAllSendsEnabled emergency stop + payoutLaunchAllowlist", () => {
+  it("admin flips the emergency stop → persisted on both branches + cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ wiseAllSendsEnabled: true }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.wiseAllSendsEnabled).toBe(true);
+    expect(upsert.mock.calls[0][0].create.wiseAllSendsEnabled).toBe(true);
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a non-boolean emergency stop → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ wiseAllSendsEnabled: "yes" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("persists the launch allowlist array, trimming + de-duping (order-stable)", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ payoutLaunchAllowlist: [" brand-a ", "brand-b", "brand-a"] }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.payoutLaunchAllowlist).toEqual([
+      "brand-a",
+      "brand-b",
+    ]);
+  });
+
+  it("accepts an empty allowlist (fail-closed: nobody launched)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ payoutLaunchAllowlist: [] }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.payoutLaunchAllowlist).toEqual([]);
+  });
+
+  it("rejects a non-array allowlist → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ payoutLaunchAllowlist: "brand-a" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("non-admin can NOT edit the allowlist → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(
+      patchReq({ payoutLaunchAllowlist: ["attacker-brand"] }),
+      undefined,
+    );
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
   });
 });

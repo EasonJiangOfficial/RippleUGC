@@ -62,9 +62,42 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
     create: vi.fn(),
   },
+  // Phase D (spec 3.2 / G6): the transactional-outbox row written in-tx and claimed
+  // post-commit by the REAL dispatchPayoutIntent (which we let run so the REAL Connect prep
+  // still fires post-commit — the funding/transfer-row assertions below depend on it).
+  payoutDispatch: {
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    updateMany: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// Phase D outbox row: the close tx writes ONE PENDING row; post-commit dispatchPayoutIntent
+// findUnique → CAS updateMany → update DONE (or PENDING+lastError on prep failure). This
+// stateful stub gives the real dispatcher a route-correct row to claim.
+let dispatchRow: Record<string, unknown> | null = null;
+function installDispatchStub() {
+  dispatchRow = null;
+  mockPrisma.payoutDispatch.create.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      dispatchRow = { id: "dispatch-1", attempts: 0, lastError: null, ...data };
+      return dispatchRow;
+    },
+  );
+  mockPrisma.payoutDispatch.findUnique.mockImplementation(async () => dispatchRow);
+  mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
+    count: dispatchRow ? 1 : 0,
+  }));
+  mockPrisma.payoutDispatch.update.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      if (dispatchRow) Object.assign(dispatchRow, data);
+      return dispatchRow ?? {};
+    },
+  );
+}
 
 const mockStripeConnectPayoutQueueAdd = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queue", () => ({
@@ -152,6 +185,7 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
       { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    installDispatchStub();
   });
 
   it("creates one funding batch and transfer rows while preserving legacy Payments", async () => {
@@ -305,6 +339,7 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       { userId: "creator-ready" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    installDispatchStub();
   });
 
   it("pre-stamps EVERY Connect-cycle Payment row with the sentinel provider inside the close tx", async () => {
@@ -376,16 +411,18 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
     expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
   });
 
-  it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED) and re-raises — cycle stays CLOSED", async () => {
-    // The close tx commits first (payCycle.update → CLOSED), THEN prep runs and
-    // throws (a DB error while creating the funding row). The cycle is already
-    // CLOSED and its rows are sentinel-locked, so an operator alert is the only
-    // recovery signal.
+  it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED), leaves the outbox row PENDING, and returns dispatchPending:true (NO re-raise) — cycle stays CLOSED", async () => {
+    // The close tx commits first (payCycle.update → CLOSED + a PENDING PayoutDispatch row),
+    // THEN the post-commit dispatchPayoutIntent runs Connect prep, which throws (a DB error
+    // creating the funding row). Phase D (spec 3.2 / §5 row 1 / G6): the committed close is
+    // NO LONGER answered by a generic 500 — it returns dispatchPending:true, the outbox row
+    // stays PENDING (with lastError) for the sweeper, and an operator alert is recorded.
     mockPrisma.payCycleFunding.create.mockRejectedValue(
       new Error("db connection lost"),
     );
 
-    await expect(closePayCycle("cycle-1")).rejects.toThrow("db connection lost");
+    const result = await closePayCycle("cycle-1");
+    expect(result.dispatchPending).toBe(true);
 
     // The close tx committed — the cycle was marked CLOSED before prep ran.
     expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
@@ -395,7 +432,16 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       }),
     );
 
-    // Exactly one operator alert with the new code + the cycle id in context.
+    // Exactly ONE PENDING outbox row for the CONNECT route, left PENDING + lastError by the
+    // failed dispatch (re-claimable by the worker sweeper — unit d2).
+    expect(mockPrisma.payoutDispatch.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payCycleId: "cycle-1", route: "CONNECT", state: "PENDING" }),
+      }),
+    );
+    expect(dispatchRow).toMatchObject({ state: "PENDING", lastError: "db connection lost" });
+
+    // Exactly one operator alert with the code + the cycle id in context.
     const prepFailedAlerts = mockRecordAlert.mock.calls.filter(
       (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_PREP_FAILED",
     );
