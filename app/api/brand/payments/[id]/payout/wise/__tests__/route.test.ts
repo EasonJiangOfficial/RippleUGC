@@ -44,6 +44,23 @@ const mockDecrypt = vi.hoisted(() => vi.fn());
 const mockCreateNotification = vi.hoisted(() => vi.fn(async () => {}));
 const mockSendWisePayout = vi.hoisted(() => vi.fn());
 
+// G5 closure: the manual lane now preflights the Wise balance and takes a per-brand
+// spend RESERVATION (shared with the batch) before the send. Default to a large balance
+// + a granted reservation so the pre-existing tests still reach the claim/send.
+const mockGetWiseAvailableBalance = vi.hoisted(() =>
+  vi.fn(async () => ({ ok: true, availableUsd: 100_000 })),
+);
+const mockAcquireManualReservation = vi.hoisted(() =>
+  vi.fn(async () => ({
+    ok: true,
+    reservationId: "resv-1",
+    availableCents: 10_000_000,
+    reservedByOthersCents: 0,
+  })),
+);
+const mockCommitReservation = vi.hoisted(() => vi.fn(async () => {}));
+const mockReleaseReservation = vi.hoisted(() => vi.fn(async () => {}));
+
 const mockGuardImpersonation = vi.hoisted(() =>
   vi.fn<() => Promise<Response | null>>(async () => null),
 );
@@ -72,6 +89,14 @@ vi.mock("@/lib/notification-service", () => ({
 
 vi.mock("@/lib/payout/wise-payouts", () => ({
   sendWisePayout: mockSendWisePayout,
+  getWiseAvailableBalance: (...a: unknown[]) => mockGetWiseAvailableBalance(...a),
+}));
+
+vi.mock("@/lib/payout/wise-spend-reservation", () => ({
+  acquireManualSpendReservation: (...a: unknown[]) =>
+    mockAcquireManualReservation(...a),
+  commitReservation: (...a: unknown[]) => mockCommitReservation(...a),
+  releaseReservation: (...a: unknown[]) => mockReleaseReservation(...a),
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => {}));
@@ -173,6 +198,14 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
     mockAssertLaunchAllowed.mockResolvedValue(undefined); // brand allowlisted by default
     mockGetWiseAllSendsEnabled.mockResolvedValue(true); // emergency stop ON (sends allowed)
+    // G5: balance covers the send + reservation is granted by default.
+    mockGetWiseAvailableBalance.mockResolvedValue({ ok: true, availableUsd: 100_000 });
+    mockAcquireManualReservation.mockResolvedValue({
+      ok: true,
+      reservationId: "resv-1",
+      availableCents: 10_000_000,
+      reservedByOthersCents: 0,
+    });
     mockDecrypt.mockImplementation(() =>
       JSON.stringify({ wiseEmail: "jane@example.com" }),
     );
@@ -601,6 +634,136 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     expect(mockCreateNotification).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "PAYMENT_SENT" }),
     );
+  });
+
+  // ── G5 closure: per-brand spend serialization on the MANUAL lane ──────────────
+  it("G5: acquires a manual spend reservation keyed on paymentId with the preflighted balance BEFORE the claim", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment()); // amount 150 → 15000 cents
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockGetWiseAvailableBalance.mockResolvedValue({ ok: true, availableUsd: 500 });
+    mockSendWisePayout.mockResolvedValue({ ok: true, transferId: 42 });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(200);
+
+    expect(mockGetWiseAvailableBalance).toHaveBeenCalledWith("brand-1", "USD");
+    expect(mockAcquireManualReservation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        brandId: "brand-1",
+        paymentId: "pay-1",
+        amountCents: 15000,
+        availableBalanceCents: 50000, // 500 USD → 50000 cents
+      }),
+    );
+  });
+
+  it("G5: reservation DECLINED (insufficient balance) → 409, ZERO claim, ZERO sends", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockAcquireManualReservation.mockResolvedValue({
+      ok: false,
+      reason: "insufficient",
+      availableCents: 100,
+      requiredCents: 15000,
+      reservedByOthersCents: 0,
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.reason).toBe("insufficient");
+    // Truthful copy: NOT a promise that money moved.
+    expect(body.error).toMatch(/no money was sent|top up/i);
+    // No claim, no transfer, no false commit.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockCommitReservation).not.toHaveBeenCalled();
+  });
+
+  it("G5: reservation DECLINED (unknown balance) fails CLOSED → 409, ZERO sends", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockGetWiseAvailableBalance.mockResolvedValue({ ok: false, error: "probe failed" });
+    mockAcquireManualReservation.mockResolvedValue({
+      ok: false,
+      reason: "unknown_balance",
+      availableCents: null,
+      requiredCents: 15000,
+      reservedByOthersCents: 0,
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.reason).toBe("unknown_balance");
+    // The preflight passed a NULL balance to the reservation (fail-closed).
+    expect(mockAcquireManualReservation).toHaveBeenCalledWith(
+      expect.objectContaining({ availableBalanceCents: null }),
+    );
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("G5: on SUCCESS the reservation is COMMITTED (durable hold until reconciliation)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({ ok: true, transferId: 42 });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(200);
+    expect(mockCommitReservation).toHaveBeenCalledWith("resv-1");
+    expect(mockReleaseReservation).not.toHaveBeenCalled();
+  });
+
+  it("G5: on definitive REJECTED (money did NOT move) the reservation is RELEASED", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "REJECTED",
+      transferId: 9001,
+      error: "Wise funding REJECTED",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(502);
+    expect(mockReleaseReservation).toHaveBeenCalledWith("resv-1");
+    expect(mockCommitReservation).not.toHaveBeenCalled();
+  });
+
+  it("G5: an AMBIGUOUS in-flight outcome COMMITS the reservation (money may have moved)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "AMBIGUOUS",
+      transferId: 9002,
+      error: "timeout",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(202);
+    expect(mockCommitReservation).toHaveBeenCalledWith("resv-1");
+    expect(mockReleaseReservation).not.toHaveBeenCalled();
+  });
+
+  it("G5: a lost claim race (count 0) RELEASES the reservation and returns 409", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockPrisma.payment.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(409);
+    expect(mockReleaseReservation).toHaveBeenCalledWith("resv-1");
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
   });
 
   it("passes an onTransferCreated hook into sendWisePayout (G3(c) — persist id before fund)", async () => {

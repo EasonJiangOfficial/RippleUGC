@@ -19,7 +19,12 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
-import { sendWisePayout } from "@/lib/payout/wise-payouts";
+import { sendWisePayout, getWiseAvailableBalance } from "@/lib/payout/wise-payouts";
+import {
+  acquireManualSpendReservation,
+  commitReservation,
+  releaseReservation,
+} from "@/lib/payout/wise-spend-reservation";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
@@ -213,6 +218,42 @@ export async function POST(
     );
   }
 
+  // ── G5 closure (spec 3.3/§5): per-brand SPEND serialization on the manual lane ──
+  // A manual "Pay Now" moves REAL money exactly like the automatic batch, so it must be
+  // serialized against every OTHER active Wise reservation for this brand — a concurrent
+  // batch OR another manual send. Preflight the AVAILABLE USD balance OUTSIDE any lock
+  // (never pin a DB connection across the Wise HTTP call), then reserve THIS payment's
+  // whole amount under the per-brand advisory lock. The reservation compares the balance
+  // against every OTHER active reservation, so a concurrent batch counts this manual hold
+  // as an "other" and can't pass the SAME balance snapshot a second time (the G5 manual-vs-
+  // batch partial-cycle race). Unknown balance FAILS CLOSED. On decline: send NOTHING (no
+  // claim, no transfer) and 409 with truthful copy — this is the manual-lane analogue of
+  // the batch's all-or-nothing preflight (`lib/payout/wise-batch.ts`).
+  const amountCents = Math.round(toNum(payment.amount) * 100);
+  const balanceProbe = await getWiseAvailableBalance(brandId!, "USD");
+  const availableBalanceCents = balanceProbe.ok
+    ? Math.round(balanceProbe.availableUsd * 100)
+    : null;
+  const reservation = await acquireManualSpendReservation({
+    brandId: brandId!,
+    paymentId: payment.id,
+    amountCents,
+    availableBalanceCents,
+  });
+  if (!reservation.ok) {
+    const requiredUsd = (amountCents / 100).toFixed(2);
+    return NextResponse.json(
+      {
+        error:
+          reservation.reason === "unknown_balance"
+            ? "We couldn't confirm your Wise balance, so no payout was sent. Check your Wise connection and try again."
+            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent — top up your Wise balance and try again.`,
+        reason: reservation.reason,
+      },
+      { status: 409 },
+    );
+  }
+
   // ── Atomic claim: flip status to SENT only if still PENDING/APPROVED ────
   // Prevents duplicate Wise transfer attempts under concurrent "Pay Now" clicks
   // AND — under the campaign boundary lock — serializes against a capture-extend
@@ -235,6 +276,9 @@ export async function POST(
   });
 
   if (claim.count === 0) {
+    // Lost the claim race (a peer already flipped it SENT) — nothing was sent by us, so
+    // free the reservation immediately (idempotent) rather than leaking a durable hold.
+    await releaseReservation(reservation.reservationId);
     return NextResponse.json(
       { error: "Payment is already being processed or has changed state" },
       { status: 409 },
@@ -322,6 +366,9 @@ export async function POST(
           transferId: result.transferId,
         },
       });
+      // The transfer WAS created and left SENT for reconciliation — money may yet move, so
+      // COMMIT the durable hold (reconciliation releases it on CONFIRM/definitive failure).
+      await commitReservation(reservation.reservationId);
       return NextResponse.json(
         {
           ok: true,
@@ -379,6 +426,9 @@ export async function POST(
           transferId: result.transferId,
         },
       });
+      // In flight — the transfer exists and money MAY have moved, so COMMIT the hold; the
+      // reconciliation sweep releases it once the transfer resolves.
+      await commitReservation(reservation.reservationId);
       // The row is in flight / being reconciled — 202 Accepted, no creator notice.
       return NextResponse.json(
         { ok: true, paymentId: payment.id, status: "SENT", reconciling: true },
@@ -442,6 +492,10 @@ export async function POST(
       linkUrl: `/brand/payments/${payment.id}`,
     });
 
+    // Money did NOT move (definitive REJECTED / transfer-create failure / no-id) — RELEASE
+    // the hold so the brand's next spend sees this balance again.
+    await releaseReservation(reservation.reservationId);
+
     return NextResponse.json(
       { error: failureReason, paymentId: payment.id },
       { status: 502 },
@@ -487,6 +541,10 @@ export async function POST(
       },
     });
   });
+
+  // Money moved — COMMIT the durable hold so a concurrent process can't re-spend the same
+  // balance; the reconciliation sweep releases it once the transfer CONFIRMs.
+  await commitReservation(reservation.reservationId);
 
   await createNotification({
     userId: payment.creatorId,

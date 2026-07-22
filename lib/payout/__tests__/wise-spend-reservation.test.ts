@@ -27,6 +27,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import {
   acquireBatchSpendReservation,
+  acquireManualSpendReservation,
   commitReservation,
   releaseReservation,
 } from "@/lib/payout/wise-spend-reservation";
@@ -167,6 +168,117 @@ describe("acquireBatchSpendReservation", () => {
     const result = await acquireBatchSpendReservation({
       brandId: "brand-1",
       payCycleId: "cycle-1",
+      amountCents: 5000,
+      availableBalanceCents: 10000, // own reservation excluded → effective 10000 >= 5000
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({ ok: true, reservationId: "self", reservedByOthersCents: 0 }),
+    );
+    expect(mockPrisma.wiseSpendReservation.update).toHaveBeenCalledWith({
+      where: { id: "self" },
+      data: { amountCents: BigInt(5000), state: "PENDING", releasedAt: null },
+    });
+    expect(mockPrisma.wiseSpendReservation.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("acquireManualSpendReservation (G5 manual lane)", () => {
+  it("takes the per-brand advisory lock FIRST, then creates a PENDING reservation keyed on paymentId (payCycleId null) when the balance covers it", async () => {
+    const result = await acquireManualSpendReservation({
+      brandId: "brand-1",
+      paymentId: "pay-1",
+      amountCents: 15000,
+      availableBalanceCents: 50000,
+    });
+
+    expect(mockAcquireLock).toHaveBeenCalledWith(mockPrisma, "brand-1");
+    expect(mockPrisma.wiseSpendReservation.create).toHaveBeenCalledWith({
+      data: {
+        brandId: "brand-1",
+        paymentId: "pay-1",
+        amountCents: BigInt(15000),
+        state: "PENDING",
+      },
+      select: { id: true },
+    });
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: true,
+        reservationId: "new-1",
+        reservedByOthersCents: 0,
+      }),
+    );
+  });
+
+  it("INSUFFICIENT: balance below the single spend → ok:false, reason insufficient, NOTHING created", async () => {
+    const result = await acquireManualSpendReservation({
+      brandId: "brand-1",
+      paymentId: "pay-1",
+      amountCents: 15000,
+      availableBalanceCents: 14999,
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: false,
+        reason: "insufficient",
+        requiredCents: 15000,
+      }),
+    );
+    expect(mockPrisma.wiseSpendReservation.create).not.toHaveBeenCalled();
+    expect(mockPrisma.wiseSpendReservation.update).not.toHaveBeenCalled();
+  });
+
+  it("UNKNOWN balance (null) fails CLOSED: ok:false, reason unknown_balance, NOTHING created", async () => {
+    const result = await acquireManualSpendReservation({
+      brandId: "brand-1",
+      paymentId: "pay-1",
+      amountCents: 15000,
+      availableBalanceCents: null,
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: false,
+        reason: "unknown_balance",
+        availableCents: null,
+      }),
+    );
+    expect(mockPrisma.wiseSpendReservation.create).not.toHaveBeenCalled();
+  });
+
+  it("subtracts EVERY other active reservation — a batch reservation (payCycleId set) AND another manual row — so the manual send declines when the ledger already spends the balance", async () => {
+    mockPrisma.wiseSpendReservation.findMany.mockResolvedValue([
+      { id: "b1", payCycleId: "cycle-9", paymentId: null, amountCents: BigInt(8000), state: "COMMITTED" },
+      { id: "m2", payCycleId: null, paymentId: "pay-other", amountCents: BigInt(1000), state: "PENDING" },
+    ]);
+
+    const result = await acquireManualSpendReservation({
+      brandId: "brand-1",
+      paymentId: "pay-1",
+      amountCents: 2000,
+      availableBalanceCents: 10000, // 10000 - (8000 + 1000) = 1000 < 2000 → insufficient
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: false,
+        reason: "insufficient",
+        reservedByOthersCents: 9000,
+      }),
+    );
+    expect(mockPrisma.wiseSpendReservation.create).not.toHaveBeenCalled();
+  });
+
+  it("REFRESH: THIS payment's own prior PENDING reservation is EXCLUDED from the others-sum and UPDATED in place (idempotent re-run, never a second row)", async () => {
+    mockPrisma.wiseSpendReservation.findMany.mockResolvedValue([
+      { id: "self", payCycleId: null, paymentId: "pay-1", amountCents: BigInt(3000), state: "PENDING" },
+    ]);
+
+    const result = await acquireManualSpendReservation({
+      brandId: "brand-1",
+      paymentId: "pay-1",
       amountCents: 5000,
       availableBalanceCents: 10000, // own reservation excluded → effective 10000 >= 5000
     });
