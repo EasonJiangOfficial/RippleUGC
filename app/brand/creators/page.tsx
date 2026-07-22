@@ -61,7 +61,7 @@ export default function BrandCreatorsPage() {
   // leaves the empty-state settings link; no toast).
   useEffect(() => {
     let active = true;
-    fetch("/api/org/member-statuses")
+    fetch("/api/org/member-statuses?orgKind=brand")
       .then((r) => (r.ok ? r.json() : { statuses: [] }))
       .then((d: { statuses?: MemberStatusOption[] }) => {
         if (active) setStatusOptions(d.statuses ?? []);
@@ -170,11 +170,14 @@ export default function BrandCreatorsPage() {
         cur.map((c) => (c.id === creatorId ? { ...c, status: next } : c)),
       );
       try {
-        const res = await fetch(`/api/org/members/${creatorId}/status`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ statusId }),
-        });
+        const res = await fetch(
+          `/api/org/members/${creatorId}/status?orgKind=brand`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ statusId }),
+          },
+        );
         if (!res.ok) {
           const body = await res
             .json()

@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireOrgSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/brand-auth", () => ({
-  requireOrgSession: () => mockRequireOrgSession(),
+  requireOrgSession: (...args: unknown[]) => mockRequireOrgSession(...args),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -46,18 +46,22 @@ function stubOrg() {
   mockRequireOrgSession.mockResolvedValue(orgOk);
 }
 
-function patchReq(body: unknown): NextRequest {
-  return new NextRequest("http://localhost/api/org/member-statuses/s1", {
-    method: "PATCH",
-    body: typeof body === "string" ? body : JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-  });
+function patchReq(body: unknown, query = "?orgKind=brand"): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/org/member-statuses/s1${query}`,
+    {
+      method: "PATCH",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    },
+  );
 }
 
-function deleteReq(): NextRequest {
-  return new NextRequest("http://localhost/api/org/member-statuses/s1", {
-    method: "DELETE",
-  });
+function deleteReq(query = "?orgKind=brand"): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/org/member-statuses/s1${query}`,
+    { method: "DELETE" },
+  );
 }
 
 const params = (id = "s1") => ({ params: Promise.resolve({ id }) });
@@ -82,6 +86,36 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/org/member-statuses/[id]", () => {
+  it.each([
+    "",
+    "?orgKind=other",
+    "?orgKind=brand&orgKind=brand",
+    "?orgKind=community&orgKind=community",
+    "?orgKind=brand&orgKind=community",
+    "?orgKind=community&orgKind=brand",
+  ])(
+    "rejects a missing/invalid orgKind (%s) before auth or queries",
+    async (query) => {
+      const res = await PATCH(patchReq({ label: "New" }, query), params());
+      expect(res.status).toBe(400);
+      expect(mockRequireOrgSession).not.toHaveBeenCalled();
+      expect(mockPrisma.memberStatusDefinition.findFirst).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["brand", "BRAND"],
+    ["community", "COMMUNITY"],
+  ] as const)("resolves the explicit %s tenant", async (queryKind, sessionKind) => {
+    stubOrg();
+    const res = await PATCH(
+      patchReq({ color: "#112233" }, `?orgKind=${queryKind}`),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mockRequireOrgSession).toHaveBeenCalledWith(sessionKind);
+  });
+
   it("propagates the guard error and runs NO queries", async () => {
     mockRequireOrgSession.mockResolvedValue({
       userId: null,
@@ -157,6 +191,33 @@ describe("PATCH /api/org/member-statuses/[id]", () => {
 });
 
 describe("DELETE /api/org/member-statuses/[id]", () => {
+  it.each([
+    "",
+    "?orgKind=other",
+    "?orgKind=brand&orgKind=brand",
+    "?orgKind=community&orgKind=community",
+    "?orgKind=brand&orgKind=community",
+    "?orgKind=community&orgKind=brand",
+  ])(
+    "rejects a missing/invalid orgKind (%s) before auth or queries",
+    async (query) => {
+      const res = await DELETE(deleteReq(query), params());
+      expect(res.status).toBe(400);
+      expect(mockRequireOrgSession).not.toHaveBeenCalled();
+      expect(mockPrisma.memberStatusDefinition.findFirst).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["brand", "BRAND"],
+    ["community", "COMMUNITY"],
+  ] as const)("resolves the explicit %s tenant", async (queryKind, sessionKind) => {
+    stubOrg();
+    const res = await DELETE(deleteReq(`?orgKind=${queryKind}`), params());
+    expect(res.status).toBe(200);
+    expect(mockRequireOrgSession).toHaveBeenCalledWith(sessionKind);
+  });
+
   it("404s a cross-org id and deletes nothing", async () => {
     stubOrg();
     mockPrisma.memberStatusDefinition.findFirst.mockResolvedValue(null);

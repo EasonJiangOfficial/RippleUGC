@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireOrgSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/brand-auth", () => ({
-  requireOrgSession: () => mockRequireOrgSession(),
+  requireOrgSession: (...args: unknown[]) => mockRequireOrgSession(...args),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -49,8 +49,12 @@ function stubOrgError(status: number) {
   });
 }
 
-function postReq(body: unknown): NextRequest {
-  return new NextRequest("http://localhost/api/org/member-statuses", {
+function getReq(query = "?orgKind=brand"): NextRequest {
+  return new NextRequest(`http://localhost/api/org/member-statuses${query}`);
+}
+
+function postReq(body: unknown, query = "?orgKind=brand"): NextRequest {
+  return new NextRequest(`http://localhost/api/org/member-statuses${query}`, {
     method: "POST",
     body: typeof body === "string" ? body : JSON.stringify(body),
     headers: { "Content-Type": "application/json" },
@@ -76,9 +80,36 @@ beforeEach(() => {
 });
 
 describe("GET /api/org/member-statuses", () => {
+  it.each([
+    "",
+    "?orgKind=other",
+    "?orgKind=brand&orgKind=brand",
+    "?orgKind=community&orgKind=community",
+    "?orgKind=brand&orgKind=community",
+    "?orgKind=community&orgKind=brand",
+  ])(
+    "rejects a missing/invalid orgKind (%s) before auth or queries",
+    async (query) => {
+      const res = await GET(getReq(query));
+      expect(res.status).toBe(400);
+      expect(mockRequireOrgSession).not.toHaveBeenCalled();
+      expect(mockPrisma.memberStatusDefinition.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["brand", "BRAND"],
+    ["community", "COMMUNITY"],
+  ] as const)("resolves the explicit %s tenant", async (queryKind, sessionKind) => {
+    stubOrg();
+    const res = await GET(getReq(`?orgKind=${queryKind}`));
+    expect(res.status).toBe(200);
+    expect(mockRequireOrgSession).toHaveBeenCalledWith(sessionKind);
+  });
+
   it("propagates the guard error and runs NO queries", async () => {
     stubOrgError(401);
-    const res = await GET();
+    const res = await GET(getReq());
     expect(res.status).toBe(401);
     expect(mockPrisma.memberStatusDefinition.findMany).not.toHaveBeenCalled();
   });
@@ -90,7 +121,7 @@ describe("GET /api/org/member-statuses", () => {
       def("s2", "Active", 1),
     ]);
 
-    const res = await GET();
+    const res = await GET(getReq());
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.statuses.map((s: { id: string }) => s.id)).toEqual([
@@ -106,6 +137,25 @@ describe("GET /api/org/member-statuses", () => {
 });
 
 describe("POST /api/org/member-statuses · validation", () => {
+  it.each([
+    "",
+    "?orgKind=other",
+    "?orgKind=brand&orgKind=brand",
+    "?orgKind=community&orgKind=community",
+    "?orgKind=brand&orgKind=community",
+    "?orgKind=community&orgKind=brand",
+  ])(
+    "rejects a missing/invalid orgKind (%s) before auth or queries",
+    async (query) => {
+      const res = await POST(
+        postReq({ label: "Active", color: "#112233" }, query),
+      );
+      expect(res.status).toBe(400);
+      expect(mockRequireOrgSession).not.toHaveBeenCalled();
+      expect(mockPrisma.memberStatusDefinition.findMany).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ["missing label", { color: "#112233" }],
     ["empty label", { label: "   ", color: "#112233" }],
@@ -145,6 +195,7 @@ describe("POST /api/org/member-statuses · create rules", () => {
 
     const res = await POST(postReq({ label: "  Paused ", color: "#AbCdEf" }));
     expect(res.status).toBe(201);
+    expect(mockRequireOrgSession).toHaveBeenCalledWith("BRAND");
     const body = await res.json();
     expect(body.status.label).toBe("Paused");
 
@@ -154,6 +205,15 @@ describe("POST /api/org/member-statuses · create rules", () => {
     expect(call.data.color).toBe("#AbCdEf");
     // Insertion order: max existing sortOrder (3) + 1.
     expect(call.data.sortOrder).toBe(4);
+  });
+
+  it("creates in the explicit community tenant", async () => {
+    stubOrg();
+    const res = await POST(
+      postReq({ label: "Active", color: "#112233" }, "?orgKind=community"),
+    );
+    expect(res.status).toBe(201);
+    expect(mockRequireOrgSession).toHaveBeenCalledWith("COMMUNITY");
   });
 
   it("rejects a duplicate label CASE-INSENSITIVELY with 409", async () => {

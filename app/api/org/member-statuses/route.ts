@@ -24,13 +24,21 @@ import { requireOrgSession } from "@/lib/brand-auth";
 import {
   MAX_MEMBER_STATUS_DEFINITIONS,
   isDuplicateLabel,
+  parseOrgKindParam,
   parseStatusColor,
   parseStatusLabel,
   type MemberStatusDefinitionPayload,
 } from "@/lib/org/member-statuses";
 
-export async function GET() {
-  const org = await requireOrgSession();
+export async function GET(req: NextRequest) {
+  const orgKindResult = parseOrgKindParam(
+    req.nextUrl.searchParams.getAll("orgKind"),
+  );
+  if (orgKindResult.error !== null) {
+    return NextResponse.json({ error: orgKindResult.error }, { status: 400 });
+  }
+
+  const org = await requireOrgSession(orgKindResult.orgKind);
   if (org.error) return org.error;
 
   const statuses: MemberStatusDefinitionPayload[] =
@@ -44,7 +52,14 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const org = await requireOrgSession();
+  const orgKindResult = parseOrgKindParam(
+    req.nextUrl.searchParams.getAll("orgKind"),
+  );
+  if (orgKindResult.error !== null) {
+    return NextResponse.json({ error: orgKindResult.error }, { status: 400 });
+  }
+
+  const org = await requireOrgSession(orgKindResult.orgKind);
   if (org.error) return org.error;
 
   const body = (await req.json().catch(() => null)) as {

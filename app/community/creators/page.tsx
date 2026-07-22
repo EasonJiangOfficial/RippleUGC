@@ -115,7 +115,7 @@ export default function CommunityCreatorsPage() {
   // leaves the empty-state settings link; no toast).
   useEffect(() => {
     let active = true;
-    fetch("/api/org/member-statuses")
+    fetch("/api/org/member-statuses?orgKind=community")
       .then((r) => (r.ok ? r.json() : { statuses: [] }))
       .then((d: { statuses?: MemberStatusOption[] }) => {
         if (active) setStatusOptions(d.statuses ?? []);
@@ -138,11 +138,14 @@ export default function CommunityCreatorsPage() {
         cur.map((c) => (c.creatorId === creatorId ? { ...c, status: next } : c)),
       );
       try {
-        const res = await fetch(`/api/org/members/${creatorId}/status`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ statusId }),
-        });
+        const res = await fetch(
+          `/api/org/members/${creatorId}/status?orgKind=community`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ statusId }),
+          },
+        );
         if (!res.ok) {
           const body = await res
             .json()

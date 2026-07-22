@@ -763,7 +763,7 @@ export function BrandSettingsSections() {
       <MemberDashboardVisibilityCard endpoint="/api/brand/settings" />
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
-      <MemberStatusSettings />
+      <MemberStatusSettings orgKind="brand" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <Card className="p-5 border-red-500/20">

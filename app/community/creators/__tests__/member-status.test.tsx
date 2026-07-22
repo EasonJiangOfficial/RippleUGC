@@ -116,10 +116,14 @@ function mockFetch({
       if (url === "/api/community/creators") {
         return { ok: true, json: async () => ({ creators }) };
       }
-      if (url === "/api/org/member-statuses") {
+      if (url === "/api/org/member-statuses?orgKind=community") {
         return { ok: true, json: async () => ({ statuses }) };
       }
-      if (url.startsWith("/api/org/members/") && init?.method === "PATCH") {
+      if (
+        url.startsWith("/api/org/members/") &&
+        url.endsWith("/status?orgKind=community") &&
+        init?.method === "PATCH"
+      ) {
         patchCalls.push({ url, body: JSON.parse(String(init.body)) });
         return {
           ok: patchOk,
@@ -170,7 +174,9 @@ describe("CommunityCreatorsPage · member status on the card", () => {
     fireEvent.change(select, { target: { value: "s2" } });
 
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    expect(patchCalls[0].url).toBe("/api/org/members/c1/status");
+    expect(patchCalls[0].url).toBe(
+      "/api/org/members/c1/status?orgKind=community",
+    );
     expect(patchCalls[0].body).toEqual({ statusId: "s2" });
 
     // Optimistic pill.

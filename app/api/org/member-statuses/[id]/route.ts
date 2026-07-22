@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
 import {
   isDuplicateLabel,
+  parseOrgKindParam,
   parseStatusColor,
   parseStatusLabel,
 } from "@/lib/org/member-statuses";
@@ -21,7 +22,14 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const org = await requireOrgSession();
+  const orgKindResult = parseOrgKindParam(
+    req.nextUrl.searchParams.getAll("orgKind"),
+  );
+  if (orgKindResult.error !== null) {
+    return NextResponse.json({ error: orgKindResult.error }, { status: 400 });
+  }
+
+  const org = await requireOrgSession(orgKindResult.orgKind);
   if (org.error) return org.error;
   const { id } = await params;
 
@@ -105,10 +113,17 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const org = await requireOrgSession();
+  const orgKindResult = parseOrgKindParam(
+    req.nextUrl.searchParams.getAll("orgKind"),
+  );
+  if (orgKindResult.error !== null) {
+    return NextResponse.json({ error: orgKindResult.error }, { status: 400 });
+  }
+
+  const org = await requireOrgSession(orgKindResult.orgKind);
   if (org.error) return org.error;
   const { id } = await params;
 

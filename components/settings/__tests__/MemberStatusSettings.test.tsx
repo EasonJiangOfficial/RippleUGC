@@ -30,11 +30,14 @@ interface Call {
 function mockFetch({
   statuses = [ONBOARDING],
   postResponse,
+  orgKind = "brand",
 }: {
   statuses?: unknown[];
   postResponse?: { ok: boolean; status: number; body: unknown };
+  orgKind?: "brand" | "community";
 } = {}): Call[] {
   const calls: Call[] = [];
+  const collectionUrl = `/api/org/member-statuses?orgKind=${orgKind}`;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -44,12 +47,12 @@ function mockFetch({
         method,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
-      if (url === "/api/org/member-statuses" && method === "GET") {
+      if (url === collectionUrl && method === "GET") {
         // Real Response: the component reads the list through safeJson(),
         // which consumes res.text().
         return new Response(JSON.stringify({ statuses }), { status: 200 });
       }
-      if (url === "/api/org/member-statuses" && method === "POST") {
+      if (url === collectionUrl && method === "POST") {
         if (postResponse) {
           return {
             ok: postResponse.ok,
@@ -91,9 +94,49 @@ beforeEach(() => {
 });
 
 describe("MemberStatusSettings", () => {
+  it("uses community-scoped URLs for list, create, update, and delete", async () => {
+    const calls = mockFetch({ orgKind: "community" });
+    render(<MemberStatusSettings orgKind="community" />);
+    const labelInput = await screen.findByDisplayValue("Onboarding");
+
+    fireEvent.change(screen.getByLabelText("New status name"), {
+      target: { value: "Paused" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add/i }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST")).toBe(true),
+    );
+
+    fireEvent.change(labelInput, { target: { value: "Ramp-up" } });
+    fireEvent.click(screen.getByRole("button", { name: /save onboarding/i }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "PATCH")).toBe(true),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /delete ramp-up/i }),
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "DELETE")).toBe(true),
+    );
+
+    expect(calls.find((c) => c.method === "GET")?.url).toBe(
+      "/api/org/member-statuses?orgKind=community",
+    );
+    expect(calls.find((c) => c.method === "POST")?.url).toBe(
+      "/api/org/member-statuses?orgKind=community",
+    );
+    expect(calls.find((c) => c.method === "PATCH")?.url).toBe(
+      "/api/org/member-statuses/s1?orgKind=community",
+    );
+    expect(calls.find((c) => c.method === "DELETE")?.url).toBe(
+      "/api/org/member-statuses/s1?orgKind=community",
+    );
+  });
+
   it("lists the org's existing statuses", async () => {
     mockFetch();
-    render(<MemberStatusSettings />);
+    render(<MemberStatusSettings orgKind="brand" />);
 
     expect(await screen.findByDisplayValue("Onboarding")).toBeTruthy();
     expect(screen.getByText("Member statuses")).toBeTruthy();
@@ -104,7 +147,7 @@ describe("MemberStatusSettings", () => {
 
   it("adds a status: POSTs label + color and appends the row", async () => {
     const calls = mockFetch();
-    render(<MemberStatusSettings />);
+    render(<MemberStatusSettings orgKind="brand" />);
     await screen.findByDisplayValue("Onboarding");
 
     fireEvent.change(screen.getByLabelText("New status name"), {
@@ -117,7 +160,7 @@ describe("MemberStatusSettings", () => {
     );
     const post = calls.find((c) => c.method === "POST");
     expect(post).toBeTruthy();
-    expect(post!.url).toBe("/api/org/member-statuses");
+    expect(post!.url).toBe("/api/org/member-statuses?orgKind=brand");
     expect(post!.body).toEqual({ label: "Paused", color: "#3B82F6" });
     expect(toastSuccess).toHaveBeenCalledWith("Status added");
     // The add input clears for the next entry.
@@ -128,7 +171,7 @@ describe("MemberStatusSettings", () => {
 
   it("refuses to POST an empty label (inline toast, no request)", async () => {
     const calls = mockFetch();
-    render(<MemberStatusSettings />);
+    render(<MemberStatusSettings orgKind="brand" />);
     await screen.findByDisplayValue("Onboarding");
 
     fireEvent.click(screen.getByRole("button", { name: /add/i }));
@@ -144,7 +187,7 @@ describe("MemberStatusSettings", () => {
         body: { error: "A status with that name already exists" },
       },
     });
-    render(<MemberStatusSettings />);
+    render(<MemberStatusSettings orgKind="brand" />);
     await screen.findByDisplayValue("Onboarding");
 
     fireEvent.change(screen.getByLabelText("New status name"), {
@@ -161,7 +204,7 @@ describe("MemberStatusSettings", () => {
 
   it("deletes a status: DELETEs by id and removes the row", async () => {
     const calls = mockFetch();
-    render(<MemberStatusSettings />);
+    render(<MemberStatusSettings orgKind="brand" />);
     await screen.findByDisplayValue("Onboarding");
 
     fireEvent.click(
@@ -172,7 +215,7 @@ describe("MemberStatusSettings", () => {
       expect(screen.queryByDisplayValue("Onboarding")).toBeNull(),
     );
     const del = calls.find((c) => c.method === "DELETE");
-    expect(del!.url).toBe("/api/org/member-statuses/s1");
+    expect(del!.url).toBe("/api/org/member-statuses/s1?orgKind=brand");
     expect(toastSuccess).toHaveBeenCalledWith("Status deleted");
     // Empty state returns once the last status is gone.
     expect(screen.getByText(/no statuses yet/i)).toBeTruthy();
@@ -180,7 +223,7 @@ describe("MemberStatusSettings", () => {
 
   it("renames a status inline: Save PATCHes the trimmed label", async () => {
     const calls = mockFetch();
-    render(<MemberStatusSettings />);
+    render(<MemberStatusSettings orgKind="brand" />);
     const labelInput = await screen.findByDisplayValue("Onboarding");
 
     fireEvent.change(labelInput, { target: { value: " Ramp-up " } });
@@ -190,7 +233,7 @@ describe("MemberStatusSettings", () => {
       expect(calls.find((c) => c.method === "PATCH")).toBeTruthy(),
     );
     const patch = calls.find((c) => c.method === "PATCH")!;
-    expect(patch.url).toBe("/api/org/member-statuses/s1");
+    expect(patch.url).toBe("/api/org/member-statuses/s1?orgKind=brand");
     expect(patch.body).toEqual({ label: "Ramp-up", color: "#112233" });
   });
 });

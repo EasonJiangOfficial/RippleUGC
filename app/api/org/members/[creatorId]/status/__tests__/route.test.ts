@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireOrgSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/brand-auth", () => ({
-  requireOrgSession: () => mockRequireOrgSession(),
+  requireOrgSession: (...args: unknown[]) => mockRequireOrgSession(...args),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -36,12 +36,15 @@ function stubOrg() {
   });
 }
 
-function req(body: unknown): NextRequest {
-  return new NextRequest("http://localhost/api/org/members/creator-1/status", {
-    method: "PATCH",
-    body: typeof body === "string" ? body : JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-  });
+function req(body: unknown, query = "?orgKind=brand"): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/org/members/creator-1/status${query}`,
+    {
+      method: "PATCH",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    },
+  );
 }
 
 const params = (creatorId = "creator-1") => ({
@@ -60,6 +63,36 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/org/members/[creatorId]/status", () => {
+  it.each([
+    "",
+    "?orgKind=other",
+    "?orgKind=brand&orgKind=brand",
+    "?orgKind=community&orgKind=community",
+    "?orgKind=brand&orgKind=community",
+    "?orgKind=community&orgKind=brand",
+  ])(
+    "rejects a missing/invalid orgKind (%s) before auth or queries",
+    async (query) => {
+      const res = await PATCH(req({ statusId: "s1" }, query), params());
+      expect(res.status).toBe(400);
+      expect(mockRequireOrgSession).not.toHaveBeenCalled();
+      expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["brand", "BRAND"],
+    ["community", "COMMUNITY"],
+  ] as const)("resolves the explicit %s tenant", async (queryKind, sessionKind) => {
+    stubOrg();
+    const res = await PATCH(
+      req({ statusId: "s1" }, `?orgKind=${queryKind}`),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mockRequireOrgSession).toHaveBeenCalledWith(sessionKind);
+  });
+
   it("propagates the guard error and runs NO queries", async () => {
     mockRequireOrgSession.mockResolvedValue({
       userId: null,

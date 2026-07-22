@@ -597,7 +597,7 @@ export function CommunitySettingsSections() {
       <MemberDashboardVisibilityCard endpoint="/api/community/settings" />
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
-      <MemberStatusSettings />
+      <MemberStatusSettings orgKind="community" />
     </div>
   );
 }

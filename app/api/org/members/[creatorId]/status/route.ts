@@ -11,12 +11,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
+import { parseOrgKindParam } from "@/lib/org/member-statuses";
 
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ creatorId: string }> },
 ) {
-  const org = await requireOrgSession();
+  const orgKindResult = parseOrgKindParam(
+    req.nextUrl.searchParams.getAll("orgKind"),
+  );
+  if (orgKindResult.error !== null) {
+    return NextResponse.json({ error: orgKindResult.error }, { status: 400 });
+  }
+
+  const org = await requireOrgSession(orgKindResult.orgKind);
   if (org.error) return org.error;
   const { creatorId } = await params;
 

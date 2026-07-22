@@ -21,6 +21,8 @@ import type { MemberStatusDefinitionPayload } from "@/lib/org/member-statuses";
 
 const DEFAULT_NEW_COLOR = "#3B82F6";
 
+type MemberStatusOrgKind = "brand" | "community";
+
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   const data = await res.json().catch(() => ({ error: fallback }));
   return typeof data.error === "string" ? data.error : fallback;
@@ -28,10 +30,12 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 
 function StatusRow({
   status,
+  orgKind,
   onSaved,
   onDeleted,
 }: {
   status: MemberStatusDefinitionPayload;
+  orgKind: MemberStatusOrgKind;
   onSaved: (next: MemberStatusDefinitionPayload) => void;
   onDeleted: (id: string) => void;
 }) {
@@ -46,11 +50,14 @@ function StatusRow({
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      const res = await fetch(`/api/org/member-statuses/${status.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: label.trim(), color }),
-      });
+      const res = await fetch(
+        `/api/org/member-statuses/${status.id}?orgKind=${orgKind}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label: label.trim(), color }),
+        },
+      );
       if (!res.ok) throw new Error(await errorMessage(res, "Failed to save"));
       const data = (await res.json()) as {
         status: MemberStatusDefinitionPayload;
@@ -67,9 +74,10 @@ function StatusRow({
   const handleDelete = async () => {
     setIsDeleting(true);
     try {
-      const res = await fetch(`/api/org/member-statuses/${status.id}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/org/member-statuses/${status.id}?orgKind=${orgKind}`,
+        { method: "DELETE" },
+      );
       // 404 = already gone (double click / another tab) — treat as success.
       if (!res.ok && res.status !== 404) {
         throw new Error(await errorMessage(res, "Failed to delete"));
@@ -124,7 +132,11 @@ function StatusRow({
   );
 }
 
-export function MemberStatusSettings() {
+export function MemberStatusSettings({
+  orgKind,
+}: {
+  orgKind: MemberStatusOrgKind;
+}) {
   const toast = useToast();
   const [statuses, setStatuses] = useState<MemberStatusDefinitionPayload[]>([]);
   const [newLabel, setNewLabel] = useState("");
@@ -133,7 +145,7 @@ export function MemberStatusSettings() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/org/member-statuses")
+    fetch(`/api/org/member-statuses?orgKind=${orgKind}`)
       .then((r) =>
         r.ok
           ? safeJson<{ statuses: MemberStatusDefinitionPayload[] }>(r)
@@ -150,7 +162,7 @@ export function MemberStatusSettings() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [orgKind]);
 
   const handleAdd = async () => {
     const label = newLabel.trim();
@@ -160,7 +172,7 @@ export function MemberStatusSettings() {
     }
     setIsAdding(true);
     try {
-      const res = await fetch("/api/org/member-statuses", {
+      const res = await fetch(`/api/org/member-statuses?orgKind=${orgKind}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label, color: newColor }),
@@ -200,6 +212,7 @@ export function MemberStatusSettings() {
               <StatusRow
                 key={s.id}
                 status={s}
+                orgKind={orgKind}
                 onSaved={(next) =>
                   setStatuses((cur) =>
                     cur.map((x) => (x.id === next.id ? next : x)),

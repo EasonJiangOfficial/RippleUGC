@@ -4,6 +4,40 @@
  * member's card. Used by the /api/org/member-statuses routes so create and
  * rename enforce IDENTICAL rules.
  */
+import type { OrgKind } from "@/lib/brand-auth";
+
+/**
+ * Resolve the REQUIRED `?orgKind=brand|community` query param that every
+ * /api/org/member-status* request MUST carry, into the {@link OrgKind} the
+ * routes hand to `requireOrgSession(orgKind)`.
+ *
+ * This is what makes the acting org EXPLICIT per workspace surface.
+ * `requireOrgSession` with NO orgKind is brand-preferred (lib/brand-auth.ts):
+ * a user holding BOTH a brand seat AND a community seat, acting on the COMMUNITY
+ * surface, would otherwise silently read/create/rename/DELETE the BRAND org's
+ * status definitions and assign against the brand org (wrong-tenant,
+ * destructive). Community surfaces send "community"; brand surfaces send
+ * "brand". A missing, duplicated, or unrecognized value is a 400 — never a
+ * silent default or first-value-wins interpretation.
+ *
+ * (Type-only import of OrgKind → erased at compile, so this module carries no
+ * server runtime into the client bundle where its types are consumed.)
+ */
+export function parseOrgKindParam(
+  values: readonly string[],
+): { orgKind: OrgKind; error: null } | { orgKind: null; error: string } {
+  if (values.length === 1 && values[0] === "brand") {
+    return { orgKind: "BRAND", error: null };
+  }
+  if (values.length === 1 && values[0] === "community") {
+    return { orgKind: "COMMUNITY", error: null };
+  }
+  return {
+    orgKind: null,
+    error:
+      "orgKind query param must appear exactly once as 'brand' or 'community'",
+  };
+}
 
 /** Hard cap on definitions per org (keeps the card dropdown sane). */
 export const MAX_MEMBER_STATUS_DEFINITIONS = 20;
