@@ -25,6 +25,7 @@ import {
   getStripeConnectEnabled,
   getWisePayoutsEnabled,
 } from "@/lib/site-settings";
+import { resolveEffectivePayoutGate } from "@/lib/payout/launch-gate";
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 import {
   computeFundingPlan,
@@ -714,6 +715,14 @@ export async function resolvePayoutRoute(brandId: string): Promise<PayoutRoute> 
   const method = brand?.brandPayoutMethod ?? "STRIPE_CONNECT";
 
   if (method === "WISE") {
+    // C2 (spec 3.1 / launch-gate.ts): the LAUNCH GATE is consulted here so a brand NOT in
+    // the per-brand Wise allowlist resolves LEGACY_MANUAL — never a batch. This is the
+    // documented "resolvePayoutRoute consults the gate so a gated-off brand resolves
+    // LEGACY_MANUAL" contract; it fails closed (empty allowlist ⇒ nobody launched) and reads
+    // FRESH (money/config seam). Checked BEFORE the auto-batch switch: a non-launched brand
+    // must fall to manual regardless of the automatic-lane toggle.
+    const gate = await resolveEffectivePayoutGate(brandId, { fresh: true });
+    if (!gate.wiseAllowed) return "LEGACY_MANUAL";
     // INDEPENDENT rail — the brand's OWN Wise balance. Must NOT consult
     // stripeConnectEnabled; it is gated solely by the Wise admin kill switch.
     if (!(await getWisePayoutsEnabled({ fresh: true }))) return "LEGACY_MANUAL";

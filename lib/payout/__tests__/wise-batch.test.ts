@@ -49,9 +49,16 @@ const mockGetWiseAutoBatchEnabled = vi.hoisted(() =>
 const mockGetWiseAllSendsEnabled = vi.hoisted(() =>
   vi.fn(async (..._a: unknown[]) => true),
 );
+// C2 (spec 3.1): runWiseBatchPayout consults the launch gate (real launch-gate.ts reads
+// this allowlist getter). Default: brand-1 IS allowlisted so the batch proceeds; a
+// dedicated test drops it to prove the batch REFUSES a de-launched brand.
+const mockGetPayoutLaunchAllowlist = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ["brand-1"]),
+);
 vi.mock("@/lib/site-settings", () => ({
   getWiseAutoBatchEnabled: (...a: unknown[]) => mockGetWiseAutoBatchEnabled(...a),
   getWiseAllSendsEnabled: (...a: unknown[]) => mockGetWiseAllSendsEnabled(...a),
+  getPayoutLaunchAllowlist: (...a: unknown[]) => mockGetPayoutLaunchAllowlist(...a),
 }));
 
 const mockAcquireBoundaryLock = vi.hoisted(() =>
@@ -179,6 +186,7 @@ beforeEach(() => {
   mockGetBalance.mockResolvedValue({ ok: true, availableUsd: 1_000_000 });
   mockGetWiseAutoBatchEnabled.mockResolvedValue(true); // auto-batch switch ON
   mockGetWiseAllSendsEnabled.mockResolvedValue(true); // emergency stop ON (sends allowed)
+  mockGetPayoutLaunchAllowlist.mockResolvedValue(["brand-1"]); // C2: brand launched
   // Default reservation decision derives from the preflighted balance vs the batch total
   // (matching the real module) so the balance-boundary tests exercise the real decline path.
   mockAcquireReservation.mockImplementation(
@@ -797,6 +805,27 @@ describe("runWiseBatchPayout — auto-batch kill switch (wiseAutoBatchEnabled)",
 
     expect(revertCalls()).toHaveLength(1);
     expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+});
+
+describe("runWiseBatchPayout — C2 launch allowlist gate", () => {
+  it("brand NOT in the launch allowlist → ZERO sends, ZERO balance read, ZERO reservation, ONE alert; the G1 revert still ran first", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+      { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
+    ]);
+    mockGetPayoutLaunchAllowlist.mockResolvedValue([]); // brand de-launched after close
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // The G1 revert of the ineligible PayPal row still ran BEFORE the gate refused the batch.
+    expect(revertCalls()).toHaveLength(1);
+    // No money path was reached: no balance read, no reservation, no send, no claim.
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockGetBalance).not.toHaveBeenCalled();
+    expect(mockAcquireReservation).not.toHaveBeenCalled();
+    expect(sentClaimCalls()).toHaveLength(0);
+    expect(alertsWithCode("WISE_BATCH_KILLED_BY_SWITCH")).toHaveLength(1);
   });
 });
 

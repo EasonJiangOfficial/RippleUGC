@@ -10,9 +10,15 @@ import { Prisma } from "@prisma/client";
 
 const mockGetStripeConnectEnabled = vi.hoisted(() => vi.fn(async () => true));
 const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
+// C2 (spec 3.1): resolvePayoutRoute now consults the launch gate (real launch-gate.ts,
+// which reads this allowlist getter). Default: brand-1 IS allowlisted so the WISE routing
+// tests below still resolve WISE_BATCH; a dedicated test drops it to prove the fail-closed
+// LEGACY_MANUAL fallback for a non-allowlisted brand.
+const mockGetAllowlist = vi.hoisted(() => vi.fn(async () => ["brand-1"]));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
+  getPayoutLaunchAllowlist: mockGetAllowlist,
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -153,6 +159,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetStripeConnectEnabled.mockResolvedValue(true);
   mockGetWisePayoutsEnabled.mockResolvedValue(true);
+  mockGetAllowlist.mockResolvedValue(["brand-1"]);
   mockUsableFunding.mockResolvedValue(true);
   mockPrisma.$transaction.mockImplementation(
     async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
@@ -274,6 +281,21 @@ describe("closePayCycle — WISE routing", () => {
     expect(stampProviders()).toContain("WISE");
     expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
     expect(mockPrepareConnect).not.toHaveBeenCalled();
+  });
+
+  it("C2: WISE brand NOT in the launch allowlist → LEGACY (no stamp, no enqueue) — fail-closed launch gate", async () => {
+    // The brand is a WISE method with a CONNECTED integration and the auto-batch switch ON,
+    // but it is NOT allowlisted → the launch gate resolves LEGACY_MANUAL, never a batch.
+    mockGetAllowlist.mockResolvedValue([]); // empty allowlist ⇒ nobody launched
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toHaveLength(0);
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
+    // Fail-closed BEFORE the auto-batch switch / integration probe: neither is consulted.
+    expect(mockPrisma.paymentIntegration.findFirst).not.toHaveBeenCalled();
+    expect(mockGetWisePayoutsEnabled).not.toHaveBeenCalled();
   });
 
   it("WISE with wisePayoutsEnabled=false → LEGACY (no stamp, no enqueue)", async () => {

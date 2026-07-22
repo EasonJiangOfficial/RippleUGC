@@ -43,6 +43,10 @@ import {
   getWiseAutoBatchEnabled,
   getWiseAllSendsEnabled,
 } from "@/lib/site-settings";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 
 interface EligiblePayout {
   paymentId: string;
@@ -538,6 +542,31 @@ export async function runWiseBatchPayout(args: {
   });
 
   if (eligible.length === 0) return; // only skipped/detached rows (now reverted)
+
+  // C2 (spec 3.1 / launch-gate.ts): FRESH launch-gate recheck at the execution boundary.
+  // A brand REMOVED from the per-brand Wise allowlist AFTER close (it was allowlisted when
+  // the cycle stamped WISE_BATCH, then de-launched) must send NOTHING now — matching the
+  // documented "runWiseBatchPayout consults the allowlist / refuses batch" contract. Halt
+  // like the auto-batch kill switch below: leave the eligible rows provider=WISE PENDING
+  // (recoverable via the operator retry once re-allowlisted), record ONE alert, return. The
+  // G1 un-stamp above already reverted ineligible rows regardless.
+  try {
+    await assertPayoutLaunchAllowed(brandId, "WISE");
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+        code: ALERT_CODES.WISE_BATCH_KILLED_BY_SWITCH,
+        message: `Wise batch for cycle ${payCycleId} was REFUSED: brand ${brandId} is NOT in the Wise launch allowlist (${err.reason}). ${eligible.length} eligible creator row(s) were left provider=WISE PENDING — nothing was sent. Add the brand back to the launch allowlist and use the cycle's "retry Wise batch" action, or pay these creators via the manual Wise lane.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, brandId, eligibleCount: eligible.length, reason: err.reason },
+      });
+      return;
+    }
+    throw err;
+  }
 
   // Codex G2(F7) + spec 3.1: FRESH AUTOMATIC-lane kill-switch recheck (the batch was
   // queued at close; the admin may have flipped `wiseAutoBatchEnabled` OFF since). This
