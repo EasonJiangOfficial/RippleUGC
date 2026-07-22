@@ -53,6 +53,7 @@ export async function PATCH(req: NextRequest) {
         id: creator.id,
         isPopular: creator.isPopular,
         popularNicheId: creator.popularNicheId,
+        popularCampaignId: creator.popularCampaignId,
         popularRank: creator.popularRank,
       },
     });

@@ -4,9 +4,17 @@ import { NextRequest, NextResponse } from "next/server";
 const requireProUserMock = vi.fn();
 const findFirstMock = vi.fn();
 const enqueueTagRefreshMock = vi.fn();
+const requireAdminMock = vi.fn();
 
 vi.mock("@/lib/plan", () => ({
   requireProUser: () => requireProUserMock(),
+}));
+
+// Admin-only route (FIX 5 — the user-side tag UI was removed). This suite is
+// about the refresh-enqueue behavior behind that gate, so default to an
+// authenticated admin passing through.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: () => requireAdminMock(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -25,6 +33,7 @@ import { POST } from "@/app/api/refresh/tags/[id]/refresh/route";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
   requireProUserMock.mockResolvedValue({ userId: "user-1", error: null });
   findFirstMock.mockResolvedValue({ id: "tag-1", name: "Competitors" });
   enqueueTagRefreshMock.mockResolvedValue({

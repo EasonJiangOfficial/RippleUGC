@@ -720,6 +720,9 @@ model Campaign {
   sponsoredClicks       SponsoredCampaignClick[]
   editTasks             EditTask[]
   campaignTrendAlerts   CampaignTrendAlert[]
+  // Popular Creators admin shortcut — PublicCreator rows assigned to this
+  // campaign via "Assign to campaign…" (lib/inspiration/popular-creators.ts).
+  popularCreators       PublicCreator[]          @relation("PopularCreatorCampaign")
 
   // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
   // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
@@ -1482,6 +1485,15 @@ model PublicCreator {
   isPopular           Boolean   @default(false)
   popularNicheId      String?
   popularRank         Int       @default(0)
+  // The campaign this creator was assigned to via the admin "Assign to
+  // campaign…" shortcut (lib/inspiration/popular-creators.ts:setCreatorPopular).
+  // Provenance only — popularNicheId (derived from this campaign at assign
+  // time) is what actually drives which members see the creator. Cleared to
+  // null whenever isPopular is turned off OR the niche is set manually
+  // instead (a manual niche pick has no campaign backing it). onDelete SetNull
+  // so a retired campaign doesn't drag the creator's popular-flag state down
+  // with it.
+  popularCampaignId   String?
   // ─── Instagram Looter2 user-id cache ────────────────────────────────────────
   // Looter2's /user-feeds endpoint requires the numeric IG user_id, NOT the
   // username. Resolving handle→id is a separate `/id?username=` call that
@@ -1497,9 +1509,11 @@ model PublicCreator {
   videos             PublicCreatorVideo[]
   refreshTargets     RefreshTarget[]
   popularNiche       Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
+  popularCampaign    Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
 
   @@unique([platform, username])
   @@index([isPopular, popularNicheId])
+  @@index([popularCampaignId])
 }
 
 model PublicCreatorVideo {

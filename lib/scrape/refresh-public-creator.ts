@@ -12,7 +12,8 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { fetchInstagramCreatorPostsViaRapidApiWithCutoff } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
-import type { Looter2Tier } from "./looter2-budget";
+import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget";
+import { TikTokApi23BudgetExhaustedError } from "./tiktok-api23-budget";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
 import { Looter2RateLimitError } from "./looter2";
@@ -30,6 +31,33 @@ interface RefreshResult {
   error?: string;
   /** PR-B observability — which source this refresh actually used. */
   sourcedFrom?: "pfm" | "scrape";
+  /**
+   * BULK budget deferral (inspiration-fix): the provider's daily bulk budget
+   * was exhausted, so this refresh was DEFERRED — not failed. No scrapeError
+   * was stamped (no red "Couldn't fetch" chip) and lastScrapedAt was NOT
+   * advanced, so the creator keeps its oldest-first rotation priority and is
+   * re-queued by the next daily tick. Never set together with `error`, so the
+   * scrapeQueue worker (worker/scrape.ts) completes the job quietly — the
+   * same silent-deferral semantics worker/popular-creator-daily-sync.ts
+   * applies when it catches the budget gate.
+   */
+  deferred?: boolean;
+}
+
+/**
+ * User-facing scrapeError stamped for an INTERACTIVE refresh that hit the
+ * provider's daily budget: honest ("quota exhausted today"), non-scary, and
+ * explicit that no action is needed. Exported for tests + UI copy checks.
+ */
+export const INTERACTIVE_BUDGET_SCRAPE_ERROR =
+  "Daily fetch budget reached — retries automatically tomorrow";
+
+/** True when `err` is a provider daily-budget-exhausted gate throw. */
+function isBudgetExhaustedError(err: unknown): boolean {
+  return (
+    err instanceof Looter2BudgetExhaustedError ||
+    err instanceof TikTokApi23BudgetExhaustedError
+  );
 }
 
 /**
@@ -352,6 +380,55 @@ export async function refreshPublicCreator(
     };
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : "Unknown error";
+
+    // Daily-budget deferral is NOT a failure (inspiration-fix): the gate
+    // throws when the day's provider budget is spent — routine cost-control,
+    // handled exactly like worker/popular-creator-daily-sync.ts's deferral.
+    if (isBudgetExhaustedError(err)) {
+      if (tier === "bulk") {
+        // BULK (cron/rotation via scrapeQueue): defer silently. Do NOT stamp
+        // the user-visible scrapeError (no red "Couldn't fetch" chip for a
+        // routine deferral) and do NOT advance lastScrapedAt — the creator
+        // keeps its oldest-first rotation priority, so tomorrow's tick
+        // re-queues it first. The once-per-day admin alert is fired by the
+        // budget gate itself (looter2-budget / tiktok-api23-budget), not here.
+        console.warn(
+          `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+            `bulk budget exhausted — deferring to the next daily tick (${errMsg})`,
+        );
+        return {
+          creatorId: creator.id,
+          username: creator.username,
+          platform: creator.platform,
+          videosFound: 0,
+          deferred: true,
+        };
+      }
+
+      // INTERACTIVE (user clicked something): the user SHOULD see an honest
+      // outcome — stamp a friendly quota message instead of the raw gate
+      // error. lastScrapedAt still advances (preserves the 5-min re-scrape
+      // cache and stops the "Fetching videos…" spinner).
+      console.warn(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `interactive budget exhausted (${errMsg})`,
+      );
+      await prisma.publicCreator.update({
+        where: { id: creator.id },
+        data: {
+          lastScrapedAt: new Date(),
+          scrapeError: INTERACTIVE_BUDGET_SCRAPE_ERROR,
+        },
+      });
+      return {
+        creatorId: creator.id,
+        username: creator.username,
+        platform: creator.platform,
+        videosFound: 0,
+        error: INTERACTIVE_BUDGET_SCRAPE_ERROR,
+      };
+    }
+
     console.error(
       `[PublicCreator Refresh] ${creator.platform} @${creator.username} failed:`,
       errMsg,
