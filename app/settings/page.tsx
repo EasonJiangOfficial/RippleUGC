@@ -15,20 +15,25 @@
  * reach it while every editor/VA confinement stays intact. The legacy
  * /brand/settings and /community/settings routes now redirect here server-side.
  *
- * FACET GATES (owner-centric — mirrors the Sidebar isBrand/isCommunity model):
+ * FACET GATES (manage-centric — mirrors the Sidebar isBrand/isCommunity model):
  *  - creator/account group: EVERY non-brand session (classic creators, coaches,
  *    staff — the same account settings they see on /settings today) PLUS a
  *    creator-ENABLED brand/community owner (dual account). A non-enabled BRAND
  *    owner therefore gets ONLY their org group.
- *  - brand group / community group: the org OWNER only, keyed on OWNERSHIP not
- *    primary role (#71 dual-account fix). sessionOwnsBrandOrg /
- *    sessionOwnsCommunityOrg admit the org's own record (role BRAND, split by
- *    orgType) AND a creator-primary session (role !== BRAND) that holds an OWNER
- *    membership seat on a brand/community org — so a dual account (creator side +
- *    an owned org) sees creator + its owned org group(s) together. NON-owner
- *    staff seats (VA / editor / manager / coach) never qualify: their membership
- *    role is not "OWNER", so staff confinement holds exactly as the old
- *    role==="BRAND" AND did.
+ *  - brand group / community group: whoever may MANAGE the org, keyed on the
+ *    org's API grant (OWNER|MANAGER) rather than primary role (#71 dual-account
+ *    fix, round 2). sessionManagesBrandOrg / sessionManagesCommunityOrg admit the
+ *    org's own record (role BRAND, split by orgType) AND a creator-primary
+ *    session (role !== BRAND) holding an OWNER or MANAGER seat on a
+ *    brand/community org — the real populated dual account (a creator ASSIGNED to
+ *    a brand/community) — so it sees creator + that org group together. The gate
+ *    matches the API layer on the COMMUNITY surface and the shared org routes
+ *    (requireOrgSession, lib/brand-auth.ts — manager-ok): a MANAGER can save
+ *    those. On the BRAND surface the match is partial — several cards are
+ *    OWNER-only server-side (brand settings PATCH + delete → requireBrandOwner),
+ *    so a manager sees them but they are read-only-in-effect (403 on save); a
+ *    known follow-up. EDITOR / HEAD_EDITOR / VA staff seats never qualify (staff
+ *    confinement); a missing orgType claim fails closed.
  *  - CreatorAccountCard (the dual-account opt-out): a creator-ENABLED org owner
  *    only. It is the DISABLE home; the enable home is the sidebar "Add creator
  *    account" button, which hides itself once enabled — so the two never overlap.
@@ -40,8 +45,8 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import {
-  sessionOwnsBrandOrg,
-  sessionOwnsCommunityOrg,
+  sessionManagesBrandOrg,
+  sessionManagesCommunityOrg,
 } from "@/lib/team/workspace";
 
 /** The minimal session-user shape the facet gates read. */
@@ -72,14 +77,20 @@ export default function SettingsPage() {
   // that does NOT get it.
   const showCreator =
     !!user && (role !== "BRAND" || user.isCreatorEnabled === true);
-  // Owner-only, keyed on ORG OWNERSHIP rather than primary role (#71 dual-account
-  // fix). A creator-primary account that OWNS a brand/community org (an OWNER
-  // membership seat) now sees that org group, so a dual account gets creator +
-  // its owned org group(s) together. NON-owner staff seats (VA / editor /
-  // manager / coach) still never qualify — sessionOwns*Org requires an OWNER
-  // membership, which no delegated seat carries — so staff confinement holds.
-  const showBrand = sessionOwnsBrandOrg(user);
-  const showCommunity = sessionOwnsCommunityOrg(user);
+  // Keyed on who may MANAGE the org (OWNER or MANAGER) rather than primary role
+  // (#71 dual-account fix, round 2). The two populated "dual account" shapes:
+  //   (a) a creator ASSIGNED to a brand/community — a MANAGER seat — and
+  //   (b) a brand/community owner who enabled a creator account (role BRAND)
+  // both now see their org group. On the COMMUNITY surface and the shared org
+  // routes this matches the API layer (requireOrgSession → teamRole OWNER|MANAGER,
+  // manager-ok), so a manager can actually save. On the BRAND surface the match
+  // is partial: brand settings PATCH + delete are OWNER-only server-side
+  // (requireBrandOwner → 403 for managers), so those cards render read-only-in-
+  // effect for a manager — a known follow-up, not a gate defect. EDITOR /
+  // HEAD_EDITOR / VA staff seats still never qualify — sessionManages* excludes
+  // them — so staff confinement holds; a missing orgType fails closed.
+  const showBrand = sessionManagesBrandOrg(user);
+  const showCommunity = sessionManagesCommunityOrg(user);
   // Disable-home for the creator opt-in — only when already enabled.
   const showCreatorAccountCard = role === "BRAND" && user?.isCreatorEnabled === true;
 

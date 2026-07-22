@@ -1,14 +1,14 @@
 /**
  * Dynamic label for the brand "Close Cycle" button.
  *
- * The button should promise "+ Pay Creators" ONLY when closing the cycle will
- * actually trigger automatic Stripe Connect payouts — i.e. BOTH:
- *   (a) the global admin toggle (SiteSettings.stripeConnectEnabled) is ON, AND
- *   (b) THIS brand routes through Connect: it has an ACTIVE Connect funding
- *       source (the same signal BrandFundingSection uses).
+ * The button should promise "and Pay" ONLY when closing the cycle will
+ * actually trigger automatic payouts — Stripe Connect auto-debit or a Wise
+ * batch send from the brand's Wise balance. Both are covered by
+ * `routeAutoPays` below (Codex F7).
  *
- * When either is false the brand still pays each creator manually (PayPal/Wise
- * via Pay Now afterward), so the button must read the plain "Close Cycle".
+ * When neither applies, the brand still pays each creator manually (PayPal/
+ * Wise via Pay Now afterward), so the button must read the plain
+ * "Close Cycle".
  *
  * The per-brand signal is derived from the GET /api/stripe/connect/funding-source
  * probe: a non-OK response means the global toggle is OFF (the endpoint 404s),
@@ -26,9 +26,16 @@ export function deriveConnectAutoPay(probe: FundingSourceProbe): boolean {
   return probe.ok && probe.status === "ACTIVE";
 }
 
-/** The close-cycle button label for the given auto-pay readiness. */
+/**
+ * WISE-DESIGN-SPEC 4.1 / 7.1 (CTA copy contract, Codex G2 fix): the
+ * close-cycle button label for the given auto-pay readiness.
+ *
+ * MUST be exactly "Close and Pay Cycle" when `willAutoPay` is true, and
+ * exactly "Close Cycle" otherwise. The old "Close Cycle + Pay Creators"
+ * string is retired everywhere.
+ */
 export function closeCycleButtonLabel(willAutoPay: boolean): string {
-  return willAutoPay ? "Close Cycle + Pay Creators" : "Close Cycle";
+  return willAutoPay ? "Close and Pay Cycle" : "Close Cycle";
 }
 
 /**
@@ -42,11 +49,31 @@ export type ResolvedPayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
  * Codex F7: does the RESOLVED route auto-pay creators at close? BOTH Connect
  * (bank auto-debit) and the Wise batch (from the brand's Wise balance) do; the
  * legacy/manual fallback does not. The close-cycle button label must reflect
- * this — a WISE_BATCH-routed brand must see "Close Cycle + Pay Creators", not the
+ * this — a WISE_BATCH-routed brand must see "Close and Pay Cycle", not the
  * plain "Close Cycle" the Connect-only signal produced.
  */
 export function routeAutoPays(route: ResolvedPayoutRoute): boolean {
   return route === "CONNECT" || route === "WISE_BATCH";
+}
+
+/**
+ * §4.1 row 5 (wave-2.5 addendum item 9): the button-label auto-pay signal must also account
+ * for the previewed AMOUNTS. `routeAutoPays` alone keys purely on the route TYPE, so a
+ * zero-eligible WISE_BATCH close (no creator is Wise-payable) or a zero-debit CONNECT close
+ * (no fundable creator ⇒ no ACH debit) would still render "Close and Pay Cycle" ENABLED even
+ * though NOBODY is paid — the exact truthfulness bug this closes. A close only auto-pays when
+ * money will actually move: WISE_BATCH needs ≥1 eligible creator; CONNECT needs a positive
+ * total debit. This mirrors the zero-eligible / zero-debit "Close Cycle" row of
+ * {@link resolveCloseCycleState}, so the modal label agrees with the full state resolver.
+ */
+export function routeAutoPaysWithAmounts(
+  route: ResolvedPayoutRoute,
+  amounts: { eligibleCount: number; totalDebitCents: number },
+): boolean {
+  if (!routeAutoPays(route)) return false;
+  if (route === "WISE_BATCH") return amounts.eligibleCount > 0;
+  // CONNECT — only auto-pays when the ACH debit is positive.
+  return amounts.totalDebitCents > 0;
 }
 
 /**
@@ -63,4 +90,111 @@ export function manualPayoutRemainderLine(
   if (!Number.isFinite(ineligibleCount) || ineligibleCount <= 0) return null;
   const noun = ineligibleCount === 1 ? "creator" : "creators";
   return `${ineligibleCount} ${noun} using other payout methods will remain for manual payout.`;
+}
+
+/**
+ * WISE-DESIGN-SPEC 4.1: the balance readiness of a WISE_BATCH preview.
+ * `sufficient` is the only state that may enable the "Close and Pay Cycle"
+ * CTA; `insufficient` and `unknown` must both disable it.
+ */
+export type WiseBalanceState = "sufficient" | "insufficient" | "unknown";
+
+/**
+ * Which body-copy template the close-confirm modal should render for a
+ * resolved close-cycle state. The modal owns the actual copy strings; this
+ * key is a stable, testable seam between the resolver and the presentation
+ * layer so tests can assert *which* message applies without duplicating the
+ * literal body text here.
+ */
+export type CloseCycleBodyCopyKey =
+  | "legacyManual"
+  | "connectReady"
+  | "wiseSufficient"
+  | "wiseInsufficientOrUnknown"
+  | "zeroEligible"
+  | "previewError";
+
+/** Input to `resolveCloseCycleState` — the server-resolved preview facts. */
+export interface CloseCycleStateInput {
+  /** The server-resolved payout route, or null when unresolved (e.g. still loading / never previewed). */
+  route: ResolvedPayoutRoute | null;
+  /** Count of creators eligible for automatic payout in this cycle. */
+  eligibleCount: number;
+  /** Total amount (in cents) that would be auto-debited/sent at close. */
+  totalDebitCents: number;
+  /** WISE_BATCH balance readiness; irrelevant for other routes. */
+  balanceState?: WiseBalanceState;
+  /** True when the funding preview failed to load/resolve. */
+  previewError: boolean;
+}
+
+/** The resolved close-cycle button + body-copy state for the confirm modal. */
+export interface CloseCycleState {
+  label: string;
+  enabled: boolean;
+  bodyCopyKey: CloseCycleBodyCopyKey;
+}
+
+/**
+ * WISE-DESIGN-SPEC 4.1: the full close-confirm modal state resolver.
+ *
+ * Copy and enablement are chosen from the **server-resolved route +
+ * balanceState**, never from the brand's chosen rail, and a payable preview
+ * is never silently downgraded to close-only. Table (spec 4.1):
+ *
+ *  - `LEGACY_MANUAL`                              -> "Close Cycle", enabled
+ *  - `CONNECT`, totalDebitCents > 0                -> "Close and Pay Cycle", enabled
+ *  - `WISE_BATCH`, eligibleCount > 0, sufficient    -> "Close and Pay Cycle", enabled
+ *  - `WISE_BATCH`, insufficient/unknown balance     -> "Close and Pay Cycle", DISABLED
+ *  - `WISE_BATCH`/`CONNECT`, eligibleCount=0
+ *      or totalDebitCents=0                         -> "Close Cycle", enabled
+ *  - preview error / unresolved route (null)        -> "Close and Pay Cycle", DISABLED
+ *      (never auto-pay copy)
+ */
+export function resolveCloseCycleState(
+  input: CloseCycleStateInput,
+): CloseCycleState {
+  const { route, eligibleCount, totalDebitCents, balanceState, previewError } =
+    input;
+
+  if (previewError || route === null) {
+    return {
+      label: "Close and Pay Cycle",
+      enabled: false,
+      bodyCopyKey: "previewError",
+    };
+  }
+
+  if (route === "LEGACY_MANUAL") {
+    return { label: "Close Cycle", enabled: true, bodyCopyKey: "legacyManual" };
+  }
+
+  // route is CONNECT or WISE_BATCH from here on.
+  const zeroEligible = eligibleCount <= 0 || totalDebitCents <= 0;
+  if (zeroEligible) {
+    return { label: "Close Cycle", enabled: true, bodyCopyKey: "zeroEligible" };
+  }
+
+  if (route === "WISE_BATCH") {
+    if (balanceState === "sufficient") {
+      return {
+        label: "Close and Pay Cycle",
+        enabled: true,
+        bodyCopyKey: "wiseSufficient",
+      };
+    }
+    // insufficient, unknown, or unspecified -> fail closed, never auto-pay.
+    return {
+      label: "Close and Pay Cycle",
+      enabled: false,
+      bodyCopyKey: "wiseInsufficientOrUnknown",
+    };
+  }
+
+  // route === "CONNECT"
+  return {
+    label: "Close and Pay Cycle",
+    enabled: true,
+    bodyCopyKey: "connectReady",
+  };
 }

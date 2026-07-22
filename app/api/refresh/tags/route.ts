@@ -1,8 +1,15 @@
 /**
  * GET  /api/refresh/tags — list the acting user's refresh tags
  * POST /api/refresh/tags — create a tag (name, optional color)
+ *
+ * ADMIN-ONLY (inspiration-fix / FIX 5): the user-side tag UI (the campaign
+ * InspirationSection's tag manager/picker) was removed — this route family
+ * existed solely for it. Tags remain a server-side + admin capability (the
+ * worker refresh logic that consumes them is untouched), so the family is
+ * gated behind requireAdmin rather than deleted.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import {
   resolveActingUserId,
   impersonationCookiePresent,
@@ -13,6 +20,9 @@ import { listUserRefreshTags } from "@/lib/refresh/tag-queries";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 
 export async function GET() {
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { actingUserId: userId, impersonating, error } = await resolveActingUserId();
   if (error) return error;
 
@@ -46,6 +56,9 @@ export async function GET() {
 }
 
 async function postHandler(req: NextRequest) {
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 

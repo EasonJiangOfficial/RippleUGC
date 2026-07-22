@@ -56,6 +56,9 @@ export interface WisePayoutInput {
  */
 export type WiseFundingOutcome = "COMPLETED" | "REJECTED" | "AMBIGUOUS";
 
+/** The environment a Wise send actually executed against (spec 3.5, S4). */
+export type WiseProviderEnvironment = "SANDBOX" | "LIVE";
+
 export interface WisePayoutResult {
   ok: boolean;
   transferId?: number;
@@ -67,6 +70,22 @@ export interface WisePayoutResult {
   /** G3(F4): Wise `errorCode` on a definitive funding REJECTED (e.g.
    *  "transfer.insufficient_funds"). Absent otherwise. */
   errorCode?: string;
+  /**
+   * Spec 3.5 (S4): the environment this send actually executed against — SANDBOX unless
+   * BOTH the brand integration is live AND `PAYMENT_MODE=live`. The caller persists it as
+   * the IMMUTABLE `providerEnvironment` on the Payment/PaymentTransaction so a sandbox
+   * result can never flip a live obligation and reconciliation polls by the right env.
+   * Present on every outcome after the integration loads; absent on the early
+   * not-connected / non-USD guards (no environment was chosen).
+   */
+  providerEnvironment?: WiseProviderEnvironment;
+  /**
+   * Spec 3.1/§5: the FINAL `wiseAllSendsEnabled` gate (passed via `beforeFund`) flipped
+   * OFF between transfer-create and fund, so funding was DELIBERATELY skipped. The
+   * transfer WAS created and its id is surfaced (`transferId`), so the caller leaves the
+   * row SENT + id for reconciliation — distinct from an AMBIGUOUS network failure.
+   */
+  haltedBeforeFund?: boolean;
 }
 
 interface WiseRecipient {
@@ -449,8 +468,23 @@ export interface SendWisePayoutOptions {
    * customerTransactionId, so a retry never doubles the transfer. If this hook
    * THROWS, funding is skipped and the result carries the transferId (ok:false) so
    * the caller can still persist it; it is never swallowed silently.
+   *
+   * Spec 3.5: the second argument is the environment the transfer executed against
+   * (SANDBOX|LIVE) so the caller can stamp the IMMUTABLE `providerEnvironment` at
+   * create time. Older 1-arg callbacks remain compatible.
    */
-  onTransferCreated?: (transferId: number) => Promise<void>;
+  onTransferCreated?: (
+    transferId: number,
+    environment: WiseProviderEnvironment,
+  ) => Promise<void>;
+  /**
+   * Spec 3.1/§5 — the FINAL emergency-stop gate (`wiseAllSendsEnabled`, read FRESH),
+   * re-checked immediately BEFORE funding. Return `false` to ABORT funding: the transfer
+   * was already created and its id persisted via `onTransferCreated`, so the row is left
+   * SENT for reconciliation and the result carries `haltedBeforeFund:true`. A throwing
+   * gate FAILS CLOSED (treated as `false`) — a broken kill switch must never fund.
+   */
+  beforeFund?: () => Promise<boolean>;
 }
 
 /**
@@ -465,19 +499,36 @@ export async function sendWisePayout(
   opts: SendWisePayoutOptions = {},
 ): Promise<WisePayoutResult> {
   try {
+    // Spec 6 (invariant 3, S3): USD-only. Reject a non-USD currency BEFORE any provider
+    // call — the manual `POST /api/brand/payments` currency-spoof (100,000 JPY sent as
+    // USD) must never reach Wise. `input.currency` is typed "USD", but a runtime caller
+    // (bypassing the type) could pass anything, so this is a real defense-in-depth guard.
+    if ((input.currency as string) !== "USD") {
+      return {
+        ok: false,
+        error: `Unsupported Wise payout currency "${input.currency}" — only USD is supported`,
+      };
+    }
+
     const loaded = await loadWiseIntegration(brandId);
     if (!loaded.ok) return { ok: false, error: loaded.error };
 
     const { token, profileId, live } = loaded.value;
     const base = getWiseBase(live);
+    // Spec 3.5 (S4): the ACTUAL environment this send runs against — LIVE only when the
+    // brand is live AND the app is live (getWiseBase's exact rule), else SANDBOX. Stamped
+    // immutably by the caller so a sandbox result can never flip a live obligation.
+    const providerEnvironment: WiseProviderEnvironment =
+      base === WISE_LIVE_BASE ? "LIVE" : "SANDBOX";
 
     // Step 1 — recipient
     const recipient = await createRecipient(base, token, profileId, input);
-    if (!recipient.ok) return { ok: false, error: recipient.error };
+    if (!recipient.ok)
+      return { ok: false, error: recipient.error, providerEnvironment };
 
     // Step 2 — quote
     const quote = await createQuote(base, token, profileId, input.amount, input.currency);
-    if (!quote.ok) return { ok: false, error: quote.error };
+    if (!quote.ok) return { ok: false, error: quote.error, providerEnvironment };
 
     // Step 3 — transfer (with one retry on quote expiration)
     let transfer = await createTransfer(base, token, recipient.id, quote.id, input.paymentId);
@@ -485,12 +536,12 @@ export async function sendWisePayout(
 
     if (!transfer.ok && transfer.quoteExpired) {
       const requote = await createQuote(base, token, profileId, input.amount, input.currency);
-      if (!requote.ok) return { ok: false, error: requote.error };
+      if (!requote.ok) return { ok: false, error: requote.error, providerEnvironment };
       activeQuoteId = requote.id;
       transfer = await createTransfer(base, token, recipient.id, requote.id, input.paymentId);
     }
 
-    if (!transfer.ok) return { ok: false, error: transfer.error };
+    if (!transfer.ok) return { ok: false, error: transfer.error, providerEnvironment };
 
     // Codex F3(a): persist the transferId NOW — before funding. If the caller's
     // persist throws, do NOT fund (an unfunded transfer harmlessly expires); return
@@ -498,7 +549,7 @@ export async function sendWisePayout(
     // stays recoverable rather than becoming an invisible SENT/null-id strand.
     if (opts.onTransferCreated) {
       try {
-        await opts.onTransferCreated(transfer.id);
+        await opts.onTransferCreated(transfer.id, providerEnvironment);
       } catch (hookErr: unknown) {
         const msg =
           hookErr instanceof Error
@@ -510,6 +561,31 @@ export async function sendWisePayout(
           transferId: transfer.id,
           quoteId: activeQuoteId,
           recipientId: recipient.id,
+          providerEnvironment,
+        };
+      }
+    }
+
+    // Spec 3.1/§5: the FINAL emergency-stop gate re-checked immediately BEFORE funding.
+    // The transfer is already created + its id persisted, so on an OFF (or throwing) gate
+    // we skip funding and leave the row SENT + id for reconciliation — never guessed
+    // FAILED, never funded past a flipped kill switch.
+    if (opts.beforeFund) {
+      let proceed: boolean;
+      try {
+        proceed = await opts.beforeFund();
+      } catch {
+        proceed = false; // a broken kill switch must fail CLOSED — do not fund
+      }
+      if (!proceed) {
+        return {
+          ok: false,
+          error: "Wise sending halted by the emergency stop before funding",
+          transferId: transfer.id,
+          quoteId: activeQuoteId,
+          recipientId: recipient.id,
+          providerEnvironment,
+          haltedBeforeFund: true,
         };
       }
     }
@@ -523,6 +599,7 @@ export async function sendWisePayout(
         transferId: transfer.id,
         quoteId: activeQuoteId,
         recipientId: recipient.id,
+        providerEnvironment,
         // Definitive → REJECTED (money did not move); otherwise → AMBIGUOUS
         // (outcome unknown; caller keeps the row SENT for reconciliation).
         fundingOutcome: funded.definitive ? "REJECTED" : "AMBIGUOUS",
@@ -535,6 +612,7 @@ export async function sendWisePayout(
       transferId: transfer.id,
       quoteId: activeQuoteId,
       recipientId: recipient.id,
+      providerEnvironment,
       fundingOutcome: "COMPLETED",
     };
   } catch (err: unknown) {

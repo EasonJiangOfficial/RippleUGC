@@ -2,6 +2,7 @@
  * POST /api/refresh/tags/[id]/refresh — enqueue scrape for all targets with a tag
  */
 import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { enqueueTagRefresh } from "@/lib/refresh/enqueue-tag-refresh";
@@ -10,6 +11,10 @@ import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
   const { userId, error } = await requireProUser();
   if (error) return error;
 
