@@ -58,6 +58,57 @@ describe("CreatorProgramNav · empty states", () => {
   });
 });
 
+describe("CreatorProgramNav · Communities section header", () => {
+  it("renders a 'Communities' section header above the per-community dropdowns", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    expect(await screen.findByText("Communities")).toBeTruthy();
+    expect(screen.getByText("Creator Catalyst")).toBeTruthy();
+  });
+
+  it("renders exactly one 'Communities' header even with multiple community memberships", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Communities");
+    expect(screen.getAllByText("Communities")).toHaveLength(1);
+    expect(screen.getByText("Creator Catalyst")).toBeTruthy();
+    expect(screen.getByText("Ripple Collective")).toBeTruthy();
+  });
+
+  it("renders NO 'Communities' header when the creator has zero memberships (section hidden entirely)", async () => {
+    stubPrograms([]);
+    const { container } = render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText("Communities")).toBeNull();
+    expect(container.firstChild).toBeNull();
+  });
+});
+
 describe("CreatorProgramNav · community programs", () => {
   it("renders a collapsible group labeled with the org's name, expanded by default with its tab links", async () => {
     stubPrograms([

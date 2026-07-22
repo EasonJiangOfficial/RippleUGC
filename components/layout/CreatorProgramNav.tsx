@@ -1,24 +1,24 @@
 "use client";
 
 /**
- * Creator program dropdown (leader-UX item 5, generalized from the "Creator
- * Catalyst" ask) — one labeled collapsible group per community program a
- * creator belongs to, mounted inside the Sidebar's creator nav section (see
- * `showsCreatorNav` in components/layout/Sidebar.tsx). Fetches
- * GET /api/creator/programs on mount; each group deep-links into that
- * community's member view (/community-view/[communityId]?tab=...), omitting
- * any tab the org has switched off via its roadmapEnabled/opportunitiesEnabled
- * master toggle (mirrors CommunityMemberTabs' own visible-tab logic).
+ * Communities nav section (leader-UX item 5, generalized from the "Creator
+ * Catalyst" ask) — a "Communities" section header followed by one labeled
+ * collapsible dropdown per community program a creator belongs to, mounted
+ * inside the Sidebar's creator nav section (see `showsCreatorNav` in
+ * components/layout/Sidebar.tsx). Fetches GET /api/creator/programs on
+ * mount; each dropdown deep-links into that community's member view
+ * (/community-view/[communityId]?tab=...), omitting any tab the org has
+ * switched off via its roadmapEnabled/opportunitiesEnabled master toggle
+ * (mirrors CommunityMemberTabs' own visible-tab logic).
  *
  * BRAND-orgType programs are fetched (the API is intentionally generic) but
  * NOT rendered — there is no member-facing surface for a brand program today
  * (investigated: unlike a COMMUNITY org, a brand org has no `/…-view/[id]`
  * equivalent a creator can browse). Community-only until one exists.
  *
- * Self-hides entirely (renders null) while loading, on a fetch failure, or
- * when the creator has zero community memberships — no empty "Programs"
- * header for a creator who isn't in one, matching CreatorTodoCard's
- * fail-silent-empty convention.
+ * Self-hides entirely (renders null, no "Communities" header) while loading,
+ * on a fetch failure, or when the creator has zero community memberships —
+ * matching CreatorTodoCard's fail-silent-empty convention.
  *
  * Visual pattern borrowed from components/workspace/WorkspaceAssigneeNav.tsx
  * (indented sub-list under a left border), extended with a real expand/
@@ -93,6 +93,9 @@ export function CreatorProgramNav({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div className="space-y-1">
+      <p className="mt-4 border-t border-themed px-2.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+        Communities
+      </p>
       {programs.map((program) => {
         const tabs = visibleTabsFor(program);
         const isOpen = openIds.has(program.id);

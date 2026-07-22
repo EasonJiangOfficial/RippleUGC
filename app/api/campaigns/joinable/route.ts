@@ -6,6 +6,12 @@
  * invite code needed), minus any the creator already holds (exact
  * masterCampaignId link or active same-name campaign). Private brand
  * campaigns keep the existing CODE path (/api/campaigns/connect).
+ *
+ * COMMUNITY-org masters are excluded (nav restructuring): communities are
+ * reachable exclusively through the Sidebar's Communities section
+ * (components/layout/CreatorProgramNav.tsx), never this brand-campaigns
+ * picker — joining a community stays invite-code-only
+ * (/api/campaigns/connect via the "Join Brand/Community" modal).
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -13,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { toNumOrNull } from "@/lib/money";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /** Coerce the Json viewBonuses column into a clean [{views,bonus}] array. */
 function parseViewBonuses(raw: unknown): { views: number; bonus: number }[] {
@@ -80,7 +87,7 @@ export async function GET() {
         cpmViewUnit: true,
         cpmCapViews: true,
         niche: { select: { id: true, name: true } },
-        brand: { select: { brandName: true, name: true } },
+        brand: { select: { brandName: true, name: true, orgType: true } },
       },
       orderBy: { createdAt: "desc" },
       take: 100,
@@ -113,7 +120,10 @@ export async function GET() {
     // them (owner report 2026-07-02: "no open campaigns show up"). Self-joins
     // are instead rejected at join-time (join-campaign OWN_CAMPAIGN guard),
     // which prevents the self-relink without making the list look empty.
-    .filter((m) => !joinedMasterIds.has(m.id) && !linkedNames.has(m.name));
+    .filter((m) => !joinedMasterIds.has(m.id) && !linkedNames.has(m.name))
+    // Communities are reachable exclusively via the Sidebar's Communities
+    // section — never this open-join picker (see module docstring).
+    .filter((m) => m.brand?.orgType !== COMMUNITY_ORG_TYPE);
 
   // Sign logos in parallel so browse cards can render the master's logo, then
   // shape the picker payload (name + logo + payment + view-bonus blocks —
