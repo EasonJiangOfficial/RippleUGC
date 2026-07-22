@@ -79,3 +79,23 @@ export function logOAuthFailure(x: OAuthFailureLog): void {
   };
   console.warn("[oauth]", JSON.stringify(record));
 }
+
+/**
+ * Map a callback's terminal `reason`/error slug to its telemetry branch, so the
+ * existing fail helpers (tiktokFail / youtubeFail / redirectFail / PFM failUrl)
+ * emit a consistent `evt=oauth_failure` line without each site hand-picking a
+ * branch. Unknown slugs fall back to `token_exchange_failed` (the generic
+ * "connect couldn't complete" bucket).
+ */
+export function branchForReason(reason: string): OAuthFailureBranch {
+  const r = reason.toLowerCase();
+  if (r === "session_expired") return "session_absent";
+  if (r === "provider_mismatch") return "provider_mismatch";
+  if (r === "account_in_use") return "account_in_use";
+  if (r === "wrong_platform") return "wrong_platform";
+  if (r.includes("no_channel")) return "no_channel";
+  if (r.includes("invalid_state") || r.includes("invalid_campaign"))
+    return "invalid_state";
+  if (r.includes("denied")) return "provider_denied";
+  return "token_exchange_failed";
+}

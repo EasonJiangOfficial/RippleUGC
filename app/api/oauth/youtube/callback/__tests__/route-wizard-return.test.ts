@@ -11,8 +11,8 @@
  * The existing sibling route.test.ts covers the pure extracted logic; this file
  * exercises the REAL handler for the cookie routing the pure test can't reach.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
 
 vi.mock("next/server", async () => {
   const actual =
@@ -261,5 +261,48 @@ describe("GET /api/oauth/youtube/callback — wizard-return matrix (NEW-2)", () 
     const body = await res.text();
     expect(body).toContain("/accounts?error=youtube_denied");
     expect(body).not.toContain("evil.com");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Session-absent: the direct YouTube callback used to `return error` (a bare
+ * JSON 401). It must now degrade gracefully, transport-aware.
+ * ------------------------------------------------------------------ */
+describe("youtube/callback — session absent degrades gracefully (no bare 401)", () => {
+  function sessionAbsent() {
+    return {
+      session: null,
+      userId: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockVerifyOAuthNonce.mockResolvedValue(true);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("redirect transport → 302 to /login (not a bare JSON 401)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    const res = await GET(
+      makeReq({ code: "x", state: "n" }, { oauth_transport: "redirect" }),
+    );
+    expect(res.status).not.toBe(401);
+    expect([302, 303, 307]).toContain(res.status);
+    expect(res.headers.get("location")).toContain("/login");
+  });
+
+  it("popup transport → session_expired bridge (not a bare JSON 401)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    const res = await GET(
+      makeReq({ code: "x", state: "n" }, { oauth_transport: "popup" }),
+    );
+    const body = await res.text();
+    expect(body).toContain("session_expired");
+    expect(body).not.toContain('"error":"Unauthorized"');
   });
 });

@@ -10,7 +10,10 @@ import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
-import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import {
+  popupCloseOrRedirect,
+  sessionExpiredResponse,
+} from "@/lib/oauth-callback";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -20,7 +23,17 @@ export async function GET(req: NextRequest) {
   // user can't connect Drive credentials — matches the requireProUser gate on
   // the drive-watch POST/PATCH routes.
   const { userId, error } = await requireProUser();
-  if (error) return error;
+  if (error) {
+    // Session-absent (401) is the "nothing happens" case — degrade gracefully
+    // (transport-aware) instead of stranding the popup on a bare JSON 401. A
+    // plan denial (403) / other is a REAL authz outcome and keeps its existing
+    // JSON response (a Free user cannot reach this callback without a mid-flow
+    // downgrade, and the drive-watch routes gate the same way).
+    if (error.status === 401) {
+      return sessionExpiredResponse(req, "google-drive", "/campaigns");
+    }
+    return error;
+  }
 
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");

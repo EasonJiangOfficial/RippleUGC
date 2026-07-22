@@ -15,7 +15,8 @@ import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
-import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
+import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
@@ -48,6 +49,7 @@ interface YouTubeChannel {
  * redirect). Clears the one-shot cookie either way.
  */
 function youtubeFail(req: NextRequest, reason: string): import("next/server").NextResponse {
+  logOAuthFailure({ branch: branchForReason(reason), platform: "youtube", reason });
   const base = readWizardReturnCookie(req) ?? "/accounts";
   const sep = base.includes("?") ? "&" : "?";
   const res = popupCloseOrRedirect(
@@ -70,7 +72,10 @@ export const GET = withRouteAlerts(
 
 async function youtubeCallbackHandler(req: NextRequest) {
   const { session, userId, error } = await requireSession();
-  if (error) return error;
+  if (error) {
+    // Session absent → degrade gracefully (transport-aware) instead of a bare 401.
+    return sessionExpiredResponse(req, "youtube", "/api/oauth/youtube");
+  }
 
   // Defense in depth: only reviewers reach this direct callback. USER and
   // ADMIN are routed to Post for Me's hosted OAuth (see /api/oauth/youtube),

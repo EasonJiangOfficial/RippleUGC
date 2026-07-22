@@ -12,8 +12,8 @@
  * readWizardReturnCookie, isReviewer, the alert wrapper. Mocked: session,
  * token/profile HTTP, prisma, and the post-success side-effects.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
 
 vi.mock("next/server", async () => {
   const actual =
@@ -275,5 +275,43 @@ describe("GET /api/oauth/tiktok/callback — wizard-return matrix (NEW-2)", () =
     const body = await res.text();
     expect(body).toContain("/accounts?error=tiktok_denied");
     expect(body).not.toContain("evil.com");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Session-absent: the direct TikTok callback used to `return error` (a bare
+ * JSON 401) — stranding the tab. It must now degrade gracefully, transport-aware
+ * (matching the Instagram callback).
+ * ------------------------------------------------------------------ */
+describe("tiktok/callback — session absent degrades gracefully (no bare 401)", () => {
+  function sessionAbsent() {
+    return {
+      session: null,
+      userId: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("redirect transport → 302 to /login (not a bare JSON 401)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    const res = await GET(
+      makeReq({ code: "x" }, { oauth_transport: "redirect" }),
+    );
+    expect(res.status).not.toBe(401);
+    expect([302, 303, 307]).toContain(res.status);
+    expect(res.headers.get("location")).toContain("/login");
+  });
+
+  it("popup transport → session_expired bridge (not a bare JSON 401)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    const res = await GET(makeReq({ code: "x" }, { oauth_transport: "popup" }));
+    const body = await res.text();
+    expect(body).toContain("session_expired");
+    expect(body).not.toContain('"error":"Unauthorized"');
   });
 });

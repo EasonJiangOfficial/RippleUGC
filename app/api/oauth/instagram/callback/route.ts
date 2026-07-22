@@ -19,7 +19,8 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
-import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
+import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
@@ -69,6 +70,7 @@ function asNumber(value: unknown): number | null {
 }
 
 function redirectFail(req: NextRequest, reason: string): NextResponse {
+  logOAuthFailure({ branch: branchForReason(reason), platform: "instagram", reason });
   // Account-level wizard connects carry a validated wizard_return cookie — send
   // FAILURES back to the wizard WITH the error code (matching the post-for-me
   // failUrl pattern) so a mobile / popup-blocked creator sees why and can retry
@@ -235,7 +237,11 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
     console.error(
       "[ig-oauth/callback] Session expired during OAuth flow — popup will redirect to /login",
     );
-    return redirectFail(req, "session_expired");
+    // Transport-aware graceful exit: redirect ⇒ 302 /login (resume), popup ⇒
+    // session_expired bridge. Honors a wizard return for the visible-error base.
+    return sessionExpiredResponse(req, "instagram", "/api/oauth/instagram", {
+      returnBase: readWizardReturnCookie(req) ?? undefined,
+    });
   }
 
   // Defense in depth: only reviewers should land here. USER/ADMIN are
