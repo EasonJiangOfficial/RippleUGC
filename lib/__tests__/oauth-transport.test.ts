@@ -10,7 +10,7 @@
  * request), the cookie is httpOnly + Lax (survives the cross-site OAuth bounce)
  * and short-lived.
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import {
   OAUTH_TRANSPORT_PARAM,
@@ -91,13 +91,4 @@ describe("readOAuthTransportCookie", () => {
       "popup",
     );
   });
-});
-
-let ORIGINAL_NODE_ENV: string | undefined;
-beforeEach(() => {
-  ORIGINAL_NODE_ENV = process.env.NODE_ENV;
-});
-afterEach(() => {
-  if (ORIGINAL_NODE_ENV === undefined) delete process.env.NODE_ENV;
-  else process.env.NODE_ENV = ORIGINAL_NODE_ENV;
 });
