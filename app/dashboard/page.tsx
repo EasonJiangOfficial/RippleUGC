@@ -1069,7 +1069,7 @@ export default function DashboardPage() {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Top Videos — interactive (brand/community parity): owns its
               Day/Week/Month/All/Custom range tabs, views/recent sort +
-              "Show more" pagination via /api/dashboard/top-videos; the seed
+              Prev/Next page pagination via /api/dashboard/top-videos; the seed
               is the all-time first page fetched alongside the payload. */}
           <BrandTopVideos
             key={`tv-${refreshNonce}`}
@@ -1086,7 +1086,7 @@ export default function DashboardPage() {
           {/* Latest Posts — the creator's newest posts (postedAt desc), NOT
               de-duped: IG + TikTok copies are separate rows by design. Shared
               section pointed at /api/dashboard/latest-posts with its own
-              "View All"/Show-more cursor. */}
+              Prev/Next page pager over the server cursor. */}
           <LatestPostsSection
             key={`lp-${refreshNonce}`}
             fetchLatestPosts={fetchLatestPosts}

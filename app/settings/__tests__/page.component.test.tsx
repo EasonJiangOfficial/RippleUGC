@@ -57,6 +57,16 @@ const ownsCommunity = { brandId: "org-c", role: "OWNER", orgType: "COMMUNITY" };
 const ownsBrand = { brandId: "org-b", role: "OWNER", orgType: "BRAND" };
 const vaOfCommunity = { brandId: "org-c", role: "VA", orgType: "COMMUNITY" };
 const editorOfBrand = { brandId: "org-b", role: "EDITOR", orgType: "BRAND" };
+// MANAGER seats — the real, populated dual-account shape (case (a)): a creator
+// assigned to a brand/community. requireOrgSession already grants these teamRole
+// MANAGER, so the org-settings APIs accept them; the UI must now show the group.
+const managesBrand = { brandId: "org-b", role: "MANAGER", orgType: "BRAND" };
+const managesCommunity = {
+  brandId: "org-c",
+  role: "MANAGER",
+  orgType: "COMMUNITY",
+};
+const card = () => !!screen.queryByTestId("creator-account-card");
 
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
@@ -168,5 +178,71 @@ describe("/settings facet groups — visibility keys on ownership", () => {
     const g = groups();
     expect(g.brand).toBe(false);
     expect(g.community).toBe(false);
+  });
+
+  it("9. creator assigned to a brand as MANAGER (case (a)) → creator + brand groups render", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [managesBrand],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(true);
+    expect(g.brand).toBe(true);
+    expect(g.community).toBe(false);
+  });
+
+  it("10. creator assigned to a community as MANAGER (case (a)) → creator + community groups render", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [managesCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(true);
+    expect(g.community).toBe(true);
+    expect(g.brand).toBe(false);
+  });
+
+  it("11. creator-enabled BRAND owner (case (b)) → creator group + CreatorAccountCard + brand group", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "BRAND",
+      isCreatorEnabled: true,
+      teamMemberships: [],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(true);
+    expect(g.brand).toBe(true);
+    expect(g.community).toBe(false);
+    expect(card()).toBe(true);
+  });
+
+  it("12. BRAND owner WITHOUT creator-enabled → org group ONLY (no creator group, no card)", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "BRAND",
+      isCreatorEnabled: false,
+      teamMemberships: [],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(false);
+    expect(g.brand).toBe(true);
+    expect(g.community).toBe(false);
+    expect(card()).toBe(false);
+  });
+
+  it("13. MANAGER of a community who is ALSO assigned to a brand → BOTH org groups render", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [managesBrand, managesCommunity],
+    });
+    render(<SettingsPage />);
+    const g = groups();
+    expect(g.creator).toBe(true);
+    expect(g.brand).toBe(true);
+    expect(g.community).toBe(true);
   });
 });

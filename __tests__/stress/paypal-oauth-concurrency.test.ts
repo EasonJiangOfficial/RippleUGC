@@ -52,6 +52,26 @@ vi.mock("@/lib/brand-auth", () => ({
   requireBrandOwner: () => mockRequireBrandSession(),
 }));
 
+// ─── PayPal launch gate + impersonation guard ───────────────────────────────
+// Production keeps PayPal UNCONDITIONALLY launch-blocked (non-negotiable 12):
+// the start/callback routes now call guardAdminImpersonation + a fail-closed
+// assertPayoutLaunchAllowed(brandId, "PAYPAL") ABOVE the OAuth logic. This suite
+// stresses the concurrency/idempotency of that OAuth logic, so we mock the gate
+// OPEN and the impersonation guard to "not impersonating" — the gate-blocked 403
+// assertions live in the routes' own unit tests. vi.clearAllMocks() (below)
+// preserves these implementations.
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: vi.fn(async () => null),
+}));
+vi.mock("@/lib/payout/launch-gate", async (importActual) => {
+  const actual =
+    await importActual<typeof import("@/lib/payout/launch-gate")>();
+  return {
+    ...actual,
+    assertPayoutLaunchAllowed: vi.fn(async () => undefined),
+  };
+});
+
 // ─── Mock Prisma with in-memory store enforcing the unique constraint ──────
 const store = vi.hoisted(() => ({
   // key = `${brandId}:${provider}` — simulates the compound unique index

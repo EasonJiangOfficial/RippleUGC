@@ -11,13 +11,37 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
-import { wiseTestConnection } from "@/lib/payout/wise-client";
+import { wiseResolveProfileSelection } from "@/lib/payout/wise-client";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 import { blockIfCommunityOrg } from "@/lib/community";
 
 const wiseSaveSchema = z.object({
   apiToken: z.string().trim().min(1, "API token is required"),
   live: z.boolean().optional().default(false),
+  // Explicit profile selection (G13). Optional on the first POST — when the
+  // token exposes multiple business profiles the route replies 409 with the
+  // candidate list and the client re-POSTs with the chosen id.
+  wiseProfileId: z.number().int().optional(),
 });
+
+/**
+ * Maps a thrown launch-gate block to a 403 with the machine-readable reason.
+ * Re-throws anything else. The gate is fail-closed: WISE is allowed only for an
+ * allowlisted brand, so a gated-off brand returns here BEFORE any decrypt or
+ * Wise provider call (zero provider work on a blocked call).
+ */
+function launchBlockedResponse(err: unknown): NextResponse | null {
+  if (err instanceof PayoutLaunchBlockedError) {
+    return NextResponse.json(
+      { error: err.message, reason: err.reason },
+      { status: 403 },
+    );
+  }
+  return null;
+}
 
 export async function POST(req: NextRequest) {
   const { brandId, teamRole, error } = await requireBrandSession();
@@ -39,6 +63,16 @@ export async function POST(req: NextRequest) {
   const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
 
+  // Server-side rollout gate (spec 3.1). Fail-closed BEFORE any credential
+  // decrypt or Wise provider call — a gated-off brand does zero provider work.
+  try {
+    await assertPayoutLaunchAllowed(brandId!, "WISE");
+  } catch (err) {
+    const blocked = launchBlockedResponse(err);
+    if (blocked) return blocked;
+    throw err;
+  }
+
   let raw: unknown;
   try {
     raw = await req.json();
@@ -54,10 +88,43 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { apiToken, live } = parsed.data;
+  const { apiToken, live, wiseProfileId } = parsed.data;
 
-  const testResult = await wiseTestConnection(apiToken, live);
-  if (!testResult.ok) {
+  // Environment isolation (spec 6.4, config surface): a LIVE deployment must not
+  // store sandbox payout credentials — reject `live:false` here before any
+  // provider call so real obligations can never be wired to a sandbox account.
+  if (process.env.PAYMENT_MODE === "live" && !live) {
+    return NextResponse.json(
+      {
+        error:
+          "This is a live deployment — connect live Wise credentials (sandbox mode is not allowed here).",
+      },
+      { status: 400 },
+    );
+  }
+
+  const resolution = await wiseResolveProfileSelection(
+    apiToken,
+    live,
+    wiseProfileId,
+  );
+
+  if (!resolution.ok) {
+    // Multiple business profiles (or an unmatched id): NOT an error — the client
+    // must present the candidate list and re-POST with an explicit wiseProfileId.
+    // Persist nothing (no ERROR row) so a pending selection never flips status.
+    if (resolution.needsSelection) {
+      return NextResponse.json(
+        {
+          error: resolution.error,
+          needsProfileSelection: true,
+          profiles: resolution.profiles,
+        },
+        { status: 409 },
+      );
+    }
+
+    // Genuine failure: bad/unreachable token, no profiles, or PERSONAL-only.
     await prisma.paymentIntegration.upsert({
       where: {
         brandId_provider: { brandId: brandId!, provider: "WISE" },
@@ -65,18 +132,18 @@ export async function POST(req: NextRequest) {
       update: {
         status: "ERROR",
         lastTestedAt: new Date(),
-        lastError: testResult.error.slice(0, 500),
+        lastError: resolution.error.slice(0, 500),
       },
       create: {
         brandId: brandId!,
         provider: "WISE",
         status: "ERROR",
         lastTestedAt: new Date(),
-        lastError: testResult.error.slice(0, 500),
+        lastError: resolution.error.slice(0, 500),
         wiseLive: live,
       },
     });
-    return NextResponse.json({ error: testResult.error }, { status: 400 });
+    return NextResponse.json({ error: resolution.error }, { status: 400 });
   }
 
   const encryptedToken = encrypt(apiToken);
@@ -89,7 +156,11 @@ export async function POST(req: NextRequest) {
     update: {
       status: "CONNECTED",
       wiseApiToken: encryptedToken,
-      wiseProfileId: testResult.profileId,
+      // Persist the EXPLICITLY selected profile (id + display name + type) so
+      // every subsequent balance/quote/transfer call binds to the same account.
+      wiseProfileId: resolution.profileId,
+      wiseProfileName: resolution.profileName,
+      wiseProfileType: resolution.profileType,
       wiseLive: live,
       connectedAt: now,
       lastTestedAt: now,
@@ -100,7 +171,9 @@ export async function POST(req: NextRequest) {
       provider: "WISE",
       status: "CONNECTED",
       wiseApiToken: encryptedToken,
-      wiseProfileId: testResult.profileId,
+      wiseProfileId: resolution.profileId,
+      wiseProfileName: resolution.profileName,
+      wiseProfileType: resolution.profileType,
       wiseLive: live,
       connectedAt: now,
       lastTestedAt: now,
@@ -109,8 +182,9 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    profileId: testResult.profileId,
-    profileName: testResult.profileName,
+    profileId: resolution.profileId,
+    profileName: resolution.profileName,
+    profileType: resolution.profileType,
   });
 }
 
@@ -133,6 +207,16 @@ export async function DELETE() {
   // COMMUNITY orgs are metrics-only — no payment integrations.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
+
+  // Server-side rollout gate (spec 3.1) — connect AND disconnect are gated so a
+  // gated-off brand cannot mutate Wise config at all. Fail-closed, zero writes.
+  try {
+    await assertPayoutLaunchAllowed(brandId!, "WISE");
+  } catch (err) {
+    const blocked = launchBlockedResponse(err);
+    if (blocked) return blocked;
+    throw err;
+  }
 
   // Soft-disconnect: flip status to DISCONNECTED but RETAIN the encrypted
   // API token. Wise webhook signatures are actually verified against Wise's

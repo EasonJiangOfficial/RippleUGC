@@ -46,6 +46,13 @@ export interface ServiceHeartbeat {
   lastDurationMs?: number;
   message?: string;           // e.g. "Synced 42 posts" or error details
   nextRunAt?: string;         // ISO timestamp (estimated)
+  /**
+   * Same-day consecutive-error counter (inspiration-fix FIX 4 — see
+   * lib/inspiration-error-retry.ts). Written by `inspiration-scraper` only:
+   * 0/absent on a successful write, incremented on each same-day error write.
+   * Every other service ignores this field.
+   */
+  errorRetryCount?: number;
 }
 
 export interface AllHeartbeats {

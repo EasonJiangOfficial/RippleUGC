@@ -79,6 +79,42 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
+// C1 (spec 3.1): the manual route now calls the launch gate (allowlist) BEFORE any read/
+// decrypt, and consults the wiseAllSendsEnabled emergency stop as a pre-send gate + a
+// beforeFund hook. Mock both; the launch-gate mock exports a REAL PayoutLaunchBlockedError
+// class so the route's `instanceof` check binds to the SAME constructor.
+const { mockAssertLaunchAllowed, MockPayoutLaunchBlockedError } = vi.hoisted(() => {
+  class MockPayoutLaunchBlockedError extends Error {
+    rail: string;
+    reason: string;
+    constructor(rail: string, reason: string) {
+      super(
+        reason === "PAYPAL_BLOCKED"
+          ? "PayPal payouts are not available in this launch."
+          : `This brand is not enabled for ${rail} payouts.`,
+      );
+      this.name = "PayoutLaunchBlockedError";
+      this.rail = rail;
+      this.reason = reason;
+    }
+  }
+  return {
+    mockAssertLaunchAllowed: vi.fn(async (..._a: unknown[]) => undefined),
+    MockPayoutLaunchBlockedError,
+  };
+});
+vi.mock("@/lib/payout/launch-gate", () => ({
+  assertPayoutLaunchAllowed: (...a: unknown[]) => mockAssertLaunchAllowed(...a),
+  PayoutLaunchBlockedError: MockPayoutLaunchBlockedError,
+}));
+
+const mockGetWiseAllSendsEnabled = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => true),
+);
+vi.mock("@/lib/site-settings", () => ({
+  getWiseAllSendsEnabled: (...a: unknown[]) => mockGetWiseAllSendsEnabled(...a),
+}));
+
 // ── Import under test ──────────────────────────────────────────────────────
 import { POST } from "@/app/api/brand/payments/[id]/payout/wise/route";
 import { NextRequest, NextResponse } from "next/server";
@@ -135,6 +171,8 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
+    mockAssertLaunchAllowed.mockResolvedValue(undefined); // brand allowlisted by default
+    mockGetWiseAllSendsEnabled.mockResolvedValue(true); // emergency stop ON (sends allowed)
     mockDecrypt.mockImplementation(() =>
       JSON.stringify({ wiseEmail: "jane@example.com" }),
     );
@@ -339,6 +377,104 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
         userId: "creator-1",
         type: "PAYMENT_SENT",
       }),
+    );
+  });
+
+  // ── C1 (spec 3.1 / §6.1): launch gate + emergency-stop on the manual Wise lane ──
+  it("C1: a brand NOT in the launch allowlist is 403'd BEFORE any Payment read or decrypt", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockAssertLaunchAllowed.mockRejectedValue(
+      new MockPayoutLaunchBlockedError("MANUAL_WISE", "NOT_ALLOWLISTED"),
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.reason).toBe("NOT_ALLOWLISTED");
+    // Fail-closed BEFORE any Payment read, credential decrypt, or provider call.
+    expect(mockPrisma.payment.findFirst).not.toHaveBeenCalled();
+    expect(mockDecrypt).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("C1: the wiseAllSendsEnabled emergency stop OFF → 403 BEFORE the SENT claim, ZERO sends", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockGetWiseAllSendsEnabled.mockResolvedValue(false);
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+    // The pre-send "before transfer create" gate halts BEFORE the atomic SENT claim.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+
+  it("C1/M1: passes a beforeFund hook arming wiseAllSendsEnabled + stamps providerEnvironment on SENT", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: true,
+      transferId: 6001,
+      quoteId: "q",
+      recipientId: 7,
+      providerEnvironment: "LIVE",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(200);
+
+    // sendWisePayout received a beforeFund hook that REFLECTS the fresh emergency-stop read.
+    const opts = mockSendWisePayout.mock.calls[0][2] as {
+      beforeFund?: () => Promise<boolean>;
+    };
+    expect(typeof opts.beforeFund).toBe("function");
+    mockGetWiseAllSendsEnabled.mockResolvedValue(false);
+    await expect(opts.beforeFund!()).resolves.toBe(false);
+    mockGetWiseAllSendsEnabled.mockResolvedValue(true);
+    await expect(opts.beforeFund!()).resolves.toBe(true);
+
+    // M1/M2 (S4): providerEnvironment stamped on the Payment + PaymentTransaction.
+    expect(mockPrisma.__tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ providerEnvironment: "LIVE" }),
+      }),
+    );
+    expect(mockPrisma.__tx.paymentTransaction.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ providerEnvironment: "LIVE" }),
+      }),
+    );
+  });
+
+  it("C1: haltedBeforeFund (emergency stop flipped mid-send) → 202, row LEFT SENT, NO creator notice", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      haltedBeforeFund: true,
+      transferId: 7001,
+      providerEnvironment: "LIVE",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(202);
+    expect(body).toMatchObject({
+      ok: true,
+      status: "SENT",
+      reconciling: true,
+      halted: true,
+    });
+    // Never guessed FAILED; creator NOT notified (money unconfirmed); ops alert raised.
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "WARN", entityId: "pay-1" }),
     );
   });
 
