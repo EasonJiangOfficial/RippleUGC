@@ -659,4 +659,118 @@ describe("BrandCreatorsLeaderboard", () => {
       expect(links[0].getAttribute("href")).toBe("/settings");
     });
   });
+
+  // ── Accounts column — collapsed platform summary ───────────────────────────
+  //
+  // Unlike the community roster cards, BrandLeaderboardCreator only ever
+  // carries the AGGREGATE distinct-platform set + total connectedAccountCount
+  // (GET /api/brand/creators dedupes per-platform, no per-account handles) —
+  // there was never a chip WALL here, just a bare count. This collapses to a
+  // platform-icon + count summary and, on click, reveals each platform's full
+  // name (the fullest detail this data actually supports).
+  describe("Accounts column — collapsed platform summary", () => {
+    it("shows a collapsed summary with platform icons + count, aria-expanded false", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice"
+              ? { ...c, platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] }
+              : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      const toggle = screen.getByRole("button", {
+        name: /show connected platforms for alice/i,
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      // Collapsed: no full platform names rendered yet.
+      expect(screen.queryByText(/Instagram · TikTok · YouTube/)).toBeNull();
+    });
+
+    it("reveals the full platform names on click and flips to Hide / aria-expanded true", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice"
+              ? { ...c, platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] }
+              : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      // Re-query after the click — React re-renders the row between clicks,
+      // and a cached node reference can become stale (same convention as the
+      // sort-header tests above).
+      fireEvent.click(
+        screen.getByRole("button", { name: /show connected platforms for alice/i }),
+      );
+      const toggle = screen.getByRole("button", {
+        name: /hide connected platforms for alice/i,
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByText("Instagram · TikTok · YouTube")).toBeTruthy();
+    });
+
+    it("does not navigate the row when the accounts toggle is clicked", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "bob" ? { ...c, platforms: ["TIKTOK"] } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      const toggle = screen.getByRole("button", {
+        name: /show connected platforms for bob/i,
+      });
+      fireEvent.click(toggle);
+      expect(routerPush).not.toHaveBeenCalled();
+    });
+
+    it("expands rows independently — Alice open does not open Bob", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" || c.id === "bob"
+              ? { ...c, platforms: ["TIKTOK"] }
+              : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /show connected platforms for alice/i }),
+      );
+      expect(
+        screen
+          .getByRole("button", { name: /hide connected platforms for alice/i })
+          .getAttribute("aria-expanded"),
+      ).toBe("true");
+      expect(
+        screen
+          .getByRole("button", { name: /show connected platforms for bob/i })
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
+    });
+
+    it("renders no toggle for a creator with zero connected platforms", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" ? { ...c, platforms: [], connectedAccountCount: 0 } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: /connected platforms for alice/i }),
+      ).toBeNull();
+    });
+  });
 });
