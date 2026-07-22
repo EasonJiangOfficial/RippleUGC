@@ -43,6 +43,17 @@ const WINDOW_OPTIONS: ReadonlyArray<{ value: FormatWindow; label: string }> = [
 ];
 
 /**
+ * Fixed page size (owner 2026-07-21: "a load limit of like five formats and
+ * then add pages"). The formats API returns the full published list in one
+ * shot (no limit/offset — lib/inspiration/trending-formats.ts filters
+ * in-memory after the query), so paging here just re-slices the already-
+ * fetched list — no extra network round trip per page, matching the house
+ * Prev/Next pager idiom (BrandTopVideosSection / LatestPostsSection) but
+ * client-side instead of server-cursor-driven.
+ */
+const PAGE_SIZE = 5;
+
+/**
  * A format passes the window filter when at least one of its example videos
  * was posted within the last N days. "all" disables the filter. Formats
  * whose example videos carry no postedAt can't prove recency, so they only
@@ -75,11 +86,34 @@ export function TrendingFormatsSection({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [recencyWindow, setRecencyWindow] = useState<FormatWindow>("all");
+  // 0-based PAGE index (not an offset — the whole list is already in memory).
+  const [pageIndex, setPageIndex] = useState(0);
 
   const visibleFormats = useMemo(
     () => formats.filter((f) => formatInWindow(f, recencyWindow)),
     [formats, recencyWindow],
   );
+
+  // Back to page 1 whenever the underlying list (a fetch, e.g. a niche
+  // change) or the recency-window filter changes — a stale page index would
+  // otherwise either show a mismatched slice or fall past the new last page.
+  useEffect(() => {
+    setPageIndex(0);
+  }, [formats, recencyWindow]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleFormats.length / PAGE_SIZE));
+  // Clamped defensively — the reset effect above already keeps this in
+  // range, but a shrinking list mid-render (e.g. a fast double-click) must
+  // never index past the end.
+  const clampedPageIndex = Math.min(pageIndex, pageCount - 1);
+  const pageStart = clampedPageIndex * PAGE_SIZE;
+  const pageFormats = visibleFormats.slice(pageStart, pageStart + PAGE_SIZE);
+  const hasPrev = clampedPageIndex > 0;
+  const hasNext = pageStart + PAGE_SIZE < visibleFormats.length;
+  const pagerLabel =
+    visibleFormats.length > 0
+      ? `${pageStart + 1}–${Math.min(pageStart + PAGE_SIZE, visibleFormats.length)} of ${visibleFormats.length}`
+      : "";
 
   // Case-insensitive lookup: format name → live trend signal from the corpus.
   const signalByName = useMemo(() => {
@@ -208,16 +242,47 @@ export function TrendingFormatsSection({
           description="No formats have example videos posted in this window. Switch to “All” to see the full playbook."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {visibleFormats.map((format) => (
-            <TrendingFormatCard
-              key={format.id}
-              format={format}
-              nicheNames={nicheNames}
-              trendSignal={signalByName.get(format.name.toLowerCase())}
-            />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {pageFormats.map((format) => (
+              <TrendingFormatCard
+                key={format.id}
+                format={format}
+                nicheNames={nicheNames}
+                trendSignal={signalByName.get(format.name.toLowerCase())}
+              />
+            ))}
+          </div>
+          {/* Prev/Next PAGE pagination over the already-fetched list — fixed
+              5-per-page with a 1-based "X–Y of N" indicator, hidden when
+              everything fits on one page. */}
+          {pageCount > 1 && (
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPageIndex((i) => Math.max(0, i - 1))}
+                disabled={!hasPrev}
+                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
+              >
+                Prev
+              </button>
+              <span
+                aria-label="Trending formats page"
+                className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
+              >
+                {pagerLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPageIndex((i) => i + 1)}
+                disabled={!hasNext}
+                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
