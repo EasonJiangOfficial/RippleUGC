@@ -3189,6 +3189,11 @@ model CreatorPayoutInfo {
   brandId   String
   method    String // PAYPAL | WISE
   details   String   @db.Text // encrypted JSON: { paypalEmail?, wiseEmail?, wisePaymentLink? }
+  // Monotonic recipient-binding version (WISE-DESIGN-SPEC §3.5, §6 invariant 5):
+  // preview echoes this as payoutInfoVersion; a POST that echoes a stale version
+  // is rejected 409 before the provider claim. Persisted onto Payment /
+  // PaymentTransaction.payoutInfoVersion at send.
+  version   Int      @default(1)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
