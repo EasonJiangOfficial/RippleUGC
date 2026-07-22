@@ -37,6 +37,9 @@ const communityFields = {
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
+  // Hideable sidebar items (Settings → Sidebar Items, leader-UX item 3) — see
+  // prisma/schema.prisma User.hiddenNavItems, lib/org/hideable-nav-items.ts.
+  hiddenNavItems: true,
 } as const;
 
 const hexColor = z
@@ -72,6 +75,14 @@ const patchSchema = z.object({
   // See prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: z.boolean().optional(),
   showMemberDashboardTodos: z.boolean().optional(),
+  // Hideable sidebar items (Settings → Sidebar Items): visibility-only —
+  // never gates the underlying page, unlike the master toggles above. Owner-
+  // only (gate below), same as roadmapEnabled/alertsEnabled/
+  // opportunitiesEnabled/showMemberDashboard* — an org-wide nav decision. The
+  // hard guard against hiding dashboard/creators/settings lives in the
+  // CLIENT-side filter (components/layout/Sidebar.tsx
+  // filterOrgNavByFeatureFlags's HIDEABLE_NAV_KEYS allowlist), not here.
+  hiddenNavItems: z.array(z.string().max(50)).max(50).optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -140,7 +151,8 @@ export async function PATCH(req: NextRequest) {
       parsed.data.alertsEnabled !== undefined ||
       parsed.data.opportunitiesEnabled !== undefined ||
       parsed.data.showMemberDashboardRoadmap !== undefined ||
-      parsed.data.showMemberDashboardTodos !== undefined) &&
+      parsed.data.showMemberDashboardTodos !== undefined ||
+      parsed.data.hiddenNavItems !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(

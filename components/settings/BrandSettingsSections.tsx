@@ -35,6 +35,8 @@ import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettings
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
+import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import {
   Building2,
   Globe,
@@ -758,6 +760,12 @@ export function BrandSettingsSections() {
 
       {/* ── Features ───────────────────────────────────────────────── */}
       <FeaturesSettingsCard endpoint="/api/brand/settings" />
+
+      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
+      <SidebarItemsSettingsCard
+        endpoint="/api/brand/settings"
+        items={BRAND_HIDEABLE_NAV_ITEMS}
+      />
 
       {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
       <MemberDashboardVisibilityCard endpoint="/api/brand/settings" />

@@ -28,6 +28,8 @@ import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettings
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
+import { COMMUNITY_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -592,6 +594,12 @@ export function CommunitySettingsSections() {
       {/* showOpportunities: the Opportunities master toggle is COMMUNITY-only —
           only this community surface exposes it; the brand mount omits it. */}
       <FeaturesSettingsCard endpoint="/api/community/settings" showOpportunities />
+
+      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
+      <SidebarItemsSettingsCard
+        endpoint="/api/community/settings"
+        items={COMMUNITY_HIDEABLE_NAV_ITEMS}
+      />
 
       {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
       <MemberDashboardVisibilityCard endpoint="/api/community/settings" />

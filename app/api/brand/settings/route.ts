@@ -20,6 +20,9 @@ const brandFields = {
   // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
   showMemberDashboardRoadmap: true,
   showMemberDashboardTodos: true,
+  // Hideable sidebar items (Settings → Sidebar Items, leader-UX item 3) — see
+  // prisma/schema.prisma User.hiddenNavItems, lib/org/hideable-nav-items.ts.
+  hiddenNavItems: true,
 } as const;
 
 const patchSchema = z.object({
@@ -43,6 +46,14 @@ const patchSchema = z.object({
   // is leader-wide except for these master/visibility toggles).
   showMemberDashboardRoadmap: z.boolean().optional(),
   showMemberDashboardTodos: z.boolean().optional(),
+  // Hideable sidebar items (Settings → Sidebar Items): visibility-only —
+  // never gates the underlying page, unlike the master toggles above. The
+  // hard guard against hiding dashboard/creators/settings lives in the
+  // CLIENT-side filter (components/layout/Sidebar.tsx
+  // filterOrgNavByFeatureFlags's HIDEABLE_NAV_KEYS allowlist), not here —
+  // this route is already owner-only for the whole PATCH (requireBrandOwner
+  // below), same as roadmapEnabled/alertsEnabled.
+  hiddenNavItems: z.array(z.string().max(50)).max(50).optional(),
   brandColors: z
     .object({
       primary: z
