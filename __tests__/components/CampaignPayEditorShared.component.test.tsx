@@ -35,6 +35,7 @@ const INFO: CampaignPayInfo = {
   cpmRate: null,
   cpmViewUnit: 1000,
   cpmCapViews: null,
+  cpmTiers: null,
   cpmMinViews: null,
   brandName: null,
 };
@@ -116,7 +117,10 @@ describe("CampaignPayEditor — saving through PATCH /api/campaigns/[id]", () =>
       paymentPerVideo: 30,
       // Untouched min-views round-trips unchanged, as before the extraction.
       basePayMinViews: 5000,
+      // CPM lane off clears rate AND tiers (#955 verifier — stale tiers kept
+      // the engine's CPM lane active).
       cpmRate: null,
+      cpmTiers: [],
       viewBonuses: [
         { views: 10_000, bonus: 50 },
         { views: 100_000, bonus: 250 },

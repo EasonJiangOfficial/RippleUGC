@@ -192,6 +192,8 @@ type TierEvaluationMode = "PER_VIDEO" | "COMBINED_BRACKETED" | "COMBINED_FLAT";
  * 2026-07-22): view bonuses, CPM, BOTH, or neither.
  */
 type BonusType = "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH";
+// Stack 2: how a cross-platform video group's views feed pay math.
+type ViewAggregationMode = "HIGHEST" | "COMBINED";
 
 interface PaymentSettings {
   paymentPerVideo: number | null;
@@ -223,6 +225,16 @@ interface PaymentSettings {
   payCycleAnchorDay: number | null;
   payCycleAnchorWeekday: number | null;
   payCycleAnchorDays: number[];
+  // Stack 2: HIGHEST (default, today) = a video group's best platform's
+  // count is its payable views; COMBINED = the platforms' counts sum.
+  viewAggregationMode: ViewAggregationMode;
+  // Stack 2: per-campaign view counting window in days (1-365).
+  // null = inherit the platform-wide setting.
+  viewFreezeDays: number | null;
+  // Stack 2: fixed per-creator-per-cycle retainer, paid at cycle close to
+  // every active roster member (zero-post creators included; no proration).
+  retainerEnabled: boolean;
+  retainerAmount: number | null;
 }
 
 type ActiveTab = "cycles" | "payments";
@@ -697,6 +709,12 @@ export default function BrandCreatorPaymentsPage() {
     payCycleAnchorDay: null,
     payCycleAnchorWeekday: null,
     payCycleAnchorDays: [],
+    // Defaults must match the schema/live DB defaults — a failed GET must
+    // never seed a form that flips these on an unrelated save.
+    viewAggregationMode: "HIGHEST",
+    viewFreezeDays: null,
+    retainerEnabled: false,
+    retainerAmount: null,
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -780,6 +798,16 @@ export default function BrandCreatorPaymentsPage() {
         payCycleAnchorDays: Array.isArray(data.payCycleAnchorDays)
           ? [...data.payCycleAnchorDays].sort((a: number, b: number) => a - b)
           : [],
+        // Stack 2 counting rules + retainer. Defaults mirror the schema
+        // defaults (HIGHEST / inherit / off) so a sparse payload can't flip
+        // them on the next save.
+        viewAggregationMode:
+          data.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+        viewFreezeDays:
+          typeof data.viewFreezeDays === "number" ? data.viewFreezeDays : null,
+        retainerEnabled: data.retainerEnabled === true,
+        retainerAmount:
+          data.retainerAmount == null ? null : Number(data.retainerAmount),
       });
       // Seed the bonus-type choice from what's actually active.
       const bonusesActive = loadedBonuses.length > 0;
@@ -945,6 +973,15 @@ export default function BrandCreatorPaymentsPage() {
           paymentSettings.payCycleFrequency === "DAYS_OF_MONTH"
             ? paymentSettings.payCycleAnchorDays
             : undefined,
+        // Stack 2: counting rules + retainer.
+        viewAggregationMode: paymentSettings.viewAggregationMode,
+        viewFreezeDays: paymentSettings.viewFreezeDays,
+        retainerEnabled: paymentSettings.retainerEnabled,
+        // Retainer toggled OFF clears the amount so it can't silently
+        // reactivate with a stale figure later.
+        retainerAmount: paymentSettings.retainerEnabled
+          ? (paymentSettings.retainerAmount ?? null)
+          : null,
       };
       const res = await fetch("/api/brand/campaign", {
         method: "PATCH",
@@ -1608,6 +1645,100 @@ export default function BrandCreatorPaymentsPage() {
                   </div>
                 </div>
 
+                {/* View counting rules (stack 2) — how views become payable
+                    numbers, applied consistently across the pay cycle,
+                    finances, dashboards, and per-video breakdowns. */}
+                <div className="border-t border-themed pt-4">
+                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                    Views Across Platforms
+                  </label>
+                  <p className="text-xs text-themed-dim mb-3">
+                    When the same video is posted on several platforms, this
+                    decides which views count toward pay.
+                  </p>
+                  <div
+                    className="flex flex-wrap gap-2"
+                    role="group"
+                    aria-label="Views across platforms"
+                  >
+                    {(
+                      [
+                        [
+                          "HIGHEST",
+                          "Highest platform",
+                          "Only the best-performing platform's views count.",
+                        ],
+                        [
+                          "COMBINED",
+                          "Combined",
+                          "Views from all platforms add together.",
+                        ],
+                      ] as const
+                    ).map(([value, label, help]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() =>
+                          updateSettingsField("viewAggregationMode", value)
+                        }
+                        aria-pressed={
+                          paymentSettings.viewAggregationMode === value
+                        }
+                        className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
+                          paymentSettings.viewAggregationMode === value
+                            ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300"
+                            : "border-themed text-themed-muted hover:text-themed"
+                        }`}
+                      >
+                        <span className="font-medium">{label}</span>
+                        <span className="block text-themed-dim mt-0.5">
+                          {help}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-themed-dim mt-2">
+                    Example: a video with 600 TikTok + 600 Instagram views
+                    counts as{" "}
+                    {paymentSettings.viewAggregationMode === "COMBINED"
+                      ? "1,200 views (600 + 600)"
+                      : "600 views (its best platform)"}
+                    .
+                  </p>
+
+                  <div className="mt-4">
+                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                      View Counting Window (days)
+                    </label>
+                    <p className="text-xs text-themed-dim mb-2">
+                      How long a video&apos;s views keep counting after it goes
+                      live. When the window ends the count freezes permanently
+                      — reconnecting an account never revives it. Leave blank
+                      to use the platform default.
+                    </p>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={paymentSettings.viewFreezeDays ?? ""}
+                      placeholder="Platform default"
+                      aria-label="View counting window in days"
+                      className="max-w-[220px]"
+                      onChange={(e) => {
+                        if (e.target.value === "") {
+                          updateSettingsField("viewFreezeDays", null);
+                          return;
+                        }
+                        const n = parseInt(e.target.value, 10);
+                        updateSettingsField(
+                          "viewFreezeDays",
+                          isNaN(n) ? null : Math.min(365, Math.max(1, n)),
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+
                 {/* Bonus components — independently toggleable lanes (owner
                     2026-07-22): view bonuses and CPM pay mix and match on top
                     of base pay. Both off = base pay only. */}
@@ -2026,6 +2157,67 @@ export default function BrandCreatorPaymentsPage() {
                 </div>
                 </>
                 )}
+
+                {/* Retainer (stack 2) — its own lane, matching the toggle
+                    idiom above: a pill turns it on, the config shows when
+                    active, and toggling OFF clears the amount on save. */}
+                <div className="border-t border-themed pt-4">
+                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                    Retainer
+                  </label>
+                  <p className="text-xs text-themed-dim mb-3">
+                    A fixed amount every active creator earns each pay cycle —
+                    even with zero posts that cycle. Paid in full regardless of
+                    join date, on top of video earnings.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettingsField(
+                          "retainerEnabled",
+                          !paymentSettings.retainerEnabled,
+                        )
+                      }
+                      aria-pressed={paymentSettings.retainerEnabled}
+                      className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                        paymentSettings.retainerEnabled
+                          ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium"
+                          : "border-themed text-themed-muted hover:text-themed"
+                      }`}
+                    >
+                      Retainer per creator per cycle
+                    </button>
+                  </div>
+                  {paymentSettings.retainerEnabled && (
+                    <div className="mt-3">
+                      <label className="block text-xs text-themed-dim mb-1.5">
+                        Amount per creator per cycle ($)
+                      </label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.01}
+                        value={paymentSettings.retainerAmount ?? ""}
+                        placeholder="0.00"
+                        aria-label="Retainer amount per creator per cycle"
+                        className="max-w-[180px]"
+                        onChange={(e) =>
+                          updateSettingsField(
+                            "retainerAmount",
+                            e.target.value === ""
+                              ? null
+                              : parseFloat(e.target.value),
+                          )
+                        }
+                      />
+                      <p className="text-xs text-themed-dim mt-1.5">
+                        Applies from the next pay-cycle close. Leave $0 or
+                        blank to keep the lane inactive.
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
             </GlassCard>
           </div>

@@ -74,6 +74,7 @@ export interface WizardCampaign {
   readonly cpmRate: number | null;
   readonly cpmViewUnit: number;
   readonly cpmCapViews: number | null;
+  readonly cpmTiers: readonly { views: number; ratePerUnit: number }[] | null;
   readonly cpmMinViews: number | null;
 }
 
@@ -130,6 +131,15 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
     cpmRate: toFiniteNumberOrNull(r.cpmRate),
     cpmViewUnit: cpmViewUnit !== null && cpmViewUnit > 0 ? cpmViewUnit : 1000,
     cpmCapViews: toViewsOrNull(r.cpmCapViews),
+    cpmTiers: Array.isArray(r.cpmTiers)
+      ? r.cpmTiers.filter(
+          (t): t is { views: number; ratePerUnit: number } =>
+            typeof t === "object" &&
+            t !== null &&
+            typeof (t as { views: unknown }).views === "number" &&
+            typeof (t as { ratePerUnit: unknown }).ratePerUnit === "number",
+        )
+      : null,
     cpmMinViews: toViewsOrNull(r.cpmMinViews),
   };
 }
@@ -215,6 +225,7 @@ export function wizardCampaignToPayValues(
     cpmRate: campaign.cpmRate,
     cpmViewUnit: campaign.cpmViewUnit,
     cpmCapViews: campaign.cpmCapViews,
+    cpmTiers: campaign.cpmTiers ? campaign.cpmTiers.map((t) => ({ ...t })) : null,
     cpmMinViews: campaign.cpmMinViews,
   };
 }

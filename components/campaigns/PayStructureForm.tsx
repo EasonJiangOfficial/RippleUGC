@@ -35,11 +35,25 @@ export interface PayStructureValues {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   cpmMinViews: number | null;
+  /**
+   * CPM rate tiers (read-only here — this compact editor has no tier rows,
+   * the brand payments page does). Carried so a TIERS-ONLY CPM config seeds
+   * the CPM lane ON, and so toggling the lane OFF clears the tiers too —
+   * without it, "CPM off" left cpmTiers behind and the engine (which treats
+   * non-empty tiers as an active CPM lane) kept paying CPM (#955 verifier).
+   */
+  cpmTiers: { views: number; ratePerUnit: number }[] | null;
 }
 
-/** True when the CPM lane is active on these values. */
-export function hasCpmValues(values: Pick<PayStructureValues, "cpmRate">): boolean {
-  return values.cpmRate !== null && values.cpmRate > 0;
+/** True when the CPM lane is active on these values — a positive flat rate
+ *  OR a non-empty tier schedule (either alone activates the engine's lane). */
+export function hasCpmValues(
+  values: Pick<PayStructureValues, "cpmRate" | "cpmTiers">,
+): boolean {
+  return (
+    (values.cpmRate !== null && values.cpmRate > 0) ||
+    (values.cpmTiers?.length ?? 0) > 0
+  );
 }
 
 function fmtViews(n: number): string {
@@ -184,7 +198,10 @@ export function PayStructureForm({
       body.cpmCapViews = draftCpmCap.trim() === "" ? null : Math.round(Number(draftCpmCap));
       body.cpmMinViews = draftCpmMin.trim() === "" ? null : Math.round(Number(draftCpmMin));
     } else {
+      // Lane OFF clears the WHOLE lane: the flat rate AND the tier schedule
+      // (non-empty tiers alone keep the engine's CPM lane active).
       body.cpmRate = null;
+      body.cpmTiers = [];
     }
     if (bonusOn) {
       body.viewBonuses = draftTiers.filter((t) => t.views > 0 && t.bonus > 0);

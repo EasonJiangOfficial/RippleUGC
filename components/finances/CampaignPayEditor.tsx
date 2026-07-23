@@ -47,7 +47,11 @@ function paySummary(info: CampaignPayInfo): string {
       : "No base pay",
   );
   if (hasCpmValues(info)) {
-    parts.push(`${fmtMoney(info.cpmRate as number)} per ${fmtViews(info.cpmViewUnit)} views`);
+    parts.push(
+      info.cpmRate !== null && info.cpmRate > 0
+        ? `${fmtMoney(info.cpmRate)} per ${fmtViews(info.cpmViewUnit)} views`
+        : "Tiered CPM",
+    );
   } else if (info.viewBonuses.length > 0) {
     parts.push(`${info.viewBonuses.length} view bonus tier${info.viewBonuses.length === 1 ? "" : "s"}`);
   } else {

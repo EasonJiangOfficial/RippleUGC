@@ -181,8 +181,8 @@ interface Campaign {
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
   viewBonusMode: string;
-  // CPM component (lib/pay-cpm.ts). A deal may have base pay plus AT MOST
-  // ONE of {view bonuses, CPM} — the API rejects activating both.
+  // CPM component (lib/pay-cpm.ts). Freely combinable with view bonuses
+  // (owner 2026-07-22: mix and match — both, either, or none per campaign).
   cpmRate: number | null;
   cpmViewUnit: number;
   cpmCapViews: number | null;
@@ -191,6 +191,11 @@ interface Campaign {
   cpmMode: string;
   // CPM starts counting after this many views (null/0 = first view).
   cpmMinViews: number | null;
+  /**
+   * Stack 2: how a cross-platform video group's views feed pay math.
+   * HIGHEST (default) = best platform's count; COMBINED = platforms sum.
+   */
+  viewAggregationMode?: string | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
@@ -1555,8 +1560,10 @@ export default function CampaignDetailPage() {
   const revenueByVideo = useMemo(() => {
     return campaignVideos.map((video) => {
       // Sum views per platform across all members (Instagram / TikTok /
-      // YouTube). calcPay tier-matches on the best single-platform total,
-      // so every connected platform must be represented here.
+      // YouTube). calcPay tier-matches on the best single-platform total by
+      // default (viewAggregationMode HIGHEST); under COMBINED (stack 2) the
+      // platform totals sum — either way every connected platform must be
+      // represented here.
       const perPlatformViews = Object.values(viewsByPlatform(video.posts));
       const { pay, tier, cpmPay, lanes } = calcPay(
         perPlatformViews,
@@ -1572,12 +1579,13 @@ export default function CampaignDetailPage() {
           cpmMode: cpmModeVal,
           cpmMinViews: cpmMinViewsVal,
         },
+        { viewAggregationMode: campaign?.viewAggregationMode ?? null },
       );
       return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay, lanes };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
-  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal]);
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
   // Campaign totals compose the cpmMode ONCE on lane sums — summing the
   // per-video composed `total` would overstate REPLACE deals (sum of maxes
   // >= max of sums; Bugbot, PR #341). Row-level `total` stays a per-video

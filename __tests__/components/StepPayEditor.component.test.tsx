@@ -56,6 +56,7 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   cpmRate: null,
   cpmViewUnit: 1000,
   cpmCapViews: null,
+  cpmTiers: null,
   cpmMinViews: null,
 };
 
@@ -125,7 +126,10 @@ describe("StepPay — saving", () => {
     expect(onSave).toHaveBeenCalledWith({
       paymentPerVideo: 25,
       basePayMinViews: 1000,
+      // CPM lane off clears the WHOLE lane: flat rate AND tier schedule
+      // (non-empty tiers alone keep the engine's CPM lane active).
       cpmRate: null,
+      cpmTiers: [],
       viewBonuses: [{ views: 10_000, bonus: 50 }],
       viewBonusMode: "ADD",
     });
@@ -139,6 +143,7 @@ describe("StepPay — saving", () => {
       paymentPerVideo: null,
       basePayMinViews: 0,
       cpmRate: null,
+      cpmTiers: [],
       viewBonuses: [],
       viewBonusMode: "ADD",
     });
