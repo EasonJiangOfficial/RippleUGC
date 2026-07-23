@@ -43,7 +43,13 @@ export function closeCycleButtonLabel(willAutoPay: boolean): string {
  * server-side `resolvePayoutRoute` in lib/pay-cycle-service.ts), mirrored to the
  * client via the funding-preview response.
  */
-export type ResolvedPayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
+export type ResolvedPayoutRoute =
+  | "CONNECT"
+  | "WISE_BATCH"
+  | "LEGACY_MANUAL"
+  // Per-creator payout rails: BOTH auto lanes active in one close (some creators
+  // pay via Stripe Connect, others via Wise).
+  | "MIXED";
 
 /**
  * Codex F7: does the RESOLVED route auto-pay creators at close? BOTH Connect
@@ -53,7 +59,7 @@ export type ResolvedPayoutRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL";
  * plain "Close Cycle" the Connect-only signal produced.
  */
 export function routeAutoPays(route: ResolvedPayoutRoute): boolean {
-  return route === "CONNECT" || route === "WISE_BATCH";
+  return route === "CONNECT" || route === "WISE_BATCH" || route === "MIXED";
 }
 
 /**
@@ -72,6 +78,10 @@ export function routeAutoPaysWithAmounts(
 ): boolean {
   if (!routeAutoPays(route)) return false;
   if (route === "WISE_BATCH") return amounts.eligibleCount > 0;
+  // MIXED — auto-pays when ANY lane will actually pay someone (the caller passes
+  // the combined auto-paid creator count + combined moving cents).
+  if (route === "MIXED")
+    return amounts.eligibleCount > 0 && amounts.totalDebitCents > 0;
   // CONNECT — only auto-pays when the ACH debit is positive.
   return amounts.totalDebitCents > 0;
 }
@@ -90,6 +100,64 @@ export function manualPayoutRemainderLine(
   if (!Number.isFinite(ineligibleCount) || ineligibleCount <= 0) return null;
   const noun = ineligibleCount === 1 ? "creator" : "creators";
   return `${ineligibleCount} ${noun} using other payout methods will remain for manual payout.`;
+}
+
+/**
+ * Per-creator payout rails: the counts of the per-rail SPLIT the funding preview
+ * resolved for this close. wise/stripe = creators the lanes WILL actually pay;
+ * manual = everyone else with positive pay (manual-rail, prerequisites unmet,
+ * lane-ineligible, auto-payout-off); autoOff = the auto-payout-off subset of
+ * manual (reported separately so a calculate-only brand sees WHY nobody pays).
+ */
+export interface RailSplitSummary {
+  wiseCount: number;
+  stripeCount: number;
+  manualCount: number;
+  autoOffCount?: number;
+}
+
+/**
+ * The one-line per-rail split summary the close-confirm modal renders, e.g.
+ *   "Paying 3 creators via Wise and 2 via Stripe; 1 remains for manual payout."
+ *   "Paying 2 creators via Stripe; 3 remain for manual payout (auto payout off)."
+ * Returns null when there is nothing to summarize (all counts zero) so the
+ * caller renders nothing.
+ */
+export function railSplitSummaryLine(
+  summary: RailSplitSummary | null | undefined,
+): string | null {
+  if (!summary) return null;
+  const wise = Math.max(0, Math.floor(summary.wiseCount || 0));
+  const stripe = Math.max(0, Math.floor(summary.stripeCount || 0));
+  const manual = Math.max(0, Math.floor(summary.manualCount || 0));
+  const autoOff = Math.max(0, Math.floor(summary.autoOffCount || 0));
+  if (wise === 0 && stripe === 0 && manual === 0) return null;
+
+  const creatorNoun = (n: number) => (n === 1 ? "creator" : "creators");
+  const paying: string[] = [];
+  if (wise > 0) paying.push(`${wise} ${creatorNoun(wise)} via Wise`);
+  if (stripe > 0)
+    paying.push(
+      paying.length > 0 ? `${stripe} via Stripe` : `${stripe} ${creatorNoun(stripe)} via Stripe`,
+    );
+
+  const manualSuffix =
+    autoOff > 0 && autoOff >= manual
+      ? " (auto payout off)"
+      : autoOff > 0
+        ? ` (${autoOff} with auto payout off)`
+        : "";
+  const manualPart =
+    manual > 0
+      ? `${manual} ${manual === 1 ? "remains" : "remain"} for manual payout${manualSuffix}`
+      : null;
+
+  if (paying.length === 0) {
+    // Nobody auto-pays — the whole cycle is manual.
+    return `${manual} ${creatorNoun(manual)} ${manual === 1 ? "remains" : "remain"} for manual payout${manualSuffix}.`;
+  }
+  const payingLine = `Paying ${paying.join(" and ")}`;
+  return manualPart ? `${payingLine}; ${manualPart}.` : `${payingLine}.`;
 }
 
 /**
@@ -112,7 +180,9 @@ export type CloseCycleBodyCopyKey =
   | "wiseSufficient"
   | "wiseInsufficientOrUnknown"
   | "zeroEligible"
-  | "previewError";
+  | "previewError"
+  // Per-creator rails: both lanes pay in one close (split summary rendered).
+  | "mixedReady";
 
 /** Input to `resolveCloseCycleState` — the server-resolved preview facts. */
 export interface CloseCycleStateInput {
@@ -122,10 +192,22 @@ export interface CloseCycleStateInput {
   eligibleCount: number;
   /** Total amount (in cents) that would be auto-debited/sent at close. */
   totalDebitCents: number;
-  /** WISE_BATCH balance readiness; irrelevant for other routes. */
+  /** WISE_BATCH/MIXED Wise-lane balance readiness; irrelevant for other routes. */
   balanceState?: WiseBalanceState;
   /** True when the funding preview failed to load/resolve. */
   previewError: boolean;
+  /**
+   * Per-creator rails: the per-lane amounts of a MIXED preview. Required for a
+   * MIXED route (the balance gate applies ONLY when the Wise lane actually
+   * moves money — a mixed cycle whose Wise lane is empty must not be blocked by
+   * an unknown balance).
+   */
+  mixed?: {
+    connectDebitCents: number;
+    connectFundableCount: number;
+    wiseEligibleTotalCents: number;
+    wiseEligibleCount: number;
+  };
 }
 
 /** The resolved close-cycle button + body-copy state for the confirm modal. */
@@ -167,6 +249,41 @@ export function resolveCloseCycleState(
 
   if (route === "LEGACY_MANUAL") {
     return { label: "Close Cycle", enabled: true, bodyCopyKey: "legacyManual" };
+  }
+
+  if (route === "MIXED") {
+    // Per-creator rails: enablement follows the LANES that actually move money.
+    // Missing per-lane amounts fail CLOSED (never enable an auto-pay CTA on
+    // unconfirmed numbers — same posture as previewError).
+    const mixed = input.mixed;
+    if (!mixed) {
+      return {
+        label: "Close and Pay Cycle",
+        enabled: false,
+        bodyCopyKey: "previewError",
+      };
+    }
+    const wiseMoves =
+      mixed.wiseEligibleCount > 0 && mixed.wiseEligibleTotalCents > 0;
+    const connectMoves =
+      mixed.connectFundableCount > 0 && mixed.connectDebitCents > 0;
+    if (!wiseMoves && !connectMoves) {
+      return { label: "Close Cycle", enabled: true, bodyCopyKey: "zeroEligible" };
+    }
+    // The Wise balance gate applies ONLY when the Wise lane moves money —
+    // insufficient/unknown then fails closed exactly as the pure Wise route.
+    if (wiseMoves && balanceState !== "sufficient") {
+      return {
+        label: "Close and Pay Cycle",
+        enabled: false,
+        bodyCopyKey: "wiseInsufficientOrUnknown",
+      };
+    }
+    return {
+      label: "Close and Pay Cycle",
+      enabled: true,
+      bodyCopyKey: "mixedReady",
+    };
   }
 
   // route is CONNECT or WISE_BATCH from here on.

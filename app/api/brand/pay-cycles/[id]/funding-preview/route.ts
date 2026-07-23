@@ -35,10 +35,13 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { previewCycleFundingBreakdown } from "@/lib/stripe/connect-payouts-worker";
+import { computePreviewPayCycleEntries } from "@/lib/pay-cycle-service";
 import {
-  resolvePayoutRoute,
-  computePreviewPayCycleEntries,
-} from "@/lib/pay-cycle-service";
+  resolveRailFacts,
+  loadRailOverrides,
+  partitionCreatorsByRail,
+  deriveCycleRoute,
+} from "@/lib/payout/rail-resolution";
 import {
   previewWiseEligibilitySplit,
   computeWiseBalanceState,
@@ -97,25 +100,108 @@ export async function GET(_req: NextRequest, { params }: Params) {
     }
   }
 
-  // The SINGLE source of truth: resolve the route the actual close will take —
-  // re-checks the kill switch FRESH + the integration status live. This is what
-  // makes the WISE-chosen-but-unavailable case surface as LEGACY_MANUAL here.
-  const [route, brand] = await Promise.all([
-    resolvePayoutRoute(brandId!),
-    prisma.user.findUnique({
-      where: { id: brandId! },
-      select: { brandPayoutMethod: true },
-    }),
-  ]);
-  const chosenMethod = brand?.brandPayoutMethod ?? "STRIPE_CONNECT";
+  // Per-creator rails: the preview resolves the SAME per-creator partition the
+  // close will — facts (kill switches, launch gate, prerequisites) + per-creator
+  // overrides (BrandMembership) + the payable entries — so the modal's split
+  // summary and the close-time freeze agree by construction. The derived cycle
+  // route (CONNECT / WISE_BATCH / LEGACY_MANUAL / MIXED) replaces the old
+  // brand-level resolvePayoutRoute here; for a no-override brand it is
+  // byte-identical to that resolver's decision.
+  const facts = await resolveRailFacts(brandId!);
+  const chosenMethod = facts.brandDefault;
+
+  // The payable universe (positive, attached, non-self) — the partition's input.
+  // For an OPEN cycle these are the in-memory preview entries; for CLOSED/PAID
+  // the frozen persisted entries.
+  const sourceEntries: Array<{
+    creatorId: string | null;
+    totalPay: Prisma.Decimal;
+  }> =
+    entriesOverride ??
+    (await prisma.payCycleEntry.findMany({
+      where: { payCycleId },
+      select: { creatorId: true, totalPay: true },
+    }));
+  const payableEntries = sourceEntries.filter(
+    (e): e is { creatorId: string; totalPay: Prisma.Decimal } =>
+      e.creatorId !== null && e.creatorId !== brandId! && e.totalPay.gt(0),
+  );
+  const payableCreatorIds = payableEntries.map((e) => e.creatorId);
+  const prefs = await loadRailOverrides(brandId!, payableCreatorIds);
+  const partition = partitionCreatorsByRail(payableCreatorIds, prefs, facts);
+  const route = deriveCycleRoute(partition, facts);
+  const connectLaneSet = new Set(partition.connect);
+  const wiseLaneSet = new Set(partition.wise);
 
   try {
-    if (route === "CONNECT") {
-      const preview = await previewCycleFundingBreakdown(
-        payCycleId,
-        entriesOverride,
+    // Lane calculators, each SCOPED to its own lane's entries (exactly the scope
+    // the close freezes). For a no-override brand the active lane's scope is
+    // every payable creator — byte-identical to the pre-partition preview.
+    const connectLaneEntries = payableEntries.filter((e) =>
+      connectLaneSet.has(e.creatorId),
+    );
+    const wiseLaneEntries = payableEntries.filter((e) =>
+      wiseLaneSet.has(e.creatorId),
+    );
+
+    const connectPreview =
+      route === "CONNECT" || route === "MIXED"
+        ? await previewCycleFundingBreakdown(payCycleId, connectLaneEntries)
+        : null;
+
+    // The Wise split: the WISE_BATCH/MIXED lanes pay from it; LEGACY_MANUAL keeps
+    // it as the informational "who WOULD have been Wise-payable" (scoped to all
+    // payable entries — the pre-partition behaviour for a WISE-chosen brand whose
+    // lane lapsed). A pure-CONNECT route never computes it (no Wise work on the
+    // Connect path — unchanged).
+    const split =
+      route === "CONNECT"
+        ? null
+        : await previewWiseEligibilitySplit(
+            brandId!,
+            payCycleId,
+            prisma,
+            route === "LEGACY_MANUAL" ? payableEntries : wiseLaneEntries,
+          );
+
+    // Balance observation — fetched whenever the Wise lane moves money (pure
+    // WISE_BATCH and MIXED). getWiseAvailableBalance never throws ({ ok: false }
+    // on any failure → balanceState "unknown", never a guess).
+    let availableBalanceCents: number | null = null;
+    let balanceState: ReturnType<typeof computeWiseBalanceState> | undefined;
+    if (route === "WISE_BATCH" || route === "MIXED") {
+      const balance = await getWiseAvailableBalance(brandId!, "USD");
+      availableBalanceCents = balance.ok
+        ? Math.round(balance.availableUsd * 100)
+        : null;
+      balanceState = computeWiseBalanceState(
+        availableBalanceCents,
+        split?.wiseEligibleTotalCents ?? 0,
       );
-      if (!preview) {
+    }
+
+    // The per-rail SPLIT SUMMARY the close-confirm modal renders ("N via Wise,
+    // N via Stripe, N manual (auto payout off)"). wise/stripe count creators the
+    // lanes WILL actually pay; manualCount is everyone else with positive pay
+    // (manual-rail, gate-fallen, lane-ineligible, auto-payout-off); autoOffCount
+    // is the auto-payout-off subset of manualCount.
+    const wisePaidCount =
+      (route === "WISE_BATCH" || route === "MIXED") && split
+        ? split.eligibleCount
+        : 0;
+    const stripePaidCount = connectPreview?.fundableCount ?? 0;
+    const railSummary = {
+      wiseCount: wisePaidCount,
+      stripeCount: stripePaidCount,
+      manualCount: Math.max(
+        0,
+        payableEntries.length - wisePaidCount - stripePaidCount,
+      ),
+      autoOffCount: partition.autoOff.length,
+    };
+
+    if (route === "CONNECT") {
+      if (!connectPreview) {
         // Connect route but nothing fundable (no eligible creators). Fix-round H (F1):
         // return 200 WITH the resolved route + a zero debit instead of a 404 — the modal
         // must always learn the route so it never mistakes an unresolved 404 for "safe".
@@ -124,54 +210,56 @@ export async function GET(_req: NextRequest, { params }: Params) {
           route: "CONNECT",
           breakdown: null,
           totalDebitCents: 0,
+          railSummary,
         });
       }
-      return NextResponse.json({ route: "CONNECT", ...preview });
+      return NextResponse.json({
+        route: "CONNECT",
+        ...connectPreview,
+        railSummary,
+      });
     }
 
-    // WISE_BATCH or LEGACY_MANUAL: compute the Wise-eligible split from the cycle's
-    // entries. For an OPEN cycle we pass the in-memory entries (I-1 pure preview); for a
-    // CLOSED cycle (override undefined) it re-reads the frozen entries and throws "Pay
-    // cycle not found" if it was deleted mid-request → mapped to 404 below (F9 parity).
-    const split = await previewWiseEligibilitySplit(
-      brandId!,
-      payCycleId,
-      prisma,
-      entriesOverride,
-    );
-
     if (route === "WISE_BATCH") {
-      // Phase C (gap G3): the ONLY balance check used to run AFTER the cycle closed
-      // (wise-batch.ts's own pre-flight) — a successful close could pay nobody. Fetch
-      // the SAME observed balance the batch's pre-flight would see (reuses its
-      // credential-loading + wiseGetBalances/sumAvailableBalance under the hood) so
-      // the brand can see, BEFORE confirming, whether the close is actually fundable.
-      // getWiseAvailableBalance never throws — { ok: false } on ANY failure (no
-      // integration, corrupted creds, network, unexpected shape), which this maps to
-      // availableBalanceCents: null → balanceState: "unknown" (never a guess).
-      const balance = await getWiseAvailableBalance(brandId!, "USD");
-      const availableBalanceCents = balance.ok
-        ? Math.round(balance.availableUsd * 100)
-        : null;
-      const balanceState = computeWiseBalanceState(
-        availableBalanceCents,
-        split.wiseEligibleTotalCents,
-      );
       return NextResponse.json({
         route: "WISE_BATCH",
         ...split,
         availableBalanceCents,
         balanceState,
+        railSummary,
       });
     }
 
-    // LEGACY_MANUAL — the chosen rail's prerequisites are unmet. Carry the chosen
-    // method so the modal names the right unavailability, plus the split so a
-    // WISE-chosen brand still sees who WOULD have been Wise-payable.
+    if (route === "MIXED") {
+      // Per-creator rails: BOTH lanes in one close. The modal binds the Connect
+      // debit + plan digest AND the Wise total + set digest, and renders the
+      // split summary.
+      return NextResponse.json({
+        route: "MIXED",
+        connect: connectPreview
+          ? {
+              breakdown: connectPreview.breakdown,
+              totalDebitCents: connectPreview.totalDebitCents,
+            }
+          : { breakdown: null, totalDebitCents: 0 },
+        wise: {
+          ...split,
+          availableBalanceCents,
+          balanceState,
+        },
+        railSummary,
+      });
+    }
+
+    // LEGACY_MANUAL — no lane is active (rail prerequisites unmet, or auto payout
+    // off for everyone). Carry the chosen method so the modal names the right
+    // unavailability, plus the split so a WISE-chosen brand still sees who WOULD
+    // have been Wise-payable.
     return NextResponse.json({
       route: "LEGACY_MANUAL",
       chosenMethod,
       ...split,
+      railSummary,
     });
   } catch (err) {
     // C4/F9: the cycle can be deleted between the ownership read above and the

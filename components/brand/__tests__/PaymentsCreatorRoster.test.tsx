@@ -111,6 +111,15 @@ function rosterCreator(over: Partial<Record<string, unknown>> = {}) {
     totalPay: 100,
     payoutStatus: "UNPAID",
     hasEntry: false,
+    // Per-creator rails: default Stripe effective rail, auto payout on, no
+    // warning (the shape the roster route always sends now).
+    payoutRail: {
+      override: null,
+      autoPayoutOverride: null,
+      effectiveRail: "STRIPE_CONNECT",
+      effectiveAutoPayout: true,
+      warning: null,
+    },
     ...over,
   };
 }
@@ -412,9 +421,10 @@ describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
     expect(screen.getByText("$75.00")).toBeInTheDocument();
     expect(screen.getByText("$40.00")).toBeInTheDocument();
 
-    // The per-cycle payout breakdown strip for the creator.
-    expect(screen.getByText("Videos")).toBeInTheDocument();
-    expect(screen.getByText("120.0K")).toBeInTheDocument();
+    // The per-cycle payout breakdown strip for the creator ("Videos" appears in
+    // BOTH the table header and the expanded strip since the table redesign).
+    expect(screen.getAllByText("Videos").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("120.0K").length).toBeGreaterThanOrEqual(1);
   });
 
   it("changing the cycle prop refetches the roster and uses the new window on expansion", async () => {
@@ -604,5 +614,168 @@ describe("PaymentsCreatorRoster — right cluster overflow hardening", () => {
     // wrap could never engage — the cluster must be shrinkable for flex-wrap
     // to mean anything.
     expect(cluster.className).not.toMatch(/\bshrink-0\b/);
+  });
+});
+
+describe("PaymentsCreatorRoster — per-creator payout warning precedence (owner)", () => {
+  const warnFetch = (payoutRail: Record<string, unknown>) =>
+    vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://localhost");
+      if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+        return new Response(
+          JSON.stringify({
+            cycle: { id: "cycle-open" },
+            mode: "live",
+            creators: [
+              rosterCreator({
+                connectStatus: "needs_onboarding",
+                payoutRail,
+              }),
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), {
+        status: 500,
+      });
+    });
+
+  it("effective auto payout OFF + un-onboarded Stripe creator → ZERO provider warnings (just 'Manual payout')", async () => {
+    vi.stubGlobal(
+      "fetch",
+      warnFetch({
+        override: null,
+        autoPayoutOverride: false,
+        effectiveRail: "STRIPE_CONNECT",
+        effectiveAutoPayout: false,
+        // Server-side precedence: auto-off ⇒ warning is null.
+        warning: null,
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+
+    await screen.findByText("Alice");
+    expect(screen.queryByText(/onboarding/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/will pay manually/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Manual payout")).toBeInTheDocument();
+  });
+
+  it("auto payout flips ON → the targeted Stripe-onboarding warning appears", async () => {
+    vi.stubGlobal(
+      "fetch",
+      warnFetch({
+        override: null,
+        autoPayoutOverride: null,
+        effectiveRail: "STRIPE_CONNECT",
+        effectiveAutoPayout: true,
+        warning: "STRIPE_NOT_ONBOARDED",
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+
+    await screen.findByText("Alice");
+    expect(
+      screen.getByText("Stripe onboarding incomplete — will pay manually"),
+    ).toBeInTheDocument();
+    // The blanket pill stays gone even while the warning shows.
+    expect(screen.queryByText("Needs onboarding")).not.toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — per-creator rail select + auto toggle", () => {
+  it("selecting Wise PATCHes the membership override and refetches; 'Default' clears it (null)", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [rosterCreator()],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.pathname === "/api/brand/members/creator-a/payout-rail") {
+          calls.push({
+            url: u.pathname,
+            body: init?.body ? JSON.parse(String(init.body)) : null,
+          });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+
+    const select = screen.getByLabelText("Payout method for Alice");
+    fireEvent.change(select, { target: { value: "WISE" } });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toEqual({ rail: "WISE" });
+
+    fireEvent.change(select, { target: { value: "DEFAULT" } });
+    await waitFor(() => expect(calls).toHaveLength(2));
+    // Selecting the brand default clears the override → inherit.
+    expect(calls[1].body).toEqual({ rail: null });
+  });
+
+  it("the auto-payout toggle PATCHes an explicit OFF override (differs from the inherited default)", async () => {
+    const calls: Array<{ body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [rosterCreator()],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.pathname === "/api/brand/members/creator-a/payout-rail") {
+          calls.push({
+            body: init?.body ? JSON.parse(String(init.body)) : null,
+          });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(
+      <PaymentsCreatorRoster
+        cycle={CYCLES[0]}
+        payoutDefaults={{
+          method: "STRIPE_CONNECT",
+          autoPayout: true,
+          hasConnectedWise: true,
+          hasActiveConnectFunding: true,
+          wisePayoutsEnabled: true,
+          stripeConnectEnabled: true,
+          saving: false,
+          error: "",
+          onSelectMethod: () => {},
+          onToggleAutoPayout: () => {},
+          onConnectWise: () => {},
+        }}
+      />,
+    );
+    await screen.findByText("Alice");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Auto payout for Alice" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    // ON (inherited) → OFF differs from the brand default ⇒ explicit false.
+    expect(calls[0].body).toEqual({ autoPayout: false });
   });
 });

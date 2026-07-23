@@ -100,6 +100,33 @@ describe("PATCH /api/brand/payout-method", () => {
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 
+  it("autoPayout-only PATCH persists brandAutoPayoutEnabled and skips the launch gate + Wise prereq (not a rail selection)", async () => {
+    const res = await PATCH(patchReq({ autoPayout: false }));
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: { brandAutoPayoutEnabled: false },
+      }),
+    );
+    expect(mockAssertPayoutLaunchAllowed).not.toHaveBeenCalled();
+  });
+
+  it("method + autoPayout in one PATCH persists both fields", async () => {
+    const res = await PATCH(
+      patchReq({ method: "STRIPE_CONNECT", autoPayout: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          brandPayoutMethod: "STRIPE_CONNECT",
+          brandAutoPayoutEnabled: true,
+        },
+      }),
+    );
+  });
+
   it("maps WISE→WISE and STRIPE_CONNECT→CONNECT when calling the gate", async () => {
     await PATCH(patchReq({ method: "WISE" }));
     expect(mockAssertPayoutLaunchAllowed).toHaveBeenCalledWith("brand-1", "WISE");
@@ -252,11 +279,27 @@ describe("GET /api/brand/payout-method", () => {
     expect(res.status).toBe(200);
     expect(json).toEqual({
       method: "WISE",
+      // Per-creator rails: the brand-level auto-payout default rides along.
+      // Missing column on the mocked row → true (back-compat default).
+      autoPayoutEnabled: true,
       hasConnectedWise: true,
       hasActiveConnectFunding: false,
       stripeConnectEnabled: true,
       wisePayoutsEnabled: true,
     });
+  });
+
+  it("carries a persisted brandAutoPayoutEnabled=false through the GET", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      brandAutoPayoutEnabled: false,
+    });
+    mockPaymentIntegrationFindFirst.mockResolvedValue(null);
+    mockUsableFunding.mockResolvedValue(true);
+
+    const res = await GET();
+    const json = await res.json();
+    expect(json.autoPayoutEnabled).toBe(false);
   });
 
   it("Codex F1: surfaces a kill switch flipped OFF (fresh read)", async () => {

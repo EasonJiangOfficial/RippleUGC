@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
     payCycleFunding: { findUnique: vi.fn() },
     connectedPayoutAccount: { findMany: vi.fn() },
     payoutTransfer: { findMany: vi.fn() },
+    // Per-creator rails: rail facts + prerequisite probes.
+    user: { findUnique: vi.fn() },
+    paymentIntegration: { findFirst: vi.fn() },
+    creatorPayoutInfo: { findMany: vi.fn() },
+    brandFundingSource: { findUnique: vi.fn() },
   },
 }));
 
@@ -34,6 +39,9 @@ vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
+  // Per-creator rails: resolveRailFacts reads the Wise switch + launch gate.
+  getWisePayoutsEnabled: vi.fn(async () => false),
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -104,6 +112,18 @@ beforeEach(() => {
   mocks.prisma.payoutTransfer.findMany.mockResolvedValue([
     { userId: "creator-paid", transferStatus: "TRANSFERRED", payoutStatus: "PAID" },
   ]);
+  // Per-creator rails defaults: Stripe-default brand with an ACTIVE funding
+  // source (connect lane ready), no Wise integration.
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    brandPayoutMethod: "STRIPE_CONNECT",
+    brandAutoPayoutEnabled: true,
+  });
+  mocks.prisma.paymentIntegration.findFirst.mockResolvedValue(null);
+  mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
+  mocks.prisma.brandFundingSource.findUnique.mockResolvedValue({
+    status: "ACTIVE",
+    stripePaymentMethodId: "pm_1",
+  });
 });
 
 describe("roster connectStatus — flag ON", () => {
