@@ -75,6 +75,9 @@ export interface WizardCampaign {
   readonly cpmViewUnit: number;
   readonly cpmCapViews: number | null;
   readonly cpmMinViews: number | null;
+  /** Brand-set required platforms (owner request 2026-07-22). Always an
+   *  array — [] = no requirement (today's default). */
+  readonly requiredPlatforms: readonly string[];
 }
 
 /**
@@ -131,6 +134,9 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
     cpmViewUnit: cpmViewUnit !== null && cpmViewUnit > 0 ? cpmViewUnit : 1000,
     cpmCapViews: toViewsOrNull(r.cpmCapViews),
     cpmMinViews: toViewsOrNull(r.cpmMinViews),
+    requiredPlatforms: Array.isArray(r.requiredPlatforms)
+      ? r.requiredPlatforms.filter((p): p is string => typeof p === "string")
+      : [],
   };
 }
 

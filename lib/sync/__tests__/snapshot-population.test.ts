@@ -31,6 +31,10 @@ const mockOverrideFindFirst = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     connectedAccount: {
       findUnique: (...args: unknown[]) => mockConnectedAccountFindUnique(...args),
     },

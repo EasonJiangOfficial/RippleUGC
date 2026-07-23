@@ -29,12 +29,14 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
+import { RequiredPlatformsCard } from "@/components/brand/RequiredPlatformsCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
 import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
 import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import {
@@ -749,6 +751,9 @@ export function BrandSettingsSections() {
       {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
       <ApprovalModeCard />
 
+      {/* ── Required platforms ────────────────────────────────────── */}
+      <RequiredPlatformsCard />
+
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}
 
@@ -772,6 +777,9 @@ export function BrandSettingsSections() {
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       <MemberStatusSettings orgKind="brand" />
+
+      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
+      <TrackerPhaseSettings orgKind="brand" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <Card className="p-5 border-red-500/20">

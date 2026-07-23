@@ -127,3 +127,118 @@ describe("StepTour — Google Drive connect popup-close clears the spinner", () 
     );
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * Brief item 3 — StepTour's Drive connect used openOAuthPopup with NO
+ * fallback: a blocked popup left "Waiting for Google…" with no navigation.
+ * It must now fall back to a same-tab redirect (transport=redirect).
+ * ------------------------------------------------------------------ */
+describe("StepTour — blocked Drive popup falls back to a same-tab redirect", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("navigates same-tab with transport=redirect when window.open returns null", async () => {
+    installFetch();
+    const assignSpy = vi.fn();
+    const realLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { ...realLocation, assign: assignSpy, href: realLocation.href },
+    });
+    vi.spyOn(window, "open").mockReturnValue(null); // popup blocked
+
+    render(
+      <StepTour
+        campaign={campaign}
+        onFinish={vi.fn()}
+        finishing={false}
+        onBack={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Google Drive" }));
+    const connectBtn = await screen.findByRole("button", {
+      name: /Connect Google Drive/i,
+    });
+    fireEvent.click(connectBtn);
+
+    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    const navigated = String(assignSpy.mock.calls[0]?.[0]);
+    expect(navigated).toContain("/api/oauth/google-drive");
+    expect(navigated).toContain("transport=redirect");
+
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: realLocation,
+    });
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Brief item 4 — StepTour listened on message + focus but NOT the
+ * `storage`/oauth_signal event, so a Drive completion whose opener was
+ * COOP-severed (or that the provider forced into a new tab) never reached this
+ * tab. It must react to the cross-tab oauth_signal like every other surface.
+ * ------------------------------------------------------------------ */
+describe("StepTour — reacts to the cross-tab oauth_signal (storage) for Drive", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("clears 'Waiting for Google…' on an oauth_signal storage event (COOP / forced-new-tab)", async () => {
+    installFetch();
+    const popup = { closed: false } as unknown as Window & { closed: boolean };
+    vi.spyOn(window, "open").mockReturnValue(popup as Window);
+
+    render(
+      <StepTour
+        campaign={campaign}
+        onFinish={vi.fn()}
+        finishing={false}
+        onBack={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Google Drive" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Connect Google Drive/i }),
+    );
+    expect(screen.getByText(/Waiting for Google/i)).toBeInTheDocument();
+
+    // A same-origin oauth_signal arrives via localStorage (no postMessage, no
+    // focus) — the only channel left when window.opener is COOP-severed.
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "oauth_signal",
+        newValue: JSON.stringify({
+          type: "oauth_complete",
+          platform: "google-drive",
+          success: false,
+          errorReason: "google_drive_denied",
+          ts: Date.now(),
+        }),
+      }),
+    );
+
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByText(/Waiting for Google/i),
+        ).not.toBeInTheDocument(),
+      { timeout: 3_000 },
+    );
+  });
+});

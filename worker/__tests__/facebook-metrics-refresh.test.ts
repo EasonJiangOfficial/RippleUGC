@@ -13,6 +13,10 @@ import { resolve } from "node:path";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     platformPost: {
       findMany: vi.fn(),
       // r2: writes go through updateMany with an eligibility WHERE clause

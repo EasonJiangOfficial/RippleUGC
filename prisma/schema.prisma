@@ -379,6 +379,7 @@ model User {
   orgWeeklyGoals         WeeklyGoal[]             @relation("OrgWeeklyGoals")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   memberStatusDefinitions MemberStatusDefinition[] @relation("OrgMemberStatusDefinitions")
+  trackerPhases          TrackerPhase[]           @relation("OrgTrackerPhases")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -650,6 +651,16 @@ model Campaign {
   // post even if a stale value sits here. See docs/plans/auto-feedback-*.
   requireApproval Boolean @default(false) // brand force-enable for the whole campaign
   approvalMode    String  @default("NONE") // NONE | ON_SITE | DISCORD | SLACK
+
+  // ─── Required platforms (owner request 2026-07-22) ────────────────────────
+  // Brand-set subset of Platform this campaign requires a creator to post to.
+  // Empty (default) = no requirement, today's behavior unchanged. Enforcement
+  // is VISIBILITY-ONLY — a join-flow banner, a persistent creator-side nudge,
+  // and forced-on destination checkboxes in the Auto Poster composer — never a
+  // hard block and NEVER wired into pay eligibility (see
+  // lib/campaign/required-platforms.ts). Brand-controlled: propagated onto
+  // every creator-side replica exactly like requireApproval/approvalMode.
+  requiredPlatforms Platform[] @default([])
 
   // Hashtags
   defaultHashtags String? @db.Text // space-separated default hashtags for posts in this campaign
@@ -1359,7 +1370,13 @@ model SiteSettings {
   // Public creator inspiration settings
   inspirationAutoRefresh     Boolean @default(true) // enable daily auto-refresh
   inspirationRefreshHour     Int     @default(3) // hour of day (0-23) to run refresh
-  inspirationMaxScrapePerRun Int     @default(100) // max creators to refresh per cron run
+  // 150, not 100 (2026-07-22 bump, migration 20260722130000): this is a
+  // PER-RUN cap, not a rotation-wide total (worker/refresh-orchestrator-tick.ts
+  // runInspirationRefreshJob) — with the stray-creator pool routinely above 100,
+  // the old default saturated the cap on every tick and fired a daily
+  // INSPIRATION_ROTATION_SATURATED WARN forever. Admin-settable; raise further
+  // in Admin → Settings → Inspiration scraper if the pool keeps growing.
+  inspirationMaxScrapePerRun Int     @default(150) // max creators to refresh per cron run
 
   // Auto view-refresh settings
   autoRefreshEnabled Boolean @default(true) // enable daily auto-refresh for all users
@@ -1517,9 +1534,34 @@ model PlatformPost {
   scheduledPostTarget PostTarget?       @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
   hash                PlatformPostHash?
   unifiedVideoLink    UnifiedVideoLink?
+  viewSnapshots       PostViewSnapshot[]
 
   @@unique([connectedAccountId, platformPostId])
   @@index([connectedAccountId, platform, postedAt(sort: Desc)])
+}
+
+// Per-post view-history heartbeat — one row per sync pass that observes a
+// changed view count (or, when flat, one row per ~20h so the graph still has
+// a daily point). Appended by lib/analytics/view-snapshots.ts, called from
+// every write site that updates PlatformPost.viewCount (worker AND app-side
+// refresh routes share the same lib function — see that file's docstring).
+// No retention cap in v1. Designed so "the snapshot whose capturedAt is the
+// latest ≤ some timestamp T" is a trivial indexed query (payout counting-
+// window lock-in may want that later) — this model creates no dependency on
+// that work, it just doesn't foreclose it.
+model PostViewSnapshot {
+  id             String   @id @default(cuid())
+  platformPostId String
+  views          Int
+  // Opportunistic — included when the same sync pass already fetched them
+  // (cheap, no extra API call). Null when not available at capture time.
+  likes          Int?
+  comments       Int?
+  capturedAt     DateTime @default(now())
+
+  platformPost PlatformPost @relation(fields: [platformPostId], references: [id], onDelete: Cascade)
+
+  @@index([platformPostId, capturedAt])
 }
 
 // ─── Public Creators (shared across all users) ──────────────────────────────
@@ -2400,6 +2442,20 @@ model BrandMembership {
   statusId String?
   status   MemberStatusDefinition? @relation(fields: [statusId], references: [id], onDelete: SetNull)
 
+  // ─── Creator progress tracker (leader/manager traffic-light tracker) ─────────
+  // A private, org-scoped progress view over each roster creator: a traffic
+  // light (health), the program start date, the next milestone, bottleneck
+  // notes, and the current phase (one of the org's own TrackerPhase rows).
+  // Every field is nullable — a membership starts with no tracker data. Deleting
+  // a phase clears its assignments via SetNull (never blocks the delete),
+  // mirroring statusId above. See lib/org/tracker.ts + /api/org/tracker-phases.
+  trackerLight     TrackerLight?
+  trackerStartDate DateTime?
+  trackerMilestone String?
+  trackerNotes     String?
+  trackerPhaseId   String?
+  trackerPhase     TrackerPhase? @relation(fields: [trackerPhaseId], references: [id], onDelete: SetNull)
+
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
 
@@ -2407,6 +2463,16 @@ model BrandMembership {
   @@index([brandId])
   @@index([creatorId])
   @@index([statusId])
+  @@index([trackerPhaseId])
+}
+
+/// Traffic-light health for a creator on the leader/manager progress tracker.
+/// GREEN = on track, YELLOW = at risk, RED = blocked. Nullable on the
+/// membership (no light set yet).
+enum TrackerLight {
+  GREEN
+  YELLOW
+  RED
 }
 
 // ─── Member status definitions (org-custom card statuses) ────────────────────
@@ -2426,6 +2492,29 @@ model MemberStatusDefinition {
   createdAt DateTime @default(now())
 
   org         User              @relation("OrgMemberStatusDefinitions", fields: [orgId], references: [id], onDelete: Cascade)
+  memberships BrandMembership[]
+
+  @@unique([orgId, label])
+  @@index([orgId, sortOrder])
+}
+
+// ─── Tracker phases (org-custom progress-tracker phases) ─────────────────────
+
+/// An org-defined phase on the creator progress tracker (e.g. "Onboarding",
+/// "Ramping", "Scaling"). Org-scoped: `orgId` is the brand/community User id;
+/// labels are unique per org (case-insensitivity enforced at the API boundary;
+/// the DB constraint catches exact duplicates). sortOrder = insertion order (no
+/// drag-reorder yet). Set on each membership via BrandMembership.trackerPhaseId;
+/// deleting a phase SetNulls its assignments (never blocks the delete).
+model TrackerPhase {
+  id        String   @id @default(cuid())
+  orgId     String
+  label     String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org         User              @relation("OrgTrackerPhases", fields: [orgId], references: [id], onDelete: Cascade)
   memberships BrandMembership[]
 
   @@unique([orgId, label])

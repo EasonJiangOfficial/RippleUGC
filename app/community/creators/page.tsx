@@ -36,6 +36,11 @@ import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
+import { CreatorTracker } from "@/components/org/CreatorTracker";
+import type {
+  TrackerFieldsPayload,
+  TrackerPhasePayload,
+} from "@/lib/org/tracker";
 
 interface CreatorAccount {
   platform: string;
@@ -63,6 +68,7 @@ interface CreatorRow {
   portfolioUrl: string | null;
   deals: CreatorDeal[];
   status: MemberStatusOption | null;
+  tracker: TrackerFieldsPayload;
 }
 
 type SortKey = "name" | "videoCount" | "totalViews";
@@ -123,6 +129,10 @@ export default function CommunityCreatorsPage() {
   // Org-defined member statuses (populate every card's dropdown; [] → the
   // picker shows its "Set up statuses…" settings link).
   const [statusOptions, setStatusOptions] = useState<MemberStatusOption[]>([]);
+  // Org-defined tracker phases (populate the tracker table's Phase dropdowns).
+  const [phaseOptions, setPhaseOptions] = useState<TrackerPhasePayload[]>([]);
+  // Roster (card grid) vs. the traffic-light progress Tracker view.
+  const [view, setView] = useState<"roster" | "tracker">("roster");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -150,6 +160,20 @@ export default function CommunityCreatorsPage() {
       .then((r) => (r.ok ? r.json() : { statuses: [] }))
       .then((d: { statuses?: MemberStatusOption[] }) => {
         if (active) setStatusOptions(d.statuses ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load the org's tracker phases once (same secondary-data pattern).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/org/tracker-phases?orgKind=community")
+      .then((r) => (r.ok ? r.json() : { phases: [] }))
+      .then((d: { phases?: TrackerPhasePayload[] }) => {
+        if (active) setPhaseOptions(d.phases ?? []);
       })
       .catch(() => {});
     return () => {
@@ -360,49 +384,94 @@ export default function CommunityCreatorsPage() {
         </GlassCard>
       ) : (
         <>
-          {/* Sort control — name / videos / views. No earnings sort (CR-8). */}
-          <div className="flex items-center justify-end gap-2">
-            <label htmlFor="creator-sort" className="text-xs text-themed-dim">
-              Sort by
-            </label>
-            <div className="relative inline-flex items-center">
-              <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
-              <select
-                id="creator-sort"
-                value={`${sortKey}:${sortDir}`}
-                onChange={(e) => {
-                  const [k, d] = e.target.value.split(":") as [SortKey, SortDir];
-                  setSortKey(k);
-                  setSortDir(d);
-                }}
-                className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
-              >
-                <option value="totalViews:desc">Most views</option>
-                <option value="totalViews:asc">Fewest views</option>
-                <option value="videoCount:desc">Most videos</option>
-                <option value="videoCount:asc">Fewest videos</option>
-                <option value="name:asc">Name (A–Z)</option>
-                <option value="name:desc">Name (Z–A)</option>
-              </select>
+          {/* Roster (card grid) | Tracker segmented toggle + (roster only) the
+              sort control. The card-grid roster behavior is untouched. */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Creators view"
+              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
+            >
+              {(["roster", "tracker"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === v}
+                  onClick={() => setView(v)}
+                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
+                    view === v
+                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
+                      : "text-themed-muted hover:text-themed"
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
             </div>
+
+            {view === "roster" && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="creator-sort" className="text-xs text-themed-dim">
+                  Sort by
+                </label>
+                <div className="relative inline-flex items-center">
+                  <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
+                  <select
+                    id="creator-sort"
+                    value={`${sortKey}:${sortDir}`}
+                    onChange={(e) => {
+                      const [k, d] = e.target.value.split(":") as [
+                        SortKey,
+                        SortDir,
+                      ];
+                      setSortKey(k);
+                      setSortDir(d);
+                    }}
+                    className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
+                  >
+                    <option value="totalViews:desc">Most views</option>
+                    <option value="totalViews:asc">Fewest views</option>
+                    <option value="videoCount:desc">Most videos</option>
+                    <option value="videoCount:asc">Fewest videos</option>
+                    <option value="name:asc">Name (A–Z)</option>
+                    <option value="name:desc">Name (Z–A)</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {sorted.map((m) => (
-              <CreatorCard
-                key={m.creatorId}
-                creator={m}
-                readOnly={readOnly}
-                viewingAs={viewingAs}
-                removingId={removingId}
-                statusOptions={statusOptions}
-                onSetStatus={setMemberStatus}
-                onOpenAnalytics={openAnalytics}
-                onViewAs={viewAs}
-                onRequestRemove={setPendingRemove}
-              />
-            ))}
-          </div>
+          {view === "roster" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {sorted.map((m) => (
+                <CreatorCard
+                  key={m.creatorId}
+                  creator={m}
+                  readOnly={readOnly}
+                  viewingAs={viewingAs}
+                  removingId={removingId}
+                  statusOptions={statusOptions}
+                  onSetStatus={setMemberStatus}
+                  onOpenAnalytics={openAnalytics}
+                  onViewAs={viewAs}
+                  onRequestRemove={setPendingRemove}
+                />
+              ))}
+            </div>
+          ) : (
+            <CreatorTracker
+              orgKind="community"
+              creators={sorted.map((m) => ({
+                id: m.creatorId,
+                name: m.name,
+                image: m.image,
+                tracker: m.tracker,
+              }))}
+              phaseOptions={phaseOptions}
+              readOnly={readOnly}
+            />
+          )}
         </>
       )}
 

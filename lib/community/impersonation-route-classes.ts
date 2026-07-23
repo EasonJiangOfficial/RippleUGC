@@ -242,6 +242,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/campaigns/[id]/route.ts": "scoped-by-relation", // scheduledPosts.targets constrained by connectedAccount relation predicate (r4 directive A); single-campaign guard
   "app/api/campaigns/[id]/stats/route.ts": "scoped-by-relation", // single-campaign guard + connectedAccount.campaignId predicates on the platformPost aggregates
   "app/api/campaigns/[id]/videos/[videoId]/route.ts": "scoped-by-relation", // single-campaign guard; accountIds materialized from the authorized campaign's nested connectedAccounts (CONCERN: separate post read = residual finding-3-class window; out of r4 directive-A scope)
+  "app/api/campaigns/[id]/videos/[videoId]/view-history/route.ts": "scoped-by-relation", // byte-identical resolution to the sibling videos/[videoId] route above: single-campaign guard + accountIds from the authorized campaign's nested connectedAccounts
   "app/api/campaigns/[id]/videos/earnings/route.ts": "scoped-by-relation", // single-campaign guard; platformPost read filtered by connectedAccount.campaignId relation
   "app/api/campaigns/[id]/videos/route.ts": "scoped-by-relation", // single-campaign guard; accountIds materialized from the authorized campaign's nested connectedAccounts (CONCERN: separate post read = residual finding-3-class window; out of r4 directive-A scope)
   "app/api/campaigns/connect/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -406,9 +407,12 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/org/member-statuses/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/member-statuses/route.ts": "exempt: org leader/manager surface (requireOrgSession; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session org's own status definitions; cannot widen to the impersonated creator
   "app/api/org/members/[creatorId]/status/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/org/members/[creatorId]/tracker/route.ts": "mutation-only (middleware-blocked)", // no GET handler (PATCH only — set tracker fields); middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/preview-role/exit/route.ts": "mutation-only (middleware-blocked)", // POST only; ends the "Preview as a role" session (exempt from the read-only wall as the preview-exit path); no GET handler
   "app/api/org/preview-role/route.ts": "mutation-only (middleware-blocked)", // POST only; starts a "Preview as a role" session (owner-only, no nesting). No GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/preview-role/status/route.ts": "exempt: preview-role session status (cookie read + requireBrandSession org-binding; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session's own preview state; cannot widen to the impersonated creator
+  "app/api/org/tracker-phases/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler (PATCH/DELETE only); middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/org/tracker-phases/route.ts": "exempt: org leader/manager surface (requireOrgSession; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session org's own tracker-phase definitions; cannot widen to the impersonated creator
   "app/api/platform-posts/[id]/thumbnail/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/[id]/brief/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/[id]/checkout/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -442,6 +446,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/posts/[id]/retry-target/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/route.ts": "scoped-by-relation", // targets AND engagementSessions both constrained by connectedAccountScopeWhere relation predicate (r4 directive A)
   "app/api/posts/[id]/transcribe/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/posts/[id]/view-history/route.ts": "scoped-by-relation", // mirrors the sibling posts/[id] route's 3-branch ownership resolution (ScheduledPost.userId / UnifiedVideo.userId / PlatformPost.connectedAccount.userId), each gated by scopeControlledCampaignIds under view-as
   "app/api/posts/draft/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/ensure-daily/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/graph-data/route.ts": "scoped-by-relation", // connectedAccountScopeWhere relation predicate ANDed onto BOTH scheduledPost.targets and platformPost reads, plus retained usableTargetsFor post-filter (r4 directive A; post-filter-architecture exception — belt-and-suspenders)
@@ -473,6 +478,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/targets/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/team-invite/[token]/accept/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/team-invite/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/telemetry/oauth/route.ts": "mutation-only (middleware-blocked)", // POST-only 204 OAuth-failure beacon sink; no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/thumbnail/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/transcribe/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/tutorial/cleanup/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

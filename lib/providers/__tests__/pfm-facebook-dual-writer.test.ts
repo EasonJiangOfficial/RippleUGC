@@ -41,6 +41,10 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     platformPost: {
       upsert: (...a: unknown[]) => mockUpsert(...a),
       updateMany: (...a: unknown[]) => mockUpdateMany(...a),

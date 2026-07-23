@@ -87,3 +87,30 @@ describe("StepCampaign · raw-hex text contrast (joinable-campaign monogram)", (
     expect(monogram()).toHaveStyle({ color: "#ffffff" });
   });
 });
+
+describe("StepCampaign · required platforms (owner request 2026-07-22)", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("shows a Requires badge row for each brand-required platform, Facebook labeled 'Facebook Reels'", async () => {
+    mockFetch(async () =>
+      res(true, {
+        campaigns: [
+          { ...joinableCampaign("#111111"), requiredPlatforms: ["INSTAGRAM", "FACEBOOK"] },
+        ],
+      }),
+    );
+    render(<StepCampaign onCreated={() => {}} />);
+
+    const badges = await screen.findByTestId("joinable-required-platforms-c1");
+    expect(badges).toHaveTextContent("Instagram");
+    expect(badges).toHaveTextContent("Facebook Reels");
+  });
+
+  it("renders no Requires row when the campaign has no required platforms", async () => {
+    mockFetch(async () => res(true, { campaigns: [joinableCampaign("#111111")] }));
+    render(<StepCampaign onCreated={() => {}} />);
+
+    await waitFor(() => expect(monogram()).toBeTruthy());
+    expect(screen.queryByTestId("joinable-required-platforms-c1")).toBeNull();
+  });
+});

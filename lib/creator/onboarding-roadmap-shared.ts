@@ -142,6 +142,13 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/dashboard/portfolio": "plan",
   "/referrals": "plan",
   "/video-feedback": "plan",
+  // Owner directive 2026-07-22: the sidebar's "Analytics" item (href
+  // /dashboard) greys out + locks in lockstep with the SAME "plan" step
+  // that already gates Referrals — this is also exactly the condition
+  // `focusMode`/`gated` uses to show the /dashboard page's own "Complete
+  // your roadmap … to unlock your full dashboard" header, so the nav item
+  // and the page it points to now unlock at the same moment.
+  "/dashboard": "plan",
 };
 
 export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {

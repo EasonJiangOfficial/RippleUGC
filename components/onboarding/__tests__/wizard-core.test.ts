@@ -36,6 +36,7 @@ const CAMPAIGN: WizardCampaign = {
   cpmViewUnit: 1000,
   cpmCapViews: null,
   cpmMinViews: null,
+  requiredPlatforms: [],
 };
 
 beforeEach(() => {

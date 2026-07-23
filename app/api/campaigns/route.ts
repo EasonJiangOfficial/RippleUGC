@@ -15,6 +15,7 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -43,6 +44,14 @@ export async function GET(req: NextRequest) {
   // default (active) list still hides archived campaigns from the sidebar /
   // pickers; archived ones are surfaced only on the dedicated archive view.
   const archived = req.nextUrl.searchParams.get("archived") === "1";
+  // Opt-in (nav restructuring): the creator campaigns-page fetch
+  // (components/campaigns/CampaignsPageContent.tsx) passes this so the
+  // server stops returning COMMUNITY-org campaigns to that surface —
+  // communities are reachable exclusively through the Sidebar's Communities
+  // section now. Every other GET /api/campaigns consumer (post planner,
+  // finances, accounts, onboarding, …) omits the param and is unaffected.
+  const excludeCommunities =
+    req.nextUrl.searchParams.get("excludeCommunities") === "1";
 
   const campaigns = await prisma.campaign.findMany({
     // isMaster campaigns are admin-owned group TEMPLATES, never a creator's
@@ -119,6 +128,13 @@ export async function GET(req: NextRequest) {
     ? await filterSessionControlledCampaigns(scopeOrgId!, ownCreatorCampaigns)
     : ownCreatorCampaigns;
 
+  // Communities-page-scoped filter (see excludeCommunities above): drop
+  // campaigns whose owning brand org is COMMUNITY. No-op (default) for every
+  // consumer that doesn't pass the flag.
+  const scopedCampaigns = excludeCommunities
+    ? creatorCampaigns.filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
+    : creatorCampaigns;
+
   // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
   // to a quoted string and breaks clients that expect a number (audit P1-8).
   //
@@ -131,7 +147,7 @@ export async function GET(req: NextRequest) {
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
   const serialized = await Promise.all(
-    creatorCampaigns.map(async (c) => ({
+    scopedCampaigns.map(async (c) => ({
       ...c,
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),

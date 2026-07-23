@@ -56,7 +56,7 @@ import {
   type InstagramSettings,
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
-import { openOAuthPopup } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
@@ -89,6 +89,9 @@ interface Campaign {
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
   brandId?: string | null;
   brand?: {
     id: string;
@@ -673,7 +676,13 @@ function CreatePostPageInner() {
       return;
     }
     oauthPendingRef.current = true;
-    openOAuthPopup(`/api/oauth/google-drive?campaignId=${driveCampaignId}`);
+    // launchOAuthWithPopupFallback (NOT openOAuthPopup): a BLOCKED desktop popup
+    // now falls back to a same-tab redirect instead of doing nothing; mobile
+    // takes the redirect path too. The callback returns via the transport-aware
+    // 302 / postMessage bridge either way.
+    launchOAuthWithPopupFallback(
+      `/api/oauth/google-drive?campaignId=${driveCampaignId}`,
+    );
   };
 
   const handleDisconnect = async () => {
@@ -1650,6 +1659,9 @@ function CreatePostPageInner() {
               // out COMMUNITY programs (metrics-only, not postable) from the
               // "Campaign" picker.
               brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
+              // Required platforms (owner request 2026-07-22) — forces on the
+              // matching destination checkboxes in the slideout.
+              requiredPlatforms: c.requiredPlatforms ?? [],
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}

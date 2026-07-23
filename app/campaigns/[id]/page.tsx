@@ -20,6 +20,7 @@ import {
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
+import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
@@ -197,6 +198,9 @@ interface Campaign {
   dailyVideos: number;
   /** Brand-only PLANNING number — optional $ cap on this cycle's spend. Never a hard stop. */
   budgetCap: number | null;
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
   scheduledPosts: Post[];
   _count: { scheduledPosts: number; connectedAccounts: number };
@@ -277,10 +281,10 @@ function fmtViews(n: number) {
   return n.toLocaleString();
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -1923,6 +1927,14 @@ export default function CampaignDetailPage() {
           STRIPE_CONNECT_ENABLED is off, so it renders nothing + moves no money
           until the Connect flag is flipped. */}
       {campaign.brandId && payPerVideo > 0 && <CreatorPayoutPrompt />}
+
+      {/* Persistent nudge for brand-required platforms not yet connected
+          (owner request 2026-07-22). Renders nothing once everything required
+          is connected, or when the campaign has no requirement. */}
+      <RequiredPlatformsNudge
+        requiredPlatforms={campaign.requiredPlatforms ?? []}
+        connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
+      />
 
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}

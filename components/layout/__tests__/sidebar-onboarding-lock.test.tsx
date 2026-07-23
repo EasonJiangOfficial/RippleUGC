@@ -5,12 +5,18 @@
  * Owner directive: a creator page gated by the onboarding roadmap must STAY
  * in the sidebar — greyed out, unclickable, with copy explaining what
  * unlocks it — never disappear from the nav. This file pins that contract
- * for the routes the sidebar actually links to (Finances and the pro-gated
- * Inspiration item — the Tools and Campaigns nav items were removed in UI
- * cleanup batch 2; Campaigns/Accounts now live as tabs on the Auto Poster);
- * the full NAV_RULES → copy matrix (including routes no longer in the nav,
- * e.g. /accounts, /dashboard/portfolio, /video-feedback) is pinned in
- * lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
+ * for the routes the sidebar actually links to (Finances, the pro-gated
+ * Inspiration item, and Analytics — the Tools and Campaigns nav items were
+ * removed in UI cleanup batch 2; Campaigns/Accounts now live as tabs on the
+ * Auto Poster); the full NAV_RULES → copy matrix (including routes no
+ * longer in the nav, e.g. /accounts, /dashboard/portfolio, /video-feedback)
+ * is pinned in lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
+ *
+ * Analytics (owner directive, 2026-07-22): while the roadmap gate is active
+ * (the SAME "plan" step that gates Referrals and drives the /dashboard
+ * page's own "Complete your roadmap … to unlock your full dashboard"
+ * header), the Analytics nav item greys out + shows the lock icon
+ * identically to Finances/Referrals — never disappears, never hard-redirects.
  *
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
  * remount subtrees per render — a known flake source, matches the other
@@ -144,6 +150,7 @@ beforeEach(() => {
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
     ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
+    ["Analytics", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -173,6 +180,17 @@ describe("Sidebar · clicking a locked item never navigates", () => {
     const link = screen.getByRole("link", { name: /finances/i });
     const notPrevented = fireEvent.click(link);
     // fireEvent returns false when a handler called preventDefault.
+    expect(notPrevented).toBe(false);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("Analytics: behaves identically to locked Finances — preventDefault fires, onNavigate is NOT called", () => {
+    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    const onNavigate = vi.fn();
+    render(<SidebarContent onNavigate={onNavigate} />);
+
+    const link = screen.getByRole("link", { name: /analytics/i });
+    const notPrevented = fireEvent.click(link);
     expect(notPrevented).toBe(false);
     expect(onNavigate).not.toHaveBeenCalled();
   });
@@ -218,6 +236,17 @@ describe("Sidebar · unlocked states render a normal link", () => {
     const link = screen.getByRole("link", { name: "Finances" });
     expect(link.getAttribute("href")).toBe("/finances");
     expect(link.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("completed plan step unlocks Analytics — returns to normal, matching the roadmap-unlock condition (owner directive)", () => {
+    stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = screen.getByRole("link", { name: "Analytics" });
+    expect(link.getAttribute("href")).toBe("/dashboard");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    expect(link.getAttribute("title")).toBeNull();
+    expect(link.querySelector("svg.lucide-lock")).toBeNull();
   });
 });
 
