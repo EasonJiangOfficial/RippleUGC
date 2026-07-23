@@ -25,15 +25,18 @@ vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// The campaign's counting window rides along on the pay-snapshot query
+// (campaignViewFreezeDays) — the sync paths make no second account lookup.
 function accountWithCampaignWindow(viewFreezeDays: number | null) {
-  vi.mocked(prisma.connectedAccount.findUnique).mockResolvedValue({
-    campaign: { viewFreezeDays },
+  vi.mocked(loadCampaignPaySnapshot).mockResolvedValue({
+    campaignViewFreezeDays: viewFreezeDays,
   } as never);
 }
 

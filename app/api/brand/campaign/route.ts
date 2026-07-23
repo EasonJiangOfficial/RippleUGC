@@ -34,6 +34,11 @@ const PAY_KEYS = [
   "cpmMode",
   "cpmMinViews",
   "tierEvaluationMode",
+  // Stack 2: counting rules + retainer are pay terms too.
+  "viewAggregationMode",
+  "viewFreezeDays",
+  "retainerEnabled",
+  "retainerAmount",
 ] as const;
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
@@ -83,6 +88,16 @@ const patchSchema = z.object({
   tierEvaluationMode: z
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
+  // Stack 2: how a cross-platform video group's views feed pay math.
+  // HIGHEST (default, today) = best platform's count; COMBINED = platforms sum.
+  viewAggregationMode: z.enum(["HIGHEST", "COMBINED"]).optional(),
+  // Stack 2: per-campaign view counting window in days (1-365, matching the
+  // admin site-setting bounds). null = inherit the admin site setting.
+  viewFreezeDays: z.number().int().min(1).max(365).nullable().optional(),
+  // Stack 2: fixed per-creator-per-cycle retainer, paid at cycle close to
+  // every active roster member (zero-post creators included; no proration).
+  retainerEnabled: z.boolean().optional(),
+  retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY", "DAYS_OF_MONTH"])
     .nullable()
@@ -238,6 +253,15 @@ export async function PATCH(req: NextRequest) {
   if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
   if (data.tierEvaluationMode !== undefined)
     updateData.tierEvaluationMode = data.tierEvaluationMode;
+  // Stack 2: counting rules + retainer.
+  if (data.viewAggregationMode !== undefined)
+    updateData.viewAggregationMode = data.viewAggregationMode;
+  if (data.viewFreezeDays !== undefined)
+    updateData.viewFreezeDays = data.viewFreezeDays;
+  if (data.retainerEnabled !== undefined)
+    updateData.retainerEnabled = data.retainerEnabled;
+  if (data.retainerAmount !== undefined)
+    updateData.retainerAmount = data.retainerAmount;
 
   // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
   // both, or neither may be active on top of base pay. The former view
@@ -378,6 +402,16 @@ export async function PATCH(req: NextRequest) {
     // (also brand-sponsored) routes correctly.
     "requireApproval",
     "approvalMode",
+    // Stack 2: the counting rules must live on the REPLICA rows too — the
+    // engine resolves viewAggregationMode from the post's account's campaign
+    // (the replica) and the sync paths resolve viewFreezeDays the same way.
+    // Retainer config rides along for consistency (the pay-cycle engine reads
+    // it from the brand's master, but a stale replica copy would misinform
+    // any future creator-side surface).
+    "viewAggregationMode",
+    "viewFreezeDays",
+    "retainerEnabled",
+    "retainerAmount",
   ]);
   const propagateData = Object.fromEntries(
     Object.entries(updateData).filter(([k]) => BRAND_CONTROLLED_KEYS.has(k)),

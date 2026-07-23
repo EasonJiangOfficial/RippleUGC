@@ -10,7 +10,10 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
-import { resolveViewFreezeDaysForAccount } from "@/lib/view-freeze";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
@@ -118,19 +121,21 @@ export async function syncTikTokPosts(
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
-  // Effective window = campaign-over-site (lib/view-freeze.ts);
-  // options.viewFreezeDays is the caller's SITE value.
-  const viewFreezeDays = await resolveViewFreezeDaysForAccount(
-    connectedAccountId,
-    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
-  );
-
   console.log(`[TT Sync] Starting for account ${connectedAccountId}`);
   const videos = await fetchAllVideos(accessToken);
   console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
 
-  // Load the campaign pay rate ONCE (per-account, not per-post) for the snapshot.
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // Load the campaign pay rate ONCE (per-account, not per-post) for the
+  // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
+  // destructured off so the spread below writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const viewFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+  );
 
   let synced = 0;
   let errors = 0;

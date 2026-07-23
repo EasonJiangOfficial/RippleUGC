@@ -89,9 +89,14 @@ export interface LivePayCycleOwedEntry {
  * disagree about when the lane is active.
  */
 function activeRetainerAmount(
-  campaign: Pick<VideoEarningsCampaign, "retainerEnabled" | "retainerAmount">,
+  campaign:
+    | Pick<VideoEarningsCampaign, "retainerEnabled" | "retainerAmount">
+    | null
+    | undefined,
 ): Prisma.Decimal | null {
-  if (campaign.retainerEnabled !== true) return null;
+  // `?.`: defensive for partially-mocked campaigns in tests / legacy row
+  // shapes minted before the retainer columns — absent config = lane off.
+  if (campaign?.retainerEnabled !== true) return null;
   const amount = toNum(campaign.retainerAmount ?? null);
   if (!Number.isFinite(amount) || amount <= 0) return null;
   return new Prisma.Decimal(amount).toDecimalPlaces(

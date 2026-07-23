@@ -103,6 +103,8 @@ export async function GET(req: NextRequest, { params }: Params) {
     cpmMode: true,
     cpmMinViews: true,
     tierEvaluationMode: true,
+    // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+    viewAggregationMode: true,
   } as const;
 
   // The member's VISIBLE off-campaign accounts: personal campaigns

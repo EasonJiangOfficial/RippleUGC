@@ -51,6 +51,11 @@ export async function getOrCreateBrandCampaign(brandId: string) {
       description: "Ongoing UGC creator program",
       color: primaryColor,
       inviteCode: createId().slice(0, 8).toUpperCase(),
+      // Stack 2 owner ruling: NEW brand programs count views for 14 days
+      // (brand-adjustable 1-365 in Payment Structure). Deliberately an
+      // APP-LEVEL default, not a schema default — existing campaigns keep
+      // NULL (= inherit the admin site setting, byte-identical behavior).
+      viewFreezeDays: 14,
     },
   });
 }

@@ -676,6 +676,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           cpmMode: true,
           cpmMinViews: true,
           tierEvaluationMode: true,
+          // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+          viewAggregationMode: true,
           // brandId + brand.orgType feed isBrandSponsoredCampaign so the
           // creator's rejection-feedback card knows whether a brand reviewed it
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
@@ -989,6 +991,8 @@ async function handlePlatformPostFallback(
                       cpmMode: true,
                       cpmMinViews: true,
                       tierEvaluationMode: true,
+                      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+                      viewAggregationMode: true,
                     },
                   },
                 },
@@ -1135,6 +1139,8 @@ async function handlePlatformPostFallback(
               cpmMode: true,
               cpmMinViews: true,
               tierEvaluationMode: true,
+              // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+              viewAggregationMode: true,
             },
           },
         },

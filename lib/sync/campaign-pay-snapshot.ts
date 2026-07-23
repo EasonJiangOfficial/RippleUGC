@@ -46,6 +46,14 @@ export interface CampaignPaySnapshot {
   cpmModeSnapshot: string;
   cpmMinViewsSnapshot: number | null;
   tierEvaluationModeSnapshot: string;
+  /**
+   * Stack 2 — NOT a snapshot column: the account's campaign's LIVE
+   * viewFreezeDays (null = inherit the site setting), rode along on the same
+   * query so the sync paths resolve their counting window without a second
+   * connectedAccount lookup. Callers MUST destructure it off before spreading
+   * the rest into a PlatformPost create block (it is not a Prisma column).
+   */
+  campaignViewFreezeDays: number | null;
 }
 
 const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
@@ -60,6 +68,7 @@ const EMPTY_SNAPSHOT: CampaignPaySnapshot = {
   cpmModeSnapshot: "ADD",
   cpmMinViewsSnapshot: null,
   tierEvaluationModeSnapshot: "PER_VIDEO",
+  campaignViewFreezeDays: null,
 };
 
 /** JSON column → InputJsonValue/JsonNull for writing back into a snapshot. */
@@ -105,6 +114,8 @@ export async function loadCampaignPaySnapshot(
           cpmMode: true,
           cpmMinViews: true,
           tierEvaluationMode: true,
+          // Stack 2 ride-along (NOT snapshotted — see CampaignPaySnapshot).
+          viewFreezeDays: true,
         },
       },
     },
@@ -194,5 +205,8 @@ export async function loadCampaignPaySnapshot(
     cpmModeSnapshot: effective.cpmMode ?? "ADD",
     cpmMinViewsSnapshot: effective.cpmMinViews ?? null,
     tierEvaluationModeSnapshot: effective.tierEvaluationMode ?? "PER_VIDEO",
+    // LIVE campaign policy (never override-resolved, never snapshotted):
+    // `?? null` guards partially-mocked campaigns without the column.
+    campaignViewFreezeDays: campaign.viewFreezeDays ?? null,
   };
 }

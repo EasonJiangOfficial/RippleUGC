@@ -85,7 +85,7 @@ export function hasActiveCpm(fields: {
 // 500,001 → $500). Marginal brackets (PER_VIDEO / COMBINED_BRACKETED) never
 // invert like this, so this guard applies ONLY to COMBINED_FLAT. Enforced at
 // the EDIT boundary on the RESULTING pay structure (payload merged over the
-// current row), same pattern as violatesBonusExclusivity.
+// current row) by every route that writes pay structure.
 
 /** 400 message when a COMBINED_FLAT schedule has a downward rate step. */
 export const FLAT_DECREASING_RATE_MESSAGE =

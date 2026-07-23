@@ -11,7 +11,10 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
-import { resolveViewFreezeDaysForAccount } from "@/lib/view-freeze";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
 import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
@@ -145,10 +148,6 @@ export async function syncInstagramPosts(
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
-  const viewFreezeDays = await resolveViewFreezeDaysForAccount(
-    connectedAccountId,
-    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
-  );
   console.log(`[IG Sync] Starting for account ${connectedAccountId}`);
   const media = await fetchAllMedia(igUserId, accessToken);
   console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
@@ -158,8 +157,17 @@ export async function syncInstagramPosts(
     console.log(`[IG Sync] Sample media item: id=${item.id}, type=${item.media_type}, view_count=${item.view_count}, keys=${Object.keys(item).join(",")}`);
   }
 
-  // Load the campaign pay rate ONCE (per-account, not per-post) for the snapshot.
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // Load the campaign pay rate ONCE (per-account, not per-post) for the
+  // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
+  // destructured off so the spread below writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const viewFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+  );
 
   let synced = 0;
   let errors = 0;

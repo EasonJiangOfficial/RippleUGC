@@ -13,7 +13,10 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
-import { resolveViewFreezeDaysForAccount } from "@/lib/view-freeze";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
 import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
@@ -219,10 +222,6 @@ export async function syncYouTubePosts(
   accessToken: string,
   viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
 ): Promise<{ synced: number; errors: number }> {
-  const effectiveFreezeDays = await resolveViewFreezeDaysForAccount(
-    connectedAccountId,
-    viewFreezeDays,
-  );
   console.log(`[YT Sync] Starting for account ${connectedAccountId}, channel ${channelId}`);
 
   const videoIds = await fetchAllVideoIds(channelId, accessToken);
@@ -241,8 +240,17 @@ export async function syncYouTubePosts(
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot — mirrors tiktok-sync / instagram-sync / track-published-post.
   // Without this a YouTube post is created snapshotless and reprices to the
-  // campaign's CURRENT rate on every edit (F2).
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // campaign's CURRENT rate on every edit (F2). campaignViewFreezeDays is a
+  // ride-along, NOT a snapshot column — destructured off so the spread below
+  // writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const effectiveFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    viewFreezeDays,
+  );
 
   let synced = 0;
   let errors = 0;

@@ -566,7 +566,11 @@ export const postForMeProvider: PostingProvider = {
     // entirely — every PFM-synced post had a null snapshot and silently
     // recomputed at the campaign's CURRENT rate. Write the four *Snapshot
     // fields on CREATE only (never on update), matching the IG behavior.
-    const paySnapshot = await loadCampaignPaySnapshot(account.id);
+    // campaignViewFreezeDays is a ride-along (stack 2), not a snapshot
+    // column — drop it so the spread writes only real Prisma columns. (PFM
+    // ingest has no view-freeze pass of its own.)
+    const { campaignViewFreezeDays: _viewFreezeDays, ...paySnapshot } =
+      (await loadCampaignPaySnapshot(account.id)) ?? {};
 
     // ── Ripple-published de-duplication ──────────────────────────────────
     //

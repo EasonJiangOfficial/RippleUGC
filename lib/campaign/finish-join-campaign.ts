@@ -181,6 +181,10 @@ type MasterRow = Pick<
   | "cpmMode"
   | "cpmMinViews"
   | "tierEvaluationMode"
+  | "viewAggregationMode"
+  | "viewFreezeDays"
+  | "retainerEnabled"
+  | "retainerAmount"
   | "defaultHashtags"
   | "dailyVideos"
   | "requireApproval"
@@ -238,6 +242,13 @@ function buildReplicaData(
     cpmMode: master.cpmMode,
     cpmMinViews: master.cpmMinViews,
     tierEvaluationMode: master.tierEvaluationMode,
+    // Stack 2 counting rules + retainer config travel to the replica: the
+    // engine resolves viewAggregationMode from the post's account's campaign
+    // (this replica) and the sync paths resolve viewFreezeDays the same way.
+    viewAggregationMode: master.viewAggregationMode,
+    viewFreezeDays: master.viewFreezeDays,
+    retainerEnabled: master.retainerEnabled,
+    retainerAmount: master.retainerAmount,
     defaultHashtags: master.defaultHashtags,
     dailyVideos: master.dailyVideos,
     // notes is the creator's OWN field — honoured for BOTH cases.
@@ -324,6 +335,12 @@ function buildLegacyPayFields(
     cpmMode: master.cpmMode,
     cpmMinViews: master.cpmMinViews,
     tierEvaluationMode: master.tierEvaluationMode,
+    // Stack 2 counting rules + retainer — same replica-copy rationale as
+    // buildReplicaData's base.
+    viewAggregationMode: master.viewAggregationMode,
+    viewFreezeDays: master.viewFreezeDays,
+    retainerEnabled: master.retainerEnabled,
+    retainerAmount: master.retainerAmount,
     defaultHashtags: master.defaultHashtags,
     dailyVideos: master.dailyVideos,
     logo: master.logo,
@@ -442,6 +459,12 @@ const MASTER_SELECT = {
   cpmMode: true,
   cpmMinViews: true,
   tierEvaluationMode: true,
+  // Stack 2 counting rules + retainer — copied onto replicas (see
+  // buildReplicaData).
+  viewAggregationMode: true,
+  viewFreezeDays: true,
+  retainerEnabled: true,
+  retainerAmount: true,
   defaultHashtags: true,
   dailyVideos: true,
   requireApproval: true,

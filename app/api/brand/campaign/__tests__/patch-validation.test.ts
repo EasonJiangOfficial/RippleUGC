@@ -332,3 +332,88 @@ describe("PATCH /api/brand/campaign — non-finite / absurd numbers (finding 5)"
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 });
+
+describe("PATCH /api/brand/campaign — stack 2: counting rules + retainer", () => {
+  it("accepts viewAggregationMode COMBINED, persists it, and PROPAGATES it to replicas", async () => {
+    const res = await PATCH(patchReq({ viewAggregationMode: "COMBINED" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewAggregationMode: "COMBINED" }),
+      }),
+    );
+    // Replica propagation: the engine resolves the mode from the post's
+    // account's campaign (the REPLICA row), so the mode must travel.
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewAggregationMode: "COMBINED" }),
+      }),
+    );
+  });
+
+  it("rejects an unknown viewAggregationMode with 400", async () => {
+    const res = await PATCH(patchReq({ viewAggregationMode: "SUM" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts viewFreezeDays 14 and null (inherit), and propagates to replicas", async () => {
+    const set = await PATCH(patchReq({ viewFreezeDays: 14 }));
+    expect(set.status).toBe(200);
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewFreezeDays: 14 }),
+      }),
+    );
+    const inherit = await PATCH(patchReq({ viewFreezeDays: null }));
+    expect(inherit.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewFreezeDays: null }),
+      }),
+    );
+  });
+
+  it.each([
+    [0, "below the 1-day floor"],
+    [366, "above the 365-day admin bound"],
+    [14.5, "non-integer"],
+  ])("rejects viewFreezeDays %s (%s) with 400", async (days) => {
+    const res = await PATCH(patchReq({ viewFreezeDays: days }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts enabling the retainer with an amount and persists both", async () => {
+    const res = await PATCH(
+      patchReq({ retainerEnabled: true, retainerAmount: 250 }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          retainerEnabled: true,
+          retainerAmount: 250,
+        }),
+      }),
+    );
+  });
+
+  it("rejects a negative and a non-finite retainerAmount with 400", async () => {
+    const neg = await PATCH(patchReq({ retainerAmount: -5 }));
+    expect(neg.status).toBe(400);
+    const inf = await PATCH(rawPatchReq('{"retainerAmount":1e999}'));
+    expect(inf.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("a save NOT touching stack-2 fields never writes them (regression pin)", async () => {
+    const res = await PATCH(patchReq({ paymentPerVideo: 30 }));
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect("viewAggregationMode" in data).toBe(false);
+    expect("viewFreezeDays" in data).toBe(false);
+    expect("retainerEnabled" in data).toBe(false);
+    expect("retainerAmount" in data).toBe(false);
+  });
+});
