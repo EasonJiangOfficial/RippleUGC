@@ -11,6 +11,8 @@ import { resolveActingUserId } from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { sortVideosByMostRecentMatch } from "@/lib/matching/sort";
+import { toNumOrNull } from "@/lib/money";
+import { checkBudgetCapAlerts } from "@/lib/alerts/budget-cap/check";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -40,6 +42,22 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // route's earnings-query comment), but they shouldn't render here any
       // more than they do on the dashboard's totals.
       connectedAccounts: { where: { disconnectedAt: null }, select: { id: true } },
+      // Rate config + budgetCap — read-only inputs to the best-effort
+      // budget-cap alert check below (lib/alerts/budget-cap/check.ts). Never
+      // written here; the payout engine owns the actual pay math elsewhere.
+      name: true,
+      archivedAt: true,
+      budgetCap: true,
+      paymentPerVideo: true,
+      basePayMinViews: true,
+      viewBonuses: true,
+      viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
+      cpmMode: true,
+      cpmMinViews: true,
     },
   });
 
@@ -164,6 +182,34 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // campaign ever grows beyond that, the cleaner path is a denormalized
   // `lastPostedAt` column on UnifiedVideo updated by the worker.
   const videos = sortVideosByMostRecentMatch(unsortedVideos);
+
+  // Best-effort budget-cap spend-alert check (fail-soft — see check.ts doc).
+  // Awaited so a serverless invocation doesn't get torn down mid-write, but
+  // it can NEVER throw or delay the response with an error; a slow/failed
+  // check only means "no alert fired this request", never a broken page.
+  await checkBudgetCapAlerts(
+    {
+      id,
+      name: campaign.name,
+      brandId: campaign.brandId,
+      archivedAt: campaign.archivedAt,
+      budgetCap: toNumOrNull(campaign.budgetCap),
+      paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
+      basePayMinViews: campaign.basePayMinViews,
+      viewBonuses: (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [],
+      viewBonusMode: campaign.viewBonusMode,
+      cpmRate: toNumOrNull(campaign.cpmRate),
+      cpmViewUnit: campaign.cpmViewUnit,
+      cpmCapViews: campaign.cpmCapViews,
+      cpmTiers: (campaign.cpmTiers as { views: number; ratePerUnit: number }[] | null) ?? [],
+      cpmMode: campaign.cpmMode,
+      cpmMinViews: campaign.cpmMinViews,
+    },
+    videos.map((v) => ({
+      postedAt: v.postedAt,
+      posts: v.posts.map((p) => ({ platform: p.platform, viewCount: p.viewCount })),
+    })),
+  );
 
   return NextResponse.json({ videos });
 }

@@ -113,6 +113,21 @@ describe("GET /api/campaigns/[id]/videos", () => {
           where: { disconnectedAt: null },
           select: { id: true },
         },
+        // Rate config + budgetCap — read-only inputs to the best-effort
+        // budget-cap alert check (lib/alerts/budget-cap/check.ts).
+        name: true,
+        archivedAt: true,
+        budgetCap: true,
+        paymentPerVideo: true,
+        basePayMinViews: true,
+        viewBonuses: true,
+        viewBonusMode: true,
+        cpmRate: true,
+        cpmViewUnit: true,
+        cpmCapViews: true,
+        cpmTiers: true,
+        cpmMode: true,
+        cpmMinViews: true,
       },
     });
     // The findMany's `in` filter only ever sees the ids Prisma's own

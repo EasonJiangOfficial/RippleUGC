@@ -102,6 +102,13 @@ const patchSchema = z.object({
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
   dailyVideos: z.number().int().min(1).max(30).optional(),
+  // Brand-only PLANNING number — an optional $ cap on this campaign's current
+  // pay-cycle spend. Positive when set (a $0 cap is meaningless — use null to
+  // clear it instead), nullable/optional so it can be cleared or left
+  // untouched. Never a hard stop — no posting/payout code path reads it; it
+  // only drives the 80%/100% spend alerts (lib/alerts/budget-cap/). Stripped
+  // below for brand-sponsored replicas, mirroring dailyVideos.
+  budgetCap: z.number().positive().finite().max(MAX_PAY_RATE).nullable().optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
     { message: "Maximum 5 hashtags allowed" }
@@ -294,6 +301,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     brandSponsored: isBrandSponsoredReplica(campaign),
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
+    budgetCap: toNumOrNull(campaign.budgetCap),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
       // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
@@ -399,6 +407,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
+    delete updateData.budgetCap;
     delete updateData.color;
     // payCycleFrequency isn't in patchSchema today but if it's added, it
     // belongs in this strip list too.
@@ -535,6 +544,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...updated,
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
+      budgetCap: toNumOrNull(updated.budgetCap),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Update failed";

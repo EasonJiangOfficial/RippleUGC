@@ -17,5 +17,10 @@ export function alertChipText(alert: ChipAlert): string | null {
       if (published === null || expected === null) return null;
       return `${published}/${expected} this week`;
     }
+    case "BUDGET_CAP_80":
+    case "BUDGET_CAP_100": {
+      const pct = num("pct");
+      return pct === null ? null : `${pct}% of cap`;
+    }
   }
 }

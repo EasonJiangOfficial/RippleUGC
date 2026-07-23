@@ -1,11 +1,25 @@
 /**
- * Campaign pace / under-delivery alerts — shared types.
+ * Campaign pace / under-delivery + budget-cap spend alerts — shared types.
  *
- * MONEY-FREE: dailyVideos target + published-post counts only.
- * Worker code imports from here; Next.js app code must never import worker/.
+ * UNDER_DELIVERY is MONEY-FREE (dailyVideos target + published-post counts
+ * only) and is fired by worker/campaign-pace-alerts.ts. BUDGET_CAP_80 /
+ * BUDGET_CAP_100 (lib/alerts/budget-cap/) read a campaign's own earnings
+ * aggregation (lib/campaign-earnings.ts) — never the payout engine — and are
+ * fired app-side. Both share this table + dedupe mechanism.
+ * This module lives in lib/, not worker/, so both sides may import it; the
+ * project rule is app code must never import FROM worker/.
  */
 
-export const CAMPAIGN_TREND_ALERT_TYPES = ["UNDER_DELIVERY"] as const;
+export const CAMPAIGN_TREND_ALERT_TYPES = [
+  "UNDER_DELIVERY",
+  // Budget cap spend alerts (lib/alerts/budget-cap/evaluate.ts) reuse this
+  // same CampaignTrendAlert table + dedupe mechanism (composite-unique
+  // upsert + cooldownUntil) — see that module for the evaluator. `period` on
+  // these two types is the current pay-cycle key (not a fixed catalog
+  // value), so a new cycle always gets a fresh dedupe row.
+  "BUDGET_CAP_80",
+  "BUDGET_CAP_100",
+] as const;
 
 export type CampaignTrendAlertType = (typeof CAMPAIGN_TREND_ALERT_TYPES)[number];
 
