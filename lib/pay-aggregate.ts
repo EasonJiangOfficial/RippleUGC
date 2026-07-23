@@ -194,6 +194,52 @@ export function resolveRowRate(
   };
 }
 
+// ─── View aggregation across platforms (stack 2) ─────────────────────────────
+//
+// Campaign.viewAggregationMode decides how a cross-platform video group's
+// views feed pay math at EVERY consumer site (pay cycle, finances,
+// video-earnings breakdown, posts/[id] attribution, dashboard earnings,
+// campaign revenue panel):
+//   HIGHEST (default, today's behavior) — the best (most-viewed) platform's
+//     count is the video's payable views.
+//   COMBINED — the group's platform views SUM into the payable count.
+// The mode is a LIVE campaign policy (deliberately NOT snapshotted per post —
+// it is a counting rule, not a deal term); the best row still supplies the
+// rate / dealKey / postedAt exactly as before, only the VIEWS number changes.
+
+export type ViewAggregationMode = "HIGHEST" | "COMBINED";
+
+/**
+ * Resolve a campaign's view-aggregation mode. Anything but the exact string
+ * "COMBINED" (null, undefined, absent column, legacy garbage) is HIGHEST —
+ * fail-closed to today's behavior.
+ */
+export function resolveViewAggregationMode(
+  campaign?: { viewAggregationMode?: string | null } | null,
+): ViewAggregationMode {
+  return campaign?.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST";
+}
+
+/**
+ * Collapse one video group's per-platform view counts to its PAYABLE views:
+ * max under HIGHEST (byte-identical to the historical best-platform rule),
+ * sum under COMBINED. Empty input is 0 in both modes.
+ */
+export function groupPayViews(
+  viewCounts: readonly number[],
+  mode: ViewAggregationMode,
+): number {
+  if (viewCounts.length === 0) return 0;
+  if (mode === "COMBINED") {
+    let sum = 0;
+    for (const v of viewCounts) sum += v;
+    return sum;
+  }
+  let max = viewCounts[0];
+  for (const v of viewCounts) if (v > max) max = v;
+  return max;
+}
+
 /**
  * The CPM earnings for one video under a resolved rate. Thin adapter over
  * lib/pay-cpm computeCpmPay so every caller maps ResolvedRate → CpmSchedule
@@ -349,9 +395,19 @@ export function computeAggregatePay(
   let bonusTierSeen = false;
 
   // Sum of best-platform views over the videos that feed the CPM lane
-  // (non-excluded, non-override) — the exact set the per-video path prices
-  // individually. A COMBINED mode walks the tiers on THIS cumulative total.
+  // (non-excluded, non-override, AND whose OWN resolved rate carries a CPM
+  // component — see snapshot-eligibility note below). A COMBINED mode walks
+  // the tiers on THIS cumulative total.
   let cpmEligibleViews = 0;
+  // Snapshot-respecting bonus pool (stack 2, PR #955 verifier finding): the
+  // ONE aggregate view bonus is matched on the summed views of videos whose
+  // OWN resolved rate has an ACTIVE bonus lane. A video snapshotted WITHOUT
+  // bonuses (e.g. posted before the campaign enabled them) must not push the
+  // aggregate over a tier threshold — exactly as a video snapshotted without
+  // CPM must not feed the combined CPM pool. `totalViews` (display) still
+  // counts every non-excluded video. When every video carries the lane the
+  // two sums are equal — byte-identical to the historical behavior.
+  let bonusEligibleViews = 0;
 
   for (const video of videos) {
     // An excluded video is paid $0 and its views do NOT count toward the bonus
@@ -360,6 +416,9 @@ export function computeAggregatePay(
 
     videoCount += 1;
     totalViews += video.bestViews;
+    if (video.rate.viewBonuses.length > 0) {
+      bonusEligibleViews += video.bestViews;
+    }
 
     // `?? null`: a row shape minted without postedAt (narrow select /
     // test fixture) must behave like null, not crash getTime(). The vote is a
@@ -398,9 +457,21 @@ export function computeAggregatePay(
     // applied inside the schedule) and NEVER part of the bonus REPLACE
     // comparison. Under a COMBINED mode this per-video sum is DISCARDED below
     // and recomputed once on the cumulative total — but we still accumulate it
-    // (PER_VIDEO keeps it) and the cumulative view count either way.
+    // (PER_VIDEO keeps it).
     cpmSum = cpmSum.plus(cpmPayForRate(video.bestViews, video.rate));
-    cpmEligibleViews += video.bestViews;
+    // Snapshot eligibility (stack 2, PR #955 verifier finding): only videos
+    // whose OWN resolved rate carries a CPM component (a positive rate or a
+    // tier schedule) feed the cumulative COMBINED pool. Before this, enabling
+    // CPM mid-period retroactively priced OLD videos' views — snapshotted
+    // WITHOUT CPM — through the new schedule (increase-only; the brand
+    // overpaid). PER_VIDEO already respected the snapshot (cpmPayForRate on a
+    // CPM-less rate is $0), so this only changes COMBINED modes.
+    if (
+      (video.rate.cpmRatePerUnit ?? 0) > 0 ||
+      video.rate.cpmTiers.length > 0
+    ) {
+      cpmEligibleViews += video.bestViews;
+    }
   }
 
   // COMBINED tier modes reprice the CPM lane on the creator's CUMULATIVE period
@@ -424,11 +495,14 @@ export function computeAggregatePay(
     );
   }
 
-  // ONE aggregate bonus matched on the summed best-platform views.
+  // ONE aggregate bonus matched on the summed views of the BONUS-ELIGIBLE
+  // videos (those whose own resolved rate has an active bonus lane — see the
+  // snapshot-eligibility note above). Equal to totalViews whenever every
+  // video carries the lane (the historical case).
   let bonusPay = new Prisma.Decimal(0);
   const sortedBonuses = [...bonusTiers].sort((a, b) => b.views - a.views);
   for (const tier of sortedBonuses) {
-    if (totalViews >= tier.views) {
+    if (bonusEligibleViews >= tier.views) {
       bonusPay = new Prisma.Decimal(tier.bonus);
       break;
     }

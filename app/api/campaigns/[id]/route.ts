@@ -22,8 +22,6 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
-  violatesBonusExclusivity,
-  BONUS_EXCLUSIVITY_MESSAGE,
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
@@ -404,35 +402,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // belongs in this strip list too.
   }
 
-  // Bonus-type exclusivity (view bonuses XOR CPM), enforced at the EDIT
-  // boundary (post-strip, so brand campaigns where the creator can't edit
-  // pay fields are unaffected): when this payload touches the bonus/CPM
-  // lanes, the RESULTING pay structure may activate at most one. Untouched
-  // legacy rows that already carry both keep paying both.
-  if (
-    updateData.viewBonuses !== undefined ||
-    updateData.cpmRate !== undefined ||
-    updateData.cpmTiers !== undefined
-  ) {
-    const resulting = {
-      viewBonuses:
-        updateData.viewBonuses !== undefined
-          ? updateData.viewBonuses
-          : ((campaign.viewBonuses as ReadonlyArray<unknown> | null) ?? null),
-      cpmRate:
-        updateData.cpmRate !== undefined ? updateData.cpmRate : campaign.cpmRate,
-      cpmTiers:
-        updateData.cpmTiers !== undefined
-          ? updateData.cpmTiers
-          : ((campaign.cpmTiers as ReadonlyArray<unknown> | null) ?? null),
-    };
-    if (violatesBonusExclusivity(resulting)) {
-      return NextResponse.json(
-        { error: BONUS_EXCLUSIVITY_MESSAGE },
-        { status: 400 },
-      );
-    }
-  }
+  // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
+  // both, or neither may be active on top of base pay. The former view
+  // bonuses XOR CPM edit-boundary gate is removed — the aggregate engine
+  // always composed a both-active structure (see lib/pay-validation.ts).
 
   // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
   // (payload merged over the current row), post-strip so brand campaigns —

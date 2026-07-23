@@ -3,10 +3,10 @@
 /**
  * CampaignPayEditor — inline pay-structure editor for the Finances page's
  * "Earnings by Campaign" rows. Full pay lane parity with the campaign page:
- * base pay (+ its minimum-views gate), view-bonus tiers, OR CPM (rate /
- * per-unit / cap / min) — the two bonus types are mutually exclusive (server
- * enforces it too). Saves through the SAME PATCH /api/campaigns/[id] the
- * campaign page uses.
+ * base pay (+ its minimum-views gate), view-bonus tiers, and/or CPM (rate /
+ * per-unit / cap / min) — the bonus lanes are freely combinable (owner
+ * 2026-07-22: mix and match). Saves through the SAME PATCH
+ * /api/campaigns/[id] the campaign page uses.
  *
  * The editable form itself lives in the shared
  * components/campaigns/PayStructureForm (also rendered by onboarding's
@@ -47,7 +47,11 @@ function paySummary(info: CampaignPayInfo): string {
       : "No base pay",
   );
   if (hasCpmValues(info)) {
-    parts.push(`${fmtMoney(info.cpmRate as number)} per ${fmtViews(info.cpmViewUnit)} views`);
+    parts.push(
+      info.cpmRate !== null && info.cpmRate > 0
+        ? `${fmtMoney(info.cpmRate)} per ${fmtViews(info.cpmViewUnit)} views`
+        : "Tiered CPM",
+    );
   } else if (info.viewBonuses.length > 0) {
     parts.push(`${info.viewBonuses.length} view bonus tier${info.viewBonuses.length === 1 ? "" : "s"}`);
   } else {

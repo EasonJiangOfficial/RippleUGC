@@ -40,8 +40,6 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
-  violatesBonusExclusivity,
-  BONUS_EXCLUSIVITY_MESSAGE,
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
@@ -274,29 +272,18 @@ export async function PUT(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Edit-boundary pay-structure guards on the resulting EFFECTIVE deal
-  // (campaign × merged override). Two independent checks share ONE merge:
-  //   1. Bonus-type exclusivity (view bonuses XOR CPM) — fires only when THIS
-  //      payload explicitly activates a lane; a violation inherited purely from
-  //      a legacy both-active campaign (payload touches neither activator) is
-  //      allowed — legacy rows keep computing both.
-  //   2. COMBINED_FLAT monotonic-rate cliff guard — fires when the payload
-  //      touches the tier-eval mode or the CPM schedule AND the resulting
-  //      EFFECTIVE mode is COMBINED_FLAT (mirrors PATCH /api/brand/campaign).
-  const payloadActivatesBonuses =
-    Array.isArray(data.viewBonuses) && data.viewBonuses.length > 0;
-  const payloadActivatesCpm =
-    (typeof data.cpmRate === "number" && data.cpmRate > 0) ||
-    (Array.isArray(data.cpmTiers) && data.cpmTiers.length > 0);
+  // Edit-boundary pay-structure guard on the resulting EFFECTIVE deal
+  // (campaign × merged override): the COMBINED_FLAT monotonic-rate cliff
+  // guard — fires when the payload touches the tier-eval mode or the CPM
+  // schedule AND the resulting EFFECTIVE mode is COMBINED_FLAT (mirrors
+  // PATCH /api/brand/campaign). This used to also host the bonus-type
+  // exclusivity gate (view bonuses XOR CPM); that gate is REMOVED — bonus
+  // lanes are freely combinable (owner 2026-07-22, see lib/pay-validation.ts).
   const payloadTouchesFlatInputs =
     data.tierEvaluationMode !== undefined ||
     data.cpmRate !== undefined ||
     data.cpmTiers !== undefined;
-  if (
-    payloadActivatesBonuses ||
-    payloadActivatesCpm ||
-    payloadTouchesFlatInputs
-  ) {
+  if (payloadTouchesFlatInputs) {
     const existing = await prisma.creatorPaymentOverride.findUnique({
       where: {
         campaignId_creatorId: { campaignId: campaign.id, creatorId },
@@ -354,19 +341,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
       campaignPayFields(campaign),
       merged,
     );
-    if (
-      (payloadActivatesBonuses || payloadActivatesCpm) &&
-      violatesBonusExclusivity({
-        viewBonuses: effective.viewBonuses as ReadonlyArray<unknown> | null,
-        cpmRate: effective.cpmRate,
-        cpmTiers: effective.cpmTiers as ReadonlyArray<unknown> | null,
-      })
-    ) {
-      return NextResponse.json(
-        { error: BONUS_EXCLUSIVITY_MESSAGE },
-        { status: 400 },
-      );
-    }
+    // Bonus lanes are freely combinable (owner 2026-07-22): the former view
+    // bonuses XOR CPM gate on the effective deal is removed — an override may
+    // activate both lanes; the aggregate engine composes them (see
+    // lib/pay-validation.ts).
     // COMBINED_FLAT reprices EVERY view at the highest crossed tier's rate, so a
     // downward rate step at a higher threshold cuts total pay when crossed (a
     // payout cliff). Reject on the resulting EFFECTIVE schedule BEFORE the write

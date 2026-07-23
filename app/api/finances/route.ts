@@ -54,6 +54,8 @@ import {
   resolveRowRate,
   computeAggregatePay,
   cpmPayForRate,
+  resolveViewAggregationMode,
+  groupPayViews,
   type AggregateVideoInput,
   type FallbackRate,
   type ViewBonus,
@@ -469,6 +471,8 @@ export async function GET(req: NextRequest) {
       cpmMode: true,
       cpmMinViews: true,
       tierEvaluationMode: true,
+      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+      viewAggregationMode: true,
       // Projection-only fields (additive — unused by the earnings calc).
       brandId: true,
       createdAt: true,
@@ -533,7 +537,13 @@ export async function GET(req: NextRequest) {
   // data) — primary source is the snapshot on each post (resolveRowRate).
   const accountToCampaign = new Map<
     string,
-    { id: string; name: string; fallback: FallbackRate }
+    {
+      id: string;
+      name: string;
+      fallback: FallbackRate;
+      /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+      viewAggregationMode: string | null;
+    }
   >();
   for (const c of campaigns) {
     const fallback: FallbackRate = {
@@ -552,7 +562,12 @@ export async function GET(req: NextRequest) {
       tierEvaluationMode: c.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of c.connectedAccounts) {
-      accountToCampaign.set(acc.id, { id: c.id, name: c.name, fallback });
+      accountToCampaign.set(acc.id, {
+        id: c.id,
+        name: c.name,
+        fallback,
+        viewAggregationMode: c.viewAggregationMode ?? null,
+      });
     }
   }
 
@@ -735,6 +750,13 @@ export async function GET(req: NextRequest) {
     if (!campaign) return;
 
     const rate = resolveRowRate(best, campaign.fallback);
+    // Stack 2: the group's PAYABLE views — best-platform max under HIGHEST
+    // (byte-identical to the historical rule), the platform SUM under
+    // COMBINED. The best row still supplies rate/override/dealKey/postedAt.
+    const payViews = groupPayViews(
+      posts.map((p) => p.viewCount),
+      resolveViewAggregationMode(campaign),
+    );
     const override = pickGroupOverride(posts);
     const overrideSource = pickGroupOverrideSource(posts);
     // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
@@ -747,7 +769,7 @@ export async function GET(req: NextRequest) {
     const firstPost = posts[0];
 
     const input: AggregateVideoInput = {
-      bestViews: best.viewCount,
+      bestViews: payViews,
       rate,
       override: override === null ? null : new Prisma.Decimal(override),
       excluded,
@@ -783,10 +805,10 @@ export async function GET(req: NextRequest) {
     // per-video CPM. Matches computeAggregatePay exactly (override wins →
     // no base/CPM; CPM is not gated by min-views). Decimal money math.
     const base =
-      best.viewCount >= rate.basePayMinViews
+      payViews >= rate.basePayMinViews
         ? new Prisma.Decimal(rate.paymentPerVideo)
         : new Prisma.Decimal(0);
-    const cpmDec = cpmPayForRate(best.viewCount, rate);
+    const cpmDec = cpmPayForRate(payViews, rate);
     // Campaign-default earning, regardless of override / ignore flag — the
     // UI shows what the post would pay if the override were cleared.
     const computedAmount = roundCents(toNum(base.plus(cpmDec)));
@@ -810,7 +832,9 @@ export async function GET(req: NextRequest) {
       campaignId: campaign.id,
       campaignName: campaign.name,
       videoFilename: "",
-      totalViews: best.viewCount,
+      // The PAYABLE views (combined sum under COMBINED) — what the base gate
+      // and CPM priced above, so the row reconciles with its dollars.
+      totalViews: payViews,
       basePay,
       bonus: 0,
       cpm,

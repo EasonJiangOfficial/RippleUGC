@@ -505,6 +505,8 @@ export async function GET(_req: NextRequest) {
         cpmMode: true,
         cpmMinViews: true,
         tierEvaluationMode: true,
+        // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+        viewAggregationMode: true,
         // Feeds accountScopes → earningsAccountIds below, which the
         // platformPost earnings query ALSO filters by
         // `connectedAccount: { disconnectedAt: null }` (see below) — so this
@@ -573,7 +575,12 @@ export async function GET(_req: NextRequest) {
       tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of campaign.connectedAccounts) {
-      accountScopes.set(acc.id, { campaignId: campaign.id, fallback });
+      accountScopes.set(acc.id, {
+        campaignId: campaign.id,
+        fallback,
+        // Stack 2: cross-platform view aggregation (HIGHEST = today's max).
+        viewAggregationMode: campaign.viewAggregationMode ?? null,
+      });
     }
   }
 

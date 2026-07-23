@@ -299,6 +299,8 @@ export async function aggregateMemberEarnings(
       cpmMode: true,
       cpmMinViews: true,
       tierEvaluationMode: true,
+      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+      viewAggregationMode: true,
       connectedAccounts: { select: { id: true } },
     },
   });
@@ -326,7 +328,12 @@ export async function aggregateMemberEarnings(
       tierEvaluationMode: c.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of c.connectedAccounts ?? []) {
-      accountScopes.set(acc.id, { campaignId: c.id, fallback });
+      accountScopes.set(acc.id, {
+        campaignId: c.id,
+        fallback,
+        // Stack 2: cross-platform view aggregation (HIGHEST = today's max).
+        viewAggregationMode: c.viewAggregationMode ?? null,
+      });
       accountToUser.set(acc.id, c.userId);
     }
   }

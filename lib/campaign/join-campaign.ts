@@ -144,6 +144,13 @@ export async function joinBrandCampaign({
         cpmMode: master.cpmMode,
         cpmMinViews: master.cpmMinViews,
         tierEvaluationMode: master.tierEvaluationMode,
+        // Stack 2 counting rules + retainer config travel to the replica —
+        // the engine and sync paths resolve them from the post's account's
+        // campaign (this replica). Mirrors finish-join-campaign's base copy.
+        viewAggregationMode: master.viewAggregationMode,
+        viewFreezeDays: master.viewFreezeDays,
+        retainerEnabled: master.retainerEnabled,
+        retainerAmount: master.retainerAmount,
         // Non-pay DEFAULTS also seed a NEW joiner (owner 2026-07-02): the
         // campaign's default hashtags, daily video limit, and logo. This
         // object is only ever spread on create / FIRST link (the alreadyLinked

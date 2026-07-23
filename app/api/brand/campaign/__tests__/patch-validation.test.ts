@@ -127,9 +127,7 @@ describe("PATCH /api/brand/campaign — duplicate views thresholds (finding 4)",
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 
-  it("accepts DISTINCT thresholds (control) — one bonus type per save", async () => {
-    // Sent as TWO saves: view bonuses and CPM are exclusive now (one bonus
-    // type per campaign), so a single payload carrying both would 400.
+  it("accepts DISTINCT thresholds (control)", async () => {
     const cpmRes = await PATCH(
       patchReq({
         cpmTiers: [
@@ -155,39 +153,44 @@ describe("PATCH /api/brand/campaign — duplicate views thresholds (finding 4)",
   });
 });
 
-describe("PATCH /api/brand/campaign — bonus-type exclusivity (view bonuses XOR CPM)", () => {
-  it("rejects a payload activating BOTH view bonuses and CPM tiers", async () => {
+describe("PATCH /api/brand/campaign — bonus lanes freely combinable (owner 2026-07-22)", () => {
+  // MUTATION PIN: re-adding the removed view-bonuses XOR CPM edit gate turns
+  // these 200s back into 400s and fails this block.
+  it("accepts a payload activating BOTH view bonuses and CPM tiers", async () => {
     const res = await PATCH(
       patchReq({
         cpmTiers: [{ views: 500_000, ratePerUnit: 1.5 }],
         viewBonuses: [{ views: 100_000, bonus: 100 }],
       }),
     );
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toMatch(/either view bonuses or CPM/i);
-    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.cpmTiers).toEqual([{ views: 500_000, ratePerUnit: 1.5 }]);
+    expect(call.data.viewBonuses).toEqual([{ views: 100_000, bonus: 100 }]);
   });
 
-  it("rejects a payload activating BOTH view bonuses and a flat CPM rate", async () => {
+  it("accepts a payload activating BOTH view bonuses and a flat CPM rate", async () => {
     const res = await PATCH(
       patchReq({
         cpmRate: 2,
         viewBonuses: [{ views: 100_000, bonus: 100 }],
       }),
     );
-    expect(res.status).toBe(400);
-    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalled();
   });
 
-  it("rejects activating CPM when the CURRENT row already has view bonuses (merge check)", async () => {
+  it("accepts activating CPM when the CURRENT row already has view bonuses (both stay active)", async () => {
     mocks.getOrCreateBrandCampaign.mockResolvedValue({
       ...CAMPAIGN,
       viewBonuses: [{ views: 100_000, bonus: 100 }],
     });
     const res = await PATCH(patchReq({ cpmRate: 2 }));
-    expect(res.status).toBe(400);
-    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    // The untouched bonus lane is NOT cleared by the save.
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.viewBonuses).toBeUndefined();
+    expect(call.data.cpmRate).toBe(2);
   });
 
   it("accepts switching lanes in one save (clears bonuses, activates CPM)", async () => {
@@ -327,5 +330,90 @@ describe("PATCH /api/brand/campaign — non-finite / absurd numbers (finding 5)"
     const res = await PATCH(rawPatchReq(raw));
     expect(res.status).toBe(400);
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/brand/campaign — stack 2: counting rules + retainer", () => {
+  it("accepts viewAggregationMode COMBINED, persists it, and PROPAGATES it to replicas", async () => {
+    const res = await PATCH(patchReq({ viewAggregationMode: "COMBINED" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewAggregationMode: "COMBINED" }),
+      }),
+    );
+    // Replica propagation: the engine resolves the mode from the post's
+    // account's campaign (the REPLICA row), so the mode must travel.
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewAggregationMode: "COMBINED" }),
+      }),
+    );
+  });
+
+  it("rejects an unknown viewAggregationMode with 400", async () => {
+    const res = await PATCH(patchReq({ viewAggregationMode: "SUM" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts viewFreezeDays 14 and null (inherit), and propagates to replicas", async () => {
+    const set = await PATCH(patchReq({ viewFreezeDays: 14 }));
+    expect(set.status).toBe(200);
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewFreezeDays: 14 }),
+      }),
+    );
+    const inherit = await PATCH(patchReq({ viewFreezeDays: null }));
+    expect(inherit.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewFreezeDays: null }),
+      }),
+    );
+  });
+
+  it.each([
+    [0, "below the 1-day floor"],
+    [366, "above the 365-day admin bound"],
+    [14.5, "non-integer"],
+  ])("rejects viewFreezeDays %s (%s) with 400", async (days) => {
+    const res = await PATCH(patchReq({ viewFreezeDays: days }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts enabling the retainer with an amount and persists both", async () => {
+    const res = await PATCH(
+      patchReq({ retainerEnabled: true, retainerAmount: 250 }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          retainerEnabled: true,
+          retainerAmount: 250,
+        }),
+      }),
+    );
+  });
+
+  it("rejects a negative and a non-finite retainerAmount with 400", async () => {
+    const neg = await PATCH(patchReq({ retainerAmount: -5 }));
+    expect(neg.status).toBe(400);
+    const inf = await PATCH(rawPatchReq('{"retainerAmount":1e999}'));
+    expect(inf.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("a save NOT touching stack-2 fields never writes them (regression pin)", async () => {
+    const res = await PATCH(patchReq({ paymentPerVideo: 30 }));
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect("viewAggregationMode" in data).toBe(false);
+    expect("viewFreezeDays" in data).toBe(false);
+    expect("retainerEnabled" in data).toBe(false);
+    expect("retainerAmount" in data).toBe(false);
   });
 });
