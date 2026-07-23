@@ -825,20 +825,22 @@ type ClosedPayCycle = Prisma.PayCycleGetPayload<{
 }>;
 
 /**
- * Which money lane a closing cycle routes through, decided ONCE before the close
- * tx from the brand's chosen `brandPayoutMethod` (read FRESH) + the relevant admin
- * kill switch + the brand's usable rail:
- *   - CONNECT       — the brand chose STRIPE_CONNECT, Connect is ON, and the brand
- *                     has a usable ACTIVE funding source (BYTE-IDENTICAL to the
- *                     pre-choice behaviour — the regression bar for every existing
- *                     brand, which defaults to STRIPE_CONNECT).
- *   - WISE_BATCH    — the brand chose WISE, the Wise lane is ON, and the brand has a
- *                     CONNECTED Wise integration (status re-checked live: a
- *                     soft-disconnect keeps creds but flips status).
- *   - LEGACY_MANUAL — anything else: no sentinel, no prep, no enqueue (the brand
- *                     pays each creator by hand via the manual Pay-Now lane).
- *   - MIXED         — per-creator payout rails (BrandMembership.payoutRailOverride):
- *                     BOTH auto lanes are active on one cycle — some creators pay
+ * Which money lane a closing cycle routes through — derived from the PER-CREATOR
+ * partition (owner ruling, 2026-07-23: rail + auto-payout are set ONLY on
+ * BrandMembership, no brand-level default) computed ONCE inside the close tx:
+ *   - CONNECT       — every payable auto-lane creator resolved to Stripe Connect
+ *                     (each one's OWN rail is STRIPE_CONNECT + auto payout ON,
+ *                     and the Connect lane is ready: toggle ON + a usable ACTIVE
+ *                     funding source), and none resolved to Wise.
+ *   - WISE_BATCH    — every payable auto-lane creator resolved to Wise (each
+ *                     one's OWN rail is WISE + auto payout ON, and the Wise lane
+ *                     is ready: launch gate + toggle ON + a CONNECTED integration,
+ *                     status re-checked live), and none resolved to Connect.
+ *   - LEGACY_MANUAL — no creator resolved to an active lane: unset rail, auto
+ *                     payout off, or the chosen rail's lane isn't ready — no
+ *                     sentinel, no prep, no enqueue (the brand pays each creator
+ *                     by hand via the manual Pay-Now lane).
+ *   - MIXED         — BOTH auto lanes are active on one cycle — some creators pay
  *                     via Connect, others via Wise, each lane gated by ITS OWN
  *                     prerequisites and scoped to ITS OWN frozen creator set
  *                     (Payment.railAtClose).
@@ -1190,12 +1192,14 @@ export async function closePayCycle(
   // the tx — the capture-once invariant is unchanged: reading a toggle twice could
   // straddle an admin flip and either re-open the double-pay window or strand
   // pre-stamped rows. What CHANGED with per-creator rails: the facts alone no longer
-  // decide one whole-cycle route. The per-creator PARTITION (override ?? brand
-  // default, gated by each rail's prerequisites, auto-payout-off creators forced
-  // manual FIRST) is computed ONCE inside the tx below — from these frozen facts +
-  // the overrides and entries read under the boundary lock — then FROZEN durably
-  // (per-payment railAtClose + cycle payoutRoute + one outbox row per active lane),
-  // so an override edit mid-close can never re-partition an already-closed cycle.
+  // decide one whole-cycle route. The per-creator PARTITION (each creator's OWN
+  // rail + auto-payout setting, no brand-level fallback — unset ⇒ manual, gated
+  // by each rail's prerequisites, auto-payout-off creators forced manual FIRST)
+  // is computed ONCE inside the tx below — from these frozen facts + the
+  // per-creator settings and entries read under the boundary lock — then FROZEN
+  // durably (per-payment railAtClose + cycle payoutRoute + one outbox row per
+  // active lane), so an edit mid-close can never re-partition an already-closed
+  // cycle.
   //
   // A legacy caller forcing `opts.route` skips fact capture entirely and closes
   // single-rail exactly as before (every payable creator on the forced lane).
@@ -1245,10 +1249,11 @@ export async function closePayCycle(
       );
       const payableCreatorIds = payableEntries.map((e) => e.creatorId);
 
-      // Per-creator rail partition (override ?? brand default, auto-payout-off
-      // creators forced manual BEFORE any rail gating), computed ONCE under the
-      // boundary lock from the pre-tx frozen facts + the overrides read HERE (in
-      // this tx, so the frozen sets reflect close-time DB state under the lock).
+      // Per-creator rail partition (each creator's OWN setting only,
+      // auto-payout-off/unset creators forced manual BEFORE any rail gating),
+      // computed ONCE under the boundary lock from the pre-tx frozen facts +
+      // the per-creator settings read HERE (in this tx, so the frozen sets
+      // reflect close-time DB state under the lock).
       // A forced single-route caller (legacy/test) keeps the pre-existing
       // whole-cycle behaviour: every payable creator on the forced lane.
       let partition: RailPartition;
@@ -1260,6 +1265,7 @@ export async function closePayCycle(
           wise: forcedRoute === "WISE_BATCH" ? payableCreatorIds : [],
           manual: forcedRoute === "LEGACY_MANUAL" ? payableCreatorIds : [],
           autoOff: [],
+          unset: [],
         };
       } else {
         const prefs = await loadRailOverrides(

@@ -1,18 +1,22 @@
 /**
  * Per-creator payout rail resolution (pure core).
  *
- * Mutation-strong contract:
- *  - rail override WINS over the brand default (both directions);
- *  - null/absent override INHERITS the brand default;
- *  - EFFECTIVE auto payout OFF (override ?? brand default) forces LEGACY_MANUAL
- *    BEFORE any rail prerequisite is evaluated;
+ * Mutation-strong contract (owner ruling, 2026-07-23 — per-creator ONLY, no
+ * brand-level default):
+ *  - the creator's OWN rail setting wins, exactly — there is no brand default
+ *    to fall back on;
+ *  - a null/absent rail is ALWAYS manual (LEGACY_MANUAL / the `unset` bucket),
+ *    regardless of auto payout;
+ *  - EFFECTIVE auto payout is `autoPayout === true`, exactly — null AND false
+ *    both mean NOT auto-paid, forcing LEGACY_MANUAL BEFORE any rail
+ *    prerequisite is evaluated;
  *  - a rail whose lane is NOT ready (kill switch off / prerequisite unmet)
  *    forces LEGACY_MANUAL for exactly the payments on that rail — never the
  *    other lane, never a silent fallback to the other rail;
  *  - the derived cycle route is MIXED only when BOTH lanes have >=1 creator,
- *    the single lane's route when only one is active, and the brand-default
- *    lane's resolution (today's exact behaviour) when no payable creator lands
- *    on an auto lane.
+ *    the single lane's route when only one is active, and LEGACY_MANUAL
+ *    UNCONDITIONALLY when no payable creator lands on an auto lane (there is
+ *    no brand-level default lane to fall back to).
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -24,47 +28,44 @@ import {
 } from "@/lib/payout/rail-resolution";
 
 const bothReady: RailFacts = {
-  brandDefault: "STRIPE_CONNECT",
-  autoPayoutDefault: true,
   connectLaneReady: true,
   wiseLaneReady: true,
 };
 
-describe("resolveCreatorRail — rail override ?? brand default", () => {
-  it("null prefs inherit the brand default (STRIPE_CONNECT)", () => {
-    expect(resolveCreatorRail(null, bothReady)).toBe("CONNECT");
+describe("resolveCreatorRail — the creator's OWN setting wins, no brand fallback", () => {
+  it("null prefs (no rail at all) is ALWAYS manual", () => {
+    expect(resolveCreatorRail(null, bothReady)).toBe("LEGACY_MANUAL");
   });
 
-  it("undefined prefs inherit the brand default (WISE)", () => {
+  it("undefined prefs is ALWAYS manual", () => {
+    expect(resolveCreatorRail(undefined, bothReady)).toBe("LEGACY_MANUAL");
+  });
+
+  it("a null rail field (autoPayout set but no rail) is ALWAYS manual — auto payout alone never routes", () => {
     expect(
-      resolveCreatorRail(undefined, { ...bothReady, brandDefault: "WISE" }),
+      resolveCreatorRail({ rail: null, autoPayout: true }, bothReady),
+    ).toBe("LEGACY_MANUAL");
+  });
+
+  it("WISE rail + auto payout ON + a ready Wise lane resolves WISE_BATCH", () => {
+    expect(
+      resolveCreatorRail({ rail: "WISE", autoPayout: true }, bothReady),
     ).toBe("WISE_BATCH");
   });
 
-  it("a null rail field inherits the brand default", () => {
-    expect(resolveCreatorRail({ rail: null }, bothReady)).toBe("CONNECT");
-  });
-
-  it("WISE override wins over a STRIPE_CONNECT default", () => {
-    expect(resolveCreatorRail({ rail: "WISE" }, bothReady)).toBe("WISE_BATCH");
-  });
-
-  it("STRIPE_CONNECT override wins over a WISE default", () => {
+  it("STRIPE_CONNECT rail + auto payout ON + a ready Connect lane resolves CONNECT", () => {
     expect(
       resolveCreatorRail(
-        { rail: "STRIPE_CONNECT" },
-        { ...bothReady, brandDefault: "WISE" },
+        { rail: "STRIPE_CONNECT", autoPayout: true },
+        bothReady,
       ),
     ).toBe("CONNECT");
   });
 
   it("a not-ready Connect lane forces LEGACY_MANUAL for a Connect-rail creator", () => {
     expect(
-      resolveCreatorRail(null, { ...bothReady, connectLaneReady: false }),
-    ).toBe("LEGACY_MANUAL");
-    expect(
       resolveCreatorRail(
-        { rail: "STRIPE_CONNECT" },
+        { rail: "STRIPE_CONNECT", autoPayout: true },
         { ...bothReady, connectLaneReady: false },
       ),
     ).toBe("LEGACY_MANUAL");
@@ -72,69 +73,72 @@ describe("resolveCreatorRail — rail override ?? brand default", () => {
 
   it("a not-ready Wise lane forces LEGACY_MANUAL for a Wise-rail creator", () => {
     expect(
-      resolveCreatorRail({ rail: "WISE" }, { ...bothReady, wiseLaneReady: false }),
-    ).toBe("LEGACY_MANUAL");
-    expect(
-      resolveCreatorRail(null, {
-        ...bothReady,
-        brandDefault: "WISE",
-        wiseLaneReady: false,
-      }),
+      resolveCreatorRail(
+        { rail: "WISE", autoPayout: true },
+        { ...bothReady, wiseLaneReady: false },
+      ),
     ).toBe("LEGACY_MANUAL");
   });
 
   it("a disabled lane NEVER reroutes to the other rail", () => {
     expect(
-      resolveCreatorRail({ rail: "WISE" }, { ...bothReady, wiseLaneReady: false }),
+      resolveCreatorRail(
+        { rail: "WISE", autoPayout: true },
+        { ...bothReady, wiseLaneReady: false },
+      ),
     ).not.toBe("CONNECT");
     expect(
-      resolveCreatorRail(null, { ...bothReady, connectLaneReady: false }),
+      resolveCreatorRail(
+        { rail: "STRIPE_CONNECT", autoPayout: true },
+        { ...bothReady, connectLaneReady: false },
+      ),
     ).not.toBe("WISE_BATCH");
   });
 });
 
-describe("resolveCreatorRail — auto payout (override ?? brand default)", () => {
-  it("effective OFF forces LEGACY_MANUAL even when the rail is fully ready", () => {
-    expect(resolveCreatorRail({ autoPayout: false }, bothReady)).toBe(
-      "LEGACY_MANUAL",
-    );
+describe("resolveCreatorRail — auto payout (own toggle only, no brand fallback)", () => {
+  it("effective OFF (explicit false) forces LEGACY_MANUAL even when the rail is fully ready", () => {
+    expect(
+      resolveCreatorRail(
+        { rail: "STRIPE_CONNECT", autoPayout: false },
+        bothReady,
+      ),
+    ).toBe("LEGACY_MANUAL");
     expect(
       resolveCreatorRail({ rail: "WISE", autoPayout: false }, bothReady),
     ).toBe("LEGACY_MANUAL");
   });
 
-  it("brand default OFF applies to creators without an override", () => {
+  it("MUTATION PIN: a null autoPayout is ALSO manual — null must NEVER inherit an ON default (fail-safe: unset can only mean LESS auto-pay, never more)", () => {
     expect(
-      resolveCreatorRail(null, { ...bothReady, autoPayoutDefault: false }),
+      resolveCreatorRail(
+        { rail: "STRIPE_CONNECT", autoPayout: null },
+        bothReady,
+      ),
+    ).toBe("LEGACY_MANUAL");
+    expect(
+      resolveCreatorRail({ rail: "WISE", autoPayout: undefined }, bothReady),
     ).toBe("LEGACY_MANUAL");
   });
 
-  it("a per-creator ON override wins over a brand default OFF", () => {
+  it("only an explicit TRUE auto payout can ever route to an active lane", () => {
     expect(
       resolveCreatorRail(
-        { autoPayout: true },
-        { ...bothReady, autoPayoutDefault: false },
+        { rail: "STRIPE_CONNECT", autoPayout: true },
+        bothReady,
       ),
     ).toBe("CONNECT");
-  });
-
-  it("a null autoPayout override inherits the brand default", () => {
-    expect(
-      resolveCreatorRail(
-        { autoPayout: null },
-        { ...bothReady, autoPayoutDefault: false },
-      ),
-    ).toBe("LEGACY_MANUAL");
-    expect(resolveCreatorRail({ autoPayout: null }, bothReady)).toBe("CONNECT");
   });
 });
 
 describe("partitionCreatorsByRail", () => {
-  it("splits creators by rail override ?? default, gated per lane", () => {
+  it("splits creators by their OWN rail (auto payout ON), gated per lane", () => {
     const prefs = new Map<string, CreatorRailPrefs>([
-      ["b", { rail: "WISE" }],
-      ["c", { rail: "WISE" }],
-      ["d", { rail: "STRIPE_CONNECT" }],
+      ["a", { rail: "STRIPE_CONNECT", autoPayout: true }],
+      ["b", { rail: "WISE", autoPayout: true }],
+      ["c", { rail: "WISE", autoPayout: true }],
+      ["d", { rail: "STRIPE_CONNECT", autoPayout: true }],
+      ["e", { rail: "STRIPE_CONNECT", autoPayout: true }],
     ]);
     const partition = partitionCreatorsByRail(
       ["a", "b", "c", "d", "e"],
@@ -145,10 +149,36 @@ describe("partitionCreatorsByRail", () => {
     expect(partition.wise).toEqual(["b", "c"]);
     expect(partition.manual).toEqual([]);
     expect(partition.autoOff).toEqual([]);
+    expect(partition.unset).toEqual([]);
+  });
+
+  it("MUTATION PIN: a creator absent from the prefs map (no BrandMembership row / never set) lands in `unset`, NEVER connect/wise", () => {
+    const prefs = new Map<string, CreatorRailPrefs>([
+      ["b", { rail: "WISE", autoPayout: true }],
+    ]);
+    const partition = partitionCreatorsByRail(["a", "b"], prefs, bothReady);
+    expect(partition.unset).toEqual(["a"]);
+    expect(partition.wise).toEqual(["b"]);
+    expect(partition.connect).toEqual([]);
+    expect(partition.manual).toEqual([]);
+    expect(partition.autoOff).toEqual([]);
+  });
+
+  it("unset is checked BEFORE auto-payout-off — a creator with no rail lands in `unset` even if autoPayout is explicitly true", () => {
+    const prefs = new Map<string, CreatorRailPrefs>([
+      ["a", { rail: null, autoPayout: true }],
+    ]);
+    const partition = partitionCreatorsByRail(["a"], prefs, bothReady);
+    expect(partition.unset).toEqual(["a"]);
+    expect(partition.autoOff).toEqual([]);
+    expect(partition.connect).toEqual([]);
   });
 
   it("routes an unready lane's creators to manual without touching the other lane", () => {
-    const prefs = new Map<string, CreatorRailPrefs>([["b", { rail: "WISE" }]]);
+    const prefs = new Map<string, CreatorRailPrefs>([
+      ["a", { rail: "STRIPE_CONNECT", autoPayout: true }],
+      ["b", { rail: "WISE", autoPayout: true }],
+    ]);
     const partition = partitionCreatorsByRail(["a", "b"], prefs, {
       ...bothReady,
       wiseLaneReady: false,
@@ -158,34 +188,59 @@ describe("partitionCreatorsByRail", () => {
     expect(partition.manual).toEqual(["b"]);
   });
 
-  it("auto-payout-off creators land in autoOff — excluded from BOTH lanes, before rail gating", () => {
+  it("auto-payout-off creators (rail SET, toggle off/null) land in autoOff — excluded from BOTH lanes, before rail gating", () => {
     const prefs = new Map<string, CreatorRailPrefs>([
-      ["a", { autoPayout: false }],
-      ["b", { rail: "WISE", autoPayout: false }],
+      ["a", { rail: "STRIPE_CONNECT", autoPayout: false }],
+      ["b", { rail: "WISE", autoPayout: null }],
+      ["c", { rail: "STRIPE_CONNECT", autoPayout: true }],
     ]);
     const partition = partitionCreatorsByRail(["a", "b", "c"], prefs, bothReady);
     expect(partition.autoOff).toEqual(["a", "b"]);
     expect(partition.connect).toEqual(["c"]);
     expect(partition.wise).toEqual([]);
     expect(partition.manual).toEqual([]);
+    expect(partition.unset).toEqual([]);
   });
 
-  it("brand default OFF sends every non-overridden creator to autoOff; an ON override escapes", () => {
+  it("MIXED-CYCLE PARTITION with unset creators: unset, autoOff, manual (lane-unready), connect, and wise are all simultaneously populated and mutually exclusive", () => {
     const prefs = new Map<string, CreatorRailPrefs>([
-      ["b", { autoPayout: true }],
+      // "b" — no BrandMembership row at all → unset.
+      ["c", { rail: null, autoPayout: true }], // explicit null rail → unset.
+      ["d", { rail: "STRIPE_CONNECT", autoPayout: false }], // rail set, auto off.
+      ["e", { rail: "WISE", autoPayout: null }], // rail set, auto never turned on.
+      ["f", { rail: "WISE", autoPayout: true }], // Wise lane not ready below → manual.
+      ["g", { rail: "STRIPE_CONNECT", autoPayout: true }], // Connect lane ready → connect.
+      ["h", { rail: "WISE", autoPayout: true }], // never reached — Wise lane not ready.
     ]);
-    const partition = partitionCreatorsByRail(["a", "b"], prefs, {
-      ...bothReady,
-      autoPayoutDefault: false,
-    });
-    expect(partition.autoOff).toEqual(["a"]);
-    expect(partition.connect).toEqual(["b"]);
+    const partition = partitionCreatorsByRail(
+      ["b", "c", "d", "e", "f", "g", "h"],
+      prefs,
+      { connectLaneReady: true, wiseLaneReady: false },
+    );
+    expect(partition.unset.sort()).toEqual(["b", "c"]);
+    expect(partition.autoOff.sort()).toEqual(["d", "e"]);
+    expect(partition.manual.sort()).toEqual(["f", "h"]);
+    expect(partition.connect).toEqual(["g"]);
+    expect(partition.wise).toEqual([]);
+    // Every input creator lands in EXACTLY one bucket — no drops, no duplicates.
+    const all = [
+      ...partition.connect,
+      ...partition.wise,
+      ...partition.manual,
+      ...partition.autoOff,
+      ...partition.unset,
+    ];
+    expect(all.sort()).toEqual(["b", "c", "d", "e", "f", "g", "h"]);
   });
 
   it("keeps input order inside each lane and never drops/duplicates a creator", () => {
     const partition = partitionCreatorsByRail(
       ["z", "a", "m"],
-      new Map<string, CreatorRailPrefs>([["a", { rail: "WISE" }]]),
+      new Map<string, CreatorRailPrefs>([
+        ["a", { rail: "WISE", autoPayout: true }],
+        ["z", { rail: "STRIPE_CONNECT", autoPayout: true }],
+        ["m", { rail: "STRIPE_CONNECT", autoPayout: true }],
+      ]),
       bothReady,
     );
     expect(partition.connect).toEqual(["z", "m"]);
@@ -194,7 +249,8 @@ describe("partitionCreatorsByRail", () => {
       partition.connect.length +
         partition.wise.length +
         partition.manual.length +
-        partition.autoOff.length,
+        partition.autoOff.length +
+        partition.unset.length,
     ).toBe(3);
   });
 });
@@ -211,19 +267,15 @@ describe("deriveCycleRoute", () => {
     expect(deriveCycleRoute(p([], ["a"]), bothReady)).toBe("WISE_BATCH");
   });
 
-  it("no auto-lane creators: falls back to the brand default's lane resolution (empty-cycle back-compat)", () => {
-    expect(deriveCycleRoute(p([], []), bothReady)).toBe("CONNECT");
+  it("MUTATION PIN: no auto-lane creators ALWAYS derives LEGACY_MANUAL — there is no brand-level default lane to fall back to, regardless of lane readiness", () => {
+    expect(deriveCycleRoute(p([], []), bothReady)).toBe("LEGACY_MANUAL");
     expect(
-      deriveCycleRoute(p([], []), { ...bothReady, brandDefault: "WISE" }),
-    ).toBe("WISE_BATCH");
-    expect(
-      deriveCycleRoute(p([], []), { ...bothReady, connectLaneReady: false }),
+      deriveCycleRoute(p([], []), { connectLaneReady: false, wiseLaneReady: false }),
     ).toBe("LEGACY_MANUAL");
-  });
-
-  it("brand-level auto payout OFF with no auto-lane creators derives LEGACY_MANUAL", () => {
+    // Even with BOTH lanes fully ready (e.g. every creator unset), an empty
+    // partition still resolves LEGACY_MANUAL — readiness alone never routes.
     expect(
-      deriveCycleRoute(p([], []), { ...bothReady, autoPayoutDefault: false }),
+      deriveCycleRoute(p([], []), { connectLaneReady: true, wiseLaneReady: true }),
     ).toBe("LEGACY_MANUAL");
   });
 });

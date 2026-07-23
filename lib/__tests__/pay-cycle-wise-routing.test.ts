@@ -215,13 +215,17 @@ beforeEach(() => {
   mockPrisma.payoutDispatch.findMany.mockImplementation(async () =>
     dispatchRow ? [dispatchRow] : [],
   );
-  // Default: no per-creator overrides — every creator inherits the brand default.
-  mockPrisma.brandMembership.findMany.mockResolvedValue([]);
-  // Per-creator rails: resolveRailFacts reads brandAutoPayoutEnabled with the method.
-  mockPrisma.user.findUnique.mockResolvedValue({
-    brandPayoutMethod: "WISE",
-    brandAutoPayoutEnabled: true,
-  });
+  // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+  // creator-1 has EXPLICITLY chosen WISE + auto payout ON by default in this
+  // file (most tests below are WISE-focused); the STRIPE_CONNECT describe
+  // block further down overrides this per-test to STRIPE_CONNECT.
+  mockPrisma.brandMembership.findMany.mockResolvedValue([
+    {
+      creatorId: "creator-1",
+      payoutRailOverride: "WISE",
+      autoPayoutOverride: true,
+    },
+  ]);
   mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
     count: dispatchRow ? 1 : 0,
   }));
@@ -411,10 +415,19 @@ describe("closePayCycle — WISE routing", () => {
 });
 
 describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () => {
-  it("STRIPE_CONNECT + toggle ON + usable funding → CONNECT: stamps STRIPE_CONNECT + preps, no Wise enqueue", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      brandPayoutMethod: "STRIPE_CONNECT",
-    });
+  /** Overrides the file-default WISE membership to an explicit STRIPE_CONNECT choice. */
+  function overrideCreatorOneToConnect() {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-1",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+    ]);
+  }
+
+  it("STRIPE_CONNECT rail + auto payout ON + usable funding → CONNECT: stamps STRIPE_CONNECT + preps, no Wise enqueue", async () => {
+    overrideCreatorOneToConnect();
 
     await closePayCycle("cycle-1");
 
@@ -430,9 +443,7 @@ describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () =>
   });
 
   it("the CONNECT lane's OUTCOME is independent of the Wise kill switch (rails stay independent)", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      brandPayoutMethod: "STRIPE_CONNECT",
-    });
+    overrideCreatorOneToConnect();
     mockGetWisePayoutsEnabled.mockResolvedValue(false);
 
     await closePayCycle("cycle-1");
@@ -445,10 +456,8 @@ describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () =>
     expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
   });
 
-  it("STRIPE_CONNECT without a usable funding source → LEGACY (regression)", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      brandPayoutMethod: "STRIPE_CONNECT",
-    });
+  it("STRIPE_CONNECT rail without a usable funding source → LEGACY (regression)", async () => {
+    overrideCreatorOneToConnect();
     mockUsableFunding.mockResolvedValue(false);
 
     await closePayCycle("cycle-1");
@@ -458,9 +467,18 @@ describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () =>
     expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
   });
 
-  it("missing/default brandPayoutMethod column behaves EXACTLY like STRIPE_CONNECT", async () => {
-    // A pre-existing brand row read that returns no method (back-compat default).
+  // Owner ruling (2026-07-23): `User.brandPayoutMethod` is VESTIGIAL —
+  // resolveRailFacts never reads it, so there is no "missing column defaults
+  // to STRIPE_CONNECT" back-compat behaviour left to pin. These two tests now
+  // prove the OPPOSITE: the legacy column's value (missing, present, or the
+  // brand row itself gone) has ZERO effect on routing — only the per-creator
+  // membership setting decides, exactly as `rail-resolution.test.ts` pins at
+  // the pure-function layer.
+  it("MUTATION PIN: a missing/legacy brandPayoutMethod column has NO effect — an explicit per-creator STRIPE_CONNECT override still routes CONNECT", async () => {
+    // A pre-existing brand row with no method column at all — the vestigial
+    // legacy shape. resolveRailFacts must never even read it.
     mockPrisma.user.findUnique.mockResolvedValue({});
+    overrideCreatorOneToConnect();
 
     await closePayCycle("cycle-1");
 
@@ -471,12 +489,28 @@ describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () =>
     expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
   });
 
-  it("null brand row (deleted mid-close) defaults to STRIPE_CONNECT path", async () => {
+  it("MUTATION PIN: a null brand row (deleted mid-close) has NO effect on routing — the per-creator override alone still resolves CONNECT", async () => {
     mockPrisma.user.findUnique.mockResolvedValue(null);
+    overrideCreatorOneToConnect();
 
     await closePayCycle("cycle-1");
 
     expect(stampProviders()).toContain("STRIPE_CONNECT");
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION PIN: with NO per-creator override at all (file default is WISE, not overridden here) — a legacy STRIPE_CONNECT column NEVER makes a creator route to Connect", async () => {
+    // The vestigial column says STRIPE_CONNECT, but creator-1 has no rail
+    // chosen (empty membership) — must resolve LEGACY_MANUAL, never CONNECT.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toHaveLength(0);
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
     expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
   });
 });

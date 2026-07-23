@@ -111,11 +111,12 @@ function rosterCreator(over: Partial<Record<string, unknown>> = {}) {
     totalPay: 100,
     payoutStatus: "UNPAID",
     hasEntry: false,
-    // Per-creator rails: default Stripe effective rail, auto payout on, no
-    // warning (the shape the roster route always sends now).
+    // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+    // this fixture's creator has EXPLICITLY chosen Stripe + auto payout ON —
+    // effectiveRail is exactly `override`, never an inherited default.
     payoutRail: {
-      override: null,
-      autoPayoutOverride: null,
+      override: "STRIPE_CONNECT",
+      autoPayoutOverride: true,
       effectiveRail: "STRIPE_CONNECT",
       effectiveAutoPayout: true,
       warning: null,
@@ -683,8 +684,8 @@ describe("PaymentsCreatorRoster — per-creator payout warning precedence (owner
   });
 });
 
-describe("PaymentsCreatorRoster — per-creator rail select + auto toggle", () => {
-  it("selecting Wise PATCHes the membership override and refetches; 'Default' clears it (null)", async () => {
+describe("PaymentsCreatorRoster — per-creator rail select + auto toggle (no brand default, owner ruling 2026-07-23)", () => {
+  it("selecting Wise PATCHes the membership rail; selecting 'Not set' PATCHes rail:null (no inheriting default)", async () => {
     const calls: Array<{ url: string; body: unknown }> = [];
     vi.stubGlobal(
       "fetch",
@@ -720,13 +721,14 @@ describe("PaymentsCreatorRoster — per-creator rail select + auto toggle", () =
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ rail: "WISE" });
 
-    fireEvent.change(select, { target: { value: "DEFAULT" } });
+    fireEvent.change(select, { target: { value: "UNSET" } });
     await waitFor(() => expect(calls).toHaveLength(2));
-    // Selecting the brand default clears the override → inherit.
+    // "Not set" PATCHes an explicit null — there is no brand default to
+    // "inherit" back to (owner ruling, 2026-07-23).
     expect(calls[1].body).toEqual({ rail: null });
   });
 
-  it("the auto-payout toggle PATCHes an explicit OFF override (differs from the inherited default)", async () => {
+  it("the auto-payout toggle PATCHes the explicit boolean directly — no brand default to differ from", async () => {
     const calls: Array<{ body: unknown }> = [];
     vi.stubGlobal(
       "fetch",
@@ -753,29 +755,59 @@ describe("PaymentsCreatorRoster — per-creator rail select + auto toggle", () =
         });
       }),
     );
-    render(
-      <PaymentsCreatorRoster
-        cycle={CYCLES[0]}
-        payoutDefaults={{
-          method: "STRIPE_CONNECT",
-          autoPayout: true,
-          hasConnectedWise: true,
-          hasActiveConnectFunding: true,
-          wisePayoutsEnabled: true,
-          stripeConnectEnabled: true,
-          saving: false,
-          error: "",
-          onSelectMethod: () => {},
-          onToggleAutoPayout: () => {},
-          onConnectWise: () => {},
-        }}
-      />,
-    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
     await screen.findByText("Alice");
 
+    // rosterCreator()'s default has effectiveAutoPayout true (own toggle ON) —
+    // flipping it OFF PATCHes the plain boolean, never null.
     fireEvent.click(screen.getByRole("switch", { name: "Auto payout for Alice" }));
     await waitFor(() => expect(calls).toHaveLength(1));
-    // ON (inherited) → OFF differs from the brand default ⇒ explicit false.
     expect(calls[0].body).toEqual({ autoPayout: false });
+  });
+
+  it("a creator with NO rail set ('Not set'): the auto-payout toggle is DISABLED, no warning, 'Manual payout' shows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({
+                  payoutRail: {
+                    override: null,
+                    autoPayoutOverride: null,
+                    effectiveRail: null,
+                    effectiveAutoPayout: false,
+                    warning: null,
+                  },
+                }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+
+    const select = screen.getByLabelText(
+      "Payout method for Alice",
+    ) as HTMLSelectElement;
+    expect(select.value).toBe("UNSET");
+    expect(screen.getByText("Not set")).toBeInTheDocument();
+
+    const toggle = screen.getByRole("switch", { name: "Auto payout for Alice" });
+    expect(toggle).toBeDisabled();
+
+    expect(screen.queryByText(/will pay manually/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Manual payout")).toBeInTheDocument();
   });
 });

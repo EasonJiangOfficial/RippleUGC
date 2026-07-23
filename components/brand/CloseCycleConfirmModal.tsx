@@ -66,8 +66,6 @@ export interface CloseCycleConfirmModalProps {
   cycleTotalOwed: number | null;
   /** The server-resolved payout route, or null while loading / never previewed. */
   route: ResolvedPayoutRoute | null;
-  /** The brand's chosen rail — only used to NAME the lapsed rail in LEGACY_MANUAL copy. */
-  chosenPayoutMethod: string;
   wiseSplit: CloseCycleWiseSplit | null;
   connectPreview: CloseCycleConnectPreview | null;
   /**
@@ -93,7 +91,6 @@ export function CloseCycleConfirmModal({
   isOpen,
   cycleTotalOwed,
   route,
-  chosenPayoutMethod,
   wiseSplit,
   connectPreview,
   railSummary,
@@ -165,8 +162,6 @@ export function CloseCycleConfirmModal({
   // the Wise-lane total, never the combined figure. (Identical on pure
   // WISE_BATCH, where the two are the same number.)
   const requiredUsd = wiseTotalCents / 100;
-  const lapsedRail =
-    chosenPayoutMethod === "WISE" ? "Wise" : "Stripe bank auto-debit";
 
   const handleConfirm = () => {
     if (inFlightRef.current) return;
@@ -182,6 +177,22 @@ export function CloseCycleConfirmModal({
   // Per-creator rails: the per-rail split summary — the home of the "closing
   // will leave X for manual payout" signal, rendered for every resolved route.
   const splitLine = railSplitSummaryLine(railSummary);
+
+  // LEGACY_MANUAL: name the RIGHT reason, in priority order. unset (no rail
+  // chosen at all) and autoOff (a rail chosen, toggle off) are disjoint — each
+  // names itself ALONE when it accounts for the ENTIRE manual bucket; a
+  // residual, unnamed remainder is one or more chosen rails whose lane isn't
+  // ready right now (no single rail name is honest per-creator, so this stays
+  // generic rather than naming one specific provider).
+  const manualCount = railSummary?.manualCount ?? 0;
+  const unsetCount = railSummary?.unsetCount ?? 0;
+  const autoOffCount = railSummary?.autoOffCount ?? 0;
+  const legacyManualReason =
+    unsetCount > 0 && unsetCount >= manualCount
+      ? "No payout method is set for these creators."
+      : autoOffCount > 0 && autoOffCount >= manualCount
+        ? "Auto payout is turned off."
+        : "Their chosen payout method is currently unavailable (the integration is disconnected or its payout switch is off).";
 
   return (
     <Modal
@@ -251,20 +262,15 @@ export function CloseCycleConfirmModal({
           </div>
         )}
 
-        {/* LEGACY_MANUAL: nobody auto-pays. Name the RIGHT reason: when every
-            manual creator is manual because auto payout is OFF (the owner's
-            calculate-only mode), say that — not a false "rail unavailable". */}
+        {/* LEGACY_MANUAL: nobody auto-pays. Names the RIGHT reason (unset /
+            auto-off / lane-unavailable) instead of a generic "manual". */}
         {key === "legacyManual" && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
             <p>
               This records each creator&apos;s payment as pending.{" "}
               <span className="font-semibold">No creators will be paid now</span>{" "}
               — pay them manually from their configured method.{" "}
-              {railSummary &&
-              (railSummary.autoOffCount ?? 0) > 0 &&
-              (railSummary.autoOffCount ?? 0) >= railSummary.manualCount
-                ? "Auto payout is turned off."
-                : `${lapsedRail} is currently unavailable (the integration is disconnected or its payout switch is off).`}
+              {legacyManualReason}
             </p>
           </div>
         )}
