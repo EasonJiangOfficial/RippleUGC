@@ -207,3 +207,31 @@ describe("Auto Poster · Connect posting source modal", () => {
     expect(screen.getByText("Campaign")).toBeTruthy();
   });
 });
+
+describe("Auto Poster · Getting Started checklist spotlight (owner directive 2026-07-22)", () => {
+  it("?spotlight=connect-posting-source flashes the Connect posting source button and strips the param", () => {
+    mockSearch = "spotlight=connect-posting-source";
+    render(<CreatePostPage />);
+    const button = screen.getByRole("button", { name: /connect posting source/i });
+    expect(button.className).toContain("spotlight-flash");
+    expect(replaceSpy).toHaveBeenCalledWith("/posts/create", { scroll: false });
+  });
+
+  it("?tab=campaigns&spotlight=campaign-tab flashes the Campaigns tab button and preserves ?tab= on cleanup", () => {
+    mockSearch = "tab=campaigns&spotlight=campaign-tab";
+    render(<CreatePostPage />);
+    const tab = screen.getByRole("button", { name: "Campaigns" });
+    expect(tab.className).toContain("spotlight-flash");
+    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=campaigns", { scroll: false });
+  });
+
+  it("an unrelated spotlight id flashes nothing", () => {
+    mockSearch = "spotlight=something-else";
+    render(<CreatePostPage />);
+    expect(screen.getByRole("button", { name: /connect posting source/i }).className).not.toContain(
+      "spotlight-flash",
+    );
+    expect(screen.getByRole("button", { name: "Campaigns" }).className).not.toContain("spotlight-flash");
+    expect(replaceSpy).not.toHaveBeenCalled();
+  });
+});
