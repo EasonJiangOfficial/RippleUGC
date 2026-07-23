@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import {
   CreatorTopVideosGrid,
   type CreatorDetailTopVideo,
@@ -92,5 +92,56 @@ describe("CreatorTopVideosGrid", () => {
     );
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByText("12.5K")).toBeInTheDocument();
+  });
+
+  describe("thumbnailHealUrl (B4 second rung)", () => {
+    // The tile's thumbnail <img alt=""> is decorative (empty alt -> role
+    // "presentation", not "img"), and the platform glyph is a SEPARATE
+    // role="img" span — so query the native <img> tag directly rather than
+    // by role.
+    function thumbImg(container: HTMLElement): HTMLImageElement {
+      const img = container.querySelector("img");
+      if (!img) throw new Error("thumbnail <img> not found");
+      return img;
+    }
+
+    it("wires the built healUrl through PostThumbnail — an onError swaps to it, keyed by postId", () => {
+      const { container } = render(
+        <CreatorTopVideosGrid
+          videos={[video({ postId: "row-abc" })]}
+          thumbnailHealUrl={(postId) => `/api/brand/posts/${postId}/thumbnail`}
+        />,
+      );
+      const img = thumbImg(container);
+      expect(img).toHaveAttribute("src", "https://cdn.example/thumb.jpg");
+
+      fireEvent.error(img);
+      expect(thumbImg(container)).toHaveAttribute(
+        "src",
+        "/api/brand/posts/row-abc/thumbnail",
+      );
+    });
+
+    it("without the prop, one error goes straight to the placeholder (no heal rung — unchanged default)", () => {
+      const { container } = render(<CreatorTopVideosGrid videos={[video()]} />);
+      fireEvent.error(thumbImg(container));
+      expect(container.querySelector("img")).toBeNull();
+    });
+
+    it("a null-thumbnail row starts at the heal rung directly when thumbnailHealUrl is wired", () => {
+      // Mirrors PostThumbnail's own contract: no stored src + a healUrl ->
+      // the row self-heals on view instead of showing the placeholder
+      // immediately (a legacy row synced with no thumbnail).
+      const { container } = render(
+        <CreatorTopVideosGrid
+          videos={[video({ postId: "row-null", thumbnail: null })]}
+          thumbnailHealUrl={(postId) => `/api/brand/posts/${postId}/thumbnail`}
+        />,
+      );
+      expect(thumbImg(container)).toHaveAttribute(
+        "src",
+        "/api/brand/posts/row-null/thumbnail",
+      );
+    });
   });
 });

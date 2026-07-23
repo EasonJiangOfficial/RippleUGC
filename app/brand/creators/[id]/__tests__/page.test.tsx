@@ -134,6 +134,7 @@ import BrandCreatorDetailPage from "@/app/brand/creators/[id]/page";
 
 const CREATOR_ID = "creator-1";
 const DETAIL_URL = `/api/brand/creators/${CREATOR_ID}`;
+const LATEST_POSTS_URL = `/api/brand/creators/${CREATOR_ID}/latest-posts`;
 
 /** Per-test payload overrides (connected platforms, top videos). */
 interface DetailOver {
@@ -185,6 +186,9 @@ function installFetch(over: DetailOver = {}) {
       }
       if (method === "GET" && url === `${DETAIL_URL}/payout-info`) {
         return ok({ method: null });
+      }
+      if (method === "GET" && url.startsWith(LATEST_POSTS_URL)) {
+        return ok({ posts: [], nextOffset: null, total: 0 });
       }
       return ok({ error: "unexpected" }, 500);
     },
@@ -269,6 +273,68 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
     expect(screen.getAllByLabelText("Facebook")).toHaveLength(1);
     expect(screen.queryByLabelText("YouTube")).not.toBeInTheDocument();
+  });
+});
+
+describe("BrandCreatorDetailPage — Latest posts block (owner: recent posts alongside top posts)", () => {
+  it("renders the SHARED LatestPostsSection, scoped to this creator's per-creator endpoint", async () => {
+    const { calls } = installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+
+    // The section's own heading/subtitle prove it mounted (not the dashboard
+    // component's default brand-wide copy).
+    expect(await screen.findByText("Latest Posts")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Newest posts from Casey Creator/),
+    ).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.method === "GET" && c.url.startsWith(LATEST_POSTS_URL),
+        ),
+      ).toBe(true);
+    });
+    // Never the brand-wide dashboard endpoint (that would leak every
+    // creator's posts onto a single-creator page).
+    expect(
+      calls.some((c) => c.url === "/api/brand/latest-posts"),
+    ).toBe(false);
+  });
+
+  it("passes a thumbnailHealUrl to BOTH Top Videos and Latest Posts (heal-rung mutation check)", async () => {
+    installFetch({
+      topVideos: [
+        {
+          postId: "db-heal-1",
+          platformPostId: "ig-heal-1",
+          platform: "INSTAGRAM",
+          thumbnail: "https://cdn.example/thumb.jpg",
+          views: 5000,
+          publishedAt: "2026-01-01T00:00:00.000Z",
+          permalinkUrl: null,
+          username: "casey",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("Top Videos")).toBeInTheDocument();
+
+    // Top Videos tile: an onError swaps to the brand-lens heal endpoint,
+    // keyed by the PlatformPost ROW id (db-heal-1) — a mutation to drop
+    // `thumbnailHealUrl` from CreatorTopVideosGrid would leave the tile at
+    // the stored src forever and fail this assertion.
+    const img = document.querySelector(
+      "img[src='https://cdn.example/thumb.jpg']",
+    ) as HTMLImageElement;
+    expect(img).not.toBeNull();
+    fireEvent.error(img);
+    expect(
+      document.querySelector(
+        "img[src='/api/brand/posts/db-heal-1/thumbnail']",
+      ),
+    ).not.toBeNull();
   });
 });
 

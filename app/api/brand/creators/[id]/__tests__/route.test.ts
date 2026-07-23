@@ -232,6 +232,61 @@ describe("GET /api/brand/creators/[id]", () => {
     ]);
   });
 
+  it("topVideos.thumbnail is wrapped through the self-healing /api/thumbnail route, never the raw mediaUrl (B4 residual-class fix)", async () => {
+    // Regression: this route used to serve topVideos[].thumbnail as the RAW
+    // stored mediaUrl — a signed IG/TikTok CDN URL that expires within hours,
+    // with NO heal path at all (the community twin of this route already
+    // wrapped with selfHealingThumbUrl; this one did not). Every other
+    // Top-Videos surface in the app (community creator-detail, both
+    // dashboards) serves thumbnails through /api/thumbnail so they self-heal
+    // on view — this pins the brand creator-detail grid to the same
+    // contract.
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-with-thumb",
+        platform: "INSTAGRAM",
+        viewCount: 100,
+        mediaUrl: "https://scontent.cdninstagram.com/expiring-signed-url.jpg",
+        postedAt: new Date(),
+      },
+      {
+        id: "pp-no-thumb",
+        platform: "TIKTOK",
+        viewCount: 50,
+        mediaUrl: null,
+        postedAt: new Date(),
+      },
+    ]);
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+    mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+
+    const res = await GET(req(), params("creator-A"));
+    const body = await res.json();
+
+    const withThumb = body.topVideos.find(
+      (v: { postId: string }) => v.postId === "pp-with-thumb",
+    );
+    const withoutThumb = body.topVideos.find(
+      (v: { postId: string }) => v.postId === "pp-no-thumb",
+    );
+    // Wrapped self-heal endpoint, NOT the raw CDN URL.
+    expect(withThumb.thumbnail).toBe(
+      "/api/thumbnail?id=pp-with-thumb&type=PLATFORM_POST",
+    );
+    expect(withThumb.thumbnail).not.toMatch(/cdninstagram/);
+    // No stored mediaUrl → null (renders the placeholder), never the string "null".
+    expect(withoutThumb.thumbnail).toBeNull();
+  });
+
   it("counts ALL synced PlatformPosts — a post NOT published through Ripple appears", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findUnique.mockResolvedValue({

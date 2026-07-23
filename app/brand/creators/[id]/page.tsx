@@ -36,6 +36,9 @@ import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
 import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
+import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
+import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
@@ -224,6 +227,38 @@ export default function BrandCreatorDetailPage({
       }
     },
     [creatorId, toast],
+  );
+
+  // Latest-Posts page fetcher — the SHARED LatestPostsSection (dashboard
+  // unification #963) pointed at this ONE creator's per-creator endpoint.
+  // Same component the brand/community/creator dashboards mount; only the
+  // data scope differs (the owner's standing parity rule).
+  const fetchLatestPosts = useCallback<FetchLatestPosts>(
+    async ({ offset, limit }) => {
+      const searchParams = new URLSearchParams({
+        offset: String(offset),
+        limit: String(limit),
+      });
+      const res = await fetch(
+        `/api/brand/creators/${creatorId}/latest-posts?${searchParams.toString()}`,
+      );
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      return (await res.json()) as LatestPostsPage;
+    },
+    [creatorId],
+  );
+
+  // Thumbnail self-heal (B4) — the brand-lens second rung, keyed by the
+  // PlatformPost ROW id. Same endpoint the brand dashboard's Top Videos /
+  // Latest Posts rows already use.
+  const thumbnailHealUrl = useCallback(
+    (postId: string) => `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`,
+    [],
   );
 
   useEffect(() => {
@@ -544,8 +579,23 @@ export default function BrandCreatorDetailPage({
           title="Top Videos"
           iconColor="text-amber-500 dark:text-amber-400"
         />
-        <CreatorTopVideosGrid videos={data.topVideos} />
+        <CreatorTopVideosGrid
+          videos={data.topVideos}
+          thumbnailHealUrl={thumbnailHealUrl}
+        />
       </GlassCard>
+
+      {/* Latest posts — this creator's newest posts (postedAt desc), NOT
+          de-duped: IG + TikTok copies are separate rows by design (owner:
+          "I should be able to see their most recent posts as well as their
+          top posts — right now it's just the library of their top posts").
+          The SHARED LatestPostsSection, scoped to just this creator. */}
+      <LatestPostsSection
+        key={`latest-${creatorId}`}
+        fetchLatestPosts={fetchLatestPosts}
+        subtitle={`Newest posts from ${creator.name ?? "this creator"} · cross-platform copies listed separately`}
+        thumbnailHealUrl={thumbnailHealUrl}
+      />
 
       {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
           and a date-filtered video list. Self-contained (fetches its own
