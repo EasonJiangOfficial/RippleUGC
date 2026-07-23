@@ -109,6 +109,7 @@ import {
   DASHBOARD_RANGE_TABS,
   type DashboardRangeKey,
   type DashboardRangeState,
+  earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
   resolveDashboardWindow,
@@ -1036,12 +1037,18 @@ export default function DashboardPage() {
             reclaimed (owner: "move views by platform into the slot where
             the other one was before"). Self-fetching, lazy-loaded; keyed by
             refreshNonce like CreatorAnalyticsBands so a manual Refresh
-            re-pulls it too. See CreatorAnalyticsBands.tsx for the shared
-            fetch hook. */}
+            re-pulls it too. `range`/`rangePending` are the SAME `win`/
+            `customPending` every other windowed fetch on this page uses
+            (owner: "the pie chart components… are not really changing when
+            the time range is changing" — this donut used to hardcode
+            window=30d regardless). See CreatorAnalyticsBands.tsx for the
+            shared fetch hook. */}
         <div className="flex-1 min-w-0">
           <ViewsByPlatformCard
             key={`views-by-platform-${refreshNonce}`}
             delay={0.25}
+            range={win}
+            rangePending={customPending}
           />
         </div>
         </div>
@@ -1055,11 +1062,19 @@ export default function DashboardPage() {
           right column (see ViewsByPlatformCard above) so the old bars-based
           tile's slot doesn't sit empty. Both pieces fetch
           /api/dashboard/analytics-bands independently — see
-          CreatorAnalyticsBands.tsx. NO Posting-cadence card (owner
+          CreatorAnalyticsBands.tsx. `range`/`rangePending`/`earningsSpan`
+          thread the page-level range selector through (same fix as the
+          donut above — earnings-over-time used to hardcode "last 30 days"
+          regardless of the selector too). NO Posting-cadence card (owner
           2026-07-23: it duplicated the ConsistencyHeatmap posting-
           consistency widget above). Keyed by refreshNonce so a manual
           Refresh re-pulls it. */}
-      <CreatorAnalyticsBands key={`bands-${refreshNonce}`} />
+      <CreatorAnalyticsBands
+        key={`bands-${refreshNonce}`}
+        range={win}
+        rangePending={customPending}
+        earningsSpan={earningsSpanLabel(rangeKey)}
+      />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
           The SHARED brand/community sections — NOT creator-custom modules —

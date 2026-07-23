@@ -18,6 +18,21 @@
  *  - `ViewsByPlatformCard` independently fetches the SAME endpoint and
  *    renders only the "Views by platform" donut.
  *  - A failed payload load shows the error + Retry recovers, for both.
+ *
+ * RANGE WIRING (owner bug: "the pie chart components and the new components
+ * are not really changing when the time range is changing… they appear
+ * stuck on their default window"): both pieces accept `range`/`rangePending`
+ * — `app/dashboard/page.tsx`'s own `win`/`customPending`, forwarded
+ * verbatim. Pinned below:
+ *  - no `range` prop (the page's "All time" default) → the OLD hardcoded
+ *    `?window=30d` call, byte-identical (regression pin — covered by the
+ *    existing "fetches the analytics-bands payload…" tests above too, which
+ *    still assert the exact `?window=30d` URL with zero props passed).
+ *  - a `range` prop on mount → `?from=&to=` instead of `?window=`.
+ *  - a RANGE CHANGE on an already-mounted card → a SECOND fetch with the NEW
+ *    from/to (mutation-sensitive: unwiring `range` from the effect's
+ *    dependency list fails this).
+ *  - `rangePending` → no refetch; keeps whatever data is already on screen.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -218,5 +233,100 @@ describe("ViewsByPlatformCard", () => {
 
     fireEvent.click(screen.getByText("Retry"));
     expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+  });
+});
+
+/** Pull the query string off the Nth fetch call. */
+function qsOf(callIndex = 0): string {
+  const url = String(vi.mocked(fetch).mock.calls[callIndex][0]);
+  return url.split("?")[1] ?? "";
+}
+
+const juneWindow = {
+  from: "2026-06-01T00:00:00.000Z",
+  to: "2026-06-07T00:00:00.000Z",
+};
+const julyWindow = {
+  from: "2026-07-01T00:00:00.000Z",
+  to: "2026-07-07T00:00:00.000Z",
+};
+
+describe("ViewsByPlatformCard — range wiring", () => {
+  it("a range prop present on mount sends from/to instead of window=30d", async () => {
+    render(<ViewsByPlatformCard range={juneWindow} />);
+    await screen.findByText("Views by platform");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    const qs = qsOf();
+    expect(qs).toContain("from=2026-06-01T00%3A00%3A00.000Z");
+    expect(qs).toContain("to=2026-06-07T00%3A00%3A00.000Z");
+    expect(qs).not.toContain("window=");
+  });
+
+  it("MUTATION-SENSITIVE: a range change on an already-mounted card refetches with the new window", async () => {
+    const { rerender } = render(<ViewsByPlatformCard range={juneWindow} />);
+    await screen.findByText("Views by platform");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+    expect(qsOf(0)).toContain("to=2026-06-07T00%3A00%3A00.000Z");
+
+    rerender(<ViewsByPlatformCard range={julyWindow} />);
+
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
+    const secondQs = qsOf(1);
+    expect(secondQs).toContain("from=2026-07-01T00%3A00%3A00.000Z");
+    expect(secondQs).toContain("to=2026-07-07T00%3A00%3A00.000Z");
+  });
+
+  it("rangePending skips the refetch — keeps the current data on screen instead of re-requesting", async () => {
+    const { rerender } = render(<ViewsByPlatformCard range={juneWindow} />);
+    await screen.findByText("Views by platform");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    rerender(<ViewsByPlatformCard range={null} rangePending />);
+
+    // Give any stray effect a tick to fire, then assert it never did.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vi.mocked(fetch).mock.calls.length).toBe(1);
+    // The donut is still on screen — no stale-blank flash while pending.
+    expect(screen.getByText("Views by platform")).toBeInTheDocument();
+  });
+});
+
+describe("CreatorAnalyticsBands — range wiring", () => {
+  it("a range prop + earningsSpan thread through: from/to on the fetch, custom span text on the Earnings card", async () => {
+    render(<CreatorAnalyticsBands range={juneWindow} earningsSpan="last 7 days" />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    const qs = qsOf();
+    expect(qs).toContain("from=2026-06-01T00%3A00%3A00.000Z");
+    expect(qs).toContain("to=2026-06-07T00%3A00%3A00.000Z");
+    expect(qs).not.toContain("window=");
+    expect(screen.getByText(/last 7 days/)).toBeInTheDocument();
+  });
+
+  it("MUTATION-SENSITIVE: a range change refetches with the new window", async () => {
+    const { rerender } = render(<CreatorAnalyticsBands range={juneWindow} />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    rerender(<CreatorAnalyticsBands range={julyWindow} />);
+
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
+    const secondQs = qsOf(1);
+    expect(secondQs).toContain("from=2026-07-01T00%3A00%3A00.000Z");
+    expect(secondQs).toContain("to=2026-07-07T00%3A00%3A00.000Z");
+  });
+
+  it("rangePending skips the refetch — keeps the current data on screen instead of re-requesting", async () => {
+    const { rerender } = render(<CreatorAnalyticsBands range={juneWindow} />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    rerender(<CreatorAnalyticsBands range={null} rangePending />);
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vi.mocked(fetch).mock.calls.length).toBe(1);
+    expect(screen.getByText("Earnings over time")).toBeInTheDocument();
   });
 });
