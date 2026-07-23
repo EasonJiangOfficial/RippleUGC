@@ -22,8 +22,16 @@ import type { Plan } from "@/lib/plan";
 
 const NOW = new Date("2026-07-13T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
-const PAST = new Date(NOW.getTime() - TEN_DAYS); // clearly expired
-const FUTURE = new Date(NOW.getTime() + TEN_DAYS); // clearly active
+// PAST/FUTURE anchor to the REAL wall clock (Date.now()), not the fixed `NOW`
+// above — `effectivePlan` (inside decideCreatorTrialGrant) reads the real
+// clock, never the injected `now` (that's used only for the exact output
+// `trialEndsAt` math in the "grants" tests below). Anchoring these to a fixed
+// past date meant the day real "now" caught up to it, "clearly active"
+// silently became "expired" and this suite started failing — anchoring to
+// `Date.now()` instead keeps the gap real forever, exactly like the file's
+// own "NOTE ON TIME" comment already promised.
+const PAST = new Date(Date.now() - TEN_DAYS); // clearly expired
+const FUTURE = new Date(Date.now() + TEN_DAYS); // clearly active
 const REAL_SUB = "sub_realStripe123";
 
 function user(overrides: Partial<CreatorTrialGrantUser> = {}): CreatorTrialGrantUser {
