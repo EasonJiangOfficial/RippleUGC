@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { LayoutDashboard, Save } from "lucide-react";
 
 interface MemberDashboardVisibilityShape {
@@ -36,7 +37,24 @@ interface MemberDashboardVisibilityShape {
   showMemberCommunityAnalytics?: boolean;
 }
 
-export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }) {
+/**
+ * @param endpoint  The org settings endpoint (/api/brand/settings for a brand,
+ *                  /api/community/settings for a community).
+ * @param disabled  Render read-only-in-effect (owner-only affordance). Every
+ *                  field this card sends (showMemberDashboardRoadmap/
+ *                  showMemberDashboardTodos/showMemberCommunityAnalytics) is
+ *                  OWNER-only server-side on BOTH surfaces — the whole brand
+ *                  route (requireBrandOwner) and the community route's
+ *                  explicit owner-only field allowlist — so both mounts pass
+ *                  `disabled={!isOwner}`.
+ */
+export function MemberDashboardVisibilityCard({
+  endpoint,
+  disabled = false,
+}: {
+  endpoint: string;
+  disabled?: boolean;
+}) {
   const toast = useToast();
   const [showRoadmap, setShowRoadmap] = useState(true);
   const [showTodos, setShowTodos] = useState(true);
@@ -62,6 +80,7 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
   }, [endpoint]);
 
   const handleSave = async () => {
+    if (disabled) return; // defense in depth — the Save button is also disabled below.
     setIsSaving(true);
     try {
       const res = await fetch(endpoint, {
@@ -98,12 +117,14 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
         <LayoutDashboard className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Member dashboard</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
       <div className="space-y-5">
         <Toggle
           checked={showRoadmap}
           onChange={setShowRoadmap}
+          disabled={disabled}
           tone="blue"
           testId="show-member-dashboard-roadmap-toggle"
           label="Show onboarding roadmap"
@@ -112,6 +133,7 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
         <Toggle
           checked={showTodos}
           onChange={setShowTodos}
+          disabled={disabled}
           tone="blue"
           testId="show-member-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on member dashboards"
@@ -120,6 +142,7 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
         <Toggle
           checked={showAnalytics}
           onChange={setShowAnalytics}
+          disabled={disabled}
           tone="blue"
           testId="show-member-community-analytics-toggle"
           label="Show community analytics to members"
@@ -132,6 +155,8 @@ export function MemberDashboardVisibilityCard({ endpoint }: { endpoint: string }
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
+            disabled={disabled}
+            title={disabled ? OWNER_ONLY_TITLE : undefined}
           >
             <Save className="h-4 w-4 mr-1.5" />
             Save

@@ -26,14 +26,22 @@ vi.mock("next-auth/react", () => ({
 }));
 
 // Stub every facet section to a marker — we assert gate decisions, not content.
+// BrandSettingsSections/CommunitySettingsSections markers ALSO surface the
+// `isOwner` prop they're passed (authorization-UX fix, 2026-07-22) so this
+// file can pin the SECOND gate decision the page owns: not just "does the
+// group render" but "does it render with the right owner/manager flag".
 vi.mock("@/components/settings/CreatorSettingsSections", () => ({
   CreatorSettingsSections: () => <div data-testid="group-creator" />,
 }));
 vi.mock("@/components/settings/BrandSettingsSections", () => ({
-  BrandSettingsSections: () => <div data-testid="group-brand" />,
+  BrandSettingsSections: ({ isOwner }: { isOwner?: boolean }) => (
+    <div data-testid="group-brand" data-is-owner={String(isOwner)} />
+  ),
 }));
 vi.mock("@/components/settings/CommunitySettingsSections", () => ({
-  CommunitySettingsSections: () => <div data-testid="group-community" />,
+  CommunitySettingsSections: ({ isOwner }: { isOwner?: boolean }) => (
+    <div data-testid="group-community" data-is-owner={String(isOwner)} />
+  ),
 }));
 vi.mock("@/components/settings/CreatorAccountCard", () => ({
   CreatorAccountCard: () => <div data-testid="creator-account-card" />,
@@ -244,5 +252,75 @@ describe("/settings facet groups — visibility keys on ownership", () => {
     expect(g.creator).toBe(true);
     expect(g.brand).toBe(true);
     expect(g.community).toBe(true);
+  });
+});
+
+describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07-22)", () => {
+  // The group renders for OWNER *or* MANAGER (tests above), but several cards
+  // INSIDE each group stay owner-only server-side — BrandSettingsSections /
+  // CommunitySettingsSections need to know WHICH one they're rendering for.
+  const isOwnerOf = (testId: string): string | undefined =>
+    (screen.getByTestId(testId) as HTMLElement).dataset.isOwner;
+
+  beforeEach(() => {
+    cleanup();
+    sessionState = { status: "authenticated", data: null };
+  });
+
+  it("role BRAND (org's own record) → isOwner=true for its own group", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "BRAND",
+      teamMemberships: [ownsBrand],
+    });
+    render(<SettingsPage />);
+    expect(isOwnerOf("group-brand")).toBe("true");
+  });
+
+  it("creator-primary OWNER seat on a brand → isOwner=true", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [ownsBrand],
+    });
+    render(<SettingsPage />);
+    expect(isOwnerOf("group-brand")).toBe("true");
+  });
+
+  it("creator-primary MANAGER seat on a brand → isOwner=false (the fixed gap)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [managesBrand],
+    });
+    render(<SettingsPage />);
+    expect(isOwnerOf("group-brand")).toBe("false");
+  });
+
+  it("role BRAND community owner (own record) → isOwner=true for its community group", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "COMMUNITY",
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(isOwnerOf("group-community")).toBe("true");
+  });
+
+  it("creator-primary MANAGER seat on a community → isOwner=false (the fixed gap)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [managesCommunity],
+    });
+    render(<SettingsPage />);
+    expect(isOwnerOf("group-community")).toBe("false");
+  });
+
+  it("dual seats — OWNER of brand, MANAGER of community — each group gets ITS OWN independent flag", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      teamMemberships: [ownsBrand, managesCommunity],
+    });
+    render(<SettingsPage />);
+    expect(isOwnerOf("group-brand")).toBe("true");
+    expect(isOwnerOf("group-community")).toBe("false");
   });
 });
