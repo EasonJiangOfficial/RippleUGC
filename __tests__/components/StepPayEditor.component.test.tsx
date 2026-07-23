@@ -56,6 +56,7 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   cpmViewUnit: 1000,
   cpmCapViews: null,
   cpmMinViews: null,
+  requiredPlatforms: [],
 };
 
 function setup(campaign: WizardCampaign = FRESH_CAMPAIGN, saveResult: string | null = null) {

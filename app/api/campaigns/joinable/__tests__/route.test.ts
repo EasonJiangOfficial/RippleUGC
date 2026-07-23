@@ -63,6 +63,7 @@ function openMaster(over: Record<string, unknown> = {}) {
     cpmRate: null,
     cpmViewUnit: 1000,
     cpmCapViews: null,
+    requiredPlatforms: [],
     niche: null,
     brand: null,
     ...over,
@@ -98,6 +99,21 @@ describe("GET /api/campaigns/joinable — visibility contract", () => {
 
     expect(json.campaigns).toHaveLength(1);
     expect(json.campaigns[0].id).toBe("master-a");
+  });
+
+  it("surfaces the master's requiredPlatforms on the joinable card", async () => {
+    wireFindMany(
+      [openMaster({ requiredPlatforms: ["INSTAGRAM", "TIKTOK"] })],
+      [],
+    );
+
+    const res = await GET();
+    const json = await res.json();
+
+    expect(json.campaigns[0].requiredPlatforms).toEqual([
+      "INSTAGRAM",
+      "TIKTOK",
+    ]);
   });
 
   it("hides a master the creator already joined (exact masterCampaignId link)", async () => {

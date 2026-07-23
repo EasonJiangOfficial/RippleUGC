@@ -31,6 +31,11 @@ import {
   StepActions,
 } from "@/components/onboarding/WizardChrome";
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
+import { AlertTriangle } from "lucide-react";
+import {
+  PLATFORM_LABELS,
+  missingRequiredPlatforms,
+} from "@/lib/campaign/required-platforms";
 
 type WizardPlatform = "instagram" | "tiktok";
 
@@ -339,6 +344,19 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
 
   const hasAny = accounts.length > 0;
 
+  // Required platforms (owner request 2026-07-22) — VISIBILITY ONLY. This step
+  // only offers Instagram/TikTok connect cards (a pre-existing limitation, not
+  // introduced here); a required YouTube/Facebook must be connected later from
+  // the Accounts page, so the missing-platform copy says so explicitly rather
+  // than implying a control exists on this screen that doesn't.
+  const requiredPlatforms = campaign.requiredPlatforms ?? [];
+  const missingRequired = missingRequiredPlatforms(
+    requiredPlatforms,
+    accounts.map((a) => a.platform),
+  );
+  const CONNECTABLE_HERE = new Set(["INSTAGRAM", "TIKTOK"]);
+  const missingElsewhere = missingRequired.filter((p) => !CONNECTABLE_HERE.has(p));
+
   const renderCard = (
     platform: WizardPlatform,
     title: string,
@@ -420,6 +438,60 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         title="Connect your accounts"
         sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
       />
+
+      {requiredPlatforms.length > 0 && (
+        <div
+          data-testid="required-platforms-banner"
+          className="mb-4 rounded-xl border border-themed bg-themed-hover px-4 py-3 text-sm"
+        >
+          <p className="text-themed-muted">
+            This campaign requires posting to:{" "}
+            <span className="font-medium text-themed">
+              {requiredPlatforms
+                .map(
+                  (p) =>
+                    PLATFORM_LABELS[p as keyof typeof PLATFORM_LABELS] ?? p,
+                )
+                .join(", ")}
+            </span>
+            .
+          </p>
+          {missingRequired.length > 0 && (
+            <div
+              data-testid="required-platforms-missing"
+              className="mt-2 flex items-start gap-2 text-amber-600 dark:text-amber-400"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                Not yet connected:{" "}
+                {missingRequired
+                  .map(
+                    (p) =>
+                      PLATFORM_LABELS[p as keyof typeof PLATFORM_LABELS] ?? p,
+                  )
+                  .join(", ")}
+                . Connecting is optional here — you can also connect later
+                from the Accounts page.
+                {missingElsewhere.length > 0 && (
+                  <>
+                    {" "}
+                    {missingElsewhere
+                      .map(
+                        (p) =>
+                          PLATFORM_LABELS[
+                            p as keyof typeof PLATFORM_LABELS
+                          ] ?? p,
+                      )
+                      .join(" and ")}{" "}
+                    isn&apos;t connectable on this step — add it from the
+                    Accounts page.
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {renderCard(
