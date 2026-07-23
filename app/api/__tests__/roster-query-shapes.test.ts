@@ -25,6 +25,7 @@ import {
   TRACKER_MEMBERSHIP_SELECT,
   TRACKER_PHASE_INCLUDE,
 } from "@/lib/org/tracker";
+import { latestEntryPerCreatorQuery } from "@/lib/org/progress-log";
 
 // A REAL client (never mocked) pointed at an unreachable dummy datasource. We
 // never actually query a DB — we only let Prisma's client-side arg validation
@@ -112,5 +113,16 @@ describe("tracker fragment invariants (the CLASS this bug belongs to)", () => {
       }),
     );
     expect(bad).toBe(true);
+  });
+});
+
+describe("progress-log roster embed (latest-entry-per-creator query shape)", () => {
+  it("latestEntryPerCreatorQuery's distinct+orderBy+select combo is valid — no validation error", async () => {
+    const bad = await threwValidationError(() =>
+      prisma.progressLogEntry.findMany(
+        latestEntryPerCreatorQuery("x", ["a", "b"]),
+      ),
+    );
+    expect(bad).toBe(false);
   });
 });

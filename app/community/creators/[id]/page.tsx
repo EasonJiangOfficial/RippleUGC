@@ -55,6 +55,8 @@ import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 
 interface CreatorDetail {
   id: string;
@@ -197,6 +199,7 @@ export default function CommunityCreatorDetailPage({
   const { id: creatorId } = use(params);
   const router = useRouter();
   const toast = useToast();
+  const { readOnly } = useImpersonation();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -381,6 +384,10 @@ export default function CommunityCreatorDetailPage({
 
       {/* Leader-entered personal info (phone, weekly meeting, portfolio link). */}
       <CreatorInfoCard memberId={creatorId} />
+
+      {/* Daily progress log — the member's own dated check-ins, plus any
+          leader notes added alongside them. */}
+      <ProgressLogTimeline orgKind="community" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Brands & campaigns this member is in (cross-brand context). */}
       {(creator.brands.length > 0 || creator.campaigns.length > 0) && (

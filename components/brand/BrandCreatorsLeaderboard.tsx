@@ -47,6 +47,8 @@ import {
   MemberStatusPicker,
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
+import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
+import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import type { MarketplacePlatform } from "@/lib/marketplace/types";
 
@@ -71,6 +73,9 @@ export interface BrandLeaderboardCreator {
   publicProfileUrl?: string | null;
   /** Org-assigned member status, or null/absent when none is set. */
   status?: MemberStatusOption | null;
+  /** Most recent progress-log entry, or null/absent when never posted.
+   *  Powers the roster freshness chip. */
+  latestEntry?: LatestProgressLogEntryPayload | null;
 }
 
 type SortKey =
@@ -499,6 +504,11 @@ export function BrandCreatorsLeaderboard({
                       ariaLabel={`Set status for ${c.name ?? c.email}`}
                       onChange={(statusId) => onStatusChange?.(c.id, statusId)}
                     />
+                  </div>
+                  {/* Progress-log freshness — sourced from the roster embed
+                      (no extra fetch per row). */}
+                  <div className="mt-1">
+                    <ProgressLogFreshnessChip latestEntry={c.latestEntry ?? null} />
                   </div>
                 </td>
 

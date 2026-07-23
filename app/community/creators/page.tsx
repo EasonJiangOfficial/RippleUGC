@@ -41,6 +41,8 @@ import type {
   TrackerFieldsPayload,
   TrackerPhasePayload,
 } from "@/lib/org/tracker";
+import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
+import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 
 interface CreatorAccount {
   platform: string;
@@ -69,6 +71,7 @@ interface CreatorRow {
   deals: CreatorDeal[];
   status: MemberStatusOption | null;
   tracker: TrackerFieldsPayload;
+  latestEntry: LatestProgressLogEntryPayload | null;
 }
 
 type SortKey = "name" | "videoCount" | "totalViews";
@@ -598,6 +601,10 @@ function CreatorCard({
           />
         </div>
       )}
+
+      {/* Progress-log freshness — "who's gone quiet", sourced from the
+          roster embed (no extra fetch per card). */}
+      <ProgressLogFreshnessChip latestEntry={m.latestEntry} />
 
       {/* Connected-account handle chips — collapsed by default behind a
           compact platform-icon + count summary; the full @handle chip list

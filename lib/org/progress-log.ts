@@ -1,0 +1,270 @@
+/**
+ * Shared validation + payload helpers for the daily progress logger
+ * (ProgressLogEntry) — an append-only, dated journal on a member's profile,
+ * primarily self-reported by the member, that a leader/manager can also post
+ * to. Used by BOTH the leader routes (/api/org/members/[creatorId]/progress-
+ * log*) and the member routes (/api/community/member/progress-log*) so
+ * validation and the wire payload shape are IDENTICAL on both surfaces.
+ *
+ * Distinct from BrandMembership.tracker* (mutable "current pipeline state",
+ * PR #938) and MemberStatusDefinition (a single current-status pill) — this
+ * is a TIMELINE, never overwritten in place. See prisma/schema.prisma's
+ * ProgressLogEntry doc comment for the full data-model rationale.
+ *
+ * Deliberately mirrors lib/org/tracker.ts's own precedent: the REQUIRED
+ * `?orgKind=brand|community` parser is REUSED — never duplicated — from
+ * lib/org/member-statuses.ts, so every org-scoped feature fails closed on
+ * tenant selection the exact same way.
+ */
+import type { ProgressLogAuthorRole } from "@prisma/client";
+// Reuse — do NOT duplicate — the shared orgKind parser.
+import { parseOrgKindParam } from "@/lib/org/member-statuses";
+
+export { parseOrgKindParam };
+export type { ProgressLogAuthorRole };
+
+/** Body free-text bound (trimmed). Matches TRACKER_NOTES_MAX. */
+export const PROGRESS_LOG_BODY_MAX = 2000;
+
+/** Roster-card "latest entry" preview truncation length (characters). */
+export const PROGRESS_LOG_PREVIEW_MAX = 120;
+
+/**
+ * Days since the latest entry before the card freshness indicator flips to
+ * the "stale" (amber) tone. NOT arbitrary — mirrors the exact threshold
+ * BrandMembership.roadmapInactiveAlertedAt already uses for "no roadmap
+ * progress ≥3d", reused here for consistency rather than invented fresh.
+ */
+export const PROGRESS_LOG_STALE_DAYS = 3;
+
+/** The wire shape of one journal entry (leader + member GET responses). */
+export interface ProgressLogEntryPayload {
+  id: string;
+  authorRole: "MEMBER" | "LEADER";
+  authorName: string | null;
+  /** ISO date (UTC midnight) — the calendar day this entry is FOR. */
+  entryDate: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  /**
+   * Computed per-viewer by the ROUTE (never stored): true iff the caller is
+   * the author AND (authorRole === LEADER OR entryDate === today). Drives
+   * the member composer's "edit today's entry inline" affordance; the leader
+   * timeline ignores it (leaders moderate via delete, never edit-in-place).
+   */
+  editable: boolean;
+}
+
+/** The roster-card embed — just enough for the freshness indicator + a peek. */
+export interface LatestProgressLogEntryPayload {
+  authorRole: "MEMBER" | "LEADER";
+  entryDate: string;
+  bodyPreview: string;
+}
+
+/**
+ * The Prisma query args for "latest progress-log entry PER creator" (the
+ * roster-card embed, §3). Uses Prisma's `distinct` + `orderBy` "latest per
+ * group" recipe — a single DB round trip that returns exactly one row per
+ * creator, never the whole (append-only, uncapped) history. Exported so a
+ * query-shape test can validate it against the REAL generated Prisma client
+ * (mirrors TRACKER_MEMBERSHIP_SELECT / BRAND_ROSTER_MEMBERSHIP_INCLUDE's own
+ * precedent) and so both roster routes share ONE definition instead of two
+ * hand-copied literals drifting apart.
+ */
+export function latestEntryPerCreatorQuery(
+  brandId: string,
+  creatorIds: readonly string[],
+) {
+  return {
+    where: { brandId, creatorId: { in: creatorIds as string[] } },
+    orderBy: [
+      { creatorId: "asc" as const },
+      { entryDate: "desc" as const },
+      { createdAt: "desc" as const },
+    ],
+    distinct: ["creatorId"] as Array<"creatorId">,
+    select: {
+      creatorId: true,
+      authorRole: true,
+      entryDate: true,
+      body: true,
+    } as const,
+  };
+}
+
+/** The minimal row shape {@link toEntryPayload} and {@link computeEditable} need. */
+export interface ProgressLogEntryRowLike {
+  authorRole: "MEMBER" | "LEADER";
+  authorUserId: string;
+  entryDate: Date;
+}
+
+/**
+ * Validate + normalize an entry body. Trims; 1..PROGRESS_LOG_BODY_MAX;
+ * whitespace-only collapses to the same "can't be empty" error as a truly
+ * empty string (a student who submits only spaces gets the same guardrail).
+ */
+export function parseLogBody(
+  value: unknown,
+): { body: string; error: null } | { body: null; error: string } {
+  if (typeof value !== "string") {
+    return { body: null, error: "Entry can't be empty" };
+  }
+  const body = value.trim();
+  if (body.length === 0) {
+    return { body: null, error: "Entry can't be empty" };
+  }
+  if (body.length > PROGRESS_LOG_BODY_MAX) {
+    return {
+      body: null,
+      error: `Entry must be at most ${PROGRESS_LOG_BODY_MAX} characters`,
+    };
+  }
+  return { body, error: null };
+}
+
+/** UTC-midnight timestamp (ms) for a given Date — the calendar-day key. */
+function utcMidnightMs(d: Date): number {
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+/** True iff two Dates fall on the same UTC calendar day. */
+export function isSameUtcDay(a: Date, b: Date): boolean {
+  return utcMidnightMs(a) === utcMidnightMs(b);
+}
+
+const ENTRY_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Validate + normalize an entryDate. `undefined`/`null` → today (UTC
+ * midnight, relative to `now`) — the MEMBER-route default. A "YYYY-MM-DD"
+ * string is parsed and UTC-midnight-normalized (leader backdating); anything
+ * else, an invalid calendar date, or a date after `now`'s UTC day is a 400.
+ * No past-date cap in v1 (flagged in the spec's open items).
+ */
+export function parseEntryDate(
+  value: unknown,
+  now: Date = new Date(),
+): { entryDate: Date; error: null } | { entryDate: null; error: string } {
+  const todayMs = utcMidnightMs(now);
+
+  if (value === undefined || value === null) {
+    return { entryDate: new Date(todayMs), error: null };
+  }
+  if (typeof value !== "string") {
+    return { entryDate: null, error: "entryDate must be a YYYY-MM-DD string" };
+  }
+  const m = ENTRY_DATE_RE.exec(value.trim());
+  if (!m) {
+    return { entryDate: null, error: "entryDate must be a YYYY-MM-DD string" };
+  }
+  const [, yStr, moStr, dStr] = m;
+  const year = Number(yStr);
+  const month = Number(moStr);
+  const day = Number(dStr);
+  const ts = Date.UTC(year, month - 1, day);
+  const parsed = new Date(ts);
+  // Reject out-of-range components (e.g. "2026-02-30") — Date.UTC silently
+  // rolls those into the NEXT month rather than throwing.
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return { entryDate: null, error: "entryDate must be a valid date" };
+  }
+  if (ts > todayMs) {
+    return { entryDate: null, error: "entryDate can't be in the future" };
+  }
+  return { entryDate: parsed, error: null };
+}
+
+/**
+ * Per-viewer editability (§1's edit-window rule, computed identically on
+ * both the leader and member surfaces): false unless the viewer IS the
+ * entry's author; a LEADER-authored entry is then always editable (leaders
+ * already freely edit tracker.notes); a MEMBER-authored entry is editable
+ * only while its entryDate is still "today" (UTC) — same-day typo fixes,
+ * never a silent retroactive rewrite of history.
+ */
+export function computeEditable(
+  entry: ProgressLogEntryRowLike,
+  viewerUserId: string,
+  now: Date = new Date(),
+): boolean {
+  if (entry.authorUserId !== viewerUserId) return false;
+  if (entry.authorRole === "LEADER") return true;
+  return isSameUtcDay(entry.entryDate, now);
+}
+
+/** The DB row shape {@link toEntryPayload} projects to the wire payload. */
+export interface ProgressLogEntryRow extends ProgressLogEntryRowLike {
+  id: string;
+  body: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Project a stored entry + its resolved author display name to the wire
+ * payload, computing `editable` for `viewerUserId`. ONE mapper shared by
+ * both the leader GET and the member GET routes, so the shape can never
+ * drift between the two surfaces.
+ */
+export function toEntryPayload(
+  row: ProgressLogEntryRow,
+  authorName: string | null,
+  viewerUserId: string,
+  now: Date = new Date(),
+): ProgressLogEntryPayload {
+  return {
+    id: row.id,
+    authorRole: row.authorRole,
+    authorName,
+    entryDate: row.entryDate.toISOString(),
+    body: row.body,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    editable: computeEditable(row, viewerUserId, now),
+  };
+}
+
+/**
+ * Truncate a body for the roster-card "latest entry" preview. Trims first
+ * (a trailing-whitespace body shouldn't count against the limit), then caps
+ * at {@link PROGRESS_LOG_PREVIEW_MAX} characters with an ellipsis.
+ */
+export function truncateBodyPreview(body: string): string {
+  const trimmed = body.trim();
+  if (trimmed.length <= PROGRESS_LOG_PREVIEW_MAX) return trimmed;
+  return `${trimmed.slice(0, PROGRESS_LOG_PREVIEW_MAX).trimEnd()}…`;
+}
+
+/** The card freshness indicator's computed state (§4). */
+export type ProgressLogFreshness =
+  | { kind: "never" }
+  | { kind: "today" }
+  | { kind: "recent"; daysAgo: number }
+  | { kind: "stale"; daysAgo: number };
+
+/**
+ * Compute the roster-card freshness state from the member's latest entry
+ * date (or null when they have never posted). `daysAgo` is measured in whole
+ * UTC calendar days — matches how BrandMembership.roadmapInactiveAlertedAt's
+ * own "≥3d" threshold is reasoned about elsewhere in this codebase.
+ */
+export function computeProgressLogFreshness(
+  latestEntryDate: string | null,
+  now: Date = new Date(),
+): ProgressLogFreshness {
+  if (!latestEntryDate) return { kind: "never" };
+  const entry = new Date(latestEntryDate);
+  const daysAgo = Math.round(
+    (utcMidnightMs(now) - utcMidnightMs(entry)) / 86_400_000,
+  );
+  if (daysAgo <= 0) return { kind: "today" };
+  if (daysAgo >= PROGRESS_LOG_STALE_DAYS) return { kind: "stale", daysAgo };
+  return { kind: "recent", daysAgo };
+}

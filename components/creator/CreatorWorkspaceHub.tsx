@@ -6,6 +6,7 @@ import { RoadmapNextUpCard } from "@/components/community/RoadmapNextUpCard";
 import { roadmapCardDismissKey } from "@/lib/community/roadmap-card-dismiss";
 import { CreatorTodoCard } from "@/components/community/CreatorTodoCard";
 import { MyTodosCard } from "@/components/community/MyTodosCard";
+import { MyProgressLogCard } from "@/components/community/MyProgressLogCard";
 import { AssignedWeeklyGoalsCard } from "@/components/community/AssignedWeeklyGoalsCard";
 import { MyWeeklyGoalsCard } from "@/components/community/MyWeeklyGoalsCard";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
@@ -371,6 +372,7 @@ export function CreatorWorkspaceHub() {
             </div>
             <CreatorTodoCard />
             <MyTodosCard />
+            <MyProgressLogCard />
           </>
         )}
         {activeTab === "weekly-goals" && todosReady && (

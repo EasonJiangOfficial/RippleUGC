@@ -26,6 +26,7 @@ import type {
   TrackerFieldsPayload,
   TrackerPhasePayload,
 } from "@/lib/org/tracker";
+import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 
 interface CreatorSummary {
   id: string;
@@ -42,6 +43,7 @@ interface CreatorSummary {
   publicProfileUrl: string | null;
   status: MemberStatusOption | null;
   tracker: TrackerFieldsPayload;
+  latestEntry: LatestProgressLogEntryPayload | null;
 }
 
 export default function BrandCreatorsPage() {

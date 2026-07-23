@@ -251,3 +251,52 @@ describe("CommunityCreatorsPage · connected-account chips collapse", () => {
     ).toBeNull();
   });
 });
+
+/**
+ * Progress-log freshness indicator — sourced from the roster embed's
+ * `latestEntry` (no extra fetch per card). Three states per the spec: today
+ * (green dot), stale ≥3d (amber), and never (dim, no icon).
+ */
+describe("CommunityCreatorsPage · CreatorCard progress-log freshness", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    readOnly.value = false;
+  });
+
+  it("shows 'Logged today' when the latest entry is today's UTC day", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    mockFetch([
+      creatorRow({
+        latestEntry: {
+          authorRole: "MEMBER",
+          entryDate: `${today}T00:00:00.000Z`,
+          bodyPreview: "Posted a reel",
+        },
+      }),
+    ]);
+    render(<CommunityCreatorsPage />);
+    expect(await screen.findByText("Logged today")).toBeInTheDocument();
+  });
+
+  it("shows an amber 'Last update Nd ago' once stale (≥3 days)", async () => {
+    const stale = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    mockFetch([
+      creatorRow({
+        latestEntry: {
+          authorRole: "LEADER",
+          entryDate: stale,
+          bodyPreview: "Checked in",
+        },
+      }),
+    ]);
+    render(<CommunityCreatorsPage />);
+    const chip = await screen.findByText(/Last update 5d ago/i);
+    expect(chip.className).toMatch(/amber/);
+  });
+
+  it("shows 'No updates yet' when the member has never posted", async () => {
+    mockFetch([creatorRow({ latestEntry: null })]);
+    render(<CommunityCreatorsPage />);
+    expect(await screen.findByText("No updates yet")).toBeInTheDocument();
+  });
+});
