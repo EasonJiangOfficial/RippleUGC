@@ -2,22 +2,27 @@
 
 /**
  * Creator-dashboard analytics — the brand/community chart PRIMITIVES reused
- * (not the `ContentSection` wrapper) so the "Views by platform" donut can
- * live in a DIFFERENT slot on the page than the rest of the platform-mix
- * cards (owner, after #968 removed the old bars-based views-by-platform
- * tile: "move views by platform into the slot where the other one was
- * before… now there's this weird gap").
+ * (not the `ContentSection` wrapper), split into two independently-mounted,
+ * independently-fetching pieces so `app/dashboard/page.tsx` can place them in
+ * DIFFERENT rows (layout restructure, owner: "there are still these weird
+ * gaps" — #972 tried pairing "Views by platform" with the short Engagement
+ * card and pairing Earnings with the two 280px-tall platform-mix charts;
+ * both pairings left one side of the row much shorter than the other, and
+ * gaps persisted):
  *
- * Two independently-mounted, independently-fetching pieces come out of this
- * module:
- *
- *   - `ViewsByPlatformCard` — the lone donut, mounted in the Charts Row on
- *     `app/dashboard/page.tsx` (the RIGHT column, stacked under Engagement —
- *     the exact slot the pre-#968 bars-based tile used to occupy).
- *   - `CreatorAnalyticsBands` — Earnings over time (the SHARED EarningsCard)
- *     sharing a row with "Videos by platform" and "View distribution", all
- *     three equal-width (matches the brand/community trio's own
- *     `lg:grid-cols-3`, a pattern already proven gap-free there).
+ *   - `EarningsOverTimeCard` — the SHARED EarningsCard alone, mounted next to
+ *     the Engagement stat card on `app/dashboard/page.tsx` (both are
+ *     "totals so far" cards of comparable height — Engagement even shows an
+ *     Earnings tile itself, so pairing the number with its own trend line is
+ *     the natural read).
+ *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform" +
+ *     "View distribution": three cards that all use the SAME shared
+ *     `ChartCard` at the SAME fixed height (280), rendered as `lg:grid-cols-3`
+ *     — the identical pattern the brand/community trio already proves
+ *     gap-free (same component, same height, same grid). Homogeneous height
+ *     within a row is what actually closes the gap; hunting for a
+ *     "cleverly-matched" partner for a card of very different natural height
+ *     is what kept reopening it.
  *
  * Both call the SAME endpoint (GET /api/dashboard/analytics-bands?window=30d)
  * through the shared `useAnalyticsBandsData` hook below — each mount gets its
@@ -148,13 +153,12 @@ function useAnalyticsBandsData() {
 }
 
 /**
- * The "Views by platform" donut, standalone — mounted in the Charts Row's
- * right column (`app/dashboard/page.tsx`), stacked under Engagement. The
- * SOLE views-by-platform surface on the creator dashboard (owner: "just
- * replace that one with this pie chart one") — nothing else on the page
- * renders this data.
+ * Earnings over time, standalone — mounted next to the Engagement stat card
+ * (`app/dashboard/page.tsx`'s "Engagement & earnings" row). Both cards are
+ * "totals so far" reads of comparable height, unlike the 280px-tall
+ * platform-mix chart cards this used to share a row with.
  */
-export function ViewsByPlatformCard({ delay = 0.1 }: { delay?: number }) {
+export function EarningsOverTimeCard({ delay = 0.1 }: { delay?: number }) {
   const { data, error, retry } = useAnalyticsBandsData();
 
   if (error) {
@@ -164,58 +168,35 @@ export function ViewsByPlatformCard({ delay = 0.1 }: { delay?: number }) {
   if (!data) {
     return (
       <div
-        className="chart-card skeleton-shimmer h-[380px]"
+        className="chart-card skeleton-shimmer h-[280px]"
         aria-busy="true"
-        aria-label="Loading views by platform"
+        aria-label="Loading earnings"
       />
     );
   }
 
-  const totalPlatformViews = data.content.platformViews.reduce(
-    (s, p) => s + p.views,
-    0,
-  );
-  const platformSlices: DonutSlice[] = data.content.platformViews
-    .filter((p) => p.views > 0)
-    .map((p) => ({
-      id: p.platform,
-      label: PLATFORM_LABELS[p.platform],
-      value: p.views,
-      color: PLATFORM_COLORS[p.platform],
-    }));
-
   return (
-    <ChartCard
-      title="Views by platform"
-      subtitle="Share of total views"
-      icon={PieIcon}
-      accent="var(--chart-views)"
-      height={280}
+    <EarningsCard
+      earnings={data.trends.earnings}
+      span="last 30 days"
       delay={delay}
-    >
-      {platformSlices.length === 0 ? (
-        <ChartEmpty icon={PieIcon} message="No views to split yet" />
-      ) : (
-        <Donut
-          slices={platformSlices}
-          centerValue={fmtCompact(totalPlatformViews)}
-          centerLabel="total views"
-        />
-      )}
-    </ChartCard>
+    />
   );
 }
 
 /**
- * Earnings over time + the remaining platform-mix pair (Videos by platform ·
- * View distribution) — three equal-width cards, one row on desktop (matches
- * the brand/community trio's own proven-gap-free `lg:grid-cols-3`).
+ * "Views by platform" + "Videos by platform" + "View distribution" — three
+ * equal-width, equal-HEIGHT cards (all the shared `ChartCard` at height=280),
+ * one row on desktop (matches the brand/community trio's own proven-gap-free
+ * `lg:grid-cols-3`).
  *
  * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
  * cadence and posting consistency are basically the same thing. Get rid of
  * the posting cadence one on the creator side" — the creator dashboard
- * already has its own posting-consistency heatmap, `ConsistencyHeatmap`, one
- * band up on `app/dashboard/page.tsx`).
+ * already has its own posting-consistency heatmap, `ConsistencyHeatmap`, a
+ * full-width row up on `app/dashboard/page.tsx`). NO Earnings card here
+ * either (layout restructure — see file header: it moved next to Engagement,
+ * a comparable-height partner instead of these fixed-280px chart cards).
  */
 export function CreatorAnalyticsBands() {
   const { data, error, retry } = useAnalyticsBandsData();
@@ -231,7 +212,7 @@ export function CreatorAnalyticsBands() {
         aria-busy="true"
         aria-label="Loading creator analytics"
       >
-        {/* 3-up skeleton — Earnings + the remaining platform-mix pair. */}
+        {/* 3-up skeleton — Views/Videos-by-platform + View distribution. */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
@@ -242,6 +223,18 @@ export function CreatorAnalyticsBands() {
   }
 
   const { content } = data;
+  const totalPlatformViews = content.platformViews.reduce(
+    (s, p) => s + p.views,
+    0,
+  );
+  const viewSlices: DonutSlice[] = content.platformViews
+    .filter((p) => p.views > 0)
+    .map((p) => ({
+      id: p.platform,
+      label: PLATFORM_LABELS[p.platform],
+      value: p.views,
+      color: PLATFORM_COLORS[p.platform],
+    }));
   const videoSlices: DonutSlice[] = (content.platformVideos ?? [])
     .filter((p) => p.videos > 0)
     .map((p) => ({
@@ -255,14 +248,27 @@ export function CreatorAnalyticsBands() {
 
   return (
     <div className="space-y-5">
-      <SectionHeading eyebrow="Content" title="Earnings & platform mix" />
+      <SectionHeading eyebrow="Content" title="Platform mix" />
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-        <EarningsCard
-          earnings={data.trends.earnings}
-          span="last 30 days"
+        <ChartCard
+          title="Views by platform"
+          subtitle="Share of total views"
+          icon={PieIcon}
+          accent="var(--chart-views)"
+          height={280}
           delay={0.05}
-        />
+        >
+          {viewSlices.length === 0 ? (
+            <ChartEmpty icon={PieIcon} message="No views to split yet" />
+          ) : (
+            <Donut
+              slices={viewSlices}
+              centerValue={fmtCompact(totalPlatformViews)}
+              centerLabel="total views"
+            />
+          )}
+        </ChartCard>
 
         <ChartCard
           title="Videos by platform"

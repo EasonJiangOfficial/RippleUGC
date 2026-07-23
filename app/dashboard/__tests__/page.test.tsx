@@ -763,33 +763,49 @@ describe("DashboardPage — header control row (owner: 'Move the time selector t
   });
 });
 
-describe("DashboardPage — Charts Row right column (owner: 'move views by platform into the slot where the other one was before')", () => {
-  it("stacks Engagement above the Views-by-platform donut slot, mirroring the left column's two-card shape — closes the #968 gap", async () => {
+describe("DashboardPage — layout restructure (owner: 'there are still these weird gaps' — pairing a tall stack against a short one kept leaving them)", () => {
+  it("gives Views by Campaign and Posting consistency their own full-width rows — the old 5-col Charts Row grid and its col-span stacks are gone", async () => {
+    const { container } = render(<DashboardPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Views by Campaign")).toBeTruthy(),
+    );
+
+    expect(container.querySelector(".lg\\:grid-cols-5")).toBeNull();
+    expect(container.querySelector(".lg\\:col-span-3")).toBeNull();
+    expect(container.querySelector(".lg\\:col-span-2")).toBeNull();
+
+    // Posting consistency (stubbed heatmap) no longer sits inside a
+    // flex-column stack paired against a shorter sibling — it's a bare
+    // full-width row of its own.
+    const heatmap = screen.getByTestId("heatmap");
+    expect(heatmap.closest(".flex-col")).toBeNull();
+  });
+
+  it("pairs Engagement with Earnings-over-time in their own balanced 2-up row (comparable-height 'totals so far' cards) — not with the 280px-tall platform-mix trio", async () => {
     render(<DashboardPage />);
     await waitFor(() => expect(screen.getByText("Engagement")).toBeTruthy());
 
-    // The right column is a flex-column stack (matches the left column's
-    // "Views by Campaign" + "Posting consistency" stack) — NOT a single lone
-    // card sized far shorter than its neighbor.
+    expect(screen.getByText("Engagement & earnings")).toBeInTheDocument();
+
     const engagementHeading = screen.getByText("Engagement");
-    const rightColumn = engagementHeading.closest(".lg\\:col-span-2");
-    expect(rightColumn).not.toBeNull();
-    expect(rightColumn!.className).toContain("flex");
-    expect(rightColumn!.className).toContain("flex-col");
+    const row = engagementHeading.closest(".lg\\:grid-cols-2");
+    expect(row).not.toBeNull();
+    // items-start: two cards of different-but-comparable natural height
+    // must never be force-stretched to match each other.
+    expect(row!.className).toContain("items-start");
 
-    // The donut's lazy-loaded slot (stubbed by the next/dynamic mock, same
-    // as every other lazy chart on this page) lives INSIDE that same
-    // right-column stack, as a sibling below the Engagement card — the old
-    // bars-based views-by-platform tile's reclaimed slot.
-    const lazySlotsInRightColumn = within(
-      rightColumn as HTMLElement,
-    ).getAllByTestId("campaign-views-chart");
-    expect(lazySlotsInRightColumn.length).toBeGreaterThanOrEqual(1);
+    // EarningsOverTimeCard's lazy-loaded slot (stubbed by the next/dynamic
+    // mock, same as every other lazy chart on this page) lives INSIDE that
+    // same row, as a sibling of the Engagement card.
+    const lazySlotsInRow = within(row as HTMLElement).getAllByTestId(
+      "campaign-views-chart",
+    );
+    expect(lazySlotsInRow.length).toBeGreaterThanOrEqual(1);
 
-    // The analytics band further down the page must NOT also render "Views
-    // by platform" — it moved, it didn't get copied. (The band itself is a
-    // lazy stub here too, so this only guards against a stray duplicate
-    // heading rendered directly by page.tsx.)
-    expect(screen.queryAllByText("Views by platform")).toHaveLength(0);
+    // The analytics band further down the page must NOT also render
+    // "Earnings over time" — it moved, it didn't get copied. (The band
+    // itself is a lazy stub here too, so this only guards against a stray
+    // duplicate heading rendered directly by page.tsx.)
+    expect(screen.queryAllByText("Earnings over time")).toHaveLength(0);
   });
 });
