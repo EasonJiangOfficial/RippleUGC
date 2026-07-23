@@ -28,6 +28,7 @@ import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettings
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
 import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
 import { COMMUNITY_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { useToast } from "@/lib/toast-context";
@@ -606,6 +607,9 @@ export function CommunitySettingsSections() {
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       <MemberStatusSettings orgKind="community" />
+
+      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
+      <TrackerPhaseSettings orgKind="community" />
     </div>
   );
 }

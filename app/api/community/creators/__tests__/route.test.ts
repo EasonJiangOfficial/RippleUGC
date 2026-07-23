@@ -74,6 +74,11 @@ let portfolioRows: {
   creatorId: string;
   portfolioUrl: string | null;
   status?: { id: string; label: string; color: string } | null;
+  trackerLight?: string | null;
+  trackerStartDate?: Date | null;
+  trackerMilestone?: string | null;
+  trackerNotes?: string | null;
+  trackerPhase?: { id: string; label: string; sortOrder: number } | null;
 }[] = [];
 
 beforeEach(() => {
@@ -355,6 +360,49 @@ describe("GET /api/community/creators · card fields", () => {
     expect(portfolioCall![0].select.status).toEqual({
       select: { id: true, label: true, color: true },
     });
+  });
+
+  it("threads the membership's progress-tracker fields into the card row", async () => {
+    portfolioRows = [
+      {
+        creatorId: "creator-a",
+        portfolioUrl: null,
+        trackerLight: "RED",
+        trackerStartDate: new Date("2026-07-01T00:00:00.000Z"),
+        trackerMilestone: "Post first video",
+        trackerNotes: "Blocked on account connect",
+        trackerPhase: { id: "p1", label: "Onboarding", sortOrder: 0 },
+      },
+    ];
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(alice.tracker).toEqual({
+      light: "RED",
+      startDate: "2026-07-01T00:00:00.000Z",
+      milestone: "Post first video",
+      notes: "Blocked on account connect",
+      phase: { id: "p1", label: "Onboarding", sortOrder: 0 },
+    });
+    // A member with no tracker data → an all-null tracker payload.
+    expect(bob.tracker).toEqual({
+      light: null,
+      startDate: null,
+      milestone: null,
+      notes: null,
+      phase: null,
+    });
+
+    // The tracker fields ride the SAME membership read as portfolioUrl (no N+1):
+    // the non-take membership query selects the phase relation + tracker columns.
+    const portfolioCall = mockPrisma.brandMembership.findMany.mock.calls.find(
+      (c) => !c[0]?.take,
+    );
+    expect(portfolioCall![0].select.trackerPhase).toEqual({
+      select: { id: true, label: true, sortOrder: true },
+    });
+    expect(portfolioCall![0].select.trackerLight).toBe(true);
   });
 });
 
