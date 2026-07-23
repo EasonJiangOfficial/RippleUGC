@@ -1331,6 +1331,56 @@ describe("R6-NEW-1 — a within-90s second connect cancels the first attempt's s
   });
 });
 
+describe("Connect-completion coherence — a VERIFIED signal resolves a REUSED (re-auth) account id promptly", () => {
+  // Mirrors the campaign-creation wizard's StepAccounts contradictory-state
+  // repro: the card already reads "Connected" (an account is already
+  // linked); the creator clicks "Connect another" but the OAuth flow hands
+  // back the SAME account (a re-auth). Pre-fix, the id-diff `done` check
+  // never resolves for a reused id, so "Continue" stayed disabled for the
+  // full poll budget even though nothing was actually still pending.
+  it("re-enables Continue well within one poll interval when postMessage success returns an ALREADY-linked account id", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "ig-old", platform: "INSTAGRAM", username: "oldcreator" },
+    ];
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await waitFor(() =>
+      expect(props.onPlatformConnected).not.toHaveBeenCalled(),
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Connect another Instagram/i }),
+    );
+    expect(
+      screen.getByRole("button", { name: /^Continue$/i }),
+    ).toBeDisabled();
+
+    // OAuth genuinely completes but hands back the SAME account — the
+    // accounts list never gains a new id.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "oauth_complete", platform: "instagram", success: true },
+        }),
+      );
+    });
+
+    // Must resolve promptly (well under the full ~15s poll budget) — pre-fix
+    // this never resolves via the id-diff alone (the id never changes) until
+    // the loop exhausts POLL_MAX_ATTEMPTS.
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("button", { name: /^Continue$/i }),
+        ).not.toBeDisabled(),
+      { timeout: 3_000 },
+    );
+    expect(props.onPlatformConnected).toHaveBeenCalledWith("instagram");
+  });
+});
+
 describe("D4 — youtube_no_channel shows specific, non-retryable copy (not the generic retry text)", () => {
   it("renders the create-a-channel guidance, not 'try connecting again'", async () => {
     installFetch();

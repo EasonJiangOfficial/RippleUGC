@@ -45,7 +45,7 @@ interface ConnectedAccount {
   readonly username: string;
 }
 
-const POLL_INTERVAL_MS = 3_000;
+const POLL_INTERVAL_MS = 1_500;
 const POLL_MAX_ATTEMPTS = 10;
 const SPINNER_CAP_MS = 90_000;
 
@@ -92,6 +92,14 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   const timersRef = useRef<number[]>([]);
   // Disposer for the popup-closed poller of the in-flight connect (or null).
   const closeWatchRef = useRef<(() => void) | null>(null);
+  // Set true the instant a VERIFIED (payload-bearing postMessage/storage, NOT
+  // the payload-less `focus` fallback) completion signal is received for the
+  // in-flight attempt — see onSignal. Lets runPolling's id-diff `done` check
+  // resolve on a REUSED account id (re-authing an already-linked account)
+  // once we have actual proof this attempt succeeded, instead of grinding
+  // through the full poll budget while the card already reads "Connected"
+  // (the contradictory stuck-spinner bug). Reset per attempt in runConnect.
+  const signalConfirmedRef = useRef(false);
 
   const refreshAccounts = useCallback(async (): Promise<
     readonly ConnectedAccount[]
@@ -142,19 +150,16 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       // campaign's connected accounts only (parseAccounts reads the campaign
       // GET's own connectedAccounts field).
       //
-      // ACCEPTED TRADEOFF (C4, round 2): re-authing/reconnecting the SAME
-      // account that's already on THIS campaign before the snapshot was
-      // taken no longer resolves early — its id is already in snapshotIds,
-      // so `done` never flips true for it, and the spinner runs the full
-      // POLL_MAX_ATTEMPTS budget (10 x 3s = 30s) before falling through in
-      // the `finally` block, instead of clearing the instant PFM re-confirms
-      // it. This is intentional: the alternative (resolve as soon as ANY
-      // same-platform account is present, snapshot or not) is exactly the R4
-      // bug this snapshot fixed. A stale/expired-token re-auth of an
-      // already-linked account is uncommon enough, and self-recovers within
-      // 30s, that trading a longer spinner for correctness here was judged
-      // worth it rather than adding a second signal channel to distinguish
-      // "re-auth of the same row" from "still nothing new".
+      // Re-authing/reconnecting the SAME account already on THIS campaign
+      // would otherwise never resolve early (its id is already in
+      // snapshotIds) — that used to be an accepted tradeoff (the spinner ran
+      // the full POLL_MAX_ATTEMPTS budget while the card already read
+      // "Connected", a contradictory stuck-spinner state). Fixed via
+      // signalConfirmedRef below: once a VERIFIED completion signal proves
+      // THIS attempt genuinely succeeded, the id-diff relaxes to accept the
+      // reused id too — without reopening the R4 bug (resolving on click,
+      // before any signal ever arrives), since signalConfirmedRef only ever
+      // flips true in response to a real signal.
       const baseline = await refreshAccounts();
       const snapshotIds = new Set(baseline.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
@@ -198,7 +203,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           ? next.some(
               (a) =>
                 a.platform.toUpperCase() === platform.toUpperCase() &&
-                !snapshotIds.has(a.id),
+                (!snapshotIds.has(a.id) || signalConfirmedRef.current),
             )
           : next.length > snapshotIds.size;
         if (done) break;
@@ -214,7 +219,11 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   // postMessage from the popup, the localStorage fallback, and window focus.
   useEffect(() => {
     const onSignal = (
-      signal?: { platform?: unknown; boundElsewhere?: unknown } | null,
+      signal?: {
+        platform?: unknown;
+        boundElsewhere?: unknown;
+        success?: unknown;
+      } | null,
     ) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
@@ -222,6 +231,13 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       // later close can't reset a flow that already finished.
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // An explicit desktop-popup FAILURE (`success:false`) is never proof of
+      // a connection — clear the spinner immediately instead of running the
+      // attach/id-diff poll against an account that was never created.
+      if (signal && (signal as { success?: unknown }).success === false) {
+        setConnecting(null);
+        return;
+      }
       // Seed a one-shot "couldn't attach" outcome the OAuth callback threaded
       // onto the completion signal. slot_occupied is non-idempotent (the row
       // is already orphaned server-side), so the poll below can't re-derive it
@@ -244,6 +260,11 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           setConnecting(null);
           return;
         }
+        // A genuine, payload-bearing completion signal (postMessage/storage —
+        // never the payload-less `focus` fallback) is itself proof THIS
+        // attempt succeeded, even when the resulting row reuses an already-
+        // linked account's id. See signalConfirmedRef's declaration.
+        signalConfirmedRef.current = true;
       }
       void runPolling();
     };
@@ -289,6 +310,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       closeWatchRef.current?.();
       closeWatchRef.current = null;
       pendingRef.current = true;
+      signalConfirmedRef.current = false;
       // Record the platform so the post-connect poll attaches exactly it, and
       // clear any prior "already connected elsewhere" state for a fresh try.
       pendingPlatformRef.current = platform;
@@ -321,6 +343,11 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         if (pollingRef.current || !pendingRef.current) return;
         pendingRef.current = false;
         setConnecting(null);
+        // Final catch-up refresh: a close with no prior signal usually means
+        // a cancel, but covers the rare race where the signal was missed
+        // (e.g. a postMessage that never arrived) and the account actually
+        // did land — the list should reflect the true state either way.
+        void refreshAccounts();
       });
 
       // Backstop watchdog: never trap the step in a spinner if the popup is
