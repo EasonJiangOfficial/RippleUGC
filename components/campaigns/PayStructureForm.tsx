@@ -9,10 +9,10 @@
  *
  * Extracted from CampaignPayEditor's editing branch so onboarding renders the
  * SAME editor instead of its old simplified fixed-tier form. Full pay lane:
- * base $/video + minimum views for base pay, and view-bonus tiers XOR CPM
- * (rate / per-unit / cap / min) — the two bonus types are mutually exclusive
- * (PATCH /api/campaigns/[id] enforces it too), so submitting one lane clears
- * the other, exactly like the pre-extraction finances editor did.
+ * base $/video + minimum views for base pay, plus independently toggleable
+ * bonus lanes — view-bonus tiers and/or CPM (rate / per-unit / cap / min).
+ * The lanes are freely combinable (owner 2026-07-22: mix and match); a lane
+ * toggled OFF is cleared on submit so disabling it cleanly removes its config.
  *
  * The form owns draft state + client-side sanity checks (non-negative,
  * finite, within lib/pay-validation bounds — this edits creator pay) and
@@ -37,9 +37,7 @@ export interface PayStructureValues {
   cpmMinViews: number | null;
 }
 
-type Mode = "bonus" | "cpm";
-
-/** True when the CPM lane is the active one on these values. */
+/** True when the CPM lane is active on these values. */
 export function hasCpmValues(values: Pick<PayStructureValues, "cpmRate">): boolean {
   return values.cpmRate !== null && values.cpmRate > 0;
 }
@@ -123,7 +121,14 @@ export function PayStructureForm({
   renderActions,
   readOnly = false,
 }: PayStructureFormProps) {
-  const [mode, setMode] = useState<Mode>(hasCpmValues(initial) ? "cpm" : "bonus");
+  // Independently toggleable bonus lanes (owner 2026-07-22: mix and match).
+  // Seeding preserves the old single-lane defaults: CPM on when configured;
+  // the bonus-tier lane on when it has tiers OR when nothing is configured
+  // (the old default view).
+  const [cpmOn, setCpmOn] = useState<boolean>(hasCpmValues(initial));
+  const [bonusOn, setBonusOn] = useState<boolean>(
+    initial.viewBonuses.length > 0 || !hasCpmValues(initial),
+  );
   const [draftBasePay, setDraftBasePay] = useState(
     initial.paymentPerVideo !== null ? String(initial.paymentPerVideo) : "",
   );
@@ -146,17 +151,18 @@ export function PayStructureForm({
     initial.cpmMinViews !== null ? String(initial.cpmMinViews) : "",
   );
 
-  // Only the ACTIVE lane is validated — the inactive lane is cleared on
+  // Only ACTIVE lanes are validated — a lane toggled OFF is cleared on
   // submit, so stale garbage in it can't block a save (or reach the server).
   const invalidMessage =
     checkMoney(draftBasePay, "Base pay") ??
     checkViews(draftMinViews, "Minimum views for base pay") ??
-    (mode === "cpm"
+    (cpmOn
       ? (checkMoney(draftCpmRate, "CPM rate") ??
         checkViews(draftCpmUnit, "CPM view unit") ??
         checkViews(draftCpmCap, "CPM cap views") ??
         checkViews(draftCpmMin, "CPM minimum views"))
-      : checkTiers(draftTiers));
+      : null) ??
+    (bonusOn ? checkTiers(draftTiers) : null);
   const invalid = invalidMessage !== null;
 
   const submit = () => {
@@ -170,18 +176,21 @@ export function PayStructureForm({
       paymentPerVideo: num(draftBasePay),
       basePayMinViews: Math.max(0, Math.round(Number(draftMinViews) || 0)),
     };
-    if (mode === "cpm") {
-      // CPM lane — clear view bonuses (mutually exclusive).
-      body.viewBonuses = [];
+    // Each lane persists when ON and clears when OFF — the lanes are freely
+    // combinable (owner 2026-07-22), so BOTH may be included in one body.
+    if (cpmOn) {
       body.cpmRate = num(draftCpmRate);
       body.cpmViewUnit = Math.max(1, Math.round(Number(draftCpmUnit) || 1000));
       body.cpmCapViews = draftCpmCap.trim() === "" ? null : Math.round(Number(draftCpmCap));
       body.cpmMinViews = draftCpmMin.trim() === "" ? null : Math.round(Number(draftCpmMin));
     } else {
-      // View-bonus lane — clear CPM (mutually exclusive).
       body.cpmRate = null;
+    }
+    if (bonusOn) {
       body.viewBonuses = draftTiers.filter((t) => t.views > 0 && t.bonus > 0);
       body.viewBonusMode = initial.viewBonusMode;
+    } else {
+      body.viewBonuses = [];
     }
     void onSubmit(body);
   };
@@ -214,27 +223,32 @@ export function PayStructureForm({
         </div>
       </div>
 
-      {/* Pay-mode toggle: View bonuses XOR CPM */}
+      {/* Bonus lanes — independently toggleable, freely combinable */}
       <div className="flex items-center gap-2">
-        <span className="text-xs text-themed-dim w-28 shrink-0">Bonus type</span>
+        <span className="text-xs text-themed-dim w-28 shrink-0">Bonus lanes</span>
         <div className="inline-flex rounded-lg border border-themed overflow-hidden">
-          {(["bonus", "cpm"] as Mode[]).map((m) => (
+          {(
+            [
+              ["bonus", "View bonuses", bonusOn, () => setBonusOn((v) => !v)],
+              ["cpm", "CPM", cpmOn, () => setCpmOn((v) => !v)],
+            ] as const
+          ).map(([key, label, on, toggle]) => (
             <button
-              key={m}
+              key={key}
               type="button"
-              onClick={() => setMode(m)}
-              aria-pressed={mode === m}
+              onClick={toggle}
+              aria-pressed={on}
               className={`px-3 py-1 text-xs transition-colors ${
-                mode === m ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed"
+                on ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed"
               }`}
             >
-              {m === "bonus" ? "View bonuses" : "CPM"}
+              {label}
             </button>
           ))}
         </div>
       </div>
 
-      {mode === "cpm" ? (
+      {cpmOn && (
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="block text-[10px] uppercase tracking-wider text-themed-dim mb-1">CPM rate $</label>
@@ -256,7 +270,8 @@ export function PayStructureForm({
             <input inputMode="numeric" placeholder="—" aria-label="CPM minimum views" value={draftCpmMin} onChange={(e) => setDraftCpmMin(e.target.value)} className={inputCls} />
           </div>
         </div>
-      ) : (
+      )}
+      {bonusOn && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-xs text-themed-dim">

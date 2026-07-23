@@ -20,10 +20,8 @@ import {
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
   DUPLICATE_VIEWS_MESSAGE,
-  BONUS_EXCLUSIVITY_MESSAGE,
   FLAT_DECREASING_RATE_MESSAGE,
   hasUniqueViewThresholds,
-  violatesBonusExclusivity,
   violatesFlatMonotonicRates,
 } from "@/lib/pay-validation";
 import {
@@ -305,28 +303,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Bonus-type exclusivity (view bonuses XOR CPM) on the RESULTING structure —
-  // same edit-boundary rule as the brand route.
-  if (
-    data.viewBonuses !== undefined ||
-    data.cpmRate !== undefined ||
-    data.cpmTiers !== undefined
-  ) {
-    const resulting = {
-      viewBonuses:
-        data.viewBonuses !== undefined
-          ? data.viewBonuses
-          : ((campaign.viewBonuses as ReadonlyArray<unknown> | null) ?? null),
-      cpmRate: data.cpmRate !== undefined ? data.cpmRate : campaign.cpmRate,
-      cpmTiers:
-        data.cpmTiers !== undefined
-          ? data.cpmTiers
-          : ((campaign.cpmTiers as ReadonlyArray<unknown> | null) ?? null),
-    };
-    if (violatesBonusExclusivity(resulting)) {
-      return NextResponse.json({ error: BONUS_EXCLUSIVITY_MESSAGE }, { status: 400 });
-    }
-  }
+  // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
+  // both, or neither may be active on top of base pay. The former view
+  // bonuses XOR CPM edit-boundary gate is removed — the aggregate engine
+  // always composed a both-active structure (see lib/pay-validation.ts).
 
   // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
   // (payload merged over the current row), same edit-boundary rule as
