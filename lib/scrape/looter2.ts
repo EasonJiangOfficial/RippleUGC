@@ -57,7 +57,6 @@
  */
 import axios, { isAxiosError } from "axios";
 import { prisma } from "@/lib/prisma";
-import { getProxyConfig } from "./proxy";
 import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
@@ -431,7 +430,6 @@ export async function resolveInstagramUserId(
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
-      ...getProxyConfig(),
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -564,7 +562,6 @@ export async function fetchLooter2Post(
       params: { url: postUrl },
       headers,
       timeout: TIMEOUT_MS,
-      ...getProxyConfig(),
     });
     recordLooter2Success();
   } catch (err) {
@@ -686,7 +683,6 @@ export async function fetchLooter2Profile(
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
-      ...getProxyConfig(),
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -778,7 +774,6 @@ export async function fetchLooter2UserFeed(
         params,
         headers,
         timeout: TIMEOUT_MS,
-        ...getProxyConfig(),
       },
     );
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -866,7 +861,6 @@ export async function fetchLooter2Reels(
       params,
       headers,
       timeout: TIMEOUT_MS,
-      ...getProxyConfig(),
     });
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
     recordLooter2Success();
