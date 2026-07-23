@@ -187,8 +187,11 @@ type PayCycleFrequency =
 type ViewBonusMode = "REPLACE" | "ADD";
 type CpmMode = "ADD" | "REPLACE";
 type TierEvaluationMode = "PER_VIDEO" | "COMBINED_BRACKETED" | "COMBINED_FLAT";
-/** The (at most ONE) bonus lane on top of base pay: view bonuses XOR CPM. */
-type BonusType = "NONE" | "VIEW_BONUSES" | "CPM";
+/**
+ * Which bonus lanes ride on top of base pay. Freely combinable (owner
+ * 2026-07-22): view bonuses, CPM, BOTH, or neither.
+ */
+type BonusType = "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH";
 
 interface PaymentSettings {
   paymentPerVideo: number | null;
@@ -197,8 +200,8 @@ interface PaymentSettings {
   viewBonusMode: ViewBonusMode;
   // CPM component. cpmRate is $ per cpmViewUnit views; cpmCapViews bounds
   // the flat-rate segment; cpmTiers pay marginally above thresholds.
-  // A deal may have base pay plus AT MOST ONE of {view bonuses, CPM} — the
-  // API rejects a save that activates both (one bonus type per campaign).
+  // Freely combinable with view bonuses (owner 2026-07-22) — a deal may
+  // activate either lane, both, or neither on top of base pay.
   cpmRate: number | null;
   cpmViewUnit: number;
   cpmCapViews: number | null;
@@ -697,11 +700,10 @@ export default function BrandCreatorPaymentsPage() {
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
-  // Bonus-type choice (one per campaign): None | View bonuses | CPM. Seeded
-  // from the loaded settings; switching lanes clears the other lane's inputs
-  // on save. A LEGACY campaign with BOTH active loads as "BOTH" and must
-  // pick one before the next save (the API rejects both).
-  const [bonusType, setBonusType] = useState<BonusType | "BOTH">("NONE");
+  // Bonus lanes: view bonuses / CPM are independently toggleable (owner
+  // 2026-07-22 — mix and match). Seeded from the loaded settings; a lane
+  // toggled OFF clears its inputs on save.
+  const [bonusType, setBonusType] = useState<BonusType>("NONE");
   const [showAddPaymentModal, setShowAddPaymentModal] = useState(false);
 
   // ── Fetchers ────────────────────────────────────────────────────────────
@@ -892,20 +894,14 @@ export default function BrandCreatorPaymentsPage() {
       toast.error("Pick at least one pay day of the month");
       return;
     }
-    // One bonus type per campaign: a legacy both-active deal must pick a
-    // lane before saving (the API rejects a payload activating both).
-    if (bonusType === "BOTH") {
-      toast.error(
-        "Choose either view bonuses or CPM pay before saving. One bonus type per campaign for now.",
-      );
-      return;
-    }
     setSavingSettings(true);
     try {
-      // The non-selected lane saves EMPTY so switching lanes cleanly clears
-      // the old one (the inputs for it are hidden in the editor anyway).
-      const bonusesSelected = bonusType === "VIEW_BONUSES";
-      const cpmSelected = bonusType === "CPM";
+      // A lane toggled OFF saves EMPTY so disabling it cleanly clears the
+      // old config (the inputs for it are hidden in the editor anyway).
+      // Both lanes may be active together (owner 2026-07-22).
+      const bonusesSelected =
+        bonusType === "VIEW_BONUSES" || bonusType === "BOTH";
+      const cpmSelected = bonusType === "CPM" || bonusType === "BOTH";
       const body = {
         paymentPerVideo: paymentSettings.paymentPerVideo ?? null,
         basePayMinViews: paymentSettings.basePayMinViews ?? 0,
@@ -1612,62 +1608,75 @@ export default function BrandCreatorPaymentsPage() {
                   </div>
                 </div>
 
-                {/* Bonus type — at most ONE of view bonuses / CPM per deal */}
+                {/* Bonus components — independently toggleable lanes (owner
+                    2026-07-22): view bonuses and CPM pay mix and match on top
+                    of base pay. Both off = base pay only. */}
                 <div className="border-t border-themed pt-4">
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                    Bonus Type
+                    Bonus Components
                   </label>
                   <p className="text-xs text-themed-dim mb-3">
-                    One bonus type per campaign for now. Pick view bonuses or
-                    CPM pay on top of base pay, or neither.
+                    Mix and match on top of base pay: view bonuses, CPM pay,
+                    both together, or neither.
                   </p>
-                  {bonusType === "BOTH" && (
-                    <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
-                      This campaign currently has both view bonuses and CPM
-                      pay from before. Existing videos keep paying both, but
-                      saving these settings requires choosing one.
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus type">
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus components">
                     {(
                       [
-                        ["NONE", "None"],
                         ["VIEW_BONUSES", "View bonuses"],
                         ["CPM", "CPM pay"],
                       ] as const
-                    ).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => {
-                          setBonusType(value);
-                          // Picking view bonuses with NO tiers yet pre-seeds
-                          // the five common thresholds so the brand only types
-                          // the pay amounts. Rows left with a blank/0 bonus are
-                          // dropped on save (savePaymentSettings); existing
-                          // tiers are never overwritten.
-                          if (value === "VIEW_BONUSES") {
-                            setPaymentSettings((prev) =>
-                              prev.viewBonuses.length === 0
-                                ? { ...prev, viewBonuses: seedViewBonusTiers() }
-                                : prev,
+                    ).map(([value, label]) => {
+                      const active =
+                        bonusType === value || bonusType === "BOTH";
+                      const otherActive =
+                        bonusType === "BOTH" ||
+                        (value === "VIEW_BONUSES"
+                          ? bonusType === "CPM"
+                          : bonusType === "VIEW_BONUSES");
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => {
+                            const other =
+                              value === "VIEW_BONUSES" ? "CPM" : "VIEW_BONUSES";
+                            setBonusType(
+                              active
+                                ? otherActive
+                                  ? other
+                                  : "NONE"
+                                : otherActive
+                                  ? "BOTH"
+                                  : value,
                             );
-                          }
-                        }}
-                        aria-pressed={bonusType === value}
-                        className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                          bonusType === value
-                            ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300 font-medium"
-                            : "border-themed text-themed-muted hover:text-themed"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                            // Enabling view bonuses with NO tiers yet pre-seeds
+                            // the five common thresholds so the brand only types
+                            // the pay amounts. Rows left with a blank/0 bonus are
+                            // dropped on save (savePaymentSettings); existing
+                            // tiers are never overwritten.
+                            if (value === "VIEW_BONUSES" && !active) {
+                              setPaymentSettings((prev) =>
+                                prev.viewBonuses.length === 0
+                                  ? { ...prev, viewBonuses: seedViewBonusTiers() }
+                                  : prev,
+                              );
+                            }
+                          }}
+                          aria-pressed={active}
+                          className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                            active
+                              ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300 font-medium"
+                              : "border-themed text-themed-muted hover:text-themed"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                {/* CPM component — exclusive with view bonuses (Bonus Type) */}
+                {/* CPM component — combinable with view bonuses */}
                 {(bonusType === "CPM" || bonusType === "BOTH") && (
                 <div className="border-t border-themed pt-4">
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
@@ -1802,10 +1811,15 @@ export default function BrandCreatorPaymentsPage() {
                     </div>
                   </div>
 
-                  {/* CPM mode: add on top of base pay vs replace it */}
+                  {/* CPM mode: add on top of the base (+ bonus) lane vs the
+                      better of the two lanes. When view bonuses are ALSO
+                      active, REPLACE compares CPM against base pay + bonuses
+                      as one lane (lib/pay-aggregate composition). */}
                   <div className="mt-4">
                     <label className="block text-xs text-themed-dim mb-1.5">
-                      How CPM combines with base pay
+                      {bonusType === "BOTH"
+                        ? "How CPM combines with base pay + view bonuses"
+                        : "How CPM combines with base pay"}
                     </label>
                     <div
                       className="flex flex-wrap gap-2"
@@ -1814,8 +1828,13 @@ export default function BrandCreatorPaymentsPage() {
                     >
                       {(
                         [
-                          ["ADD", "Adds to base pay"],
-                          ["REPLACE", "Replaces base pay, creator gets the higher"],
+                          ["ADD", bonusType === "BOTH" ? "Adds on top" : "Adds to base pay"],
+                          [
+                            "REPLACE",
+                            bonusType === "BOTH"
+                              ? "Creator gets the higher: base + bonuses, or CPM"
+                              : "Replaces base pay, creator gets the higher",
+                          ],
                         ] as const
                       ).map(([value, label]) => (
                         <button

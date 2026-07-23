@@ -13,9 +13,10 @@
  *    onSave is never called with garbage, Continue is disabled, and a
  *    role="alert" message explains why;
  *  - all-blank tiers save as [] (empty tiers handled) and still advance;
- *  - CPM lane clears viewBonuses (bonus-type exclusivity-safe body);
+ *  - toggling bonuses OFF clears viewBonuses in a CPM-only body; BOTH lanes
+ *    on saves bonuses AND CPM in one body (owner 2026-07-22 mix and match);
  *  - an onSave error message surfaces and the wizard does NOT advance;
- *  - a resumed CPM campaign opens in the CPM lane with values prefilled.
+ *  - a resumed CPM campaign opens with the CPM lane on and values prefilled.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -143,9 +144,12 @@ describe("StepPay — saving", () => {
     });
   });
 
-  it("CPM lane: clears viewBonuses in the same body (exclusivity-safe save)", async () => {
+  it("CPM only (bonuses toggled OFF): clears viewBonuses in the same body", async () => {
     const { onSave, onNext } = setup();
     fireEvent.click(screen.getByRole("button", { name: "CPM" }));
+    // The bonus lane starts ON for a fresh campaign — toggle it OFF for a
+    // CPM-only structure; the body must clear the bonus lane.
+    fireEvent.click(screen.getByRole("button", { name: "View bonuses" }));
     fireEvent.change(screen.getByLabelText("CPM rate"), { target: { value: "2.5" } });
     fireEvent.click(continueButton());
     await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
@@ -153,6 +157,27 @@ describe("StepPay — saving", () => {
       paymentPerVideo: null,
       basePayMinViews: 0,
       viewBonuses: [],
+      cpmRate: 2.5,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmMinViews: null,
+    });
+  });
+
+  it("BOTH lanes on: one body carries view bonuses AND CPM (mix and match)", async () => {
+    const { onSave, onNext } = setup();
+    fireEvent.change(screen.getAllByLabelText("Bonus tier amount")[0], {
+      target: { value: "50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "CPM" }));
+    fireEvent.change(screen.getByLabelText("CPM rate"), { target: { value: "2.5" } });
+    fireEvent.click(continueButton());
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith({
+      paymentPerVideo: null,
+      basePayMinViews: 0,
+      viewBonuses: [{ views: 10_000, bonus: 50 }],
+      viewBonusMode: "ADD",
       cpmRate: 2.5,
       cpmViewUnit: 1000,
       cpmCapViews: null,
@@ -231,13 +256,13 @@ describe("StepPay — rejects garbage money values client-side", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("garbage typed into the INACTIVE lane never blocks the active one", () => {
+  it("garbage typed into a lane toggled OFF never blocks the save", () => {
     setup();
-    // Poison the CPM lane, then switch back to bonuses — the CPM garbage is
-    // cleared on submit, so it must not gate the save.
+    // Poison the CPM lane, then toggle it OFF — the CPM garbage is cleared on
+    // submit, so it must not gate the save.
     fireEvent.click(screen.getByRole("button", { name: "CPM" }));
     fireEvent.change(screen.getByLabelText("CPM rate"), { target: { value: "-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "View bonuses" }));
+    fireEvent.click(screen.getByRole("button", { name: "CPM" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(continueButton()).not.toBeDisabled();
   });

@@ -492,9 +492,9 @@ export default function CampaignDetailPage() {
   const [draftCpmTiers, setDraftCpmTiers] = useState<CpmTier[]>([]);
   const [draftCpmMode, setDraftCpmMode] = useState("ADD");
   const [draftCpmMinViews, setDraftCpmMinViews] = useState("");
-  // Bonus-type choice (one per campaign): None | View bonuses | CPM. A
-  // LEGACY campaign with BOTH active loads as "BOTH" and must pick one
-  // before the next save (the API rejects a payload activating both).
+  // Bonus lanes: view bonuses / CPM are independently toggleable (owner
+  // 2026-07-22 — mix and match). BOTH is a first-class choice; a lane
+  // toggled OFF clears its inputs on save.
   const [draftBonusType, setDraftBonusType] = useState<
     "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH"
   >("NONE");
@@ -1453,14 +1453,6 @@ export default function CampaignDetailPage() {
 
   const handleSaveRevenue = async () => {
     if (!campaign) return;
-    // One bonus type per campaign: a legacy both-active deal must pick a
-    // lane before saving (the API rejects a payload activating both).
-    if (draftBonusType === "BOTH") {
-      toast.error(
-        "Choose either view bonuses or CPM pay before saving. One bonus type per campaign for now.",
-      );
-      return;
-    }
     setSavingRevenue(true);
     try {
       const payment = parseFloat(draftPayment);
@@ -1469,10 +1461,13 @@ export default function CampaignDetailPage() {
       const cpmViewUnit = parseInt(draftCpmViewUnit, 10);
       const cpmCap = parseInt(draftCpmCap, 10);
       const cpmMinViews = parseInt(draftCpmMinViews, 10);
-      // The non-selected lane saves EMPTY so switching lanes cleanly clears
-      // the old one (its inputs are hidden in the editor anyway).
-      const bonusesSelected = draftBonusType === "VIEW_BONUSES";
-      const cpmSelected = draftBonusType === "CPM";
+      // A lane toggled OFF saves EMPTY so disabling it cleanly clears the old
+      // config (its inputs are hidden in the editor anyway). Both lanes may
+      // be active together (owner 2026-07-22).
+      const bonusesSelected =
+        draftBonusType === "VIEW_BONUSES" || draftBonusType === "BOTH";
+      const cpmSelected =
+        draftBonusType === "CPM" || draftBonusType === "BOTH";
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
         basePayMinViews: isNaN(minViews) ? 0 : minViews,
@@ -2592,56 +2587,69 @@ export default function CampaignDetailPage() {
               )}
             </div>
 
-            {/* Bonus type — at most ONE of view bonuses / CPM per campaign */}
+            {/* Bonus components — independently toggleable lanes (owner
+                2026-07-22): view bonuses and CPM pay mix and match on top of
+                base pay. Both off = base pay only. */}
             {editingRevenue && (
               <div>
-                <label className="text-xs text-themed-dim mb-1.5 block">Bonus type</label>
+                <label className="text-xs text-themed-dim mb-1.5 block">Bonus components</label>
                 <p className="text-xs text-themed-dim mb-2">
-                  One bonus type per campaign for now. Pick view bonuses or CPM
-                  pay on top of base pay, or neither.
+                  Mix and match on top of base pay: view bonuses, CPM pay,
+                  both together, or neither.
                 </p>
-                {draftBonusType === "BOTH" && (
-                  <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
-                    This campaign currently has both view bonuses and CPM pay
-                    from before. Existing videos keep paying both, but saving
-                    these settings requires choosing one.
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus type">
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus components">
                   {(
                     [
-                      ["NONE", "None"],
                       ["VIEW_BONUSES", "View bonuses"],
                       ["CPM", "CPM pay"],
                     ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => {
-                        setDraftBonusType(value);
-                        // Picking view bonuses with NO tiers yet pre-seeds the
-                        // five common thresholds so the user only types the pay
-                        // amounts. Rows left with a blank/0 bonus are dropped on
-                        // save (handleSaveRevenue); existing tiers are never
-                        // overwritten.
-                        if (value === "VIEW_BONUSES") {
-                          setDraftTiers((tiers) =>
-                            tiers.length === 0 ? seedViewBonusTiers() : tiers,
+                  ).map(([value, label]) => {
+                    const active =
+                      draftBonusType === value || draftBonusType === "BOTH";
+                    const otherActive =
+                      draftBonusType === "BOTH" ||
+                      (value === "VIEW_BONUSES"
+                        ? draftBonusType === "CPM"
+                        : draftBonusType === "VIEW_BONUSES");
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => {
+                          const other =
+                            value === "VIEW_BONUSES" ? "CPM" : "VIEW_BONUSES";
+                          setDraftBonusType(
+                            active
+                              ? otherActive
+                                ? other
+                                : "NONE"
+                              : otherActive
+                                ? "BOTH"
+                                : value,
                           );
-                        }
-                      }}
-                      aria-pressed={draftBonusType === value}
-                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusType === value ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                          // Enabling view bonuses with NO tiers yet pre-seeds
+                          // the five common thresholds so the user only types
+                          // the pay amounts. Rows left with a blank/0 bonus are
+                          // dropped on save (handleSaveRevenue); existing tiers
+                          // are never overwritten.
+                          if (value === "VIEW_BONUSES" && !active) {
+                            setDraftTiers((tiers) =>
+                              tiers.length === 0 ? seedViewBonusTiers() : tiers,
+                            );
+                          }
+                        }}
+                        aria-pressed={active}
+                        className={`text-xs px-2.5 py-1 rounded-md transition-colors ${active ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* CPM component — exclusive with view bonuses (bonus type) */}
+            {/* CPM component — combinable with view bonuses */}
             {(!editingRevenue || draftBonusType === "CPM" || draftBonusType === "BOTH") && (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -2812,7 +2820,7 @@ export default function CampaignDetailPage() {
             </div>
             )}
 
-            {/* View pay tiers — exclusive with CPM (bonus type) */}
+            {/* View pay tiers — combinable with CPM */}
             {(!editingRevenue || draftBonusType === "VIEW_BONUSES" || draftBonusType === "BOTH") && (
             <div>
               <div className="flex items-center justify-between mb-2">

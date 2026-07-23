@@ -40,8 +40,6 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
-  violatesBonusExclusivity,
-  BONUS_EXCLUSIVITY_MESSAGE,
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
@@ -354,19 +352,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
       campaignPayFields(campaign),
       merged,
     );
-    if (
-      (payloadActivatesBonuses || payloadActivatesCpm) &&
-      violatesBonusExclusivity({
-        viewBonuses: effective.viewBonuses as ReadonlyArray<unknown> | null,
-        cpmRate: effective.cpmRate,
-        cpmTiers: effective.cpmTiers as ReadonlyArray<unknown> | null,
-      })
-    ) {
-      return NextResponse.json(
-        { error: BONUS_EXCLUSIVITY_MESSAGE },
-        { status: 400 },
-      );
-    }
+    // Bonus lanes are freely combinable (owner 2026-07-22): the former view
+    // bonuses XOR CPM gate on the effective deal is removed — an override may
+    // activate both lanes; the aggregate engine composes them (see
+    // lib/pay-validation.ts).
     // COMBINED_FLAT reprices EVERY view at the highest crossed tier's rate, so a
     // downward rate step at a higher threshold cuts total pay when crossed (a
     // payout cliff). Reject on the resulting EFFECTIVE schedule BEFORE the write

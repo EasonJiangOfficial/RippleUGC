@@ -36,9 +36,9 @@
  *      the same master under two different edited names.
  *   5. PAY INVARIANTS — for a STANDALONE replica (brandId null) enforce the SAME
  *      cross-field pay guards every other pay writer runs on the RESULTING
- *      structure (edits merged over the master): bonuses XOR CPM
- *      (violatesBonusExclusivity) and COMBINED_FLAT non-decreasing rates
- *      (violatesFlatMonotonicRates). Brand replicas strip edits, so their pay is
+ *      structure (edits merged over the master): COMBINED_FLAT non-decreasing
+ *      rates (violatesFlatMonotonicRates). Bonus lanes are freely combinable
+ *      (owner 2026-07-22). Brand replicas strip edits, so their pay is
  *      the master's already-validated lane — skipped, exactly as PATCH
  *      /api/campaigns/[id] skips its post-strip pay checks (Codex R2 #4).
  *   6. NAME-COLLISION classification on the attempted name, with isMaster:false
@@ -94,8 +94,6 @@ import {
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { acquireJoinCreatorLock } from "@/lib/campaign/join-creator-lock";
 import {
-  violatesBonusExclusivity,
-  BONUS_EXCLUSIVITY_MESSAGE,
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
@@ -395,10 +393,6 @@ function resultingPayViolation(
   master: MasterRow,
   edits: JoinEdits,
 ): string | null {
-  const viewBonuses =
-    edits.viewBonuses !== undefined
-      ? edits.viewBonuses
-      : (master.viewBonuses as ReadonlyArray<unknown> | null);
   const cpmRate = edits.cpmRate !== undefined ? edits.cpmRate : master.cpmRate;
   const cpmTiers =
     edits.cpmTiers !== undefined
@@ -411,10 +405,8 @@ function resultingPayViolation(
       ? edits.tierEvaluationMode
       : master.tierEvaluationMode;
 
-  // Bonuses XOR CPM: the RESULTING structure may activate at most one lane.
-  if (violatesBonusExclusivity({ viewBonuses, cpmRate, cpmTiers })) {
-    return BONUS_EXCLUSIVITY_MESSAGE;
-  }
+  // Bonus lanes are freely combinable (owner 2026-07-22): the former view
+  // bonuses XOR CPM gate is removed — a join may carry both lanes.
   // COMBINED_FLAT reprices every view at the highest crossed tier — a downward
   // rate step is a payout cliff, so rates must be non-decreasing by threshold.
   if (
