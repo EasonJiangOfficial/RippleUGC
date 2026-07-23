@@ -28,7 +28,10 @@ const createPaymentSchema = z.object({
     .positive("Amount must be positive")
     .finite()
     .max(MAX_PAYMENT_AMOUNT, "Amount is too large"),
-  currency: z.string().min(1).max(10).default("USD"),
+  // S3 (spec §6 invariant 3): USD-ONLY. The route discards the currency and sends the
+  // numeric amount as USD at payout, so a non-USD create (e.g. 100,000 JPY) would be sent
+  // as USD 100,000. Pin it to the literal so a spoofed currency is rejected at creation.
+  currency: z.literal("USD").default("USD"),
   method: z.enum(PAYMENT_METHODS),
   // Optional free-form note for out-of-band payments. Display-only.
   note: z.string().trim().max(500, "Note must be 500 characters or fewer").optional(),

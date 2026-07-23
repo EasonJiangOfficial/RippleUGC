@@ -9,7 +9,7 @@
  * actions, with Remove hidden while impersonating (read-only).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -33,8 +33,9 @@ vi.mock("framer-motion", () => {
   };
 });
 
+const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: routerPush }),
 }));
 
 vi.mock("@/lib/toast-context", () => ({
@@ -123,5 +124,130 @@ describe("CommunityCreatorsPage · CreatorCard footer overflow hardening", () =>
       screen.queryByRole("button", { name: /remove alice/i }),
     ).not.toBeInTheDocument();
     readOnly.value = false;
+  });
+});
+
+/**
+ * Connected-account chips — collapse behind a click. Owner + community
+ * leader Jomar report: a creator with 20+ accounts rendered every chip
+ * (huge wall). Collapsed by default the card shows a compact platform-icon
+ * + count summary; clicking the summary (a real <button aria-expanded>)
+ * reveals the full @handle chip list. The toggle lives inside the card's
+ * existing "role=link" onClick-to-navigate wrapper, so it must
+ * stopPropagation like the other inner controls (status picker, portfolio
+ * link, footer actions) — asserted below via the hoisted routerPush mock.
+ */
+describe("CommunityCreatorsPage · connected-account chips collapse", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    routerPush.mockClear();
+    readOnly.value = false;
+  });
+
+  function manyAccounts() {
+    const ig = Array.from({ length: 5 }, (_, i) => ({
+      platform: "INSTAGRAM",
+      username: `ig${i + 1}`,
+      profileUrl: null,
+    }));
+    const tt = Array.from({ length: 6 }, (_, i) => ({
+      platform: "TIKTOK",
+      username: `tt${i + 1}`,
+      profileUrl: null,
+    }));
+    const yt = Array.from({ length: 3 }, (_, i) => ({
+      platform: "YOUTUBE",
+      username: `yt${i + 1}`,
+      profileUrl: null,
+    }));
+    return [...ig, ...tt, ...yt];
+  }
+
+  it("collapses to a platform-icon + count summary and hides individual handles", async () => {
+    mockFetch([creatorRow({ accounts: manyAccounts() })]);
+    render(<CommunityCreatorsPage />);
+
+    const toggle = await screen.findByRole("button", {
+      name: /show connected accounts for alice/i,
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    // Compact summary text is visible…
+    expect(screen.getByText(/IG ×5/)).toBeTruthy();
+    expect(screen.getByText(/TT ×6/)).toBeTruthy();
+    expect(screen.getByText(/YT ×3/)).toBeTruthy();
+    expect(screen.getByText(/14 accounts/)).toBeTruthy();
+
+    // …but none of the 14 individual @handle chips render yet.
+    expect(screen.queryByText("@ig1")).toBeNull();
+    expect(screen.queryByText("@tt1")).toBeNull();
+    expect(screen.queryByText("@yt1")).toBeNull();
+  });
+
+  it("reveals every handle chip on click, and the toggle label flips to Hide", async () => {
+    mockFetch([creatorRow({ accounts: manyAccounts() })]);
+    render(<CommunityCreatorsPage />);
+
+    const toggle = await screen.findByRole("button", {
+      name: /show connected accounts for alice/i,
+    });
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: /hide connected accounts for alice/i }),
+    ).toBe(toggle);
+
+    for (const handle of [
+      "@ig1", "@ig2", "@ig3", "@ig4", "@ig5",
+      "@tt1", "@tt2", "@tt3", "@tt4", "@tt5", "@tt6",
+      "@yt1", "@yt2", "@yt3",
+    ]) {
+      expect(screen.getByText(handle)).toBeTruthy();
+    }
+
+    // Clicking again collapses it back.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("@ig1")).toBeNull();
+  });
+
+  it("does not navigate to the analytics page when the toggle is clicked (stopPropagation)", async () => {
+    mockFetch([creatorRow({ accounts: manyAccounts() })]);
+    render(<CommunityCreatorsPage />);
+
+    const toggle = await screen.findByRole("button", {
+      name: /show connected accounts for alice/i,
+    });
+    fireEvent.click(toggle);
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("keeps status picker, footer Analytics/View as/Remove all working with accounts present", async () => {
+    mockFetch([creatorRow({ accounts: manyAccounts() })]);
+    render(<CommunityCreatorsPage />);
+
+    await screen.findByRole("button", {
+      name: /show connected accounts for alice/i,
+    });
+
+    expect(screen.getByRole("button", { name: /analytics/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /view as/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /remove alice/i })).toBeTruthy();
+
+    // The footer's own actions still stopPropagation and never fire the
+    // toggle or the card nav.
+    fireEvent.click(screen.getByRole("button", { name: /analytics/i }));
+    expect(routerPush).toHaveBeenCalledWith("/community/creators/c1");
+  });
+
+  it("renders no toggle at all for a creator with zero connected accounts", async () => {
+    mockFetch([creatorRow({ accounts: [] })]);
+    render(<CommunityCreatorsPage />);
+
+    await screen.findByRole("button", { name: /analytics/i });
+    expect(
+      screen.queryByRole("button", { name: /connected accounts for alice/i }),
+    ).toBeNull();
   });
 });

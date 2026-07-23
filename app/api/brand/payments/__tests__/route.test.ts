@@ -106,6 +106,70 @@ describe("POST /api/brand/payments — creator relationship gate", () => {
   });
 });
 
+describe("POST /api/brand/payments — currency invariance (S3)", () => {
+  it("S3 regression: a 100,000-JPY create is REJECTED 400 (the currency-spoof exploit)", async () => {
+    const res = await POST(
+      postReq({ ...VALID_BODY, amount: 100000, currency: "JPY" }),
+    );
+    expect(res.status).toBe(400);
+    // Fail closed — no Payment row is created for a non-USD currency.
+    expect(mocks.prisma.payment.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects ANY non-USD currency with 400 (EUR / GBP / lowercase usd)", async () => {
+    for (const currency of ["EUR", "GBP", "usd"]) {
+      vi.clearAllMocks();
+      mocks.requireBrandSession.mockResolvedValue({
+        userId: BRAND_ID,
+        brandId: BRAND_ID,
+        teamRole: "OWNER",
+        error: null,
+      });
+      mocks.blockIfCommunityOrg.mockResolvedValue(null);
+      const res = await POST(postReq({ ...VALID_BODY, currency }));
+      expect(res.status).toBe(400);
+      expect(mocks.prisma.payment.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it("accepts an explicit currency:USD and defaults to USD when omitted", async () => {
+    const explicit = await POST(postReq({ ...VALID_BODY, currency: "USD" }));
+    expect(explicit.status).toBe(201);
+    expect(mocks.prisma.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ currency: "USD" }),
+      }),
+    );
+
+    vi.clearAllMocks();
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: BRAND_ID,
+      brandId: BRAND_ID,
+      teamRole: "OWNER",
+      error: null,
+    });
+    mocks.blockIfCommunityOrg.mockResolvedValue(null);
+    mocks.prisma.user.findUnique.mockResolvedValue({ id: "creator-1", role: "BRAND" });
+    mocks.prisma.campaign.findFirst.mockResolvedValue({ id: "camp-1" });
+    mocks.prisma.brandMembership.findFirst.mockResolvedValue({ id: "bm-1" });
+    mocks.prisma.payment.findFirst.mockResolvedValue(null);
+    mocks.prisma.payment.create.mockImplementation(async ({ data }) => ({
+      id: "pay-1",
+      ...data,
+      amount: new Prisma.Decimal(data.amount),
+      creator: { id: data.creatorId, name: "Alice", email: "a@x.com" },
+      campaign: { id: data.campaignId, name: "UGC Program" },
+    }));
+    const omitted = await POST(postReq(VALID_BODY));
+    expect(omitted.status).toBe(201);
+    expect(mocks.prisma.payment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ currency: "USD" }),
+      }),
+    );
+  });
+});
+
 describe("POST /api/brand/payments — manual payment creation", () => {
   it("creates a PENDING payment with note and backdated createdAt", async () => {
     const res = await POST(

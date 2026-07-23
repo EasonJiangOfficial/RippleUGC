@@ -24,6 +24,18 @@ import {
   safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  setOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import {
+  detectInAppWebview,
+  providerBlocksWebview,
+  webviewOpenInBrowserInterstitial,
+  WEBVIEW_ACK_PARAM,
+} from "@/lib/oauth-webview";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
 
 export async function GET(req: NextRequest) {
   const { session, userId, error } = await requireSession();
@@ -51,6 +63,17 @@ export async function GET(req: NextRequest) {
   // /campaigns/join?master=<id> after a same-tab OAuth round-trip.
   const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
 
+  // In-app webview guard (see instagram/route.ts) — intercept before any
+  // provider redirect; webview_ack=1 is the escape hatch.
+  if (
+    detectInAppWebview(req.headers.get("user-agent")) &&
+    providerBlocksWebview("tiktok") &&
+    searchParams.get(WEBVIEW_ACK_PARAM) !== "1"
+  ) {
+    logOAuthFailure({ branch: "webview_blocked", platform: "tiktok", userId });
+    return webviewOpenInBrowserInterstitial(req, "tiktok");
+  }
+
   const providerName = resolveProviderForNewConnection({
     adminRole,
     email,
@@ -76,6 +99,11 @@ export async function GET(req: NextRequest) {
       `[oauth/tiktok] routing to provider=${providerName} user=${userId}`,
     );
     const res = NextResponse.redirect(url);
+    // Persist the launcher's transport choice (see instagram/route.ts).
+    setOAuthTransportCookie(
+      res,
+      normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
+    );
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.

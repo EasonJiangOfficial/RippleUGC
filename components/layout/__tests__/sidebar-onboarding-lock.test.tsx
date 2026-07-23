@@ -75,7 +75,7 @@ function buildSteps(
 ): CreatorOnboardingStep[] {
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect Google Drive", description: "d", href: "/posts/create", completed: true, skipped: true },
+    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: true },
     { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
     { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },

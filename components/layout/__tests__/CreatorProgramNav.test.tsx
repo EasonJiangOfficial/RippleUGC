@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+/**
+ * CreatorProgramNav — the creator sidebar's per-program collapsible group
+ * (leader-UX item 5, "creator program dropdown"). Fetches
+ * GET /api/creator/programs on mount and renders one collapsible group per
+ * COMMUNITY-orgType program (there is no member-facing surface for a brand
+ * program yet — see the component/route docstrings), deep-linking into
+ * /community-view/[communityId]?tab=... and omitting any tab the org
+ * disabled via its roadmapEnabled/opportunitiesEnabled master toggle.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/dashboard",
+}));
+
+import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
+
+const fetchMock = vi.fn();
+
+function stubPrograms(
+  programs: Array<{
+    id: string;
+    name: string;
+    orgType: string | null;
+    roadmapEnabled: boolean;
+    opportunitiesEnabled: boolean;
+  }>,
+) {
+  fetchMock.mockImplementation((url: RequestInfo | URL) => {
+    if (String(url).includes("/api/creator/programs")) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ programs }) });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+describe("CreatorProgramNav · empty states", () => {
+  it("renders nothing while loading and nothing after resolving to no programs (self-hides, no empty header)", async () => {
+    stubPrograms([]);
+    const { container } = render(<CreatorProgramNav />);
+    expect(container.firstChild).toBeNull();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("renders nothing on a fetch failure (fail-silent empty)", async () => {
+    fetchMock.mockRejectedValue(new Error("network"));
+    const { container } = render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(container.firstChild).toBeNull();
+  });
+});
+
+describe("CreatorProgramNav · community programs", () => {
+  it("renders a collapsible group labeled with the org's name, expanded by default with its tab links", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
+    const membersLink = screen.getByRole("link", { name: /members/i });
+    expect(membersLink.getAttribute("href")).toBe(
+      "/community-view/community-1?tab=members",
+    );
+    expect(screen.getByRole("link", { name: /course/i }).getAttribute("href")).toBe(
+      "/community-view/community-1?tab=course",
+    );
+    expect(screen.getByRole("link", { name: /roadmap/i }).getAttribute("href")).toBe(
+      "/community-view/community-1?tab=roadmap",
+    );
+    expect(
+      screen.getByRole("link", { name: /opportunities/i }).getAttribute("href"),
+    ).toBe("/community-view/community-1?tab=opportunities");
+    expect(screen.getByRole("link", { name: /to-dos/i }).getAttribute("href")).toBe(
+      "/community-view/community-1?tab=todos",
+    );
+    expect(
+      screen.getByRole("link", { name: /weekly goals/i }).getAttribute("href"),
+    ).toBe("/community-view/community-1?tab=weekly-goals");
+  });
+
+  it("omits the Roadmap tab when the org's roadmapEnabled master toggle is off", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: false,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    expect(screen.queryByRole("link", { name: /roadmap/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+  });
+
+  it("omits the Opportunities tab when the org's opportunitiesEnabled master toggle is off", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: false,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    expect(screen.queryByRole("link", { name: /opportunities/i })).toBeNull();
+  });
+
+  it("renders one collapsible group per program, each with its own tab links", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-2",
+        name: "Ripple Collective",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    expect(screen.getByText("Ripple Collective")).toBeTruthy();
+    const memberLinks = screen.getAllByRole("link", { name: /members/i });
+    expect(memberLinks.map((l) => l.getAttribute("href")).sort()).toEqual([
+      "/community-view/community-1?tab=members",
+      "/community-view/community-2?tab=members",
+    ]);
+  });
+
+  it("collapsing a program's header hides its tab links; expanding again shows them", async () => {
+    stubPrograms([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+
+    await screen.findByText("Creator Catalyst");
+    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /creator catalyst/i }));
+    expect(screen.queryByRole("link", { name: /members/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /creator catalyst/i }));
+    expect(screen.getByRole("link", { name: /members/i })).toBeTruthy();
+  });
+});
+
+describe("CreatorProgramNav · brand-org programs (no member surface yet)", () => {
+  it("excludes a BRAND-orgType program from render entirely — community-only for now", async () => {
+    stubPrograms([
+      {
+        id: "brand-1",
+        name: "Axle",
+        orgType: "BRAND",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    const { container } = render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText("Axle")).toBeNull();
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("renders only the community program when the list is mixed brand+community", async () => {
+    stubPrograms([
+      {
+        id: "brand-1",
+        name: "Axle",
+        orgType: "BRAND",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: true,
+      },
+    ]);
+    render(<CreatorProgramNav />);
+    await screen.findByText("Creator Catalyst");
+    expect(screen.queryByText("Axle")).toBeNull();
+  });
+});

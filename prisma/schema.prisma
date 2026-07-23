@@ -208,6 +208,21 @@ model User {
   /// lock-order step 1 (FOR SHARE) in lib/community/opportunities/lock-order.ts.
   opportunitiesEnabled Boolean @default(true)
 
+  /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) VISIBILITY-ONLY preference
+  /// (leader-UX item 3): stable nav-item keys (see
+  /// lib/org/hideable-nav-items.ts) the org has opted to hide from its own +
+  /// its members' sidebar. Distinct from roadmapEnabled/alertsEnabled/
+  /// opportunitiesEnabled above — those are MASTER feature switches that also
+  /// take the feature out of effect server-side; this only suppresses the nav
+  /// entry, the underlying page/route stays reachable by direct URL. Purely
+  /// additive (default empty array — nothing hidden, current behavior
+  /// preserved, never flash-hide). "dashboard"/"creators"/"settings" are
+  /// deliberately NEVER valid members of this list — hard-guarded in
+  /// components/layout/Sidebar.tsx `filterOrgNavByFeatureFlags` (an allowlist
+  /// keyed on HIDEABLE_NAV_KEYS, so even a stale/malformed entry here can never
+  /// remove them) AND absent from the Settings → Sidebar Items UI.
+  hiddenNavItems String[] @default([])
+
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) DASHBOARD VISIBILITY toggle
   /// — distinct from `roadmapEnabled` (which is a MASTER feature switch: turns
   /// the whole leader-authored Roadmap system off, routes 404, notifications

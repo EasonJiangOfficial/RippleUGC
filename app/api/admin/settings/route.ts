@@ -113,8 +113,13 @@ const patchSchema = z.object({
   // Auto view-refresh settings
   autoRefreshEnabled: z.boolean().optional(),
   autoRefreshHour: z.number().int().min(0).max(23).optional(),
-  // Unified refresh orchestrator hour (dual-writes legacy hours during transition)
-  refreshOrchestratorHour: z.number().int().min(0).max(23).optional(),
+  // Unified refresh orchestrator hour (dual-writes legacy hours during transition).
+  // `.nullish()` — NOT `.optional()` — because the GET emits this column's `null`
+  // default, and the admin panel's "Save settings" button PATCHes the WHOLE hydrated
+  // form back verbatim. `.optional()` accepts `undefined` but REJECTS `null`, so a
+  // full-form save 400'd wholesale (taking every other field, incl. the Wise launch
+  // switches, down with it). null round-trips as a no-op on this Int? column.
+  refreshOrchestratorHour: z.number().int().min(0).max(23).nullish(),
   // Brand billing settings
   brandSeatPriceUsd: z.number().min(0).optional(),
   brandCalendlyUrl: z.string().url().max(2048).nullish(),
@@ -152,9 +157,12 @@ async function patchHandler(req: NextRequest) {
     );
   }
 
-  // When orchestrator hour is set, keep legacy columns in sync until Phase 2 cutover.
+  // When a CONCRETE orchestrator hour is set, keep legacy columns in sync until the
+  // Phase 2 cutover. Guard with `!= null` (excludes BOTH undefined and null): the
+  // inspirationRefreshHour / autoRefreshHour columns are NON-nullable, so mirroring a
+  // round-tripped `null` (the schema now accepts it) into them would throw at upsert.
   const updateData = { ...parsed.data };
-  if (updateData.refreshOrchestratorHour !== undefined) {
+  if (updateData.refreshOrchestratorHour != null) {
     updateData.inspirationRefreshHour = updateData.refreshOrchestratorHour;
     updateData.autoRefreshHour = updateData.refreshOrchestratorHour;
   }

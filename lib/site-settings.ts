@@ -179,12 +179,15 @@ export async function getWiseAllSendsEnabled(opts?: {
 
 /**
  * Returns the per-brand Wise-launch allowlist (`SiteSettings.payoutLaunchAllowlist`,
- * default EMPTY). A brand may use a Wise rail ONLY when its id is present — an empty
- * allowlist means NOBODY is launched (fail-closed, spec 3.1). Consumed by
- * `lib/payout/launch-gate.ts`.
+ * default EMPTY). This is an OPTIONAL restriction, NOT a required opt-in list (owner
+ * decision 2026-07-22): an EMPTY allowlist means ALL brands are allowed on the Wise rails
+ * (the two Wise switches are the only gate); a NON-EMPTY allowlist restricts the Wise
+ * rails to the listed brand ids only. The empty-vs-membership semantics live in
+ * `lib/payout/launch-gate.ts` (`brandPassesLaunchAllowlist`) — this getter only returns
+ * the raw array.
  *
  * ⚠️ KILL-SWITCH FRESHNESS: the launch gate is a MONEY/config seam, so callers pass
- * `{ fresh: true }` so removing a brand halts its Wise access within one tick.
+ * `{ fresh: true }` so a change to the restriction takes effect within one tick.
  */
 export async function getPayoutLaunchAllowlist(opts?: {
   fresh?: boolean;

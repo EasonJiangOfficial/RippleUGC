@@ -12,6 +12,12 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     deleteMany: vi.fn(),
   },
+  creatorPayoutInfoHistory: {
+    create: vi.fn(async () => ({ id: "h-1" })),
+  },
+  brandMembership: {
+    findUnique: vi.fn(),
+  },
   user: {
     findUnique: vi.fn(),
   },
@@ -28,6 +34,24 @@ const mockDecrypt = vi.hoisted(() =>
   }),
 );
 
+const mockGuardImpersonation = vi.hoisted(() =>
+  vi.fn<() => Promise<Response | null>>(async () => null),
+);
+const mockFingerprint = vi.hoisted(() =>
+  vi.fn(
+    (d: {
+      method: string;
+      paypalEmail?: string;
+      wiseEmail?: string;
+      wisePaymentLink?: string;
+    }) =>
+      `fp(${d.method}:${d.paypalEmail ?? ""}:${d.wiseEmail ?? ""}:${d.wisePaymentLink ?? ""})`,
+  ),
+);
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ ok: true })),
+);
+
 vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
 }));
@@ -37,6 +61,19 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/encrypt", () => ({
   encrypt: vi.fn((p: string) => `enc(${p})`),
   decrypt: (...args: unknown[]) => mockDecrypt(...(args as [string])),
+}));
+
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
+}));
+
+vi.mock("@/lib/payout/recipient-fingerprint", () => ({
+  recipientFingerprint: (...a: unknown[]) =>
+    mockFingerprint(...(a as [Parameters<typeof mockFingerprint>[0]])),
+}));
+
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...a: unknown[]) => mockCreateNotification(...a),
 }));
 
 import {
@@ -77,6 +114,7 @@ function auth(userId = "creator-1") {
 describe("GET /api/creator/brand-payout-info/[brandId]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -88,6 +126,7 @@ describe("GET /api/creator/brand-payout-info/[brandId]", () => {
 
   it("returns method:null when no record exists", async () => {
     auth();
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
     mockPrisma.user.findUnique.mockResolvedValue({
       brandName: "Acme",
@@ -104,8 +143,39 @@ describe("GET /api/creator/brand-payout-info/[brandId]", () => {
     expect(body.brandName).toBe("Acme");
   });
 
+  it("S1: an admin acting-AS a creator is 403'd and NEVER decrypts destinations", async () => {
+    auth();
+    mockGuardImpersonation.mockResolvedValue(
+      new Response(JSON.stringify({ error: "impersonation" }), { status: 403 }),
+    );
+
+    const res = await GET(req(), ctx("brand-A"));
+    expect(res.status).toBe(403);
+    expect(mockPrisma.creatorPayoutInfo.findUnique).not.toHaveBeenCalled();
+    expect(mockDecrypt).not.toHaveBeenCalled();
+  });
+
+  it("S1/inv7: a FOREIGN brand (creator not a member) → 404, no payout record read", async () => {
+    auth("creator-1");
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+
+    const res = await GET(req(), ctx("brand-A"));
+    expect(res.status).toBe(404);
+    // Same 404 for foreign + unknown → no brand-existence oracle, no destination read.
+    expect(mockPrisma.creatorPayoutInfo.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("S1/inv7: an UNKNOWN brand yields the SAME 404 as a foreign brand", async () => {
+    auth("creator-1");
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+
+    const res = await GET(req(), ctx("does-not-exist"));
+    expect(res.status).toBe(404);
+  });
+
   it("returns decrypted details when record exists", async () => {
     auth();
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
     const plaintext = JSON.stringify({ paypalEmail: "alice@example.com" });
     mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
       method: "PAYPAL",
@@ -135,6 +205,7 @@ describe("GET /api/creator/brand-payout-info/[brandId]", () => {
 describe("DELETE /api/creator/brand-payout-info/[brandId]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -143,8 +214,23 @@ describe("DELETE /api/creator/brand-payout-info/[brandId]", () => {
     expect(res.status).toBe(401);
   });
 
+  it("S1: an admin acting-AS a creator is 403'd BEFORE any delete", async () => {
+    auth("creator-1");
+    mockGuardImpersonation.mockResolvedValue(
+      new Response(JSON.stringify({ error: "impersonation" }), { status: 403 }),
+    );
+
+    const res = await DELETE(req(), ctx("brand-A"));
+    expect(res.status).toBe(403);
+    expect(mockPrisma.creatorPayoutInfo.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("deletes the record and returns { ok: true }", async () => {
     auth("creator-1");
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      method: "WISE",
+      details: `enc(${JSON.stringify({ wiseEmail: "old@wise.com" })})`,
+    });
     mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
 
     const res = await DELETE(req(), ctx("brand-A"));
@@ -156,6 +242,35 @@ describe("DELETE /api/creator/brand-payout-info/[brandId]", () => {
     expect(arg).toEqual({
       where: { creatorId: "creator-1", brandId: "brand-A" },
     });
+  });
+
+  it("S1/inv2: deleting an existing destination writes a history row (newFingerprint null) and notifies creator AND brand", async () => {
+    auth("creator-1");
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      method: "WISE",
+      details: `enc(${JSON.stringify({ wiseEmail: "old@wise.com" })})`,
+    });
+    mockPrisma.creatorPayoutInfo.deleteMany.mockResolvedValue({ count: 1 });
+
+    const res = await DELETE(req(), ctx("brand-A"));
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.creatorPayoutInfoHistory.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        creatorId: "creator-1",
+        brandId: "brand-A",
+        actorType: "CREATOR",
+        realAdminId: null,
+        method: "WISE",
+        oldFingerprint: "fp(WISE::old@wise.com:)",
+        newFingerprint: null,
+      }),
+    });
+    const notifiedUserIds = mockCreateNotification.mock.calls.map(
+      (c) => (c[0] as { userId: string }).userId,
+    );
+    expect(notifiedUserIds).toContain("creator-1");
+    expect(notifiedUserIds).toContain("brand-A");
   });
 
   it("no-op when record doesn't exist (deleteMany returns count 0) still returns ok", async () => {

@@ -9,17 +9,21 @@
  * constant (components/brand/PaymentIntegrationsCard.tsx), which could be trivially
  * bypassed because every underlying API was callable server-side.
  *
- * Policy (fail-closed, spec 3.1):
+ * Policy (spec 3.1):
  *   • PAYPAL  — ALWAYS blocked. PayPal payouts do not ship this launch; the OAuth /
  *     reconciliation fixes are a separate deferred workstream (spec §2 non-goals, 6.8).
  *     Blocked WITHOUT any settings read, so a blocked call makes zero provider work.
- *   • WISE / MANUAL_WISE — allowed ONLY when the brand id is in the per-brand launch
- *     allowlist (`SiteSettings.payoutLaunchAllowlist`). The allowlist defaults EMPTY,
- *     so the gate is OFF for everyone until an admin adds a brand (empty = nobody).
+ *   • WISE / MANUAL_WISE — governed by the two Wise SiteSettings switches (the automatic
+ *     -batch switch + the `wiseAllSendsEnabled` emergency stop). The per-brand launch
+ *     allowlist (`SiteSettings.payoutLaunchAllowlist`) is an OPTIONAL restriction layered
+ *     on top: an EMPTY allowlist (the default) allows EVERY brand — owner decision
+ *     2026-07-22, "there should not be an allow list; the switches apply for all brands" —
+ *     while a NON-EMPTY allowlist restricts the Wise rails to the listed brand ids only (a
+ *     canary tool). A brand outside a non-empty list is NOT_ALLOWLISTED.
  *   • CONNECT — NOT gated here. Stripe Connect is a pre-existing production rail with
- *     its own master switch (`SiteSettings.stripeConnectEnabled`); folding it behind
- *     the empty Wise allowlist would regress every live Connect brand. This gate only
- *     governs the NEW launch surface (Wise + the always-blocked PayPal).
+ *     its own master switch (`SiteSettings.stripeConnectEnabled`); folding it behind the
+ *     Wise allowlist would regress every live Connect brand. This gate only governs the
+ *     NEW launch surface (Wise + the always-blocked PayPal).
  *
  * FRESHNESS: the allowlist is a money/config kill-switch, so reads default to
  * `{ fresh: true }` (worker/web split-cache caveat — see lib/site-settings.ts). A
@@ -66,19 +70,21 @@ function isWiseRail(rail: PayoutRail): rail is "WISE" | "MANUAL_WISE" {
 }
 
 /**
- * Pure policy decision for a single rail given whether the brand is allowlisted. No
- * I/O — the single source of truth shared by both `assertPayoutLaunchAllowed` and
- * `resolveEffectivePayoutGate`, so the throwing gate and the UI descriptor can never
- * disagree.
+ * Pure policy decision for a single rail given whether the brand PASSES the launch
+ * allowlist. No I/O — the single source of truth shared by both
+ * `assertPayoutLaunchAllowed` and `resolveEffectivePayoutGate`, so the throwing gate and
+ * the UI descriptor can never disagree.
  */
 function decideRail(
   rail: PayoutRail,
-  allowlisted: boolean,
+  passesAllowlist: boolean,
 ): { allowed: boolean; reason: PayoutGateReason } {
   if (rail === "PAYPAL") return { allowed: false, reason: "PAYPAL_BLOCKED" };
   if (rail === "CONNECT") return { allowed: true, reason: "ALLOWED" };
-  // WISE + MANUAL_WISE
-  return allowlisted
+  // WISE + MANUAL_WISE — allowed when the brand passes the launch allowlist. An EMPTY
+  // allowlist passes EVERY brand (see brandPassesLaunchAllowlist); a non-empty list
+  // restricts to its members, so a non-member is NOT_ALLOWLISTED.
+  return passesAllowlist
     ? { allowed: true, reason: "ALLOWED" }
     : { allowed: false, reason: "NOT_ALLOWLISTED" };
 }
@@ -89,7 +95,8 @@ function decideRail(
  * route, before any credential decrypt or provider call.
  *
  * PayPal is rejected WITHOUT reading settings (always blocked → zero DB/provider work).
- * Wise rails read the allowlist FRESH by default (money seam). CONNECT is a no-op pass.
+ * Wise rails read the allowlist FRESH by default (money seam); an EMPTY allowlist passes
+ * every brand, a non-empty one restricts to its members. CONNECT is a no-op pass.
  */
 export async function assertPayoutLaunchAllowed(
   brandId: string,
@@ -103,8 +110,8 @@ export async function assertPayoutLaunchAllowed(
   // CONNECT is not launch-gated — no read needed.
   if (rail === "CONNECT") return;
 
-  const allowlisted = await isBrandAllowlisted(brandId, opts);
-  const decision = decideRail(rail, allowlisted);
+  const passesAllowlist = await brandPassesLaunchAllowlist(brandId, opts);
+  const decision = decideRail(rail, passesAllowlist);
   if (!decision.allowed) {
     throw new PayoutLaunchBlockedError(
       rail,
@@ -115,9 +122,12 @@ export async function assertPayoutLaunchAllowed(
 
 /**
  * The effective, per-brand launch gate for UI/route consumption (non-throwing). Returns
- * the allow/deny for every rail plus the raw `allowlisted` flag so a card can render the
- * correct connected/disabled/"not enabled for this brand" state from server truth. Reads
- * the allowlist FRESH by default (pass `{ fresh: false }` for a cache-tolerant UI read).
+ * the allow/deny for every rail plus the `allowlisted` flag — true when the brand PASSES
+ * the launch allowlist, which is ALWAYS true while the allowlist is empty (empty = all
+ * brands allowed) and, for a non-empty list, true only for a listed brand — so a card can
+ * render the correct connected/disabled/"not enabled for this brand" state from server
+ * truth. Reads the allowlist FRESH by default (pass `{ fresh: false }` for a cache-tolerant
+ * UI read).
  */
 export async function resolveEffectivePayoutGate(
   brandId: string,
@@ -130,25 +140,32 @@ export async function resolveEffectivePayoutGate(
   connectAllowed: boolean;
   paypalAllowed: boolean;
 }> {
-  const allowlisted = await isBrandAllowlisted(brandId, opts);
+  const passesAllowlist = await brandPassesLaunchAllowlist(brandId, opts);
   return {
     brandId,
-    allowlisted,
-    wiseAllowed: decideRail("WISE", allowlisted).allowed,
-    manualWiseAllowed: decideRail("MANUAL_WISE", allowlisted).allowed,
-    connectAllowed: decideRail("CONNECT", allowlisted).allowed,
-    paypalAllowed: decideRail("PAYPAL", allowlisted).allowed,
+    allowlisted: passesAllowlist,
+    wiseAllowed: decideRail("WISE", passesAllowlist).allowed,
+    manualWiseAllowed: decideRail("MANUAL_WISE", passesAllowlist).allowed,
+    connectAllowed: decideRail("CONNECT", passesAllowlist).allowed,
+    paypalAllowed: decideRail("PAYPAL", passesAllowlist).allowed,
   };
 }
 
 /**
- * Membership test against the launch allowlist. Reads FRESH by default (money/config
- * seam) — a caller may opt into the cached read for a non-authoritative UI display.
+ * Whether `brandId` passes the Wise launch allowlist.
+ *
+ * Owner decision (2026-07-22): the allowlist is an OPTIONAL canary restriction, NOT a
+ * required opt-in list. An EMPTY allowlist passes EVERY brand (the two Wise switches are
+ * then the only gate); a NON-EMPTY allowlist restricts the Wise rails to the listed brand
+ * ids only, so a non-member does not pass. Reads FRESH by default (money/config seam) — a
+ * caller may opt into the cached read for a non-authoritative UI display.
  */
-async function isBrandAllowlisted(
+async function brandPassesLaunchAllowlist(
   brandId: string,
   opts?: { fresh?: boolean },
 ): Promise<boolean> {
   const allowlist = await getPayoutLaunchAllowlist({ fresh: opts?.fresh ?? true });
+  // Empty allowlist ⇒ no per-brand restriction: every brand passes.
+  if (allowlist.length === 0) return true;
   return allowlist.includes(brandId);
 }

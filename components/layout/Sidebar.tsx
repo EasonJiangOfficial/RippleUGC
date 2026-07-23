@@ -66,6 +66,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
+import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
+import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
 type CreatorNavItem = {
   name: string;
@@ -118,46 +120,51 @@ const creatorNavigation: CreatorNavItem[] = [
   ...creatorExtendedNavigation,
 ];
 
+// Every item carries a stable `key` (see lib/org/hideable-nav-items.ts) —
+// the identity `filterOrgNavByFeatureFlags` below consults for the org's
+// hiddenNavItems visibility preference. dashboard/creators/settings keys are
+// intentionally absent from HIDEABLE_NAV_KEYS so they can NEVER be hidden.
 const brandNavigation = [
-  { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
-  { name: "Creators", href: "/brand/creators", icon: Users },
-  { name: "Course", href: "/brand/course", icon: GraduationCap },
-  { name: "Roadmap", href: "/brand/roadmap", icon: Map },
-  { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
-  { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
-  { name: "Team", href: "/brand/team", icon: UserCog },
-  { name: "Editors", href: "/brand/team/editors", icon: Film },
-  { name: "VAs", href: "/brand/team/va", icon: Flame },
+  { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
+  { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
+  { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
+  { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
+  { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
+  { name: "Team", href: "/brand/team", icon: UserCog, key: "team" },
+  { name: "Editors", href: "/brand/team/editors", icon: Film, key: "editors" },
+  { name: "VAs", href: "/brand/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // brand facet group for a brand owner. The legacy /brand/settings redirects here.
-  { name: "Settings", href: "/settings", icon: Settings },
+  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
 // COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
 // pay-cycles) and surfaces the community dashboard + leaderboard instead.
 const communityNavigation = [
-  { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
-  { name: "Creators", href: "/community/creators", icon: Users },
+  { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard, key: "dashboard" },
+  { name: "Creators", href: "/community/creators", icon: Users, key: "creators" },
   // Opportunities board (leader). Gated by the community's opportunitiesEnabled
   // master toggle via filterOrgNavByFeatureFlags below (like Roadmap/Alerts).
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
-  { name: "Opportunities", href: "/community/opportunities", icon: Handshake },
-  { name: "Course", href: "/community/course", icon: GraduationCap },
-  { name: "Roadmap", href: "/community/roadmap", icon: Map },
-  { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
-  { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
-  { name: "Team", href: "/community/team", icon: UserCog },
-  { name: "Editors", href: "/community/team/editors", icon: Film },
-  { name: "VAs", href: "/community/team/va", icon: Flame },
+  { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
+  { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
+  { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
+  { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
+  { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
+  { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
+  { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // community facet group for a leader. The legacy /community/settings redirects here.
-  { name: "Settings", href: "/settings", icon: Settings },
+  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
-/** The two org-settings feature flags that gate nav items (see
- *  prisma/schema.prisma User.roadmapEnabled/alertsEnabled). Both default
- *  true — a fetch that hasn't resolved yet, or fails, keeps items SHOWING
- *  (never flash-hide-then-show). */
+/** The org-settings feature flags that gate nav items (see
+ *  prisma/schema.prisma User.roadmapEnabled/alertsEnabled/hiddenNavItems).
+ *  roadmapEnabled/alertsEnabled/opportunitiesEnabled default true and
+ *  hiddenNavItems defaults to an empty array — a fetch that hasn't resolved
+ *  yet, or fails, keeps every item SHOWING (never flash-hide-then-show). */
 interface OrgFeatureFlags {
   roadmapEnabled: boolean;
   alertsEnabled: boolean;
@@ -165,16 +172,31 @@ interface OrgFeatureFlags {
   // Brand navs have no Opportunities item, so this flag is inert there; it
   // stays true for a brand so filterOrgNavByFeatureFlags is a no-op on it.
   opportunitiesEnabled: boolean;
+  // Org-configurable VISIBILITY-ONLY hide list (Settings → Sidebar Items,
+  // leader-UX item 3) — stable nav-item keys, see
+  // lib/org/hideable-nav-items.ts. Distinct from the three booleans above
+  // (MASTER feature switches that also take the feature out of effect
+  // server-side): this never gates the underlying page, only the nav entry.
+  hiddenNavItems: string[];
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   roadmapEnabled: true,
   alertsEnabled: true,
   opportunitiesEnabled: true,
+  hiddenNavItems: [],
 };
 
 /** Filters the Roadmap/Alerts/Opportunities items out of a brand/community nav
- *  array per the org's feature flags. Every other item (incl. Creators) is
- *  unaffected — Creator List is never flag-gated. */
+ *  array per the org's feature flags, AND drops any item the org has hidden
+ *  via Settings → Sidebar Items (flags.hiddenNavItems). Every other item
+ *  (incl. Creators) is unaffected — Creator List is never flag-gated.
+ *
+ *  The hiddenNavItems check is an ALLOWLIST keyed on HIDEABLE_NAV_KEYS, not a
+ *  blocklist on dashboard/creators/settings — so a key outside that set (a
+ *  never-hideable key, OR a stale/unknown key left over from a retired item)
+ *  can NEVER remove anything, regardless of what hiddenNavItems contains.
+ *  This is the hard guard: dashboard/creators/settings are structurally
+ *  unhideable, not just absent from the settings UI. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
@@ -188,6 +210,9 @@ function filterOrgNavByFeatureFlags(
     }
     if (item.href === "/community/opportunities") {
       return flags.opportunitiesEnabled;
+    }
+    if (HIDEABLE_NAV_KEYS.has(item.key) && flags.hiddenNavItems.includes(item.key)) {
+      return false;
     }
     return true;
   });
@@ -489,6 +514,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     (isCommunity ||
       coachOnlyNav === communityNavigation ||
       (isHybridCoach && hasCommunityMembership(teamMemberships)));
+  // Creator program dropdown (leader-UX item 5): shown whenever THIS session's
+  // own creator nav section renders — a bare creator OR the "Creator" section
+  // of a hybrid creator+coach. NEVER for an org owner (isBrand/isCommunity, no
+  // creator nav at all), a coach-ONLY session (coachOnlyNav, same reason), or
+  // while impersonating (the impersonating branch below renders the plain
+  // creatorNavigation with no program group — /api/creator/programs also
+  // fails closed to an empty list for that case as a server-side backstop).
+  const showsCreatorNav = !impersonating && !isBrand && !isCommunity && !coachOnlyNav;
   // Org feature flags (Roadmap/Alerts master toggles): fetched from the same
   // settings endpoint the logo fetch already uses, but on its OWN trigger —
   // showsBrandNav/showsCommunityNav (below) already capture EXACTLY when
@@ -508,6 +541,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           alertsEnabled: d.alertsEnabled ?? true,
           // Brand navs have no Opportunities item — keep it true (inert).
           opportunitiesEnabled: true,
+          hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
         });
       })
       .catch(() => {
@@ -530,6 +564,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           alertsEnabled: d.alertsEnabled ?? true,
           // Default SHOWING until the fetch proves otherwise (never flash-hide).
           opportunitiesEnabled: d.opportunitiesEnabled ?? true,
+          hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
         });
       })
       .catch(() => {
@@ -904,6 +939,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
             </div>
           ))}
         </LayoutGroup>
+
+        {/* Creator program dropdown (leader-UX item 5): a labeled collapsible
+            group per community program the creator belongs to, deep-linking
+            into that community's member view tabs. Hidden in the icon rail
+            (no room for per-program text labels, mirrors the plan CTAs/Join
+            Discord card below). See showsCreatorNav above + CreatorProgramNav's
+            own docstring for why brand-org memberships aren't rendered here. */}
+        {!collapsed && showsCreatorNav && <CreatorProgramNav onNavigate={onNavigate} />}
 
         {/* Dual-account opt-in (round-3): an org owner / community leader who
             has NOT yet added a creator account gets this button. Clicking it

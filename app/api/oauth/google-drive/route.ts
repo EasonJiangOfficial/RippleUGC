@@ -5,6 +5,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireProUser } from "@/lib/plan";
 import { storeOAuthNonce } from "@/lib/oauth-state";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  setOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import {
+  detectInAppWebview,
+  providerBlocksWebview,
+  webviewOpenInBrowserInterstitial,
+  WEBVIEW_ACK_PARAM,
+} from "@/lib/oauth-webview";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
 import crypto from "crypto";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -25,6 +37,21 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // In-app webview guard (see instagram/route.ts) — Google returns
+  // 403 disallowed_useragent in embedded webviews; webview_ack=1 is the hatch.
+  if (
+    detectInAppWebview(req.headers.get("user-agent")) &&
+    providerBlocksWebview("google-drive") &&
+    searchParams.get(WEBVIEW_ACK_PARAM) !== "1"
+  ) {
+    logOAuthFailure({
+      branch: "webview_blocked",
+      platform: "google-drive",
+      userId,
+    });
+    return webviewOpenInBrowserInterstitial(req, "google-drive");
+  }
+
   // Generate nonce and store in Redis for CSRF verification on callback
   const nonce = crypto.randomUUID();
   await storeOAuthNonce(userId!, nonce);
@@ -42,5 +69,11 @@ export async function GET(req: NextRequest) {
   });
 
   const fullUrl = `${GOOGLE_AUTH_URL}?${params.toString()}`;
-  return NextResponse.redirect(fullUrl);
+  const res = NextResponse.redirect(fullUrl);
+  // Persist the launcher's transport choice (see instagram/route.ts).
+  setOAuthTransportCookie(
+    res,
+    normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
+  );
+  return res;
 }
