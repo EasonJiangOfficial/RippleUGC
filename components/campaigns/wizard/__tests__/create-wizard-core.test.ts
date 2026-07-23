@@ -32,6 +32,7 @@ function campaign(overrides: Partial<WizardCampaign> = {}): WizardCampaign {
     cpmRate: null,
     cpmViewUnit: 1000,
     cpmCapViews: null,
+    cpmTiers: null,
     cpmMinViews: null,
     requiredPlatforms: [],
     ...overrides,

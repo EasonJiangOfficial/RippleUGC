@@ -727,6 +727,39 @@ model Campaign {
   // reprices history. Legacy null snapshots resolve to PER_VIDEO.
   tierEvaluationMode String @default("PER_VIDEO")
 
+  // ─── View aggregation across platforms (stack 2) ──────────────────────────
+  // How a cross-platform video group's views feed pay math at EVERY consumer
+  // (pay cycle, finances, video-earnings breakdown, post attribution,
+  // dashboard earnings, campaign revenue panel — lib/pay-aggregate
+  // resolveViewAggregationMode/groupPayViews):
+  //   HIGHEST (default, today's behavior) — the best (most-viewed) platform's
+  //     count is the video's payable views.
+  //   COMBINED — the group's platform views SUM into the payable count.
+  // LIVE campaign policy, deliberately NOT snapshotted per post (unlike the
+  // rate columns): it is a program-wide counting rule, not a deal term.
+  // Propagated to creator-side campaign copies by PATCH /api/brand/campaign.
+  viewAggregationMode String @default("HIGHEST")
+
+  // ─── Per-campaign view counting window (stack 2) ──────────────────────────
+  // Days after posting that a video's views keep counting (display AND pay
+  // freeze together — the post's viewsFrozen flag stops syncing its count).
+  // null = inherit SiteSettings.viewFreezeDays (byte-identical for existing
+  // campaigns). NEW brand campaigns are created with 14 (app-level default in
+  // lib/brand-campaign.ts — never a schema default, which would rewrite
+  // existing rows). Bounds 1-365, matching the admin site setting.
+  viewFreezeDays Int?
+
+  // ─── Retainer (stack 2) ───────────────────────────────────────────────────
+  // Fixed per-creator-per-cycle amount, paid at pay-cycle aggregation to every
+  // ACTIVE member of the brand's roster (BrandMembership) — including
+  // creators with ZERO posted videos in the period. No proration: a mid-cycle
+  // join earns the full amount at close. Composes ADDITIVELY with video
+  // earnings and flows through the same PayCycleEntry → Payment rows as
+  // everything else (lib/pay-cycle-service computePayCycleEntryValues).
+  // Active only when retainerEnabled AND retainerAmount > 0.
+  retainerEnabled Boolean  @default(false)
+  retainerAmount  Decimal? @db.Decimal(12, 2)
+
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
   viewsRefreshDate  DateTime?
@@ -2899,6 +2932,10 @@ model PayCycleEntry {
   // Sum of per-video CPM earnings for the period (own line, never folded
   // into basePay/bonusPay). totalPay = base/bonus combination + cpmPay.
   cpmPay     Decimal  @default(0) @db.Decimal(12, 2)
+  // Per-cycle retainer (stack 2): the campaign's fixed per-creator amount,
+  // own line (never folded into the video lanes) so the audit trail shows
+  // WHY a zero-video entry pays. totalPay = video lanes + retainerPay.
+  retainerPay Decimal @default(0) @db.Decimal(12, 2)
   totalPay   Decimal  @default(0) @db.Decimal(12, 2)
   createdAt  DateTime @default(now())
 

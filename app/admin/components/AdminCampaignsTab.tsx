@@ -966,7 +966,7 @@ export default function AdminCampaignsTab() {
                   {/* Pay lane — leave a field blank to keep the current value. */}
                   <div>
                     <p className="text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1">
-                      Pay structure (blank = unchanged; view bonuses and CPM are mutually exclusive)
+                      Pay structure (blank = unchanged; view bonuses and CPM can be combined)
                     </p>
                     {payNote && (
                       <p className="text-[11px] text-themed-muted mb-2">{payNote}</p>

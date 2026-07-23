@@ -522,6 +522,7 @@ export default function FinancesPage() {
             cpmRate,
             cpmViewUnit: typeof c.cpmViewUnit === "number" ? c.cpmViewUnit : 1000,
             cpmCapViews: c.cpmCapViews == null ? null : Number(c.cpmCapViews),
+            cpmTiers: Array.isArray(c.cpmTiers) ? c.cpmTiers : null,
             cpmMinViews: c.cpmMinViews == null ? null : Number(c.cpmMinViews),
             brandName: c.brandId ? (c.brand?.brandName ?? "brand") : null,
           };
