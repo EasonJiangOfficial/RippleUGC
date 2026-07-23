@@ -108,9 +108,7 @@ describe("PATCH /api/campaigns/[id] — duplicate views thresholds (finding 4)",
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 
-  it("accepts DISTINCT thresholds (control) — one bonus type per save", async () => {
-    // Sent as TWO saves: view bonuses and CPM are exclusive now (one bonus
-    // type per campaign), so a single payload carrying both would 400.
+  it("accepts DISTINCT thresholds (control)", async () => {
     const cpmRes = await PATCH(
       patchReq({
         cpmTiers: [
@@ -138,8 +136,10 @@ describe("PATCH /api/campaigns/[id] — duplicate views thresholds (finding 4)",
   });
 });
 
-describe("PATCH /api/campaigns/[id] — bonus-type exclusivity (view bonuses XOR CPM)", () => {
-  it("rejects a payload activating BOTH view bonuses and CPM", async () => {
+describe("PATCH /api/campaigns/[id] — bonus lanes freely combinable (owner 2026-07-22)", () => {
+  // MUTATION PIN: re-adding the removed view-bonuses XOR CPM edit gate turns
+  // these 200s back into 400s and fails this block.
+  it("accepts a payload activating BOTH view bonuses and CPM", async () => {
     const res = await PATCH(
       patchReq({
         cpmRate: 2,
@@ -147,13 +147,13 @@ describe("PATCH /api/campaigns/[id] — bonus-type exclusivity (view bonuses XOR
       }),
       params(),
     );
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toMatch(/either view bonuses or CPM/i);
-    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.cpmRate).toBe(2);
+    expect(call.data.viewBonuses).toEqual([{ views: 100_000, bonus: 100 }]);
   });
 
-  it("rejects activating bonuses when the CURRENT row already has CPM (merge check)", async () => {
+  it("accepts activating bonuses when the CURRENT row already has CPM (both stay active)", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue({
       ...CAMPAIGN,
       cpmRate: new Prisma.Decimal(2),
@@ -162,8 +162,11 @@ describe("PATCH /api/campaigns/[id] — bonus-type exclusivity (view bonuses XOR
       patchReq({ viewBonuses: [{ views: 100_000, bonus: 100 }] }),
       params(),
     );
-    expect(res.status).toBe(400);
-    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    // The untouched CPM lane is NOT cleared by the save.
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.cpmRate).toBeUndefined();
+    expect(call.data.viewBonuses).toEqual([{ views: 100_000, bonus: 100 }]);
   });
 
   it("accepts switching lanes in one save (clears CPM, activates bonuses)", async () => {

@@ -66,7 +66,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
   // the solo-creator self-hide above.
   it("stays visible in compact mode when onboarding complete AND alwaysShow is set (paired with another roadmap)", () => {
     mockHook.mockReturnValue({
-      roadmap: { ...roadmap, focusMode: false, done: 2, pct: 100, nextStep: null },
+      roadmap: { ...roadmap, focusMode: false, done: 3, pct: 100, nextStep: null },
       loading: false,
       reload: vi.fn(),
     });

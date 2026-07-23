@@ -66,6 +66,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
       cpmMode: true,
       cpmMinViews: true,
       tierEvaluationMode: true,
+      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+      viewAggregationMode: true,
     },
   });
   if (!campaign) {

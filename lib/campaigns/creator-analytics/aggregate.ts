@@ -139,6 +139,8 @@ async function aggregateViewerCampaignEarnings(
         basePayMinViews: true,
         viewBonuses: true,
         viewBonusMode: true,
+        // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+        viewAggregationMode: true,
         connectedAccounts: {
           where: { userId: viewerId, disconnectedAt: null },
           select: { id: true },
@@ -175,6 +177,8 @@ async function aggregateViewerCampaignEarnings(
       basePayMinViews: campaign.basePayMinViews,
       viewBonuses: parseViewBonuses(campaign.viewBonuses),
       viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
+      // Stack 2: cross-platform view aggregation (HIGHEST = today's max).
+      viewAggregationMode: campaign.viewAggregationMode ?? null,
     };
     for (const acc of campaign.connectedAccounts ?? []) {
       accountToCampaign.set(acc.id, config);

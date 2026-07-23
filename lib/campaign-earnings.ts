@@ -8,6 +8,10 @@
  */
 import { toNum } from "@/lib/money";
 import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
+import {
+  groupPayViews,
+  resolveViewAggregationMode,
+} from "@/lib/pay-aggregate";
 
 export interface ViewBonusTier {
   views: number;
@@ -61,10 +65,12 @@ export function viewsByPlatform(
 /**
  * Returns the applicable pay for a video.
  *
- * Tier matching uses the highest single-platform view total (not the
- * aggregate across platforms) so a video is rewarded for its best
- * performing platform. `perPlatformViews` should come from
- * `Object.values(viewsByPlatform(posts))`.
+ * Tier matching uses the highest single-platform view total by default
+ * (Campaign.viewAggregationMode HIGHEST) so a video is rewarded for its best
+ * performing platform; under COMBINED (stack 2) the platform totals SUM into
+ * the payable count. `perPlatformViews` should come from
+ * `Object.values(viewsByPlatform(posts))`; pass the campaign (or its
+ * viewAggregationMode) via `options` — omitted = HIGHEST, byte-identical.
  *
  * The optional CPM component (lib/pay-cpm.ts) is computed on the same best
  * single-platform views. With cpmMode ADD (default) it rides ON TOP of the
@@ -80,6 +86,7 @@ export function calcPay(
   bonusMode: BonusMode = "REPLACE",
   basePayMinViews: number = 0,
   cpm?: CpmConfig,
+  options?: { viewAggregationMode?: string | null },
 ): {
   pay: number;
   tier: ViewBonusTier | null;
@@ -92,7 +99,12 @@ export function calcPay(
    */
   lanes: { baseBonus: number; cpm: number };
 } {
-  const bestViews = Math.max(0, ...perPlatformViews);
+  // Stack 2: payable views — max under HIGHEST (byte-identical), sum under
+  // COMBINED. `Math.max(0, …)` guard kept for empty input.
+  const bestViews = Math.max(
+    0,
+    groupPayViews(perPlatformViews, resolveViewAggregationMode(options)),
+  );
   // Base pay requires minimum views (0 = no minimum).
   const basePay =
     basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePayPerVideo;

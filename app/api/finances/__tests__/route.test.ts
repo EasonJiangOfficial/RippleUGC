@@ -75,6 +75,8 @@ function makeCampaign(opts: {
   cpmViewUnit?: number;
   cpmCapViews?: number | null;
   cpmTiers?: { views: number; ratePerUnit: number }[] | null;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  viewAggregationMode?: string | null;
   accountIds?: string[];
   // Projection-only fields (read only when projGranularity is requested).
   brandId?: string | null;
@@ -94,6 +96,7 @@ function makeCampaign(opts: {
     cpmViewUnit: opts.cpmViewUnit ?? 1000,
     cpmCapViews: opts.cpmCapViews ?? null,
     cpmTiers: opts.cpmTiers ?? null,
+    viewAggregationMode: opts.viewAggregationMode ?? null,
     brandId: opts.brandId ?? null,
     createdAt: opts.createdAt ?? new Date("2026-01-01T00:00:00Z"),
     dailyVideos: opts.dailyVideos ?? 1,
@@ -1671,5 +1674,84 @@ describe("GET /api/finances", () => {
       expect(body.summary.totalEarned).toBe(10);
       expect(body.summary.totalVideos).toBe(1);
     });
+  });
+});
+
+// ── Stack 2: cross-platform view aggregation (Campaign.viewAggregationMode) ──
+// The finances surface is one of the SIX consumer sites (pay cycle, video
+// earnings, finances, posts/[id], dashboard, campaign page) that must apply
+// the campaign's mode consistently. Exact-dollar pins both ways.
+describe("GET /api/finances — viewAggregationMode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.postTarget.findMany.mockResolvedValue([]);
+    mocks.prisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
+  });
+
+  /** A 600+600 unified cross-platform group against a $20 base gated at 1k. */
+  function seedSplitGroup(viewAggregationMode: string | null) {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ viewAggregationMode }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        id: "pp-a",
+        platformPostId: "ig-1",
+        unifiedVideoId: "uv-1",
+        viewCount: 600,
+        paymentPerVideoSnapshot: 20,
+        basePayMinViewsSnapshot: 1000,
+      }),
+      makePlatformPost({
+        id: "pp-b",
+        platformPostId: "tt-1",
+        unifiedVideoId: "uv-1",
+        viewCount: 600,
+        paymentPerVideoSnapshot: 20,
+        basePayMinViewsSnapshot: 1000,
+      }),
+    ]);
+  }
+
+  it("HIGHEST (default, byte-identical): 600+600 misses a 1000-view base gate — $0", async () => {
+    seedSplitGroup(null);
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.earnings).toHaveLength(1);
+    expect(body.earnings[0].totalViews).toBe(600);
+    expect(body.earnings[0].totalEarned).toBe(0);
+    expect(body.summary.totalEarned).toBe(0);
+  });
+
+  it("COMBINED: the same group sums to 1200, clears the gate — exactly $20", async () => {
+    seedSplitGroup("COMBINED");
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.earnings).toHaveLength(1);
+    expect(body.earnings[0].totalViews).toBe(1200);
+    expect(body.earnings[0].totalEarned).toBe(20);
+    expect(body.summary.totalEarned).toBe(20);
+  });
+
+  it("single-platform video is byte-identical across modes (control)", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ viewAggregationMode: "COMBINED" }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        id: "pp-solo",
+        viewCount: 5000,
+        paymentPerVideoSnapshot: 20,
+        basePayMinViewsSnapshot: 1000,
+      }),
+    ]);
+    const res = await GET(getRequest());
+    const body = await res.json();
+    expect(body.earnings[0].totalViews).toBe(5000);
+    expect(body.earnings[0].totalEarned).toBe(20);
   });
 });

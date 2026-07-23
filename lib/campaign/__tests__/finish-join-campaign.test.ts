@@ -695,10 +695,13 @@ describe("finishJoinOpenCampaign — self-join (owner joins their own open campa
     expect(canCreateCampaignMock).toHaveBeenCalledWith(CREATOR, txMock);
   });
 
-  it("(self-5) pay invariants STILL apply to the self-join replica (both lanes active) → PAY_INVALID, ZERO create", async () => {
-    // Owner's master already carries an active CPM rate; the self-join edit adds a
-    // view-bonus lane on top → the RESULTING structure activates BOTH lanes.
+  it("(self-5) BOTH lanes on the resulting self-join structure are ALLOWED (owner 2026-07-22) — join succeeds", async () => {
+    // Owner's master already carries an active CPM rate; the self-join edit adds
+    // a view-bonus lane on top → the RESULTING structure activates BOTH lanes,
+    // which is now a valid mix-and-match pay structure (the former XOR gate is
+    // removed — MUTATION PIN: re-adding it fails this test).
     txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster({ cpmRate: 5 }));
+    txExistingFindFirstMock.mockResolvedValue(null);
 
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
@@ -706,10 +709,13 @@ describe("finishJoinOpenCampaign — self-join (owner joins their own open campa
       edits: { viewBonuses: [{ views: 1000, bonus: 2 }] },
     });
 
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe("PAY_INVALID");
-    expect(txCampaignCreateMock).not.toHaveBeenCalled();
-    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalled();
+    const created = txCampaignCreateMock.mock.calls[0][0];
+    // Both lanes land on the replica: the edited bonus tiers + the master's CPM.
+    expect(created.data.viewBonuses).toEqual([{ views: 1000, bonus: 2 }]);
+    expect(created.data.cpmRate).toBe(5);
   });
 
   it("(self-6) query excludes ONLY the master being joined — a DIFFERENT same-name master the owner also owns is STILL a NAME_CONFLICT (deterministic, R2 #2)", async () => {
@@ -1139,9 +1145,12 @@ describe("finishJoinOpenCampaign — R2 fixes", () => {
     expect(upd.data.notes).toBe("my note");
   });
 
-  it("(r2-4a) standalone RESULTING structure with BOTH view bonuses and CPM → PAY_INVALID, ZERO writes", async () => {
-    // Master carries an active CPM rate; the joiner ADDS a view-bonus lane on top.
+  it("(r2-4a) standalone RESULTING structure with BOTH view bonuses and CPM is ALLOWED (owner 2026-07-22)", async () => {
+    // Master carries an active CPM rate; the joiner ADDS a view-bonus lane on
+    // top → both lanes active is now a valid mix-and-match structure
+    // (MUTATION PIN: re-adding the removed XOR gate fails this test).
     txMasterFindFirstMock.mockResolvedValue(standaloneMaster({ cpmRate: 5 }));
+    txExistingFindFirstMock.mockResolvedValue(null);
 
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
@@ -1149,10 +1158,12 @@ describe("finishJoinOpenCampaign — R2 fixes", () => {
       edits: { viewBonuses: [{ views: 1000, bonus: 2 }] },
     });
 
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe("PAY_INVALID");
-    expect(txCampaignCreateMock).not.toHaveBeenCalled();
-    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalled();
+    const created = txCampaignCreateMock.mock.calls[0][0];
+    expect(created.data.viewBonuses).toEqual([{ views: 1000, bonus: 2 }]);
+    expect(created.data.cpmRate).toBe(5);
   });
 
   it("(r2-4b) standalone COMBINED_FLAT with a DOWNWARD rate step → PAY_INVALID, ZERO writes", async () => {

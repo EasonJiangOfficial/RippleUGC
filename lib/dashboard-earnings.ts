@@ -20,6 +20,8 @@ import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 import {
   resolveRowRate,
   computeAggregatePay,
+  resolveViewAggregationMode,
+  groupPayViews,
   type AggregateVideoInput,
   type FallbackRate,
   type RateSnapshotRow,
@@ -51,6 +53,8 @@ export interface CampaignConfig {
    * apply COMBINED — their sole live consumer configures no CPM.
    */
   tierEvaluationMode?: string | null;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  viewAggregationMode?: string | null;
 }
 
 export interface PlatformPostSlim {
@@ -137,11 +141,16 @@ export function calcDashboardEarnings(
     });
   };
 
-  // Grouped videos pay once on the best platform (O(groups)).
+  // Grouped videos pay once per group — best platform under HIGHEST
+  // (byte-identical to the historical max), platform SUM under COMBINED
+  // (stack 2), resolved from the group's own campaign config.
   for (const [uvId, views] of groupedByUnified) {
     const firstAccountId = groupedFirstAccountId.get(uvId);
     if (!firstAccountId) continue;
-    fold(Math.max(0, ...views), firstAccountId);
+    const mode = resolveViewAggregationMode(
+      accountToCampaign.get(firstAccountId),
+    );
+    fold(Math.max(0, groupPayViews(views, mode)), firstAccountId);
   }
   // Standalone videos pay each (O(standalone)).
   for (const post of standalone) fold(post.viewCount, post.accountId);
@@ -233,6 +242,8 @@ export interface SnapshotPostRow extends RateSnapshotRow {
 export interface CampaignRateScope {
   campaignId: string;
   fallback: FallbackRate;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  viewAggregationMode?: string | null;
 }
 
 /**
@@ -286,7 +297,12 @@ export function calcSnapshotDashboardEarnings(
         ?.manualEarningsOverride ?? null;
     const inputs = inputsByCampaign.get(scope.campaignId) ?? [];
     inputs.push({
-      bestViews: best.viewCount,
+      // Stack 2: payable views — best-platform max under HIGHEST
+      // (byte-identical), the group's platform SUM under COMBINED.
+      bestViews: groupPayViews(
+        rows.map((r) => r.viewCount),
+        resolveViewAggregationMode(scope),
+      ),
       rate: resolveRowRate(best, scope.fallback),
       override,
       excluded: rows.some((r) => r.excludeFromEarnings),

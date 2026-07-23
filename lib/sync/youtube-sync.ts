@@ -13,6 +13,10 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { differenceInDays } from "date-fns";
 
@@ -208,6 +212,10 @@ export async function syncYouTubeChannelStats(
 
 /**
  * Full sync: fetch all videos, upsert into PlatformPost.
+ *
+ * `viewFreezeDays` is the caller's SITE-level window; the effective window is
+ * campaign-over-site (lib/view-freeze.ts) — a campaign's own counting window
+ * wins when set.
  */
 export async function syncYouTubePosts(
   connectedAccountId: string,
@@ -233,8 +241,17 @@ export async function syncYouTubePosts(
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot — mirrors tiktok-sync / instagram-sync / track-published-post.
   // Without this a YouTube post is created snapshotless and reprices to the
-  // campaign's CURRENT rate on every edit (F2).
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // campaign's CURRENT rate on every edit (F2). campaignViewFreezeDays is a
+  // ride-along, NOT a snapshot column — destructured off so the spread below
+  // writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const effectiveFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    viewFreezeDays,
+  );
 
   let synced = 0;
   let errors = 0;
@@ -244,7 +261,8 @@ export async function syncYouTubePosts(
       const publishedAt = video.snippet?.publishedAt
         ? new Date(video.snippet.publishedAt)
         : new Date();
-      const isFrozen = differenceInDays(new Date(), publishedAt) > viewFreezeDays;
+      const isFrozen =
+        differenceInDays(new Date(), publishedAt) > effectiveFreezeDays;
 
       const viewCount = parseStatNumber(video.statistics?.viewCount);
       const likeCount = parseStatNumber(video.statistics?.likeCount);
@@ -317,13 +335,19 @@ export async function syncYouTubePosts(
 }
 
 /**
- * Refresh view counts only for non-frozen YouTube posts.
+ * Refresh view counts only for non-frozen YouTube posts. `viewFreezeDays` is
+ * the caller's SITE-level window; campaign-over-site resolution applies
+ * (lib/view-freeze.ts).
  */
 export async function refreshYouTubeViews(
   connectedAccountId: string,
   accessToken: string,
   viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
 ): Promise<number> {
+  const effectiveFreezeDays = await resolveViewFreezeDaysForAccount(
+    connectedAccountId,
+    viewFreezeDays,
+  );
   const posts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId,
@@ -337,7 +361,7 @@ export async function refreshYouTubeViews(
 
   // Freeze posts that just crossed the freeze threshold
   const toFreeze = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
+    (p) => differenceInDays(new Date(), p.postedAt) > effectiveFreezeDays,
   );
   if (toFreeze.length > 0) {
     await prisma.platformPost.updateMany({
@@ -347,7 +371,7 @@ export async function refreshYouTubeViews(
   }
 
   const activePosts = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays,
+    (p) => differenceInDays(new Date(), p.postedAt) <= effectiveFreezeDays,
   );
   if (activePosts.length === 0) return 0;
 
