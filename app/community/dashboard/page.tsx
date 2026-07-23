@@ -422,6 +422,13 @@ export default function CommunityDashboardPage() {
           initialVideos={data.content.topVideos}
           fetchTopVideos={fetchTopVideos}
           scopeLabel="across the community"
+          // Self-heal rung for rows served with NO thumbnail URL (legacy
+          // null-mediaUrl syncs). /api/thumbnail's org-scope guard admits the
+          // community leader for any member's post — the same recovery the
+          // brand dashboard wires through its lens route (parity fix).
+          thumbnailHealUrl={(postId) =>
+            `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
+          }
         />
 
         {/* Latest Posts — the members' newest posts (postedAt desc), NOT
@@ -432,6 +439,9 @@ export default function CommunityDashboardPage() {
           key={`lp-${refreshNonce}`}
           fetchLatestPosts={fetchLatestPosts}
           subtitle="Newest posts across your members · cross-platform copies listed separately"
+          thumbnailHealUrl={(postId) =>
+            `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
+          }
         />
       </div>
     </div>
