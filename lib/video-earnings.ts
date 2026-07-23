@@ -31,6 +31,8 @@ import {
   resolveRowRate,
   computeAggregatePay,
   cpmPayForRate,
+  resolveViewAggregationMode,
+  groupPayViews,
   type ViewBonus,
   type FallbackRate,
   type AggregateVideoInput,
@@ -66,6 +68,11 @@ export interface VideoEarningsCampaign {
   cpmMode?: string | null;
   cpmMinViews?: number | null;
   tierEvaluationMode?: string | null;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  viewAggregationMode?: string | null;
+  /** Stack 2: per-creator-per-cycle retainer config (pay-cycle consumers). */
+  retainerEnabled?: boolean | null;
+  retainerAmount?: Prisma.Decimal | number | null;
 }
 
 /** A PlatformPost row exactly as the consuming routes select it. */
@@ -225,6 +232,9 @@ function attributionFallbackFromCampaign(campaign: VideoEarningsCampaign) {
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
     tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
+    // Stack 2: carried so alignRevenueWithAggregate resolves the SAME
+    // cross-platform view-aggregation mode this breakdown applies.
+    viewAggregationMode: campaign.viewAggregationMode ?? null,
   };
 }
 
@@ -344,6 +354,14 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
         : a,
     );
     const rate = resolveRowRate(best, fallbackRateForPost(best));
+    // Stack 2: the group's PAYABLE views — best-platform max under HIGHEST
+    // (byte-identical to the historical rule), the platform SUM under
+    // COMBINED. Mode resolves from the SAME campaign chain as the rate
+    // fallback; the best row still supplies rate/override/dealKey/postedAt.
+    const payViews = groupPayViews(
+      rows.map((r) => r.viewCount),
+      resolveViewAggregationMode(fallbackCampaignByPostId.get(best.id) ?? campaign),
+    );
     const excluded = rows.some((r) => r.excludeFromEarnings);
     // "Mark Irrelevant" composes with excludeFromEarnings: either flag pays
     // the video $0 and drops its views from the bonus aggregate. Kept separate
@@ -363,7 +381,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     const override = overrideRow?.manualEarningsOverride ?? null;
 
     aggregateInputs.push({
-      bestViews: best.viewCount,
+      bestViews: payViews,
       rate,
       override,
       excluded: payExcluded,
@@ -382,10 +400,10 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       if (override !== null) {
         videoTotal = override;
       } else {
-        if (best.viewCount >= rate.basePayMinViews) {
+        if (payViews >= rate.basePayMinViews) {
           basePay = new Prisma.Decimal(rate.paymentPerVideo);
         }
-        cpmPay = cpmPayForRate(best.viewCount, rate);
+        cpmPay = cpmPayForRate(payViews, rate);
         videoTotal = basePay.plus(cpmPay);
       }
     }
@@ -431,7 +449,9 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
         thumbnail: r.mediaUrl ?? null,
       })),
       bestPlatform: best.platform,
-      views: best.viewCount,
+      // The PAYABLE views (combined sum under COMBINED) — what the tier
+      // matched and the base gate compared, so the display reconciles.
+      views: payViews,
       postedAt: best.postedAt.toISOString(),
       excluded,
       markedIrrelevant,
@@ -453,7 +473,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     built.push({
       row: videoRow,
       contributing: !payExcluded && override === null,
-      bestViews: best.viewCount,
+      bestViews: payViews,
       basePayNum: roundCents(toNum(basePay)),
       alignCpm: attributed.cpm,
       alignTotal: attributed.total,
@@ -572,11 +592,17 @@ export function computeStandardVideoOwnPayCents(
   );
   if (payExcluded) return 0;
   const rate = resolveRowRate(best, fallbackRateFromCampaign(campaign));
+  // Stack 2: payable views follow the campaign's aggregation mode — same
+  // rule as the breakdown, so the captured override-original can't drift.
+  const payViews = groupPayViews(
+    rows.map((r) => r.viewCount),
+    resolveViewAggregationMode(campaign),
+  );
   let base = new Prisma.Decimal(0);
-  if (best.viewCount >= rate.basePayMinViews) {
+  if (payViews >= rate.basePayMinViews) {
     base = new Prisma.Decimal(rate.paymentPerVideo);
   }
-  const cpm = cpmPayForRate(best.viewCount, rate);
+  const cpm = cpmPayForRate(payViews, rate);
   // roundCents → dollars at the 2dp currency contract; ×100 → integer cents.
   return Math.round(roundCents(toNum(base.plus(cpm))) * 100);
 }

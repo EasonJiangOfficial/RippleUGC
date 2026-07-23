@@ -37,6 +37,8 @@ import {
   computeAggregatePay,
   cpmPayForRate,
   resolveRowRate,
+  resolveViewAggregationMode,
+  groupPayViews,
   type AggregateVideoInput,
   type FallbackRate,
   type RateSnapshotRow,
@@ -227,6 +229,8 @@ interface CampaignPayFallback {
   readonly cpmMode: string;
   readonly cpmMinViews: number | null;
   readonly tierEvaluationMode: string;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  readonly viewAggregationMode?: string | null;
 }
 
 interface ResolvedPostRate {
@@ -477,8 +481,17 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
       const av = a.viewCount ?? 0;
       return bv > av || (bv === av && b.id > a.id) ? b : a;
     });
+    // Stack 2: payable views — best-platform max under HIGHEST
+    // (byte-identical), the group's platform SUM under COMBINED. Mode
+    // resolves from the SAME campaign chain as the rate fallback.
+    const payViews = groupPayViews(
+      group.map((r) => r.viewCount ?? 0),
+      resolveViewAggregationMode(
+        options.fallbackCampaignForRow?.(best) ?? campaign,
+      ),
+    );
     const input: AggregateVideoInput = {
-      bestViews: best.viewCount ?? 0,
+      bestViews: payViews,
       rate: resolveRowRate(best, fallbackForRow(best)),
       dealKey: best.id,
       override:

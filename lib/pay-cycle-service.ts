@@ -5,6 +5,8 @@ import { toNum, toNumOrNull } from "@/lib/money";
 import {
   resolveRowRate,
   computeAggregatePay,
+  resolveViewAggregationMode,
+  groupPayViews,
   type ViewBonus,
   type FallbackRate,
   type AggregateVideoInput,
@@ -55,6 +57,10 @@ export const payCycleEarningsCampaignSelect = {
   cpmMode: true,
   cpmMinViews: true,
   tierEvaluationMode: true,
+  // Stack 2: cross-platform view aggregation policy + per-creator retainer.
+  viewAggregationMode: true,
+  retainerEnabled: true,
+  retainerAmount: true,
 } as const;
 
 type BrandScopedVideoEarningsPostRow = VideoEarningsPostRow & {
@@ -71,7 +77,27 @@ export interface LivePayCycleOwedEntry {
   basePay: number;
   bonusPay: number;
   cpmPay: number;
+  /** Per-cycle retainer (stack 2) — own line, additive on totalPay. */
+  retainerPay: number;
   totalPay: number;
+}
+
+/**
+ * The campaign's active retainer amount as a Decimal, or null when the
+ * retainer lane is off (disabled, unset, or non-positive). Shared by the
+ * live-owed preview and the persisting compute core so the two can never
+ * disagree about when the lane is active.
+ */
+function activeRetainerAmount(
+  campaign: Pick<VideoEarningsCampaign, "retainerEnabled" | "retainerAmount">,
+): Prisma.Decimal | null {
+  if (campaign.retainerEnabled !== true) return null;
+  const amount = toNum(campaign.retainerAmount ?? null);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  return new Prisma.Decimal(amount).toDecimalPlaces(
+    2,
+    Prisma.Decimal.ROUND_HALF_UP,
+  );
 }
 
 function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate {
@@ -183,8 +209,49 @@ export async function calculateLivePayCycleOwedEntries(params: {
       basePay: breakdown.bonus.basePay,
       bonusPay: breakdown.bonus.amount,
       cpmPay: breakdown.cpm.amount,
+      retainerPay: 0,
       totalPay: breakdown.totalEarnings,
     });
+  }
+
+  // Retainer (stack 2): every ACTIVE roster member (BrandMembership) earns
+  // the campaign's fixed per-cycle amount — INCLUDING creators with zero
+  // posted videos, who get a fresh zero-video entry here. Mirrors the
+  // authoritative compute core (computePayCycleEntryValues) so this live
+  // preview shows the same number the close will pay. No proration (owner
+  // ruling): full amount regardless of when the creator joined.
+  const retainer = activeRetainerAmount(params.campaign);
+  if (retainer !== null) {
+    const memberships = await prisma.brandMembership.findMany({
+      where: {
+        brandId: params.brandId,
+        ...(params.creatorIds ? { creatorId: { in: params.creatorIds } } : {}),
+      },
+      select: { creatorId: true },
+    });
+    const retainerNum = toNum(retainer);
+    for (const m of memberships) {
+      // Self-payment guard parity with the video loop above.
+      if (m.creatorId === params.brandId) continue;
+      const existing = entries.get(m.creatorId);
+      if (existing) {
+        existing.retainerPay = retainerNum;
+        // Whole-cent add on two already-2dp numbers (no float drift).
+        existing.totalPay =
+          Math.round((existing.totalPay + retainerNum) * 100) / 100;
+      } else {
+        entries.set(m.creatorId, {
+          creatorId: m.creatorId,
+          videoCount: 0,
+          totalViews: 0,
+          basePay: 0,
+          bonusPay: 0,
+          cpmPay: 0,
+          retainerPay: retainerNum,
+          totalPay: retainerNum,
+        });
+      }
+    }
   }
 
   return entries;
@@ -233,6 +300,8 @@ interface ComputedPayCycleEntry {
   basePay: Prisma.Decimal;
   bonusPay: Prisma.Decimal;
   cpmPay: Prisma.Decimal;
+  /** Per-cycle retainer (stack 2) — own line, additive on totalPay. */
+  retainerPay: Prisma.Decimal;
   totalPay: Prisma.Decimal;
 }
 
@@ -433,6 +502,11 @@ async function computePayCycleEntryValues(
     // a snapshot). Used only to pick the cycle's bonus-tier table from the
     // chronologically-latest video — the "latest deal" — deterministically.
     postedAt: Date | null;
+    // Stack 2: the campaign's cross-platform view-aggregation policy, resolved
+    // from the SAME campaign chain as the rate fallback (row's account
+    // campaign → post campaign → cycle campaign). HIGHEST = best-platform max
+    // (today); COMBINED = sum the group's platform views.
+    aggregationMode: ReturnType<typeof resolveViewAggregationMode>;
   }
   const creatorVideoGroups = new Map<string, Map<string, VideoRow[]>>();
   for (const post of posts) {
@@ -478,6 +552,9 @@ async function computePayCycleEntryValues(
           (row?.excludeFromEarnings ?? false) ||
           (row?.markedIrrelevantAt ?? null) !== null,
         postedAt: row?.postedAt ?? null,
+        aggregationMode: resolveViewAggregationMode(
+          row?.connectedAccount?.campaign ?? post.campaign ?? campaign,
+        ),
       });
     }
     // Posts sharing a unifiedVideoId (the same video cross-posted as separate
@@ -535,7 +612,13 @@ async function computePayCycleEntryValues(
           : a,
       );
       videoInputs.push({
-        bestViews: best.viewCount,
+        // Stack 2: the PAYABLE views — best-platform max under HIGHEST
+        // (byte-identical to the historical rule), the group's platform SUM
+        // under COMBINED. The best row still supplies rate/override/dealKey.
+        bestViews: groupPayViews(
+          rows.map((r) => r.viewCount),
+          best.aggregationMode,
+        ),
         rate: best.rate,
         // A manual override on ANY of the video's platform rows sets its pay.
         // A BRAND-set override outranks a SELF/legacy one when a matched group
@@ -560,6 +643,8 @@ async function computePayCycleEntryValues(
       totalViews: agg.totalViews,
       basePay: agg.basePay,
       bonusPay: agg.bonusPay,
+      // Retainer applied AFTER this loop (roster-wide, not per-video).
+      retainerPay: new Prisma.Decimal(0),
       // CPM earnings are their own entry line (never folded into basePay /
       // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
       // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
@@ -579,6 +664,47 @@ async function computePayCycleEntryValues(
       // spurious DEBIT_DRIFT that would fail-CLOSE a legitimate Wise close.
       totalPay: agg.totalPay.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
     });
+  }
+
+  // ─── Retainer (stack 2) ────────────────────────────────────────────────────
+  // Owner rulings: a fixed per-creator-per-cycle amount for every ACTIVE
+  // member of the brand's roster at compute time — the SAME membership source
+  // the payments page lists creators from (BrandMembership, brandId-scoped).
+  // Zero-post members get a fresh zero-video entry (they still earn it at
+  // close); posting members get it ADDED on top of video earnings. No
+  // proration: a mid-cycle join earns the full amount. Runs in this shared
+  // compute core so the funding preview and the close agree BY CONSTRUCTION,
+  // and the minted entries flow through the same PayCycleEntry → Payment rows
+  // as everything else (no special dispatch path). Campaigns without an
+  // active retainer never even query the roster — byte-identical to today.
+  const retainer = activeRetainerAmount(campaign);
+  if (retainer !== null) {
+    const memberships = await db.brandMembership.findMany({
+      where: { brandId: payCycle.brandId },
+      select: { creatorId: true },
+    });
+    for (const m of memberships) {
+      // Self-payment guard parity (dual-account F1): never mint an entry for
+      // the brand's own id, even if a membership row leaked one.
+      if (m.creatorId === payCycle.brandId) continue;
+      const existing = result.get(m.creatorId);
+      if (existing) {
+        existing.retainerPay = retainer;
+        existing.totalPay = existing.totalPay
+          .plus(retainer)
+          .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      } else {
+        result.set(m.creatorId, {
+          videoCount: 0,
+          totalViews: 0,
+          basePay: new Prisma.Decimal(0),
+          bonusPay: new Prisma.Decimal(0),
+          cpmPay: new Prisma.Decimal(0),
+          retainerPay: retainer,
+          totalPay: retainer,
+        });
+      }
+    }
   }
 
   return result;
@@ -622,6 +748,7 @@ export async function calculatePayCycleEntries(
         basePay: v.basePay,
         bonusPay: v.bonusPay,
         cpmPay: v.cpmPay,
+        retainerPay: v.retainerPay,
         totalPay: v.totalPay,
       },
       create: {
@@ -632,6 +759,7 @@ export async function calculatePayCycleEntries(
         basePay: v.basePay,
         bonusPay: v.bonusPay,
         cpmPay: v.cpmPay,
+        retainerPay: v.retainerPay,
         totalPay: v.totalPay,
       },
     });
