@@ -544,12 +544,14 @@ export async function runWiseBatchPayout(args: {
   if (eligible.length === 0) return; // only skipped/detached rows (now reverted)
 
   // C2 (spec 3.1 / launch-gate.ts): FRESH launch-gate recheck at the execution boundary.
-  // A brand REMOVED from the per-brand Wise allowlist AFTER close (it was allowlisted when
-  // the cycle stamped WISE_BATCH, then de-launched) must send NOTHING now — matching the
-  // documented "runWiseBatchPayout consults the allowlist / refuses batch" contract. Halt
-  // like the auto-batch kill switch below: leave the eligible rows provider=WISE PENDING
-  // (recoverable via the operator retry once re-allowlisted), record ONE alert, return. The
-  // G1 un-stamp above already reverted ineligible rows regardless.
+  // The Wise allowlist is an OPTIONAL restriction (owner decision 2026-07-22): an EMPTY
+  // allowlist clears EVERY brand, so this recheck only refuses when a NON-EMPTY allowlist
+  // EXCLUDES the brand (it was cleared when the cycle stamped WISE_BATCH, then a restriction
+  // that omits it was added). Such a brand must send NOTHING now — matching the documented
+  // "runWiseBatchPayout consults the allowlist / refuses batch" contract. Halt like the
+  // auto-batch kill switch below: leave the eligible rows provider=WISE PENDING (recoverable
+  // via the operator retry once re-allowlisted), record ONE alert, return. The G1 un-stamp
+  // above already reverted ineligible rows regardless.
   try {
     await assertPayoutLaunchAllowed(brandId, "WISE");
   } catch (err) {

@@ -11,7 +11,7 @@
  * campaign never refetches. This locks the contract so it can't regress.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireSession = vi.fn();
 vi.mock("@/lib/session", () => ({
@@ -658,5 +658,78 @@ describe("post-for-me/callback — H3 catch-branch axios status+body logging", (
       "boom",
     );
     expect(body).toContain("error=post_for_me_failed");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Session-absent: this is the single largest silent-failure surface. The PFM
+ * callback is the path EVERY non-reviewer takes, and it used to `return error`
+ * verbatim — a bare JSON 401 that leaves the tab on `{"error":"Unauthorized"}`
+ * ("nothing happens"). It must now degrade gracefully, transport-aware.
+ * ------------------------------------------------------------------ */
+describe("post-for-me/callback — session absent degrades gracefully (no bare 401)", () => {
+  function sessionAbsent() {
+    return {
+      session: null,
+      userId: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  function reqWithCookie(cookie: string): NextRequest {
+    return new NextRequest(
+      "https://app.example.com/api/oauth/post-for-me/callback",
+      { headers: { cookie } },
+    );
+  }
+
+  beforeEach(() => {
+    mockParsePfmCallbackParams.mockReturnValue({
+      platformParam: "INSTAGRAM",
+      campaignIdRaw: "camp_9",
+      returnUrlBase: "/accounts",
+      providerAccountIds: [],
+      isExplicitFailure: false,
+      providerError: null,
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("redirect transport → 302 to /login, resuming the SAME connect (campaignId + transport)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    const res = await GET(reqWithCookie("oauth_transport=redirect"));
+    expect(res.status).not.toBe(401);
+    expect([302, 303, 307]).toContain(res.status);
+    const loc = res.headers.get("location")!;
+    expect(loc).toContain("/login");
+    // callbackUrl resumes /api/oauth/instagram with the campaign + transport it
+    // carried, not a bare account-level restart.
+    const callbackUrl = decodeURIComponent(
+      new URL(loc).searchParams.get("callbackUrl") ?? "",
+    );
+    expect(callbackUrl).toContain("/api/oauth/instagram");
+    expect(callbackUrl).toContain("campaignId=camp_9");
+    expect(callbackUrl).toContain("transport=redirect");
+  });
+
+  it("popup transport → HTML bridge posting session_expired (NOT a bare JSON 401)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    const res = await GET(reqWithCookie("oauth_transport=popup"));
+    expect(res.headers.get("content-type")).toContain("text/html");
+    const body = await res.text();
+    expect(body).toContain("session_expired");
+    expect(body).not.toContain('"error":"Unauthorized"');
+  });
+
+  it("logs evt=oauth_failure branch=session_absent", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockRequireSession.mockResolvedValueOnce(sessionAbsent());
+    await GET(reqWithCookie("oauth_transport=redirect"));
+    const logged = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(logged).toContain("oauth_failure");
+    expect(logged).toContain("session_absent");
   });
 });

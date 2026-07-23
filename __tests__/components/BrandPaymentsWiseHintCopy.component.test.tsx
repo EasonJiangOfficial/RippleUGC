@@ -1,25 +1,27 @@
 // @vitest-environment jsdom
 /**
- * Brand Payments page — Wise-rail prerequisite hint copy + disabled-toggle marker.
+ * Brand Payments page — Wise-rail selector copy + connect-first affordance.
  *
- * TRUTHFULNESS CONTRACT (this is the invariant these tests defend):
- * Wise automated payouts are hard-disabled app-wide (PAYOUT_INTEGRATIONS_ENABLED
- * = false in components/brand/PaymentIntegrationsCard.tsx). There is NO UI path
- * that connects Wise. Therefore the payments page must NOT instruct the brand to
- * "select", "connect", or "set up" Wise — every such affordance would be a lie.
+ * TRUTHFULNESS CONTRACT (post-launch — this INVERTS the pre-launch invariant that
+ * this suite used to defend):
+ * Wise automated payouts are LAUNCHED (the two Wise SiteSettings switches are the
+ * gate; an empty allowlist means every brand). There is now a real UI path to
+ * connect Wise, so the payments page MUST NOT say "coming soon" / "aren't live
+ * yet". An unconnected brand is one connect step away — the Wise chip is
+ * ACTIONABLE ("· Connect Wise first") and the caption is an accurate invitation.
  *
- * The hint under the payout-rail toggle now states the coming-soon reality
- * (tone-matched to the card's own "Automated PayPal and Wise payouts are not
- * live yet" copy), and the greyed Wise toggle carries a "· Coming soon" marker
- * so its disabled state is self-explanatory.
- *
- * Gating is unchanged: the hint shows when !hasConnectedWise && payoutMethod
- * !== "WISE", both sourced from GET /api/brand/payout-method.
+ * States (all sourced from GET /api/brand/payout-method):
+ *   • STRIPE_CONNECT + !hasConnectedWise → invitation caption + "· Connect Wise
+ *     first" chip marker; clicking the chip deep-links to the connect card
+ *     (reveal + scroll) instead of PATCHing an un-selectable rail.
+ *   • hasConnectedWise → invitation + marker gone (chip selectable).
+ *   • WISE selected + !hasConnectedWise → amber points at the connect card above
+ *     and keeps the manual-payout warning (no "not live" language).
  *
  * Deterministic: all network stubbed via a controllable payout-method mock.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { ToastProvider } from "@/lib/toast-context";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import BrandPaymentsPage from "@/app/brand/payments/page";
@@ -59,25 +61,29 @@ vi.mock("framer-motion", () => {
   };
 });
 
-// The truthful coming-soon copy now shown under the toggle.
-const COMING_SOON_HINT =
-  "Wise payouts aren't live yet — coming soon you'll pay creators from your own Wise balance.";
-// The "· Coming soon" marker appended to the greyed, unconnected Wise toggle.
-const TOGGLE_MARKER = "· Coming soon";
-// Prior copies that must NEVER appear again — both round-1's action-instructing
-// copy and the original "card above" copy. Both are lies now (no connect path).
-const ROUND1_HINT =
-  "Select Wise below — the card above becomes the Wise connect card, and creators are paid from your Wise balance.";
-const ORIGINAL_HINT =
-  "Connect Wise in the card above to pay creators from your Wise balance.";
+// The accurate post-launch invitation now shown under the toggle (the caption is
+// split by a "connect Wise" button, so match a stable substring).
+const INVITATION_CAPTION = /Pay creators from your own Wise balance/i;
+// The "· Connect Wise first" marker appended to the unconnected, actionable Wise chip.
+const CONNECT_FIRST_MARKER = "· Connect Wise first";
+// The launch-truthful amber shown when WISE is selected but not yet connected.
+const AMBER_CONNECT_ABOVE =
+  /Connect your Wise account above to enable batch payouts/i;
+// Copies that must NEVER appear again — every pre-launch "coming soon" affordance
+// is a lie now that Wise is live and connectable.
+const RETIRED_COMING_SOON = /coming soon/i;
+const RETIRED_NOT_LIVE = /aren['’]t live yet/i;
 
 interface PayoutMethodBody {
   method: "STRIPE_CONNECT" | "WISE";
   hasConnectedWise: boolean;
   hasActiveConnectFunding: boolean;
+  wisePayoutsEnabled?: boolean;
+  stripeConnectEnabled?: boolean;
 }
 
 let payoutMethodBody: PayoutMethodBody;
+let fetchSpy: ReturnType<typeof stubFetch>;
 
 function stubFetch() {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -96,6 +102,7 @@ function stubFetch() {
       });
     }
     if (url.startsWith("/api/brand/pay-cycles")) return json([]);
+    if (url.startsWith("/api/brand/integrations")) return json({});
     if (url.startsWith("/api/brand/creators")) return json({ creators: [] });
     if (url.startsWith("/api/stripe/connect/funding-source")) {
       return json({ error: "Not found" });
@@ -114,7 +121,10 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", stubFetch());
+  // jsdom has no scrollIntoView — the "Connect Wise first" deep-link calls it.
+  Element.prototype.scrollIntoView = vi.fn();
+  fetchSpy = stubFetch();
+  vi.stubGlobal("fetch", fetchSpy);
 });
 
 afterEach(() => {
@@ -122,8 +132,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("BrandPaymentsPage — Wise hint copy (truthful coming-soon)", () => {
-  it("renders the coming-soon copy — and NONE of the retired action copies — when STRIPE_CONNECT is selected and Wise isn't connected", async () => {
+describe("BrandPaymentsPage — Wise selector copy (post-launch, truthful)", () => {
+  it("renders the invitation caption + '· Connect Wise first' marker — and NO 'coming soon' / 'not live' — when STRIPE_CONNECT is selected and Wise isn't connected", async () => {
     payoutMethodBody = {
       method: "STRIPE_CONNECT",
       hasConnectedWise: false,
@@ -131,12 +141,13 @@ describe("BrandPaymentsPage — Wise hint copy (truthful coming-soon)", () => {
     };
     renderPage();
 
-    expect(await screen.findByText(COMING_SOON_HINT)).toBeInTheDocument();
-    expect(screen.queryByText(ROUND1_HINT)).not.toBeInTheDocument();
-    expect(screen.queryByText(ORIGINAL_HINT)).not.toBeInTheDocument();
+    expect(await screen.findByText(INVITATION_CAPTION)).toBeInTheDocument();
+    expect(screen.getByText(CONNECT_FIRST_MARKER)).toBeInTheDocument();
+    expect(screen.queryByText(RETIRED_COMING_SOON)).not.toBeInTheDocument();
+    expect(screen.queryByText(RETIRED_NOT_LIVE)).not.toBeInTheDocument();
   });
 
-  it("hides the hint once Wise is connected, even while STRIPE_CONNECT stays selected", async () => {
+  it("hides the invitation + marker once Wise is connected, even while STRIPE_CONNECT stays selected", async () => {
     payoutMethodBody = {
       method: "STRIPE_CONNECT",
       hasConnectedWise: true,
@@ -144,16 +155,14 @@ describe("BrandPaymentsPage — Wise hint copy (truthful coming-soon)", () => {
     };
     renderPage();
 
-    // Let the payout-method fetch resolve and settle before asserting absence.
     await waitFor(() =>
       expect(screen.getByText("Stripe (bank auto-debit)")).toBeInTheDocument(),
     );
-    expect(screen.queryByText(COMING_SOON_HINT)).not.toBeInTheDocument();
-    expect(screen.queryByText(ROUND1_HINT)).not.toBeInTheDocument();
-    expect(screen.queryByText(ORIGINAL_HINT)).not.toBeInTheDocument();
+    expect(screen.queryByText(INVITATION_CAPTION)).not.toBeInTheDocument();
+    expect(screen.queryByText(CONNECT_FIRST_MARKER)).not.toBeInTheDocument();
   });
 
-  it("hides the hint once WISE is the selected payout method", async () => {
+  it("hides the invitation caption once WISE is the selected payout method", async () => {
     payoutMethodBody = {
       method: "WISE",
       hasConnectedWise: false,
@@ -164,14 +173,12 @@ describe("BrandPaymentsPage — Wise hint copy (truthful coming-soon)", () => {
     await waitFor(() =>
       expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
     );
-    expect(screen.queryByText(COMING_SOON_HINT)).not.toBeInTheDocument();
-    expect(screen.queryByText(ROUND1_HINT)).not.toBeInTheDocument();
-    expect(screen.queryByText(ORIGINAL_HINT)).not.toBeInTheDocument();
+    expect(screen.queryByText(INVITATION_CAPTION)).not.toBeInTheDocument();
   });
 });
 
-describe("BrandPaymentsPage — truthfulness invariant (no Wise action affordance)", () => {
-  it("renders NO element instructing a Wise action in the !hasConnectedWise state", async () => {
+describe("BrandPaymentsPage — connect-first affordance (launch inverts the old 'no Wise action' invariant)", () => {
+  it("clicking the unconnected 'Connect Wise first' chip deep-links to connect — it does NOT PATCH the rail to WISE", async () => {
     payoutMethodBody = {
       method: "STRIPE_CONNECT",
       hasConnectedWise: false,
@@ -179,21 +186,24 @@ describe("BrandPaymentsPage — truthfulness invariant (no Wise action affordanc
     };
     renderPage();
 
-    // Wait for the page to settle (coming-soon hint present).
-    expect(await screen.findByText(COMING_SOON_HINT)).toBeInTheDocument();
+    const chip = await screen.findByRole("button", {
+      name: /Wise \(batch payout\)/,
+    });
+    fireEvent.click(chip);
 
-    // No action-instructing Wise copy anywhere on the rendered page. Wise cannot
-    // be connected via any UI path, so any "select/connect/set up Wise" is a lie.
-    expect(screen.queryByText(/set\s*up\s+wise/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/select\s+wise/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/connect\s+wise/i)).not.toBeInTheDocument();
+    // The chip scrolls the brand to the connect card; it must NOT attempt to save
+    // a rail the server would reject (WISE requires a connected integration).
+    const patchedWise = fetchSpy.mock.calls.some(([url, init]) => {
+      const u = typeof url === "string" ? url : String(url);
+      return (
+        u.startsWith("/api/brand/payout-method") &&
+        (init as RequestInit | undefined)?.method === "PATCH"
+      );
+    });
+    expect(patchedWise).toBe(false);
   });
 
-  it("renders NO Wise-action instruction in the WISE-selected + !hasConnectedWise amber banner state, but keeps the manual-payout warning", async () => {
-    // Reachable only via legacy/seed/API data: payoutMethod is WISE while Wise is
-    // not connected (no UI can produce this, integration is hard-disabled). The
-    // amber banner that warns a close will fall to manual payout must NOT instruct
-    // the brand to connect/select/set up Wise — that would be an unfulfillable lie.
+  it("keeps the manual-payout warning (and points at the connect card) in the WISE-selected + !hasConnectedWise state, with no 'not live' copy", async () => {
     payoutMethodBody = {
       method: "WISE",
       hasConnectedWise: false,
@@ -201,25 +211,21 @@ describe("BrandPaymentsPage — truthfulness invariant (no Wise action affordanc
     };
     renderPage();
 
-    // Let the WISE-selected page settle (the payout toggle is present).
     await waitFor(() =>
       expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
     );
 
+    expect(screen.getByText(AMBER_CONNECT_ABOVE)).toBeInTheDocument();
     // The operational warning must survive: a close leaves payments for manual payout.
     expect(
       screen.getByText(/leave payments for manual payout/i),
     ).toBeInTheDocument();
-
-    // No action-instructing Wise copy anywhere on the rendered page.
-    expect(screen.queryByText(/set\s*up\s+wise/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/select\s+wise/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/connect\s+wise/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(RETIRED_NOT_LIVE)).not.toBeInTheDocument();
   });
 });
 
-describe("BrandPaymentsPage — Wise toggle coming-soon marker", () => {
-  it("shows the '· Coming soon' marker on the greyed Wise toggle when Wise isn't connected", async () => {
+describe("BrandPaymentsPage — Wise chip connect-first marker", () => {
+  it("shows the '· Connect Wise first' marker on the actionable Wise chip when Wise isn't connected", async () => {
     payoutMethodBody = {
       method: "STRIPE_CONNECT",
       hasConnectedWise: false,
@@ -227,15 +233,14 @@ describe("BrandPaymentsPage — Wise toggle coming-soon marker", () => {
     };
     renderPage();
 
-    await waitFor(() =>
-      expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
-    );
-    // Exact "· Coming soon" (with middot) is our toggle marker; distinct from the
-    // PaymentIntegrationsCard "Coming soon" badge (which isn't rendered here).
-    expect(screen.getByText(TOGGLE_MARKER)).toBeInTheDocument();
+    const chip = await screen.findByRole("button", {
+      name: /Wise \(batch payout\)/,
+    });
+    expect(chip).toBeEnabled();
+    expect(screen.getByText(CONNECT_FIRST_MARKER)).toBeInTheDocument();
   });
 
-  it("does NOT show the toggle marker once Wise is connected", async () => {
+  it("does NOT show the marker once Wise is connected", async () => {
     payoutMethodBody = {
       method: "STRIPE_CONNECT",
       hasConnectedWise: true,
@@ -246,6 +251,6 @@ describe("BrandPaymentsPage — Wise toggle coming-soon marker", () => {
     await waitFor(() =>
       expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
     );
-    expect(screen.queryByText(TOGGLE_MARKER)).not.toBeInTheDocument();
+    expect(screen.queryByText(CONNECT_FIRST_MARKER)).not.toBeInTheDocument();
   });
 });

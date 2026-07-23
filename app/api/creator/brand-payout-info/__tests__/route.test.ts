@@ -14,6 +14,9 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     upsert: vi.fn(),
   },
+  creatorPayoutInfoHistory: {
+    create: vi.fn(async () => ({ id: "h-1" })),
+  },
   user: {
     findMany: vi.fn(),
   },
@@ -21,6 +24,29 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
   },
 }));
+
+// S1: an admin acting-AS a creator must be blocked before any decrypt/write.
+const mockGuardImpersonation = vi.hoisted(() =>
+  vi.fn<() => Promise<Response | null>>(async () => null),
+);
+
+// Deterministic fingerprint so "same destination → same fingerprint" (no change) and
+// "different destination → different fingerprint" (change) are both provable.
+const mockFingerprint = vi.hoisted(() =>
+  vi.fn(
+    (d: {
+      method: string;
+      paypalEmail?: string;
+      wiseEmail?: string;
+      wisePaymentLink?: string;
+    }) =>
+      `fp(${d.method}:${d.paypalEmail ?? ""}:${d.wiseEmail ?? ""}:${d.wisePaymentLink ?? ""})`,
+  ),
+);
+
+const mockCreateNotification = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => ({ ok: true })),
+);
 
 const mockEncrypt = vi.hoisted(() => vi.fn((plaintext: string) => `enc(${plaintext})`));
 const mockDecrypt = vi.hoisted(() =>
@@ -43,6 +69,19 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/encrypt", () => ({
   encrypt: (...args: unknown[]) => mockEncrypt(...(args as [string])),
   decrypt: (...args: unknown[]) => mockDecrypt(...(args as [string])),
+}));
+
+vi.mock("@/lib/admin/impersonation", () => ({
+  guardAdminImpersonation: () => mockGuardImpersonation(),
+}));
+
+vi.mock("@/lib/payout/recipient-fingerprint", () => ({
+  recipientFingerprint: (...a: unknown[]) =>
+    mockFingerprint(...(a as [Parameters<typeof mockFingerprint>[0]])),
+}));
+
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...a: unknown[]) => mockCreateNotification(...a),
 }));
 
 // ── Import under test (after mocks) ────────────────────────────────────────
@@ -85,6 +124,7 @@ function auth(userId = "creator-1") {
 describe("GET /api/creator/brand-payout-info", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -193,6 +233,18 @@ describe("GET /api/creator/brand-payout-info", () => {
     expect(byId["brand-C"]).toBe("Brand"); // falls back to default
   });
 
+  it("S1: an admin acting-AS a creator is 403'd and NEVER decrypts destinations", async () => {
+    auth("creator-1");
+    mockGuardImpersonation.mockResolvedValue(
+      new Response(JSON.stringify({ error: "impersonation" }), { status: 403 }),
+    );
+
+    const res = await GET(getReq());
+    expect(res.status).toBe(403);
+    expect(mockPrisma.creatorPayoutInfo.findMany).not.toHaveBeenCalled();
+    expect(mockDecrypt).not.toHaveBeenCalled();
+  });
+
   it("decryption round-trip: encrypted details → returned as parsed JSON object", async () => {
     auth("creator-1");
     const plaintext = JSON.stringify({ paypalEmail: "bob@x.com" });
@@ -219,6 +271,7 @@ describe("GET /api/creator/brand-payout-info", () => {
 describe("POST /api/creator/brand-payout-info", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -232,6 +285,83 @@ describe("POST /api/creator/brand-payout-info", () => {
       }),
     );
     expect(res.status).toBe(401);
+  });
+
+  it("S1: an admin acting-AS a creator is 403'd BEFORE any write (no membership read, no upsert)", async () => {
+    auth("creator-1");
+    mockGuardImpersonation.mockResolvedValue(
+      new Response(JSON.stringify({ error: "impersonation" }), { status: 403 }),
+    );
+
+    const res = await POST(
+      postReq({
+        brandId: "brand-A",
+        method: "PAYPAL",
+        details: { paypalEmail: "x@x.com" },
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(mockPrisma.brandMembership.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorPayoutInfo.upsert).not.toHaveBeenCalled();
+  });
+
+  it("S1/inv2: a destination CHANGE writes a CreatorPayoutInfoHistory row (CREATOR actor, old+new fingerprints) and notifies creator AND brand", async () => {
+    auth("creator-1");
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      method: "PAYPAL",
+      details: `enc(${JSON.stringify({ paypalEmail: "old@x.com" })})`,
+    });
+    mockPrisma.creatorPayoutInfo.upsert.mockResolvedValue({ id: "p-1" });
+
+    const res = await POST(
+      postReq({
+        brandId: "brand-A",
+        method: "PAYPAL",
+        details: { paypalEmail: "new@x.com" },
+      }),
+    );
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.creatorPayoutInfoHistory.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        creatorId: "creator-1",
+        brandId: "brand-A",
+        actorType: "CREATOR",
+        realAdminId: null,
+        method: "PAYPAL",
+        oldFingerprint: "fp(PAYPAL:old@x.com::)",
+        newFingerprint: "fp(PAYPAL:new@x.com::)",
+      }),
+    });
+
+    // Both the creator (self) and the brand are notified of the change.
+    const notifiedUserIds = mockCreateNotification.mock.calls.map(
+      (c) => (c[0] as { userId: string }).userId,
+    );
+    expect(notifiedUserIds).toContain("creator-1");
+    expect(notifiedUserIds).toContain("brand-A");
+  });
+
+  it("S1/inv2: an identical re-save (same fingerprint) writes NO history and sends NO notification", async () => {
+    auth("creator-1");
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      method: "PAYPAL",
+      details: `enc(${JSON.stringify({ paypalEmail: "same@x.com" })})`,
+    });
+    mockPrisma.creatorPayoutInfo.upsert.mockResolvedValue({ id: "p-1" });
+
+    const res = await POST(
+      postReq({
+        brandId: "brand-A",
+        method: "PAYPAL",
+        details: { paypalEmail: "same@x.com" },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(mockPrisma.creatorPayoutInfoHistory.create).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
   });
 
   it("returns 403 when caller is not a BrandMembership member", async () => {

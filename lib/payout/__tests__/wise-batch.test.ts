@@ -809,12 +809,14 @@ describe("runWiseBatchPayout — auto-batch kill switch (wiseAutoBatchEnabled)",
 });
 
 describe("runWiseBatchPayout — C2 launch allowlist gate", () => {
-  it("brand NOT in the launch allowlist → ZERO sends, ZERO balance read, ZERO reservation, ONE alert; the G1 revert still ran first", async () => {
+  it("brand NOT in a NON-EMPTY launch allowlist → ZERO sends, ZERO balance read, ZERO reservation, ONE alert; the G1 revert still ran first", async () => {
     wireRows([
       { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
       { id: "pP", creatorId: "cP", amount: "30.00", method: "PAYPAL", wiseEmail: "p@w.com" },
     ]);
-    mockGetPayoutLaunchAllowlist.mockResolvedValue([]); // brand de-launched after close
+    // A NON-EMPTY allowlist that EXCLUDES brand-1 restricts the Wise rails to its members
+    // only (the optional canary tool) → this brand is refused.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["brand-other"]);
 
     await runWiseBatchPayout({ payCycleId: "cycle-1" });
 
@@ -826,6 +828,20 @@ describe("runWiseBatchPayout — C2 launch allowlist gate", () => {
     expect(mockAcquireReservation).not.toHaveBeenCalled();
     expect(sentClaimCalls()).toHaveLength(0);
     expect(alertsWithCode("WISE_BATCH_KILLED_BY_SWITCH")).toHaveLength(1);
+  });
+
+  it("EMPTY launch allowlist → ALL brands allowed: the batch is NOT refused and pays", async () => {
+    wireRows([
+      { id: "pW", creatorId: "cW", amount: "40.00", method: "WISE", wiseEmail: "w@w.com" },
+    ]);
+    // Owner decision (2026-07-22): an empty allowlist means every brand is launched — the
+    // two Wise switches are the only gate. The batch must proceed and send.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
+    expect(alertsWithCode("WISE_BATCH_KILLED_BY_SWITCH")).toHaveLength(0);
   });
 });
 

@@ -19,7 +19,10 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
-import { startOAuthFlow, watchPopupClosed } from "@/lib/oauth-popup";
+import {
+  launchOAuthWithPopupFallback,
+  watchPopupClosed,
+} from "@/lib/oauth-popup";
 import { parseBoundElsewhere } from "@/lib/oauth-connect-helpers";
 import {
   stepListVariants,
@@ -291,8 +294,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         return next;
       });
       setConnecting(platform);
-      const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${campaign.id}`);
-      if (launch.mode === "redirect") return; // page navigates away (mobile)
+      // launchOAuthWithPopupFallback (NOT startOAuthFlow): a BLOCKED desktop
+      // popup (window.open → null) now falls back to the same same-tab redirect
+      // the mobile path uses instead of arming nothing and doing nothing. Both
+      // the mobile redirect and the blocked-popup fallback return mode:redirect
+      // (the page is unloading), so we return early either way.
+      const launch = launchOAuthWithPopupFallback(
+        `/api/oauth/${platform}?campaignId=${campaign.id}`,
+      );
+      if (launch.mode === "redirect") return; // page navigates away
 
       // Primary watchdog: the user closed/cancelled the popup. A cancel emits
       // NO OAuth signal, so — unless a signal has already started the reconcile

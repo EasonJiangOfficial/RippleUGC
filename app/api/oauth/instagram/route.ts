@@ -30,6 +30,18 @@ import {
   safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  setOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import {
+  detectInAppWebview,
+  providerBlocksWebview,
+  webviewOpenInBrowserInterstitial,
+  WEBVIEW_ACK_PARAM,
+} from "@/lib/oauth-webview";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { session, userId, error } = await requireSession();
@@ -59,6 +71,20 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // open-redirect values resolve to null → default /accounts return.
   const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
 
+  // In-app webviews (Instagram/TikTok/Facebook) break third-party OAuth — Meta's
+  // in-app browser mishandles the cross-site cookie dance, so the connect would
+  // dead-end. Intercept BEFORE any provider redirect with an actionable
+  // open-in-your-browser page; `webview_ack=1` is the escape hatch so a
+  // permitting webview is never hard-blocked.
+  if (
+    detectInAppWebview(req.headers.get("user-agent")) &&
+    providerBlocksWebview("instagram") &&
+    searchParams.get(WEBVIEW_ACK_PARAM) !== "1"
+  ) {
+    logOAuthFailure({ branch: "webview_blocked", platform: "instagram", userId });
+    return webviewOpenInBrowserInterstitial(req, "instagram");
+  }
+
   const providerName = resolveProviderForNewConnection({
     adminRole,
     email,
@@ -84,6 +110,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       `[oauth/instagram] routing to provider=${providerName} user=${userId}`,
     );
     const res = NextResponse.redirect(url);
+    // Persist the launcher's transport choice so the callback picks a real 302
+    // (redirect) vs the HTML+postMessage bridge (popup). Absent ⇒ popup.
+    setOAuthTransportCookie(
+      res,
+      normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
+    );
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.

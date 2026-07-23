@@ -69,7 +69,11 @@ export function buildCreatorOnboardingRoadmap(
     },
     {
       id: "drive",
-      title: "Connect Google Drive",
+      // Renamed from "Connect Google Drive" (owner directive 2026-07-22):
+      // PR #924 already renamed the Auto Poster's own CTA to "Connect
+      // posting source" since Google Drive is one posting-source type among
+      // several — this checklist copy was stale.
+      title: "Connect posting source",
       description: "Ripple watches a folder and fills your planner automatically.",
       href: "/posts/create",
       completed: driveDone,

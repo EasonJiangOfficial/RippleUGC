@@ -18,6 +18,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, fireEvent } from "@testing-library/react";
 import {
   UnifiedEarningsChart,
+  UnifiedTooltip,
   UNIFIED_CHART_COLORS,
 } from "@/components/finances/UnifiedEarningsChart";
 import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
@@ -140,5 +141,28 @@ describe("UnifiedEarningsChart", () => {
       <UnifiedEarningsChart data={single} view="projected" onViewChange={() => {}} />,
     );
     expect(container.querySelector(".series-projected")).not.toBeNull();
+  });
+
+  describe("UnifiedTooltip theming (dark-mode contrast)", () => {
+    // Bug: the tooltip card used `bg-white/95 dark:bg-[var(--background)]` —
+    // a hardcoded light background in light mode, and the PAGE's own
+    // background (not an elevated surface) in dark mode, so in dark theme
+    // the tooltip blended into the page behind the chart instead of reading
+    // as a raised card (reported: "invisible" tooltip on /finances). The
+    // house pattern (CampaignViewsChart's Tooltip contentStyle,
+    // CampaignsPageContent's CustomTooltip) uses `var(--surface)` — already
+    // theme-aware, no light/dark split needed.
+    const payload = [{ dataKey: "earnings", value: 12.5, color: "#34d399" }];
+
+    it("uses the theme-aware --surface background, not a hardcoded light color or the page background", () => {
+      const { container } = render(
+        <UnifiedTooltip active payload={payload} label="Jun 1" view="current" />,
+      );
+      const card = container.firstElementChild as HTMLElement;
+      expect(card).not.toBeNull();
+      expect(card.className).toContain("var(--surface)");
+      expect(card.className).not.toMatch(/bg-white/);
+      expect(card.className).not.toContain("var(--background)");
+    });
   });
 });

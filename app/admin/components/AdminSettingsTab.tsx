@@ -546,16 +546,29 @@ export default function AdminSettingsTab({
                 description="Runs once a day at the hour below"
               />
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <SettingField
-                  label="Max creators per run"
-                  value={settingsForm.inspirationMaxScrapePerRun}
-                  onChange={(v) =>
-                    onSetSettingsForm({
-                      ...settingsForm,
-                      inspirationMaxScrapePerRun: v,
-                    })
-                  }
-                />
+                <div>
+                  <SettingField
+                    label="Max creators per run"
+                    value={settingsForm.inspirationMaxScrapePerRun}
+                    onChange={(v) =>
+                      onSetSettingsForm({
+                        ...settingsForm,
+                        inspirationMaxScrapePerRun: v,
+                      })
+                    }
+                  />
+                  {/* Per-run cap, not a rotation-wide total — every tick can
+                      only cover this many oldest-scraped stray creators. If
+                      the stray-creator pool exceeds this number, EVERY tick
+                      saturates it and fires a daily
+                      INSPIRATION_ROTATION_SATURATED alert. Raise this above
+                      the current stray count to clear a persistent warning. */}
+                  <p className="mt-1 text-xs text-themed-dim">
+                    Per run, not total. Raise above your stray-creator count
+                    if you see recurring &quot;rotation saturated&quot;
+                    alerts.
+                  </p>
+                </div>
               </div>
             </SettingsGroup>
 
@@ -753,7 +766,7 @@ export default function AdminSettingsTab({
 
               <div className="mt-4">
                 <SettingTextField
-                  label="Launch allowlist (comma-separated brand ids)"
+                  label="Optional: restrict Wise to specific brand IDs (leave empty to allow all brands)"
                   value={(settingsForm.payoutLaunchAllowlist ?? []).join(", ")}
                   onChange={(v) =>
                     onSetSettingsForm({
@@ -767,9 +780,10 @@ export default function AdminSettingsTab({
                   placeholder="brand_abc123, brand_def456"
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                  Only brands listed here may use ANY Wise rail (automatic or
-                  manual). An EMPTY list means nobody is launched (fail-closed).
-                  Ids are trimmed and de-duped on save.
+                  Leave EMPTY to allow ALL brands to use Wise — the two switches
+                  above are the only gate. Add brand ids ONLY to run a restricted
+                  canary: Wise is then limited to the listed brands and every other
+                  brand is blocked. Ids are trimmed and de-duped on save.
                 </p>
               </div>
             </SettingsGroup>

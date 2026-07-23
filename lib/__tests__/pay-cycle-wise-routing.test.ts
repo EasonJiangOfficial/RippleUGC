@@ -283,19 +283,32 @@ describe("closePayCycle — WISE routing", () => {
     expect(mockPrepareConnect).not.toHaveBeenCalled();
   });
 
-  it("C2: WISE brand NOT in the launch allowlist → LEGACY (no stamp, no enqueue) — fail-closed launch gate", async () => {
+  it("C2: WISE brand NOT in a NON-EMPTY launch allowlist → LEGACY (no stamp, no enqueue) — optional restriction", async () => {
     // The brand is a WISE method with a CONNECTED integration and the auto-batch switch ON,
-    // but it is NOT allowlisted → the launch gate resolves LEGACY_MANUAL, never a batch.
-    mockGetAllowlist.mockResolvedValue([]); // empty allowlist ⇒ nobody launched
+    // but a NON-EMPTY allowlist that EXCLUDES it restricts the Wise rails to its members →
+    // the launch gate resolves LEGACY_MANUAL, never a batch.
+    mockGetAllowlist.mockResolvedValue(["other-brand"]); // non-empty list excluding brand-1
 
     await closePayCycle("cycle-1");
 
     expect(stampProviders()).toHaveLength(0);
     expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
     expect(mockPrepareConnect).not.toHaveBeenCalled();
-    // Fail-closed BEFORE the auto-batch switch / integration probe: neither is consulted.
+    // Resolves LEGACY BEFORE the auto-batch switch / integration probe: neither is consulted.
     expect(mockPrisma.paymentIntegration.findFirst).not.toHaveBeenCalled();
     expect(mockGetWisePayoutsEnabled).not.toHaveBeenCalled();
+  });
+
+  it("C2: WISE brand with an EMPTY launch allowlist → WISE_BATCH (all brands allowed)", async () => {
+    // Owner decision (2026-07-22): an empty allowlist launches EVERY brand; the two Wise
+    // switches are the only gate. A CONNECTED WISE brand still routes to the batch.
+    mockGetAllowlist.mockResolvedValue([]);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toContain("WISE");
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
   });
 
   it("WISE with wisePayoutsEnabled=false → LEGACY (no stamp, no enqueue)", async () => {
