@@ -28,6 +28,7 @@ import {
 } from "@/lib/apify/facebook-posts";
 import { meterUsage } from "@/lib/usage/meter";
 import { userAttributionKey, systemAttributionKey } from "@/lib/usage/attribution";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 
 /**
  * How stale a post's views must be before the Apify path refreshes it. Sized to
@@ -295,6 +296,16 @@ export async function runFacebookMetricsRefresh(
         if (written.count === 1) {
           updatedPostIds.add(postDbId);
           result.postsUpdated++;
+          // View-history heartbeat — only when this write actually carried a
+          // fresh view count (update.viewCount is set only by
+          // buildFacebookMetricsUpdate's own positive-value guard).
+          if (update.viewCount !== undefined) {
+            await appendViewSnapshot(postDbId, {
+              views: update.viewCount,
+              likes: update.likeCount,
+              comments: update.commentCount,
+            });
+          }
         }
       } catch (err) {
         // One bad item never sinks the run.

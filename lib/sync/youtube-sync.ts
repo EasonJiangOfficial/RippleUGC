@@ -13,6 +13,7 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
@@ -249,7 +250,7 @@ export async function syncYouTubePosts(
       const likeCount = parseStatNumber(video.statistics?.likeCount);
       const commentCount = parseStatNumber(video.statistics?.commentCount);
 
-      await prisma.platformPost.upsert({
+      const post = await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
             connectedAccountId,
@@ -293,6 +294,12 @@ export async function syncYouTubePosts(
             ? { viewsFrozen: true }
             : { viewCount, viewsSyncedAt: new Date() }),
         },
+      });
+      // View-history heartbeat — same operation that just wrote viewCount.
+      await appendViewSnapshot(post.id, {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
       });
       synced++;
     } catch (err) {
@@ -367,6 +374,11 @@ export async function refreshYouTubeViews(
         likeCount: stats.likeCount,
         commentCount: stats.commentCount,
       },
+    });
+    await appendViewSnapshot(post.id, {
+      views: stats.viewCount,
+      likes: stats.likeCount,
+      comments: stats.commentCount,
     });
     updated++;
   }

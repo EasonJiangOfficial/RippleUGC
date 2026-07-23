@@ -242,6 +242,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/campaigns/[id]/route.ts": "scoped-by-relation", // scheduledPosts.targets constrained by connectedAccount relation predicate (r4 directive A); single-campaign guard
   "app/api/campaigns/[id]/stats/route.ts": "scoped-by-relation", // single-campaign guard + connectedAccount.campaignId predicates on the platformPost aggregates
   "app/api/campaigns/[id]/videos/[videoId]/route.ts": "scoped-by-relation", // single-campaign guard; accountIds materialized from the authorized campaign's nested connectedAccounts (CONCERN: separate post read = residual finding-3-class window; out of r4 directive-A scope)
+  "app/api/campaigns/[id]/videos/[videoId]/view-history/route.ts": "scoped-by-relation", // byte-identical resolution to the sibling videos/[videoId] route above: single-campaign guard + accountIds from the authorized campaign's nested connectedAccounts
   "app/api/campaigns/[id]/videos/earnings/route.ts": "scoped-by-relation", // single-campaign guard; platformPost read filtered by connectedAccount.campaignId relation
   "app/api/campaigns/[id]/videos/route.ts": "scoped-by-relation", // single-campaign guard; accountIds materialized from the authorized campaign's nested connectedAccounts (CONCERN: separate post read = residual finding-3-class window; out of r4 directive-A scope)
   "app/api/campaigns/connect/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -442,6 +443,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/posts/[id]/retry-target/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/route.ts": "scoped-by-relation", // targets AND engagementSessions both constrained by connectedAccountScopeWhere relation predicate (r4 directive A)
   "app/api/posts/[id]/transcribe/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/posts/[id]/view-history/route.ts": "scoped-by-relation", // mirrors the sibling posts/[id] route's 3-branch ownership resolution (ScheduledPost.userId / UnifiedVideo.userId / PlatformPost.connectedAccount.userId), each gated by scopeControlledCampaignIds under view-as
   "app/api/posts/draft/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/ensure-daily/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/graph-data/route.ts": "scoped-by-relation", // connectedAccountScopeWhere relation predicate ANDed onto BOTH scheduledPost.targets and platformPost reads, plus retained usableTargetsFor post-filter (r4 directive A; post-filter-architecture exception — belt-and-suspenders)
