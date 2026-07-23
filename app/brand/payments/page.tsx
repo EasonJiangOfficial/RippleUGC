@@ -1444,12 +1444,12 @@ export default function BrandCreatorPaymentsPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Pay Cycle */}
-            <GlassCard>
-              <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <Calendar className="h-5 w-5 text-pink-500 dark:text-pink-400" />
+            <GlassCard className="p-4">
+              <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
+                <Calendar className="h-4 w-4 text-pink-500 dark:text-pink-400" />
                 <h2 className="text-base font-semibold text-themed">Pay Cycle</h2>
               </div>
-              <div className="space-y-4">
+              <div className="space-y-3">
                 <div>
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
                     Frequency
@@ -1462,7 +1462,7 @@ export default function BrandCreatorPaymentsPage() {
                         e.target.value as PayCycleFrequency,
                       )
                     }
-                    className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
                   >
                     <option value="NONE">None</option>
                     <option value="WEEKLY">Weekly</option>
@@ -1477,6 +1477,7 @@ export default function BrandCreatorPaymentsPage() {
                     onChange={(days) =>
                       updateSettingsField("payCycleAnchorDays", days)
                     }
+                    dense
                   />
                 )}
                 {paymentSettings.payCycleFrequency === "MONTHLY" && (
@@ -1492,7 +1493,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
                       aria-label="Monthly cycle start day"
                     >
                       {Array.from({ length: 28 }, (_, i) => i + 1).map(
@@ -1524,7 +1525,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
                       aria-label="Weekly cycle start day"
                     >
                       {WEEKDAY_ORDER.map((weekday) => (
@@ -1551,14 +1552,14 @@ export default function BrandCreatorPaymentsPage() {
             </GlassCard>
 
             {/* Payment Structure */}
-            <GlassCard>
-              <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-                <DollarSign className="h-5 w-5 text-amber-500 dark:text-amber-400" />
+            <GlassCard className="p-4">
+              <div className="flex items-center gap-2 mb-4 pb-3 border-b border-themed">
+                <DollarSign className="h-4 w-4 text-amber-500 dark:text-amber-400" />
                 <h2 className="text-base font-semibold text-themed">
                   Payment Structure
                 </h2>
               </div>
-              <div className="space-y-5">
+              <div className="space-y-3">
                 <div className="flex items-start gap-2 text-xs text-themed-dim">
                   <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                   <p>
@@ -1566,7 +1567,7 @@ export default function BrandCreatorPaymentsPage() {
                     forward. Existing videos keep their original rate.
                   </p>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-3 md:grid-cols-2">
                   <div>
                     <label className="block text-sm font-medium text-themed-muted mb-1.5">
                       Base Pay per Video ($)
@@ -1577,6 +1578,7 @@ export default function BrandCreatorPaymentsPage() {
                       step={0.01}
                       value={paymentSettings.paymentPerVideo ?? ""}
                       placeholder="0.00"
+                      className="h-9 px-3 py-1"
                       onChange={(e) =>
                         updateSettingsField(
                           "paymentPerVideo",
@@ -1601,6 +1603,7 @@ export default function BrandCreatorPaymentsPage() {
                           : String(paymentSettings.basePayMinViews)
                       }
                       placeholder="0"
+                      className="h-9 px-3 py-1"
                       onChange={(e) => {
                         const digits = e.target.value.replace(/[^0-9]/g, "");
                         updateSettingsField(
@@ -1613,22 +1616,22 @@ export default function BrandCreatorPaymentsPage() {
                 </div>
 
                 {/* Bonus type — at most ONE of view bonuses / CPM per deal */}
-                <div className="border-t border-themed pt-4">
+                <div className="border-t border-themed pt-3">
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
                     Bonus Type
                   </label>
-                  <p className="text-xs text-themed-dim mb-3">
+                  <p className="text-xs text-themed-dim mb-2">
                     One bonus type per campaign for now. Pick view bonuses or
                     CPM pay on top of base pay, or neither.
                   </p>
                   {bonusType === "BOTH" && (
-                    <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
+                    <div className="mb-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
                       This campaign currently has both view bonuses and CPM
                       pay from before. Existing videos keep paying both, but
                       saving these settings requires choosing one.
                     </div>
                   )}
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus type">
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Bonus type">
                     {(
                       [
                         ["NONE", "None"],
@@ -1669,14 +1672,14 @@ export default function BrandCreatorPaymentsPage() {
 
                 {/* CPM component — exclusive with view bonuses (Bonus Type) */}
                 {(bonusType === "CPM" || bonusType === "BOTH") && (
-                <div className="border-t border-themed pt-4">
+                <div className="border-t border-themed pt-3">
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
                     CPM Pay (per views)
                   </label>
-                  <p className="text-xs text-themed-dim mb-3">
+                  <p className="text-xs text-themed-dim mb-2">
                     Pays per view block, e.g. $2 per 1,000 views.
                   </p>
-                  <div className="grid gap-4 md:grid-cols-3">
+                  <div className="grid gap-3 md:grid-cols-3">
                     <div>
                       <label className="block text-xs text-themed-dim mb-1.5">
                         Rate ($)
@@ -1688,6 +1691,7 @@ export default function BrandCreatorPaymentsPage() {
                         value={paymentSettings.cpmRate ?? ""}
                         placeholder="0.00"
                         aria-label="CPM rate in dollars"
+                        className="h-9 px-3 py-1"
                         onChange={(e) =>
                           updateSettingsField(
                             "cpmRate",
@@ -1708,6 +1712,7 @@ export default function BrandCreatorPaymentsPage() {
                         value={paymentSettings.cpmViewUnit || ""}
                         placeholder="1000"
                         aria-label="CPM view unit"
+                        className="h-9 px-3 py-1"
                         onChange={(e) => {
                           const n = parseInt(e.target.value, 10);
                           updateSettingsField(
@@ -1727,6 +1732,7 @@ export default function BrandCreatorPaymentsPage() {
                         value={paymentSettings.cpmCapViews ?? ""}
                         placeholder="e.g. 500000"
                         aria-label="CPM view cap"
+                        className="h-9 px-3 py-1"
                         onChange={(e) =>
                           updateSettingsField(
                             "cpmCapViews",
@@ -1760,7 +1766,7 @@ export default function BrandCreatorPaymentsPage() {
                                 parseInt(e.target.value) || 0,
                               )
                             }
-                            className="flex-1"
+                            className="flex-1 h-9 px-3 py-1"
                           />
                           <Input
                             type="number"
@@ -1776,7 +1782,7 @@ export default function BrandCreatorPaymentsPage() {
                                 parseFloat(e.target.value) || 0,
                               )
                             }
-                            className="flex-1"
+                            className="flex-1 h-9 px-3 py-1"
                           />
                           <Button
                             type="button"
@@ -1784,6 +1790,7 @@ export default function BrandCreatorPaymentsPage() {
                             variant="ghost"
                             onClick={() => removeCpmTier(i)}
                             aria-label="Remove CPM tier"
+                            className="h-9 w-9"
                           >
                             <Trash2 size={16} className="text-red-400" />
                           </Button>
@@ -1803,7 +1810,7 @@ export default function BrandCreatorPaymentsPage() {
                   </div>
 
                   {/* CPM mode: add on top of base pay vs replace it */}
-                  <div className="mt-4">
+                  <div className="mt-3">
                     <label className="block text-xs text-themed-dim mb-1.5">
                       How CPM combines with base pay
                     </label>
@@ -1837,7 +1844,7 @@ export default function BrandCreatorPaymentsPage() {
 
                   {/* Tier evaluation: how the rate tiers see the creator's
                       period views. Only meaningful when CPM tiers are set. */}
-                  <div className="mt-4">
+                  <div className="mt-3">
                     <label className="block text-xs text-themed-dim mb-1.5">
                       How rate tiers are evaluated
                     </label>
@@ -1901,6 +1908,7 @@ export default function BrandCreatorPaymentsPage() {
                       value={paymentSettings.cpmMinViews ?? ""}
                       placeholder="e.g. 10000"
                       aria-label="CPM starts counting after views"
+                      className="h-9 px-3 py-1"
                       onChange={(e) =>
                         updateSettingsField(
                           "cpmMinViews",
@@ -1916,7 +1924,7 @@ export default function BrandCreatorPaymentsPage() {
 
                 {(bonusType === "VIEW_BONUSES" || bonusType === "BOTH") && (
                 <>
-                <div className="border-t border-themed pt-4">
+                <div className="border-t border-themed pt-3">
                   <label className="block text-sm font-medium text-themed-muted mb-2">
                     View Bonus Mode
                   </label>
@@ -1965,7 +1973,7 @@ export default function BrandCreatorPaymentsPage() {
                               parseInt(e.target.value) || 0,
                             )
                           }
-                          className="flex-1"
+                          className="flex-1 h-9 px-3 py-1"
                         />
                         <Input
                           type="number"
@@ -1980,7 +1988,7 @@ export default function BrandCreatorPaymentsPage() {
                               parseFloat(e.target.value) || 0,
                             )
                           }
-                          className="flex-1"
+                          className="flex-1 h-9 px-3 py-1"
                         />
                         <Button
                           type="button"
@@ -1988,6 +1996,7 @@ export default function BrandCreatorPaymentsPage() {
                           variant="ghost"
                           onClick={() => removeBonus(i)}
                           aria-label="Remove tier"
+                          className="h-9 w-9"
                         >
                           <Trash2 size={16} className="text-red-400" />
                         </Button>
