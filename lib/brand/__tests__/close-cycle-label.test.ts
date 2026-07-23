@@ -356,3 +356,139 @@ describe("resolveCloseCycleState (WISE-DESIGN-SPEC 4.1 table)", () => {
     }
   });
 });
+
+// ─── Per-creator payout rails: MIXED route + split summary ───────────────────
+
+import {
+  railSplitSummaryLine,
+  type RailSplitSummary,
+} from "@/lib/brand/close-cycle-label";
+
+describe("resolveCloseCycleState — MIXED (per-creator rails)", () => {
+  const mixedBase = {
+    route: "MIXED" as const,
+    eligibleCount: 3,
+    totalDebitCents: 15_000,
+    previewError: false,
+  };
+  const lanes = {
+    connectDebitCents: 10_000,
+    connectFundableCount: 2,
+    wiseEligibleTotalCents: 5_000,
+    wiseEligibleCount: 1,
+  };
+
+  it("both lanes moving + sufficient balance → 'Close and Pay Cycle' enabled (mixedReady)", () => {
+    expect(
+      resolveCloseCycleState({
+        ...mixedBase,
+        balanceState: "sufficient",
+        mixed: lanes,
+      }),
+    ).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: true,
+      bodyCopyKey: "mixedReady",
+    });
+  });
+
+  it("wise lane moving + insufficient/unknown balance → DISABLED (fail closed)", () => {
+    for (const balanceState of ["insufficient", "unknown", undefined] as const) {
+      const result = resolveCloseCycleState({
+        ...mixedBase,
+        balanceState,
+        mixed: lanes,
+      });
+      expect(result.enabled).toBe(false);
+      expect(result.bodyCopyKey).toBe("wiseInsufficientOrUnknown");
+    }
+  });
+
+  it("EMPTY wise lane: the balance gate must NOT block a mixed close whose only money is Connect", () => {
+    const result = resolveCloseCycleState({
+      ...mixedBase,
+      balanceState: "unknown",
+      mixed: { ...lanes, wiseEligibleCount: 0, wiseEligibleTotalCents: 0 },
+    });
+    expect(result).toEqual({
+      label: "Close and Pay Cycle",
+      enabled: true,
+      bodyCopyKey: "mixedReady",
+    });
+  });
+
+  it("both lanes zero → 'Close Cycle' (zeroEligible)", () => {
+    expect(
+      resolveCloseCycleState({
+        ...mixedBase,
+        mixed: {
+          connectDebitCents: 0,
+          connectFundableCount: 0,
+          wiseEligibleTotalCents: 0,
+          wiseEligibleCount: 0,
+        },
+      }),
+    ).toEqual({ label: "Close Cycle", enabled: true, bodyCopyKey: "zeroEligible" });
+  });
+
+  it("MIXED without per-lane amounts fails CLOSED (previewError posture)", () => {
+    const result = resolveCloseCycleState({ ...mixedBase });
+    expect(result.enabled).toBe(false);
+    expect(result.bodyCopyKey).toBe("previewError");
+  });
+});
+
+describe("railSplitSummaryLine", () => {
+  it("summarizes a full mixed split", () => {
+    expect(
+      railSplitSummaryLine({ wiseCount: 3, stripeCount: 2, manualCount: 1 }),
+    ).toBe(
+      "Paying 3 creators via Wise and 2 via Stripe; 1 remains for manual payout.",
+    );
+  });
+
+  it("names the auto-payout-off subset", () => {
+    expect(
+      railSplitSummaryLine({
+        wiseCount: 0,
+        stripeCount: 2,
+        manualCount: 3,
+        autoOffCount: 3,
+      }),
+    ).toBe(
+      "Paying 2 creators via Stripe; 3 remain for manual payout (auto payout off).",
+    );
+    expect(
+      railSplitSummaryLine({
+        wiseCount: 1,
+        stripeCount: 0,
+        manualCount: 4,
+        autoOffCount: 2,
+      }),
+    ).toBe(
+      "Paying 1 creator via Wise; 4 remain for manual payout (2 with auto payout off).",
+    );
+  });
+
+  it("all-manual split reads as manual-only", () => {
+    expect(
+      railSplitSummaryLine({ wiseCount: 0, stripeCount: 0, manualCount: 2 }),
+    ).toBe("2 creators remain for manual payout.");
+  });
+
+  it("nothing to summarize → null", () => {
+    expect(
+      railSplitSummaryLine({ wiseCount: 0, stripeCount: 0, manualCount: 0 }),
+    ).toBeNull();
+    expect(railSplitSummaryLine(null)).toBeNull();
+    expect(railSplitSummaryLine(undefined)).toBeNull();
+  });
+
+  it("singular forms are correct", () => {
+    expect(
+      railSplitSummaryLine({ wiseCount: 1, stripeCount: 1, manualCount: 1 } satisfies RailSplitSummary),
+    ).toBe(
+      "Paying 1 creator via Wise and 1 via Stripe; 1 remains for manual payout.",
+    );
+  });
+});

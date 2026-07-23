@@ -31,6 +31,10 @@ const mocks = vi.hoisted(() => ({
     payCycleFunding: { findUnique: vi.fn() },
     connectedPayoutAccount: { findMany: vi.fn() },
     payoutTransfer: { findMany: vi.fn() },
+    // Per-creator rails: rail facts + Wise integration/email probes.
+    user: { findUnique: vi.fn() },
+    paymentIntegration: { findFirst: vi.fn() },
+    creatorPayoutInfo: { findMany: vi.fn() },
   },
 }));
 
@@ -42,6 +46,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 // The flag-ON chip path is covered by connect-status.test.ts.
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
+  // Per-creator rails: resolveRailFacts reads the Wise switch + launch gate.
+  // OFF here keeps the Wise lane unready → no per-creator Wise-email probe.
+  getWisePayoutsEnabled: vi.fn(async () => false),
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -149,6 +157,13 @@ beforeEach(() => {
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.groupBy.mockResolvedValue([]);
+  // Per-creator rails defaults: brand on Stripe default, no Wise integration.
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    brandPayoutMethod: "STRIPE_CONNECT",
+    brandAutoPayoutEnabled: true,
+  });
+  mocks.prisma.paymentIntegration.findFirst.mockResolvedValue(null);
+  mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/brand/pay-cycles/[id]/roster — authz", () => {

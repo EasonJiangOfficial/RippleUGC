@@ -176,6 +176,15 @@ model User {
   /// from the brand's OWN Wise balance. Read FRESH from DB at close-time by the
   /// routing resolver (lib/pay-cycle-service.ts). Meaningless for non-brand rows.
   brandPayoutMethod BrandPayoutMethod @default(STRIPE_CONNECT)
+  /// Brand-level "Auto payout" DEFAULT for cycle close (owner addition 2026-07-22:
+  /// e.g. Axle uses the tool to CALCULATE payouts but pays by hand). When false,
+  /// every creator without their own BrandMembership.autoPayoutOverride lands in
+  /// the manual-payout bucket at close — payments are still calculated and
+  /// materialised, but NOTHING is dispatched to any provider for them. Effective
+  /// per creator = autoPayoutOverride ?? this. Default TRUE (back-compat: every
+  /// existing brand keeps auto-paying exactly as before). Resolved BEFORE any
+  /// rail prerequisite gating. Meaningless for non-brand rows.
+  brandAutoPayoutEnabled Boolean @default(true)
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle:
   /// when false, Roadmap is gone from the org's nav AND not in effect —
   /// leader roadmap routes/pages 403/404, creators lose access to the
@@ -2036,6 +2045,15 @@ model Payment {
   providerEnvironment  ProviderEnvironment?
   recipientFingerprint String?
   payoutInfoVersion    Int?
+  // ─── Per-creator payout rail: frozen close-time resolution ───────────────────
+  // The payout rail THIS payment resolved to inside the close tx
+  // (BrandMembership.payoutRailOverride ?? User.brandPayoutMethod, then gated by
+  // that rail's prerequisites). Stamped ONCE at close and NEVER mutated by any
+  // lane change (mirrors wiseEligibleAtClose's immutability): the Connect prep
+  // scopes its funding plan to railAtClose=CONNECT rows on a MIXED cycle, so a
+  // post-close override flip can never re-partition an already-closed cycle.
+  // NULL for legacy rows closed before this field existed and for ad-hoc payments.
+  railAtClose PayCyclePayoutRoute?
   failureReason    String?       @db.Text
   approvedAt       DateTime?
   sentAt           DateTime?
@@ -2435,6 +2453,22 @@ model BrandMembership {
   statusId String?
   status   MemberStatusDefinition? @relation(fields: [statusId], references: [id], onDelete: SetNull)
 
+  // ─── Per-creator payout rail override (brand-set) ────────────────────────────
+  // How THIS brand pays THIS creator at cycle close, overriding the brand-wide
+  // `User.brandPayoutMethod` default. NULL = inherit the brand default. The
+  // effective rail per payment is `payoutRailOverride ?? brandPayoutMethod`,
+  // and each payment is then gated by ITS rail's full prerequisites exactly as
+  // the rail-level gates work (a rail whose prerequisites fail falls to the
+  // manual payout lane for that payment only). Owner-set only (money-config
+  // seam, PATCH /api/brand/members/[creatorId]/payout-rail).
+  payoutRailOverride BrandPayoutMethod?
+  // Per-creator "Auto payout" override. NULL = inherit the brand-level default
+  // (`User.brandAutoPayoutEnabled`). Effective FALSE puts this creator's payment
+  // in the manual bucket at close BEFORE any rail prerequisite is evaluated —
+  // calculated, materialised, never dispatched to a provider. Owner-set only
+  // (same money-config seam as payoutRailOverride).
+  autoPayoutOverride Boolean?
+
   // ─── Creator progress tracker (leader/manager traffic-light tracker) ─────────
   // A private, org-scoped progress view over each roster creator: a traffic
   // light (health), the program start date, the next milestone, bottleneck
@@ -2681,6 +2715,13 @@ enum PayCyclePayoutRoute {
   CONNECT
   WISE_BATCH
   LEGACY_MANUAL
+  // Per-creator payout rails: a single close can pay some creators via Stripe
+  // Connect and others via Wise (BrandMembership.payoutRailOverride). MIXED is
+  // stamped on the CYCLE when BOTH lanes are active at close; each Payment row
+  // carries its own frozen `railAtClose`, and the per-lane execution boundaries
+  // (Wise batch / Connect fund + transfer jobs) accept their lane on a MIXED
+  // cycle while still failing closed on every other value.
+  MIXED
 }
 
 enum ConnectedPayoutAccountStatus {
@@ -3425,12 +3466,15 @@ model WiseSpendReservation {
   @@index([paymentId])
 }
 
-/// Transactional close→dispatch outbox (spec 3.2). Exactly one row per closed cycle
-/// (payCycleId unique) written in the SAME txn as the CLOSED commit; an idempotent
-/// worker claims and enqueues the rail job. attempts/lastError drive bounded retry.
+/// Transactional close→dispatch outbox (spec 3.2). One row per closed cycle PER LANE
+/// (payCycleId+route unique — a MIXED close writes one CONNECT and one WISE_BATCH
+/// intent; single-rail closes still write exactly one row) written in the SAME txn
+/// as the CLOSED commit; an idempotent worker claims and enqueues each rail job
+/// independently, so one lane's dispatch failure never blocks the other lane.
+/// attempts/lastError drive bounded retry.
 model PayoutDispatch {
   id         String              @id @default(cuid())
-  payCycleId String              @unique
+  payCycleId String
   route      PayCyclePayoutRoute
   state      PayoutDispatchState @default(PENDING)
   attempts   Int                 @default(0)
@@ -3438,6 +3482,7 @@ model PayoutDispatch {
   createdAt  DateTime            @default(now())
   updatedAt  DateTime            @updatedAt
 
+  @@unique([payCycleId, route])
   @@index([state])
 }
 
