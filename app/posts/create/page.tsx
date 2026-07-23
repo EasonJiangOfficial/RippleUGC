@@ -66,6 +66,7 @@ import { AccountsContent } from "@/app/accounts/page";
 import { Modal } from "@/components/ui/Modal";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
+import { useSpotlightTarget } from "@/lib/spotlight";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -320,6 +321,13 @@ function CreatePostPageInner() {
   // ─── Modals: staff roster + posting-source (Drive) ─────────────────────────
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
+
+  // ─── Spotlight targets — Getting Started checklist CTAs land here and
+  // flash the relevant control (lib/spotlight.ts). ───────────────────────
+  const { ref: connectSourceSpotlightRef } =
+    useSpotlightTarget<HTMLButtonElement>("connect-posting-source");
+  const { ref: campaignTabSpotlightRef } =
+    useSpotlightTarget<HTMLButtonElement>("campaign-tab");
 
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
@@ -999,6 +1007,7 @@ function CreatePostPageInner() {
             return (
               <button
                 key={key}
+                ref={key === "campaigns" ? campaignTabSpotlightRef : undefined}
                 type="button"
                 onClick={() => setActiveTab(key)}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
@@ -1016,6 +1025,7 @@ function CreatePostPageInner() {
         </div>
         {activeTab === "plan" && (
           <Button
+            ref={connectSourceSpotlightRef}
             type="button"
             variant="primary"
             size="sm"
