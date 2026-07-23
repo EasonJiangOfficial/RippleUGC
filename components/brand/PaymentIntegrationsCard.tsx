@@ -31,6 +31,7 @@ import {
   CheckCircle2,
   CreditCard,
   ExternalLink,
+  Landmark,
   Link2,
   Link2Off,
   Loader2,
@@ -45,6 +46,10 @@ import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import {
+  presentationFor as stripeStatusPresentation,
+  type FundingSourceResponse,
+} from "@/components/brand/ConnectBankCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -103,7 +108,23 @@ const PAYPAL_OAUTH_ENABLED =
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export function PaymentIntegrationsCard() {
+interface PaymentIntegrationsCardProps {
+  /**
+   * Invoked when the brand clicks Connect/Manage on the Stripe row. The
+   * actual bank-connect flow (Financial Connections, mandate, SetupIntent)
+   * lives ENTIRELY in ConnectBankCard — this card never reimplements it.
+   * The default (no prop passed) scrolls the page to `#brand-funding-source`
+   * if that anchor exists; a parent (BrandFundingSection, wired from the
+   * payments page) can pass a callback that also REVEALS the ConnectBankCard
+   * when it isn't currently mounted (mirrors the existing "Connect Wise
+   * first" reachability fix for the reverse direction).
+   */
+  onManageStripe?: () => void;
+}
+
+export function PaymentIntegrationsCard({
+  onManageStripe,
+}: PaymentIntegrationsCardProps = {}) {
   const toast = useToast();
   const [isLoading, setIsLoading] = useState(true);
   const [integrations, setIntegrations] = useState<IntegrationsResponse | null>(
@@ -111,6 +132,14 @@ export function PaymentIntegrationsCard() {
   );
   const [openModal, setOpenModal] = useState<"paypal" | "wise" | null>(null);
   const [isStartingPaypalOAuth, setIsStartingPaypalOAuth] = useState(false);
+  // Stripe/bank-funding status for the new row — same data source
+  // ConnectBankCard itself probes (GET /api/stripe/connect/funding-source).
+  // null = still probing; false = unavailable (flag off / not a brand owner,
+  // mirrored from ConnectBankCard's own 404-means-unavailable contract).
+  const [stripeAvailable, setStripeAvailable] = useState<boolean | null>(null);
+  const [stripeSource, setStripeSource] = useState<FundingSourceResponse | null>(
+    null,
+  );
 
   // Kicks off the PayPal Partner Referral flow. On success the server returns
   // an `actionUrl` — we redirect the whole window so PayPal can host its
@@ -161,6 +190,60 @@ export function PaymentIntegrationsCard() {
   useEffect(() => {
     loadIntegrations().finally(() => setIsLoading(false));
   }, [loadIntegrations]);
+
+  // Fail-closed: an unresolved/missing/malformed gate never renders the
+  // connect UI (and never throws — a stale caller/mock that predates the
+  // `gate` field on this response must degrade to "not enabled", not crash
+  // the page around it). Computed here (not just below the early returns) so
+  // the Stripe-status effect below — which must stay a top-level hook call —
+  // can key off it.
+  const gateOn = integrations?.gate?.wiseAllowed === true;
+
+  // Stripe/bank-funding status for the new row. Fires only once the gate is
+  // confirmed on, mirroring the existing Wise fetch's "no network call while
+  // gated off" contract — same GET ConnectBankCard itself calls, so this
+  // card never disagrees with it about connected/verifying/active/failed.
+  useEffect(() => {
+    if (!gateOn) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/stripe/connect/funding-source");
+        if (cancelled) return;
+        if (!res.ok) {
+          // 404 = flag off; 401/403 = not a brand owner — same "unavailable"
+          // contract ConnectBankCard uses for these responses.
+          setStripeAvailable(false);
+          return;
+        }
+        const data = (await res.json()) as FundingSourceResponse;
+        if (cancelled) return;
+        setStripeSource(data);
+        setStripeAvailable(true);
+      } catch {
+        if (!cancelled) setStripeAvailable(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [gateOn]);
+
+  // Default Connect/Manage handler for the Stripe row: scroll to the
+  // page-level funding-source anchor if present. A parent that wires
+  // `onManageStripe` (BrandFundingSection, from the payments page) can also
+  // reveal the ConnectBankCard when it isn't currently mounted.
+  const handleManageStripe = useCallback(() => {
+    if (onManageStripe) {
+      onManageStripe();
+      return;
+    }
+    if (typeof document !== "undefined") {
+      document
+        .getElementById("brand-funding-source")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [onManageStripe]);
 
   const handlePaypalConnected = useCallback(
     (accountEmail?: string) => {
@@ -249,12 +332,6 @@ export function PaymentIntegrationsCard() {
     );
   }
 
-  // Fail-closed: an unresolved/missing/malformed gate never renders the
-  // connect UI (and never throws — a stale caller/mock that predates the
-  // `gate` field on this response must degrade to "not enabled", not crash
-  // the page around it).
-  const gateOn = integrations?.gate?.wiseAllowed === true;
-
   if (!gateOn) {
     return (
       <GlassCard>
@@ -324,6 +401,12 @@ export function PaymentIntegrationsCard() {
             status={integrations!.wise}
             onConnect={() => setOpenModal("wise")}
             onDisconnect={() => handleDisconnect("wise")}
+          />
+
+          <StripeProviderRow
+            available={stripeAvailable}
+            source={stripeSource}
+            onManage={handleManageStripe}
           />
         </div>
       </GlassCard>
@@ -652,6 +735,138 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
             </Button>
           )}
         </div>
+      </div>
+
+      {/* Owner-approved helper line (2026-07-23): API payout access requires a
+          Wise BUSINESS account — personal Wise accounts cannot authenticate
+          against the API this integration uses. Shown regardless of connect
+          state so it's visible before a brand pastes a personal-account token
+          that will only fail. */}
+      <p className="text-[11px] text-themed-dim leading-snug">
+        Requires a Wise Business account (free to open) — personal Wise
+        accounts can&apos;t access the API.
+      </p>
+    </motion.div>
+  );
+}
+
+// ─── Provider Row (Stripe / bank funding source) ───────────────────────────
+//
+// Mirrors the Wise row's idiom exactly (icon, name, status badge, action
+// button) but never reimplements the connect flow: the badge/status text is
+// derived from the SAME `/api/stripe/connect/funding-source` response and
+// `presentationFor` mapping ConnectBankCard itself uses, and the action
+// button hands off to `onManage` (the existing bank-connect flow lives
+// entirely in ConnectBankCard) instead of opening a new modal here.
+
+interface StripeProviderRowProps {
+  available: boolean | null;
+  source: FundingSourceResponse | null;
+  onManage: () => void;
+}
+
+function StripeProviderRow({ available, source, onManage }: StripeProviderRowProps) {
+  // Still probing the funding-source endpoint.
+  if (available === null) {
+    return (
+      <motion.div
+        layout
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        data-testid="stripe-provider-row"
+        className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 shrink-0">
+            <Landmark className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <span className="text-sm font-medium text-themed">Stripe</span>
+            <p className="text-xs mt-0.5 text-themed-dim flex items-center gap-1.5">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Checking status…
+            </p>
+          </div>
+        </div>
+      </motion.div>
+    );
+  }
+
+  // Flag off for this brand / not a brand owner / probe error — same
+  // "unavailable" contract ConnectBankCard itself uses for a non-OK response.
+  if (available === false) {
+    return (
+      <motion.div
+        layout
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        data-testid="stripe-provider-row"
+        className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 shrink-0">
+            <Landmark className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-medium text-themed">Stripe</span>
+              <Badge variant="default" className="gap-1">
+                <Link2Off className="h-3 w-3" />
+                Not available
+              </Badge>
+            </div>
+            <p className="text-xs mt-0.5 truncate text-themed-dim">
+              Stripe bank-funding isn&apos;t enabled for your brand yet.
+            </p>
+          </div>
+        </div>
+      </motion.div>
+    );
+  }
+
+  const status = source?.status ?? "NOT_STARTED";
+  const p = stripeStatusPresentation(status);
+  const isActive = status === "ACTIVE";
+  const needsReconnect = status === "FAILED" || status === "DISABLED";
+
+  const subLabel = source?.bankLast4
+    ? `Bank account ····${source.bankLast4}`
+    : "Connect a US bank account via ACH for creator payouts";
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      data-testid="stripe-provider-row"
+      className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 shrink-0">
+          <Landmark className="h-5 w-5" />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-medium text-themed">Stripe</span>
+            <Badge variant={p.variant} className="gap-1">
+              <p.Icon className="h-3 w-3" />
+              {p.label}
+            </Badge>
+          </div>
+          <p className="text-xs mt-0.5 truncate text-themed-dim">{subLabel}</p>
+        </div>
+      </div>
+
+      <div className="shrink-0 flex flex-col items-end gap-1">
+        <Button
+          variant={isActive ? "secondary" : "primary"}
+          size="sm"
+          className="h-8 px-3 text-xs"
+          onClick={onManage}
+        >
+          <Link2 className="h-3 w-3 mr-1" />
+          {isActive ? "Manage" : needsReconnect ? "Reconnect" : "Connect Stripe"}
+        </Button>
       </div>
     </motion.div>
   );

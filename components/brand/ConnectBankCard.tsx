@@ -48,8 +48,12 @@ function formatMoney(cents: number, currency: string): string {
 }
 
 // ─── Types (mirror GET /api/stripe/connect/funding-source) ───────────────────
+//
+// `FundingStatus`, `FundingSourceResponse`, and `presentationFor` are exported
+// so PaymentIntegrationsCard's Stripe row can derive its badge from the SAME
+// status source and mapping this card uses — never a second, drifting copy.
 
-type FundingStatus =
+export type FundingStatus =
   | "NOT_STARTED"
   | "PENDING"
   | "VERIFYING"
@@ -57,7 +61,7 @@ type FundingStatus =
   | "FAILED"
   | "DISABLED";
 
-interface FundingSourceResponse {
+export interface FundingSourceResponse {
   status: FundingStatus;
   bankLast4: string | null;
   accountHolderType: string | null;
@@ -76,13 +80,13 @@ interface BalanceResponse {
   available: boolean;
 }
 
-interface StatusPresentation {
+export interface StatusPresentation {
   label: string;
   variant: BadgeProps["variant"];
   Icon: typeof CheckCircle2;
 }
 
-function presentationFor(status: FundingStatus): StatusPresentation {
+export function presentationFor(status: FundingStatus): StatusPresentation {
   switch (status) {
     case "ACTIVE":
       return { label: "Active", variant: "success", Icon: CheckCircle2 };

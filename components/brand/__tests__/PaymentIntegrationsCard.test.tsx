@@ -77,13 +77,27 @@ function jsonRes(status: number, body: unknown): Response {
   } as unknown as Response;
 }
 
-function renderCard() {
+function renderCard(props: { onManageStripe?: () => void } = {}) {
   return render(
     <ToastProvider>
       <ToastWrapper />
-      <PaymentIntegrationsCard />
+      <PaymentIntegrationsCard {...props} />
     </ToastProvider>,
   );
+}
+
+/** Routes a fetch mock by exact URL — used by the Stripe-row tests, which
+ * need `/api/brand/integrations` (gate + Wise) and
+ * `/api/stripe/connect/funding-source` (bank status) to return independently. */
+function routedFetch(routes: Record<string, () => Response>) {
+  return vi.fn((input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const handler = routes[url];
+    if (!handler) {
+      throw new Error(`Unstubbed fetch: ${url}`);
+    }
+    return Promise.resolve(handler());
+  });
 }
 
 afterEach(() => {
@@ -189,8 +203,11 @@ describe("PaymentIntegrationsCard — server gate", () => {
     );
     renderCard();
     expect(await screen.findByText("Live")).toBeInTheDocument();
-    expect(screen.getByText(/acme inc/i)).toBeInTheDocument();
-    expect(screen.getByText(/business/i)).toBeInTheDocument();
+    // Combined regex (not bare /business/i): the card now also carries a
+    // Stripe row whose helper line mentions "Wise Business account", so a
+    // loose /business/i matcher is no longer unique in the DOM — this scopes
+    // to the profile line's actual rendered text ("Acme Inc · BUSINESS").
+    expect(screen.getByText(/acme inc\s*·\s*business/i)).toBeInTheDocument();
     expect(screen.getByText(/last tested/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /disconnect/i })).toBeInTheDocument();
   });
@@ -248,6 +265,163 @@ describe("PaymentIntegrationsCard — server gate", () => {
     renderCard();
     expect(await screen.findByText("Sandbox")).toBeInTheDocument();
     expect(screen.queryByText("Live")).not.toBeInTheDocument();
+  });
+
+  it("gate ON: the Wise row carries the business-account helper line", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_ON })),
+      ),
+    );
+    renderCard();
+    expect(
+      await screen.findByText(
+        /requires a wise business account \(free to open\) — personal wise accounts can.t access the api\./i,
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("PaymentIntegrationsCard — Stripe row", () => {
+  function stripeRouted(fundingSource: () => Response) {
+    return routedFetch({
+      "/api/brand/integrations": () =>
+        jsonRes(200, { paypal: null, wise: null, gate: GATE_ON }),
+      "/api/stripe/connect/funding-source": fundingSource,
+    });
+  }
+
+  it("does not fetch Stripe status while the gate is off", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_OFF })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderCard();
+    await screen.findByText(/automated payouts aren.t enabled/i);
+    // Same assertion the pre-existing gate-off test locks: exactly one GET,
+    // even with the new Stripe probe wired in — it must stay gate-conditional.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("NOT_STARTED: shows Not connected + a Connect Stripe button", async () => {
+    const fetchMock = stripeRouted(() =>
+      jsonRes(200, {
+        status: "NOT_STARTED",
+        bankLast4: null,
+        accountHolderType: null,
+        mandateAcceptedAt: null,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderCard();
+    // Anchor on the async-retrying button query (never present in the
+    // "Checking status…" probing state) so the row has already settled into
+    // NOT_STARTED before the synchronous assertions below run.
+    const btn = await screen.findByRole("button", { name: /connect stripe/i });
+    const row = btn.closest('[data-testid="stripe-provider-row"]') as HTMLElement;
+    expect(within(row).getByText("Stripe")).toBeInTheDocument();
+    expect(within(row).getByText("Not connected")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/stripe/connect/funding-source");
+  });
+
+  it("ACTIVE: shows the Active badge + bank last4 + a Manage button", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stripeRouted(() =>
+        jsonRes(200, {
+          status: "ACTIVE",
+          bankLast4: "4242",
+          accountHolderType: "company",
+          mandateAcceptedAt: "2026-01-01T00:00:00.000Z",
+        }),
+      ),
+    );
+    renderCard();
+    // Anchor on the async-retrying button query for the same reason as the
+    // NOT_STARTED test above — it waits out the "Checking status…" state.
+    const btn = await screen.findByRole("button", { name: /^manage$/i });
+    const row = btn.closest('[data-testid="stripe-provider-row"]') as HTMLElement;
+    expect(within(row).getByText(/bank account ····4242/i)).toBeInTheDocument();
+    // "Active" is ConnectBankCard's OWN badge label for this status
+    // (presentationFor, reused directly — not a duplicated/renamed copy),
+    // so this card's Stripe row never disagrees with ConnectBankCard's text.
+    expect(within(row).getByText("Active")).toBeInTheDocument();
+  });
+
+  it("FAILED: shows a Reconnect button", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stripeRouted(() =>
+        jsonRes(200, {
+          status: "FAILED",
+          bankLast4: null,
+          accountHolderType: null,
+          mandateAcceptedAt: null,
+        }),
+      ),
+    );
+    renderCard();
+    expect(
+      await screen.findByRole("button", { name: /^reconnect$/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("funding-source 404s: shows Not available, no action button", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stripeRouted(() => jsonRes(404, { error: "Not found" })),
+    );
+    renderCard();
+    expect(await screen.findByText("Not available")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /connect stripe|manage|reconnect/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clicking Connect Stripe calls the onManageStripe prop when provided", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stripeRouted(() =>
+        jsonRes(200, {
+          status: "NOT_STARTED",
+          bankLast4: null,
+          accountHolderType: null,
+          mandateAcceptedAt: null,
+        }),
+      ),
+    );
+    const onManageStripe = vi.fn();
+    renderCard({ onManageStripe });
+    const btn = await screen.findByRole("button", { name: /connect stripe/i });
+    fireEvent.click(btn);
+    expect(onManageStripe).toHaveBeenCalledTimes(1);
+  });
+
+  it("clicking Connect Stripe without onManageStripe scrolls to #brand-funding-source", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stripeRouted(() =>
+        jsonRes(200, {
+          status: "NOT_STARTED",
+          bankLast4: null,
+          accountHolderType: null,
+          mandateAcceptedAt: null,
+        }),
+      ),
+    );
+    const scrollSpy = vi.fn();
+    const anchor = document.createElement("div");
+    anchor.id = "brand-funding-source";
+    anchor.scrollIntoView = scrollSpy;
+    document.body.appendChild(anchor);
+
+    renderCard();
+    const btn = await screen.findByRole("button", { name: /connect stripe/i });
+    fireEvent.click(btn);
+    expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+
+    document.body.removeChild(anchor);
   });
 });
 

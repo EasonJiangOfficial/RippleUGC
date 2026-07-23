@@ -146,6 +146,34 @@ describe("BrandFundingSection — Wise connect reachability (circular-trap fix)"
   });
 });
 
+describe("BrandFundingSection — Stripe connect reachability (mirror fix, owner request 2026-07-23)", () => {
+  it("a WISE-routed brand sees only the Wise/PayPal card by default (no bank card mounted)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => okJson(sourceBody())),
+    );
+    render(<BrandFundingSection payoutMethod="WISE" />);
+    expect(await screen.findByTestId("legacy-integrations")).toBeInTheDocument();
+    // No Connect probe fires for a WISE brand, and no bank card renders —
+    // PaymentIntegrationsCard's own Stripe row is what carries reachability now.
+    expect(screen.queryByText("Funding source")).not.toBeInTheDocument();
+  });
+
+  it("reveals the real ConnectBankCard alongside the Wise/PayPal card when showStripeConnect is set", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => okJson(sourceBody())),
+    );
+    render(<BrandFundingSection payoutMethod="WISE" showStripeConnect />);
+    // The Wise/PayPal card (whose Stripe row triggered this) stays mounted…
+    expect(await screen.findByTestId("legacy-integrations")).toBeInTheDocument();
+    // …and the real bank-connect card — the existing flow, never
+    // reimplemented — is now reachable. Pre-fix, a WISE-selected brand had NO
+    // path to it at all: BrandFundingSection rendered only the Wise card.
+    expect(screen.getByText("Funding source")).toBeInTheDocument();
+  });
+});
+
 describe("ConnectBankCard — status states", () => {
   it("NOT_STARTED shows Not connected + a disabled-until-consent Connect button", async () => {
     vi.stubGlobal(
