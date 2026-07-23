@@ -1,52 +1,118 @@
 "use client";
 
 /**
- * CreatorAnalyticsBands — the brand/community dashboard bands PORTED to the
- * creator dashboard, creator-scoped (owner: "I remember telling you to
- * implement some of the components on the brand side and community side…
- * Can you bring them over? But obviously only for the creator and their
- * metrics instead"):
+ * Creator-dashboard analytics — the brand/community chart PRIMITIVES reused
+ * (not the `ContentSection` wrapper) so the "Views by platform" donut can
+ * live in a DIFFERENT slot on the page than the rest of the platform-mix
+ * cards (owner, after #968 removed the old bars-based views-by-platform
+ * tile: "move views by platform into the slot where the other one was
+ * before… now there's this weird gap").
  *
- *   - Earnings over time — the SHARED EarningsCard (accrued per day, last
- *     30 days), the creator's OWN earnings.
- *   - Platform mix — the SHARED ContentSection trio (Views by platform
- *     donut · Videos by platform donut · View distribution histogram).
+ * Two independently-mounted, independently-fetching pieces come out of this
+ * module:
  *
- * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
- * cadence and posting consistency are basically the same thing. Get rid of
- * the posting cadence one on the creator side" — the creator dashboard
- * already has its own posting-consistency heatmap, `ConsistencyHeatmap`, one
- * band up on `app/dashboard/page.tsx`; the ported month-grid Cadence card was
- * a duplicate of that story). Earnings now takes the freed width by sharing
- * the platform-mix row (`ContentSection`'s `leadCard` slot) instead of
- * sitting alone in its own half-empty section.
+ *   - `ViewsByPlatformCard` — the lone donut, mounted in the Charts Row on
+ *     `app/dashboard/page.tsx` (the RIGHT column, stacked under Engagement —
+ *     the exact slot the pre-#968 bars-based tile used to occupy).
+ *   - `CreatorAnalyticsBands` — Earnings over time (the SHARED EarningsCard)
+ *     sharing a row with "Videos by platform" and "View distribution", all
+ *     three equal-width (matches the brand/community trio's own
+ *     `lg:grid-cols-3`, a pattern already proven gap-free there).
  *
- * These are the SAME components the leader dashboards mount (imported, not
- * copied) — per the parity rule, only the data scope and copy differ. Data
- * rides ONE payload: GET /api/dashboard/analytics-bands (creator-scoped
- * server-side; View-as tenant-bound). The posting-calendar endpoint is no
- * longer fetched here — nothing on the creator dashboard reads it now that
- * the Cadence card is gone.
+ * Both call the SAME endpoint (GET /api/dashboard/analytics-bands?window=30d)
+ * through the shared `useAnalyticsBandsData` hook below — each mount gets its
+ * OWN request (two cheap JSON fetches, not a shared cache) so both pieces
+ * stay self-contained/self-healing exactly like every other dashboard
+ * section (ConsistencyHeatmap, InstagramInsightsWidget, LatestPostsSection…)
+ * rather than threading fetched state through page.tsx's props.
  *
- * Self-contained: owns its fetch + loading skeleton + error/retry, exactly
- * like the other self-fetching dashboard sections — the parent remounts it
- * via a key after a manual Refresh.
+ * `EarningsCard`, `ChartCard`, `Donut`, and the view-distribution histogram
+ * markup are the SAME primitives/components the brand/community dashboards
+ * render (imported, not copied, where a shared component exists) — per the
+ * parity rule, only which cards this page composes and where differs. The
+ * view-distribution chart has no standalone exported component upstream (it
+ * lives inline in `ContentSection`), so its ~20 lines of recharts markup are
+ * reproduced here rather than editing the shared `ContentSection`/chart-kit
+ * files — keeps the brand/community trio's own file untouched and its
+ * rendered output byte-identical.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertOctagon, RefreshCw } from "lucide-react";
-import { EarningsCard } from "@/app/community/dashboard/charts/TrendsSection";
-import { ContentSection } from "@/app/community/dashboard/charts/ContentSection";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from "recharts";
+import {
+  AlertOctagon,
+  RefreshCw,
+  PieChart as PieIcon,
+  BarChart3,
+  Clapperboard,
+} from "lucide-react";
+import { EarningsCard, SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
+import {
+  ChartCard,
+  ChartEmpty,
+  Donut,
+  PLATFORM_COLORS,
+  PLATFORM_LABELS,
+  axisTick,
+  chartTooltipStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+  fmtCompact,
+  seqColor,
+  GRID_STROKE,
+} from "@/app/community/dashboard/charts/chart-kit";
+import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 
 /** Client mirror of `CreatorAnalyticsBandsApiResponse` (the route's shape) —
  *  client-safe types only, never the route module. */
-interface AnalyticsBands {
+export interface CreatorAnalyticsBandsData {
   trends: TrendsData;
   content: ContentData;
 }
 
-export function CreatorAnalyticsBands() {
-  const [data, setData] = useState<AnalyticsBands | null>(null);
+/** Small inline error card — same AlertOctagon + Retry treatment both
+ *  self-fetching pieces below use, sized to whichever slot it renders in. */
+function AnalyticsBandsError({
+  error,
+  onRetry,
+  className,
+}: {
+  error: string;
+  onRetry: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`chart-card flex flex-col items-center justify-center p-10 text-center ${className ?? ""}`}
+    >
+      <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
+      <p className="text-sm text-themed-muted">{error}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-3 inline-flex items-center gap-1.5 rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+      >
+        <RefreshCw className="h-3.5 w-3.5" /> Retry
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Shared fetch+retry logic. Each caller gets its OWN request/state — see the
+ * file header for why that's the intentional trade-off here.
+ */
+function useAnalyticsBandsData() {
+  const [data, setData] = useState<CreatorAnalyticsBandsData | null>(null);
   const [error, setError] = useState("");
   // Monotonic request id — a slow earlier load must never overwrite a newer
   // one (same discipline as every other dashboard section).
@@ -63,7 +129,7 @@ export function CreatorAnalyticsBands() {
           .catch(() => ({ error: "Request failed" }));
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json = (await res.json()) as AnalyticsBands;
+      const json = (await res.json()) as CreatorAnalyticsBandsData;
       if (reqId !== requestIdRef.current) return;
       setData(json);
     } catch (err: unknown) {
@@ -78,20 +144,84 @@ export function CreatorAnalyticsBands() {
     void load();
   }, [load]);
 
+  return { data, error, retry: load };
+}
+
+/**
+ * The "Views by platform" donut, standalone — mounted in the Charts Row's
+ * right column (`app/dashboard/page.tsx`), stacked under Engagement. The
+ * SOLE views-by-platform surface on the creator dashboard (owner: "just
+ * replace that one with this pie chart one") — nothing else on the page
+ * renders this data.
+ */
+export function ViewsByPlatformCard({ delay = 0.1 }: { delay?: number }) {
+  const { data, error, retry } = useAnalyticsBandsData();
+
   if (error) {
+    return <AnalyticsBandsError error={error} onRetry={retry} />;
+  }
+
+  if (!data) {
     return (
-      <div className="chart-card flex flex-col items-center justify-center p-10 text-center">
-        <AlertOctagon className="mb-2 h-8 w-8 text-red-400" />
-        <p className="text-sm text-themed-muted">{error}</p>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Retry
-        </button>
-      </div>
+      <div
+        className="chart-card skeleton-shimmer h-[380px]"
+        aria-busy="true"
+        aria-label="Loading views by platform"
+      />
     );
+  }
+
+  const totalPlatformViews = data.content.platformViews.reduce(
+    (s, p) => s + p.views,
+    0,
+  );
+  const platformSlices: DonutSlice[] = data.content.platformViews
+    .filter((p) => p.views > 0)
+    .map((p) => ({
+      id: p.platform,
+      label: PLATFORM_LABELS[p.platform],
+      value: p.views,
+      color: PLATFORM_COLORS[p.platform],
+    }));
+
+  return (
+    <ChartCard
+      title="Views by platform"
+      subtitle="Share of total views"
+      icon={PieIcon}
+      accent="var(--chart-views)"
+      height={280}
+      delay={delay}
+    >
+      {platformSlices.length === 0 ? (
+        <ChartEmpty icon={PieIcon} message="No views to split yet" />
+      ) : (
+        <Donut
+          slices={platformSlices}
+          centerValue={fmtCompact(totalPlatformViews)}
+          centerLabel="total views"
+        />
+      )}
+    </ChartCard>
+  );
+}
+
+/**
+ * Earnings over time + the remaining platform-mix pair (Videos by platform ·
+ * View distribution) — three equal-width cards, one row on desktop (matches
+ * the brand/community trio's own proven-gap-free `lg:grid-cols-3`).
+ *
+ * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
+ * cadence and posting consistency are basically the same thing. Get rid of
+ * the posting cadence one on the creator side" — the creator dashboard
+ * already has its own posting-consistency heatmap, `ConsistencyHeatmap`, one
+ * band up on `app/dashboard/page.tsx`).
+ */
+export function CreatorAnalyticsBands() {
+  const { data, error, retry } = useAnalyticsBandsData();
+
+  if (error) {
+    return <AnalyticsBandsError error={error} onRetry={retry} />;
   }
 
   if (!data) {
@@ -101,10 +231,9 @@ export function CreatorAnalyticsBands() {
         aria-busy="true"
         aria-label="Loading creator analytics"
       >
-        {/* 2×2 skeleton — Earnings + the platform-mix trio share one grid
-            once the Cadence card is gone. */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, i) => (
+        {/* 3-up skeleton — Earnings + the remaining platform-mix pair. */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
           ))}
         </div>
@@ -112,24 +241,105 @@ export function CreatorAnalyticsBands() {
     );
   }
 
+  const { content } = data;
+  const videoSlices: DonutSlice[] = (content.platformVideos ?? [])
+    .filter((p) => p.videos > 0)
+    .map((p) => ({
+      id: p.platform,
+      label: PLATFORM_LABELS[p.platform],
+      value: p.videos,
+      color: PLATFORM_COLORS[p.platform],
+    }));
+  const histData = content.viewDistribution.map((b, i) => ({ ...b, i }));
+  const histEmpty = content.viewDistribution.every((b) => b.count === 0);
+
   return (
-    <div className="space-y-10">
-      {/* Platform mix trio — the shared Content band (platformMixOnly drops
-          the static top-videos grid; the interactive Top-Videos card above
-          owns that surface). Earnings over time shares this row as the
-          band's `leadCard` (no Posting-cadence card to pair it with anymore
-          — see the file header). */}
-      <ContentSection
-        content={data.content}
-        platformMixOnly
-        leadCard={
-          <EarningsCard
-            earnings={data.trends.earnings}
-            span="last 30 days"
-            delay={0.05}
-          />
-        }
-      />
+    <div className="space-y-5">
+      <SectionHeading eyebrow="Content" title="Earnings & platform mix" />
+
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+        <EarningsCard
+          earnings={data.trends.earnings}
+          span="last 30 days"
+          delay={0.05}
+        />
+
+        <ChartCard
+          title="Videos by platform"
+          subtitle="Posts published per platform"
+          icon={Clapperboard}
+          accent="var(--chart-videos)"
+          height={280}
+          delay={0.1}
+        >
+          {videoSlices.length === 0 ? (
+            <ChartEmpty icon={Clapperboard} message="No videos to split yet" />
+          ) : (
+            <Donut
+              slices={videoSlices}
+              centerValue={fmtCompact(content.totalVideosDeduped ?? 0)}
+              centerLabel="total videos"
+              valueFormatter={(n) => String(Math.round(n))}
+            />
+          )}
+        </ChartCard>
+
+        <ChartCard
+          title="View distribution"
+          subtitle="Posts grouped by view count"
+          icon={BarChart3}
+          accent="var(--chart-videos)"
+          height={280}
+          delay={0.15}
+        >
+          {histEmpty ? (
+            <ChartEmpty icon={BarChart3} message="No posts to bucket yet" />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={histData}
+                margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+              >
+                <CartesianGrid
+                  stroke={GRID_STROKE}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={0}
+                  angle={-20}
+                  textAnchor="end"
+                  height={48}
+                />
+                <YAxis
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                  width={34}
+                />
+                <Tooltip
+                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+                  contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  formatter={(val) => [Number(val ?? 0), "Posts"]}
+                  labelFormatter={(l) => `${l} views`}
+                />
+                <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={48}>
+                  {histData.map((b) => (
+                    <Cell key={b.label} fill={seqColor(b.i)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+      </div>
     </div>
   );
 }

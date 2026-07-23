@@ -32,7 +32,7 @@ const CampaignViewsChart = dynamic(
 );
 
 // The PORTED brand/community analytics bands (earnings · platform-mix
-// trio), creator-scoped — lazy like the leader dashboards' chart bundles so
+// pair), creator-scoped — lazy like the leader dashboards' chart bundles so
 // recharts stays off the initial paint. No Posting-cadence card here (owner:
 // the creator already has ConsistencyHeatmap — see CreatorAnalyticsBands.tsx).
 const CreatorAnalyticsBands = dynamic(
@@ -41,11 +41,27 @@ const CreatorAnalyticsBands = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {Array.from({ length: 4 }).map((_, i) => (
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
           <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
         ))}
       </div>
+    ),
+  },
+);
+
+// The "Views by platform" donut, split out of the analytics bands above so
+// it can live in the Charts Row instead (owner, after #968 removed the old
+// bars-based tile: "move views by platform into the slot where the other
+// one was before"). Lazy for the same reason — Donut/recharts stay out of
+// the initial bundle.
+const ViewsByPlatformCard = dynamic(
+  () =>
+    import("./CreatorAnalyticsBands").then((m) => m.ViewsByPlatformCard),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="chart-card skeleton-shimmer h-[380px]" />
     ),
   },
 );
@@ -883,9 +899,15 @@ export default function DashboardPage() {
       {/* ── Charts Row ──
           5-col grid. Left column (col-span-3) is itself a flex-column
           stacking Views by Campaign on top of the GitHub-style Posting
-          consistency heatmap so it fills the dead space that used to sit
-          beneath the chart while the right column (Engagement + Platform
-          split) extends further down. The whole row lines up vertically. */}
+          consistency heatmap. The right column (col-span-2) mirrors that
+          same flex-column shape — Engagement stacked on top of the "Views
+          by platform" donut — so both columns read as a matched pair of
+          two-card stacks instead of one tall stack beside one short card
+          (owner: the old bars-based views-by-platform tile used to sit in
+          this exact slot; #968 deleted it in favor of the donut ported into
+          the analytics band further down, which left this column short and
+          the donut orphaned in a 4-card band below — the donut moves back
+          up here, into its predecessor's slot). */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* Left stack — Views by Campaign + Posting consistency */}
         <div className="lg:col-span-3 flex flex-col gap-4 min-w-0">
@@ -940,15 +962,11 @@ export default function DashboardPage() {
         </motion.div>
         </div>
 
-        {/* Engagement summary — narrower right column. The OLDER bars-based
-            "Views by Platform" tile that used to sit below this card is
-            REMOVED (owner: "there's another component for views by
-            platform… just replace that one with this pie chart one"): the
-            ported platform-mix donut in the analytics bands further down
-            the page (ContentSection's "Views by platform") is now the SOLE
-            views-by-platform surface on the creator dashboard. */}
+        {/* Right stack — Engagement + Views by platform. Mirrors the left
+            column's flex-column shape (two stacked cards) instead of a lone
+            short card beside the taller left stack. */}
+        <div className="lg:col-span-2 flex flex-col gap-4 min-w-0">
         <motion.div
-          className="lg:col-span-2"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
@@ -1013,16 +1031,34 @@ export default function DashboardPage() {
             </div>
           </Card>
         </motion.div>
+
+        {/* Views by platform donut — the old bars-based tile's slot,
+            reclaimed (owner: "move views by platform into the slot where
+            the other one was before"). Self-fetching, lazy-loaded; keyed by
+            refreshNonce like CreatorAnalyticsBands so a manual Refresh
+            re-pulls it too. See CreatorAnalyticsBands.tsx for the shared
+            fetch hook. */}
+        <div className="flex-1 min-w-0">
+          <ViewsByPlatformCard
+            key={`views-by-platform-${refreshNonce}`}
+            delay={0.25}
+          />
+        </div>
+        </div>
       </div>
 
       {/* ── Ported analytics bands (owner: "bring them over… only for the
           creator and their metrics instead") ──
-          The SHARED EarningsCard + ContentSection platform-mix trio,
-          creator-scoped via ONE fetch: /api/dashboard/analytics-bands. NO
-          Posting-cadence card (owner 2026-07-23: it duplicated the
-          ConsistencyHeatmap posting-consistency widget above) — Earnings
-          shares the platform-mix row instead. Keyed by refreshNonce so a
-          manual Refresh re-pulls it. */}
+          The SHARED EarningsCard + the remaining platform-mix pair (Videos
+          by platform · View distribution) — three equal cards, one row.
+          "Views by platform" is NOT here; it moved up into the Charts Row's
+          right column (see ViewsByPlatformCard above) so the old bars-based
+          tile's slot doesn't sit empty. Both pieces fetch
+          /api/dashboard/analytics-bands independently — see
+          CreatorAnalyticsBands.tsx. NO Posting-cadence card (owner
+          2026-07-23: it duplicated the ConsistencyHeatmap posting-
+          consistency widget above). Keyed by refreshNonce so a manual
+          Refresh re-pulls it. */}
       <CreatorAnalyticsBands key={`bands-${refreshNonce}`} />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
