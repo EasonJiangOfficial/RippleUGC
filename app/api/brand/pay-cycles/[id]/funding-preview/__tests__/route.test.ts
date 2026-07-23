@@ -491,10 +491,12 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       creatorId: string;
     }>;
     expect(splitEntries.map((e) => e.creatorId)).toEqual(["creator-2"]);
-    expect(json.connect).toEqual({
-      breakdown: PREVIEW.breakdown,
-      totalDebitCents: PREVIEW.totalDebitCents,
-    });
+    // B1: the MIXED connect payload forwards the FULL preview shape — including
+    // planDigest + fundableCount — exactly as the pure-CONNECT branch does, so
+    // the modal can echo `expectedConnectPlanDigest` and the close doesn't loop
+    // on 409 PREVIEW_REQUIRED forever.
+    expect(json.connect).toEqual({ ...PREVIEW });
+    expect(json.connect.planDigest).toBe("plan-digest");
     expect(json.wise).toMatchObject({
       wiseEligibleTotalCents: 5_000,
       eligibleCount: 1,
@@ -508,6 +510,35 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     });
     // The Wise lane moves money → the balance IS fetched on a mixed preview.
     expect(mockGetWiseBalance).toHaveBeenCalledWith("brand-1", "USD");
+  });
+
+  it("B1 regression: MIXED response's connect object carries a non-null planDigest when the Connect lane funds (was dropped → permanent 409 PREVIEW_REQUIRED loop)", async () => {
+    mockResolveRailFacts.mockResolvedValue({
+      ...FACTS_CONNECT,
+      wiseLaneReady: true,
+    });
+    mockComputePreviewEntries.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: new Prisma.Decimal(100) },
+      { creatorId: "creator-2", totalPay: new Prisma.Decimal(50) },
+    ]);
+    mockLoadRailOverrides.mockResolvedValue(
+      new Map([["creator-2", { rail: "WISE", autoPayout: null }]]),
+    );
+    mockWiseSplit.mockResolvedValue({
+      ...SPLIT,
+      eligibleCount: 1,
+      eligibleCreatorIds: ["creator-2"],
+      wiseEligibleTotalCents: 5_000,
+    });
+
+    const res = await GET(req(), params());
+    const json = await res.json();
+
+    expect(json.route).toBe("MIXED");
+    expect(json.connect.planDigest).not.toBeNull();
+    expect(json.connect.planDigest).not.toBeUndefined();
+    expect(json.connect.planDigest).toBe(PREVIEW.planDigest);
+    expect(json.connect.fundableCount).toBe(PREVIEW.fundableCount);
   });
 
   it("Codex F9: cycle deleted mid-request on the WISE path (split throws 'Pay cycle not found') → 404", async () => {

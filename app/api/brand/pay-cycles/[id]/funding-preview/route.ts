@@ -237,10 +237,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       return NextResponse.json({
         route: "MIXED",
         connect: connectPreview
-          ? {
-              breakdown: connectPreview.breakdown,
-              totalDebitCents: connectPreview.totalDebitCents,
-            }
+          ? { ...connectPreview }
           : { breakdown: null, totalDebitCents: 0 },
         wise: {
           ...split,
