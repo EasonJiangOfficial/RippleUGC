@@ -441,11 +441,14 @@ export function CampaignsPageContent() {
 
   useEffect(() => {
     Promise.allSettled([
-      fetch("/api/campaigns").then((r) => r.json()),
+      // excludeCommunities=1: brands only (nav restructuring) — communities
+      // are reachable exclusively through the Sidebar's Communities section
+      // now, so the server stops returning them to this surface.
+      fetch("/api/campaigns?excludeCommunities=1").then((r) => r.json()),
       fetch("/api/posts").then((r) => r.json()),
       fetch("/api/posts/graph-data").then((r) => r.json()),
       fetch("/api/campaigns/limit").then((r) => r.json()),
-      fetch("/api/campaigns?archived=1").then((r) => r.json()),
+      fetch("/api/campaigns?archived=1&excludeCommunities=1").then((r) => r.json()),
     ])
       .then(([campaignsResult, postsResult, graphResult, limitResult, archivedResult]) => {
         if (
@@ -499,9 +502,13 @@ export function CampaignsPageContent() {
     [graphEntries, timeRange, chartPlatform]
   );
 
-  // Split the flat list into three sections: own campaigns, community programs,
-  // and external partnered brands. Derived (immutable) — never mutates state.
-  const { own, communities, partneredBrands } = useMemo(
+  // Split the flat list into own campaigns and external partnered brands.
+  // Server-side excludeCommunities already keeps community campaigns out of
+  // `campaigns`, but categorizeCampaigns is reused as-is (the third
+  // `communities` bucket is simply never rendered below — the Communities
+  // section moved to the Sidebar's nav dropdown). Derived (immutable) —
+  // never mutates state.
+  const { own, partneredBrands } = useMemo(
     () => categorizeCampaigns(campaigns),
     [campaigns]
   );
@@ -620,16 +627,9 @@ export function CampaignsPageContent() {
             />
           )}
 
-          {/* Communities — community programs the creator is a member of. */}
-          {communities.length > 0 && (
-            <CampaignSection
-              title="Communities"
-              campaigns={communities}
-              onDeleteRequest={setCampaignToDelete}
-            />
-          )}
-
-          {/* Partnered Brands — campaigns from external partner brands. */}
+          {/* Partnered Brands — campaigns from external partner brands.
+              Communities moved to the Sidebar's Communities nav section — this
+              page is brands only (nav restructuring). */}
           {partneredBrands.length > 0 && (
             <CampaignSection
               title="Partnered Brands"
@@ -984,8 +984,17 @@ export function CampaignsPageContent() {
                       // fix: it used to set the success text and leave the modal
                       // open). Confirmation shows as a toast instead — matching
                       // handleJoinOpenCampaign.
-                      const refreshed = await fetch("/api/campaigns").then((r) => r.json());
+                      const refreshed = await fetch("/api/campaigns?excludeCommunities=1").then((r) => r.json());
                       if (Array.isArray(refreshed)) setCampaigns(refreshed);
+                      // The joined org may be a community — this page never
+                      // shows those (excludeCommunities=1 above), but the
+                      // Sidebar's Communities section (CreatorProgramNav)
+                      // persists across client-side navigation and only
+                      // fetches on mount, so it needs an explicit nudge to
+                      // pick up a brand-new membership without a full reload
+                      // (mirrors the settings pages' "brand-logo-updated" →
+                      // Sidebar event).
+                      window.dispatchEvent(new CustomEvent("ripple:creator-programs-refresh"));
                       toast.success(data.message || "Joined!");
                       setShowJoinBrand(false);
                       setInviteCode("");

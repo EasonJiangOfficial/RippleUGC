@@ -21,6 +21,11 @@ import {
   fmtCurrency,
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
+import { CreatorTracker } from "@/components/org/CreatorTracker";
+import type {
+  TrackerFieldsPayload,
+  TrackerPhasePayload,
+} from "@/lib/org/tracker";
 
 interface CreatorSummary {
   id: string;
@@ -36,6 +41,7 @@ interface CreatorSummary {
   joinedAt: string;
   publicProfileUrl: string | null;
   status: MemberStatusOption | null;
+  tracker: TrackerFieldsPayload;
 }
 
 export default function BrandCreatorsPage() {
@@ -56,6 +62,10 @@ export default function BrandCreatorsPage() {
   // Org-defined member statuses (populate the leaderboard's Status dropdowns;
   // [] → the picker shows its "Set up statuses…" settings link).
   const [statusOptions, setStatusOptions] = useState<MemberStatusOption[]>([]);
+  // Org-defined tracker phases (populate the tracker table's Phase dropdowns).
+  const [phaseOptions, setPhaseOptions] = useState<TrackerPhasePayload[]>([]);
+  // Roster (leaderboard) vs. the traffic-light progress Tracker view.
+  const [view, setView] = useState<"roster" | "tracker">("roster");
 
   // Load the org's status definitions once (secondary data — a failure just
   // leaves the empty-state settings link; no toast).
@@ -65,6 +75,20 @@ export default function BrandCreatorsPage() {
       .then((r) => (r.ok ? r.json() : { statuses: [] }))
       .then((d: { statuses?: MemberStatusOption[] }) => {
         if (active) setStatusOptions(d.statuses ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load the org's tracker phases once (same secondary-data pattern).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/org/tracker-phases?orgKind=brand")
+      .then((r) => (r.ok ? r.json() : { phases: [] }))
+      .then((d: { phases?: TrackerPhasePayload[] }) => {
+        if (active) setPhaseOptions(d.phases ?? []);
       })
       .catch(() => {});
     return () => {
@@ -292,26 +316,63 @@ export default function BrandCreatorsPage() {
           visible instead of flashing the table away (Bugbot). */}
       {creators.length > 0 && (
         <section className="space-y-5">
-          <BrandSectionHeading
-            eyebrow="Leaderboard"
-            title="Creator performance"
-          />
-          <BrandCreatorsLeaderboard
-            creators={creators}
-            viewingAs={viewingAs}
-            onViewAs={viewAs}
-            statusOptions={statusOptions}
-            // Status is a mutation — read-only (view-as) sessions get the
-            // static pill only, mirroring canRemove below.
-            onStatusChange={readOnly ? undefined : setCreatorStatus}
-            // Hide the destructive Remove action entirely while impersonating
-            // (read-only) — not just disabled.
-            canRemove={!readOnly}
-            onRemove={(id) =>
-              setPendingRemove(creators.find((c) => c.id === id) ?? null)
-            }
-            removingId={removingId}
-          />
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <BrandSectionHeading
+              eyebrow={view === "roster" ? "Leaderboard" : "Tracker"}
+              title={
+                view === "roster" ? "Creator performance" : "Progress tracker"
+              }
+            />
+            {/* Roster | Tracker segmented toggle — swaps the view in place; the
+                roster leaderboard behavior is untouched. */}
+            <div
+              role="tablist"
+              aria-label="Creators view"
+              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
+            >
+              {(["roster", "tracker"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === v}
+                  onClick={() => setView(v)}
+                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
+                    view === v
+                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
+                      : "text-themed-muted hover:text-themed"
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+          {view === "roster" ? (
+            <BrandCreatorsLeaderboard
+              creators={creators}
+              viewingAs={viewingAs}
+              onViewAs={viewAs}
+              statusOptions={statusOptions}
+              // Status is a mutation — read-only (view-as) sessions get the
+              // static pill only, mirroring canRemove below.
+              onStatusChange={readOnly ? undefined : setCreatorStatus}
+              // Hide the destructive Remove action entirely while impersonating
+              // (read-only) — not just disabled.
+              canRemove={!readOnly}
+              onRemove={(id) =>
+                setPendingRemove(creators.find((c) => c.id === id) ?? null)
+              }
+              removingId={removingId}
+            />
+          ) : (
+            <CreatorTracker
+              orgKind="brand"
+              creators={creators}
+              phaseOptions={phaseOptions}
+              readOnly={readOnly}
+            />
+          )}
         </section>
       )}
 
