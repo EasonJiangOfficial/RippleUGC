@@ -52,7 +52,7 @@ const SERIES_LABELS: Record<string, string> = {
  * view's series first. Null entries (future buckets carry no actuals) are
  * skipped rather than shown as $0.
  */
-function UnifiedTooltip({
+export function UnifiedTooltip({
   active,
   payload,
   label,
@@ -76,7 +76,7 @@ function UnifiedTooltip({
     );
   if (!entries.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {entries.map((entry) => (
         <div key={entry.dataKey} className="flex items-center gap-2">
