@@ -651,6 +651,16 @@ model Campaign {
   requireApproval Boolean @default(false) // brand force-enable for the whole campaign
   approvalMode    String  @default("NONE") // NONE | ON_SITE | DISCORD | SLACK
 
+  // ─── Required platforms (owner request 2026-07-22) ────────────────────────
+  // Brand-set subset of Platform this campaign requires a creator to post to.
+  // Empty (default) = no requirement, today's behavior unchanged. Enforcement
+  // is VISIBILITY-ONLY — a join-flow banner, a persistent creator-side nudge,
+  // and forced-on destination checkboxes in the Auto Poster composer — never a
+  // hard block and NEVER wired into pay eligibility (see
+  // lib/campaign/required-platforms.ts). Brand-controlled: propagated onto
+  // every creator-side replica exactly like requireApproval/approvalMode.
+  requiredPlatforms Platform[] @default([])
+
   // Hashtags
   defaultHashtags String? @db.Text // space-separated default hashtags for posts in this campaign
 

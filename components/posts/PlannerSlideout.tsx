@@ -117,6 +117,9 @@ interface CampaignOption {
    * brand campaign (both postable).
    */
   brand?: { orgType?: "BRAND" | "COMMUNITY" | null } | null;
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
 }
 
 /**
@@ -517,6 +520,18 @@ export function PlannerSlideout({
     activeCampaign?.defaultHashtags ??
     initialDefaultHashtags;
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
+  // Required platforms (owner request 2026-07-22) — the destination checkboxes
+  // below force ON any connected account whose platform is required (the
+  // creator can't deselect it); nothing to force for a required platform with
+  // no connected account (that gap is surfaced elsewhere — the campaign-page
+  // nudge + the join-flow banner), and this NEVER blocks submission.
+  const requiredPlatformSet = new Set(
+    (activeCampaign?.requiredPlatforms ?? []).map((p) => p.toUpperCase()),
+  );
+  const isRequiredAccount = (accountId: string): boolean => {
+    const acc = validAccounts.find((a) => a.id === accountId);
+    return !!acc && requiredPlatformSet.has(acc.platform.toUpperCase());
+  };
 
   // Inline "Set default hashtags for this campaign" touchpoint: only for the
   // creator's OWN campaigns (brand campaigns own defaultHashtags — the
@@ -1411,6 +1426,12 @@ export function PlannerSlideout({
   const toggleAccount = (id: string) => {
     const next = new Set(selectedAccounts);
     if (next.has(id)) {
+      // Required platforms (owner request 2026-07-22): forced ON — the
+      // creator can't deselect a connected account whose platform this
+      // campaign requires. Visibility-only elsewhere; THIS is the one place
+      // enforcement is a real (soft) lock, matching the brief's "forced-on
+      // with clear UI" instruction for a per-creator-configurable picker.
+      if (isRequiredAccount(id)) return;
       if (next.size <= 1) return; // Must keep at least one
       next.delete(id);
       // Drop TikTok settings for an account that's no longer selected
@@ -3409,37 +3430,57 @@ export function PlannerSlideout({
             </div>
           ) : (
             <div className="space-y-2">
-              {validAccounts.map((acc) => (
-                <label
-                  key={acc.id}
-                  className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
-                    selectedAccounts.has(acc.id)
-                      ? "bg-blue-600/20 border-blue-600/40"
-                      : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    className="hidden"
-                    checked={selectedAccounts.has(acc.id)}
-                    onChange={() => toggleAccount(acc.id)}
-                  />
-                  <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                    <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-themed truncate">
-                      @{acc.username}
-                    </p>
-                    <p className="text-xs text-themed-dim capitalize">
-                      {acc.platform}
-                    </p>
-                  </div>
-                  {selectedAccounts.has(acc.id) && (
-                    <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
-                  )}
-                </label>
-              ))}
+              {validAccounts.map((acc) => {
+                const required = isRequiredAccount(acc.id);
+                return (
+                  <label
+                    key={acc.id}
+                    data-testid={`account-checkbox-${acc.id}`}
+                    className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
+                      required ? "cursor-default" : "cursor-pointer"
+                    } ${
+                      selectedAccounts.has(acc.id)
+                        ? "bg-blue-600/20 border-blue-600/40"
+                        : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="hidden"
+                      checked={selectedAccounts.has(acc.id)}
+                      disabled={required}
+                      onChange={() => toggleAccount(acc.id)}
+                    />
+                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                      <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-themed truncate">
+                        @{acc.username}
+                      </p>
+                      <p className="text-xs text-themed-dim capitalize">
+                        {acc.platform}
+                      </p>
+                    </div>
+                    {/* Required platforms (owner request 2026-07-22): forced
+                        ON, not deselectable — a distinct badge instead of the
+                        plain checkmark so it's clear WHY this one can't be
+                        unchecked. */}
+                    {required ? (
+                      <span
+                        data-testid={`account-required-badge-${acc.id}`}
+                        className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-600 dark:text-amber-400"
+                      >
+                        Required
+                      </span>
+                    ) : (
+                      selectedAccounts.has(acc.id) && (
+                        <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+                      )
+                    )}
+                  </label>
+                );
+              })}
             </div>
           )}
 

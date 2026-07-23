@@ -29,6 +29,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
+import { RequiredPlatformsCard } from "@/components/brand/RequiredPlatformsCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
@@ -748,6 +749,9 @@ export function BrandSettingsSections() {
 
       {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
       <ApprovalModeCard />
+
+      {/* ── Required platforms ────────────────────────────────────── */}
+      <RequiredPlatformsCard />
 
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}

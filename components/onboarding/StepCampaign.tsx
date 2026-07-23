@@ -26,6 +26,7 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import { readableForeground } from "@/lib/brand-theme";
+import { PLATFORM_LABELS } from "@/lib/campaign/required-platforms";
 
 interface JoinableCampaign {
   id: string;
@@ -41,6 +42,15 @@ interface JoinableCampaign {
   cpmViewUnit: number;
   cpmCapViews: number | null;
   viewBonuses: { views: number; bonus: number }[];
+  /** Brand-set required platforms (owner request 2026-07-22). Optional/absent
+   *  on older cached payloads — treated as no requirement. */
+  requiredPlatforms?: string[];
+}
+
+/** Human-facing label for a required-platform badge; unknown values pass
+ *  through verbatim rather than disappearing. */
+function requiredPlatformLabel(platform: string): string {
+  return PLATFORM_LABELS[platform as keyof typeof PLATFORM_LABELS] ?? platform;
 }
 
 function fmtJoinViews(n: number): string {
@@ -310,6 +320,24 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                         )}
                       </div>
                     </div>
+                    {(j.requiredPlatforms?.length ?? 0) > 0 && (
+                      <div
+                        data-testid={`joinable-required-platforms-${j.id}`}
+                        className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5"
+                      >
+                        <span className="text-[10px] uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                          Requires
+                        </span>
+                        {j.requiredPlatforms!.map((p) => (
+                          <span
+                            key={p}
+                            className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                          >
+                            {requiredPlatformLabel(p)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))
               )}

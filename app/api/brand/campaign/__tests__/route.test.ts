@@ -355,4 +355,62 @@ describe("PATCH /api/brand/campaign", () => {
       }),
     );
   });
+
+  describe("requiredPlatforms", () => {
+    it("saves a valid subset of platforms", async () => {
+      seedBrandSession();
+      seedExistingCampaign();
+
+      const res = await PATCH(
+        req("PATCH", { requiredPlatforms: ["INSTAGRAM", "TIKTOK"] }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(mocks.prisma.campaign.update).toHaveBeenCalledWith({
+        where: { id: "camp-1" },
+        data: expect.objectContaining({
+          requiredPlatforms: ["INSTAGRAM", "TIKTOK"],
+        }),
+      });
+    });
+
+    it("accepts an empty array (clears the requirement)", async () => {
+      seedBrandSession();
+      seedExistingCampaign();
+
+      const res = await PATCH(req("PATCH", { requiredPlatforms: [] }));
+
+      expect(res.status).toBe(200);
+      expect(mocks.prisma.campaign.update).toHaveBeenCalledWith({
+        where: { id: "camp-1" },
+        data: expect.objectContaining({ requiredPlatforms: [] }),
+      });
+    });
+
+    it("rejects an unknown platform value (schema validation)", async () => {
+      seedBrandSession();
+      seedExistingCampaign();
+
+      const res = await PATCH(
+        req("PATCH", { requiredPlatforms: ["INSTAGRAM", "SNAPCHAT"] }),
+      );
+
+      expect(res.status).toBe(400);
+      expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    });
+
+    it("propagates to every creator-side replica (brand-controlled, like requireApproval)", async () => {
+      seedBrandSession();
+      seedExistingCampaign();
+
+      await PATCH(req("PATCH", { requiredPlatforms: ["YOUTUBE"] }));
+
+      expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { brandId: "brand-1", NOT: { userId: "brand-1" } },
+          data: expect.objectContaining({ requiredPlatforms: ["YOUTUBE"] }),
+        }),
+      );
+    });
+  });
 });
