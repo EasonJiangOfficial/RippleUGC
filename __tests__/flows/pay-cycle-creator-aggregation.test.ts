@@ -278,6 +278,9 @@ vi.mock("@/lib/prisma", () => {
     creatorPayoutInfo: {
       findUnique: vi.fn(async () => null),
     },
+    progressLogEntry: {
+      findMany: vi.fn(async () => []),
+    },
     // Manual pay-cycle create now runs its overlap RE-CHECK + create inside a
     // boundary-lock transaction. Pass this same in-memory client through as the
     // tx so the create still lands in the store (self-ref, resolved lazily at

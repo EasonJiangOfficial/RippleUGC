@@ -41,6 +41,8 @@ import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard"
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { useToast } from "@/lib/toast-context";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 
 interface CreatorDetail {
   id: string;
@@ -191,6 +193,7 @@ export default function BrandCreatorDetailPage({
   const { id: creatorId } = use(params);
   const router = useRouter();
   const toast = useToast();
+  const { readOnly } = useImpersonation();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
   // Bumped after every match/unmatch in the inline matching library AND every
@@ -376,6 +379,10 @@ export default function BrandCreatorDetailPage({
           list (owner decision 2026-07-16); CreatorDigestToggleCard removed. */}
 
       <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/brand/creators" orgLabel="brand" />
+
+      {/* Daily progress log — the creator's own dated check-ins, plus any
+          leader notes added alongside them. */}
+      <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Videos — the matching library IS the whole surface (owner: "the
           matching library should just be that"; the old per-video ledger

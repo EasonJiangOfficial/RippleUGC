@@ -27,6 +27,11 @@ import {
   trackerFieldsFromRow,
   type TrackerFieldsPayload,
 } from "@/lib/org/tracker";
+import {
+  latestEntryPerCreatorQuery,
+  truncateBodyPreview,
+  type LatestProgressLogEntryPayload,
+} from "@/lib/org/progress-log";
 import { aggregateMembers } from "../dashboard/aggregate";
 
 /** An empty tracker payload for a member with no tracker data set. */
@@ -90,6 +95,9 @@ export interface CommunityCreatorRow extends CommunityMemberRow {
   status: { id: string; label: string; color: string } | null;
   /** Org progress-tracker fields (traffic light, dates, milestone, notes, phase). */
   tracker: TrackerFieldsPayload;
+  /** Most recent progress-log entry (member self-report or leader note), or
+   *  null when the member has never posted. Powers the card freshness chip. */
+  latestEntry: LatestProgressLogEntryPayload | null;
 }
 
 export interface CommunityCreatorsResponse {
@@ -168,7 +176,7 @@ export async function GET() {
   // Phase 1: everything that only needs the member id set. `aggregateMembers`
   // stays READ-ONLY (id/name/image + views/videos/brands/campaigns); the card
   // fields come from SEPARATE route-specific selects (F9).
-  const [rows, creatorFields, dealCampaigns, connectedAccounts, marketplaceAbout, memberPortfolios] =
+  const [rows, creatorFields, dealCampaigns, connectedAccounts, marketplaceAbout, memberPortfolios, latestEntries] =
     await Promise.all([
       aggregateMembers(memberIds, "all", leader.communityId),
       // Route-specific creator About + canonical-URL inputs (NOT via aggregate).
@@ -214,6 +222,12 @@ export async function GET() {
         where: { brandId: leader.communityId, creatorId: { in: memberIds } },
         select: COMMUNITY_ROSTER_MEMBERSHIP_SELECT,
       }),
+      // Latest progress-log entry PER member (no unbounded fetch of the
+      // whole append-only history) — shared query-shape builder, see
+      // lib/org/progress-log.ts's own doc comment.
+      prisma.progressLogEntry.findMany(
+        latestEntryPerCreatorQuery(leader.communityId, memberIds),
+      ),
     ]);
 
   // Phase 2: resolve working profile URLs from the accounts fetched above
@@ -256,6 +270,16 @@ export async function GET() {
   const trackerByMember = new Map(
     memberPortfolios.map((m) => [m.creatorId, trackerFieldsFromRow(m)]),
   );
+  const latestEntryByMember = new Map<string, LatestProgressLogEntryPayload>(
+    latestEntries.map((e) => [
+      e.creatorId,
+      {
+        authorRole: e.authorRole,
+        entryDate: e.entryDate.toISOString(),
+        bodyPreview: truncateBodyPreview(e.body),
+      },
+    ]),
+  );
 
   const creators: CommunityCreatorRow[] = rows.map((row) => {
     const cf = creatorFieldsById.get(row.creatorId);
@@ -291,6 +315,7 @@ export async function GET() {
       deals: dealsByMember.get(row.creatorId) ?? [],
       status: statusByMember.get(row.creatorId) ?? null,
       tracker: trackerByMember.get(row.creatorId) ?? EMPTY_TRACKER,
+      latestEntry: latestEntryByMember.get(row.creatorId) ?? null,
     };
   });
 

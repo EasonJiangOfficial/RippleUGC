@@ -245,6 +245,9 @@ vi.mock("@/lib/prisma", () => {
     payment: {
       groupBy: vi.fn(async () => []),
     },
+    progressLogEntry: {
+      findMany: vi.fn(async () => []),
+    },
     publicCreator: {
       upsert: vi.fn(async ({ where, create }: any) => {
         const key = `${where.platform_username.platform}:${where.platform_username.username}`;

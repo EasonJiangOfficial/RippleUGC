@@ -774,3 +774,67 @@ describe("BrandCreatorsLeaderboard", () => {
     });
   });
 });
+
+/**
+ * Progress-log freshness indicator — sourced from the roster embed's
+ * `latestEntry` (no extra fetch per row). Three states per the spec: today
+ * (green dot), stale ≥3d (amber), and never (dim, no icon).
+ */
+describe("BrandCreatorsLeaderboard · progress-log freshness", () => {
+  const onViewAs = vi.fn();
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows 'Logged today' when the latest entry is today's UTC day", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample().map((c) =>
+          c.id === "alice"
+            ? {
+                ...c,
+                latestEntry: {
+                  authorRole: "MEMBER" as const,
+                  entryDate: `${today}T00:00:00.000Z`,
+                  bodyPreview: "Posted a reel",
+                },
+              }
+            : c,
+        )}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    expect(screen.getByText("Logged today")).toBeInTheDocument();
+  });
+
+  it("shows an amber 'Last update Nd ago' once stale (≥3 days)", () => {
+    const stale = new Date(Date.now() - 4 * 86_400_000).toISOString();
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample().map((c) =>
+          c.id === "alice"
+            ? {
+                ...c,
+                latestEntry: {
+                  authorRole: "LEADER" as const,
+                  entryDate: stale,
+                  bodyPreview: "Checked in",
+                },
+              }
+            : c,
+        )}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const chip = screen.getByText(/Last update 4d ago/i);
+    expect(chip.className).toMatch(/amber/);
+  });
+
+  it("shows 'No updates yet' when the creator has never posted (latestEntry absent)", () => {
+    render(
+      <BrandCreatorsLeaderboard creators={sample()} viewingAs={null} onViewAs={onViewAs} />,
+    );
+    expect(screen.getAllByText("No updates yet").length).toBe(sample().length);
+  });
+});

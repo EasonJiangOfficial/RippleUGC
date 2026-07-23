@@ -36,6 +36,7 @@ const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   portfolio: { findMany: vi.fn() },
+  progressLogEntry: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -91,6 +92,7 @@ beforeEach(() => {
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
   mockPrisma.portfolio.findMany.mockResolvedValue([]);
+  mockPrisma.progressLogEntry.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/community/creators · auth / tenancy", () => {
@@ -403,6 +405,49 @@ describe("GET /api/community/creators · card fields", () => {
       select: { id: true, label: true, sortOrder: true },
     });
     expect(portfolioCall![0].select.trackerLight).toBe(true);
+  });
+
+  it("threads the member's latest progress-log entry into the card row (null when none, truncated preview otherwise)", async () => {
+    mockPrisma.progressLogEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        authorRole: "LEADER",
+        entryDate: new Date("2026-07-22T00:00:00.000Z"),
+        body: "Checked in with Alice — on track",
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(alice.latestEntry).toEqual({
+      authorRole: "LEADER",
+      entryDate: "2026-07-22T00:00:00.000Z",
+      bodyPreview: "Checked in with Alice — on track",
+    });
+    expect(bob.latestEntry).toBeNull();
+
+    const call = mockPrisma.progressLogEntry.findMany.mock.calls[0][0];
+    expect(call.where).toEqual({
+      brandId: "community-A",
+      creatorId: { in: ["creator-a", "creator-b"] },
+    });
+    expect(call.distinct).toEqual(["creatorId"]);
+  });
+
+  it("never leaks another creator's latest entry onto the wrong row", async () => {
+    mockPrisma.progressLogEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        authorRole: "MEMBER",
+        entryDate: new Date("2026-07-22T00:00:00.000Z"),
+        body: "Alice's own update",
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(bob.latestEntry).toBeNull();
   });
 });
 

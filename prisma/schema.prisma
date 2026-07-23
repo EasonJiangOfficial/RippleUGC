@@ -389,6 +389,9 @@ model User {
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   memberStatusDefinitions MemberStatusDefinition[] @relation("OrgMemberStatusDefinitions")
   trackerPhases          TrackerPhase[]           @relation("OrgTrackerPhases")
+  orgProgressLogEntries      ProgressLogEntry[] @relation("OrgProgressLogEntries")
+  creatorProgressLogEntries  ProgressLogEntry[] @relation("CreatorProgressLogEntries")
+  authoredProgressLogEntries ProgressLogEntry[] @relation("AuthoredProgressLogEntries")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -2579,6 +2582,44 @@ model TrackerPhase {
 
   @@unique([orgId, label])
   @@index([orgId, sortOrder])
+}
+
+// ─── Progress log (append-only daily journal) ────────────────────────────────
+
+/// A dated journal entry on a member's progress log — org-scoped, append-only.
+/// Distinct from BrandMembership.tracker* (mutable "current pipeline state" the
+/// leader sets, PR #938) and MemberStatusDefinition (a single current-status
+/// pill): this is a TIMELINE of dated notes, primarily self-reported by the
+/// member, that a leader/manager can also contribute to. See lib/org/progress-log.ts.
+model ProgressLogEntry {
+  id           String                @id @default(cuid())
+  brandId      String // the acting org (brand OR community User id)
+  creatorId    String // the member this entry is about
+  authorRole   ProgressLogAuthorRole
+  authorUserId String // who actually wrote it: creatorId for MEMBER entries;
+  // the signed-in leader/manager's own id for LEADER entries (NOT brandId — a
+  // MANAGER seat's userId differs from the org's owner id)
+  entryDate DateTime // the calendar day this entry is FOR, UTC midnight
+  // (mirrors CreatorTodo.dueDate convention) — server-defaulted to "today" at
+  // write time for MEMBER entries; leader entries may backdate
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  brand   User @relation("OrgProgressLogEntries", fields: [brandId], references: [id], onDelete: Cascade)
+  creator User @relation("CreatorProgressLogEntries", fields: [creatorId], references: [id], onDelete: Cascade)
+  author  User @relation("AuthoredProgressLogEntries", fields: [authorUserId], references: [id], onDelete: Cascade)
+
+  @@index([brandId, creatorId, entryDate])
+  @@index([creatorId, entryDate])
+  @@index([authorUserId])
+}
+
+/// MEMBER = the creator self-reporting; LEADER = a leader/manager note on the
+/// same timeline. See ProgressLogEntry.
+enum ProgressLogAuthorRole {
+  MEMBER
+  LEADER
 }
 
 // ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──
