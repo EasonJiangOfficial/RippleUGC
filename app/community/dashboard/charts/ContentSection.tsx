@@ -20,6 +20,7 @@ import {
   Cell,
 } from "recharts";
 import { useState } from "react";
+import type { ReactNode } from "react";
 import {
   Film,
   PieChart as PieIcon,
@@ -70,12 +71,24 @@ interface ContentSectionProps {
    * `variant="brand"` callers are unchanged.
    */
   platformMixOnly?: boolean;
+  /**
+   * Extra card rendered as the FIRST item in the platform-mix grid, sharing
+   * its row instead of sitting in its own section. The creator dashboard
+   * uses this for the Earnings-over-time card once its Posting-cadence card
+   * is gone (owner: "posting cadence and posting consistency are basically
+   * the same thing… get rid of [cadence] on the creator side" — the freed
+   * width goes to Earnings, which now shares the platform-mix row with
+   * "Views by platform"). Brand/community never set this, so their trio
+   * renders byte-identical to before.
+   */
+  leadCard?: ReactNode;
 }
 
 export function ContentSection({
   content,
   variant = "community",
   platformMixOnly,
+  leadCard,
 }: ContentSectionProps) {
   const {
     topVideos,
@@ -111,6 +124,20 @@ export function ContentSection({
   const histData = viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = viewDistribution.every((b) => b.count === 0);
 
+  // Grid columns follow the actual card count so the row never has a
+  // half-empty trailing cell: 2 cards (no platform mix) → 2-up, 3 cards
+  // (platform mix, no lead) → 3-up (unchanged from before), 4 cards
+  // (platform mix + the creator's Earnings lead card) → 2×2.
+  const trioCardCount =
+    (leadCard ? 1 : 0) + 1 /* views */ + (platformMix ? 1 : 0) /* videos */ +
+    1 /* distribution */;
+  const trioCols =
+    trioCardCount >= 4
+      ? "lg:grid-cols-2"
+      : trioCardCount === 3
+        ? "lg:grid-cols-3"
+        : "lg:grid-cols-2";
+
   return (
     <section className="space-y-5">
       {/* The brand variant moved the Top-Videos card out of this band (it
@@ -118,7 +145,13 @@ export function ContentSection({
           stale "Top performers" half; the community heading is unchanged. */}
       <SectionHeading
         eyebrow="Content"
-        title={platformMix ? "Platform mix" : "Top performers & platform mix"}
+        title={
+          leadCard
+            ? "Earnings & platform mix"
+            : platformMix
+              ? "Platform mix"
+              : "Top performers & platform mix"
+        }
       />
 
       {/* (13) Top videos thumbnail grid — hero of this band on the COMMUNITY
@@ -150,18 +183,19 @@ export function ContentSection({
         </ChartCard>
       )}
 
-      <div
-        className={`grid grid-cols-1 gap-4 ${
-          platformMix ? "lg:grid-cols-3" : "lg:grid-cols-2"
-        }`}
-      >
+      <div className={`grid grid-cols-1 items-start gap-4 ${trioCols}`}>
+        {/* Lead card (creator only) — Earnings over time, sharing the
+            platform-mix row now that the creator dashboard has no
+            Posting-cadence card to pair it with. */}
+        {leadCard}
+
         {/* (14) Views by platform donut. */}
         <ChartCard
           title="Views by platform"
           subtitle="Share of total views"
           icon={PieIcon}
           accent="var(--chart-views)"
-          height={240}
+          height={280}
           delay={0.1}
         >
           {platformSlices.length === 0 ? (
@@ -184,7 +218,7 @@ export function ContentSection({
             subtitle="Posts published per platform"
             icon={Clapperboard}
             accent="var(--chart-videos)"
-            height={240}
+            height={280}
             delay={0.12}
           >
             {videoSlices.length === 0 ? (
@@ -209,7 +243,7 @@ export function ContentSection({
           subtitle="Posts grouped by view count"
           icon={BarChart3}
           accent="var(--chart-videos)"
-          height={240}
+          height={280}
           delay={0.15}
         >
           {histEmpty ? (

@@ -10,7 +10,6 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
-import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import dynamic from "next/dynamic";
 import { motion, useMotionValue, useSpring } from "framer-motion";
@@ -32,20 +31,20 @@ const CampaignViewsChart = dynamic(
   },
 );
 
-// The PORTED brand/community analytics bands (cadence calendar · earnings ·
-// platform-mix trio), creator-scoped — lazy like the leader dashboards'
-// chart bundles so recharts stays off the initial paint.
+// The PORTED brand/community analytics bands (earnings · platform-mix
+// trio), creator-scoped — lazy like the leader dashboards' chart bundles so
+// recharts stays off the initial paint. No Posting-cadence card here (owner:
+// the creator already has ConsistencyHeatmap — see CreatorAnalyticsBands.tsx).
 const CreatorAnalyticsBands = dynamic(
   () =>
     import("./CreatorAnalyticsBands").then((m) => m.CreatorAnalyticsBands),
   {
     ssr: false,
     loading: () => (
-      <div className="space-y-5">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="chart-card skeleton-shimmer h-[320px]" />
-          <div className="chart-card skeleton-shimmer h-[320px]" />
-        </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[280px]" />
+        ))}
       </div>
     ),
   },
@@ -941,18 +940,19 @@ export default function DashboardPage() {
         </motion.div>
         </div>
 
-        {/* Engagement + Platform split — narrower.
-            `flex flex-col h-full` makes the column stretch to match the
-            taller left stack; the Platform card claims `flex-1` so the
-            empty space below it gets absorbed instead of showing as a
-            visible gap on tall viewports. */}
+        {/* Engagement summary — narrower right column. The OLDER bars-based
+            "Views by Platform" tile that used to sit below this card is
+            REMOVED (owner: "there's another component for views by
+            platform… just replace that one with this pie chart one"): the
+            ported platform-mix donut in the analytics bands further down
+            the page (ContentSection's "Views by platform") is now the SOLE
+            views-by-platform surface on the creator dashboard. */}
         <motion.div
-          className="lg:col-span-2 flex flex-col gap-4 h-full"
+          className="lg:col-span-2"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
         >
-          {/* Engagement summary */}
           <Card className="p-5">
             <h2 className="text-sm font-semibold text-themed mb-4">
               Engagement
@@ -1012,97 +1012,17 @@ export default function DashboardPage() {
               )}
             </div>
           </Card>
-
-          {/* Platform split — grows to fill remaining height so the right
-              column matches the left stack and the gap below is absorbed. */}
-          <Card data-tutorial="views-chart" className="p-5 flex-1">
-            <h2 className="text-sm font-semibold text-themed mb-4">
-              Views by Platform
-            </h2>
-            {data.totalViews > 0 ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Instagram className="h-4 w-4 text-[var(--color-instagram)]" />
-                    <span className="text-sm text-themed">Instagram</span>
-                  </div>
-                  <span className="text-sm font-semibold text-themed tabular-nums">
-                    {data.instagramViews.toLocaleString()}
-                  </span>
-                </div>
-                <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                  <motion.div
-                    className="h-full rounded-full origin-left"
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: Math.max(0.02, data.instagramViews / Math.max(data.totalViews, 1)) }}
-                    transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
-                    style={{ backgroundColor: "var(--color-instagram)" }}
-                  />
-                </div>
-                <div className="flex items-center justify-between mt-2">
-                  <div className="flex items-center gap-2">
-                    <TikTokIcon className="h-4 w-4 text-themed" />
-                    <span className="text-sm text-themed">TikTok</span>
-                  </div>
-                  <span className="text-sm font-semibold text-themed tabular-nums">
-                    {data.tiktokViews.toLocaleString()}
-                  </span>
-                </div>
-                <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                  <motion.div
-                    className="h-full rounded-full origin-left"
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: Math.max(0.02, data.tiktokViews / Math.max(data.totalViews, 1)) }}
-                    transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
-                    style={{ backgroundColor: "var(--color-tiktok-accent)" }}
-                  />
-                </div>
-                {data.youtubeViews > 0 && (
-                  <>
-                    <div className="flex items-center justify-between mt-2">
-                      <div className="flex items-center gap-2">
-                        <YouTubeIcon className="h-4 w-4 text-red-500" />
-                        <span className="text-sm text-themed">YouTube</span>
-                      </div>
-                      <span className="text-sm font-semibold text-themed tabular-nums">
-                        {data.youtubeViews.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                      <motion.div
-                        className="h-full rounded-full origin-left"
-                        initial={{ scaleX: 0 }}
-                        animate={{ scaleX: Math.max(0.02, data.youtubeViews / Math.max(data.totalViews, 1)) }}
-                        transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
-                        style={{ backgroundColor: "#ef4444" }}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center py-6 gap-2">
-                <Eye className="h-6 w-6 text-themed-dim" />
-                <p className="text-xs text-themed-dim text-center">
-                  Connect accounts and sync posts to see views
-                </p>
-                <Link href="/accounts">
-                  <Button variant="ghost" size="sm">
-                    Connect account
-                  </Button>
-                </Link>
-              </div>
-            )}
-          </Card>
         </motion.div>
       </div>
 
       {/* ── Ported analytics bands (owner: "bring them over… only for the
           creator and their metrics instead") ──
-          The SHARED CadenceCard ("Your Videos Calendar" ↔ bars) +
-          EarningsCard + ContentSection platform-mix trio, creator-scoped via
-          /api/dashboard/analytics-bands + /api/dashboard/posting-calendar.
-          Keyed by refreshNonce so a manual Refresh re-pulls them. */}
+          The SHARED EarningsCard + ContentSection platform-mix trio,
+          creator-scoped via ONE fetch: /api/dashboard/analytics-bands. NO
+          Posting-cadence card (owner 2026-07-23: it duplicated the
+          ConsistencyHeatmap posting-consistency widget above) — Earnings
+          shares the platform-mix row instead. Keyed by refreshNonce so a
+          manual Refresh re-pulls it. */}
       <CreatorAnalyticsBands key={`bands-${refreshNonce}`} />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──

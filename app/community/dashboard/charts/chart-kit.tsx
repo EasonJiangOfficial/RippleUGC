@@ -400,15 +400,22 @@ interface DonutProps {
   /** Tooltip value formatter. Defaults to compact integer. */
   valueFormatter?: (n: number) => string;
   /**
-   * Hide the built-in side legend (the donut then takes the full width).
+   * Hide the built-in legend (the donut then takes the full height).
    * Callers that need a different legend layout — e.g. the creator-share
-   * cards' two-column dot legend — render their own beside/below the donut.
+   * cards' single-column dot legend — render their own below the donut.
    */
   hideLegend?: boolean;
 }
 
 /**
- * Reusable donut with a labelled center + a side legend. Used by the
+ * Reusable donut with a labelled center + a legend BELOW it — full-width
+ * rows (swatch · label · value · %), never a side column. A side legend at
+ * the platform-mix trio's column width (or at half-page width, before the
+ * card reflows to 1-up) squeezed the label into a sliver and truncated every
+ * platform name to its first letter ("I…", "T…", "Y…" — owner: "it's
+ * getting cut off"). Stacking the legend under the chart gives every row the
+ * card's FULL width, so "Instagram"/"TikTok"/"YouTube"/"Facebook" always
+ * render whole, at any card width down to mobile. Used by the
  * active-vs-dormant split (5) and views-by-platform (14). Renders nothing
  * meaningful when every slice is zero — callers show a `ChartEmpty` instead.
  */
@@ -422,8 +429,8 @@ export function Donut({
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
 
   return (
-    <div className="flex h-full items-center gap-4">
-      <div className="relative h-full min-h-[160px] flex-1">
+    <div className="flex h-full flex-col">
+      <div className="relative min-h-[120px] flex-1">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
@@ -459,24 +466,35 @@ export function Donut({
         </div>
       </div>
       {!hideLegend && (
-        <ul className="w-[42%] max-w-[180px] space-y-2.5">
+        <ul className="mt-3 shrink-0 space-y-1.5 border-t border-themed pt-3">
           {slices.map((s) => {
             const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
             return (
-              <li key={s.id} className="flex items-center gap-2 text-sm">
-                <span
-                  aria-hidden
-                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                  style={{ background: s.color }}
-                />
-                <span className="min-w-0 flex-1 truncate text-themed-muted">
-                  {s.label}
+              // `flex-wrap` (NOT `truncate`) is the actual truncation fix: at
+              // a squeezed card width (the trio at a narrow-but-still-lg
+              // viewport, e.g. a sidebar-shrunk ~1024-1150px screen) the
+              // name+value+% no longer fit one line — the value/% group
+              // wraps to its own line instead of clipping the platform name.
+              // The label is NEVER truncated, at any width.
+              <li
+                key={s.id}
+                className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs"
+              >
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <span
+                    aria-hidden
+                    className="h-2 w-2 shrink-0 rounded-sm"
+                    style={{ background: s.color }}
+                  />
+                  <span className="text-themed-muted">{s.label}</span>
                 </span>
-                <span className="nums font-semibold text-themed">
-                  {valueFormatter(s.value)}
-                </span>
-                <span className="nums w-9 text-right text-xs text-themed-dim">
-                  {pct}%
+                <span className="nums inline-flex shrink-0 items-baseline gap-2">
+                  <span className="font-semibold text-themed">
+                    {valueFormatter(s.value)}
+                  </span>
+                  <span className="w-8 text-right text-themed-dim">
+                    {pct}%
+                  </span>
                 </span>
               </li>
             );

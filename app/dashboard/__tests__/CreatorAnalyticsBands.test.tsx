@@ -5,15 +5,16 @@
  * instead").
  *
  * Pinned:
- *  - ONE payload fetch: GET /api/dashboard/analytics-bands?window=30d.
- *  - The SHARED CadenceCard renders with the CREATOR calendar wiring: the
- *    month browser titled "Your Videos Calendar" fetching
- *    /api/dashboard/posting-calendar (never a brand/community endpoint), with
- *    the same Calendar|Bars toggle the leader dashboards have.
- *  - The SHARED EarningsCard renders ("Earnings over time · accrued per day").
+ *  - ONE fetch, total: GET /api/dashboard/analytics-bands?window=30d. NO
+ *    posting-calendar call — the creator dashboard has NO Posting-cadence
+ *    card (owner correction, 2026-07-23: "posting cadence and posting
+ *    consistency are basically the same thing… get rid of [cadence] on the
+ *    creator side" — it duplicated the existing ConsistencyHeatmap widget).
+ *  - The SHARED EarningsCard renders ("Earnings over time · accrued per
+ *    day") as the platform-mix row's lead card.
  *  - The SHARED ContentSection platform-mix trio renders (Views by platform ·
  *    Videos by platform · View distribution) with NO static top-videos grid
- *    (the interactive card owns that surface).
+ *    (the interactive card owns that surface), sharing its row with Earnings.
  *  - A failed payload load shows the error + Retry recovers.
  */
 import React from "react";
@@ -111,22 +112,15 @@ const bandsPayload = {
   },
 };
 
-const calendarPayload = {
-  month: "2026-07",
-  days: [{ date: "2026-07-01", count: 0 }],
-  firstActivityMonth: "2026-01",
-  stats: { activeDays: 0, totalPosts: 0, peakDay: null },
-};
-
 function mockFetch() {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith("/api/dashboard/analytics-bands")) {
       return new Response(JSON.stringify(bandsPayload), { status: 200 });
     }
-    if (url.startsWith("/api/dashboard/posting-calendar")) {
-      return new Response(JSON.stringify(calendarPayload), { status: 200 });
-    }
+    // NOT /api/dashboard/posting-calendar — the creator dashboard has no
+    // Posting-cadence card anymore, so nothing should ever request it. A
+    // stray request here fails loudly instead of being silently served.
     throw new Error(`Unexpected fetch: ${url}`);
   });
 }
@@ -140,41 +134,33 @@ afterEach(() => {
 });
 
 describe("CreatorAnalyticsBands", () => {
-  it("fetches ONE analytics-bands payload and renders the three ported bands, creator-wired", async () => {
+  it("fetches ONE analytics-bands payload and renders Earnings sharing the platform-mix row — NO Posting-cadence card", async () => {
     render(<CreatorAnalyticsBands />);
 
-    // Cadence card — the shared component with the CREATOR calendar copy.
-    expect(await screen.findByText("Posting cadence")).toBeInTheDocument();
-    expect(screen.getByText("Your Videos Calendar")).toBeInTheDocument();
+    // No Posting-cadence card, no month-calendar browser (owner: the creator
+    // already has ConsistencyHeatmap — the ported Cadence card was a dupe).
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+    expect(screen.queryByText("Posting cadence")).toBeNull();
+    expect(screen.queryByText("Your Videos Calendar")).toBeNull();
     expect(
-      screen.getByRole("group", { name: "Cadence view" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("group", { name: "Cadence view" }),
+    ).toBeNull();
 
-    // Earnings card.
-    expect(screen.getByText("Earnings over time")).toBeInTheDocument();
-
-    // Platform-mix trio (ContentSection platformMixOnly) — no static grid.
-    expect(screen.getByText("Platform mix")).toBeInTheDocument();
+    // Platform-mix trio (ContentSection platformMixOnly) — no static grid —
+    // sharing its row with Earnings, reflected in the combined heading.
+    expect(screen.getByText("Earnings & platform mix")).toBeInTheDocument();
     expect(screen.getByText("Views by platform")).toBeInTheDocument();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
     expect(screen.queryByText("Top videos")).toBeNull();
 
-    // Wiring: ONE bands payload fetch + the CREATOR calendar endpoint only.
-    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
-    expect(
-      urls.filter((u) => u.startsWith("/api/dashboard/analytics-bands")),
-    ).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
+    // Wiring: exactly ONE fetch, the bands payload — no calendar endpoint,
+    // no brand/community leakage.
     await waitFor(() =>
-      expect(
-        urls.concat(vi.mocked(fetch).mock.calls.map((c) => String(c[0])))
-          .some((u) => u.startsWith("/api/dashboard/posting-calendar?month=")),
-      ).toBe(true),
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
     );
-    for (const u of vi.mocked(fetch).mock.calls.map((c) => String(c[0]))) {
-      expect(u).not.toContain("/api/brand/");
-      expect(u).not.toContain("/api/community/");
-    }
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
   });
 
   it("a failed payload load shows the error and Retry recovers", async () => {
@@ -190,6 +176,6 @@ describe("CreatorAnalyticsBands", () => {
     expect(await screen.findByText("boom")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Retry"));
-    expect(await screen.findByText("Posting cadence")).toBeInTheDocument();
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
   });
 });

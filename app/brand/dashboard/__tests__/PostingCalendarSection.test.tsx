@@ -75,10 +75,11 @@ describe("PostingCalendarSection — initial load", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<PostingCalendarSection />);
 
+    // ONE title line — the subtitle used to repeat the ChartCard's own
+    // "Month-by-month · all tracked history" subtitle and was dropped as
+    // part of the calendar-compaction pass (owner: "does not have to be
+    // that big").
     expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
-    expect(
-      screen.getByText("Browse month-by-month across all tracked history"),
-    ).toBeTruthy();
 
     await waitFor(() =>
       expect(screen.getByText(formatMonthHeading(CURRENT))).toBeTruthy(),

@@ -138,10 +138,10 @@ afterEach(cleanup);
 describe("TrendsSection — community variant (default) renders the month grid", () => {
   it("mounts the month-grid browser on the Calendar view, fetching the COMMUNITY endpoint", async () => {
     render(<TrendsSection trends={trends()} />);
+    // ONE title line for the month-browser block (the repeated "all tracked
+    // history" subtitle line was dropped in the calendar-compaction pass —
+    // the ChartCard's own subtitle below already says this).
     expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
-    expect(
-      screen.getByText("Browse month-by-month across all tracked history"),
-    ).toBeTruthy();
     // All-history subtitle replaces the windowed one on the cadence card.
     expect(
       screen.getByText("Month-by-month · all tracked history"),
