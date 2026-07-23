@@ -15,7 +15,12 @@ import { NextRequest } from "next/server";
 import { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 import { parsePfmCallbackParams, mapPfmFailureDetail } from "@/lib/oauth-pfm-return";
 import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
@@ -49,7 +54,23 @@ const VALID_PLATFORMS: Platform[] = [
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
-  if (error) return error;
+  if (error) {
+    // Session absent (in-app webview cookie jar, 24h expiry, private-mode
+    // eviction). This is the path EVERY non-reviewer takes, so the old bare
+    // JSON 401 here was the single largest "nothing happens" surface. Degrade
+    // gracefully, transport-aware, resuming the connect after re-auth.
+    const { platformParam: p, campaignIdRaw } = parsePfmCallbackParams(
+      req,
+      VALID_PLATFORMS,
+    );
+    const slug = p ? p.toLowerCase() : "post_for_me";
+    // Resume the SAME connect after re-login: thread the campaign it carried
+    // (from pfm_return) + the transport it ran under, not a bare restart.
+    const startPath = p
+      ? buildOAuthResumePath(slug, campaignIdRaw, readOAuthTransportCookie(req))
+      : "/accounts";
+    return sessionExpiredResponse(req, slug, startPath);
+  }
 
   const {
     platformParam,
@@ -110,6 +131,12 @@ export async function GET(req: NextRequest) {
         error: providerError,
         platform: platformParam ?? null,
         userId,
+      });
+      logOAuthFailure({
+        branch: "provider_denied",
+        platform: platformSlug,
+        userId,
+        detail,
       });
       const failRes = popupCloseOrRedirect(
         req,
@@ -200,6 +227,11 @@ export async function GET(req: NextRequest) {
     }
 
     if (platformParam && !result.requestedPlatformPresent) {
+      logOAuthFailure({
+        branch: "wrong_platform",
+        platform: platformSlug,
+        userId,
+      });
       const wrongRes = popupCloseOrRedirect(
         req,
         failUrl("wrong_platform"),
@@ -252,6 +284,12 @@ export async function GET(req: NextRequest) {
         err instanceof Error ? err.message : err,
       );
     }
+    logOAuthFailure({
+      branch: "token_exchange_failed",
+      platform: platformSlug,
+      userId,
+      detail: "generic",
+    });
     const errRes = popupCloseOrRedirect(
       req,
       failUrl("post_for_me_failed", "generic"),

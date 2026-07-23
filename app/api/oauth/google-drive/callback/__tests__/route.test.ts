@@ -6,7 +6,7 @@
  * OAuth handshake and have Drive credentials stored. The callback must be
  * Pro-gated (requireProUser) BEFORE the token exchange / any DB write.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const {
@@ -33,10 +33,20 @@ vi.mock("@/lib/oauth-callback", () => ({
     (_req: unknown, url: string, _provider: string, ok: boolean) =>
       NextResponse.json({ url, ok }),
   ),
+  // Sentinel: a 302 to /login stands in for the real session-expired response
+  // (whose transport-aware behaviour is unit-tested in oauth-callback-transport).
+  // Here we only prove the callback ROUTES a 401 to it, not the 403 path.
+  sessionExpiredResponse: vi.fn((_req: unknown, _platform: string, startPath: string) =>
+    NextResponse.redirect(
+      `http://localhost/login?callbackUrl=${encodeURIComponent(startPath)}`,
+      302,
+    ),
+  ),
 }));
 vi.mock("axios", () => ({ default: { post: axiosPostMock } }));
 
 import { GET } from "@/app/api/oauth/google-drive/callback/route";
+import { sessionExpiredResponse } from "@/lib/oauth-callback";
 
 function makeReq(): NextRequest {
   return new NextRequest(
@@ -137,5 +147,60 @@ describe("GET /api/oauth/google-drive/callback — archived campaign", () => {
     expect(res.status).toBe(403);
     expect(prismaMock.campaign.findFirst).not.toHaveBeenCalled();
     expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Session-absent (401) — the drive popup used to `return error` (bare JSON 401)
+ * on an expired session, stranding the popup. It must now degrade gracefully,
+ * transport-aware. The plan-denied 403 contract above is UNCHANGED (a real
+ * authz denial a Free user can't reach without a mid-flow downgrade).
+ * ------------------------------------------------------------------ */
+describe("GET /api/oauth/google-drive/callback — session absent (401) degrades gracefully", () => {
+  function sessionAbsent() {
+    return {
+      userId: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  function reqWithCookie(cookie: string): NextRequest {
+    return new NextRequest(
+      "http://localhost/api/oauth/google-drive/callback?code=abc&state=nonce:camp-1",
+      { headers: { cookie } },
+    );
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("session-absent (401) routes to the graceful session-expired response, NOT the bare 401", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    requireProUserMock.mockResolvedValue(sessionAbsent());
+    const res = await GET(reqWithCookie("oauth_transport=redirect"));
+    expect(sessionExpiredResponse).toHaveBeenCalledWith(
+      expect.anything(),
+      "google-drive",
+      expect.stringContaining("/api/oauth/google-drive"),
+    );
+    // Resumes the ACTUAL Drive connect (campaignId from state + transport), not
+    // a generic /campaigns landing.
+    const startPath = (sessionExpiredResponse as unknown as { mock: { calls: unknown[][] } })
+      .mock.calls[0][2] as string;
+    expect(startPath).toContain("campaignId=camp-1");
+    expect(startPath).toContain("transport=redirect");
+    expect(res.status).not.toBe(401);
+    // No token exchange / DB write for a session-absent request.
+    expect(axiosPostMock).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+  });
+
+  it("plan-denied (403) is UNCHANGED — a real authz denial keeps its JSON 403 (not session-expired)", async () => {
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
+    });
+    const res = await GET(reqWithCookie("oauth_transport=redirect"));
+    expect(res.status).toBe(403);
+    expect(sessionExpiredResponse).not.toHaveBeenCalled();
   });
 });
