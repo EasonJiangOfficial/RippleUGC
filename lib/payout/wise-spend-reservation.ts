@@ -149,6 +149,118 @@ export async function acquireBatchSpendReservation(
   });
 }
 
+export interface AcquireManualReservationArgs {
+  brandId: string;
+  /** The single Payment this manual "Pay Now" reservation covers. */
+  paymentId: string;
+  /** Integer cents — the single payment total. Never a float. */
+  amountCents: number;
+  /**
+   * The preflighted AVAILABLE USD balance in integer cents, or `null` when the balance
+   * probe failed. A null balance FAILS CLOSED (unknown → reserve nothing) so an
+   * unreadable balance can never authorize a spend — same semantics as the batch lane.
+   */
+  availableBalanceCents: number | null;
+}
+
+/** Manual reservations share the batch result shape (ok/insufficient/unknown_balance). */
+export type AcquireManualReservationResult = AcquireBatchReservationResult;
+
+/**
+ * G5 closure — the MANUAL-lane analogue of {@link acquireBatchSpendReservation}.
+ *
+ * A single manual "Pay Now" is a cross-process Wise SPEND exactly like an automatic
+ * batch, so it must be serialized against every OTHER active reservation for the brand
+ * (batch reservations AND other manual rows). Under the SAME per-brand advisory lock it
+ * sums every reservation NOT keyed on THIS `paymentId`, and only reserves when the
+ * preflighted balance covers `existingReserved + thisPayment`. The reservation carries
+ * `paymentId` (and a null `payCycleId`) so a concurrent batch preflight counts it as an
+ * "other" hold and cannot pass the same balance snapshot a second time (the G5 manual-vs-
+ * batch partial-cycle race).
+ *
+ * On success a PENDING reservation is created (or THIS payment's own prior reservation is
+ * refreshed — idempotent per paymentId). On failure NOTHING is written: the caller sends
+ * nothing, releases (there is no hold), and returns a truthful decline.
+ */
+export async function acquireManualSpendReservation(
+  args: AcquireManualReservationArgs,
+): Promise<AcquireManualReservationResult> {
+  const { brandId, paymentId, amountCents, availableBalanceCents } = args;
+
+  return prisma.$transaction(async (tx) => {
+    // FIRST statement — serialize every spend decision for this brand across processes.
+    await acquireWiseBrandSpendLock(tx, brandId);
+
+    // Sum every OTHER active reservation for the brand: a batch reservation (paymentId
+    // null, payCycleId set) and any manual row for a DIFFERENT payment both count. Only
+    // THIS payment's own reservation is excluded (a re-run refreshes, never double-counts).
+    const active = await tx.wiseSpendReservation.findMany({
+      where: { brandId, state: { in: [...ACTIVE_STATES] } },
+      select: { id: true, paymentId: true, amountCents: true, state: true },
+    });
+    const reservedByOthersCents = active
+      .filter((r) => r.paymentId !== paymentId)
+      .reduce((sum, r) => sum + Number(r.amountCents), 0);
+
+    // Unknown balance → fail closed. Reserve nothing; the caller sends nothing.
+    if (availableBalanceCents === null) {
+      return {
+        ok: false,
+        reason: "unknown_balance",
+        availableCents: null,
+        requiredCents: amountCents,
+        reservedByOthersCents,
+      };
+    }
+
+    const effectiveAvailableCents = availableBalanceCents - reservedByOthersCents;
+    if (effectiveAvailableCents < amountCents) {
+      return {
+        ok: false,
+        reason: "insufficient",
+        availableCents: availableBalanceCents,
+        requiredCents: amountCents,
+        reservedByOthersCents,
+      };
+    }
+
+    // Sufficient — create or refresh THIS payment's reservation (idempotent per paymentId).
+    const existing = active.find(
+      (r) => r.paymentId === paymentId && r.state === "PENDING",
+    );
+    let reservationId: string;
+    if (existing) {
+      await tx.wiseSpendReservation.update({
+        where: { id: existing.id },
+        data: {
+          amountCents: BigInt(amountCents),
+          state: "PENDING",
+          releasedAt: null,
+        },
+      });
+      reservationId = existing.id;
+    } else {
+      const created = await tx.wiseSpendReservation.create({
+        data: {
+          brandId,
+          paymentId,
+          amountCents: BigInt(amountCents),
+          state: "PENDING",
+        },
+        select: { id: true },
+      });
+      reservationId = created.id;
+    }
+
+    return {
+      ok: true,
+      reservationId,
+      availableCents: availableBalanceCents,
+      reservedByOthersCents,
+    };
+  });
+}
+
 /**
  * Mark a reservation COMMITTED after the batch actually moved (or may have moved) money.
  * The durable hold persists so a concurrent process can't re-spend the same balance and

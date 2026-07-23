@@ -10,6 +10,7 @@ import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
+import { createNotification } from "@/lib/notification-service";
 
 const PAYMENT_STATUSES = [
   "PENDING",
@@ -126,6 +127,23 @@ export async function PATCH(
     );
   }
 
+  // S6 (spec §6 invariant 6): a MANUAL advance into a money-moved state (SENT/CONFIRMED)
+  // is real payout evidence — it MUST carry a non-empty external reference (e.g. a wire
+  // confirmation / transfer id). Refuse the transition BEFORE the claim when none is given,
+  // so an owner cannot mark a creator paid with no proof. Checked after the payability
+  // guards (ownership / self-payment / Connect) so those conflicts still take precedence.
+  const isManualMoneyEvidence = status === "SENT" || status === "CONFIRMED";
+  const trimmedReference = referenceId?.trim();
+  if (isManualMoneyEvidence && !trimmedReference) {
+    return NextResponse.json(
+      {
+        error:
+          "Marking a payment as sent or confirmed requires a non-empty external reference (e.g. a transfer or confirmation id).",
+      },
+      { status: 400 },
+    );
+  }
+
   const data: Record<string, unknown> = { status };
   if (referenceId !== undefined) data.referenceId = referenceId;
   if (status === "APPROVED") data.approvedAt = new Date();
@@ -226,6 +244,53 @@ export async function PATCH(
         },
         { status: 409 },
       );
+    }
+  }
+
+  // S6: the transition claimed successfully (any 0-row claim returned 409 above). For a
+  // money-moved transition, record the MANUAL payout evidence — a PaymentTransaction stamped
+  // provider=MANUAL with the external reference — and notify the creator that they were paid.
+  // trimmedReference is guaranteed non-empty here (the pre-claim guard rejected an empty one).
+  if (isManualMoneyEvidence) {
+    await prisma.paymentTransaction.upsert({
+      where: { paymentId: id },
+      create: {
+        paymentId: id,
+        provider: "MANUAL",
+        providerPayoutId: trimmedReference,
+        providerStatus: status,
+        responsePayload: {
+          manual: true,
+          reference: trimmedReference,
+          status,
+        } as unknown as object,
+      },
+      update: {
+        provider: "MANUAL",
+        providerPayoutId: trimmedReference,
+        providerStatus: status,
+        responsePayload: {
+          manual: true,
+          reference: trimmedReference,
+          status,
+        } as unknown as object,
+      },
+    });
+
+    // Notify the creator (a deleted/detached creator has a null id — nothing to notify).
+    if (existing.creatorId) {
+      const confirmed = status === "CONFIRMED";
+      await createNotification({
+        userId: existing.creatorId,
+        type: confirmed ? "PAYMENT_CONFIRMED" : "PAYMENT_SENT",
+        title: confirmed
+          ? "Your payment is confirmed"
+          : "Your payout is on the way!",
+        body: confirmed
+          ? `Your payment has been confirmed (reference ${trimmedReference}).`
+          : `Your payout has been marked sent (reference ${trimmedReference}).`,
+        linkUrl: "/creator/payments",
+      });
     }
   }
 

@@ -6,6 +6,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import {
+  fingerprintDestination,
+  recordPayoutInfoChange,
+} from "@/lib/payout/creator-payout-info-audit";
 
 type PayoutDetails = {
   paypalEmail?: string;
@@ -30,7 +35,23 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // S1 (spec §6 invariant 1): block an admin act-as from reading this creator's decrypted
+  // destination BEFORE any record read / decrypt.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   const { brandId } = await params;
+
+  // S1 / §6 invariant 7: membership check — the SAME 404 for a foreign brand (creator not
+  // a member) AND an unknown brand, so this endpoint is not a brand-existence oracle and
+  // never reads/decrypts a destination for a brand the creator has no relationship with.
+  const membership = await prisma.brandMembership.findUnique({
+    where: { brandId_creatorId: { brandId, creatorId: userId! } },
+    select: { id: true },
+  });
+  if (!membership) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
 
   const record = await prisma.creatorPayoutInfo.findUnique({
     where: { creatorId_brandId: { creatorId: userId!, brandId } },
@@ -80,11 +101,38 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // S1: block an admin act-as from DELETING a creator's payout destination.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   const { brandId } = await params;
+
+  // Read the record FIRST so a deletion (a destination change to "none") is auditable.
+  const existing = await prisma.creatorPayoutInfo.findUnique({
+    where: { creatorId_brandId: { creatorId: userId!, brandId } },
+    select: { method: true, details: true },
+  });
 
   await prisma.creatorPayoutInfo.deleteMany({
     where: { creatorId: userId!, brandId },
   });
+
+  // §6 invariant 2: a removed destination is an auditable change — record it with a null
+  // newFingerprint and notify both parties. No prior record → nothing changed → silent.
+  if (existing) {
+    await recordPayoutInfoChange({
+      creatorId: userId!,
+      brandId,
+      actorType: "CREATOR",
+      realAdminId: null,
+      method: existing.method,
+      oldFingerprint: fingerprintDestination(
+        existing.method,
+        safeDecryptDetails(existing.details),
+      ),
+      newFingerprint: null,
+    });
+  }
 
   return NextResponse.json({ ok: true });
 }

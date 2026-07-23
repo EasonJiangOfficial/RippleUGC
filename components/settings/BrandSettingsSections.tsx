@@ -35,6 +35,7 @@ import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettings
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
 import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
 import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
 import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import {
@@ -772,6 +773,9 @@ export function BrandSettingsSections() {
 
       {/* ── Member statuses (custom card statuses) ─────────────────── */}
       <MemberStatusSettings orgKind="brand" />
+
+      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
+      <TrackerPhaseSettings orgKind="brand" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <Card className="p-5 border-red-500/20">
