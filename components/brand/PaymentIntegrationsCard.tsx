@@ -292,6 +292,7 @@ export function PaymentIntegrationsCard() {
         </p>
 
         <div className="space-y-3">
+          {/* PayPal connect hidden 2026-07-22 (owner request — provider not working); uncomment to restore.
           <ProviderRow
             provider="paypal"
             name="PayPal"
@@ -317,6 +318,7 @@ export function PaymentIntegrationsCard() {
             isBusy={isStartingPaypalOAuth}
             onDisconnect={() => handleDisconnect("paypal")}
           />
+          */}
 
           <WiseProviderRow
             status={integrations!.wise}
@@ -326,6 +328,7 @@ export function PaymentIntegrationsCard() {
         </div>
       </GlassCard>
 
+      {/* PayPal connect hidden 2026-07-22 (owner request — provider not working); uncomment to restore.
       <PayPalConnectModal
         isOpen={openModal === "paypal"}
         onClose={() => setOpenModal(null)}
@@ -334,6 +337,7 @@ export function PaymentIntegrationsCard() {
           setOpenModal(null);
         }}
       />
+      */}
 
       <WiseConnectModal
         isOpen={openModal === "wise"}
