@@ -15,8 +15,26 @@ export interface PostLogLike {
 // error text, not verified literal production strings — see the needs-reauth
 // module's CONCERNS note for the sim-vs-live drift risk if PFM's actual
 // wording differs.
+//
+// permission\(s\) must be granted / before impersonating a user's page
+// (added 2026-07-21): a DIFFERENT Meta failure class than the two above —
+// the token itself is valid, but the creator unchecked page permissions in
+// Facebook's consent dialog, so PFM never received a scope it needs to
+// impersonate the page and every publish fails identically forever. This IS
+// a verified literal production string (copy-pasted from the failing
+// publish's PostLog, not recon-paraphrased) — 3 accounts, 33 straight
+// failures over 9 days on one of them, all invisible before this fix because
+// nothing in the old allowlist matched it:
+//   "Any of the pages_read_engagement, pages_manage_metadata,
+//   pages_read_user_content, pages_manage_ads, pages_show_list or
+//   pages_messaging permission(s) must be granted before impersonating a
+//   user's page. (Request failed with status code 400)"
+// The permission list is dynamic (varies by which scope Meta cites), so we
+// match on the stable suffix rather than the full sentence. `user['’]s`
+// tolerates both straight and curly apostrophes since we don't control which
+// one Meta's API emits.
 const SESSION_INVALIDATED =
-  /session has been invalidated|error validating access token|permission (?:was |has been )?revoked|confirm your identity/i;
+  /session has been invalidated|error validating access token|permission (?:was |has been )?revoked|confirm your identity|permission\(s\) must be granted|before impersonating a user['’]s page/i;
 
 // TikTok's dead-refresh-token shape (recon 2026-07-11: 7x in 48h for
 // @spc_T328PgqXW49u). Kept as its own regex — different platform, different
