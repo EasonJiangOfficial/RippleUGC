@@ -22,16 +22,17 @@ import type { Plan } from "@/lib/plan";
 
 const NOW = new Date("2026-07-13T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
-// PAST/FUTURE anchor to the REAL wall clock (Date.now()), not the fixed `NOW`
-// above — `effectivePlan` (inside decideCreatorTrialGrant) reads the real
-// clock, never the injected `now` (that's used only for the exact output
-// `trialEndsAt` math in the "grants" tests below). Anchoring these to a fixed
-// past date meant the day real "now" caught up to it, "clearly active"
-// silently became "expired" and this suite started failing — anchoring to
-// `Date.now()` instead keeps the gap real forever, exactly like the file's
-// own "NOTE ON TIME" comment already promised.
-const PAST = new Date(Date.now() - TEN_DAYS); // clearly expired
-const FUTURE = new Date(Date.now() + TEN_DAYS); // clearly active
+// PAST/FUTURE anchor to the REAL wall clock (Date.now()), NOT the fixed `NOW`
+// above. effectivePlan() -> isTrialActive() compares trialEndsAt against
+// Date.now() directly (lib/plan.ts), so anchoring these to a fixed date is a
+// calendar time-bomb: once real time passes NOW + TEN_DAYS, "clearly active"
+// silently becomes past and the GAP-CASE/no-op tests flip. Deriving from
+// Date.now() at test-run time keeps PAST/FUTURE correct forever. NOW itself
+// stays a fixed literal because it only feeds the exact-trialEndsAt-output
+// equality assertions (now + TRIAL_DURATION_MS), which need a stable value,
+// not a real-clock relation.
+const PAST = new Date(Date.now() - TEN_DAYS); // clearly expired (real clock)
+const FUTURE = new Date(Date.now() + TEN_DAYS); // clearly active (real clock)
 const REAL_SUB = "sub_realStripe123";
 
 function user(overrides: Partial<CreatorTrialGrantUser> = {}): CreatorTrialGrantUser {
