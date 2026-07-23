@@ -274,9 +274,18 @@ export function TrendsSection({
           Brand hides the earnings card (its own spend isn't a trend it tracks
           here) so it rows 3-up; community keeps earnings AND gains the
           engagement card (parity pass) so its 4 cards row as a deliberate 2×2
-          — never a 3-up with one orphaned cell. */}
+          — never a 3-up with one orphaned cell.
+          `items-start`: the Cadence card's Calendar view (month grid + legend
+          + stats) is naturally much taller than its fixed-height siblings.
+          Without this, CSS Grid's default `align-items: stretch` inflates
+          every OTHER card in the row to match Cadence's height — their fixed
+          220px chart body then sits at the TOP of a much taller card, leaving
+          a huge dead area below (owner: "the chart itself is literally taking
+          up one half of the vertical length"). `items-start` lets every card
+          size to its own content instead of stretching to the tallest
+          sibling. */}
       <div
-        className={`grid grid-cols-1 gap-4 ${(() => {
+        className={`grid grid-cols-1 items-start gap-4 ${(() => {
           const cards =
             2 + (hideEarnings ? 0 : 1) + (showEngagementRate ? 1 : 0);
           if (cards >= 4) return "lg:grid-cols-2";

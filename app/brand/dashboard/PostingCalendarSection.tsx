@@ -140,15 +140,13 @@ export function PostingCalendarSection({
 
   return (
     <div>
-      {/* Title block — the Bloss-style heading for the month browser. */}
-      <div className="mb-4">
-        <h4 className="text-sm font-semibold text-themed">
-          {title}
-        </h4>
-        <p className="mt-0.5 text-xs text-themed-dim">
-          Browse month-by-month across all tracked history
-        </p>
-      </div>
+      {/* Title block — the Bloss-style heading for the month browser. Just
+          the ONE line: the ChartCard's own subtitle ("Month-by-month · all
+          tracked history") already says what the dropped second line here
+          used to repeat — keeping both was redundant AND the biggest single
+          contributor to this card's oversized footprint (owner: "the
+          calendar component also does not have to be that big"). */}
+      <h4 className="mb-2 text-sm font-semibold text-themed">{title}</h4>
 
       {error ? (
         <div className="flex flex-col items-center justify-center py-10 text-center">
@@ -170,8 +168,8 @@ export function PostingCalendarSection({
           aria-label="Loading posting calendar"
         >
           <div className="skeleton-shimmer h-7 rounded-lg bg-[var(--surface-secondary)]" />
-          <div className="skeleton-shimmer h-[240px] rounded-lg bg-[var(--surface-secondary)]" />
-          <div className="skeleton-shimmer h-16 rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer mx-auto h-[170px] w-full max-w-[196px] rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer h-14 rounded-lg bg-[var(--surface-secondary)]" />
         </div>
       ) : (
         /* Month-nav refetches keep the last month visible (no flash); the nav
