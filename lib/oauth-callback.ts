@@ -1,4 +1,48 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  OAUTH_TRANSPORT_COOKIE,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
+
+/**
+ * Origin the browser is actually on, taken from the REQUEST rather than the
+ * `NEXTAUTH_URL` env constant. The popup was opened same-origin as its opener,
+ * and the full-page redirect must land the user back on the same host their Lax
+ * session cookie is scoped to — if `NEXTAUTH_URL` is the apex while the user is
+ * on `www.`/a preview alias, using the env value bounces them to a host with no
+ * session (a silent re-login) and makes the popup `postMessage` origin mismatch.
+ * Falls back to `NEXTAUTH_URL` only if the request URL is somehow unparseable.
+ */
+function requestOrigin(req: NextRequest): string {
+  try {
+    return new URL(req.url).origin || process.env.NEXTAUTH_URL || "";
+  } catch {
+    return process.env.NEXTAUTH_URL ?? "";
+  }
+}
+
+/**
+ * Reduce an absolute (or already-relative) URL to its path+query+fragment so it
+ * can be re-resolved against the REQUEST origin for a same-host 302. A
+ * malformed value degrades to a safe `/accounts`.
+ */
+function pathAndQueryOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    // Malformed / already-relative input. A PROTOCOL-RELATIVE value (`//host`,
+    // or the `/\host` backslash variant browsers normalize to `//`) fails
+    // `new URL()` without a base, then — resolved against the request origin —
+    // would keep our protocol but jump to a FOREIGN host: an open redirect.
+    // Only pass a value that is a single-slash same-origin path; anything else
+    // collapses to the safe default.
+    const safeRelative =
+      url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\");
+    return safeRelative ? url : "/accounts";
+  }
+}
 
 /** HTML-attribute-encode a string — safe for use inside `href="..."`. */
 function htmlAttrEncode(s: string): string {
@@ -18,8 +62,11 @@ function htmlAttrEncode(s: string): string {
  * script element (and `<!--` could start an HTML comment). Escaping those
  * to their `\uXXXX` forms keeps the output valid JSON (JS parses `<`
  * back to `<`) while making script-tag breakout impossible. No-op for the
- * ASCII-only, symbol-free payloads the 4 non-PFM callbacks emit, so their
- * rendered HTML stays byte-identical.
+ * ASCII-only, symbol-free payloads the 4 non-PFM callbacks emit, so the
+ * completion PAYLOAD JSON they carry is unchanged. (The surrounding popup
+ * bridge itself is NOT byte-identical to the original: it now also fires a
+ * telemetry sendBeacon on the opener-null branch and takes its postMessage
+ * targetOrigin from the request origin rather than NEXTAUTH_URL.)
  */
 function encodeForScript(json: string): string {
   return json
@@ -120,7 +167,10 @@ function withBoundElsewhereQuery(
  * outcome is NON-idempotent — producing it also orphans the row, so the
  * client's later poll can't re-derive it — which is exactly why it must ride
  * the completion signal here. Only the PFM callback passes it; the other four
- * provider callbacks call with four args and their rendered HTML is unchanged.
+ * provider callbacks call with four args and their completion PAYLOAD stays
+ * unchanged (their `boundElsewhere` key never appears). The surrounding bridge
+ * did change for everyone — see the transport 302 fast-path, the request-origin
+ * targetOrigin, and the opener-null telemetry beacon below.
  */
 export function popupCloseOrRedirect(
   req: NextRequest,
@@ -159,6 +209,24 @@ export function popupCloseOrRedirect(
   // query params on the fallback URL, the only channel with no opener to
   // postMessage. No-op when there is no outcome.
   const redirectUrl = be.length > 0 ? withBoundElsewhereQuery(fallbackUrl, be) : fallbackUrl;
+
+  // ── Transport fast-path: a REAL server 302 for the full-page population ──
+  // When the launcher stamped transport=redirect (mobile / popup-blocked /
+  // in-app webview), the completion must NOT depend on an inline `<script>`
+  // running `window.location.href` — a webview that defers inline scripts, a
+  // CSP-nonce miss, or JS-disabled would strand the tab on a blank page (the
+  // reported "nothing happens"). Emit a plain 303 to the surface instead. The
+  // Location is resolved against the REQUEST origin so a www/apex/preview host
+  // stays put, and it already carries every ?success=/?error=/?notice=/?detail=/
+  // be_* param the surface reads. Cookie ABSENT ⇒ defaults to popup ⇒ the exact
+  // pre-change HTML bridge below (back-compat).
+  if (readOAuthTransportCookie(req) === "redirect") {
+    const location = new URL(pathAndQueryOf(redirectUrl), req.url);
+    const res = NextResponse.redirect(location, 303);
+    res.cookies.delete(OAUTH_TRANSPORT_COOKIE);
+    return res;
+  }
+
   // postMessage + localStorage carry the STRUCTURED outcome array. Both embed
   // a (possibly attacker-influenced) campaign name inside the inline script,
   // so both go through `encodeForScript` to make `</script>` breakout
@@ -183,7 +251,10 @@ export function popupCloseOrRedirect(
   // percent-encoded inside redirectUrl, never raw markup) so their plain
   // JSON.stringify stays byte-identical for the non-PFM callbacks.
   const safeFallback = JSON.stringify(redirectUrl);
-  const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
+  // targetOrigin for postMessage — the REQUEST origin, not NEXTAUTH_URL, so a
+  // cross-host opener (www vs apex, custom/preview domain) still receives the
+  // message instead of the browser silently dropping it on an origin mismatch.
+  const safeOrigin = JSON.stringify(requestOrigin(req));
   // Also write to localStorage so the parent can detect completion even if
   // window.opener is broken (common after cross-origin OAuth redirects).
   const storagePayload = encodeForScript(
@@ -206,6 +277,17 @@ export function popupCloseOrRedirect(
   // (the value is a base64 UUID, so already safe).
   const nonce = req.headers.get("x-nonce") ?? "";
   const nonceAttr = nonce ? ` nonce="${htmlAttrEncode(nonce)}"` : "";
+  // Client-only telemetry: when the popup finds NO live opener it self-navigates
+  // same-tab (branch opener_null_selfnav). That population is invisible to the
+  // server logger, so beacon it into the /api/telemetry/oauth 204 sink. platform
+  // is always a controlled slug; double-JSON keeps it a valid, inert JS string.
+  const safeBeacon = JSON.stringify(
+    JSON.stringify({
+      branch: "opener_null_selfnav",
+      platform,
+      transport: "popup",
+    }),
+  );
   const html = `<!DOCTYPE html><html><body><script${nonceAttr}>
     try {
       localStorage.setItem("oauth_signal", ${JSON.stringify(storagePayload)});
@@ -215,6 +297,7 @@ export function popupCloseOrRedirect(
         window.opener.postMessage(${safeData}, ${safeOrigin});
         setTimeout(function() { window.close(); }, 500);
       } else {
+        try { if (navigator.sendBeacon) navigator.sendBeacon("/api/telemetry/oauth", ${safeBeacon}); } catch(e) {}
         window.location.href = ${safeFallback};
       }
     } catch(e) {
@@ -225,4 +308,74 @@ export function popupCloseOrRedirect(
   return new NextResponse(html, {
     headers: { "Content-Type": "text/html" },
   });
+}
+
+/**
+ * The graceful missing-session response — the fix for the single largest
+ * silent-failure surface.
+ *
+ * `requireSession()` returns a BARE `NextResponse.json({error:"Unauthorized"},
+ * {status:401})` when the session cookie is absent (in-app webview cookie jars,
+ * a 24h session expiring mid-flow, private-mode eviction). Five callbacks used
+ * to `return error` verbatim, leaving the popup/tab stranded on
+ * `{"error":"Unauthorized"}` — no HTML, no signal, no redirect: literally
+ * "nothing happens." Only the Instagram-direct callback degraded gracefully.
+ *
+ * This makes every callback degrade the way Instagram already does, transport-
+ * aware:
+ *   - redirect transport → a real 302 to `/login?callbackUrl=<startPath>` so
+ *     re-auth RESUMES the connect (NextAuth honours callbackUrl), resolved
+ *     against the request origin.
+ *   - popup transport / absent → the HTML bridge posting
+ *     {success:false, errorReason:"session_expired"} to the opener (or, opener-
+ *     null, self-navigating to `<base>?error=session_expired`) so the existing
+ *     `session_expired` toast + retry surfaces.
+ *
+ * `startPath` is the original OAuth-start path (e.g.
+ * `/api/oauth/instagram?campaignId=<id>&transport=redirect`). `returnBase`
+ * lets a wizard connect land its visible error back in the wizard; defaults to
+ * `/accounts`. Deletes pfm_return, wizard_return AND oauth_transport on exit.
+ */
+export function sessionExpiredResponse(
+  req: NextRequest,
+  platform: string,
+  startPath: string,
+  opts: { readonly returnBase?: string } = {},
+): NextResponse {
+  const transport = readOAuthTransportCookie(req);
+  const clearCookies = (res: NextResponse): NextResponse => {
+    res.cookies.delete("pfm_return");
+    res.cookies.delete("wizard_return");
+    res.cookies.delete(OAUTH_TRANSPORT_COOKIE);
+    return res;
+  };
+
+  if (transport === "redirect") {
+    logOAuthFailure({
+      branch: "session_absent",
+      platform,
+      transport,
+      reason: "redirect_to_login",
+    });
+    const loginUrl = new URL(
+      `/login?callbackUrl=${encodeURIComponent(startPath)}`,
+      req.url,
+    );
+    return clearCookies(NextResponse.redirect(loginUrl, 302));
+  }
+
+  logOAuthFailure({ branch: "session_absent", platform, transport });
+  const base = opts.returnBase ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  // popupCloseOrRedirect re-reads the transport cookie; transport is popup/absent
+  // here, so it renders the HTML bridge (toast the opener, or opener-null self-
+  // navigate to the visible ?error=session_expired). Origin from the request.
+  return clearCookies(
+    popupCloseOrRedirect(
+      req,
+      `${requestOrigin(req)}${base}${sep}error=session_expired`,
+      platform,
+      false,
+    ),
+  );
 }

@@ -131,3 +131,57 @@ describe("StepAccounts — connect popup-close resets the connecting spinner", (
     );
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * Brief item 3 — StepAccounts was the one entry point still calling
+ * startOAuthFlow with NO blocked-popup fallback: a blocked desktop popup
+ * (window.open → null) armed nothing and did nothing ("nothing happens").
+ * It must now use launchOAuthWithPopupFallback like every other surface,
+ * falling back to a same-tab redirect (stamped transport=redirect).
+ * ------------------------------------------------------------------ */
+describe("StepAccounts — blocked desktop popup falls back to a same-tab redirect", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("navigates same-tab with transport=redirect when window.open returns null", async () => {
+    installFetch();
+    // jsdom's location.assign is non-configurable — swap the whole location.
+    const assignSpy = vi.fn();
+    const realLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { ...realLocation, assign: assignSpy, href: realLocation.href },
+    });
+    vi.spyOn(window, "open").mockReturnValue(null); // desktop popup blocked
+
+    render(
+      <StepAccounts campaign={campaign} onNext={vi.fn()} onBack={vi.fn()} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Connect Instagram/i }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /I understand/i }),
+    );
+
+    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    const navigated = String(assignSpy.mock.calls[0]?.[0]);
+    expect(navigated).toContain("/api/oauth/instagram");
+    expect(navigated).toContain("campaignId=camp_1");
+    expect(navigated).toContain("transport=redirect");
+
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: realLocation,
+    });
+  });
+});

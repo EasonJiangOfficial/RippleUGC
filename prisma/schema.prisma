@@ -1361,7 +1361,13 @@ model SiteSettings {
   // Public creator inspiration settings
   inspirationAutoRefresh     Boolean @default(true) // enable daily auto-refresh
   inspirationRefreshHour     Int     @default(3) // hour of day (0-23) to run refresh
-  inspirationMaxScrapePerRun Int     @default(100) // max creators to refresh per cron run
+  // 150, not 100 (2026-07-22 bump, migration 20260722130000): this is a
+  // PER-RUN cap, not a rotation-wide total (worker/refresh-orchestrator-tick.ts
+  // runInspirationRefreshJob) — with the stray-creator pool routinely above 100,
+  // the old default saturated the cap on every tick and fired a daily
+  // INSPIRATION_ROTATION_SATURATED WARN forever. Admin-settable; raise further
+  // in Admin → Settings → Inspiration scraper if the pool keeps growing.
+  inspirationMaxScrapePerRun Int     @default(150) // max creators to refresh per cron run
 
   // Auto view-refresh settings
   autoRefreshEnabled Boolean @default(true) // enable daily auto-refresh for all users
