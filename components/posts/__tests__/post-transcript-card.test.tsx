@@ -131,6 +131,62 @@ describe("PostTranscriptCard — stored transcript", () => {
     expect(toastMock.success).toHaveBeenCalled();
   });
 
+  it("renders a multi-sentence stored transcript one sentence per line", () => {
+    render(
+      <PostTranscriptCard
+        postId="p1"
+        hasVideo
+        initialTranscript="Hello world. This is a test."
+        initialTranscribedAt={null}
+      />,
+    );
+    // Display-only reflow via normalizeScriptSentences — the DOM node's
+    // textContent must be the actual line-broken text, not the raw block.
+    // Removing the normalize() call at the render site would make this fail
+    // (textContent would collapse back to a single space-joined sentence).
+    const el = screen.getByTestId("transcript-text");
+    expect(el.textContent).toBe("Hello world.\nThis is a test.");
+    expect(el.textContent?.split("\n")).toEqual([
+      "Hello world.",
+      "This is a test.",
+    ]);
+  });
+
+  it("preserves an already line-broken stored transcript as-is (idempotent)", () => {
+    render(
+      <PostTranscriptCard
+        postId="p1"
+        hasVideo
+        initialTranscript={"Line one.\nLine two."}
+        initialTranscribedAt={null}
+      />,
+    );
+    expect(screen.getByTestId("transcript-text").textContent).toBe(
+      "Line one.\nLine two.",
+    );
+  });
+
+  it("copies the LINE-BROKEN transcript (normalized), not the raw stored block", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <PostTranscriptCard
+        postId="p1"
+        hasVideo
+        initialTranscript="Hello world. This is a test."
+        initialTranscribedAt={null}
+      />,
+    );
+    fireEvent.click(screen.getByText("Copy"));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("Hello world.\nThis is a test."),
+    );
+    expect(toastMock.success).toHaveBeenCalled();
+  });
+
   it("Re-transcribe POSTs force: true and swaps in the fresh transcript", async () => {
     fetchMock.mockReturnValue(
       jsonResponse(200, {
