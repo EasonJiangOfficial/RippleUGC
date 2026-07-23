@@ -15,7 +15,8 @@
  *  - An unconstructible profile URL (unknown platform) renders a NON-LINK.
  *  - The Day/Week/Month/All time/Custom tabs refetch and REPLACE the list;
  *    Custom only fetches once BOTH dates are set.
- *  - "Show more" appends via the server cursor and hides when exhausted.
+ *  - Prev/Next PAGE the ranking via the server cursor ("1–5 of N") — the
+ *    unified dashboard pager (replaces the old "Show more" append).
  *  - An initial-load failure shows the full-card error + Retry.
  *
  * framer-motion is stubbed to inert passthroughs CACHED PER TAG (an uncached
@@ -229,16 +230,16 @@ describe("BrandTopCreators · range tabs + custom picker", () => {
 
     fireEvent.click(screen.getByText("Custom"));
     expect(
-      screen.getByLabelText("Top creators custom range start"),
+      screen.getByLabelText("Custom range start"),
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Top creators custom range start"), {
+    fireEvent.change(screen.getByLabelText("Custom range start"), {
       target: { value: "2026-01-01" },
     });
     // Start only — still just the mount fetch.
     expect(fetcher).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(screen.getByLabelText("Top creators custom range end"), {
+    fireEvent.change(screen.getByLabelText("Custom range end"), {
       target: { value: "2026-01-31" },
     });
     await waitFor(() =>
@@ -256,7 +257,7 @@ describe("BrandTopCreators · range tabs + custom picker", () => {
 });
 
 describe("BrandTopCreators · pagination + errors", () => {
-  it('"Show more" appends the next batch via the cursor and hides when exhausted', async () => {
+  it('"Next" REPLACES the page via the server cursor with the "X–Y of N" indicator; rank continues; "Prev" steps back', async () => {
     const fetcher = vi.fn<FetchTopCreators>(async ({ offset }) =>
       offset === 0
         ? pageOf([creator("p0")], 1, 2)
@@ -264,17 +265,34 @@ describe("BrandTopCreators · pagination + errors", () => {
     );
     render(<BrandTopCreators fetchTopCreators={fetcher} />);
     expect(await screen.findByText("Name p0")).toBeInTheDocument();
+    expect(screen.getByLabelText("Top creators page")).toHaveTextContent(
+      "1–1 of 2",
+    );
+    expect(screen.getByText("Prev")).toBeDisabled();
 
-    fireEvent.click(await screen.findByText("Show more"));
+    fireEvent.click(screen.getByText("Next"));
     await waitFor(() =>
       expect(fetcher).toHaveBeenLastCalledWith(
         expect.objectContaining({ offset: 1, range: "all" }),
       ),
     );
     expect(await screen.findByText("Name p1")).toBeInTheDocument();
-    // Append, not replace; cursor exhausted hides the button.
-    expect(screen.getByText("Name p0")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText("Show more")).toBeNull());
+    // REPLACED, not appended — the unified Prev/Next pager standard.
+    expect(screen.queryByText("Name p0")).toBeNull();
+    // Rank continues across pages (offset 1 → rank 2).
+    expect(screen.getByLabelText("rank 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("Top creators page")).toHaveTextContent(
+      "2–2 of 2",
+    );
+    // Cursor exhausted → Next disabled; Prev steps back to page 0.
+    expect(screen.getByText("Next")).toBeDisabled();
+    fireEvent.click(screen.getByText("Prev"));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0, range: "all" }),
+      ),
+    );
+    expect(await screen.findByText("Name p0")).toBeInTheDocument();
   });
 
   it("an initial-load failure shows the full-card error and Retry recovers", async () => {

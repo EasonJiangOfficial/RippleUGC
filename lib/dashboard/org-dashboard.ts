@@ -53,7 +53,10 @@ import {
 } from "@/lib/community/dashboard/trends";
 import { aggregateCreatorsHealth } from "@/lib/community/dashboard/creators-health";
 import { aggregateCampaigns } from "@/lib/community/dashboard/campaigns";
-import { aggregateContent } from "@/lib/community/dashboard/content";
+import {
+  aggregateContent,
+  TOP_VIDEOS_DEFAULT_LIMIT,
+} from "@/lib/community/dashboard/content";
 import { attachLeaderboardAccounts } from "@/lib/community/dashboard/leaderboard-accounts";
 
 /**
@@ -208,7 +211,7 @@ export async function buildOrgDashboard(
     const [trends, hero, content] = await Promise.all([
       aggregateTrends([], window, orgId, scopeBrandId),
       aggregateHeroKpis([], orgId, scopeBrandId),
-      aggregateContent([], [], 12, scopeBrandId),
+      aggregateContent([], [], TOP_VIDEOS_DEFAULT_LIMIT, scopeBrandId),
     ]);
     // BRAND variant on an empty brand: attach a zeroed single-campaign bundle so
     // the brand UI renders the campaign empty-state (not a community-shaped gap).
@@ -301,7 +304,13 @@ export async function buildOrgDashboard(
         name: m.name,
         email: emailById.get(m.creatorId) ?? null,
       })),
-      12,
+      // ONE page of the Top-Videos card, NOT the legacy 12-row grid bake: the
+      // card pages 5-at-a-time everywhere (TOP_VIDEOS_DEFAULT_LIMIT — owner:
+      // "Why is the load limit different on the top post-component? All these
+      // components should have the same behavior."). Baking more than a page
+      // made the brand/community first paint show 12 rows while the creator
+      // dashboard and every post-interaction page showed 5.
+      TOP_VIDEOS_DEFAULT_LIMIT,
       scopeBrandId,
     ),
   ]);
