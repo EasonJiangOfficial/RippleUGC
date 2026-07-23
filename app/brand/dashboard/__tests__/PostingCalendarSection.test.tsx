@@ -91,6 +91,25 @@ describe("PostingCalendarSection — initial load", () => {
     );
   });
 
+  it("a `title` override reframes the heading (creator dashboard: 'Your Videos Calendar') with identical wiring", async () => {
+    const fetchMock = mockMonthFetch(() => ({}));
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <PostingCalendarSection
+        endpoint="/api/dashboard/posting-calendar"
+        title="Your Videos Calendar"
+      />,
+    );
+
+    expect(screen.getByText("Your Videos Calendar")).toBeTruthy();
+    expect(screen.queryByText("All Creators Videos Calendar")).toBeNull();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        `/api/dashboard/posting-calendar?month=${CURRENT}`,
+      ),
+    );
+  });
+
   it("renders an empty month as a full all-zero grid (never blank)", async () => {
     vi.stubGlobal("fetch", mockMonthFetch(() => ({})));
     render(<PostingCalendarSection />);
