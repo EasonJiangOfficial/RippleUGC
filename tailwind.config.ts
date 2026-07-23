@@ -6,6 +6,14 @@ const config: Config = {
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
   ],
+  // lib/spotlight.ts (useSpotlightTarget) computes its flash class name at
+  // runtime (`reducedMotion ? "spotlight-ring-static" : "spotlight-flash"`)
+  // and applies it via classList.add — never as a literal JSX className —
+  // and lib/** isn't in `content` above, so Tailwind's scanner can never see
+  // either string and silently purges both custom classes (app/globals.css)
+  // from the production build otherwise. Caught via visual verification: the
+  // hook added the class correctly, but the class had no styling at all.
+  safelist: ["spotlight-flash", "spotlight-ring-static"],
   theme: {
   	extend: {
   		fontFamily: {

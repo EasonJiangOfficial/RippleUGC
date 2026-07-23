@@ -32,8 +32,26 @@
  * account from the `?success`/`?error` query param plus an on-mount re-fetch.
  */
 
+import {
+  OAUTH_TRANSPORT_PARAM,
+  type OAuthTransport,
+} from "@/lib/oauth-transport";
+
 const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 700;
+
+/**
+ * Stamp the chosen transport onto the OAuth-start URL. The launcher is the
+ * ONLY place that knows whether this connect is a popup or a full-page redirect,
+ * so it records that fact here; the start route persists it to the
+ * `oauth_transport` cookie and the callback reads it to pick a real 302 vs the
+ * HTML+postMessage bridge. Correct `?`/`&` separator so an existing
+ * `?campaignId=`/`?returnUrl=` is preserved.
+ */
+function withTransport(url: string, transport: OAuthTransport): string {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}${OAUTH_TRANSPORT_PARAM}=${transport}`;
+}
 
 /**
  * Poll cadence (ms) for `watchPopupClosed`. 500ms is responsive enough that a
@@ -167,10 +185,13 @@ export function startOAuthFlow(
         // button returns the user to /accounts or /campaigns/[id].
         window.location.assign(to);
       });
-    navigate(url);
+    // Stamp transport=redirect so the callback emits a real 302 to the surface
+    // instead of relying on an inline-script `window.location.href` (which a
+    // webview can defer and a CSP-miss can block → a blank "nothing happens").
+    navigate(withTransport(url, "redirect"));
     return { mode: "redirect" };
   }
-  return { mode: "popup", window: openOAuthPopup(url) };
+  return { mode: "popup", window: openOAuthPopup(withTransport(url, "popup")) };
 }
 
 /**

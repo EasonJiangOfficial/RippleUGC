@@ -13,7 +13,12 @@ import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
-import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
+import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
 import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { isReviewer } from "@/lib/feature-flags";
 import {
@@ -39,6 +44,7 @@ const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
  * redirect). Clears the one-shot cookie either way.
  */
 function tiktokFail(req: NextRequest, reason: string): import("next/server").NextResponse {
+  logOAuthFailure({ branch: branchForReason(reason), platform: "tiktok", reason });
   const base = readWizardReturnCookie(req) ?? "/accounts";
   const sep = base.includes("?") ? "&" : "?";
   const res = popupCloseOrRedirect(
@@ -70,7 +76,20 @@ async function tiktokCallbackHandler(req: NextRequest) {
   }
 
   const { session, userId, error } = await requireSession();
-  if (error) return error;
+  if (error) {
+    // Session absent → degrade gracefully (transport-aware) instead of the old
+    // bare JSON 401 that stranded the popup/tab. Resume the SAME connect:
+    // campaignId rides in the OAuth state (nonce:campaignId).
+    const stateForResume = searchParams.get("state");
+    const resumeCampaignId = stateForResume?.includes(":")
+      ? stateForResume.split(":").slice(1).join(":")
+      : null;
+    return sessionExpiredResponse(
+      req,
+      "tiktok",
+      buildOAuthResumePath("tiktok", resumeCampaignId, readOAuthTransportCookie(req)),
+    );
+  }
 
   // Defense in depth: only reviewers reach this direct callback.
   // USER and ADMIN are routed to /api/oauth/post-for-me/callback.

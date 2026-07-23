@@ -46,6 +46,12 @@ describe("buildCreatorOnboardingRoadmap", () => {
     expect(r.total).toBe(5);
   });
 
+  it("drive step title is 'Connect posting source', never 'Connect Google Drive' (owner directive 2026-07-22, matches PR #924's Auto Poster copy)", () => {
+    const r = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1, requiresDrive: true }, "PRO");
+    expect(r.steps.find((s) => s.id === "drive")?.title).toBe("Connect posting source");
+    expect(r.steps.some((s) => s.title === "Connect Google Drive")).toBe(false);
+  });
+
   it("marks drive complete when linked or not required", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,

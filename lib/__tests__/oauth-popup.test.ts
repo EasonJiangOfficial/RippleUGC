@@ -134,7 +134,7 @@ describe("startOAuthFlow", () => {
     vi.restoreAllMocks();
   });
 
-  it("navigates full-page (no popup) when forced to redirect", () => {
+  it("navigates full-page (no popup) when forced to redirect, stamping transport=redirect", () => {
     const navigate = vi.fn();
     const result = startOAuthFlow("/api/oauth/instagram?campaignId=c1", {
       forceRedirect: true,
@@ -143,10 +143,15 @@ describe("startOAuthFlow", () => {
 
     expect(result).toEqual({ mode: "redirect" });
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith("/api/oauth/instagram?campaignId=c1");
+    // The launcher is the only place that knows the true transport, so it
+    // stamps it on the URL for the callback (separator is `&` — url already has
+    // a query string).
+    expect(navigate).toHaveBeenCalledWith(
+      "/api/oauth/instagram?campaignId=c1&transport=redirect",
+    );
   });
 
-  it("opens a popup (and never navigates) on the desktop path", () => {
+  it("opens a popup (and never navigates) on the desktop path, stamping transport=popup", () => {
     const navigate = vi.fn();
     const fakeWindow = {} as Window;
     const openSpy = vi
@@ -160,7 +165,8 @@ describe("startOAuthFlow", () => {
 
     expect(result).toEqual({ mode: "popup", window: fakeWindow });
     expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(openSpy.mock.calls[0]?.[0]).toBe("/api/oauth/tiktok");
+    // No existing query → separator is `?`.
+    expect(openSpy.mock.calls[0]?.[0]).toBe("/api/oauth/tiktok?transport=popup");
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -198,9 +204,10 @@ describe("launchOAuthWithPopupFallback", () => {
 
     // It tried the popup first…
     expect(openSpy).toHaveBeenCalledTimes(1);
-    // …then, seeing null, navigated same-tab to the SAME url (campaignId intact).
+    // …then, seeing null, navigated same-tab to the SAME url (campaignId intact)
+    // now stamped transport=redirect so the callback emits a real 302.
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith(url);
+    expect(navigate).toHaveBeenCalledWith(`${url}&transport=redirect`);
     expect(result).toEqual({ mode: "redirect", blockedFallback: true });
   });
 
@@ -232,7 +239,52 @@ describe("launchOAuthWithPopupFallback", () => {
     // Mobile path must not be marked as a blocked-popup fallback.
     expect((result as { blockedFallback?: boolean }).blockedFallback).toBeUndefined();
     expect(openSpy).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith(url);
+    expect(navigate).toHaveBeenCalledWith(`${url}&transport=redirect`);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Transport stamping (Unit 4) — the launcher is the single choke point that
+ * knows the true transport, so it stamps `?transport=` on the OAuth-start URL
+ * for the callback. Every caller inherits correct stamping with zero changes.
+ * ------------------------------------------------------------------ */
+describe("startOAuthFlow — transport stamping", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("uses `?` when the URL has no query and `&` when it does (redirect)", () => {
+    const navigate = vi.fn();
+    startOAuthFlow("/api/oauth/youtube", { forceRedirect: true, navigate });
+    expect(navigate).toHaveBeenCalledWith("/api/oauth/youtube?transport=redirect");
+
+    navigate.mockClear();
+    startOAuthFlow("/api/oauth/youtube?campaignId=c1&returnUrl=%2Faccounts", {
+      forceRedirect: true,
+      navigate,
+    });
+    expect(navigate).toHaveBeenCalledWith(
+      "/api/oauth/youtube?campaignId=c1&returnUrl=%2Faccounts&transport=redirect",
+    );
+  });
+
+  it("stamps transport=popup on the popup URL", () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window);
+    startOAuthFlow("/api/oauth/instagram?campaignId=c1", { forceRedirect: false });
+    expect(openSpy.mock.calls[0]?.[0]).toBe(
+      "/api/oauth/instagram?campaignId=c1&transport=popup",
+    );
+  });
+
+  it("launchOAuthWithPopupFallback stamps popup on the attempt and redirect on the blocked fallback", () => {
+    const navigate = vi.fn();
+    // Popup blocked → null → fallback redirect.
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    launchOAuthWithPopupFallback("/api/oauth/tiktok", { navigate });
+    // The popup attempt carried transport=popup…
+    expect(openSpy.mock.calls[0]?.[0]).toBe("/api/oauth/tiktok?transport=popup");
+    // …and the same-tab fallback carried transport=redirect.
+    expect(navigate).toHaveBeenCalledWith("/api/oauth/tiktok?transport=redirect");
   });
 });
 
