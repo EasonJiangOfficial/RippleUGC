@@ -100,6 +100,13 @@ export function CreatorWorkspaceHub() {
   const hasRoadmapContent =
     focusMode ||
     (roadmapVisible && (counts === null || counts.communityRoadmaps > 0));
+  // Community member with ≥1 visible community roadmap: the "Getting
+  // started" checklist must stay visible alongside RoadmapNextUpCard even
+  // after onboarding completes, so a community member always sees BOTH
+  // roadmaps — not just the community one (owner 2026-07-22). Solo creators
+  // (counts.communityRoadmaps === 0, or still loading) keep the original
+  // self-hide-when-complete behavior.
+  const isCommunityMember = counts !== null && counts.communityRoadmaps > 0;
   const visibleTabs = focusMode
     ? TABS.filter((t) => t.id === "roadmap")
     : TABS.filter((t) => {
@@ -352,7 +359,7 @@ export function CreatorWorkspaceHub() {
                 </button>
               </div>
             )}
-            <CreatorOnboardingRoadmapCard compact={!focusMode} />
+            <CreatorOnboardingRoadmapCard compact={!focusMode} alwaysShow={isCommunityMember} />
             {roadmapReady && <RoadmapNextUpCard />}
           </>
         )}

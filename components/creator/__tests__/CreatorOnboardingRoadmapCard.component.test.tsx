@@ -60,6 +60,21 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(container.firstChild).toBeNull();
   });
 
+  // 2026-07-22 dual-roadmap fix: a community member must keep seeing their
+  // OWN roadmap alongside their community's, even once onboarding is done —
+  // `alwaysShow` is how a pairing caller (CreatorWorkspaceHub) opts out of
+  // the solo-creator self-hide above.
+  it("stays visible in compact mode when onboarding complete AND alwaysShow is set (paired with another roadmap)", () => {
+    mockHook.mockReturnValue({
+      roadmap: { ...roadmap, focusMode: false, done: 2, pct: 100, nextStep: null },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
+    expect(screen.getByText("Getting started")).toBeInTheDocument();
+    expect(screen.getByText("You're all set — full dashboard unlocked.")).toBeInTheDocument();
+  });
+
   it("says 'Connect posting source', never 'Connect Google Drive', anywhere in the checklist", () => {
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     const { container } = render(<CreatorOnboardingRoadmapCard />);

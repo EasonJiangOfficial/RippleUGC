@@ -6,8 +6,17 @@ import userEvent from "@testing-library/user-event";
 import { CreatorWorkspaceHub, currentWeekStart } from "../CreatorWorkspaceHub";
 
 vi.mock("@/components/creator/CreatorOnboardingRoadmapCard", () => ({
-  CreatorOnboardingRoadmapCard: ({ compact }: { compact?: boolean }) => (
-    <div data-testid="onboarding-roadmap">{compact ? "compact" : "full"}</div>
+  CreatorOnboardingRoadmapCard: ({
+    compact,
+    alwaysShow,
+  }: {
+    compact?: boolean;
+    alwaysShow?: boolean;
+  }) => (
+    <div data-testid="onboarding-roadmap">
+      {compact ? "compact" : "full"}
+      {alwaysShow ? " always" : ""}
+    </div>
   ),
 }));
 
@@ -181,6 +190,124 @@ describe("CreatorWorkspaceHub", () => {
       expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("self-todos"));
       expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("weekly-goals"));
     });
+  });
+
+  // 2026-07-22 dual-roadmap fix: a community member (onboarding already
+  // complete) must see BOTH their own roadmap AND their community's — not
+  // just the community one.
+  it("community member with onboarding complete sees BOTH their own roadmap and the community roadmap", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 5,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 100,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("roadmap-summaries")) {
+          return { ok: true, json: async () => ({ summaries: [{ communityId: "c1" }] }) };
+        }
+        return { ok: true, json: async () => ({}) };
+      }) as unknown as typeof fetch,
+    );
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
+    });
+    // The own-roadmap card is passed alwaysShow (not hidden even though
+    // onboarding is done + the tab renders compact) precisely because this
+    // creator has ≥1 visible community roadmap.
+    expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact always");
+  });
+
+  // Multi-community: "both roadmaps" generalizes to ALL communities the
+  // creator belongs to, not just one — RoadmapNextUpCard itself renders one
+  // card per summary entry returned by the API (verified end-to-end,
+  // real component, in RoadmapNextUpCard.component.test.tsx). Here we pin
+  // that the Hub's own alwaysShow wiring still fires correctly with >1
+  // community in the summaries payload.
+  it("multi-community member (2 communities, onboarding complete) still gets alwaysShow on their own roadmap", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 5,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 100,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("roadmap-summaries")) {
+          return {
+            ok: true,
+            json: async () => ({
+              summaries: [{ communityId: "c1" }, { communityId: "c2" }],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      }) as unknown as typeof fetch,
+    );
+    render(<CreatorWorkspaceHub />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("onboarding-roadmap")).toHaveTextContent("compact always");
+    });
+    expect(screen.getByTestId("roadmap-next-up")).toBeInTheDocument();
+  });
+
+  // Regression pin: a NON-community creator's own-roadmap behavior is
+  // untouched by the 2026-07-22 fix — with zero community roadmaps the whole
+  // tab still disappears exactly like before (see the "hides the Roadmap
+  // tab when no roadmap is assigned" test below), so `alwaysShow` never even
+  // gets a chance to matter for a solo creator.
+  it("solo creator (zero community roadmaps, onboarding complete) never receives alwaysShow — the tab just disappears as before", async () => {
+    mockUseRoadmap.mockReturnValue({
+      roadmap: {
+        done: 5,
+        total: 5,
+        focusMode: false,
+        steps: [],
+        trail: [],
+        pct: 100,
+        nextStep: null,
+        requiresDrive: false,
+        driveLinked: false,
+        effectivePlan: "FREE",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ summaries: [], todos: [], goals: [] }) })) as unknown as typeof fetch,
+    );
+    render(<CreatorWorkspaceHub />);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /roadmap/i })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("onboarding-roadmap")).not.toBeInTheDocument();
   });
 
   it("clicking tabs switches visible panel", async () => {
