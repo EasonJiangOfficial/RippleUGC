@@ -13,6 +13,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  DollarSign,
   Send,
   TrendingDown,
   TrendingUp,
@@ -67,6 +68,8 @@ const VA_TYPE_ICON: Record<VaTrendAlertType, LucideIcon> = {
 
 const CAMPAIGN_TYPE_ICON: Record<CampaignTrendAlertType, LucideIcon> = {
   UNDER_DELIVERY: TrendingDown,
+  BUDGET_CAP_80: DollarSign,
+  BUDGET_CAP_100: DollarSign,
 };
 
 export interface AlertCardProps {

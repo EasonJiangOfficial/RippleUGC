@@ -770,6 +770,13 @@ model Campaign {
   // Post planner: target number of videos per day
   dailyVideos Int @default(1)
 
+  // Brand-only PLANNING number — an optional $ cap on this campaign's current
+  // pay-cycle spend. NEVER a hard stop: nothing here blocks posting or
+  // payouts (money columns pay exactly what the rate config says regardless
+  // of this value). Drives 80%/100% spend alerts only — see
+  // lib/alerts/budget-cap/. Null = no cap set (never fires).
+  budgetCap Decimal? @db.Decimal(12, 2)
+
   // ULTRA VA scheduler: minutes between consecutive posts of THIS brand
   // campaign (the per-brand cadence — default 2h). The grid scheduler
   // (lib/va/schedule) spaces one brand's slots this far apart; distinct per

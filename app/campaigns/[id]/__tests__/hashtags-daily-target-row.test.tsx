@@ -1,18 +1,25 @@
 // @vitest-environment jsdom
 /**
- * Same-row layout tests for the "Default Hashtags" / "Daily Video Target"
- * cards on the CREATOR campaign detail page (`app/campaigns/[id]/page.tsx`).
+ * Same-row layout tests for the "Default Hashtags" / "Budget & Target" cards
+ * on the CREATOR campaign detail page (`app/campaigns/[id]/page.tsx`).
  *
- * Owner request (verbatim): "put these in the same row on the campaign
- * page" — the two cards were stacked full-width rows; now they share one
- * responsive 2-col grid (`data-testid="hashtags-daily-target-row"`),
- * matching #864's connect-cards grid / #847's admin same-row cards idiom.
+ * "Budget & Target" (formerly "Daily Video Target") was redesigned per the
+ * owner's request: "They should be able to set a budget cap and then also
+ * target videos per week... redesign the UI so it's more intentional."
+ * Posting target stayed daily-only (discovery showed no weekly-unit support
+ * anywhere — presented honestly as per-day). Budget cap is a NEW, optional,
+ * clearable, brand-only PLANNING number that never hard-stops posting; it
+ * only drives 80%/100% spend alerts (lib/alerts/budget-cap/).
  *
  * Pins:
  *  - the wrapper carries `grid-cols-1` + `md:grid-cols-2` + `items-stretch`,
  *  - both cards carry `h-full` so a long hashtag list can't leave the
- *    Daily Video Target card floating short,
- *  - each card's internal markup/conditional rendering (edit mode,
+ *    Budget & Target card floating short,
+ *  - the merged card renders BOTH controls: budget cap (currency-formatted,
+ *    optional/clearable) and the existing posting-target control,
+ *  - the explainer copy ("Planning numbers... never hard-stops posting")
+ *    always renders in the read (non-editing) state,
+ *  - each card's internal markup/icons/conditional rendering (edit mode,
  *    brandId-gated Edit button) survives the wrap unchanged.
  *
  * Same stubbing approach as connect-accounts-grid.test.tsx — the REAL page
@@ -129,6 +136,7 @@ function campaignFixture(over: Record<string, unknown> = {}) {
     defaultHashtags: null,
     notes: null,
     dailyVideos: 1,
+    budgetCap: null,
     connectedAccounts: [],
     scheduledPosts: [],
     _count: { scheduledPosts: 0, connectedAccounts: 0 },
@@ -172,7 +180,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("CampaignDetailPage — Default Hashtags / Daily Video Target same-row grid", () => {
+describe("CampaignDetailPage — Default Hashtags / Budget & Target same-row grid", () => {
   it("[happy] wraps both cards in one responsive 2-col grid, equal-height classes present", async () => {
     mockFetchWithCampaign(campaignFixture());
     await renderPage();
@@ -185,7 +193,7 @@ describe("CampaignDetailPage — Default Hashtags / Daily Video Target same-row 
 
     // Both cards render, in order, as direct children of the row.
     expect(within(wrapper as HTMLElement).getByText("Default Hashtags")).toBeInTheDocument();
-    expect(within(wrapper as HTMLElement).getByText("Daily Video Target")).toBeInTheDocument();
+    expect(within(wrapper as HTMLElement).getByText("Budget & Target")).toBeInTheDocument();
 
     // Equal-height guard: both card boxes carry h-full so a taller
     // neighbor never leaves the other floating short.
@@ -214,7 +222,7 @@ describe("CampaignDetailPage — Default Hashtags / Daily Video Target same-row 
     const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]');
     expect(wrapper).toBeTruthy();
     expect(within(wrapper as HTMLElement).getByText("Default Hashtags")).toBeInTheDocument();
-    expect(within(wrapper as HTMLElement).getByText("Daily Video Target")).toBeInTheDocument();
+    expect(within(wrapper as HTMLElement).getByText("Budget & Target")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).queryAllByRole("button", { name: "Edit" })).toHaveLength(0);
     expect(wrapper!.className).toContain("md:grid-cols-2");
   });
@@ -228,13 +236,13 @@ describe("CampaignDetailPage — Default Hashtags / Daily Video Target same-row 
     fireEvent.click(editButtons[0]);
 
     // Hashtag card now shows its textarea; the row structure and the
-    // untouched Daily Video Target card are still both present.
+    // untouched Budget & Target card are still both present.
     expect(within(wrapper).getByPlaceholderText("#brand #marketing #ugc")).toBeInTheDocument();
-    expect(within(wrapper).getByText("Daily Video Target")).toBeInTheDocument();
+    expect(within(wrapper).getByText("Budget & Target")).toBeInTheDocument();
     expect(wrapper.className).toContain("md:grid-cols-2");
   });
 
-  it("[negative] entering daily-video-target edit mode preserves the 2-col grid and the neighbor card", async () => {
+  it("[happy] entering budget-target edit mode renders BOTH controls: budget cap + posting target", async () => {
     mockFetchWithCampaign(campaignFixture());
     await renderPage();
 
@@ -242,18 +250,52 @@ describe("CampaignDetailPage — Default Hashtags / Daily Video Target same-row 
     const editButtons = within(wrapper).getAllByRole("button", { name: "Edit" });
     fireEvent.click(editButtons[1]);
 
-    expect(within(wrapper).getByText("videos per day")).toBeInTheDocument();
+    const card = within(wrapper).getByTestId("budget-target-card");
+    expect(within(card).getByLabelText("Budget cap")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Posting target")).toBeInTheDocument();
+    expect(within(card).getByText("videos per day")).toBeInTheDocument();
     expect(within(wrapper).getByText("Default Hashtags")).toBeInTheDocument();
     expect(wrapper.className).toContain("md:grid-cols-2");
   });
 
-  it("[negative] null/empty hashtags fall back to placeholder text without breaking the row", async () => {
+  it("[happy] budget cap input is CLEARABLE while editing (Clear button)", async () => {
+    mockFetchWithCampaign(campaignFixture({ budgetCap: 10_500 }));
+    await renderPage();
+
+    const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
+    const editButtons = within(wrapper).getAllByRole("button", { name: "Edit" });
+    fireEvent.click(editButtons[1]);
+
+    const card = within(wrapper).getByTestId("budget-target-card");
+    const input = within(card).getByLabelText("Budget cap") as HTMLInputElement;
+    expect(input.value).toBe("10500");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Clear" }));
+    expect((within(card).getByLabelText("Budget cap") as HTMLInputElement).value).toBe("");
+  });
+
+  it("[negative] null/empty hashtags + no cap set fall back to placeholder text without breaking the row", async () => {
     mockFetchWithCampaign(campaignFixture({ defaultHashtags: null }));
     await renderPage();
 
     const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
     expect(within(wrapper).getByText("No default hashtags set")).toBeInTheDocument();
-    expect(within(wrapper).getByText("1 video per day")).toBeInTheDocument();
+    const card = within(wrapper).getByTestId("budget-target-card");
+    expect(within(card).getByText("No cap set")).toBeInTheDocument();
+    expect(within(card).getByText("1 video per day")).toBeInTheDocument();
+    // Never a hard stop — the explainer always renders alongside the values.
+    expect(
+      within(card).getByText(/hard-stops posting/i),
+    ).toBeInTheDocument();
     expect(wrapper.className).toContain("md:grid-cols-2");
+  });
+
+  it("[happy] a set budget cap renders currency-formatted in the read state", async () => {
+    mockFetchWithCampaign(campaignFixture({ budgetCap: 10_500 }));
+    await renderPage();
+
+    const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
+    const card = within(wrapper).getByTestId("budget-target-card");
+    expect(within(card).getByText("$10,500.00")).toBeInTheDocument();
   });
 });
