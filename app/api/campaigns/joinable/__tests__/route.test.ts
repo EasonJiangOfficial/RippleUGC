@@ -169,6 +169,46 @@ describe("GET /api/campaigns/joinable — visibility contract", () => {
     );
   });
 
+  it("excludes a COMMUNITY-org master from the open list (communities are reachable only via the nav section, not the campaigns-page joinable picker)", async () => {
+    const communityMaster = openMaster({
+      id: "master-community",
+      brandId: "community-org-1",
+      userId: "community-org-1",
+      name: "Creator Catalyst",
+      brand: { brandName: "Creator Catalyst", name: null, orgType: "COMMUNITY" },
+    });
+    wireFindMany([communityMaster], []);
+
+    const res = await GET();
+    const json = await res.json();
+
+    expect(json.campaigns).toEqual([]);
+  });
+
+  it("still shows a BRAND-org (non-community) master alongside a filtered-out community one", async () => {
+    const brandMaster = openMaster({
+      id: "master-brand",
+      brandId: "brand-org-1",
+      userId: "brand-org-1",
+      name: "Lift Off",
+      brand: { brandName: "Acme", name: null, orgType: "BRAND" },
+    });
+    const communityMaster = openMaster({
+      id: "master-community",
+      brandId: "community-org-1",
+      userId: "community-org-1",
+      name: "Creator Catalyst",
+      brand: { brandName: "Creator Catalyst", name: null, orgType: "COMMUNITY" },
+    });
+    wireFindMany([brandMaster, communityMaster], []);
+
+    const res = await GET();
+    const json = await res.json();
+
+    expect(json.campaigns).toHaveLength(1);
+    expect(json.campaigns[0].id).toBe("master-brand");
+  });
+
   it("returns an empty list (not an error) for a non-CREATOR viewer", async () => {
     userFindUniqueMock.mockResolvedValue({ role: "BRAND" });
 

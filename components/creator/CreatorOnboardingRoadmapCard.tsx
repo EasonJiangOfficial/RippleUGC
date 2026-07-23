@@ -38,11 +38,27 @@ function ctaHref(step: CreatorOnboardingStep): string {
   return target ? withSpotlight(target.href, target.targetId) : step.href;
 }
 
-export function CreatorOnboardingRoadmapCard({ compact = false }: { compact?: boolean }) {
+export function CreatorOnboardingRoadmapCard({
+  compact = false,
+  alwaysShow = false,
+}: {
+  compact?: boolean;
+  /**
+   * Keep rendering the (completed) checklist in compact mode instead of
+   * self-hiding. Default false preserves the original solo-creator behavior:
+   * once onboarding is done there's nothing left to say, so the card
+   * vanishes. A caller pairing this card with ANOTHER roadmap — e.g.
+   * CreatorWorkspaceHub for a community member, alongside RoadmapNextUpCard —
+   * sets this true so "Getting started" stays visible (owner 2026-07-22: a
+   * community member must see BOTH their own roadmap and their community's,
+   * not have the own one disappear the moment onboarding finishes).
+   */
+  alwaysShow?: boolean;
+}) {
   const { roadmap, loading } = useCreatorOnboardingRoadmap();
 
   if (loading || !roadmap) return null;
-  if (!roadmap.focusMode && compact) return null;
+  if (!roadmap.focusMode && compact && !alwaysShow) return null;
 
   const complete = roadmap.done >= roadmap.total;
 

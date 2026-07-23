@@ -236,4 +236,82 @@ describe("MemberStatusSettings", () => {
     expect(patch.url).toBe("/api/org/member-statuses/s1?orgKind=brand");
     expect(patch.body).toEqual({ label: "Ramp-up", color: "#112233" });
   });
+
+  describe("hex color input", () => {
+    it("typing a valid hex (no leading #) live-previews the swatch and saves it normalized", async () => {
+      const calls = mockFetch();
+      render(<MemberStatusSettings orgKind="brand" />);
+      await screen.findByDisplayValue("Onboarding");
+
+      const colorInput = screen.getByLabelText("Color for Onboarding");
+      fireEvent.change(colorInput, { target: { value: "4f7df0" } });
+
+      // Live preview: the non-interactive swatch reflects the entered hex
+      // immediately, before blur/save normalizes the visible text.
+      const swatch = screen.getByTestId("color-swatch-s1");
+      expect(swatch.style.backgroundColor).toBe("rgb(79, 125, 240)");
+      // No error state for a valid (if un-prefixed) entry.
+      expect(screen.queryByText(/invalid hex/i)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /save onboarding/i }));
+      await waitFor(() =>
+        expect(calls.some((c) => c.method === "PATCH")).toBe(true),
+      );
+      const patch = calls.find((c) => c.method === "PATCH")!;
+      expect(patch.body).toEqual({ label: "Onboarding", color: "#4f7df0" });
+    });
+
+    it("normalizes a missing leading # on blur", async () => {
+      mockFetch();
+      render(<MemberStatusSettings orgKind="brand" />);
+      await screen.findByDisplayValue("Onboarding");
+
+      const colorInput = screen.getByLabelText(
+        "New status color",
+      ) as HTMLInputElement;
+      fireEvent.change(colorInput, { target: { value: "10B981" } });
+      expect(colorInput.value).toBe("10B981");
+
+      fireEvent.blur(colorInput);
+      expect(colorInput.value).toBe("#10B981");
+    });
+
+    it("invalid hex shows an error state and does not save (existing row)", async () => {
+      const calls = mockFetch();
+      render(<MemberStatusSettings orgKind="brand" />);
+      await screen.findByDisplayValue("Onboarding");
+
+      const colorInput = screen.getByLabelText("Color for Onboarding");
+      fireEvent.change(colorInput, { target: { value: "not-a-color" } });
+
+      expect(screen.getByText(/invalid hex/i)).toBeTruthy();
+      const saveButton = screen.getByRole("button", {
+        name: /save onboarding/i,
+      });
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.click(saveButton);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+    });
+
+    it("invalid hex on the new-status row blocks Add with a toast, no POST", async () => {
+      const calls = mockFetch();
+      render(<MemberStatusSettings orgKind="brand" />);
+      await screen.findByDisplayValue("Onboarding");
+
+      fireEvent.change(screen.getByLabelText("New status name"), {
+        target: { value: "Paused" },
+      });
+      fireEvent.change(screen.getByLabelText("New status color"), {
+        target: { value: "#zzzzzz" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /add/i }));
+
+      expect(toastError).toHaveBeenCalledWith(
+        "Enter a valid hex color like #4F7DF0",
+      );
+      expect(calls.find((c) => c.method === "POST")).toBeUndefined();
+    });
+  });
 });

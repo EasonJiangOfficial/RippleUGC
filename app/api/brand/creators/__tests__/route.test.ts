@@ -175,6 +175,65 @@ describe("GET /api/brand/creators", () => {
     });
   });
 
+  it("threads the membership's progress-tracker fields into the summary (phase relation rides the SAME read — no N+1)", async () => {
+    seedBrand();
+    const joinedAt = new Date("2024-01-01T00:00:00Z");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt,
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
+        status: null,
+        trackerLight: "GREEN",
+        trackerStartDate: new Date("2026-07-01T00:00:00.000Z"),
+        trackerMilestone: "Hit 10 videos",
+        trackerNotes: "Waiting on assets",
+        trackerPhase: { id: "p1", label: "Ramping", sortOrder: 0 },
+      },
+      {
+        creatorId: "creator-B",
+        joinedAt,
+        creator: { id: "creator-B", name: "Bob", email: "b@ex.com", image: null },
+        status: null,
+        trackerLight: null,
+        trackerStartDate: null,
+        trackerMilestone: null,
+        trackerNotes: null,
+        trackerPhase: null,
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.creators.map((c: { id: string }) => [c.id, c]),
+    );
+    expect(byId["creator-A"].tracker).toEqual({
+      light: "GREEN",
+      startDate: "2026-07-01T00:00:00.000Z",
+      milestone: "Hit 10 videos",
+      notes: "Waiting on assets",
+      phase: { id: "p1", label: "Ramping", sortOrder: 0 },
+    });
+    expect(byId["creator-B"].tracker).toEqual({
+      light: null,
+      startDate: null,
+      milestone: null,
+      notes: null,
+      phase: null,
+    });
+
+    // The phase relation rides the existing membership query (scalars come free
+    // with `include`; only the relation must be requested).
+    const membershipCall =
+      mocks.prisma.brandMembership.findMany.mock.calls[0][0];
+    expect(membershipCall.include.trackerPhase).toEqual({
+      select: { id: true, label: true, sortOrder: true },
+    });
+  });
+
   it("returns empty creators array when brand has no members", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findMany.mockResolvedValue([]);

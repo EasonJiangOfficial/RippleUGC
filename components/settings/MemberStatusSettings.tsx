@@ -16,16 +16,93 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { cn } from "@/lib/utils";
 import { Plus, Save, Tags, Trash2 } from "lucide-react";
-import type { MemberStatusDefinitionPayload } from "@/lib/org/member-statuses";
+import {
+  parseStatusColor,
+  type MemberStatusDefinitionPayload,
+} from "@/lib/org/member-statuses";
 
 const DEFAULT_NEW_COLOR = "#3B82F6";
+const HEX_PLACEHOLDER = "#4F7DF0";
 
 type MemberStatusOrgKind = "brand" | "community";
 
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   const data = await res.json().catch(() => ({ error: fallback }));
   return typeof data.error === "string" ? data.error : fallback;
+}
+
+/**
+ * "4F7DF0" -> "#4F7DF0". Already-prefixed or empty values pass through
+ * untouched — this is ONLY the "leading #" normalization; format/length
+ * validity is still `parseStatusColor`'s job (same rule the server enforces).
+ */
+function normalizeHexColor(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.startsWith("#")) return trimmed;
+  return `#${trimmed}`;
+}
+
+/**
+ * Hex-code text input + a small non-interactive swatch that live-previews
+ * the entered color. Accepts input with or without a leading '#'; the
+ * visible field normalizes to leading-# on blur, validity is (re)computed
+ * on every keystroke via the shared `parseStatusColor` so the swatch and
+ * error state track un-normalized entry too (e.g. "4F7DF0" previews green
+ * before the user tabs away).
+ */
+function ColorHexField({
+  value,
+  onChange,
+  ariaLabel,
+  testId,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  ariaLabel: string;
+  testId: string;
+}) {
+  const normalized = normalizeHexColor(value);
+  const valid = parseStatusColor(normalized).error === null;
+
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <div
+        aria-hidden="true"
+        data-testid={`color-swatch-${testId}`}
+        className={cn(
+          "h-9 w-9 shrink-0 rounded-lg",
+          valid
+            ? "border border-themed"
+            : "border-2 border-dashed border-red-400/70 dark:border-red-500/60",
+        )}
+        style={valid ? { backgroundColor: normalized } : undefined}
+      />
+      <div className="w-28 shrink-0">
+        <Input
+          type="text"
+          aria-label={ariaLabel}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => {
+            if (value.trim().length > 0) onChange(normalizeHexColor(value));
+          }}
+          placeholder={HEX_PLACEHOLDER}
+          maxLength={7}
+          spellCheck={false}
+          error={valid ? undefined : "Invalid hex color"}
+          // Input's `error` prop only adds Tailwind border/ring utility
+          // classes, which the shared .glass-input CSS class (same
+          // cascade layer, declared later) silently outweighs — force it
+          // inline so the field itself visibly reads as invalid, not just
+          // the helper text below it.
+          style={valid ? undefined : { borderColor: "#ef4444" }}
+          className="w-full"
+        />
+      </div>
+    </div>
+  );
 }
 
 function StatusRow({
@@ -45,9 +122,13 @@ function StatusRow({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const dirty = label.trim() !== status.label || color !== status.color;
+  const normalizedColor = normalizeHexColor(color);
+  const colorValid = parseStatusColor(normalizedColor).error === null;
+  const dirty = label.trim() !== status.label || normalizedColor !== status.color;
 
   const handleSave = async () => {
+    if (!colorValid) return; // Save button is disabled for this case too — belt and suspenders.
+    setColor(normalizedColor);
     setIsSaving(true);
     try {
       const res = await fetch(
@@ -55,7 +136,7 @@ function StatusRow({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ label: label.trim(), color }),
+          body: JSON.stringify({ label: label.trim(), color: normalizedColor }),
         },
       );
       if (!res.ok) throw new Error(await errorMessage(res, "Failed to save"));
@@ -92,12 +173,11 @@ function StatusRow({
 
   return (
     <div className="flex items-center gap-2">
-      <input
-        type="color"
-        aria-label={`Color for ${status.label}`}
+      <ColorHexField
+        ariaLabel={`Color for ${status.label}`}
+        testId={status.id}
         value={color}
-        onChange={(e) => setColor(e.target.value)}
-        className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border border-themed bg-transparent p-1"
+        onChange={setColor}
       />
       <Input
         aria-label={`Label for ${status.label}`}
@@ -112,7 +192,7 @@ function StatusRow({
           size="sm"
           aria-label={`Save ${status.label}`}
           isLoading={isSaving}
-          disabled={isDeleting || label.trim().length === 0}
+          disabled={isDeleting || label.trim().length === 0 || !colorValid}
           onClick={handleSave}
         >
           <Save className="h-3.5 w-3.5" />
@@ -164,18 +244,26 @@ export function MemberStatusSettings({
     };
   }, [orgKind]);
 
+  const normalizedNewColor = normalizeHexColor(newColor);
+  const newColorValid = parseStatusColor(normalizedNewColor).error === null;
+
   const handleAdd = async () => {
     const label = newLabel.trim();
     if (label.length === 0) {
       toast.error("Enter a status name");
       return;
     }
+    if (!newColorValid) {
+      toast.error("Enter a valid hex color like #4F7DF0");
+      return;
+    }
+    setNewColor(normalizedNewColor);
     setIsAdding(true);
     try {
       const res = await fetch(`/api/org/member-statuses?orgKind=${orgKind}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label, color: newColor }),
+        body: JSON.stringify({ label, color: normalizedNewColor }),
       });
       if (!res.ok) throw new Error(await errorMessage(res, "Failed to add"));
       const data = (await res.json()) as {
@@ -233,12 +321,11 @@ export function MemberStatusSettings({
 
         {/* Add form — label + color; sortOrder = insertion order. */}
         <div className="flex items-center gap-2 pt-1">
-          <input
-            type="color"
-            aria-label="New status color"
+          <ColorHexField
+            ariaLabel="New status color"
+            testId="new"
             value={newColor}
-            onChange={(e) => setNewColor(e.target.value)}
-            className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border border-themed bg-transparent p-1"
+            onChange={setNewColor}
           />
           <Input
             aria-label="New status name"

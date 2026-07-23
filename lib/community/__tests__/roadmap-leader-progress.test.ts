@@ -151,4 +151,97 @@ describe("getMemberRoadmapSummaries (creator-dashboard card)", () => {
       { status: "upcoming", completed: false },
     ]);
   });
+
+  // 2026-07-22 dual-roadmap fix: this is the server-side source of BOTH the
+  // "auto-poster page shows a roadmap per community" requirement and the
+  // "disabled community is skipped" requirement. Neither had explicit
+  // multi-community coverage at this layer before.
+  it("returns a summary for EVERY community the creator belongs to (multi-community — 'both roadmaps' generalizes to all)", async () => {
+    prismaMock.brandMembership.findMany.mockResolvedValue([
+      { brandId: "c1", joinedAt: JOIN },
+      { brandId: "c2", joinedAt: JOIN },
+    ]);
+    prismaMock.user.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => {
+        if (where.id === "c1") return { roadmapEnabled: true, brandName: "Alpha Creators", name: null };
+        if (where.id === "c2") return { roadmapEnabled: true, brandName: "Beta Creators", name: null };
+        return null;
+      },
+    );
+    prismaMock.roadmap.findUnique.mockImplementation(
+      async ({ where }: { where: { brandId: string } }) => {
+        if (where.brandId === "c1") return { id: "r1", title: "Alpha Onboarding", published: true };
+        if (where.brandId === "c2") return { id: "r2", title: "Beta Onboarding", published: true };
+        return null;
+      },
+    );
+    prismaMock.roadmapStep.findMany.mockImplementation(
+      async ({ where }: { where: { roadmapId: string } }) => {
+        const step = (id: string, roadmapId: string) => ({
+          id,
+          kind: "TODO",
+          title: `step-${id}`,
+          description: null,
+          week: 1,
+          startDayOffset: null,
+          dueDayOffset: 0,
+          progress: [],
+          lesson: null,
+          fields: [],
+          roadmapId,
+        });
+        if (where.roadmapId === "r1") return [step("s1", "r1")];
+        if (where.roadmapId === "r2") return [step("s2a", "r2"), step("s2b", "r2")];
+        return [];
+      },
+    );
+
+    const summaries = await getMemberRoadmapSummaries("u1", NOW);
+    expect(summaries.map((s) => s.communityId)).toEqual(["c1", "c2"]);
+    expect(summaries.map((s) => s.communityName)).toEqual(["Alpha Creators", "Beta Creators"]);
+    expect(summaries.map((s) => s.total)).toEqual([1, 2]);
+  });
+
+  it("skips a community whose Roadmap master toggle (User.roadmapEnabled) is OFF, while still including a sibling community that has it on", async () => {
+    prismaMock.brandMembership.findMany.mockResolvedValue([
+      { brandId: "c1", joinedAt: JOIN }, // roadmapEnabled: false — must be skipped
+      { brandId: "c2", joinedAt: JOIN }, // roadmapEnabled: true — must appear
+    ]);
+    prismaMock.user.findUnique.mockImplementation(
+      async ({ where }: { where: { id: string } }) => {
+        if (where.id === "c1") return { roadmapEnabled: false, brandName: "Disabled Community", name: null };
+        if (where.id === "c2") return { roadmapEnabled: true, brandName: "Enabled Community", name: null };
+        return null;
+      },
+    );
+    prismaMock.roadmap.findUnique.mockImplementation(
+      async ({ where }: { where: { brandId: string } }) => {
+        // Both communities DO have a published roadmap — the only
+        // difference is c1's org-level toggle, so this pins that the gate
+        // is the toggle, not the roadmap's own published state.
+        if (where.brandId === "c1") return { id: "r1", title: "Disabled Onboarding", published: true };
+        if (where.brandId === "c2") return { id: "r2", title: "Enabled Onboarding", published: true };
+        return null;
+      },
+    );
+    prismaMock.roadmapStep.findMany.mockImplementation(
+      async ({ where }: { where: { roadmapId: string } }) => {
+        if (where.roadmapId === "r2") {
+          return [
+            { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null, fields: [] },
+          ];
+        }
+        // c1 should never even get here (roadmapEnabled gate short-circuits
+        // before the steps query) — returning steps anyway would mask a
+        // regression where the gate stops being checked.
+        return [
+          { id: "s-leak", kind: "TODO", title: "Leaked", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [], lesson: null, fields: [] },
+        ];
+      },
+    );
+
+    const summaries = await getMemberRoadmapSummaries("u1", NOW);
+    expect(summaries.map((s) => s.communityId)).toEqual(["c2"]);
+    expect(summaries.map((s) => s.communityName)).toEqual(["Enabled Community"]);
+  });
 });

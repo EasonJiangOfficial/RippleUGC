@@ -379,6 +379,7 @@ model User {
   orgWeeklyGoals         WeeklyGoal[]             @relation("OrgWeeklyGoals")
   brandMonthlyDownloads  BrandMonthlyDownloads[]  @relation("BrandMonthlyDownloads")
   memberStatusDefinitions MemberStatusDefinition[] @relation("OrgMemberStatusDefinitions")
+  trackerPhases          TrackerPhase[]           @relation("OrgTrackerPhases")
   brandInvites           BrandInvite[]            @relation("BrandInvitesCreated")
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
@@ -2432,6 +2433,20 @@ model BrandMembership {
   statusId String?
   status   MemberStatusDefinition? @relation(fields: [statusId], references: [id], onDelete: SetNull)
 
+  // ─── Creator progress tracker (leader/manager traffic-light tracker) ─────────
+  // A private, org-scoped progress view over each roster creator: a traffic
+  // light (health), the program start date, the next milestone, bottleneck
+  // notes, and the current phase (one of the org's own TrackerPhase rows).
+  // Every field is nullable — a membership starts with no tracker data. Deleting
+  // a phase clears its assignments via SetNull (never blocks the delete),
+  // mirroring statusId above. See lib/org/tracker.ts + /api/org/tracker-phases.
+  trackerLight     TrackerLight?
+  trackerStartDate DateTime?
+  trackerMilestone String?
+  trackerNotes     String?
+  trackerPhaseId   String?
+  trackerPhase     TrackerPhase? @relation(fields: [trackerPhaseId], references: [id], onDelete: SetNull)
+
   brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
   creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
 
@@ -2439,6 +2454,16 @@ model BrandMembership {
   @@index([brandId])
   @@index([creatorId])
   @@index([statusId])
+  @@index([trackerPhaseId])
+}
+
+/// Traffic-light health for a creator on the leader/manager progress tracker.
+/// GREEN = on track, YELLOW = at risk, RED = blocked. Nullable on the
+/// membership (no light set yet).
+enum TrackerLight {
+  GREEN
+  YELLOW
+  RED
 }
 
 // ─── Member status definitions (org-custom card statuses) ────────────────────
@@ -2458,6 +2483,29 @@ model MemberStatusDefinition {
   createdAt DateTime @default(now())
 
   org         User              @relation("OrgMemberStatusDefinitions", fields: [orgId], references: [id], onDelete: Cascade)
+  memberships BrandMembership[]
+
+  @@unique([orgId, label])
+  @@index([orgId, sortOrder])
+}
+
+// ─── Tracker phases (org-custom progress-tracker phases) ─────────────────────
+
+/// An org-defined phase on the creator progress tracker (e.g. "Onboarding",
+/// "Ramping", "Scaling"). Org-scoped: `orgId` is the brand/community User id;
+/// labels are unique per org (case-insensitivity enforced at the API boundary;
+/// the DB constraint catches exact duplicates). sortOrder = insertion order (no
+/// drag-reorder yet). Set on each membership via BrandMembership.trackerPhaseId;
+/// deleting a phase SetNulls its assignments (never blocks the delete).
+model TrackerPhase {
+  id        String   @id @default(cuid())
+  orgId     String
+  label     String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org         User              @relation("OrgTrackerPhases", fields: [orgId], references: [id], onDelete: Cascade)
   memberships BrandMembership[]
 
   @@unique([orgId, label])
