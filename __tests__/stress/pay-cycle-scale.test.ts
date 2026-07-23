@@ -23,6 +23,8 @@ const store = vi.hoisted(() => ({
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
   getWisePayoutsEnabled: vi.fn(async () => true),
+  // Per-creator rails: resolveRailFacts consults the launch gate (empty = all).
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -41,6 +43,11 @@ vi.mock("@/lib/prisma", () => {
     },
     paymentIntegration: {
       findFirst: vi.fn(async () => null),
+    },
+    // Per-creator rails: overrides read in-tx (none in the stress store) + the
+    // railAtClose stamp updateMany added to every close.
+    brandMembership: {
+      findMany: vi.fn(async () => []),
     },
     payCycle: {
       findUnique: vi.fn(async ({ where, include }: any) => {
@@ -132,6 +139,7 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     payment: {
+      updateMany: vi.fn(async () => ({ count: 0 })),
       findFirst: vi.fn(async ({ where }: any) => {
         // closePayCycle now gates idempotency on (payCycleId, creatorId)
         // instead of amount — see lib/pay-cycle-service.ts. Match the new

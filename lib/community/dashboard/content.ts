@@ -209,6 +209,13 @@ export async function aggregateContent(
    * Community/brand callers omit it and stay byte-identical.
    */
   scopeCampaignId?: string,
+  /**
+   * Extra `ConnectedAccount` predicate ANDed onto the account filter — the
+   * creator-dashboard View-as tenant scope, exactly like
+   * {@link aggregateTopVideos}'s parameter of the same name. Omitted
+   * everywhere else → the query is byte-identical to before it existed.
+   */
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Promise<ContentData> {
   const identityByCreator = toIdentityMap(members);
 
@@ -225,6 +232,7 @@ export async function aggregateContent(
                   ? { campaign: { brandId: scopeBrandId } }
                   : {}),
                 ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
+                ...(accountWhere ?? {}),
               },
               // BRAND lens only: "Mark Irrelevant" drops the post from the
               // brand's top-videos/donut/histogram. Community (no-scope)

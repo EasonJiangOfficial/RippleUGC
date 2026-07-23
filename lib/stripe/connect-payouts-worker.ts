@@ -17,6 +17,7 @@ import {
   type StripeAccountForPayout,
 } from "@/lib/stripe/connect-account";
 import { classifyStripeTransferCreateError } from "@/lib/stripe/transfer-error";
+import { wiseEligibleSetDigest } from "@/lib/payout/wise-eligibility";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 import { acquirePayCycleFundingLock } from "@/lib/pay-cycle-boundary-lock";
 
@@ -529,6 +530,45 @@ export async function computeFundingPlan(
 }
 
 /**
+ * Per-creator rails: the entries scope the Connect funding plan may consider.
+ *
+ * A cycle closed with per-payment rail stamps (any non-null Payment.railAtClose —
+ * every close since the per-creator-rail feature) scopes the plan to its FROZEN
+ * close-time Connect lane: the creators whose Payment rows were stamped
+ * railAtClose=CONNECT inside the close tx. A Wise-lane, manual-rail, or
+ * auto-payout-off creator can therefore never enter the Connect funding plan, and
+ * a post-close BrandMembership override flip can never re-partition an
+ * already-closed cycle (the stamp is IMMUTABLE — the same freeze pattern as
+ * wiseEligibleAtClose on the Wise lane). A legacy cycle (no stamped rows) returns
+ * undefined → computeFundingPlan reads all entries exactly as before, so old
+ * dispatch retries/re-closes behave byte-identically.
+ */
+async function connectLaneEntriesScope(
+  tx: PrismaTx,
+  payCycleId: string,
+): Promise<
+  Array<{ creatorId: string | null; totalPay: Prisma.Decimal }> | undefined
+> {
+  const stamped = await tx.payment.findMany({
+    where: { payCycleId, railAtClose: { not: null } },
+    select: { creatorId: true, railAtClose: true },
+  });
+  if (stamped.length === 0) return undefined;
+  const laneIds = new Set(
+    stamped
+      .filter((r) => r.railAtClose === "CONNECT" && r.creatorId !== null)
+      .map((r) => r.creatorId as string),
+  );
+  const entries = await tx.payCycleEntry.findMany({
+    where: { payCycleId },
+    select: { creatorId: true, totalPay: true },
+  });
+  return entries.filter(
+    (e) => e.creatorId !== null && laneIds.has(e.creatorId),
+  );
+}
+
+/**
  * TOCTOU lock (Codex) + close-window UNLOCK (#3).
  *
  * LOCK: stamp the sentinel provider on the legacy Payment rows of creators who
@@ -603,7 +643,14 @@ async function prepareStripeConnectPayoutsForCycleTx(
   }
 
   // Fresh create → NEW era: creators are paid FULL gross, the brand covers fees.
-  const plan = await computeFundingPlan(tx, payCycleId, true);
+  // Per-creator rails: scope the plan to the FROZEN close-time Connect lane
+  // (railAtClose=CONNECT rows) — undefined for legacy cycles (all entries).
+  const plan = await computeFundingPlan(
+    tx,
+    payCycleId,
+    true,
+    await connectLaneEntriesScope(tx, payCycleId),
+  );
   const { totalFundingAmountCents } = plan;
 
   const funding = await tx.payCycleFunding.create({
@@ -694,7 +741,13 @@ async function reconcileExistingFundingOnReclose(
   // in place. A PENDING row that already carries a PI (e.g. an ambiguous fund-job
   // failure that reset status but left the PI) is treated as past-PENDING below.
   if (existing.status === "PENDING" && existing.stripePaymentIntentId === null) {
-    const plan = await computeFundingPlan(tx, payCycleId, applyFees);
+    // Per-creator rails: same frozen Connect-lane scope as the create path.
+    const plan = await computeFundingPlan(
+      tx,
+      payCycleId,
+      applyFees,
+      await connectLaneEntriesScope(tx, payCycleId),
+    );
 
     // Recompute the debit total AND re-assert the funding is STILL an un-debited
     // PENDING in one guarded write. The updateMany row-locks the funding row for
@@ -955,7 +1008,21 @@ export async function previewCycleFundingBreakdown(
     creatorId: string | null;
     totalPay: Prisma.Decimal;
   }>,
-): Promise<{ breakdown: FundingBreakdown; totalDebitCents: number } | null> {
+): Promise<{
+  breakdown: FundingBreakdown;
+  totalDebitCents: number;
+  /** Per-creator rails: how many creators this Connect plan WILL fund. */
+  fundableCount: number;
+  /**
+   * Phase D (G11): the canonical digest of the FUNDABLE plan — sorted
+   * `creatorId:grossAmountCents` pairs, IDENTICAL to the digest closePayCycle
+   * freezes in-tx (`connectPlanDigest`). The modal echoes it back as
+   * `expectedConnectPlanDigest`; a money-moving CONNECT/MIXED close without the
+   * echo is refused 409 PREVIEW_REQUIRED, so surfacing it here is what makes a
+   * previewed Connect close actually passable.
+   */
+  planDigest: string;
+} | null> {
   if (!(await enabled())) return null;
   // C2 (era-aware preview): a re-close finds an existing PayCycleFunding whose era is
   // PINNED by its achFeeCents-null discriminator. Deriving applyFees from it — instead of
@@ -978,6 +1045,13 @@ export async function previewCycleFundingBreakdown(
   return {
     breakdown: plan.breakdown,
     totalDebitCents: plan.totalFundingAmountCents,
+    fundableCount: plan.fundableCount,
+    // Same pair shape + digest the close freezes (gross cents of fundable rows).
+    planDigest: wiseEligibleSetDigest(
+      plan.entries
+        .filter((e) => e.ineligibleReason === null)
+        .map((e) => ({ creatorId: e.creatorId, amountCents: e.grossAmountCents })),
+    ),
   };
 }
 
@@ -1149,8 +1223,12 @@ export async function runStripeConnectFundJob(params: {
   // legacy cycle) fails closed exactly as the Wise guard treats NULL; none exist for Connect
   // (pre-launch). Strictly-stronger — it can only WITHHOLD a debit, never enable one. Alert +
   // skip; move no money.
+  // Per-creator rails: a MIXED cycle's Connect LANE is a legitimate funding — its
+  // plan/rows were scoped to railAtClose=CONNECT creators in the close tx, so the
+  // debit covers only that lane. Every other value still fails closed.
   if (
-    funding.payCycle?.payoutRoute !== "CONNECT" ||
+    (funding.payCycle?.payoutRoute !== "CONNECT" &&
+      funding.payCycle?.payoutRoute !== "MIXED") ||
     funding.payCycle?.status !== "CLOSED"
   ) {
     await recordAlert({
@@ -2892,8 +2970,11 @@ export async function runStripeConnectTransferJob(params: {
           where: { id: row.payCycleId },
           select: { status: true, payoutRoute: true },
         });
+        // Per-creator rails: a MIXED cycle's Connect-lane transfers send exactly
+        // like a pure CONNECT cycle's; every other value still fails closed.
         if (
-          freshCycle?.payoutRoute !== "CONNECT" ||
+          (freshCycle?.payoutRoute !== "CONNECT" &&
+            freshCycle?.payoutRoute !== "MIXED") ||
           freshCycle?.status !== "CLOSED"
         ) {
           await tx.payoutTransfer.updateMany({

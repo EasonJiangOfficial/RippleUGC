@@ -47,6 +47,8 @@ import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
+  sessionOwnsBrandOrg,
+  sessionOwnsCommunityOrg,
 } from "@/lib/team/workspace";
 
 /** The minimal session-user shape the facet gates read. */
@@ -91,6 +93,17 @@ export default function SettingsPage() {
   // them — so staff confinement holds; a missing orgType fails closed.
   const showBrand = sessionManagesBrandOrg(user);
   const showCommunity = sessionManagesCommunityOrg(user);
+  // Owner-vs-manager WITHIN the shown group (authorization-UX fix, 2026-07-22):
+  // several brand/community cards stay OWNER-only server-side even though the
+  // group itself now renders for MANAGER seats too (showBrand/showCommunity
+  // above). sessionOwnsBrandOrg / sessionOwnsCommunityOrg are the exact ownership
+  // mirrors of sessionManagesBrandOrg / sessionManagesCommunityOrg — computed
+  // per-org-kind so a session that owns one org and only manages the other (a
+  // real dual-membership shape) gets the right answer for EACH group
+  // independently. Passed down so each facet group can disable (not hide — see
+  // OwnerOnlyBadge) the cards its own API layer 403s a manager on.
+  const isBrandOwner = sessionOwnsBrandOrg(user);
+  const isCommunityOwner = sessionOwnsCommunityOrg(user);
   // Disable-home for the creator opt-in — only when already enabled.
   const showCreatorAccountCard = role === "BRAND" && user?.isCreatorEnabled === true;
 
@@ -105,8 +118,8 @@ export default function SettingsPage() {
 
       {showCreator && <CreatorSettingsSections />}
       {showCreatorAccountCard && <CreatorAccountCard />}
-      {showBrand && <BrandSettingsSections />}
-      {showCommunity && <CommunitySettingsSections />}
+      {showBrand && <BrandSettingsSections isOwner={isBrandOwner} />}
+      {showCommunity && <CommunitySettingsSections isOwner={isCommunityOwner} />}
     </div>
   );
 }

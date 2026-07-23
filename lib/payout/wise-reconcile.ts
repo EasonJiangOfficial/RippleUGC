@@ -550,7 +550,9 @@ export async function runWiseStrandRecoverySweeps(
       providerPayoutId: null,
       wiseEligibleAtClose: true,
       createdAt: { lt: ageCutoff },
-      payCycle: { status: "CLOSED", payoutRoute: "WISE_BATCH" },
+      // Per-creator rails: a MIXED cycle's Wise lane strands exactly like a pure
+      // WISE_BATCH cycle's (same provider=WISE + wiseEligibleAtClose row scope).
+      payCycle: { status: "CLOSED", payoutRoute: { in: ["WISE_BATCH", "MIXED"] } },
     },
     budget,
     (where, take) =>

@@ -40,11 +40,16 @@ type Stage = "stored" | "heal" | "failed";
 
 export function PostThumbnail({
   src,
-  healUrl,
+  healUrl: rawHealUrl,
   alt = "",
   imgClassName,
   fallback,
 }: PostThumbnailProps) {
+  // A heal rung IDENTICAL to the stored src is a no-op retry (the creator +
+  // community dashboards serve `/api/thumbnail?…` as the stored URL AND wire
+  // the same route as the heal rung for null-src rows) — collapse it so a
+  // failed stored fetch never re-requests the exact same URL.
+  const healUrl = rawHealUrl && rawHealUrl !== src ? rawHealUrl : null;
   // No stored src → skip straight to the heal rung (when wired) so a row
   // synced without a thumbnail still self-heals on view.
   const initialStage = (s: string | null): Stage =>

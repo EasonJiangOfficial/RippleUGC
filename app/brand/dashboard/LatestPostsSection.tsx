@@ -20,14 +20,19 @@
  * (Prev/Next) failure sets `pageError` (inline alert + retry, keeps the
  * visible rows).
  *
+ * CARD SHELL: the shared {@link ChartCard} — the SAME elevated `.chart-card`
+ * surface (border + hover accent + tinted icon chip header) every other
+ * dashboard visual uses, including the Top-Videos card this section renders
+ * beside (owner: "the ui is inconsistent for these 2 cards… make them the
+ * same vibe"). The old plain shadcn Card shell (flat border, underlined
+ * header) is gone on ALL three dashboards.
+ *
  * Client-safe: imports only React/lucide/framer-motion + client-safe types +
- * the chart-kit formatters (never a server module — `prisma` stays out of the
- * bundle).
+ * the chart-kit shell/formatters (never a server module — `prisma` stays out
+ * of the bundle).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import { History, ImageOff, Loader2, Play } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   TikTokIcon,
@@ -41,7 +46,7 @@ import type {
   LatestPostsPage,
 } from "@/lib/community/dashboard-types";
 import { timeAgo } from "@/lib/relative-time";
-import { fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
+import { ChartCard, fmtCompact } from "@/app/community/dashboard/charts/chart-kit";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
 
@@ -173,28 +178,17 @@ export function LatestPostsSection({
       : "";
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: "easeOut" }}
+    <ChartCard
+      title="Latest Posts"
+      // Mirrors the Top-Videos subtitle convention: scope copy before the
+      // first total lands, then the running "· N total" count.
+      subtitle={total != null ? `${subtitle} · ${total} total` : subtitle}
+      icon={History}
+      accent="var(--chart-videos)"
+      height="auto"
+      delay={0.05}
     >
-      <Card className="p-5">
-        <div className="mb-5 flex flex-wrap items-center gap-3 border-b border-themed pb-4">
-          <History className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-          <div>
-            <h2 className="text-base font-semibold text-themed">
-              Latest Posts{" "}
-              {total != null && (
-                <span className="font-normal text-themed-dim">
-                  ({total} total)
-                </span>
-              )}
-            </h2>
-            <p className="text-xs text-themed-dim">{subtitle}</p>
-          </div>
-        </div>
-
-        {error ? (
+      {error ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <p className="text-sm text-themed-muted">{error}</p>
             <button
@@ -290,8 +284,7 @@ export function LatestPostsSection({
             )}
           </>
         )}
-      </Card>
-    </motion.div>
+    </ChartCard>
   );
 }
 

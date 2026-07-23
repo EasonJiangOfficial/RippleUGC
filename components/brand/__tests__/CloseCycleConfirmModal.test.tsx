@@ -196,3 +196,129 @@ describe("CloseCycleConfirmModal — §4.1 contract", () => {
     resolveConfirm();
   });
 });
+
+describe("CloseCycleConfirmModal — MIXED (per-creator rails)", () => {
+  const mixedProps = (over: Record<string, unknown> = {}) =>
+    baseProps({
+      route: "MIXED" as const,
+      chosenPayoutMethod: "STRIPE_CONNECT",
+      connectPreview: {
+        breakdown: {
+          creatorAmountCents: 100_000,
+          achFeeCents: 500,
+          payoutFeesCents: 50,
+          crossBorderFeesCents: 0,
+          fxEstimateCents: 0,
+        },
+        totalDebitCents: 100_550,
+        fundableCount: 2,
+        planDigest: "cp1",
+      },
+      wiseSplit: {
+        wiseEligibleTotalCents: 8_600,
+        eligibleCount: 1,
+        ineligibleCount: 0,
+        digest: "w1",
+        balanceState: "sufficient" as const,
+        availableBalanceCents: 250_000,
+      },
+      railSummary: {
+        wiseCount: 1,
+        stripeCount: 2,
+        manualCount: 3,
+        autoOffCount: 1,
+      },
+      ...over,
+    });
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("renders the split summary + both lanes; CTA 'Close and Pay Cycle' ENABLED when the Wise balance is sufficient", () => {
+    render(<CloseCycleConfirmModal {...mixedProps()} />);
+    expect(
+      screen.getByText(
+        "Paying 1 creator via Wise and 2 via Stripe; 3 remain for manual payout (1 with auto payout off).",
+      ),
+    ).toBeInTheDocument();
+    // Wise-lane box + Connect fee box both render.
+    expect(screen.getByText(/from your Wise balance now/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Total debited from your bank"),
+    ).toBeInTheDocument();
+    const cta = ctaButton();
+    expect(cta.textContent).toMatch(/Close and Pay Cycle/);
+    expect(cta.disabled).toBe(false);
+  });
+
+  it("insufficient Wise balance BLOCKS the mixed close and names the WISE-lane amount (never the combined total)", () => {
+    render(
+      <CloseCycleConfirmModal
+        {...mixedProps({
+          wiseSplit: {
+            wiseEligibleTotalCents: 8_600,
+            eligibleCount: 1,
+            ineligibleCount: 0,
+            digest: "w1",
+            balanceState: "insufficient" as const,
+            availableBalanceCents: 4_000,
+          },
+        })}
+      />,
+    );
+    expect(ctaButton().disabled).toBe(true);
+    // "required" = the Wise-lane total ($86.00) — the ACH debit is NOT paid from
+    // the Wise balance, so the combined figure ($1,091.50) must never appear here.
+    expect(
+      screen.getByText(/\$86\.00 required/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\$1,091\.50 required/)).not.toBeInTheDocument();
+  });
+
+  it("EMPTY wise lane on a mixed preview: an unknown balance must NOT block the Connect-only money", () => {
+    render(
+      <CloseCycleConfirmModal
+        {...mixedProps({
+          wiseSplit: {
+            wiseEligibleTotalCents: 0,
+            eligibleCount: 0,
+            ineligibleCount: 1,
+            digest: "w0",
+            balanceState: "unknown" as const,
+            availableBalanceCents: null,
+          },
+          railSummary: {
+            wiseCount: 0,
+            stripeCount: 2,
+            manualCount: 1,
+            autoOffCount: 0,
+          },
+        })}
+      />,
+    );
+    const cta = ctaButton();
+    expect(cta.textContent).toMatch(/Close and Pay Cycle/);
+    expect(cta.disabled).toBe(false);
+  });
+
+  it("LEGACY_MANUAL with everyone auto-off names the toggle, not a false 'rail unavailable'", () => {
+    render(
+      <CloseCycleConfirmModal
+        {...baseProps({
+          route: "LEGACY_MANUAL" as const,
+          chosenPayoutMethod: "STRIPE_CONNECT",
+          wiseSplit: null,
+          railSummary: {
+            wiseCount: 0,
+            stripeCount: 0,
+            manualCount: 6,
+            autoOffCount: 6,
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText(/Auto payout is turned off\./)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/currently unavailable/),
+    ).not.toBeInTheDocument();
+  });
+});

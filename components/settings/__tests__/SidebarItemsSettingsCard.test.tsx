@@ -146,3 +146,60 @@ describe("SidebarItemsSettingsCard · save", () => {
     expect(patchBodies[0].hiddenNavItems).toEqual([]);
   });
 });
+
+describe("SidebarItemsSettingsCard · disabled (owner-only, authorization-UX fix 2026-07-22)", () => {
+  // hiddenNavItems is OWNER-only server-side on BOTH surfaces (the whole
+  // brand route, and the community route's explicit owner-only allowlist).
+  it("owner (default): every toggle + Save enabled, no badge", async () => {
+    stubFetch({ hiddenNavItems: [] });
+    render(
+      <SidebarItemsSettingsCard
+        endpoint="/api/brand/settings"
+        items={BRAND_HIDEABLE_NAV_ITEMS}
+      />,
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const toggle = await screen.findByTestId(
+      `sidebar-item-${BRAND_HIDEABLE_NAV_ITEMS[0].key}-toggle`,
+    );
+    expect(toggle).not.toHaveAttribute("disabled");
+    expect(screen.getByRole("button", { name: /save sidebar items/i })).not
+      .toBeDisabled();
+    expect(screen.queryByText(/owner only/i)).toBeNull();
+  });
+
+  it("manager (disabled): every toggle + Save disabled, badge shown", async () => {
+    stubFetch({ hiddenNavItems: [] });
+    render(
+      <SidebarItemsSettingsCard
+        endpoint="/api/brand/settings"
+        items={BRAND_HIDEABLE_NAV_ITEMS}
+        disabled
+      />,
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    for (const item of BRAND_HIDEABLE_NAV_ITEMS) {
+      expect(
+        await screen.findByTestId(`sidebar-item-${item.key}-toggle`),
+      ).toBeDisabled();
+    }
+    expect(screen.getByRole("button", { name: /save sidebar items/i })).toBeDisabled();
+    expect(screen.getByText(/owner only/i)).toBeTruthy();
+  });
+
+  it("manager: never issues a PATCH even if Save is force-clicked", async () => {
+    stubFetch({ hiddenNavItems: [] });
+    render(
+      <SidebarItemsSettingsCard
+        endpoint="/api/community/settings"
+        items={COMMUNITY_HIDEABLE_NAV_ITEMS}
+        disabled
+      />,
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /save sidebar items/i }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(patchBodies.length).toBe(0);
+  });
+});

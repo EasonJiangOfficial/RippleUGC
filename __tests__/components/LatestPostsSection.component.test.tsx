@@ -2,8 +2,8 @@
 /**
  * Brand dashboard — LATEST POSTS section (app/brand/dashboard/
  * LatestPostsSection): newest-first post rows with a caption "more" expander,
- * platform-colored @handles, a "(N total)" header, and "View All"/"Show more"
- * cursor pagination.
+ * platform-colored @handles, the shared ChartCard shell (subtitle carries the
+ * "· N total" count), and Prev/Next cursor pagination.
  *
  * Pinned:
  *  - Mounts with ONE page-0 fetch (offset 0, limit 5) and renders the row
@@ -118,7 +118,7 @@ beforeEach(() => {
 });
 
 describe("LatestPostsSection · rows + header", () => {
-  it("fetches ONE page-0 batch on mount (offset 0, limit 5) and shows the (N total) header", async () => {
+  it("fetches ONE page-0 batch on mount (offset 0, limit 5) and shows the N-total subtitle in the shared ChartCard shell", async () => {
     const fetcher = vi.fn<FetchLatestPosts>(async () =>
       page([post("p1")], null, 1),
     );
@@ -126,7 +126,13 @@ describe("LatestPostsSection · rows + header", () => {
     expect(await screen.findByText("p1")).toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledWith({ offset: 0, limit: 5 });
-    expect(screen.getByText("(1 total)")).toBeInTheDocument();
+    // The total lives in the ChartCard subtitle (Top-videos convention) …
+    expect(screen.getByText(/· 1 total$/)).toBeInTheDocument();
+    // … and the card renders on the SAME `.chart-card` surface every other
+    // dashboard visual uses (owner: "make them the same vibe").
+    expect(
+      screen.getByText("Latest Posts").closest(".chart-card"),
+    ).not.toBeNull();
   });
 
   it("renders the row fields: caption, colored @handle, age, bold views + muted likes", async () => {

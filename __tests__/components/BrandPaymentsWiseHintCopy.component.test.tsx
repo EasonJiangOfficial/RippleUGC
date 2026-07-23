@@ -132,125 +132,167 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("BrandPaymentsPage — Wise selector copy (post-launch, truthful)", () => {
-  it("renders the invitation caption + '· Connect Wise first' marker — and NO 'coming soon' / 'not live' — when STRIPE_CONNECT is selected and Wise isn't connected", async () => {
+describe("BrandPaymentsPage — the Payout-method CARD is REMOVED (owner, 2026-07-22)", () => {
+  it("renders NO 'Payout method' card, no card caption — and still zero retired 'coming soon' / 'not live' copy", async () => {
     payoutMethodBody = {
       method: "STRIPE_CONNECT",
       hasConnectedWise: false,
-      hasActiveConnectFunding: false,
+      hasActiveConnectFunding: true,
     };
     renderPage();
 
-    expect(await screen.findByText(INVITATION_CAPTION)).toBeInTheDocument();
-    expect(screen.getByText(CONNECT_FIRST_MARKER)).toBeInTheDocument();
+    // The page settles (the payments tab strip renders).
+    await waitFor(() =>
+      expect(
+        fetchSpy.mock.calls.some((c) =>
+          String(c[0]).startsWith("/api/brand/payout-method"),
+        ),
+      ).toBe(true),
+    );
+
+    // Owner removal: the brand-level card is gone — per-creator selection (the
+    // roster table's defaults row) is the only rail control now.
+    expect(screen.queryByText("Payout method")).not.toBeInTheDocument();
+    expect(screen.queryByText(INVITATION_CAPTION)).not.toBeInTheDocument();
+    expect(screen.queryByText(CONNECT_FIRST_MARKER)).not.toBeInTheDocument();
+    // Truthfulness stays: the retired pre-launch copy never returns anywhere.
+    expect(screen.queryByText(RETIRED_COMING_SOON)).not.toBeInTheDocument();
+    expect(screen.queryByText(RETIRED_NOT_LIVE)).not.toBeInTheDocument();
+    expect(screen.queryByText(AMBER_CONNECT_ABOVE)).not.toBeInTheDocument();
+  });
+});
+
+// ── The connect-first affordance moved INTO the roster defaults row ──────────
+// (PaymentsCreatorRoster payoutDefaults — the replacement control surface).
+
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false, viewingName: null }),
+}));
+vi.mock("@/components/campaigns/ManualMatchPanel", () => ({
+  ManualMatchPanel: () => null,
+}));
+vi.mock("@/components/brand/BrandVideoMatchingSection", () => ({
+  brandMatchPanelEndpoints: () => ({}),
+}));
+
+import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
+
+const ROSTER_CYCLE = {
+  id: "cycle-1",
+  status: "OPEN",
+  periodStart: "2026-07-01T00:00:00.000Z",
+  periodEnd: "2026-08-01T00:00:00.000Z",
+  campaign: { name: "Summer" },
+};
+
+function rosterFetch() {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/roster")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          cycle: { id: "cycle-1" },
+          mode: "live",
+          // The defaults row renders with the table — one minimal creator.
+          creators: [
+            {
+              id: "c1",
+              name: "Ada",
+              image: null,
+              accounts: [],
+              videoCount: 0,
+              totalViews: 0,
+              basePay: 0,
+              bonusPay: 0,
+              cpmPay: 0,
+              totalPay: 0,
+              payoutStatus: "UNPAID",
+              hasEntry: false,
+              payoutRail: {
+                override: null,
+                autoPayoutOverride: null,
+                effectiveRail: "STRIPE_CONNECT",
+                effectiveAutoPayout: true,
+                warning: null,
+              },
+            },
+          ],
+        }),
+      } as unknown as Response;
+    }
+    return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
+  });
+}
+
+function defaultsProps(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    method: "STRIPE_CONNECT" as const,
+    autoPayout: true,
+    hasConnectedWise: false,
+    hasActiveConnectFunding: true,
+    wisePayoutsEnabled: true,
+    stripeConnectEnabled: true,
+    saving: false,
+    error: "",
+    onSelectMethod: vi.fn(),
+    onToggleAutoPayout: vi.fn(),
+    onConnectWise: vi.fn(),
+    ...over,
+  };
+}
+
+describe("Roster defaults row — Wise connect-first affordance (post-card home)", () => {
+  it("unconnected Wise chip shows '· connect first' and deep-links to connect — it does NOT select the rail", async () => {
+    vi.stubGlobal("fetch", rosterFetch());
+    const props = defaultsProps();
+    render(
+      <PaymentsCreatorRoster cycle={ROSTER_CYCLE} payoutDefaults={props} />,
+    );
+
+    const wiseChip = await screen.findByRole("button", { name: /Wise/ });
+    expect(wiseChip.textContent).toMatch(/connect first/i);
+    fireEvent.click(wiseChip);
+    expect(props.onConnectWise).toHaveBeenCalledTimes(1);
+    expect(props.onSelectMethod).not.toHaveBeenCalled();
+    // Retired pre-launch copy stays retired in the new control too.
     expect(screen.queryByText(RETIRED_COMING_SOON)).not.toBeInTheDocument();
     expect(screen.queryByText(RETIRED_NOT_LIVE)).not.toBeInTheDocument();
   });
 
-  it("hides the invitation + marker once Wise is connected, even while STRIPE_CONNECT stays selected", async () => {
-    payoutMethodBody = {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: true,
-      hasActiveConnectFunding: false,
-    };
-    renderPage();
-
-    await waitFor(() =>
-      expect(screen.getByText("Stripe (bank auto-debit)")).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(INVITATION_CAPTION)).not.toBeInTheDocument();
-    expect(screen.queryByText(CONNECT_FIRST_MARKER)).not.toBeInTheDocument();
-  });
-
-  it("hides the invitation caption once WISE is the selected payout method", async () => {
-    payoutMethodBody = {
-      method: "WISE",
-      hasConnectedWise: false,
-      hasActiveConnectFunding: false,
-    };
-    renderPage();
-
-    await waitFor(() =>
-      expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(INVITATION_CAPTION)).not.toBeInTheDocument();
-  });
-});
-
-describe("BrandPaymentsPage — connect-first affordance (launch inverts the old 'no Wise action' invariant)", () => {
-  it("clicking the unconnected 'Connect Wise first' chip deep-links to connect — it does NOT PATCH the rail to WISE", async () => {
-    payoutMethodBody = {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: false,
-      hasActiveConnectFunding: false,
-    };
-    renderPage();
-
-    const chip = await screen.findByRole("button", {
-      name: /Wise \(batch payout\)/,
-    });
-    fireEvent.click(chip);
-
-    // The chip scrolls the brand to the connect card; it must NOT attempt to save
-    // a rail the server would reject (WISE requires a connected integration).
-    const patchedWise = fetchSpy.mock.calls.some(([url, init]) => {
-      const u = typeof url === "string" ? url : String(url);
-      return (
-        u.startsWith("/api/brand/payout-method") &&
-        (init as RequestInit | undefined)?.method === "PATCH"
-      );
-    });
-    expect(patchedWise).toBe(false);
-  });
-
-  it("keeps the manual-payout warning (and points at the connect card) in the WISE-selected + !hasConnectedWise state, with no 'not live' copy", async () => {
-    payoutMethodBody = {
-      method: "WISE",
-      hasConnectedWise: false,
-      hasActiveConnectFunding: false,
-    };
-    renderPage();
-
-    await waitFor(() =>
-      expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
+  it("once Wise is connected the marker is gone and clicking SELECTS the rail", async () => {
+    vi.stubGlobal("fetch", rosterFetch());
+    const props = defaultsProps({ hasConnectedWise: true });
+    render(
+      <PaymentsCreatorRoster cycle={ROSTER_CYCLE} payoutDefaults={props} />,
     );
 
-    expect(screen.getByText(AMBER_CONNECT_ABOVE)).toBeInTheDocument();
-    // The operational warning must survive: a close leaves payments for manual payout.
+    const wiseChip = await screen.findByRole("button", { name: "Wise" });
+    expect(wiseChip.textContent).not.toMatch(/connect first/i);
+    fireEvent.click(wiseChip);
+    expect(props.onSelectMethod).toHaveBeenCalledWith("WISE");
+    expect(props.onConnectWise).not.toHaveBeenCalled();
+  });
+
+  it("WISE default + not connected → the truthful manual-payout amber (no 'not live' language)", async () => {
+    vi.stubGlobal("fetch", rosterFetch());
+    render(
+      <PaymentsCreatorRoster
+        cycle={ROSTER_CYCLE}
+        payoutDefaults={defaultsProps({
+          method: "WISE",
+          hasConnectedWise: false,
+        })}
+      />,
+    );
+
     expect(
-      screen.getByText(/leave payments for manual payout/i),
+      await screen.findByText(
+        /Wise isn['\u2019]t connected — creators on the default will be left for manual payout/i,
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(RETIRED_COMING_SOON)).not.toBeInTheDocument();
     expect(screen.queryByText(RETIRED_NOT_LIVE)).not.toBeInTheDocument();
-  });
-});
-
-describe("BrandPaymentsPage — Wise chip connect-first marker", () => {
-  it("shows the '· Connect Wise first' marker on the actionable Wise chip when Wise isn't connected", async () => {
-    payoutMethodBody = {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: false,
-      hasActiveConnectFunding: false,
-    };
-    renderPage();
-
-    const chip = await screen.findByRole("button", {
-      name: /Wise \(batch payout\)/,
-    });
-    expect(chip).toBeEnabled();
-    expect(screen.getByText(CONNECT_FIRST_MARKER)).toBeInTheDocument();
-  });
-
-  it("does NOT show the marker once Wise is connected", async () => {
-    payoutMethodBody = {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: true,
-      hasActiveConnectFunding: false,
-    };
-    renderPage();
-
-    await waitFor(() =>
-      expect(screen.getByText("Wise (batch payout)")).toBeInTheDocument(),
-    );
-    expect(screen.queryByText(CONNECT_FIRST_MARKER)).not.toBeInTheDocument();
   });
 });

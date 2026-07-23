@@ -43,13 +43,16 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 
 const mockRequireBrandSession = vi.fn();
 const mockGuardImpersonation = vi.fn();
 const mockPayCycleFindUnique = vi.fn();
 const mockUserFindUnique = vi.fn();
+const mockPayCycleEntryFindMany = vi.fn();
 const mockPreview = vi.fn();
-const mockResolveRoute = vi.fn();
+const mockResolveRailFacts = vi.fn();
+const mockLoadRailOverrides = vi.fn();
 const mockWiseSplit = vi.fn();
 const mockComputePreviewEntries = vi.fn();
 const mockGetWiseBalance = vi.fn();
@@ -68,13 +71,16 @@ vi.mock("@/lib/prisma", () => ({
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
     },
+    // CLOSED/PAID cycles: the route reads the FROZEN persisted entries itself.
+    payCycleEntry: {
+      findMany: (...args: unknown[]) => mockPayCycleEntryFindMany(...args),
+    },
   },
 }));
 vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   previewCycleFundingBreakdown: (...args: unknown[]) => mockPreview(...args),
 }));
 vi.mock("@/lib/pay-cycle-service", () => ({
-  resolvePayoutRoute: (...args: unknown[]) => mockResolveRoute(...args),
   // Fix-round I (I-1): the route computes the OPEN cycle's would-be entries IN MEMORY
   // (a PURE calculator — no PayCycleEntry writes, no cycle-total rewrite, no lock) and
   // threads them to the plan calculators, so the modal shows the REAL debit without the
@@ -82,6 +88,38 @@ vi.mock("@/lib/pay-cycle-service", () => ({
   computePreviewPayCycleEntries: (...args: unknown[]) =>
     mockComputePreviewEntries(...args),
 }));
+// Per-creator rails: the route resolves the SAME per-creator partition the close
+// uses. The pure functions (partitionCreatorsByRail / deriveCycleRoute) run REAL
+// so the derived route is genuine; only the I/O (facts + overrides) is stubbed.
+vi.mock("@/lib/payout/rail-resolution", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/payout/rail-resolution")>();
+  return {
+    ...actual,
+    resolveRailFacts: (...args: unknown[]) => mockResolveRailFacts(...args),
+    loadRailOverrides: (...args: unknown[]) => mockLoadRailOverrides(...args),
+  };
+});
+
+/** Facts fixtures mirroring the pre-partition single-rail routes. */
+const FACTS_CONNECT = {
+  brandDefault: "STRIPE_CONNECT" as const,
+  autoPayoutDefault: true,
+  connectLaneReady: true,
+  wiseLaneReady: false,
+};
+const FACTS_WISE = {
+  brandDefault: "WISE" as const,
+  autoPayoutDefault: true,
+  connectLaneReady: false,
+  wiseLaneReady: true,
+};
+const FACTS_LEGACY_WISE_CHOSEN = {
+  brandDefault: "WISE" as const,
+  autoPayoutDefault: true,
+  connectLaneReady: false,
+  wiseLaneReady: false,
+};
 vi.mock("@/lib/payout/wise-eligibility", async (importOriginal) => {
   // computeWiseBalanceState is the REAL implementation (a pure, tiny function)
   // so its edge-case guarantees are exercised end-to-end through the route, not
@@ -118,6 +156,9 @@ const PREVIEW = {
     fxEstimateCents: 0,
   },
   totalDebitCents: 10_130,
+  // Per-creator rails: the plan's fundable count + Phase D plan digest ride along.
+  fundableCount: 1,
+  planDigest: "plan-digest",
 };
 
 const SPLIT = {
@@ -128,9 +169,20 @@ const SPLIT = {
   digest: "deadbeef",
 };
 
-// The would-be entries the PURE preview calculator returns for an OPEN cycle. A sentinel
-// value so we can assert it is threaded verbatim into the plan calculators (I-1).
-const PREVIEW_ENTRIES = [{ creatorId: "creator-1", totalPay: 100 }];
+// The would-be entries the PURE preview calculator returns for an OPEN cycle. A
+// single positive-pay attached creator, so the payable partition keeps it and the
+// lane calculators receive it verbatim (deep-equal) — I-1.
+const PREVIEW_ENTRIES = [
+  { creatorId: "creator-1", totalPay: new Prisma.Decimal(100) },
+];
+
+/** railSummary the route derives for the single-creator CONNECT fixture. */
+const CONNECT_RAIL_SUMMARY = {
+  wiseCount: 0,
+  stripeCount: 1,
+  manualCount: 0,
+  autoOffCount: 0,
+};
 
 describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
   beforeEach(() => {
@@ -147,7 +199,9 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       status: "OPEN",
     });
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT" });
-    mockResolveRoute.mockResolvedValue("CONNECT");
+    mockResolveRailFacts.mockResolvedValue(FACTS_CONNECT);
+    mockLoadRailOverrides.mockResolvedValue(new Map());
+    mockPayCycleEntryFindMany.mockResolvedValue(PREVIEW_ENTRIES);
     mockPreview.mockResolvedValue(PREVIEW);
     mockWiseSplit.mockResolvedValue(SPLIT);
     mockComputePreviewEntries.mockResolvedValue(PREVIEW_ENTRIES);
@@ -166,7 +220,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(res.status).toBe(403);
     expect(mockPayCycleFindUnique).not.toHaveBeenCalled();
     expect(mockPreview).not.toHaveBeenCalled();
-    expect(mockResolveRoute).not.toHaveBeenCalled();
+    expect(mockResolveRailFacts).not.toHaveBeenCalled();
     expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
@@ -178,7 +232,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(res.status).toBe(404);
     expect(mockGetWiseBalance).not.toHaveBeenCalled();
     expect(mockPreview).not.toHaveBeenCalled();
-    expect(mockResolveRoute).not.toHaveBeenCalled();
+    expect(mockResolveRailFacts).not.toHaveBeenCalled();
   });
 
   it("CONNECT route → the fee breakdown tagged route:CONNECT (regression), fed the PURE in-memory entries", async () => {
@@ -186,9 +240,14 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     const json = await res.json();
 
     expect(res.status).toBe(200);
-    // I-1: the preview is fed the would-be entries computed IN MEMORY, never persisted.
+    // I-1: the preview is fed the would-be entries computed IN MEMORY, never persisted
+    // (the Connect-lane scope of a no-override brand IS every payable entry).
     expect(mockPreview).toHaveBeenCalledWith("cycle-1", PREVIEW_ENTRIES);
-    expect(json).toEqual({ route: "CONNECT", ...PREVIEW });
+    expect(json).toEqual({
+      route: "CONNECT",
+      ...PREVIEW,
+      railSummary: CONNECT_RAIL_SUMMARY,
+    });
     // Never computed a Wise split on the Connect path.
     expect(mockWiseSplit).not.toHaveBeenCalled();
     // Phase C (gap G3): balance observation is WISE_BATCH-only; CONNECT's shape is
@@ -208,6 +267,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       route: "CONNECT",
       breakdown: null,
       totalDebitCents: 0,
+      railSummary: { ...CONNECT_RAIL_SUMMARY, stripeCount: 0, manualCount: 1 },
     });
   });
 
@@ -225,7 +285,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     // a 200 here is proof the GET took no write path (I-1: preview is a true read).
   });
 
-  it("Fix-round I (I-1): a CLOSED cycle reads its FROZEN persisted entries — the pure calculator is NOT invoked (override undefined)", async () => {
+  it("Fix-round I (I-1): a CLOSED cycle reads its FROZEN persisted entries — the pure calculator is NOT invoked", async () => {
     mockPayCycleFindUnique.mockResolvedValue({
       brandId: "brand-1",
       status: "CLOSED",
@@ -234,9 +294,13 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     const res = await GET(req(), params());
 
     expect(res.status).toBe(200);
-    // A frozen cycle must never be re-derived; the preview reads persisted rows.
+    // A frozen cycle must never be re-derived; the route reads the persisted
+    // rows itself (payCycleEntry.findMany) and threads them to the calculators.
     expect(mockComputePreviewEntries).not.toHaveBeenCalled();
-    expect(mockPreview).toHaveBeenCalledWith("cycle-1", undefined);
+    expect(mockPayCycleEntryFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { payCycleId: "cycle-1" } }),
+    );
+    expect(mockPreview).toHaveBeenCalledWith("cycle-1", PREVIEW_ENTRIES);
   });
 
   it("Fix-round I (I-1): a compute failure that is NOT a mid-request delete propagates (never a fabricated $0 preview the brand could close against)", async () => {
@@ -262,7 +326,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
 
   it("WISE_BATCH route → the Wise-eligible split, NO Stripe fee breakdown", async () => {
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
-    mockResolveRoute.mockResolvedValue("WISE_BATCH");
+    mockResolveRailFacts.mockResolvedValue(FACTS_WISE);
 
     const res = await GET(req(), params());
     const json = await res.json();
@@ -273,6 +337,12 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       ...SPLIT,
       availableBalanceCents: 100_000, // $1,000 default fixture, >= the $60 eligible total
       balanceState: "sufficient",
+      railSummary: {
+        wiseCount: 2,
+        stripeCount: 0,
+        manualCount: 0,
+        autoOffCount: 0,
+      },
     });
     expect(json.breakdown).toBeUndefined();
     // The Connect preview is never run for a Wise-routed brand.
@@ -291,7 +361,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
   describe("Phase C (gap G3): WISE_BATCH balance observation", () => {
     beforeEach(() => {
       mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
-      mockResolveRoute.mockResolvedValue("WISE_BATCH");
+      mockResolveRailFacts.mockResolvedValue(FACTS_WISE);
       // SPLIT's eligible total is 6_000 cents ($60.00) throughout this block.
     });
 
@@ -343,8 +413,8 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
 
   it("Codex F1: WISE chosen but kill switch OFF → LEGACY_MANUAL warning payload (not the Wise promise)", async () => {
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
-    // resolvePayoutRoute re-checks the kill switch fresh and falls to LEGACY.
-    mockResolveRoute.mockResolvedValue("LEGACY_MANUAL");
+    // The facts re-check the kill switch fresh; an unready Wise lane falls to LEGACY.
+    mockResolveRailFacts.mockResolvedValue(FACTS_LEGACY_WISE_CHOSEN);
 
     const res = await GET(req(), params());
     const json = await res.json();
@@ -355,10 +425,19 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     // The response is NOT a WISE_BATCH auto-pay payload.
     expect(json.route).not.toBe("WISE_BATCH");
     expect(mockPreview).not.toHaveBeenCalled();
-    // Phase C (gap G3): balance observation is WISE_BATCH-only — LEGACY_MANUAL's
-    // shape is unchanged, and the balance is never even fetched (this route pays
-    // nobody automatically, so there is nothing to fund-check).
-    expect(json).toEqual({ route: "LEGACY_MANUAL", chosenMethod: "WISE", ...SPLIT });
+    // Phase C (gap G3): balance observation is WISE_BATCH/MIXED-only — LEGACY_MANUAL
+    // never fetches the balance (this route pays nobody automatically).
+    expect(json).toEqual({
+      route: "LEGACY_MANUAL",
+      chosenMethod: "WISE",
+      ...SPLIT,
+      railSummary: {
+        wiseCount: 0,
+        stripeCount: 0,
+        manualCount: 1,
+        autoOffCount: 0,
+      },
+    });
     expect(json.availableBalanceCents).toBeUndefined();
     expect(json.balanceState).toBeUndefined();
     expect(mockGetWiseBalance).not.toHaveBeenCalled();
@@ -366,7 +445,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
 
   it("Codex F1: WISE chosen but integration DISCONNECTED → LEGACY_MANUAL (same as kill switch off)", async () => {
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
-    mockResolveRoute.mockResolvedValue("LEGACY_MANUAL");
+    mockResolveRailFacts.mockResolvedValue(FACTS_LEGACY_WISE_CHOSEN);
 
     const res = await GET(req(), params());
     const json = await res.json();
@@ -377,9 +456,94 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
+  it("MIXED route (per-creator rails): both lanes' payloads nested + the split summary", async () => {
+    // Both lanes ready; one creator overridden to WISE, one on the Stripe default.
+    mockResolveRailFacts.mockResolvedValue({
+      ...FACTS_CONNECT,
+      wiseLaneReady: true,
+    });
+    mockComputePreviewEntries.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: new Prisma.Decimal(100) },
+      { creatorId: "creator-2", totalPay: new Prisma.Decimal(50) },
+    ]);
+    mockLoadRailOverrides.mockResolvedValue(
+      new Map([["creator-2", { rail: "WISE", autoPayout: null }]]),
+    );
+    mockWiseSplit.mockResolvedValue({
+      ...SPLIT,
+      eligibleCount: 1,
+      eligibleCreatorIds: ["creator-2"],
+      wiseEligibleTotalCents: 5_000,
+    });
+
+    const res = await GET(req(), params());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.route).toBe("MIXED");
+    // The Connect plan got ONLY the Connect-lane creator's entry.
+    const planEntries = mockPreview.mock.calls[0]?.[1] as Array<{
+      creatorId: string;
+    }>;
+    expect(planEntries.map((e) => e.creatorId)).toEqual(["creator-1"]);
+    // The Wise split got ONLY the Wise-lane creator's entry.
+    const splitEntries = mockWiseSplit.mock.calls[0]?.[3] as Array<{
+      creatorId: string;
+    }>;
+    expect(splitEntries.map((e) => e.creatorId)).toEqual(["creator-2"]);
+    // B1: the MIXED connect payload forwards the FULL preview shape — including
+    // planDigest + fundableCount — exactly as the pure-CONNECT branch does, so
+    // the modal can echo `expectedConnectPlanDigest` and the close doesn't loop
+    // on 409 PREVIEW_REQUIRED forever.
+    expect(json.connect).toEqual({ ...PREVIEW });
+    expect(json.connect.planDigest).toBe("plan-digest");
+    expect(json.wise).toMatchObject({
+      wiseEligibleTotalCents: 5_000,
+      eligibleCount: 1,
+      balanceState: "sufficient",
+    });
+    expect(json.railSummary).toEqual({
+      wiseCount: 1,
+      stripeCount: 1,
+      manualCount: 0,
+      autoOffCount: 0,
+    });
+    // The Wise lane moves money → the balance IS fetched on a mixed preview.
+    expect(mockGetWiseBalance).toHaveBeenCalledWith("brand-1", "USD");
+  });
+
+  it("B1 regression: MIXED response's connect object carries a non-null planDigest when the Connect lane funds (was dropped → permanent 409 PREVIEW_REQUIRED loop)", async () => {
+    mockResolveRailFacts.mockResolvedValue({
+      ...FACTS_CONNECT,
+      wiseLaneReady: true,
+    });
+    mockComputePreviewEntries.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: new Prisma.Decimal(100) },
+      { creatorId: "creator-2", totalPay: new Prisma.Decimal(50) },
+    ]);
+    mockLoadRailOverrides.mockResolvedValue(
+      new Map([["creator-2", { rail: "WISE", autoPayout: null }]]),
+    );
+    mockWiseSplit.mockResolvedValue({
+      ...SPLIT,
+      eligibleCount: 1,
+      eligibleCreatorIds: ["creator-2"],
+      wiseEligibleTotalCents: 5_000,
+    });
+
+    const res = await GET(req(), params());
+    const json = await res.json();
+
+    expect(json.route).toBe("MIXED");
+    expect(json.connect.planDigest).not.toBeNull();
+    expect(json.connect.planDigest).not.toBeUndefined();
+    expect(json.connect.planDigest).toBe(PREVIEW.planDigest);
+    expect(json.connect.fundableCount).toBe(PREVIEW.fundableCount);
+  });
+
   it("Codex F9: cycle deleted mid-request on the WISE path (split throws 'Pay cycle not found') → 404", async () => {
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
-    mockResolveRoute.mockResolvedValue("WISE_BATCH");
+    mockResolveRailFacts.mockResolvedValue(FACTS_WISE);
     mockWiseSplit.mockRejectedValue(new Error("Pay cycle not found"));
 
     const res = await GET(req(), params());

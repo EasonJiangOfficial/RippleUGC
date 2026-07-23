@@ -8,6 +8,9 @@ const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
+  // Per-creator rails: resolveRailFacts consults the launch gate (real
+  // launch-gate.ts reads this). Empty allowlist = every brand allowed.
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -68,9 +71,12 @@ const mockPrisma = vi.hoisted(() => ({
   payoutDispatch: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    findMany: vi.fn(),
     updateMany: vi.fn(),
     update: vi.fn(),
   },
+  // Per-creator rails: loadRailOverrides reads the membership overrides in-tx.
+  brandMembership: { findMany: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -88,6 +94,10 @@ function installDispatchStub() {
     },
   );
   mockPrisma.payoutDispatch.findUnique.mockImplementation(async () => dispatchRow);
+  // Per-creator rails: the dispatcher drains rows via findMany (one row per lane).
+  mockPrisma.payoutDispatch.findMany.mockImplementation(async () =>
+    dispatchRow ? [dispatchRow] : [],
+  );
   mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
     count: dispatchRow ? 1 : 0,
   }));
@@ -185,6 +195,8 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
       { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    // Per-creator rails: default = no membership overrides (inherit brand default).
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
     installDispatchStub();
   });
 
@@ -227,6 +239,46 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
         ]),
       }),
     );
+  });
+
+  // C1 (per-creator payout rail, decided): the scoped `payableEntries` filter
+  // (creatorId !== brandId) means a brand's own self-entry — however it got into
+  // payCycleEntry — can NEVER enter the Connect funding plan, even when it has a
+  // READY connected account that WOULD otherwise fund it. This is an intentional
+  // deviation from the pre-per-creator-rail behavior, which fed computeFundingPlan
+  // the unscoped entries and had no brandId guard of its own (a brand ACH-debiting
+  // itself to pay itself is nonsense the new scoped path correctly prevents).
+  it("C1: a brand self-entry (creatorId === brandId) is excluded from the Connect funding plan, even with a READY connected account", async () => {
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      ...cycle().entries,
+      // The brand's own id, with positive pay — must never be Connect-funded.
+      { creatorId: "brand-1", totalPay: dec("40.00") },
+    ]);
+    // Prove the exclusion is deliberate, not incidental "no account": brand-1
+    // HAS a READY, payouts-enabled, transfers-active connected account.
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready", country: "US" },
+      { userId: "brand-1", country: "US" },
+    ]);
+
+    await closePayCycle("cycle-1");
+
+    // The funding totals are BYTE-IDENTICAL to the no-self-entry baseline above
+    // (creator-ready's $100 only) — brand-1's $40 never entered the plan.
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          totalAmountCents: 10_132,
+          creatorAmountCents: 10_000,
+        }),
+      }),
+    );
+    // brand-1 never appears in the transfer plan at all — not PENDING (funded),
+    // not even INELIGIBLE (which is reserved for payable-but-unready creators).
+    const transferCall = mockPrisma.payoutTransfer.createMany.mock.calls[0]?.[0] as
+      | { data: Array<{ userId: string }> }
+      | undefined;
+    expect(transferCall?.data.map((t) => t.userId)).not.toContain("brand-1");
   });
 
   it("does not create a second funding batch when re-close finds an existing one", async () => {
@@ -339,6 +391,8 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       { userId: "creator-ready" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    // Per-creator rails: default = no membership overrides (inherit brand default).
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
     installDispatchStub();
   });
 
