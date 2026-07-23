@@ -161,3 +161,63 @@ describe("roster connectStatus — flag ON", () => {
     }
   });
 });
+
+/**
+ * SERVER-SIDE pin (owner, both ways) of the payout-warning precedence the UI
+ * tests assert against a mocked response: the roster route itself must send
+ * `payoutRail.warning: null` for a creator whose EFFECTIVE auto payout is OFF —
+ * even when the Stripe lane is ready and the creator is genuinely un-onboarded —
+ * and the targeted `STRIPE_NOT_ONBOARDED` for that same creator once auto
+ * payout is effectively ON. (PaymentsCreatorRoster.test.tsx pins the rendering;
+ * this pins the derivation at the decision layer.)
+ */
+describe("roster payoutRail warning precedence — server pin, both ways", () => {
+  const membershipRow = (autoPayoutOverride: boolean | null) => [
+    {
+      creatorId: "creator-new",
+      payoutRailOverride: null,
+      autoPayoutOverride,
+      creator: { id: "creator-new", name: "New", image: null },
+    },
+  ];
+
+  beforeEach(() => {
+    // Where-aware Connect-account mock: the chip derivation reads ALL accounts
+    // (no status filter), while the rail-warning probe filters READY +
+    // payoutsEnabled + transfersActive — creator-new must NOT count as
+    // connect-ready there (they are un-onboarded).
+    mocks.prisma.connectedPayoutAccount.findMany.mockImplementation(
+      async (args?: { where?: { status?: string } }) =>
+        args?.where?.status === "READY"
+          ? []
+          : [{ userId: "creator-new", status: "NOT_STARTED" }],
+    );
+    mocks.prisma.payoutTransfer.findMany.mockResolvedValue([]);
+  });
+
+  it("effective auto payout OFF → warning is null (zero provider warnings) despite an un-onboarded creator on a ready Stripe lane", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue(
+      membershipRow(false),
+    );
+    const { GET } = await loadRoute(true);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const c = body.creators[0];
+    expect(c.payoutRail.effectiveAutoPayout).toBe(false);
+    expect(c.payoutRail.autoPayoutOverride).toBe(false);
+    expect(c.payoutRail.effectiveRail).toBe("STRIPE_CONNECT");
+    expect(c.payoutRail.warning).toBeNull();
+  });
+
+  it("effective auto payout ON (inherited default) → the targeted STRIPE_NOT_ONBOARDED warning for the effective rail", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue(membershipRow(null));
+    const { GET } = await loadRoute(true);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const c = body.creators[0];
+    expect(c.payoutRail.effectiveAutoPayout).toBe(true);
+    expect(c.payoutRail.warning).toBe("STRIPE_NOT_ONBOARDED");
+  });
+});
