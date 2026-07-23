@@ -195,6 +195,36 @@ describe("PaymentIntegrationsCard — server gate", () => {
     expect(screen.getByRole("button", { name: /disconnect/i })).toBeInTheDocument();
   });
 
+  it("gate ON: PayPal connect UI is hidden (provider not working — owner request 2026-07-22), Wise is unaffected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonRes(200, {
+            paypal: null,
+            wise: null,
+            gate: GATE_ON,
+          }),
+        ),
+      ),
+    );
+    renderCard();
+
+    // Wise row still renders (unaffected surface).
+    expect(await screen.findByRole("button", { name: /connect wise/i })).toBeInTheDocument();
+
+    // No PayPal name/label, connect affordance, or credential-paste modal anywhere in the card.
+    expect(screen.queryByText("PayPal")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^connect$/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /connect with paypal/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /connect paypal/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/paypal rest api/i)).not.toBeInTheDocument();
+  });
+
   it("gate ON, connected SANDBOX: shows the Sandbox badge, not Live", async () => {
     vi.stubGlobal(
       "fetch",
