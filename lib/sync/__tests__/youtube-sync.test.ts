@@ -20,6 +20,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("axios");
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     platformPost: {
       upsert: vi.fn(),
       update: vi.fn(),

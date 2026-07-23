@@ -9,6 +9,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
+import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { getPlatformPostUrl, platformStyles } from "@/lib/platform-display";
 import {
   selfHealingThumbUrl,
@@ -106,6 +107,8 @@ export default function PostedVideoDetailPage() {
   const [video, setVideo] = useState<VideoDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [thumbBroken, setThumbBroken] = useState(false);
+  const [viewHistory, setViewHistory] = useState<ViewHistorySeriesInput[]>([]);
+  const [viewHistoryLoading, setViewHistoryLoading] = useState(true);
 
   const fetchVideo = useCallback(async () => {
     if (!campaignId || !videoId) return;
@@ -123,9 +126,24 @@ export default function PostedVideoDetailPage() {
     }
   }, [campaignId, videoId, router]);
 
+  const fetchViewHistory = useCallback(async () => {
+    if (!campaignId || !videoId) return;
+    try {
+      const res = await fetch(`/api/campaigns/${campaignId}/videos/${videoId}/view-history`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setViewHistory(Array.isArray(data.series) ? data.series : []);
+    } catch {
+      // Non-fatal — the chart just shows its empty state.
+    } finally {
+      setViewHistoryLoading(false);
+    }
+  }, [campaignId, videoId]);
+
   useEffect(() => {
     fetchVideo();
-  }, [fetchVideo]);
+    fetchViewHistory();
+  }, [fetchVideo, fetchViewHistory]);
 
   if (isLoading) {
     return (
@@ -252,6 +270,9 @@ export default function PostedVideoDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* ─── Views over time ─────────────────────────────────────────────── */}
+      <ViewsOverTimeChart series={viewHistory} isLoading={viewHistoryLoading} />
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
       <Card className="p-5">

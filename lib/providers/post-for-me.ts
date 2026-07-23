@@ -42,6 +42,7 @@ import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   cutoffDateFor,
   DEFAULT_CUTOFF_DAYS,
@@ -752,6 +753,17 @@ export const postForMeProvider: PostingProvider = {
                 },
               });
               if (claim.count > 0) {
+                // View-history heartbeat — only when this claim actually
+                // wrote a positive view count (buildPfmMetricsUpdate's own
+                // zero-guard: a sparse item never touches viewCount, so
+                // there is no fresh value to snapshot here).
+                if (metrics.viewCount > 0) {
+                  await appendViewSnapshot(bestPhantomId, {
+                    views: metrics.viewCount,
+                    likes: metrics.likeCount,
+                    comments: metrics.commentCount,
+                  });
+                }
                 synced++;
                 continue;
               }
@@ -775,7 +787,7 @@ export const postForMeProvider: PostingProvider = {
           }
         }
 
-        await prisma.platformPost.upsert({
+        const savedPost = await prisma.platformPost.upsert({
           where: {
             connectedAccountId_platformPostId: {
               connectedAccountId: account.id,
@@ -826,6 +838,15 @@ export const postForMeProvider: PostingProvider = {
             // has no such dual writer and keeps the unconditional un-freeze.
             ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
           },
+        });
+        // View-history heartbeat — uses the post-write row's stored counts
+        // (create always carries fresh metrics; a sparse update-branch write
+        // that skipped viewCount still snapshots the unchanged stored value,
+        // which the dedupe rule collapses to at most a ~daily heartbeat).
+        await appendViewSnapshot(savedPost.id, {
+          views: savedPost.viewCount,
+          likes: savedPost.likeCount,
+          comments: savedPost.commentCount,
         });
         synced++;
       } catch (err) {

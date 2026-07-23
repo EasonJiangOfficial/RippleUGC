@@ -1527,9 +1527,34 @@ model PlatformPost {
   scheduledPostTarget PostTarget?       @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
   hash                PlatformPostHash?
   unifiedVideoLink    UnifiedVideoLink?
+  viewSnapshots       PostViewSnapshot[]
 
   @@unique([connectedAccountId, platformPostId])
   @@index([connectedAccountId, platform, postedAt(sort: Desc)])
+}
+
+// Per-post view-history heartbeat — one row per sync pass that observes a
+// changed view count (or, when flat, one row per ~20h so the graph still has
+// a daily point). Appended by lib/analytics/view-snapshots.ts, called from
+// every write site that updates PlatformPost.viewCount (worker AND app-side
+// refresh routes share the same lib function — see that file's docstring).
+// No retention cap in v1. Designed so "the snapshot whose capturedAt is the
+// latest ≤ some timestamp T" is a trivial indexed query (payout counting-
+// window lock-in may want that later) — this model creates no dependency on
+// that work, it just doesn't foreclose it.
+model PostViewSnapshot {
+  id             String   @id @default(cuid())
+  platformPostId String
+  views          Int
+  // Opportunistic — included when the same sync pass already fetched them
+  // (cheap, no extra API call). Null when not available at capture time.
+  likes          Int?
+  comments       Int?
+  capturedAt     DateTime @default(now())
+
+  platformPost PlatformPost @relation(fields: [platformPostId], references: [id], onDelete: Cascade)
+
+  @@index([platformPostId, capturedAt])
 }
 
 // ─── Public Creators (shared across all users) ──────────────────────────────
