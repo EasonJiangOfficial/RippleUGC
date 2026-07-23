@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 /**
- * Payments roster Stripe Connect payout-status chip
+ * Payments roster Stripe Connect payout-PIPELINE chip
  * (components/brand/PaymentsCreatorRoster).
  *
- *  1. Flag OFF (roster rows carry no `connectStatus`): NO Connect chip renders,
- *     and the existing owed amount + payout badge are untouched (#115 guard).
- *  2. Flag ON: each row's `connectStatus` renders its labeled chip
- *     (Needs onboarding / Funding pending / Funded / Transfer sent /
- *     Paid to bank / Payout failed), additively next to the payout badge,
- *     without changing the displayed owed total.
+ * Owner decision 2026-07-22 ("remove these tags"): the blanket per-row
+ * "Needs onboarding" pill is GONE. The contract now:
+ *  1. Flag OFF (rows carry no `connectStatus`): NO Connect chip renders; owed
+ *     amount + payout badge untouched (#115 guard).
+ *  2. Flag ON: only PIPELINE movement renders a chip (Funding pending / Funded /
+ *     Transfer sent / Paid to bank / Payout failed) — `needs_onboarding` renders
+ *     NOTHING (its signal is the targeted inline warning instead) — and only for
+ *     a creator whose EFFECTIVE rail is Stripe with auto payout ON.
  *
  * The shared ManualMatchPanel and impersonation context are stubbed; rows are
  * collapsed, so no panel fetch fires.
@@ -55,6 +57,15 @@ function creator(over: Creator = {}): Creator {
     totalPay: 60,
     payoutStatus: "UNPAID",
     hasEntry: false,
+    // Per-creator rails: default = Stripe effective rail, auto payout on, no
+    // warning (the pipeline chip's rendering precondition).
+    payoutRail: {
+      override: null,
+      autoPayoutOverride: null,
+      effectiveRail: "STRIPE_CONNECT",
+      effectiveAutoPayout: true,
+      warning: null,
+    },
     ...over,
   };
 }
@@ -93,14 +104,76 @@ describe("roster payout chip — flag off", () => {
 });
 
 describe("roster payout chip — flag on", () => {
+  it("needs_onboarding renders NO chip (owner: the blanket pill is gone)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(() =>
+          rosterResponse([creator({ connectStatus: "needs_onboarding" })]),
+        ),
+    );
+    render(<PaymentsCreatorRoster cycle={cycle} />);
+
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.queryByText("Needs onboarding")).not.toBeInTheDocument();
+  });
+
+  it("a WISE-rail creator renders no Connect pipeline chip even with a connectStatus", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        rosterResponse([
+          creator({
+            connectStatus: "funded",
+            payoutRail: {
+              override: "WISE",
+              autoPayoutOverride: null,
+              effectiveRail: "WISE",
+              effectiveAutoPayout: true,
+              warning: null,
+            },
+          }),
+        ]),
+      ),
+    );
+    render(<PaymentsCreatorRoster cycle={cycle} />);
+
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.queryByText("Funded")).not.toBeInTheDocument();
+  });
+
+  it("an auto-payout-OFF creator renders no Connect pipeline chip", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        rosterResponse([
+          creator({
+            connectStatus: "funded",
+            payoutRail: {
+              override: null,
+              autoPayoutOverride: false,
+              effectiveRail: "STRIPE_CONNECT",
+              effectiveAutoPayout: false,
+              warning: null,
+            },
+          }),
+        ]),
+      ),
+    );
+    render(<PaymentsCreatorRoster cycle={cycle} />);
+
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.queryByText("Funded")).not.toBeInTheDocument();
+  });
+
   it.each([
-    ["needs_onboarding", "Needs onboarding"],
     ["funding_pending", "Funding pending"],
     ["funded", "Funded"],
     ["transfer_sent", "Transfer sent"],
     ["paid_to_bank", "Paid to bank"],
     ["failed", "Payout failed"],
-  ])("renders the %s chip as %s", async (connectStatus, label) => {
+  ])("renders the %s pipeline chip as %s", async (connectStatus, label) => {
     vi.stubGlobal(
       "fetch",
       vi

@@ -140,8 +140,11 @@ describe("PlannerSlideout — caption field Drive-matching hint", () => {
       <PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />,
     );
 
-    // Wait for the loaded post's caption to render.
-    await screen.findByText("A planned caption");
+    // Wait for the loaded post's caption to render. Caption is a
+    // single-line <input> (owner request 2026-07-22, presentation-only —
+    // same field/value), so it has no text-node content to query by text;
+    // its content lives in the DOM `value` property instead.
+    await screen.findByDisplayValue("A planned caption");
     const hint = screen.getByTestId("caption-drive-hint");
     expect(hint).toHaveAttribute("title", CAPTION_DRIVE_MATCH_HINT);
     expect(hint.closest("label")?.textContent).toContain("Caption");

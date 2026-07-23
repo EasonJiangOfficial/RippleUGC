@@ -162,7 +162,9 @@ describe("PlannerSlideout — format context (P3)", () => {
     stubFetch(makePost({ trendingFormatId: null, trendingFormat: null }));
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
 
-    await screen.findByText("Hot hook from inspiration");
+    // Caption is a single-line <input> (owner request 2026-07-22,
+    // presentation-only) — query its value, not text-node content.
+    await screen.findByDisplayValue("Hot hook from inspiration");
     expect(screen.queryByTestId("format-context-section")).toBeNull();
   });
 
@@ -170,7 +172,9 @@ describe("PlannerSlideout — format context (P3)", () => {
     stubFetch(makePost({ trendingFormatId: "fmt-deleted", trendingFormat: null }));
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
 
-    await screen.findByText("Hot hook from inspiration");
+    // Caption is a single-line <input> (owner request 2026-07-22,
+    // presentation-only) — query its value, not text-node content.
+    await screen.findByDisplayValue("Hot hook from inspiration");
     expect(screen.queryByTestId("format-context-section")).toBeNull();
   });
 

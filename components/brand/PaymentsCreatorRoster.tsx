@@ -24,9 +24,10 @@
  * Changing the parent cycle refreshes the roster; expanding a creator mounts
  * the panel with that cycle's window.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { formatPayCycleWindow } from "@/lib/pay-cycle-dates";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Instagram,
@@ -37,6 +38,7 @@ import {
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -72,6 +74,21 @@ type ConnectChipStatus =
   | "paid_to_bank"
   | "failed";
 
+/** Per-creator payout rail + auto-payout resolution (owner feature 2026-07-22). */
+export interface PayoutRailInfo {
+  override: "STRIPE_CONNECT" | "WISE" | null;
+  autoPayoutOverride: boolean | null;
+  effectiveRail: "STRIPE_CONNECT" | "WISE";
+  effectiveAutoPayout: boolean;
+  warning:
+    | "STRIPE_UNAVAILABLE"
+    | "STRIPE_NOT_ONBOARDED"
+    | "WISE_UNAVAILABLE"
+    | "WISE_NOT_CONNECTED"
+    | "WISE_NO_EMAIL"
+    | null;
+}
+
 interface RosterCreator {
   id: string;
   name: string | null;
@@ -85,6 +102,8 @@ interface RosterCreator {
   totalPay: number;
   payoutStatus: RosterPayoutStatus;
   hasEntry: boolean;
+  /** Per-creator payout rail/auto-payout state (absent on legacy responses). */
+  payoutRail?: PayoutRailInfo;
   /**
    * Freshness watermark for this creator's counted views (max viewsSyncedAt
    * across their in-lens accounts, falling back to max post.updatedAt). null
@@ -227,30 +246,49 @@ function payoutBadge(status: RosterPayoutStatus) {
 }
 
 /**
- * Stripe Connect payout-pipeline chip. Renders only when the roster row
- * carries a `connectStatus` (i.e. STRIPE_CONNECT_ENABLED on the server). It is
- * ADDITIVE to the existing payout badge and does not touch the owed amount.
+ * Stripe Connect payout-PIPELINE chip. Owner decision 2026-07-22 ("remove
+ * these tags — this doesn't even make sense"): the blanket per-row
+ * "Needs onboarding" pill is GONE — `needs_onboarding` renders NOTHING here
+ * (the onboarding signal is now the targeted inline warning, shown only when
+ * Stripe is the creator's EFFECTIVE rail and auto payout is on). Only real
+ * pipeline movement (funding/transfer/paid/failed) renders a chip, and only
+ * for creators whose effective rail is Stripe.
  */
-function connectChip(status: ConnectChipStatus) {
-  const map: Record<
-    ConnectChipStatus,
-    { variant: BadgeProps["variant"]; label: string }
+function connectPipelineChip(status: ConnectChipStatus) {
+  const map: Partial<
+    Record<ConnectChipStatus, { variant: BadgeProps["variant"]; label: string }>
   > = {
-    needs_onboarding: { variant: "glass", label: "Needs onboarding" },
     funding_pending: { variant: "warning", label: "Funding pending" },
     funded: { variant: "default", label: "Funded" },
     transfer_sent: { variant: "default", label: "Transfer sent" },
     paid_to_bank: { variant: "success", label: "Paid to bank" },
     failed: { variant: "error", label: "Payout failed" },
   };
-  const { variant, label } = map[status];
+  const entry = map[status];
+  if (!entry) return null; // needs_onboarding (or unknown) → no chip, ever.
   return (
-    <Badge variant={variant} className="gap-1">
+    <Badge variant={entry.variant} className="gap-1">
       <Landmark className="h-3 w-3" />
-      {label}
+      {entry.label}
     </Badge>
   );
 }
+
+/**
+ * The ONE actionable inline warning for a creator's effective rail. Precedence
+ * (owner refinement): effective auto payout OFF → the server sends warning:null
+ * and this renders nothing — a manual-payout creator needs no provider status.
+ */
+const RAIL_WARNING_COPY: Record<
+  NonNullable<PayoutRailInfo["warning"]>,
+  string
+> = {
+  STRIPE_UNAVAILABLE: "Stripe unavailable — will pay manually",
+  STRIPE_NOT_ONBOARDED: "Stripe onboarding incomplete — will pay manually",
+  WISE_UNAVAILABLE: "Wise disabled — will pay manually",
+  WISE_NOT_CONNECTED: "Connect Wise first — will pay manually",
+  WISE_NO_EMAIL: "No Wise email on file — will pay manually",
+};
 
 function PlatformChipIcon({ platform }: { platform: string }) {
   const p = platform.toUpperCase();
@@ -267,12 +305,37 @@ function cycleOptionLabel(cycle: RosterCycleOption): string {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
+/**
+ * The brand-level payout defaults + handlers, passed from the payments page
+ * (which owns the GET/PATCH /api/brand/payout-method state). Renders the
+ * "Default payout method" control row above the table — the replacement for
+ * the removed PayoutMethodSelector card (owner, 2026-07-22).
+ */
+export interface PayoutDefaultsProps {
+  method: "STRIPE_CONNECT" | "WISE";
+  autoPayout: boolean;
+  hasConnectedWise: boolean;
+  hasActiveConnectFunding: boolean;
+  wisePayoutsEnabled: boolean;
+  stripeConnectEnabled: boolean;
+  saving: boolean;
+  error: string;
+  onSelectMethod: (method: "STRIPE_CONNECT" | "WISE") => void;
+  onToggleAutoPayout: (enabled: boolean) => void;
+  onConnectWise: () => void;
+}
+
 interface PaymentsCreatorRosterProps {
   /** The expanded pay cycle that owns this roster. */
   cycle: RosterCycleOption;
+  /** Brand payout defaults row (omitted → the row is hidden, e.g. in tests). */
+  payoutDefaults?: PayoutDefaultsProps;
 }
 
-export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
+export function PaymentsCreatorRoster({
+  cycle,
+  payoutDefaults,
+}: PaymentsCreatorRosterProps) {
   const { readOnly } = useImpersonation();
   const [roster, setRoster] = useState<RosterResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -405,6 +468,54 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
     await fetchRoster(true);
     if (refreshSeq.current === seq) setRefreshProgress(null);
   }, [roster, cycle.id, fetchRoster]);
+
+  // Per-creator payout prefs (rail override + auto-payout toggle) — PATCH the
+  // membership, then silently refetch so the server recomputes the effective
+  // rail + targeted warning (never duplicated client-side). Selecting the value
+  // that EQUALS the brand default clears the override (null = inherit), so rows
+  // keep following the default unless they genuinely differ.
+  const [prefsSavingId, setPrefsSavingId] = useState<string | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+  const updateCreatorPrefs = useCallback(
+    async (
+      creatorId: string,
+      patch: {
+        rail?: "STRIPE_CONNECT" | "WISE" | null;
+        autoPayout?: boolean | null;
+      },
+    ) => {
+      setPrefsSavingId(creatorId);
+      setPrefsError(null);
+      try {
+        const res = await fetch(
+          `/api/brand/members/${encodeURIComponent(creatorId)}/payout-rail`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(patch),
+          },
+        );
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            typeof body.error === "string"
+              ? body.error
+              : "Couldn't save the payout setting",
+          );
+        }
+        await fetchRoster(true);
+      } catch (err) {
+        setPrefsError(
+          err instanceof Error ? err.message : "Couldn't save the payout setting",
+        );
+      } finally {
+        setPrefsSavingId(null);
+      }
+    },
+    [fetchRoster],
+  );
 
   const frozen = roster?.mode === "frozen";
   const refreshing = refreshProgress !== null;
@@ -543,81 +654,296 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
             </div>
           )}
 
-          {roster.creators.map((creator) => {
-            const expanded = expandedId === creator.id;
-            return (
-              <div
-                key={creator.id}
-                className="border-t border-themed first:border-t-0"
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedId(expanded ? null : creator.id)
-                  }
-                  aria-expanded={expanded}
-                  className="w-full flex items-center justify-between gap-3 py-3 px-2 text-left rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {creator.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={creator.image}
-                        alt=""
-                        className="w-8 h-8 rounded-full object-cover shrink-0"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-[11px] font-bold text-themed-muted shrink-0">
-                        {(creator.name ?? "?")[0]?.toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-themed truncate">
-                        {creator.name ?? "Unknown creator"}
-                      </p>
-                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                        {creator.accounts.length === 0 ? (
-                          <span className="text-[11px] text-themed-dim">
-                            No connected accounts
-                          </span>
-                        ) : (
-                          creator.accounts.map((acc, i) => (
-                            <span
-                              key={`${acc.platform}-${acc.username ?? i}`}
-                              className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-medium text-themed-muted"
-                            >
-                              <PlatformChipIcon platform={acc.platform} />
-                              @{acc.username ?? "unknown"}
+          {/* ── Brand payout defaults (replaces the removed Payout-method card) ── */}
+          {payoutDefaults && (
+            <div className="mb-3 rounded-lg border border-themed bg-white/40 dark:bg-white/5 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-themed">
+                    Default payout method
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Default payout method"
+                    className="flex gap-1"
+                  >
+                    {(["STRIPE_CONNECT", "WISE"] as const).map((m) => {
+                      const selected = payoutDefaults.method === m;
+                      const wiseConnectFirst =
+                        m === "WISE" &&
+                        !payoutDefaults.hasConnectedWise &&
+                        !selected;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={selected}
+                          disabled={payoutDefaults.saving || readOnly}
+                          onClick={() =>
+                            wiseConnectFirst
+                              ? payoutDefaults.onConnectWise()
+                              : payoutDefaults.onSelectMethod(m)
+                          }
+                          className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                            selected
+                              ? "border-emerald-500/60 bg-emerald-500/15 font-medium text-emerald-600 dark:text-emerald-300"
+                              : "border-themed text-themed-muted hover:text-themed"
+                          }`}
+                        >
+                          {m === "WISE" ? "Wise" : "Stripe"}
+                          {wiseConnectFirst && (
+                            <span className="ml-1 text-themed-dim">
+                              · connect first
                             </span>
-                          ))
-                        )}
-                        {creator.accounts.length > 0 && (
-                          <span className="text-[10px] text-themed-dim">
-                            {creator.viewsSyncedAt
-                              ? `views ${formatAgo(creator.viewsSyncedAt)}`
-                              : "views not refreshed"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="flex flex-wrap items-center justify-end gap-3">
-                    {creator.connectStatus &&
-                      connectChip(creator.connectStatus)}
-                    {payoutBadge(creator.payoutStatus)}
-                    <span className="text-sm font-semibold text-themed tabular-nums">
-                      {fmtMoney(creator.totalPay)}
-                    </span>
-                    {expanded ? (
-                      <ChevronUp className="w-4 h-4 text-themed-dim" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-themed-dim" />
-                    )}
-                  </div>
-                </button>
+                </div>
+                <Toggle
+                  checked={payoutDefaults.autoPayout}
+                  onChange={payoutDefaults.onToggleAutoPayout}
+                  disabled={payoutDefaults.saving || readOnly}
+                  size="sm"
+                  label="Auto payout"
+                />
+                <span className="text-[11px] text-themed-dim">
+                  Applies to creators without their own setting.
+                </span>
+              </div>
+              {payoutDefaults.error && (
+                <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">
+                  {payoutDefaults.error}
+                </p>
+              )}
+              {payoutDefaults.autoPayout &&
+                (payoutDefaults.method === "WISE"
+                  ? !payoutDefaults.hasConnectedWise ||
+                    !payoutDefaults.wisePayoutsEnabled
+                  : !payoutDefaults.hasActiveConnectFunding ||
+                    !payoutDefaults.stripeConnectEnabled) && (
+                  <p className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    {payoutDefaults.method === "WISE"
+                      ? payoutDefaults.hasConnectedWise
+                        ? "Wise payouts are temporarily disabled — creators on the default will be left for manual payout."
+                        : "Wise isn't connected — creators on the default will be left for manual payout."
+                      : payoutDefaults.hasActiveConnectFunding
+                        ? "Stripe auto-debit is temporarily disabled — creators on the default will be left for manual payout."
+                        : "No active bank funding source — creators on the default will be left for manual payout."}
+                  </p>
+                )}
+            </div>
+          )}
+          {prefsError && (
+            <p className="mb-2 text-[11px] text-red-600 dark:text-red-400">
+              {prefsError}
+            </p>
+          )}
 
-                {expanded && (
-                  <div className="px-2 pb-5 space-y-4">
+          {/* ── Compact per-creator payout table ──────────────────────────── */}
+          <div className="-mx-5 overflow-x-auto">
+            <table className="w-full min-w-[920px]">
+              <thead>
+                <tr className="border-b border-themed">
+                  <th className="px-4 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Creator
+                  </th>
+                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Videos
+                  </th>
+                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Views
+                  </th>
+                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Amount due
+                  </th>
+                  <th className="px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Payout via
+                  </th>
+                  <th className="px-3 py-2 text-center text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Auto
+                  </th>
+                  <th className="px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Status
+                  </th>
+                  <th className="w-10 px-2 py-2" aria-hidden />
+                </tr>
+              </thead>
+              <tbody>
+                {roster.creators.map((creator) => {
+                  const expanded = expandedId === creator.id;
+                  const rail = creator.payoutRail;
+                  const savingPrefs = prefsSavingId === creator.id;
+                  const defaultRailLabel =
+                    (payoutDefaults?.method ?? rail?.effectiveRail) === "WISE"
+                      ? "Wise"
+                      : "Stripe";
+                  return (
+                    <Fragment key={creator.id}>
+                      <tr
+                        onClick={() =>
+                          setExpandedId(expanded ? null : creator.id)
+                        }
+                        className="cursor-pointer border-t border-themed transition-colors hover:bg-[var(--surface-hover)]"
+                      >
+                        <td className="px-4 py-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {creator.image ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={creator.image}
+                                alt=""
+                                className="h-7 w-7 shrink-0 rounded-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-bold text-themed-muted">
+                                {(creator.name ?? "?")[0]?.toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-themed">
+                                {creator.name ?? "Unknown creator"}
+                              </p>
+                              <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-themed-dim">
+                                {creator.accounts.length === 0 ? (
+                                  <span>No connected accounts</span>
+                                ) : (
+                                  creator.accounts.map((acc, i) => (
+                                    <span
+                                      key={`${acc.platform}-${acc.username ?? i}`}
+                                      className="inline-flex min-w-0 items-center gap-1"
+                                    >
+                                      <PlatformChipIcon
+                                        platform={acc.platform}
+                                      />
+                                      <span className="truncate">
+                                        @{acc.username ?? "unknown"}
+                                      </span>
+                                    </span>
+                                  ))
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right text-sm tabular-nums text-themed-muted">
+                          {creator.videoCount}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <span className="block text-sm tabular-nums text-themed-muted">
+                            {fmtViews(creator.totalViews)}
+                          </span>
+                          {creator.accounts.length > 0 && (
+                            <span className="block text-[10px] leading-tight text-themed-dim">
+                              {creator.viewsSyncedAt
+                                ? formatAgo(creator.viewsSyncedAt)
+                                : "not refreshed"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right text-sm font-semibold tabular-nums text-themed">
+                          {fmtMoney(creator.totalPay)}
+                        </td>
+                        <td
+                          className="px-3 py-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {rail ? (
+                            <select
+                              aria-label={`Payout method for ${creator.name ?? "creator"}`}
+                              value={rail.override ?? "DEFAULT"}
+                              disabled={readOnly || savingPrefs}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                void updateCreatorPrefs(creator.id, {
+                                  rail:
+                                    v === "DEFAULT"
+                                      ? null
+                                      : (v as "STRIPE_CONNECT" | "WISE"),
+                                });
+                              }}
+                              className="w-full max-w-[9.5rem] rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed disabled:opacity-50"
+                            >
+                              <option value="DEFAULT">
+                                Default ({defaultRailLabel})
+                              </option>
+                              <option value="STRIPE_CONNECT">Stripe</option>
+                              <option value="WISE">Wise</option>
+                            </select>
+                          ) : (
+                            <span className="text-xs text-themed-dim">—</span>
+                          )}
+                        </td>
+                        <td
+                          className="px-3 py-2 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {rail ? (
+                            <Toggle
+                              checked={rail.effectiveAutoPayout}
+                              onChange={(next) => {
+                                // Equal-to-default clears the override (inherit).
+                                const inheritsTo =
+                                  payoutDefaults?.autoPayout ?? true;
+                                void updateCreatorPrefs(creator.id, {
+                                  autoPayout:
+                                    next === inheritsTo ? null : next,
+                                });
+                              }}
+                              disabled={readOnly || savingPrefs}
+                              size="sm"
+                              ariaLabel={`Auto payout for ${creator.name ?? "creator"}`}
+                            />
+                          ) : (
+                            <span className="text-xs text-themed-dim">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {payoutBadge(creator.payoutStatus)}
+                            {rail?.effectiveRail === "STRIPE_CONNECT" &&
+                              rail.effectiveAutoPayout &&
+                              creator.connectStatus &&
+                              connectPipelineChip(creator.connectStatus)}
+                          </div>
+                          {rail?.warning && (
+                            <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-tight text-amber-700 dark:text-amber-300">
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              {RAIL_WARNING_COPY[rail.warning]}
+                            </p>
+                          )}
+                          {rail && !rail.effectiveAutoPayout && (
+                            <p className="mt-0.5 text-[11px] leading-tight text-themed-dim">
+                              Manual payout
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            aria-label={`${expanded ? "Collapse" : "Expand"} ${creator.name ?? "creator"}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedId(expanded ? null : creator.id);
+                            }}
+                            className="rounded p-1 text-themed-dim hover:text-themed"
+                          >
+                            {expanded ? (
+                              <ChevronUp className="h-4 w-4" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4" />
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+
+                      {expanded && (
+                        <tr className="border-t border-themed">
+                          <td colSpan={8} className="px-4 pb-5 pt-1">
+                            <div className="space-y-4">
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
                         numbers on open ones — same source as the row total). */}
@@ -664,11 +990,16 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                       onMatched={handlePanelChanged}
                       onChanged={handlePanelChanged}
                     />
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

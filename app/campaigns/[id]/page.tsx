@@ -19,6 +19,7 @@ import {
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
+import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
@@ -199,6 +200,9 @@ interface Campaign {
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
   scheduledPosts: Post[];
   _count: { scheduledPosts: number; connectedAccounts: number };
@@ -1900,6 +1904,14 @@ export default function CampaignDetailPage() {
           STRIPE_CONNECT_ENABLED is off, so it renders nothing + moves no money
           until the Connect flag is flipped. */}
       {campaign.brandId && payPerVideo > 0 && <CreatorPayoutPrompt />}
+
+      {/* Persistent nudge for brand-required platforms not yet connected
+          (owner request 2026-07-22). Renders nothing once everything required
+          is connected, or when the campaign has no requirement. */}
+      <RequiredPlatformsNudge
+        requiredPlatforms={campaign.requiredPlatforms ?? []}
+        connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
+      />
 
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}

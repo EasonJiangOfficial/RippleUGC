@@ -45,6 +45,7 @@ import {
 } from "lucide-react";
 import { CAPTION_DRIVE_MATCH_HINT } from "@/lib/planner/drive-fill";
 import { formatContextFor } from "@/lib/planner/format-context";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import {
@@ -117,6 +118,9 @@ interface CampaignOption {
    * brand campaign (both postable).
    */
   brand?: { orgType?: "BRAND" | "COMMUNITY" | null } | null;
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
 }
 
 /**
@@ -517,6 +521,18 @@ export function PlannerSlideout({
     activeCampaign?.defaultHashtags ??
     initialDefaultHashtags;
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
+  // Required platforms (owner request 2026-07-22) — the destination checkboxes
+  // below force ON any connected account whose platform is required (the
+  // creator can't deselect it); nothing to force for a required platform with
+  // no connected account (that gap is surfaced elsewhere — the campaign-page
+  // nudge + the join-flow banner), and this NEVER blocks submission.
+  const requiredPlatformSet = new Set(
+    (activeCampaign?.requiredPlatforms ?? []).map((p) => p.toUpperCase()),
+  );
+  const isRequiredAccount = (accountId: string): boolean => {
+    const acc = validAccounts.find((a) => a.id === accountId);
+    return !!acc && requiredPlatformSet.has(acc.platform.toUpperCase());
+  };
 
   // Inline "Set default hashtags for this campaign" touchpoint: only for the
   // creator's OWN campaigns (brand campaigns own defaultHashtags — the
@@ -1411,6 +1427,12 @@ export function PlannerSlideout({
   const toggleAccount = (id: string) => {
     const next = new Set(selectedAccounts);
     if (next.has(id)) {
+      // Required platforms (owner request 2026-07-22): forced ON — the
+      // creator can't deselect a connected account whose platform this
+      // campaign requires. Visibility-only elsewhere; THIS is the one place
+      // enforcement is a real (soft) lock, matching the brief's "forced-on
+      // with clear UI" instruction for a per-creator-configurable picker.
+      if (isRequiredAccount(id)) return;
       if (next.size <= 1) return; // Must keep at least one
       next.delete(id);
       // Drop TikTok settings for an account that's no longer selected
@@ -2849,146 +2871,24 @@ export function PlannerSlideout({
           ) : null}
         </div>
 
-        {/* Caption — posted to platforms */}
-        <div>
-          <label className="flex items-center gap-1.5 text-sm font-medium text-themed-muted mb-2">
-            Caption
-            <CaptionDriveHint />
-          </label>
-          <p className="text-[11px] text-themed-dim mb-2">
-            This will be posted as the caption on Instagram, TikTok &amp; YouTube
-          </p>
-          <textarea
-            className="w-full h-24 glass-input resize-none p-4 text-sm"
-            placeholder="Write an engaging caption..."
-            value={description}
-            onChange={(e) => {
-              if (e.target.value.length <= MAX_DESC_LENGTH) {
-                setDescription(e.target.value);
-              }
-            }}
-          />
-          <div
-            className={`text-right text-xs mt-1 ${
-              description.length > MAX_DESC_LENGTH * 0.9
-                ? "text-amber-600 dark:text-amber-400"
-                : "text-themed-dim"
-            }`}
-          >
-            {description.length} / {MAX_DESC_LENGTH}
-          </div>
-        </div>
-
-        {/* Inspiration browsing now lives INSIDE the unified "Inspiration &
-            reference" panel below — its "This campaign" tab browses the
-            campaign's scraped inspiration videos (use a transcript → fills
-            Script, OR attach one as a reference), alongside the trending /
-            creator catalogue and paste-a-link. One slideout, one entry. */}
-
-        {/* Script — personal notes, not posted */}
-        <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
-            <MessageSquare className="w-4 h-4" />
-            Script
-          </label>
-          <p className="text-[11px] text-themed-dim mb-2">
-            Personal notes only, not included when posting
-          </p>
-          <textarea
-            className="w-full min-h-[6rem] glass-input resize-y p-4 text-sm"
-            style={{ fieldSizing: "content" } as React.CSSProperties}
-            placeholder="Your talking points, script notes..."
-            value={script}
-            onChange={(e) => {
-              if (e.target.value.length <= 5000) {
-                setScript(e.target.value);
-              }
-            }}
-          />
-          <div className="text-right text-xs mt-1 text-themed-dim">
-            {script.length} / 5000
-          </div>
-        </div>
-
-        {/* Hashtags */}
-        <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
-            <Hash className="w-4 h-4" />
-            Hashtags
-          </label>
-          <textarea
-            className="w-full h-16 glass-input resize-none p-4 text-sm"
-            placeholder="#brand #marketing #ugc"
-            value={hashtags}
-            onChange={(e) => {
-              const val = e.target.value;
-              const count = (val.match(/#\S+/g) ?? []).length;
-              if (count <= MAX_HASHTAGS) setHashtags(val);
-            }}
-            maxLength={2200}
-          />
-          <div className="flex justify-between text-xs mt-1">
-            <span className="text-themed-dim">
-              Appended to description at posting time
-            </span>
-            <span
-              className={
-                (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
-                  ? "text-amber-600 dark:text-amber-400"
-                  : "text-themed-dim"
-              }
-            >
-              {(hashtags.match(/#\S+/g) ?? []).length} / {MAX_HASHTAGS}
-            </span>
-          </div>
-          {canSetCampaignDefaultHashtags && (
-            <div className="mt-2">
-              <SetDefaultHashtagsPrompt
-                campaignId={campaignId}
-                campaignName={campaignName}
-                suggestedValue={hashtags}
-                onSaved={(value) => {
-                  setSavedDefaultHashtags((prev) => ({
-                    ...prev,
-                    [campaignId]: value,
-                  }));
-                  // Fill the current draft too when its hashtags box is still
-                  // empty — new drafts pick the default up as they already do.
-                  if (!hashtags.trim()) setHashtags(value);
-                }}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Ultra viral-script P3 — format context. Renders for a blank-draft
-            script-drop row before the creator has filmed/attached video —
-            the common state this form covers. Only when the drop's pick
-            matched a published TrendingFormat; null otherwise. */}
-        {formatContext && (
-          <div
-            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
-            data-testid="format-context-section"
-          >
-            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-themed">{formatContext.name}</p>
-              {formatContext.whyThisWorks && (
-                <p className="text-xs text-themed-muted mt-0.5">{formatContext.whyThisWorks}</p>
-              )}
-            </div>
-          </div>
-        )}
-
         {/* Reference video — the SAME chooser as the planner row's "Add
             reference" cell, attached to THIS post. The planner pre-creates a
             draft row before opening the slideout, so `existingPostId` is
             present while composing; the picker attaches to it and handleSubmit
             PATCHes that same draft on save. Row button ↔ slideout are linked:
             both write the post's referenceVideo via /api/posts/[id]/
-            reference-video. Pro-gated (the picker enforces the gate too). */}
+            reference-video. Pro-gated (the picker enforces the gate too).
+            First section in the panel (owner request 2026-07-22): the
+            creator picks/attaches their inspiration before writing the
+            caption, so it's the opening step, not an afterthought lower
+            down. Its "This campaign" tab is also the ONLY inspiration
+            browsing entry point — there's no separate browse button near
+            Caption/Script below. */}
         {existingPostId && (
-          <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+          <div
+            data-testid="reference-video-section"
+            className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}
+          >
             <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
               <VideoIcon className="w-4 h-4" />
               Inspiration &amp; reference video
@@ -3108,6 +3008,155 @@ export function PlannerSlideout({
                 }}
               />
             )}
+          </div>
+        )}
+
+        {/* Caption — posted to platforms. Single-line by design (owner
+            request 2026-07-22): a caption is one line, not a multi-line
+            block — the Script field below is where longer notes belong. */}
+        <div data-testid="caption-section">
+          <label className="flex items-center gap-1.5 text-sm font-medium text-themed-muted mb-2">
+            Caption
+            <CaptionDriveHint />
+          </label>
+          <p className="text-[11px] text-themed-dim mb-2">
+            This will be posted as the caption on Instagram, TikTok &amp; YouTube
+          </p>
+          <input
+            type="text"
+            className="w-full glass-input px-4 py-2.5 text-sm"
+            placeholder="Write an engaging caption..."
+            value={description}
+            onChange={(e) => {
+              if (e.target.value.length <= MAX_DESC_LENGTH) {
+                setDescription(e.target.value);
+              }
+            }}
+            onKeyDown={(e) => {
+              // Single-line field sitting inside the create-form <form> —
+              // block Enter so it can't implicitly submit ("Schedule")
+              // while the creator is still typing a caption.
+              if (e.key === "Enter") e.preventDefault();
+            }}
+          />
+          <div
+            className={`text-right text-xs mt-1 ${
+              description.length > MAX_DESC_LENGTH * 0.9
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-themed-dim"
+            }`}
+          >
+            {description.length} / {MAX_DESC_LENGTH}
+          </div>
+        </div>
+
+        {/* Hashtags — moved directly under Caption (owner request
+            2026-07-22). */}
+        <div data-testid="hashtags-section">
+          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+            <Hash className="w-4 h-4" />
+            Hashtags
+          </label>
+          <textarea
+            className="w-full h-16 glass-input resize-none p-4 text-sm"
+            placeholder="#brand #marketing #ugc"
+            value={hashtags}
+            onChange={(e) => {
+              const val = e.target.value;
+              const count = (val.match(/#\S+/g) ?? []).length;
+              if (count <= MAX_HASHTAGS) setHashtags(val);
+            }}
+            maxLength={2200}
+          />
+          <div className="flex justify-between text-xs mt-1">
+            <span className="text-themed-dim">
+              Appended to description at posting time
+            </span>
+            <span
+              className={
+                (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-themed-dim"
+              }
+            >
+              {(hashtags.match(/#\S+/g) ?? []).length} / {MAX_HASHTAGS}
+            </span>
+          </div>
+          {canSetCampaignDefaultHashtags && (
+            <div className="mt-2">
+              <SetDefaultHashtagsPrompt
+                campaignId={campaignId}
+                campaignName={campaignName}
+                suggestedValue={hashtags}
+                onSaved={(value) => {
+                  setSavedDefaultHashtags((prev) => ({
+                    ...prev,
+                    [campaignId]: value,
+                  }));
+                  // Fill the current draft too when its hashtags box is still
+                  // empty — new drafts pick the default up as they already do.
+                  if (!hashtags.trim()) setHashtags(value);
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Script — personal notes, not posted. Auto-grows with content
+            (field-sizing: content, same pattern as PostCommentThread /
+            HelpChat) and normalizes to one sentence per line on BLUR and
+            PASTE only (owner request 2026-07-22) — never per keystroke,
+            which would fight the cursor mid-type. Pure split logic lives in
+            lib/planner/script-sentences.ts (unit-tested in isolation). */}
+        <div data-testid="script-section">
+          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+            <MessageSquare className="w-4 h-4" />
+            Script
+          </label>
+          <p className="text-[11px] text-themed-dim mb-2">
+            Personal notes only, not included when posting
+          </p>
+          <textarea
+            className="w-full min-h-[6rem] glass-input resize-y p-4 text-sm"
+            style={{ fieldSizing: "content" } as React.CSSProperties}
+            placeholder="Your talking points, script notes..."
+            value={script}
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (raw.length > 5000) return;
+              // Pasted text normalizes immediately; typed keystrokes pass
+              // through untouched (a final normalize also runs on blur,
+              // below, so this is a shortcut for paste, not the only path).
+              const inputType = (e.nativeEvent as InputEvent).inputType;
+              setScript(
+                inputType === "insertFromPaste"
+                  ? normalizeScriptSentences(raw)
+                  : raw,
+              );
+            }}
+            onBlur={() => setScript((cur) => normalizeScriptSentences(cur))}
+          />
+          <div className="text-right text-xs mt-1 text-themed-dim">
+            {script.length} / 5000
+          </div>
+        </div>
+
+        {/* Ultra viral-script P3 — format context. Renders for a blank-draft
+            script-drop row before the creator has filmed/attached video —
+            the common state this form covers. Only when the drop's pick
+            matched a published TrendingFormat; null otherwise. */}
+        {formatContext && (
+          <div
+            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            data-testid="format-context-section"
+          >
+            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-themed">{formatContext.name}</p>
+              {formatContext.whyThisWorks && (
+                <p className="text-xs text-themed-muted mt-0.5">{formatContext.whyThisWorks}</p>
+              )}
+            </div>
           </div>
         )}
 
@@ -3409,37 +3458,57 @@ export function PlannerSlideout({
             </div>
           ) : (
             <div className="space-y-2">
-              {validAccounts.map((acc) => (
-                <label
-                  key={acc.id}
-                  className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
-                    selectedAccounts.has(acc.id)
-                      ? "bg-blue-600/20 border-blue-600/40"
-                      : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    className="hidden"
-                    checked={selectedAccounts.has(acc.id)}
-                    onChange={() => toggleAccount(acc.id)}
-                  />
-                  <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                    <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-themed truncate">
-                      @{acc.username}
-                    </p>
-                    <p className="text-xs text-themed-dim capitalize">
-                      {acc.platform}
-                    </p>
-                  </div>
-                  {selectedAccounts.has(acc.id) && (
-                    <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
-                  )}
-                </label>
-              ))}
+              {validAccounts.map((acc) => {
+                const required = isRequiredAccount(acc.id);
+                return (
+                  <label
+                    key={acc.id}
+                    data-testid={`account-checkbox-${acc.id}`}
+                    className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
+                      required ? "cursor-default" : "cursor-pointer"
+                    } ${
+                      selectedAccounts.has(acc.id)
+                        ? "bg-blue-600/20 border-blue-600/40"
+                        : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="hidden"
+                      checked={selectedAccounts.has(acc.id)}
+                      disabled={required}
+                      onChange={() => toggleAccount(acc.id)}
+                    />
+                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                      <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-themed truncate">
+                        @{acc.username}
+                      </p>
+                      <p className="text-xs text-themed-dim capitalize">
+                        {acc.platform}
+                      </p>
+                    </div>
+                    {/* Required platforms (owner request 2026-07-22): forced
+                        ON, not deselectable — a distinct badge instead of the
+                        plain checkmark so it's clear WHY this one can't be
+                        unchecked. */}
+                    {required ? (
+                      <span
+                        data-testid={`account-required-badge-${acc.id}`}
+                        className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-600 dark:text-amber-400"
+                      >
+                        Required
+                      </span>
+                    ) : (
+                      selectedAccounts.has(acc.id) && (
+                        <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+                      )
+                    )}
+                  </label>
+                );
+              })}
             </div>
           )}
 

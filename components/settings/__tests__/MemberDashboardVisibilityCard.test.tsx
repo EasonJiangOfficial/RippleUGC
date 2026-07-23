@@ -143,3 +143,82 @@ describe("MemberDashboardVisibilityCard — community analytics toggle", () => {
     });
   });
 });
+
+describe("MemberDashboardVisibilityCard · disabled (owner-only, authorization-UX fix 2026-07-22)", () => {
+  // All three fields are OWNER-only server-side on BOTH surfaces (the whole
+  // brand route, and the community route's explicit owner-only allowlist).
+  function stubGet() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            showMemberDashboardRoadmap: true,
+            showMemberDashboardTodos: true,
+            showMemberCommunityAnalytics: true,
+          }),
+      })),
+    );
+  }
+
+  it("owner (default): every toggle + Save enabled, no badge", async () => {
+    stubGet();
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("show-member-dashboard-roadmap-toggle"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(
+      screen.getByTestId("show-member-dashboard-roadmap-toggle"),
+    ).not.toHaveAttribute("disabled");
+    expect(screen.getByRole("button", { name: /save/i })).not.toBeDisabled();
+    expect(screen.queryByText(/owner only/i)).toBeNull();
+  });
+
+  it("manager (disabled): every toggle + Save disabled, badge shown", async () => {
+    stubGet();
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} disabled />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("show-member-dashboard-roadmap-toggle"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(
+      screen.getByTestId("show-member-dashboard-roadmap-toggle"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("show-member-dashboard-todos-toggle"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("show-member-community-analytics-toggle"),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: /save/i })).toBeDisabled();
+    expect(screen.getByText(/owner only/i)).toBeTruthy();
+  });
+
+  it("manager: never issues a PATCH even if Save is force-clicked", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: true,
+          showMemberCommunityAnalytics: true,
+        }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MemberDashboardVisibilityCard endpoint={ENDPOINT} disabled />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("show-member-dashboard-roadmap-toggle"),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    fetchMock.mockClear();
+
+    await userEvent.click(screen.getByRole("button", { name: /save/i }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

@@ -40,6 +40,7 @@ function seededCampaign(over: Partial<WizardCampaign> = {}): WizardCampaign {
     cpmCapViews: null,
     cpmTiers: null,
     cpmMinViews: null,
+    requiredPlatforms: [],
     ...over,
   };
 }

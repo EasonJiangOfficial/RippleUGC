@@ -15,6 +15,7 @@ import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { BrandFeedbackCard } from "@/components/posts/BrandFeedbackCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
+import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl } from "@/lib/platform-display";
@@ -400,6 +401,8 @@ export default function PostDetailPage() {
   const [post, setPost] = useState<PostData | null>(null);
   const [retryingTargetId, setRetryingTargetId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [viewHistory, setViewHistory] = useState<ViewHistorySeriesInput[]>([]);
+  const [viewHistoryLoading, setViewHistoryLoading] = useState(true);
 
   // Video replacement state
   const [showReplace, setShowReplace] = useState(false);
@@ -475,6 +478,28 @@ export default function PostDetailPage() {
   useEffect(() => {
     fetchPost();
   }, [fetchPost]);
+
+  // One-shot view-history fetch (not part of the publish-status poll loop
+  // above — history accrues on the sync cadence, not the publish cadence).
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    fetch(`/api/posts/${id}/view-history`)
+      .then((res) => (res.ok ? res.json() : { series: [] }))
+      .then((data) => {
+        if (cancelled) return;
+        setViewHistory(Array.isArray(data.series) ? data.series : []);
+      })
+      .catch(() => {
+        // Non-fatal — the chart just shows its empty state.
+      })
+      .finally(() => {
+        if (!cancelled) setViewHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   // Which polling cadence (if any) the current post status calls for.
   // Stop polling once the *post* reaches a terminal status (see
@@ -1007,6 +1032,9 @@ export default function PostDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* ─── Views over time ─────────────────────────────────────────────── */}
+      <ViewsOverTimeChart series={viewHistory} isLoading={viewHistoryLoading} />
 
       {/* ─── Transcript (Transcribe my video) ─────────────────────────────── */}
       <PostTranscriptCard

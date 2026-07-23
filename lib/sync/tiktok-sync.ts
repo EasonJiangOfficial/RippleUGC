@@ -14,6 +14,7 @@ import {
   resolveViewFreezeDays,
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
@@ -150,7 +151,7 @@ export async function syncTikTokPosts(
       // is a pay-counting boundary, not a rate-limit throttle.
       const isFrozen = differenceInDays(new Date(), postedAt) > viewFreezeDays;
 
-      await prisma.platformPost.upsert({
+      const post = await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
             connectedAccountId,
@@ -201,6 +202,16 @@ export async function syncTikTokPosts(
                 viewsSyncedAt: new Date(),
               }),
         },
+      });
+      // View-history heartbeat — same operation that just wrote viewCount.
+      // Uses the post-write row (create OR update branch both land here),
+      // so a frozen update (no viewCount write) still snapshots the
+      // unchanged stored value, which the dedupe rule collapses to at most
+      // a ~daily heartbeat.
+      await appendViewSnapshot(post.id, {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
       });
       synced++;
     } catch (err) {
@@ -282,6 +293,7 @@ export async function refreshTikTokViews(
         // (widened) window legitimately un-freezes; IG refresh parity.
         data: { viewCount: views, viewsFrozen: false },
       });
+      await appendViewSnapshot(post.id, { views });
       updated++;
     }
   }

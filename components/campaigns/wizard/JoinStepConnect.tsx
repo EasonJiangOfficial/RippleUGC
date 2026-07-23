@@ -54,7 +54,7 @@ interface AccountRow {
   readonly username: string;
 }
 
-const POLL_INTERVAL_MS = 3_000;
+const POLL_INTERVAL_MS = 1_500;
 const POLL_MAX_ATTEMPTS = 10;
 const SPINNER_CAP_MS = 90_000;
 
@@ -270,6 +270,14 @@ export function JoinStepConnect({
   // snapshot). The desktop popup's oauth_complete fires AFTER the callback
   // already created the account, so snapshotting at poll-start would miss it.
   const baselineIdsRef = useRef<Set<string> | null>(null);
+  // Set true the instant a VERIFIED completion signal is received for the
+  // in-flight attempt (onSignal only reaches here on a genuine success — a
+  // failure routes through onFailureSignal instead). Lets runPolling's
+  // id-diff `done` check resolve on a REUSED account id (re-authing an
+  // already-linked account) once we have proof this attempt succeeded,
+  // instead of grinding through the full poll budget while the card already
+  // reads "Connected". Reset per attempt in runConnect.
+  const signalConfirmedRef = useRef(false);
   // Latest callback refs so the OAuth-signal effect (registered once) always
   // calls the current parent handler without re-subscribing on every render.
   const onPlatformConnectedRef = useRef(onPlatformConnected);
@@ -346,7 +354,7 @@ export function JoinStepConnect({
           ? next.some(
               (a) =>
                 a.platform.toUpperCase() === platform.toUpperCase() &&
-                !snapshotIds.has(a.id),
+                (!snapshotIds.has(a.id) || signalConfirmedRef.current),
             )
           : next.length > snapshotIds.size;
         if (done) {
@@ -435,6 +443,11 @@ export function JoinStepConnect({
       pendingRef.current = false;
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // A verified success reaching this point is itself proof THIS attempt
+      // succeeded, even when the resulting account row reuses an ALREADY-
+      // linked id (a re-auth) — let runPolling's id-diff `done` check accept
+      // that case too. See signalConfirmedRef's declaration.
+      signalConfirmedRef.current = true;
       // Popup-path plan-downgrade notice (D2): a recycled connect SUCCEEDS but
       // the completion payload carries notice=<code>; surface it as the
       // non-blocking warning banner so the popup creator sees the downgrade too,
@@ -546,6 +559,7 @@ export function JoinStepConnect({
       // attempt as no-popup mode (rules 1 & 3).
       popupRef.current = null;
       pendingRef.current = true;
+      signalConfirmedRef.current = false;
       pendingPlatformRef.current = platform;
       setConnecting(platform);
       // A fresh attempt clears any prior same-tab failure banner.
@@ -584,6 +598,11 @@ export function JoinStepConnect({
         if (pollingRef.current || !pendingRef.current) return;
         pendingRef.current = false;
         if (isMountedRef.current) setConnecting(null);
+        // Final catch-up refresh: covers the rare race where the signal was
+        // missed (e.g. a postMessage that never arrived) and the account
+        // actually did land — the list should reflect the true state either
+        // way, matching StepAccounts' equivalent fallback.
+        void refreshAccounts();
       });
 
       // Backstop (pending-lifecycle rule 3): never trap the step in a spinner if

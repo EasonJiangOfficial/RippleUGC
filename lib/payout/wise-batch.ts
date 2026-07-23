@@ -496,7 +496,13 @@ export async function runWiseBatchPayout(args: {
   // CLOSED, bypasses that endpoint entirely and would otherwise pay provider=WISE rows.
   // NULL and every non-WISE_BATCH value fail closed (a cycle closed before payoutRoute
   // existed is NULL and is NOT a Wise batch). Alert + return; move no money.
-  if (cycle.payoutRoute !== "WISE_BATCH") {
+  //
+  // Per-creator rails: a MIXED cycle's Wise LANE is a legitimate batch — its rows
+  // are scoped exactly as a pure WISE_BATCH cycle's (provider=WISE +
+  // wiseEligibleAtClose, stamped only on the frozen Wise-lane eligible set in the
+  // close tx), so the batch pays only that lane. Every OTHER value (CONNECT /
+  // LEGACY_MANUAL / NULL) still fails closed.
+  if (cycle.payoutRoute !== "WISE_BATCH" && cycle.payoutRoute !== "MIXED") {
     await recordAlert({
       severity: "ERROR",
       source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,

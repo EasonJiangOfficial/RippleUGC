@@ -19,6 +19,7 @@ import {
 import { sanitizeAnchorDays } from "@/lib/pay-cycle-dates";
 import { notifyCampaignPayUpdated } from "@/lib/notification-service";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { REQUIRED_PLATFORM_OPTIONS } from "@/lib/campaign/required-platforms";
 
 // Propagated fields whose change is worth alerting the creator about: the pay
 // lane only. Name/color/hashtag edits propagate silently.
@@ -123,6 +124,10 @@ const patchSchema = z.object({
   // so a creator sees the campaign is in approval mode (read-only on their side).
   requireApproval: z.boolean().optional(),
   approvalMode: z.enum(["NONE", "ON_SITE", "DISCORD", "SLACK"]).optional(),
+  // Required platforms (owner request 2026-07-22): the subset of
+  // REQUIRED_PLATFORM_OPTIONS this campaign requires a creator to post to.
+  // Empty array clears the requirement. Unknown values 400 via the enum.
+  requiredPlatforms: z.array(z.enum(REQUIRED_PLATFORM_OPTIONS)).max(4).optional(),
 });
 
 /**
@@ -350,6 +355,8 @@ export async function PATCH(req: NextRequest) {
     updateData.requireApproval = data.requireApproval;
   if (data.approvalMode !== undefined)
     updateData.approvalMode = data.approvalMode;
+  if (data.requiredPlatforms !== undefined)
+    updateData.requiredPlatforms = [...new Set(data.requiredPlatforms)];
 
   // Uniqueness check for name
   if (updateData.name && updateData.name !== campaign.name) {
@@ -412,6 +419,10 @@ export async function PATCH(req: NextRequest) {
     "viewFreezeDays",
     "retainerEnabled",
     "retainerAmount",
+    // Required platforms (owner request 2026-07-22) — brand-controlled, same
+    // propagation rule as Auto Feedback: every creator replica reflects the
+    // brand's set, read-only on the creator side.
+    "requiredPlatforms",
   ]);
   const propagateData = Object.fromEntries(
     Object.entries(updateData).filter(([k]) => BRAND_CONTROLLED_KEYS.has(k)),

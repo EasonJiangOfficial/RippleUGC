@@ -376,6 +376,17 @@ describe("DashboardPage — custom modules replaced by the SHARED sections (owne
     const latestPostsEl = screen.getByTestId("latest-posts");
     expect(topVideosEl.parentElement).toBe(latestPostsEl.parentElement);
     expect(topVideosEl.parentElement?.className).toContain("lg:grid-cols-2");
+
+    // BOTH cards get a thumbnail self-heal rung (brand-dashboard parity):
+    // rows with no stored thumbnail recover through /api/thumbnail, whose
+    // org-scope guard admits the creator (own post) AND a leader in View-as.
+    for (const props of [topVideosProps.current, latestPostsProps.current]) {
+      const heal = props?.thumbnailHealUrl as (id: string) => string;
+      expect(heal).toBeTypeOf("function");
+      expect(heal("row 1")).toBe(
+        "/api/thumbnail?id=row%201&type=PLATFORM_POST",
+      );
+    }
   });
 
   it("seeds the shared Top-Videos card with the all-time first page fetched alongside the payload", async () => {
@@ -727,5 +738,27 @@ describe("DashboardPage — yellow/amber Earnings kill (redesign §5.2)", () => 
       /\b(amber|yellow)-/.test(el.getAttribute("class") ?? ""),
     );
     expect(offenders).toHaveLength(0);
+  });
+});
+
+describe("DashboardPage — header control row (owner: 'Move the time selector to the same row as the button')", () => {
+  it("the analytics range selector and the Refresh Views button share ONE flex row", async () => {
+    render(<DashboardPage />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("group", { name: "Analytics range" }),
+      ).toBeTruthy(),
+    );
+    const group = screen.getByRole("group", { name: "Analytics range" });
+    const row = group.parentElement!;
+    // Same immediate row container hosts the Refresh Views button — the old
+    // stacked layout put the button in a SIBLING block above the selector.
+    expect(
+      within(row).getByRole("button", { name: /Refresh Views/ }),
+    ).toBeInTheDocument();
+    // The row lays out horizontally and collapses by wrapping, not stacking.
+    expect(row.className).toContain("flex-wrap");
+    expect(row.className).toContain("items-center");
+    expect(row.className).not.toContain("flex-col");
   });
 });

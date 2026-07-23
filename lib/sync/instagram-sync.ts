@@ -15,6 +15,7 @@ import {
   resolveViewFreezeDays,
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
@@ -203,7 +204,7 @@ export async function syncInstagramPosts(
       const shareCount = 0;
       const savedCount = 0;
 
-      await prisma.platformPost.upsert({
+      const post = await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
             connectedAccountId,
@@ -260,6 +261,14 @@ export async function syncInstagramPosts(
           // insights-fetch path (planned), not by the cheap listing
           // sync. Don't overwrite existing values with 0 here.
         },
+      });
+      // View-history heartbeat — same operation that just wrote viewCount
+      // (create OR update branch, frozen or not; dedupe collapses a frozen
+      // pass's unchanged value to at most a ~daily heartbeat).
+      await appendViewSnapshot(post.id, {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
       });
       synced++;
     } catch (err) {
@@ -325,6 +334,7 @@ export async function refreshInstagramViews(
         where: { id: post.id },
         data: { viewCount: views, viewsFrozen: false },
       });
+      await appendViewSnapshot(post.id, { views });
       updated++;
     }
   }

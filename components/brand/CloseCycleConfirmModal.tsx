@@ -22,6 +22,8 @@ import { CycleFundsCheck } from "@/components/brand/CycleFundsCheck";
 import {
   resolveCloseCycleState,
   manualPayoutRemainderLine,
+  railSplitSummaryLine,
+  type RailSplitSummary,
   type ResolvedPayoutRoute,
   type WiseBalanceState,
 } from "@/lib/brand/close-cycle-label";
@@ -42,7 +44,7 @@ export interface CloseCycleWiseSplit {
   availableBalanceCents?: number | null;
 }
 
-/** The Connect fee breakdown carried by a CONNECT preview (Int cents). */
+/** The Connect fee breakdown carried by a CONNECT/MIXED preview (Int cents). */
 export interface CloseCycleConnectPreview {
   breakdown: {
     creatorAmountCents: number;
@@ -52,6 +54,10 @@ export interface CloseCycleConnectPreview {
     fxEstimateCents: number;
   } | null;
   totalDebitCents: number;
+  /** Per-creator rails: how many creators the Connect plan WILL fund. */
+  fundableCount?: number;
+  /** Phase D (G11): the immutable-plan digest the close echo binds exactly. */
+  planDigest?: string;
 }
 
 export interface CloseCycleConfirmModalProps {
@@ -64,6 +70,12 @@ export interface CloseCycleConfirmModalProps {
   chosenPayoutMethod: string;
   wiseSplit: CloseCycleWiseSplit | null;
   connectPreview: CloseCycleConnectPreview | null;
+  /**
+   * Per-creator rails: the per-rail split counts the preview resolved
+   * ("N via Wise, N via Stripe, N manual"). Rendered for every route (it is the
+   * home of the "closing will leave X for manual payout" signal); null hides it.
+   */
+  railSummary?: RailSplitSummary | null;
   /** Funding preview still loading. */
   loading: boolean;
   /** A genuine preview failure (5xx/network) — blocks an auto-pay close. */
@@ -84,6 +96,7 @@ export function CloseCycleConfirmModal({
   chosenPayoutMethod,
   wiseSplit,
   connectPreview,
+  railSummary,
   loading,
   previewError,
   driftMessage,
@@ -100,17 +113,26 @@ export function CloseCycleConfirmModal({
 
   // §4.1: normalize the resolver inputs per route. WISE_BATCH keys on the eligible split;
   // CONNECT has no separate eligible count in the preview, so derive it from the debit (a
-  // positive debit ⇒ ≥1 payable creator). LEGACY_MANUAL / null resolve regardless.
+  // positive debit ⇒ ≥1 payable creator). MIXED combines both lanes and passes the
+  // per-lane amounts so the balance gate applies only when the Wise lane moves money.
+  // LEGACY_MANUAL / null resolve regardless.
+  const connectDebitCents = connectPreview?.totalDebitCents ?? 0;
+  const wiseTotalCents = wiseSplit?.wiseEligibleTotalCents ?? 0;
   const totalDebitCents =
     route === "WISE_BATCH"
-      ? wiseSplit?.wiseEligibleTotalCents ?? 0
-      : connectPreview?.totalDebitCents ?? 0;
+      ? wiseTotalCents
+      : route === "MIXED"
+        ? connectDebitCents + wiseTotalCents
+        : connectDebitCents;
   const eligibleCount =
     route === "WISE_BATCH"
       ? wiseSplit?.eligibleCount ?? 0
-      : totalDebitCents > 0
-        ? 1
-        : 0;
+      : route === "MIXED"
+        ? (wiseSplit?.eligibleCount ?? 0) +
+          (connectPreview?.fundableCount ?? (connectDebitCents > 0 ? 1 : 0))
+        : totalDebitCents > 0
+          ? 1
+          : 0;
 
   const closeState = resolveCloseCycleState({
     route,
@@ -118,6 +140,16 @@ export function CloseCycleConfirmModal({
     totalDebitCents,
     balanceState: wiseSplit?.balanceState,
     previewError,
+    mixed:
+      route === "MIXED"
+        ? {
+            connectDebitCents,
+            connectFundableCount:
+              connectPreview?.fundableCount ?? (connectDebitCents > 0 ? 1 : 0),
+            wiseEligibleTotalCents: wiseTotalCents,
+            wiseEligibleCount: wiseSplit?.eligibleCount ?? 0,
+          }
+        : undefined,
   });
 
   // The CTA is disabled by the resolved state, while the preview loads, and while a 409
@@ -128,7 +160,11 @@ export function CloseCycleConfirmModal({
     wiseSplit?.availableBalanceCents != null
       ? wiseSplit.availableBalanceCents / 100
       : null;
-  const requiredUsd = totalDebitCents / 100;
+  // The balance-gate copy is about the WISE lane only: on a MIXED close the
+  // Connect ACH debit is NOT paid from the Wise balance, so "required" must be
+  // the Wise-lane total, never the combined figure. (Identical on pure
+  // WISE_BATCH, where the two are the same number.)
+  const requiredUsd = wiseTotalCents / 100;
   const lapsedRail =
     chosenPayoutMethod === "WISE" ? "Wise" : "Stripe bank auto-debit";
 
@@ -141,7 +177,11 @@ export function CloseCycleConfirmModal({
   };
 
   const key = closeState.bodyCopyKey;
-  const paysNow = key === "connectReady" || key === "wiseSufficient";
+  const paysNow =
+    key === "connectReady" || key === "wiseSufficient" || key === "mixedReady";
+  // Per-creator rails: the per-rail split summary — the home of the "closing
+  // will leave X for manual payout" signal, rendered for every resolved route.
+  const splitLine = railSplitSummaryLine(railSummary);
 
   return (
     <Modal
@@ -164,7 +204,9 @@ export function CloseCycleConfirmModal({
                 to its creators.{" "}
                 {key === "connectReady"
                   ? "Creators on Stripe Connect are debited from your bank via ACH and paid automatically — this can't be undone."
-                  : "Eligible creators are paid automatically from your Wise balance — this can't be undone."}
+                  : key === "mixedReady"
+                    ? "Creators are paid via their own payout rail — Stripe Connect debits your bank via ACH, Wise pays from your Wise balance. This can't be undone."
+                    : "Eligible creators are paid automatically from your Wise balance — this can't be undone."}
               </>
             ) : (
               <>
@@ -179,15 +221,50 @@ export function CloseCycleConfirmModal({
           </p>
         </div>
 
-        {/* LEGACY_MANUAL: the chosen rail's prerequisites lapsed → this close pays NOBODY. */}
+        {/* Per-creator rails: the split summary ("N via Wise, N via Stripe, N manual"). */}
+        {splitLine && (
+          <div className="rounded-xl border border-themed px-4 py-2.5 text-xs text-themed-muted">
+            {splitLine}
+          </div>
+        )}
+
+        {/* MIXED: the Wise-lane subtotal (the Connect fee box below covers its lane). */}
+        {key === "mixedReady" && wiseSplit && wiseSplit.eligibleCount > 0 && (
+          <div className="rounded-xl border border-themed px-4 py-3 text-sm">
+            <p className="text-themed-muted">
+              Pay{" "}
+              <span className="font-semibold text-themed">
+                {wiseSplit.eligibleCount} creator
+                {wiseSplit.eligibleCount === 1 ? "" : "s"}
+              </span>{" "}
+              <span className="font-semibold text-themed">
+                {formatCurrency(wiseTotalCents / 100)}
+              </span>{" "}
+              from your Wise balance now. Wise&apos;s transfer fees, if any, are
+              deducted from each transfer.
+            </p>
+            {availableUsd != null && (
+              <p className="mt-2 text-[11px] leading-snug text-emerald-600 dark:text-emerald-400">
+                Wise available: {formatCurrency(availableUsd)} (sufficient)
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* LEGACY_MANUAL: nobody auto-pays. Name the RIGHT reason: when every
+            manual creator is manual because auto payout is OFF (the owner's
+            calculate-only mode), say that — not a false "rail unavailable". */}
         {key === "legacyManual" && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
             <p>
               This records each creator&apos;s payment as pending.{" "}
               <span className="font-semibold">No creators will be paid now</span>{" "}
-              — pay them manually from their configured method. {lapsedRail} is
-              currently unavailable (the integration is disconnected or its payout
-              switch is off).
+              — pay them manually from their configured method.{" "}
+              {railSummary &&
+              (railSummary.autoOffCount ?? 0) > 0 &&
+              (railSummary.autoOffCount ?? 0) >= railSummary.manualCount
+                ? "Auto payout is turned off."
+                : `${lapsedRail} is currently unavailable (the integration is disconnected or its payout switch is off).`}
             </p>
           </div>
         )}
@@ -253,8 +330,9 @@ export function CloseCycleConfirmModal({
           </div>
         )}
 
-        {/* CONNECT: the brand-borne fee breakdown + ACH total + funds check. */}
-        {route === "CONNECT" && (loading || connectPreview !== null) && (
+        {/* CONNECT/MIXED: the brand-borne fee breakdown + ACH total + funds check. */}
+        {(route === "CONNECT" || route === "MIXED") &&
+          (loading || connectPreview !== null) && (
           <div className="rounded-xl border border-themed px-4 py-3 text-sm">
             {connectPreview === null || connectPreview.breakdown === null ? (
               <p className="text-themed-muted">Calculating platform fees…</p>
@@ -310,7 +388,7 @@ export function CloseCycleConfirmModal({
             )}
           </div>
         )}
-        {route === "CONNECT" &&
+        {(route === "CONNECT" || route === "MIXED") &&
           connectPreview !== null &&
           connectPreview.breakdown !== null && (
             <CycleFundsCheck

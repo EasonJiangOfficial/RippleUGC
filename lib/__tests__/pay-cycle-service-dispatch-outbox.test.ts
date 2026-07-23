@@ -21,6 +21,9 @@ const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
+  // Per-creator rails: resolveRailFacts consults the launch gate (empty
+  // allowlist = every brand allowed).
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -55,9 +58,16 @@ vi.mock("@/lib/payout/wise-batch-queue", () => ({
 const mockDispatchPayoutIntent = vi.hoisted(() =>
   vi.fn(async (..._a: unknown[]) => ({ dispatched: true, state: "DONE" })),
 );
-vi.mock("@/lib/payout/payout-dispatch", () => ({
-  dispatchPayoutIntent: (...a: unknown[]) => mockDispatchPayoutIntent(...a),
-}));
+vi.mock("@/lib/payout/payout-dispatch", async (importActual) => {
+  const actual =
+    await importActual<typeof import("@/lib/payout/payout-dispatch")>();
+  return {
+    ...actual,
+    // Keep the REAL PayoutDispatchError class (closePayCycle's catch narrows on
+    // it via instanceof); only the dispatcher itself is stubbed.
+    dispatchPayoutIntent: (...a: unknown[]) => mockDispatchPayoutIntent(...a),
+  };
+});
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/alerts/record", () => ({
@@ -88,6 +98,8 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   payoutDispatch: { create: vi.fn() },
+  // Per-creator rails: loadRailOverrides reads membership overrides in-tx.
+  brandMembership: { findMany: vi.fn(async () => []) },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 

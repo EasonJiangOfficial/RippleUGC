@@ -1,13 +1,16 @@
 /**
- * App-safe transactional-outbox dispatcher for a closed pay cycle's payout intent
- * (spec 3.2, gap G6).
+ * App-safe transactional-outbox dispatcher for a closed pay cycle's payout intents
+ * (spec 3.2, gap G6; extended for per-creator payout rails).
  *
- * `closePayCycle` writes exactly ONE `PayoutDispatch` row (state PENDING) in the SAME
- * tx as the CLOSED commit, so a committed close ALWAYS carries a durable dispatch
- * intent. This module idempotently CLAIMS that row and performs the rail dispatch
- * post-commit. An enqueue/prep failure therefore never leaves a committed close
- * answered by a generic 500 — the row stays PENDING/attempted with its `lastError`,
- * and the worker sweeper (unit d2, via {@link listPendingDispatchIds}) drains it later.
+ * `closePayCycle` writes ONE `PayoutDispatch` row (state PENDING) PER ACTIVE LANE in
+ * the SAME tx as the CLOSED commit — a single-rail close writes exactly one row
+ * (unchanged), a MIXED close writes one CONNECT and one WISE_BATCH row (unique on
+ * payCycleId+route) — so a committed close ALWAYS carries a durable dispatch intent
+ * per lane. This module idempotently CLAIMS each row and performs its rail dispatch
+ * post-commit, attempting EVERY row before reporting failure so one lane's
+ * enqueue/prep failure never blocks the other lane's money. A failed row stays
+ * PENDING/attempted with its `lastError`, and the worker sweeper (unit d2, via
+ * {@link listPendingDispatchIds}) drains it later.
  *
  * NO `worker/**` imports: `enqueueWiseBatchPayout` (wise-batch-queue) and
  * `prepareStripeConnectPayoutsForCycle` (connect-payouts-worker) are BOTH already
@@ -25,15 +28,37 @@ export type PayoutDispatchRoute = "CONNECT" | "WISE_BATCH";
 export type PayoutDispatchState = "PENDING" | "CLAIMED" | "DONE" | "FAILED";
 
 export interface DispatchResult {
-  /** true only when THIS call performed the rail dispatch and marked the row DONE. */
+  /** true only when THIS call performed ≥1 rail dispatch and NO row failed. */
   dispatched: boolean;
   /**
-   * The row's state as this call leaves it:
-   *   - "NONE"    → no outbox row (a LEGACY_MANUAL close, or already swept away).
-   *   - "DONE"    → dispatched now, or a no-op on an already-DONE row (idempotent).
-   *   - "CLAIMED" → a concurrent caller/worker holds the claim; this call no-oped.
+   * The cycle's outbox state as this call leaves it:
+   *   - "NONE"    → no outbox rows (a LEGACY_MANUAL close, or already swept away).
+   *   - "DONE"    → every row DONE (dispatched now and/or previously — idempotent).
+   *   - "CLAIMED" → ≥1 row is held by a concurrent caller/worker; none failed here.
    */
   state: PayoutDispatchState | "NONE";
+}
+
+/**
+ * Thrown when ≥1 outbox row's rail dispatch failed. Carries WHICH lanes failed so
+ * the caller (closePayCycle) can alert per failed lane — a lane that dispatched
+ * cleanly before/despite the failure is never re-alerted or re-attempted. Thrown
+ * only AFTER every row was attempted (failure isolation between lanes).
+ */
+export class PayoutDispatchError extends Error {
+  readonly failures: ReadonlyArray<{ route: PayoutDispatchRoute; error: unknown }>;
+
+  constructor(failures: ReadonlyArray<{ route: PayoutDispatchRoute; error: unknown }>) {
+    const first = failures[0]?.error;
+    super(
+      `Payout dispatch failed for ${failures.map((f) => f.route).join(", ")}: ${
+        first instanceof Error ? first.message : String(first)
+      }`,
+    );
+    this.name = "PayoutDispatchError";
+    this.failures = failures;
+    Object.setPrototypeOf(this, PayoutDispatchError.prototype);
+  }
 }
 
 /**
@@ -44,71 +69,99 @@ export interface DispatchResult {
 const CLAIMABLE_STATES: readonly PayoutDispatchState[] = ["PENDING", "CLAIMED"];
 
 /**
- * Idempotently claim + dispatch the outbox row for `payCycleId`.
+ * Idempotently claim + dispatch every outbox row for `payCycleId`.
  *
- *   - no row (LEGACY_MANUAL, or already terminal-and-swept) → no-op `{ state: "NONE" }`.
- *   - row already DONE → no-op `{ state: "DONE" }` (a second call after success does
- *     nothing — the dispatch is never repeated).
- *   - PENDING / stale-CLAIMED row → CAS-claim (state → CLAIMED, attempts++), then
- *     dispatch the rail and set state → DONE on success. On dispatch failure: record
- *     `lastError`, RESET state → PENDING (re-claimable by the sweeper) with the
- *     already-incremented `attempts`, and RE-THROW so the caller surfaces
- *     `dispatchPending: true`.
+ * Per row (deterministic order — CONNECT before WISE_BATCH):
+ *   - already DONE → no-op (the dispatch is never repeated);
+ *   - PENDING / stale-CLAIMED → CAS-claim (state → CLAIMED, attempts++), then
+ *     dispatch the rail and set state → DONE on success. On dispatch failure:
+ *     record `lastError`, RESET state → PENDING (re-claimable by the sweeper) with
+ *     the already-incremented `attempts`, and CONTINUE to the next row — one
+ *     lane's failure never blocks the other lane's dispatch.
  *
- * The CAS (`updateMany` guarded on state) guarantees at most one caller wins the claim;
- * the loser sees `count: 0` and no-ops, so a manual retry racing the worker sweeper can
- * never double-enqueue.
+ * After every row was attempted: if any failed, throw {@link PayoutDispatchError}
+ * (the caller surfaces `dispatchPending: true` + per-lane alerts); otherwise
+ * return the aggregate result.
+ *
+ * The CAS (`updateMany` guarded on state) guarantees at most one caller wins each
+ * claim; the loser sees `count: 0` and no-ops that row, so a manual retry racing
+ * the worker sweeper can never double-enqueue a lane.
  */
 export async function dispatchPayoutIntent(
   payCycleId: string,
 ): Promise<DispatchResult> {
-  const row = await prisma.payoutDispatch.findUnique({
+  const rows = await prisma.payoutDispatch.findMany({
     where: { payCycleId },
     select: { id: true, route: true, state: true },
+    orderBy: { route: "asc" }, // CONNECT < WISE_BATCH — deterministic lane order
   });
-  if (!row) return { dispatched: false, state: "NONE" };
-  if (row.state === "DONE") return { dispatched: false, state: "DONE" };
+  if (rows.length === 0) return { dispatched: false, state: "NONE" };
 
-  // CAS claim: exactly one caller wins PENDING/stale-CLAIMED → CLAIMED, attempts++.
-  const claim = await prisma.payoutDispatch.updateMany({
-    where: { id: row.id, state: { in: CLAIMABLE_STATES as PayoutDispatchState[] } },
-    data: { state: "CLAIMED", attempts: { increment: 1 } },
-  });
-  if (claim.count === 0) return { dispatched: false, state: "CLAIMED" };
+  const failures: Array<{ route: PayoutDispatchRoute; error: unknown }> = [];
+  let dispatchedCount = 0;
+  let claimedElsewhere = false;
 
-  try {
-    if (row.route === "WISE_BATCH") {
-      // Deterministic jobId dedups a double-dispatch (BullMQ swallows the second add).
-      await enqueueWiseBatchPayout(payCycleId);
-    } else {
-      // CONNECT — the existing prep entry point (unit d2 makes prep consume the frozen
-      // immutable plan verbatim). skipEnabledCheck mirrors the close-tx capture-once
-      // decision so a millisecond-window toggle flip can't strand the pre-stamped rows.
-      await prepareStripeConnectPayoutsForCycle(payCycleId, {
-        skipEnabledCheck: true,
-      });
+  for (const row of rows) {
+    if (row.state === "DONE") continue;
+
+    // CAS claim: exactly one caller wins PENDING/stale-CLAIMED → CLAIMED, attempts++.
+    const claim = await prisma.payoutDispatch.updateMany({
+      where: {
+        id: row.id,
+        state: { in: CLAIMABLE_STATES as PayoutDispatchState[] },
+      },
+      data: { state: "CLAIMED", attempts: { increment: 1 } },
+    });
+    if (claim.count === 0) {
+      claimedElsewhere = true;
+      continue;
     }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    // Leave the row PENDING + attempted so the sweeper retries; record the cause.
+
+    try {
+      if (row.route === "WISE_BATCH") {
+        // Deterministic jobId dedups a double-dispatch (BullMQ swallows the second add).
+        await enqueueWiseBatchPayout(payCycleId);
+      } else {
+        // CONNECT — the existing prep entry point (consumes the frozen close-time
+        // plan scope: on a MIXED cycle prep reads railAtClose=CONNECT rows).
+        // skipEnabledCheck mirrors the close-tx capture-once decision so a
+        // millisecond-window toggle flip can't strand the pre-stamped rows.
+        await prepareStripeConnectPayoutsForCycle(payCycleId, {
+          skipEnabledCheck: true,
+        });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Leave the row PENDING + attempted so the sweeper retries; record the cause.
+      // CONTINUE — the other lane's row must still be attempted (lane isolation).
+      await prisma.payoutDispatch.update({
+        where: { id: row.id },
+        data: { state: "PENDING", lastError: message },
+      });
+      failures.push({
+        route: row.route === "WISE_BATCH" ? "WISE_BATCH" : "CONNECT",
+        error: err,
+      });
+      continue;
+    }
+
     await prisma.payoutDispatch.update({
       where: { id: row.id },
-      data: { state: "PENDING", lastError: message },
+      data: { state: "DONE", lastError: null },
     });
-    throw err;
+    dispatchedCount += 1;
   }
 
-  await prisma.payoutDispatch.update({
-    where: { id: row.id },
-    data: { state: "DONE", lastError: null },
-  });
-  return { dispatched: true, state: "DONE" };
+  if (failures.length > 0) throw new PayoutDispatchError(failures);
+  if (claimedElsewhere) return { dispatched: false, state: "CLAIMED" };
+  return { dispatched: dispatchedCount > 0, state: "DONE" };
 }
 
 /**
  * Every outbox row still awaiting dispatch — PENDING, or a stale CLAIMED a crashed
  * attempt left behind — oldest-first for fair draining. Consumed by the worker sweeper
- * (unit d2), which re-runs {@link dispatchPayoutIntent} per id.
+ * (unit d2), which re-runs {@link dispatchPayoutIntent} per id. A cycle with two lane
+ * rows both pending is returned once (the dispatcher drains every row per call).
  */
 export async function listPendingDispatchIds(): Promise<string[]> {
   const rows = await prisma.payoutDispatch.findMany({
@@ -116,5 +169,5 @@ export async function listPendingDispatchIds(): Promise<string[]> {
     select: { payCycleId: true },
     orderBy: { createdAt: "asc" },
   });
-  return rows.map((r) => r.payCycleId);
+  return [...new Set(rows.map((r) => r.payCycleId))];
 }

@@ -90,6 +90,7 @@ export async function GET() {
         cpmRate: true,
         cpmViewUnit: true,
         cpmCapViews: true,
+        requiredPlatforms: true,
         niche: { select: { id: true, name: true } },
         brand: { select: { brandName: true, name: true, orgType: true } },
       },
@@ -148,6 +149,7 @@ export async function GET() {
       cpmViewUnit: m.cpmViewUnit,
       cpmCapViews: m.cpmCapViews ?? null,
       viewBonuses: parseViewBonuses(m.viewBonuses),
+      requiredPlatforms: m.requiredPlatforms,
     })),
   );
 

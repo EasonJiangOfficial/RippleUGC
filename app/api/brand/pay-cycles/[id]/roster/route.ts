@@ -42,6 +42,12 @@ import {
   derivePayoutChipStatus,
   type PayoutChipStatus,
 } from "@/lib/stripe/payout-roster-status";
+import {
+  resolveRailFacts,
+  type BrandRail,
+  type RailFacts,
+} from "@/lib/payout/rail-resolution";
+import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -78,8 +84,58 @@ interface RosterCreator {
    * Stripe Connect payout-pipeline chip status. ONLY present when the Stripe
    * Connect admin toggle (SiteSettings.stripeConnectEnabled) is ON — omitted
    * entirely otherwise so the roster UI renders no Connect chip.
+   *
+   * Owner decision 2026-07-22: the UI no longer renders a blanket per-row
+   * "Needs onboarding" pill from this — only pipeline states (funding/transfer/
+   * paid/failed) render, and only for creators whose EFFECTIVE rail is Stripe.
+   * The onboarding signal moved into `payoutRail.warning` below.
    */
   connectStatus?: PayoutChipStatus;
+  /**
+   * Per-creator payout rail + auto-payout resolution (owner feature 2026-07-22).
+   * `warning` is the ONE actionable prerequisite problem for THIS creator's
+   * effective rail, or null. Precedence: effective auto payout OFF → warning is
+   * ALWAYS null (a manual-payout creator needs no provider onboarding).
+   */
+  payoutRail: {
+    override: BrandRail | null;
+    autoPayoutOverride: boolean | null;
+    effectiveRail: BrandRail;
+    effectiveAutoPayout: boolean;
+    warning: PayoutRailWarning | null;
+  };
+}
+
+type PayoutRailWarning =
+  | "STRIPE_UNAVAILABLE"
+  | "STRIPE_NOT_ONBOARDED"
+  | "WISE_UNAVAILABLE"
+  | "WISE_NOT_CONNECTED"
+  | "WISE_NO_EMAIL";
+
+/**
+ * The one actionable prerequisite warning for a creator's effective rail, or
+ * null. Effective auto payout OFF short-circuits to null BEFORE any provider
+ * check (the creator doesn't need to onboard into any payment platform).
+ */
+function derivePayoutRailWarning(args: {
+  effectiveRail: BrandRail;
+  effectiveAutoPayout: boolean;
+  facts: RailFacts;
+  brandWiseConnected: boolean;
+  creatorHasWiseEmail: boolean;
+  creatorConnectReady: boolean;
+}): PayoutRailWarning | null {
+  if (!args.effectiveAutoPayout) return null;
+  if (args.effectiveRail === "WISE") {
+    if (!args.facts.wiseLaneReady) {
+      return args.brandWiseConnected ? "WISE_UNAVAILABLE" : "WISE_NOT_CONNECTED";
+    }
+    return args.creatorHasWiseEmail ? null : "WISE_NO_EMAIL";
+  }
+  // STRIPE_CONNECT
+  if (!args.facts.connectLaneReady) return "STRIPE_UNAVAILABLE";
+  return args.creatorConnectReady ? null : "STRIPE_NOT_ONBOARDED";
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
@@ -205,6 +261,45 @@ export async function GET(_req: NextRequest, { params }: Params) {
     ? await buildConnectStatusByCreator({ payCycleId, creatorIds })
     : null;
 
+  // Per-creator payout rail facts (owner feature 2026-07-22): the SAME lane
+  // resolution the close uses, plus the per-creator prerequisite signals the
+  // inline warnings need (Wise email on file, Connect account READY).
+  const [railFacts, brandWiseIntegration] = await Promise.all([
+    resolveRailFacts(brandId!),
+    prisma.paymentIntegration.findFirst({
+      where: { brandId: brandId!, provider: "WISE", status: "CONNECTED" },
+      select: { id: true },
+    }),
+  ]);
+  // Per-creator prerequisite probes — only when the lane could actually pay
+  // (an unready lane resolves the brand-level *_UNAVAILABLE warning without any
+  // per-creator read, and the flag-OFF path keeps querying ZERO Connect models).
+  const [payoutInfos, readyAccounts] = await Promise.all([
+    railFacts.wiseLaneReady && creatorIds.length > 0
+      ? prisma.creatorPayoutInfo.findMany({
+          where: { brandId: brandId!, creatorId: { in: creatorIds } },
+          select: { creatorId: true, method: true, details: true },
+        })
+      : Promise.resolve([]),
+    railFacts.connectLaneReady && creatorIds.length > 0
+      ? prisma.connectedPayoutAccount.findMany({
+          where: {
+            userId: { in: creatorIds },
+            status: "READY",
+            payoutsEnabled: true,
+            transfersActive: true,
+          },
+          select: { userId: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const wiseEmailByCreator = new Set(
+    payoutInfos
+      .filter((i) => i.method === "WISE" && parseWiseEmail(i.details))
+      .map((i) => i.creatorId),
+  );
+  const connectReadyCreators = new Set(readyAccounts.map((a) => a.userId));
+
   // Live mode: ONE windowed query for every member's posts, grouped per
   // creator, each group through the SHARED canonical breakdown builder (the
   // same code path as the windowed videos route — never re-implemented).
@@ -228,6 +323,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const creators: RosterCreator[] = memberships.map((m, i) => {
     const entry = entryByCreator.get(m.creatorId);
     const fresh = freshnessByCreator.get(m.creatorId);
+    // Per-creator payout resolution: override ?? brand default, auto payout
+    // resolved FIRST (an effective-off creator shows ZERO provider warnings).
+    const override = m.payoutRailOverride ?? null;
+    const autoPayoutOverride = m.autoPayoutOverride ?? null;
+    const effectiveRail = override ?? railFacts.brandDefault;
+    const effectiveAutoPayout =
+      autoPayoutOverride ?? railFacts.autoPayoutDefault;
     const base = {
       id: m.creator.id,
       name: m.creator.name,
@@ -239,6 +341,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
       ...(connectByCreator
         ? { connectStatus: connectByCreator.get(m.creatorId) }
         : {}),
+      payoutRail: {
+        override,
+        autoPayoutOverride,
+        effectiveRail,
+        effectiveAutoPayout,
+        warning: derivePayoutRailWarning({
+          effectiveRail,
+          effectiveAutoPayout,
+          facts: railFacts,
+          brandWiseConnected: brandWiseIntegration !== null,
+          creatorHasWiseEmail: wiseEmailByCreator.has(m.creatorId),
+          creatorConnectReady: connectReadyCreators.has(m.creatorId),
+        }),
+      },
     };
 
     if (mode === "frozen") {

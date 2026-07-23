@@ -235,7 +235,7 @@ export default function BrandDashboardPage() {
   // Top-Creators fetcher — same contract against the focused
   // `/api/brand/top-creators` endpoint (brand-scoped server-side, #244).
   // `limit=5` keeps the half-width card at the owner-requested top-5 page
-  // size; "Show more" appends the next five via the server cursor.
+  // size; Prev/Next page over the server cursor five at a time.
   const fetchTopCreators = useCallback<FetchTopCreators>(async (args) => {
     const params = new URLSearchParams({
       range: args.range,
@@ -392,10 +392,10 @@ export default function BrandDashboardPage() {
       {/* Top Videos + Top Creators — side by side >=lg, stacked on mobile
           (owner: "you use to have the top creators next to the top videos...
           just like the Top videos"). Each card owns its own Day/Week/Month/
-          All/Custom range tabs; Top Videos paginates Prev/Next ("1–5 of N")
-          while Top Creators keeps "Show more". Top Creators ranks
-          by in-range views over the same brand-scoped post set and links
-          each handle chip to the creator's profile on that platform. */}
+          All/Custom range tabs; BOTH paginate Prev/Next ("1–5 of N") — the
+          unified dashboard pager standard. Top Creators ranks by in-range
+          views over the same brand-scoped post set and links each handle
+          chip to the creator's profile on that platform. */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BrandTopVideos
           key={`topvideos-${refreshNonce}`}

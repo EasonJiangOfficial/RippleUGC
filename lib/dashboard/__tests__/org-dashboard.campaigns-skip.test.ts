@@ -88,14 +88,19 @@ vi.mock("@/lib/community/dashboard/creators-health", () => ({
   }),
 }));
 
-vi.mock("@/lib/community/dashboard/content", () => ({
-  aggregateContent: vi.fn().mockResolvedValue({
+const mockAggregateContent = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({
     topVideos: [],
     platformViews: [],
     viewDistribution: [],
     platformVideos: [],
     totalVideosDeduped: 0,
   }),
+);
+vi.mock("@/lib/community/dashboard/content", () => ({
+  aggregateContent: mockAggregateContent,
+  // Mirrors the real constant — buildOrgDashboard bakes exactly one card page.
+  TOP_VIDEOS_DEFAULT_LIMIT: 5,
 }));
 
 vi.mock("@/lib/community/dashboard/leaderboard-accounts", () => ({
@@ -142,5 +147,18 @@ describe("buildOrgDashboard · campaigns-aggregation skip (FIX A)", () => {
     );
     expect(payload.campaigns).toBeDefined();
     expect(payload.campaigns?.brandCampaign).toBeDefined();
+  });
+});
+
+describe("buildOrgDashboard · Top-Videos bake size parity (owner: 'Why is the load limit different?')", () => {
+  it("bakes exactly ONE card page (TOP_VIDEOS_DEFAULT_LIMIT = 5) into content.topVideos for BOTH scopes — never the legacy 12-row grid", async () => {
+    await buildOrgDashboard("org-1", "Test Org", "30d");
+    await buildOrgDashboard("org-1", "Test Org", "30d", { scope: "brand" });
+
+    expect(mockAggregateContent).toHaveBeenCalledTimes(2);
+    for (const call of mockAggregateContent.mock.calls) {
+      // aggregateContent(memberIds, members, topN, scopeBrandId)
+      expect(call[2]).toBe(5);
+    }
   });
 });

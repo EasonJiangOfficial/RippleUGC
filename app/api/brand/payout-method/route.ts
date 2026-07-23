@@ -32,9 +32,17 @@ import {
 } from "@/lib/payout/launch-gate";
 import { prisma } from "@/lib/prisma";
 
-const bodySchema = z.object({
-  method: z.enum(["STRIPE_CONNECT", "WISE"]),
-});
+// Per-creator rails: a PATCH may set the rail (`method`), the brand-level
+// "Auto payout" default (`autoPayout` — false = calculate only, pay by hand),
+// or both. At least one field is required.
+const bodySchema = z
+  .object({
+    method: z.enum(["STRIPE_CONNECT", "WISE"]).optional(),
+    autoPayout: z.boolean().optional(),
+  })
+  .refine((b) => b.method !== undefined || b.autoPayout !== undefined, {
+    message: "method or autoPayout is required",
+  });
 
 /**
  * GET — the brand's current payout rail + the prerequisite flags the payments-page
@@ -59,7 +67,7 @@ export async function GET(): Promise<NextResponse> {
   ] = await Promise.all([
     prisma.user.findUnique({
       where: { id: brandId! },
-      select: { brandPayoutMethod: true },
+      select: { brandPayoutMethod: true, brandAutoPayoutEnabled: true },
     }),
     prisma.paymentIntegration.findFirst({
       where: { brandId: brandId!, provider: "WISE", status: "CONNECTED" },
@@ -72,6 +80,9 @@ export async function GET(): Promise<NextResponse> {
 
   return NextResponse.json({
     method: brand?.brandPayoutMethod ?? "STRIPE_CONNECT",
+    // Per-creator rails: the brand-level "Auto payout" default (true = existing
+    // behaviour; false = calculate only, everything lands manual at close).
+    autoPayoutEnabled: brand?.brandAutoPayoutEnabled ?? true,
     hasConnectedWise: wiseIntegration !== null,
     hasActiveConnectFunding,
     // Kill-switch-resolved rail availability (admin master switches).
@@ -114,29 +125,32 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
   const parsed = bodySchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "method must be STRIPE_CONNECT or WISE" },
+      { error: "method must be STRIPE_CONNECT or WISE (or pass autoPayout)" },
       { status: 400 },
     );
   }
-  const { method } = parsed.data;
+  const { method, autoPayout } = parsed.data;
 
   // Server-side rollout gate (spec 3.1): a brand cannot SELECT a rail it is not
   // launch-enabled for. WISE maps to the launch gate's WISE rail (allowlisted
   // only); STRIPE_CONNECT maps to CONNECT (a pre-existing rail, not launch-gated
-  // here). Fail-closed BEFORE the prerequisite read or the user write.
-  try {
-    await assertPayoutLaunchAllowed(
-      brandId!,
-      method === "WISE" ? "WISE" : "CONNECT",
-    );
-  } catch (err) {
-    if (err instanceof PayoutLaunchBlockedError) {
-      return NextResponse.json(
-        { error: err.message, reason: err.reason },
-        { status: 403 },
+  // here). Fail-closed BEFORE the prerequisite read or the user write. An
+  // autoPayout-only PATCH is not a rail selection — no gate consult.
+  if (method !== undefined) {
+    try {
+      await assertPayoutLaunchAllowed(
+        brandId!,
+        method === "WISE" ? "WISE" : "CONNECT",
       );
+    } catch (err) {
+      if (err instanceof PayoutLaunchBlockedError) {
+        return NextResponse.json(
+          { error: err.message, reason: err.reason },
+          { status: 403 },
+        );
+      }
+      throw err;
     }
-    throw err;
   }
 
   // Server-side prerequisite: WISE requires a CONNECTED Wise integration. Status is
@@ -157,8 +171,13 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
 
   await prisma.user.update({
     where: { id: brandId! },
-    data: { brandPayoutMethod: method },
+    data: {
+      ...(method !== undefined ? { brandPayoutMethod: method } : {}),
+      ...(autoPayout !== undefined
+        ? { brandAutoPayoutEnabled: autoPayout }
+        : {}),
+    },
   });
 
-  return NextResponse.json({ ok: true, method });
+  return NextResponse.json({ ok: true, method, autoPayout });
 }

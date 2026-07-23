@@ -54,6 +54,60 @@ describe("session-invalidated", () => {
     });
   });
 
+  describe("Meta never-granted-page-permission shape (verified production string, 2026-07-21 — @Studywmariaa/@nik1creates/@tradingwifniki)", () => {
+    // Verbatim production error text from Meta, copy-pasted from the failing
+    // publish's PostLog entry — NOT recon-paraphrased like the shapes above.
+    // Fires when a creator connects a FB Page but unchecks page permissions
+    // in Facebook's consent dialog: the token is valid (not an invalidated
+    // session) but was never granted the scope PFM needs to impersonate the
+    // page, so it fails every publish attempt identically and forever.
+    const VERBATIM_META_NEVER_GRANTED_ERROR =
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)";
+
+    it("detects the exact verbatim production error string", () => {
+      expect(isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR)).toBe(true);
+    });
+
+    it("is case-insensitive on the verbatim string", () => {
+      expect(
+        isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR.toUpperCase()),
+      ).toBe(true);
+    });
+
+    it("tolerates a curly apostrophe in \"user's page\"", () => {
+      expect(
+        isSessionInvalidatedMessage(
+          "permission(s) must be granted before impersonating a user’s page",
+        ),
+      ).toBe(true);
+    });
+
+    it("matches on the permission(s)-must-be-granted phrase alone", () => {
+      expect(
+        isSessionInvalidatedMessage(
+          "pages_show_list permission(s) must be granted before doing that",
+        ),
+      ).toBe(true);
+    });
+
+    it("regression: the pre-existing matched classes still match", () => {
+      expect(isSessionInvalidatedMessage(tokenErr)).toBe(true);
+      expect(
+        isSessionInvalidatedMessage("(#200) Permission was revoked for this page"),
+      ).toBe(true);
+      expect(
+        isSessionInvalidatedMessage("Please confirm your identity to continue"),
+      ).toBe(true);
+    });
+
+    it("mutation check: a benign transient timeout string still does NOT match", () => {
+      expect(isSessionInvalidatedMessage("ETIMEDOUT: connect timed out")).toBe(false);
+      expect(
+        isSessionInvalidatedMessage("HTTP 502 err:frontline:upstream:bad_gateway"),
+      ).toBe(false);
+    });
+  });
+
   describe("isTikTokRefreshTokenDeadMessage", () => {
     it("detects TikTok's dead-refresh-token shape", () => {
       expect(
@@ -91,6 +145,14 @@ describe("session-invalidated", () => {
       expect(
         isHardCredentialFailureMessage(
           "Refresh token is invalid or expired",
+        ),
+      ).toBe(true);
+    });
+
+    it("true for the verbatim Meta never-granted-page-permission production string", () => {
+      expect(
+        isHardCredentialFailureMessage(
+          "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
         ),
       ).toBe(true);
     });

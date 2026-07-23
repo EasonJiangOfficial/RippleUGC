@@ -89,6 +89,9 @@ interface Campaign {
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
   brandId?: string | null;
   brand?: {
     id: string;
@@ -1656,6 +1659,9 @@ function CreatePostPageInner() {
               // out COMMUNITY programs (metrics-only, not postable) from the
               // "Campaign" picker.
               brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
+              // Required platforms (owner request 2026-07-22) — forces on the
+              // matching destination checkboxes in the slideout.
+              requiredPlatforms: c.requiredPlatforms ?? [],
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}

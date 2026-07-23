@@ -360,6 +360,7 @@ async function fetchWindowPosts(
   memberIds: readonly string[],
   start: Date,
   scopeBrandId?: string,
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Promise<PlatformPostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
@@ -369,6 +370,9 @@ async function fetchWindowPosts(
         disconnectedAt: null,
         // BRAND scope: only accounts on this brand's own campaigns.
         ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+        // Extra caller predicate (creator-dashboard View-as tenant binding —
+        // see aggregateTrends' `accountWhere`). Omitted everywhere else.
+        ...(accountWhere ?? {}),
       },
       postedAt: { gte: start },
       // BRAND lens only: marked-irrelevant posts vanish from every brand
@@ -673,13 +677,24 @@ export async function aggregateTrends(
    * for the community dashboard (all the member's campaigns).
    */
   scopeBrandId?: string,
+  /**
+   * Extra `ConnectedAccount` predicate ANDed onto the posts query. The
+   * CREATOR dashboard's analytics-bands route passes the View-as tenant
+   * scope here (`connectedAccountScopeWhere` — accounts admitted only when
+   * their CURRENT campaign is owned by the bound org), mirroring
+   * `aggregateTopVideos`. Omitted everywhere else → byte-identical queries.
+   * Only the POSTS query needs it: the campaign-config map is keyed by
+   * `connectedAccountId`, so configs for out-of-scope accounts are simply
+   * never looked up.
+   */
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Promise<TrendsData> {
   const days = windowDays(window);
   const start = startOfWindow(days);
   const dayKeys = dayKeysInWindow(start);
 
   const [posts, accountToCampaign, newMembers] = await Promise.all([
-    fetchWindowPosts(memberIds, start, scopeBrandId),
+    fetchWindowPosts(memberIds, start, scopeBrandId, accountWhere),
     buildAccountToCampaign(memberIds, scopeBrandId),
     buildNewMembers(communityId, start, dayKeys),
   ]);

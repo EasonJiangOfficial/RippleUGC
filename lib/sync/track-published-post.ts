@@ -23,6 +23,7 @@ import { Prisma, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 
 interface TrackPublishedPostInput {
   /** The PostTarget that was just published. */
@@ -151,6 +152,16 @@ export async function trackPublishedPost(
       },
       update: updatePayload,
     });
+
+    // Seeding: a genuinely brand-new post (no racing feed sync beat us to
+    // the create branch — `existing` was null above) gets its view-history
+    // starting point recorded immediately at publish time (views: 0), so
+    // the graph has a real t=0 instead of waiting for the next sync pass.
+    // An update branch (row already existed) is never a fresh view read —
+    // feed sync owns that write and snapshots it separately.
+    if (existing === null) {
+      await appendViewSnapshot(row.id, { views: 0 });
+    }
 
     return { platformPostRowId: row.id };
   } catch (err) {

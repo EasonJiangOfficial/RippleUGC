@@ -44,7 +44,8 @@ import { safeJson } from "@/lib/safe-json";
 import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { BrandFundingSection } from "@/components/brand/BrandFundingSection";
-import { PayoutMethodSelector } from "@/components/brand/PayoutMethodSelector";
+// PayoutMethodSelector card removed from this page (owner, 2026-07-22) — the
+// per-creator payout table (PaymentsCreatorRoster) is now the only rail control.
 import { PaymentsCreatorRoster } from "@/components/brand/PaymentsCreatorRoster";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
 import { DaysOfMonthPicker } from "@/components/brand/DaysOfMonthPicker";
@@ -254,7 +255,7 @@ function fmtMoneyShort(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
-/** The Connect fee breakdown carried by a route:"CONNECT" preview (Int cents). */
+/** The Connect fee breakdown carried by a route:"CONNECT"/"MIXED" preview (Int cents). */
 interface FundingPreview {
   breakdown: {
     creatorAmountCents: number;
@@ -264,6 +265,18 @@ interface FundingPreview {
     fxEstimateCents: number;
   };
   totalDebitCents: number;
+  /** Per-creator rails: how many creators the Connect plan WILL fund. */
+  fundableCount?: number;
+  /** Phase D (G11): the immutable-plan digest to echo back at close (exact plan bind). */
+  planDigest?: string;
+}
+
+/** Per-creator rails: the per-rail split counts the preview resolved. */
+interface RailSummary {
+  wiseCount: number;
+  stripeCount: number;
+  manualCount: number;
+  autoOffCount?: number;
 }
 
 /** The Wise-eligible split carried by a WISE_BATCH / LEGACY_MANUAL preview. */
@@ -288,6 +301,16 @@ interface WiseSplit {
 interface FundingPreviewResponse extends Partial<FundingPreview>, Partial<WiseSplit> {
   route?: ResolvedPayoutRoute;
   chosenMethod?: "STRIPE_CONNECT" | "WISE";
+  /** Per-creator rails: the per-rail split counts (every route carries them). */
+  railSummary?: RailSummary;
+  /** MIXED route: the two lanes' payloads, nested. */
+  connect?: {
+    breakdown: FundingPreview["breakdown"] | null;
+    totalDebitCents: number;
+    fundableCount?: number;
+    planDigest?: string;
+  };
+  wise?: WiseSplit;
 }
 
 /**
@@ -462,6 +485,9 @@ export default function BrandCreatorPaymentsPage() {
   const [wisePayoutsEnabled, setWisePayoutsEnabled] = useState(true);
   const [savingPayoutMethod, setSavingPayoutMethod] = useState(false);
   const [payoutMethodError, setPayoutMethodError] = useState("");
+  // Per-creator rails: the brand-level "Auto payout" default (owner toggle —
+  // OFF = calculate only, pay by hand). Default true (back-compat).
+  const [autoPayoutDefault, setAutoPayoutDefault] = useState(true);
   // Wise is launched, but a STRIPE_CONNECT brand's funding section shows only its
   // bank card by default (BrandFundingSection). Clicking the unconnected "Connect
   // Wise first" chip reveals the Wise connect card there and scrolls to it — the
@@ -485,6 +511,7 @@ export default function BrandCreatorPaymentsPage() {
         hasActiveConnectFunding?: boolean;
         stripeConnectEnabled?: boolean;
         wisePayoutsEnabled?: boolean;
+        autoPayoutEnabled?: boolean;
       } | null;
       if (!body) return;
       if (body.method === "STRIPE_CONNECT" || body.method === "WISE") {
@@ -495,6 +522,7 @@ export default function BrandCreatorPaymentsPage() {
       // Absent (older server / parse fail) → assume enabled (fail-open on a hint).
       setStripeConnectEnabled(body.stripeConnectEnabled !== false);
       setWisePayoutsEnabled(body.wisePayoutsEnabled !== false);
+      setAutoPayoutDefault(body.autoPayoutEnabled !== false);
     } catch {
       /* leave defaults — the card just shows STRIPE_CONNECT selected */
     }
@@ -533,6 +561,42 @@ export default function BrandCreatorPaymentsPage() {
       }
     },
     [payoutMethod],
+  );
+
+  // Per-creator rails: persist the brand-level "Auto payout" default. Optimistic
+  // with revert-on-rejection, mirroring savePayoutMethod.
+  const saveAutoPayoutDefault = useCallback(
+    async (enabled: boolean) => {
+      if (enabled === autoPayoutDefault) return;
+      setSavingPayoutMethod(true);
+      setPayoutMethodError("");
+      const previous = autoPayoutDefault;
+      setAutoPayoutDefault(enabled); // optimistic
+      try {
+        const res = await fetch("/api/brand/payout-method", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ autoPayout: enabled }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          setAutoPayoutDefault(previous);
+          setPayoutMethodError(
+            body?.error ?? "Couldn't save the auto-payout setting. Try again.",
+          );
+        }
+      } catch {
+        setAutoPayoutDefault(previous);
+        setPayoutMethodError(
+          "Couldn't save the auto-payout setting. Try again.",
+        );
+      } finally {
+        setSavingPayoutMethod(false);
+      }
+    },
+    [autoPayoutDefault],
   );
 
   // Payments state
@@ -587,6 +651,8 @@ export default function BrandCreatorPaymentsPage() {
     null,
   );
   const [wiseSplit, setWiseSplit] = useState<WiseSplit | null>(null);
+  // Per-creator rails: the per-rail split summary the modal renders.
+  const [railSummary, setRailSummary] = useState<RailSummary | null>(null);
   const [fundingPreviewLoading, setFundingPreviewLoading] = useState(false);
   // Codex G14: a GENUINE preview failure (5xx/network) — as opposed to a 404 "no
   // fundable creators / not found" which is a legitimate no-debit result. Used to
@@ -604,6 +670,7 @@ export default function BrandCreatorPaymentsPage() {
       setFundingPreview(null);
       setResolvedRoute(null);
       setWiseSplit(null);
+      setRailSummary(null);
       setPreviewError(false);
       setDriftMessage(null);
       setFundingPreviewLoading(false);
@@ -614,6 +681,7 @@ export default function BrandCreatorPaymentsPage() {
     setFundingPreview(null);
     setResolvedRoute(null);
     setWiseSplit(null);
+    setRailSummary(null);
     setPreviewError(false);
     setFundingPreviewLoading(true);
     (async () => {
@@ -637,10 +705,15 @@ export default function BrandCreatorPaymentsPage() {
           | null;
         if (cancelled || !body) return;
         setResolvedRoute(body.route ?? null);
+        setRailSummary(body.railSummary ?? null);
         if (body.route === "CONNECT" && body.breakdown) {
           setFundingPreview({
             breakdown: body.breakdown,
             totalDebitCents: body.totalDebitCents ?? 0,
+            fundableCount: body.fundableCount,
+            // Phase D (G11): carry the plan digest so the close echoes it back
+            // for the exact per-creator plan bind.
+            planDigest: body.planDigest,
           });
         }
         if (typeof body.wiseEligibleTotalCents === "number") {
@@ -654,6 +727,29 @@ export default function BrandCreatorPaymentsPage() {
             balanceState: body.balanceState,
             availableBalanceCents: body.availableBalanceCents,
           });
+        }
+        // Per-creator rails (MIXED): the two lanes arrive nested — hydrate BOTH
+        // the Connect preview and the Wise split so the modal renders/echoes each
+        // lane exactly as it would on the pure routes.
+        if (body.route === "MIXED") {
+          if (body.connect?.breakdown) {
+            setFundingPreview({
+              breakdown: body.connect.breakdown,
+              totalDebitCents: body.connect.totalDebitCents ?? 0,
+              fundableCount: body.connect.fundableCount,
+              planDigest: body.connect.planDigest,
+            });
+          }
+          if (body.wise) {
+            setWiseSplit({
+              wiseEligibleTotalCents: body.wise.wiseEligibleTotalCents,
+              eligibleCount: body.wise.eligibleCount ?? 0,
+              ineligibleCount: body.wise.ineligibleCount ?? 0,
+              digest: body.wise.digest,
+              balanceState: body.wise.balanceState,
+              availableBalanceCents: body.wise.availableBalanceCents,
+            });
+          }
         }
         // A fresh preview supersedes any prior 409-drift banner.
         setDriftMessage(null);
@@ -673,10 +769,15 @@ export default function BrandCreatorPaymentsPage() {
   // readiness + the kill switch; inside the modal the RESOLVED route (when loaded)
   // wins. Wise auto-pays when connected AND the Wise kill switch is on; Connect
   // auto-pays per the funding-source probe (which already folds in its kill switch).
+  // Per-creator rails: a brand-level "Auto payout" OFF means the default lane
+  // dispatches nobody — the list label falls back to the plain "Close Cycle"
+  // (a per-creator ON override can still auto-pay; the modal's resolved route
+  // is authoritative and will show "Close and Pay Cycle" then).
   const listWillAutoPay =
-    payoutMethod === "WISE"
+    autoPayoutDefault &&
+    (payoutMethod === "WISE"
       ? hasConnectedWise && wisePayoutsEnabled
-      : connectAutoPay;
+      : connectAutoPay);
   // §4.1: inside the modal the RESOLVED route + previewed AMOUNTS + balanceState decide the
   // label / enabled / body via resolveCloseCycleState — that logic now lives in
   // CloseCycleConfirmModal, so the page only supplies the resolved facts.
@@ -1136,6 +1237,8 @@ export default function BrandCreatorPaymentsPage() {
       expectedRoute: ResolvedPayoutRoute | null;
       expectedTotalDebitCents: number | undefined;
       expectedWiseSetDigest?: string;
+      expectedConnectPlanDigest?: string;
+      expectedWiseTotalCents?: number;
     },
   ): Promise<boolean> => {
     setClosingId(id);
@@ -1148,6 +1251,10 @@ export default function BrandCreatorPaymentsPage() {
           expectedTotalDebitCents: expected.expectedTotalDebitCents,
           // K-3 (F-I2): echo the WISE-eligible SET digest so the close binds the exact set.
           expectedWiseSetDigest: expected.expectedWiseSetDigest,
+          // Phase D (G11): echo the CONNECT immutable-plan digest (exact plan bind).
+          expectedConnectPlanDigest: expected.expectedConnectPlanDigest,
+          // Per-creator rails (MIXED): the Wise-lane total, bound exactly.
+          expectedWiseTotalCents: expected.expectedWiseTotalCents,
         }),
       });
       if (res.status === 409) {
@@ -1195,8 +1302,8 @@ export default function BrandCreatorPaymentsPage() {
     // drift keeps it open with refreshed numbers (Codex G14).
     const ok = await handleCloseCycle(cycle.id, {
       expectedRoute: resolvedRoute,
-      // Fix-round I (I-2): echo the amount for THIS route. CONNECT binds the ACH debit
-      // (fundingPreview.totalDebitCents); WISE_BATCH binds the Wise-eligible total
+      // Fix-round I (I-2): echo the amount for THIS route. CONNECT/MIXED bind the ACH
+      // debit (fundingPreview.totalDebitCents); WISE_BATCH binds the Wise-eligible total
       // (wiseSplit.wiseEligibleTotalCents) — previously the Connect-only field was sent for
       // Wise too (undefined), so the close could not amount-bind a Wise batch and a creator
       // switching to Wise before close inflated it silently. LEGACY_MANUAL auto-pays nobody.
@@ -1204,9 +1311,24 @@ export default function BrandCreatorPaymentsPage() {
         resolvedRoute === "WISE_BATCH"
           ? wiseSplit?.wiseEligibleTotalCents
           : fundingPreview?.totalDebitCents,
-      // K-3 (F-I2): only the Wise rail binds the SET digest; CONNECT/LEGACY_MANUAL omit it.
+      // K-3 (F-I2): the Wise rail binds the SET digest (pure WISE_BATCH and the
+      // Wise lane of a MIXED close); CONNECT/LEGACY_MANUAL omit it.
       expectedWiseSetDigest:
-        resolvedRoute === "WISE_BATCH" ? wiseSplit?.digest : undefined,
+        resolvedRoute === "WISE_BATCH" || resolvedRoute === "MIXED"
+          ? wiseSplit?.digest
+          : undefined,
+      // Phase D (G11): the Connect rail binds the immutable-plan digest (pure
+      // CONNECT and the Connect lane of a MIXED close).
+      expectedConnectPlanDigest:
+        resolvedRoute === "CONNECT" || resolvedRoute === "MIXED"
+          ? fundingPreview?.planDigest
+          : undefined,
+      // Per-creator rails (MIXED): the Wise-lane total is bound separately from
+      // the Connect debit (exact cents, no tolerance).
+      expectedWiseTotalCents:
+        resolvedRoute === "MIXED"
+          ? wiseSplit?.wiseEligibleTotalCents
+          : undefined,
     });
     if (ok) setConfirmCloseCycle(null);
   };
@@ -1426,7 +1548,12 @@ export default function BrandCreatorPaymentsPage() {
         />
       </div>
 
-      {/* Payout method — how this brand's pay cycles pay creators at close. */}
+      {/* Payout method card REMOVED (owner, 2026-07-22) in favor of per-creator
+          selection: the brand default + per-creator rail/auto-payout controls now
+          live in the creator payouts table (PaymentsCreatorRoster), and the
+          prerequisite warnings moved inline per creator + into the close-confirm
+          modal's split summary. The PayoutMethodSelector component is retained
+          (unit-tested) but no longer rendered here.
       <PayoutMethodSelector
         payoutMethod={payoutMethod}
         hasConnectedWise={hasConnectedWise}
@@ -1437,7 +1564,7 @@ export default function BrandCreatorPaymentsPage() {
         error={payoutMethodError}
         onSelect={(m) => void savePayoutMethod(m)}
         onConnectWise={revealWiseConnect}
-      />
+      /> */}
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
@@ -2375,7 +2502,23 @@ export default function BrandCreatorPaymentsPage() {
                         transition={{ duration: 0.2 }}
                         className="overflow-hidden border-t border-themed"
                       >
-                        <PaymentsCreatorRoster cycle={cycle} />
+                        <PaymentsCreatorRoster
+                          cycle={cycle}
+                          payoutDefaults={{
+                            method: payoutMethod,
+                            autoPayout: autoPayoutDefault,
+                            hasConnectedWise,
+                            hasActiveConnectFunding,
+                            wisePayoutsEnabled,
+                            stripeConnectEnabled,
+                            saving: savingPayoutMethod,
+                            error: payoutMethodError,
+                            onSelectMethod: (m) => void savePayoutMethod(m),
+                            onToggleAutoPayout: (v) =>
+                              void saveAutoPayoutDefault(v),
+                            onConnectWise: revealWiseConnect,
+                          }}
+                        />
 
                         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed">
                           {/* Proof-of-count: when the brand last froze the views
@@ -2819,6 +2962,7 @@ export default function BrandCreatorPaymentsPage() {
         chosenPayoutMethod={payoutMethod}
         wiseSplit={wiseSplit}
         connectPreview={fundingPreview}
+        railSummary={railSummary}
         loading={fundingPreviewLoading}
         previewError={previewError}
         driftMessage={driftMessage}

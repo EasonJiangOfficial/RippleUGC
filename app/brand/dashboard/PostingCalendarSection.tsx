@@ -40,14 +40,20 @@ import {
 interface PostingCalendarSectionProps {
   /**
    * Month-calendar API endpoint. Defaults to the brand dashboard's route; the
-   * community dashboard passes `/api/community/posting-calendar`. Both serve
-   * the identical {@link MonthCalendarData} shape.
+   * community dashboard passes `/api/community/posting-calendar`, the creator
+   * dashboard `/api/dashboard/posting-calendar`. All serve the identical
+   * {@link MonthCalendarData} shape.
    */
   endpoint?: string;
+  /** Title-block heading — the creator dashboard reframes the org copy
+   *  ("Your Videos Calendar"); layout/behavior identical (parity rule:
+   *  per-surface differences are copy/accent + data scope only). */
+  title?: string;
 }
 
 export function PostingCalendarSection({
   endpoint = "/api/brand/posting-calendar",
+  title = "All Creators Videos Calendar",
 }: PostingCalendarSectionProps = {}) {
   const [month, setMonth] = useState<string>(() => currentUtcMonthKey());
   const [data, setData] = useState<MonthCalendarData | null>(null);
@@ -137,7 +143,7 @@ export function PostingCalendarSection({
       {/* Title block — the Bloss-style heading for the month browser. */}
       <div className="mb-4">
         <h4 className="text-sm font-semibold text-themed">
-          All Creators Videos Calendar
+          {title}
         </h4>
         <p className="mt-0.5 text-xs text-themed-dim">
           Browse month-by-month across all tracked history

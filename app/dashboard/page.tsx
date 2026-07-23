@@ -31,6 +31,25 @@ const CampaignViewsChart = dynamic(
     ),
   },
 );
+
+// The PORTED brand/community analytics bands (cadence calendar · earnings ·
+// platform-mix trio), creator-scoped — lazy like the leader dashboards'
+// chart bundles so recharts stays off the initial paint.
+const CreatorAnalyticsBands = dynamic(
+  () =>
+    import("./CreatorAnalyticsBands").then((m) => m.CreatorAnalyticsBands),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="space-y-5">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="chart-card skeleton-shimmer h-[320px]" />
+          <div className="chart-card skeleton-shimmer h-[320px]" />
+        </div>
+      </div>
+    ),
+  },
+);
 import {
   CalendarClock,
   CheckCircle2,
@@ -702,85 +721,91 @@ export default function DashboardPage() {
           )}
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
-        {showRefreshControls && (
-          <div className="flex items-center gap-3">
-            {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
-            <div className="relative">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={handleRefresh}
-                isLoading={isRefreshing}
-                // Gray out + block when the plan can't refresh (Free = 0/day) or a
-                // refresh is in flight. Previously the button had no disabled prop,
-                // so a Free user could click it and consume a refresh.
-                disabled={isRefreshing || !data?.canRefresh}
-                title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
-                data-tutorial="refresh-views"
-              >
-                <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
-                  <RefreshCw className="h-4 w-4" />
-                </motion.span>
-                Refresh Views
-              </Button>
-              {showRefreshPulse && (
-                <motion.span
-                  className="absolute inset-0 rounded-lg border-2 border-emerald-400"
-                  initial={{ opacity: 0.8, scale: 1 }}
-                  animate={{ opacity: 0, scale: 1.5 }}
-                  transition={{ duration: 0.6 }}
-                  onAnimationComplete={() => setShowRefreshPulse(false)}
-                />
-              )}
-            </div>
-            <span className="text-xs text-themed-dim">
-              {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
-            </span>
+        {/* ONE control row (owner: "This is too cramped. Move the time
+            selector to the same row as the button"): the page-level analytics
+            range selector and the Refresh Views button SHARE the row —
+            selector first, action button on the trailing edge. `flex-wrap`
+            collapses the cluster gracefully on narrow widths. The range
+            selector drives every windowed card on the page; All time is the
+            default. Hidden in focus mode (the analytics are too) — but NOT
+            while impersonating (the leader sees the creator's full
+            dashboard). */}
+        {(showRefreshControls || !gated) && (
+          <div className="flex flex-wrap items-center justify-start gap-3 sm:justify-end">
+            {!gated && (
+              <SegmentedTabs
+                options={DASHBOARD_RANGE_TABS}
+                value={rangeKey}
+                onChange={handleRangeChange}
+                ariaLabel="Analytics range"
+                disabled={isRangeLoading}
+              />
+            )}
+            {showRefreshControls && (
+              <div className="flex items-center gap-3">
+                {/* Bell moved to the global AppLayout header (owner 2026-07-02). */}
+                <div className="relative">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={handleRefresh}
+                    isLoading={isRefreshing}
+                    // Gray out + block when the plan can't refresh (Free = 0/day) or a
+                    // refresh is in flight. Previously the button had no disabled prop,
+                    // so a Free user could click it and consume a refresh.
+                    disabled={isRefreshing || !data?.canRefresh}
+                    title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
+                    data-tutorial="refresh-views"
+                  >
+                    <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
+                      <RefreshCw className="h-4 w-4" />
+                    </motion.span>
+                    Refresh Views
+                  </Button>
+                  {showRefreshPulse && (
+                    <motion.span
+                      className="absolute inset-0 rounded-lg border-2 border-emerald-400"
+                      initial={{ opacity: 0.8, scale: 1 }}
+                      animate={{ opacity: 0, scale: 1.5 }}
+                      transition={{ duration: 0.6 }}
+                      onAnimationComplete={() => setShowRefreshPulse(false)}
+                    />
+                  )}
+                </div>
+                <span className="text-xs text-themed-dim">
+                  {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
+                </span>
+              </div>
+            )}
           </div>
         )}
-        {/* Page-level analytics time frame (owner: "add a selector for time
-            frame, 1d, 1 week, 2weeks, 1 month, custom … it toggles all the
-            analytics") — the same pill row + custom picker pattern as the
-            Top-videos card, now driving every windowed card on the page.
-            All time is the default (the page loads with today's unchanged
-            numbers). Hidden in focus mode (the analytics are too) — but NOT
-            while impersonating (the leader sees the creator's full dashboard). */}
-        {!gated && (
+        {/* Custom range picker — drops to its own line under the control row
+            only while the Custom preset is active. */}
+        {!gated && rangeKey === "custom" && (
           <div className="flex flex-col items-start gap-1.5 sm:items-end">
-            <SegmentedTabs
-              options={DASHBOARD_RANGE_TABS}
-              value={rangeKey}
-              onChange={handleRangeChange}
-              ariaLabel="Analytics range"
+            <CustomRangePicker
+              start={customStart}
+              end={customEnd}
+              onStart={(v) =>
+                applyRangeParams({
+                  range: "custom",
+                  customStart: v,
+                  customEnd,
+                })
+              }
+              onEnd={(v) =>
+                applyRangeParams({
+                  range: "custom",
+                  customStart,
+                  customEnd: v,
+                })
+              }
               disabled={isRangeLoading}
             />
-            {rangeKey === "custom" && (
-              <>
-                <CustomRangePicker
-                  start={customStart}
-                  end={customEnd}
-                  onStart={(v) =>
-                    applyRangeParams({
-                      range: "custom",
-                      customStart: v,
-                      customEnd,
-                    })
-                  }
-                  onEnd={(v) =>
-                    applyRangeParams({
-                      range: "custom",
-                      customStart,
-                      customEnd: v,
-                    })
-                  }
-                  disabled={isRangeLoading}
-                />
-                {customPending && (
-                  <p className="text-xs text-themed-dim">
-                    Pick a start and end date to filter your analytics.
-                  </p>
-                )}
-              </>
+            {customPending && (
+              <p className="text-xs text-themed-dim">
+                Pick a start and end date to filter your analytics.
+              </p>
             )}
           </div>
         )}
@@ -1072,6 +1097,14 @@ export default function DashboardPage() {
         </motion.div>
       </div>
 
+      {/* ── Ported analytics bands (owner: "bring them over… only for the
+          creator and their metrics instead") ──
+          The SHARED CadenceCard ("Your Videos Calendar" ↔ bars) +
+          EarningsCard + ContentSection platform-mix trio, creator-scoped via
+          /api/dashboard/analytics-bands + /api/dashboard/posting-calendar.
+          Keyed by refreshNonce so a manual Refresh re-pulls them. */}
+      <CreatorAnalyticsBands key={`bands-${refreshNonce}`} />
+
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
           The SHARED brand/community sections — NOT creator-custom modules —
           rerouted to the creator-scoped endpoints (/api/dashboard/top-videos,
@@ -1099,6 +1132,15 @@ export default function DashboardPage() {
             // brand/community dashboards omit this prop and keep their tabs.
             controlledRange={topVideosControlled}
             scopeLabel="across your accounts"
+            // Self-heal rung for rows the API serves with NO thumbnail URL
+            // (legacy null-mediaUrl syncs — the API's own /api/thumbnail URL
+            // only exists when a mediaUrl is stored). The org-scope guard on
+            // /api/thumbnail admits the creator (own post) AND a leader under
+            // View-as, so one route covers both sessions. Brand-dashboard
+            // parity: without this rung those rows placeholder forever.
+            thumbnailHealUrl={(postId) =>
+              `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
+            }
           />
 
           {/* Latest Posts — the creator's newest posts (postedAt desc), NOT
@@ -1109,6 +1151,9 @@ export default function DashboardPage() {
             key={`lp-${refreshNonce}`}
             fetchLatestPosts={fetchLatestPosts}
             subtitle="Your newest posts · cross-platform copies listed separately"
+            thumbnailHealUrl={(postId) =>
+              `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
+            }
           />
         </div>
       </motion.div>
