@@ -1,9 +1,10 @@
 /**
  * GET /api/brand/pay-cycles/[id]/funding-preview — a READ-ONLY preview of what
- * closing THIS cycle actually does, keyed on the SAME `resolvePayoutRoute` the
- * close path uses (Codex F1). Feeds the close-confirm modal so its copy tracks the
- * RESOLVED route — not the brand's chosen `brandPayoutMethod` alone. Performs NO
- * write, funds nothing, locks nothing.
+ * closing THIS cycle actually does, keyed on the SAME per-creator partition
+ * (lib/payout/rail-resolution.ts) the close path uses. Feeds the close-confirm
+ * modal so its copy tracks the RESOLVED route — rail + auto payout are set ONLY
+ * per creator (owner ruling, 2026-07-23; there is no brand-level default).
+ * Performs NO write, funds nothing, locks nothing.
  *
  * Response is discriminated by `route`:
  *  - { route: "CONNECT", breakdown, totalDebitCents } — the brand-borne Stripe fee
@@ -18,10 +19,12 @@
  *    ONLY balance check ran AFTER the cycle closed (wise-batch.ts's pre-flight), so
  *    a successful close could pay nobody — this surfaces the same observation
  *    BEFORE the brand confirms.
- *  - { route: "LEGACY_MANUAL", chosenMethod, ... } — the brand CHOSE a rail whose
- *    prerequisites lapsed (kill switch off / integration disconnected / no Connect
- *    funding), so this close pays NOBODY automatically. The modal shows a warning
- *    instead of the auto-pay promise.
+ *  - { route: "LEGACY_MANUAL", ... } — no payable creator resolved to an active
+ *    lane: unset rail, auto payout off, or a chosen rail's prerequisites lapsed
+ *    (kill switch off / integration disconnected / no Connect funding), so this
+ *    close pays NOBODY automatically. `railSummary` (below) carries the honest
+ *    per-reason breakdown; the modal shows a warning instead of the auto-pay
+ *    promise.
  *
  * Auth:
  *  - requireBrandSession — the caller's brand;
@@ -101,14 +104,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 
   // Per-creator rails: the preview resolves the SAME per-creator partition the
-  // close will — facts (kill switches, launch gate, prerequisites) + per-creator
-  // overrides (BrandMembership) + the payable entries — so the modal's split
-  // summary and the close-time freeze agree by construction. The derived cycle
-  // route (CONNECT / WISE_BATCH / LEGACY_MANUAL / MIXED) replaces the old
-  // brand-level resolvePayoutRoute here; for a no-override brand it is
-  // byte-identical to that resolver's decision.
+  // close will — facts (kill switches, launch gate, prerequisites) + each
+  // creator's OWN rail/auto-payout setting (BrandMembership; no brand-level
+  // fallback) + the payable entries — so the modal's split summary and the
+  // close-time freeze agree by construction.
   const facts = await resolveRailFacts(brandId!);
-  const chosenMethod = facts.brandDefault;
 
   // The payable universe (positive, attached, non-self) — the partition's input.
   // For an OPEN cycle these are the in-memory preview entries; for CLOSED/PAID
@@ -181,10 +181,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     }
 
     // The per-rail SPLIT SUMMARY the close-confirm modal renders ("N via Wise,
-    // N via Stripe, N manual (auto payout off)"). wise/stripe count creators the
-    // lanes WILL actually pay; manualCount is everyone else with positive pay
-    // (manual-rail, gate-fallen, lane-ineligible, auto-payout-off); autoOffCount
-    // is the auto-payout-off subset of manualCount.
+    // N via Stripe, N manual (no payout method set)"). wise/stripe count creators
+    // the lanes WILL actually pay; manualCount is everyone else with positive pay
+    // (unset, auto-payout-off, or a chosen rail whose lane isn't ready);
+    // unsetCount/autoOffCount are the honest, disjoint sub-reasons within
+    // manualCount so the modal can name WHY instead of a generic "manual".
     const wisePaidCount =
       (route === "WISE_BATCH" || route === "MIXED") && split
         ? split.eligibleCount
@@ -198,6 +199,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         payableEntries.length - wisePaidCount - stripePaidCount,
       ),
       autoOffCount: partition.autoOff.length,
+      unsetCount: partition.unset.length,
     };
 
     if (route === "CONNECT") {
@@ -248,13 +250,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
       });
     }
 
-    // LEGACY_MANUAL — no lane is active (rail prerequisites unmet, or auto payout
-    // off for everyone). Carry the chosen method so the modal names the right
-    // unavailability, plus the split so a WISE-chosen brand still sees who WOULD
-    // have been Wise-payable.
+    // LEGACY_MANUAL — no lane is active (unset rail, auto payout off, or a
+    // chosen rail's prerequisites unmet for everyone). No single "chosen
+    // method" names this anymore — each manual creator may be manual for a
+    // DIFFERENT reason (per-creator rails, no brand-level default) — so
+    // `railSummary` (unsetCount / autoOffCount / manualCount) carries the
+    // honest breakdown instead. `split` rides along so a Wise-eligible-looking
+    // brand still sees who WOULD have been Wise-payable.
     return NextResponse.json({
       route: "LEGACY_MANUAL",
-      chosenMethod,
       ...split,
       railSummary,
     });

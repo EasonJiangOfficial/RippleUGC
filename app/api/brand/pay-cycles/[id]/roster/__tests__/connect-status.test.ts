@@ -163,19 +163,24 @@ describe("roster connectStatus — flag ON", () => {
 });
 
 /**
- * SERVER-SIDE pin (owner, both ways) of the payout-warning precedence the UI
- * tests assert against a mocked response: the roster route itself must send
- * `payoutRail.warning: null` for a creator whose EFFECTIVE auto payout is OFF —
- * even when the Stripe lane is ready and the creator is genuinely un-onboarded —
- * and the targeted `STRIPE_NOT_ONBOARDED` for that same creator once auto
- * payout is effectively ON. (PaymentsCreatorRoster.test.tsx pins the rendering;
- * this pins the derivation at the decision layer.)
+ * SERVER-SIDE pin (owner ruling, 2026-07-23 — per-creator ONLY, no brand-level
+ * default) of the payout-warning precedence the UI tests assert against a
+ * mocked response: the roster route itself must send `payoutRail.warning: null`
+ * for a creator with NO rail set at all ("Not set" — checked FIRST, before auto
+ * payout even matters), `null` for a creator whose EFFECTIVE auto payout is
+ * OFF (even when a rail IS set and the creator is genuinely un-onboarded), and
+ * the targeted `STRIPE_NOT_ONBOARDED` only once BOTH the rail AND auto payout
+ * are explicitly set. (PaymentsCreatorRoster.test.tsx pins the rendering; this
+ * pins the derivation at the decision layer.)
  */
-describe("roster payoutRail warning precedence — server pin, both ways", () => {
-  const membershipRow = (autoPayoutOverride: boolean | null) => [
+describe("roster payoutRail warning precedence — server pin, per-creator only", () => {
+  const membershipRow = (
+    payoutRailOverride: "STRIPE_CONNECT" | "WISE" | null,
+    autoPayoutOverride: boolean | null,
+  ) => [
     {
       creatorId: "creator-new",
-      payoutRailOverride: null,
+      payoutRailOverride,
       autoPayoutOverride,
       creator: { id: "creator-new", name: "New", image: null },
     },
@@ -195,9 +200,23 @@ describe("roster payoutRail warning precedence — server pin, both ways", () =>
     mocks.prisma.payoutTransfer.findMany.mockResolvedValue([]);
   });
 
-  it("effective auto payout OFF → warning is null (zero provider warnings) despite an un-onboarded creator on a ready Stripe lane", async () => {
+  it("MUTATION PIN: NO rail set at all → effectiveRail null, warning null (the 'Not set' state) — never inherits STRIPE_CONNECT", async () => {
     mocks.prisma.brandMembership.findMany.mockResolvedValue(
-      membershipRow(false),
+      membershipRow(null, null),
+    );
+    const { GET } = await loadRoute(true);
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const c = body.creators[0];
+    expect(c.payoutRail.effectiveRail).toBeNull();
+    expect(c.payoutRail.effectiveAutoPayout).toBe(false);
+    expect(c.payoutRail.warning).toBeNull();
+  });
+
+  it("rail set, effective auto payout OFF → warning is null (zero provider warnings) despite an un-onboarded creator on a ready Stripe lane", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue(
+      membershipRow("STRIPE_CONNECT", false),
     );
     const { GET } = await loadRoute(true);
     const res = await GET(req(), params());
@@ -210,8 +229,10 @@ describe("roster payoutRail warning precedence — server pin, both ways", () =>
     expect(c.payoutRail.warning).toBeNull();
   });
 
-  it("effective auto payout ON (inherited default) → the targeted STRIPE_NOT_ONBOARDED warning for the effective rail", async () => {
-    mocks.prisma.brandMembership.findMany.mockResolvedValue(membershipRow(null));
+  it("rail set AND auto payout explicitly ON → the targeted STRIPE_NOT_ONBOARDED warning for the effective rail", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue(
+      membershipRow("STRIPE_CONNECT", true),
+    );
     const { GET } = await loadRoute(true);
     const res = await GET(req(), params());
     expect(res.status).toBe(200);

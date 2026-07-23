@@ -476,6 +476,53 @@ describe("railSplitSummaryLine", () => {
     ).toBe("2 creators remain for manual payout.");
   });
 
+  // Owner ruling (2026-07-23): rail + auto payout are per-creator only — a
+  // creator with NO rail set at all is a DISTINCT, honest reason from
+  // "auto payout off".
+  it("MUTATION PIN: names the 'no payout method set' subset when unset creators account for the WHOLE manual bucket", () => {
+    expect(
+      railSplitSummaryLine({
+        wiseCount: 0,
+        stripeCount: 0,
+        manualCount: 3,
+        unsetCount: 3,
+      }),
+    ).toBe("3 creators remain for manual payout (no payout method set).");
+  });
+
+  it("names a PARTIAL unset subset alongside active lanes", () => {
+    expect(
+      railSplitSummaryLine({
+        wiseCount: 0,
+        stripeCount: 2,
+        manualCount: 3,
+        unsetCount: 2,
+      }),
+    ).toBe(
+      "Paying 2 creators via Stripe; 3 remain for manual payout (2 with no payout method set).",
+    );
+  });
+
+  it("itemizes BOTH reasons when unset and auto-off coexist and neither alone accounts for the whole manual bucket", () => {
+    expect(
+      railSplitSummaryLine({
+        wiseCount: 1,
+        stripeCount: 0,
+        manualCount: 5,
+        unsetCount: 2,
+        autoOffCount: 2,
+      }),
+    ).toBe(
+      "Paying 1 creator via Wise; 5 remain for manual payout (2 with no payout method set, 2 with auto payout off).",
+    );
+  });
+
+  it("unsetCount is treated as 0 when absent — no regression for callers that never send it", () => {
+    expect(
+      railSplitSummaryLine({ wiseCount: 0, stripeCount: 2, manualCount: 1 }),
+    ).toBe("Paying 2 creators via Stripe; 1 remains for manual payout.");
+  });
+
   it("nothing to summarize → null", () => {
     expect(
       railSplitSummaryLine({ wiseCount: 0, stripeCount: 0, manualCount: 0 }),

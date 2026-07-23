@@ -195,8 +195,22 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
       { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
-    // Per-creator rails: default = no membership overrides (inherit brand default).
-    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+    // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+    // both fixture creators have EXPLICITLY chosen STRIPE_CONNECT + auto
+    // payout ON, matching what "inherit the STRIPE_CONNECT default" used to
+    // mean — the regression bar for this file's Connect-routing assertions.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-ready",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+      {
+        creatorId: "creator-no-account",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+    ]);
     installDispatchStub();
   });
 
@@ -391,8 +405,22 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       { userId: "creator-ready" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
-    // Per-creator rails: default = no membership overrides (inherit brand default).
-    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+    // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+    // both fixture creators have EXPLICITLY chosen STRIPE_CONNECT + auto
+    // payout ON, matching what "inherit the STRIPE_CONNECT default" used to
+    // mean — the regression bar for this file's Connect-routing assertions.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-ready",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+      {
+        creatorId: "creator-no-account",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+    ]);
     installDispatchStub();
   });
 

@@ -100,7 +100,15 @@ interface RosterCreator {
   payoutRail: {
     override: BrandRail | null;
     autoPayoutOverride: boolean | null;
-    effectiveRail: BrandRail;
+    /**
+     * The creator's OWN rail choice, exactly — no brand-level fallback (owner
+     * ruling, 2026-07-23). null = "Not set": the UI renders an explicit
+     * not-set state instead of an inherited default, and this creator is
+     * ALWAYS in the manual bucket regardless of autoPayoutOverride.
+     */
+    effectiveRail: BrandRail | null;
+    /** true ONLY when autoPayoutOverride === true — null/false both mean
+     *  "not auto-paid" (fail-safe: an unset toggle can never move money). */
     effectiveAutoPayout: boolean;
     warning: PayoutRailWarning | null;
   };
@@ -115,17 +123,20 @@ type PayoutRailWarning =
 
 /**
  * The one actionable prerequisite warning for a creator's effective rail, or
- * null. Effective auto payout OFF short-circuits to null BEFORE any provider
- * check (the creator doesn't need to onboard into any payment platform).
+ * null. No rail set at all ("Not set") short-circuits to null FIRST — there is
+ * nothing to onboard into when no rail is chosen. Effective auto payout OFF
+ * also short-circuits to null BEFORE any provider check (the creator doesn't
+ * need to onboard into any payment platform).
  */
 function derivePayoutRailWarning(args: {
-  effectiveRail: BrandRail;
+  effectiveRail: BrandRail | null;
   effectiveAutoPayout: boolean;
   facts: RailFacts;
   brandWiseConnected: boolean;
   creatorHasWiseEmail: boolean;
   creatorConnectReady: boolean;
 }): PayoutRailWarning | null {
+  if (args.effectiveRail === null) return null;
   if (!args.effectiveAutoPayout) return null;
   if (args.effectiveRail === "WISE") {
     if (!args.facts.wiseLaneReady) {
@@ -323,13 +334,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const creators: RosterCreator[] = memberships.map((m, i) => {
     const entry = entryByCreator.get(m.creatorId);
     const fresh = freshnessByCreator.get(m.creatorId);
-    // Per-creator payout resolution: override ?? brand default, auto payout
-    // resolved FIRST (an effective-off creator shows ZERO provider warnings).
+    // Per-creator payout resolution: the creator's OWN setting, exactly — no
+    // brand-level fallback (owner ruling, 2026-07-23). null rail = "Not set"
+    // (always manual); auto payout is true ONLY when explicitly true.
     const override = m.payoutRailOverride ?? null;
     const autoPayoutOverride = m.autoPayoutOverride ?? null;
-    const effectiveRail = override ?? railFacts.brandDefault;
-    const effectiveAutoPayout =
-      autoPayoutOverride ?? railFacts.autoPayoutDefault;
+    const effectiveRail = override;
+    const effectiveAutoPayout = autoPayoutOverride === true;
     const base = {
       id: m.creator.id,
       name: m.creator.name,

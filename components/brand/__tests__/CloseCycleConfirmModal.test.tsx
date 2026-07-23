@@ -14,7 +14,6 @@ function baseProps(overrides: Record<string, unknown> = {}) {
     isOpen: true,
     cycleTotalOwed: 100,
     route: "WISE_BATCH" as const,
-    chosenPayoutMethod: "WISE",
     wiseSplit: {
       wiseEligibleTotalCents: 10000,
       eligibleCount: 2,
@@ -201,7 +200,6 @@ describe("CloseCycleConfirmModal — MIXED (per-creator rails)", () => {
   const mixedProps = (over: Record<string, unknown> = {}) =>
     baseProps({
       route: "MIXED" as const,
-      chosenPayoutMethod: "STRIPE_CONNECT",
       connectPreview: {
         breakdown: {
           creatorAmountCents: 100_000,
@@ -305,13 +303,13 @@ describe("CloseCycleConfirmModal — MIXED (per-creator rails)", () => {
       <CloseCycleConfirmModal
         {...baseProps({
           route: "LEGACY_MANUAL" as const,
-          chosenPayoutMethod: "STRIPE_CONNECT",
           wiseSplit: null,
           railSummary: {
             wiseCount: 0,
             stripeCount: 0,
             manualCount: 6,
             autoOffCount: 6,
+            unsetCount: 0,
           },
         })}
       />,
@@ -320,5 +318,60 @@ describe("CloseCycleConfirmModal — MIXED (per-creator rails)", () => {
     expect(
       screen.queryByText(/currently unavailable/),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/No payout method is set/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("LEGACY_MANUAL with everyone UNSET names 'no payout method set' (owner ruling, 2026-07-23) — not auto-off, not a false 'rail unavailable'", () => {
+    render(
+      <CloseCycleConfirmModal
+        {...baseProps({
+          route: "LEGACY_MANUAL" as const,
+          wiseSplit: null,
+          railSummary: {
+            wiseCount: 0,
+            stripeCount: 0,
+            manualCount: 3,
+            autoOffCount: 0,
+            unsetCount: 3,
+          },
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(/No payout method is set for these creators\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Auto payout is turned off/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/currently unavailable/)).not.toBeInTheDocument();
+    // The split summary itself uses the honest "(no payout method set)" copy.
+    expect(
+      screen.getByText("3 creators remain for manual payout (no payout method set)."),
+    ).toBeInTheDocument();
+  });
+
+  it("LEGACY_MANUAL with a residual unnamed reason (no unset/auto-off dominates) falls back to the generic 'currently unavailable' copy, never naming one specific rail", () => {
+    render(
+      <CloseCycleConfirmModal
+        {...baseProps({
+          route: "LEGACY_MANUAL" as const,
+          wiseSplit: null,
+          railSummary: {
+            wiseCount: 0,
+            stripeCount: 0,
+            manualCount: 2,
+            autoOffCount: 0,
+            unsetCount: 0,
+          },
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /Their chosen payout method is currently unavailable/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Auto payout is turned off/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No payout method is set/)).not.toBeInTheDocument();
   });
 });

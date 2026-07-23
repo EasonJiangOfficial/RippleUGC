@@ -2,14 +2,22 @@
  * Per-creator payout rail resolution — the SINGLE source of truth for which money
  * lane each creator's payment takes when a cycle closes.
  *
- * Model (owner-approved, 2026-07-22):
- *   effective rail = BrandMembership.payoutRailOverride ?? User.brandPayoutMethod
- * then each payment is gated by ITS rail's full prerequisites exactly as the
- * rail-level gates work (Wise: wiseAutoBatchEnabled kill switch + a CONNECTED Wise
- * integration; Stripe: stripeConnectEnabled kill switch + a usable ACTIVE funding
- * source). A payment whose rail's prerequisites fail falls to LEGACY_MANUAL —
- * identical semantics to the pre-existing cycle-level fallback, just per payment.
- * A disabled lane NEVER reroutes money to the other rail.
+ * Model (owner ruling, 2026-07-23 — per-creator ONLY, no brand-level default):
+ *   effective rail = BrandMembership.payoutRailOverride, exactly — no fallback.
+ *   effective auto payout = BrandMembership.autoPayoutOverride === true, exactly —
+ *     no fallback (null/false both mean "not auto-paid").
+ * A creator with NO rail set (null) is manual REGARDLESS of auto payout, and a
+ * creator with no auto-payout override is manual REGARDLESS of rail — both fail
+ * safe (an unset field can only mean LESS money moves automatically, never more).
+ * Once BOTH are set, the payment is gated by ITS rail's full prerequisites exactly
+ * as the rail-level gates work (Wise: wiseAutoBatchEnabled kill switch + a
+ * CONNECTED Wise integration; Stripe: stripeConnectEnabled kill switch + a usable
+ * ACTIVE funding source). A payment whose rail's prerequisites fail falls to
+ * LEGACY_MANUAL. A disabled lane NEVER reroutes money to the other rail.
+ *
+ * `User.brandPayoutMethod` / `User.brandAutoPayoutEnabled` are VESTIGIAL — the
+ * columns are kept (zero-risk, no migration) but nothing in this module reads
+ * them anymore. There is no brand-level default to inherit.
  *
  * The pure core (resolveCreatorRail / partitionCreatorsByRail / deriveCycleRoute)
  * is deliberately I/O-free so the close tx, the funding preview, and the roster UI
@@ -46,22 +54,18 @@ export type CycleRoute = "CONNECT" | "WISE_BATCH" | "LEGACY_MANUAL" | "MIXED";
 /**
  * The cycle-level lane-readiness facts, captured ONCE per resolution (fresh
  * kill-switch reads — money seam) and shared by every creator's rail decision.
+ * No brand-level rail/auto-payout default lives here anymore (owner ruling,
+ * 2026-07-23) — only the two lanes' READINESS, which every creator's OWN rail
+ * choice is gated against.
  */
 export interface RailFacts {
-  brandDefault: BrandRail;
-  /**
-   * Brand-level "Auto payout" default (`User.brandAutoPayoutEnabled`). Effective
-   * per creator = autoPayout override ?? this; effective FALSE forces the manual
-   * bucket BEFORE any rail prerequisite is evaluated.
-   */
-  autoPayoutDefault: boolean;
   /** stripeConnectEnabled (fresh) && a usable ACTIVE Connect funding source. */
   connectLaneReady: boolean;
   /** wiseAutoBatchEnabled (fresh) && a CONNECTED Wise integration (status live). */
   wiseLaneReady: boolean;
 }
 
-/** A creator's brand-set payout prefs (BrandMembership overrides; null = inherit). */
+/** A creator's payout prefs (BrandMembership fields; null = not set — manual). */
 export interface CreatorRailPrefs {
   rail?: BrandRail | null;
   autoPayout?: boolean | null;
@@ -71,34 +75,47 @@ export interface CreatorRailPrefs {
 export interface RailPartition {
   connect: string[];
   wise: string[];
-  /** Manual because the resolved rail's prerequisites are unmet (lane not ready). */
+  /** Manual because a rail IS set and auto payout is ON, but that rail's
+   *  prerequisites are unmet (lane not ready). */
   manual: string[];
   /**
-   * Manual because the creator's EFFECTIVE auto payout is OFF (owner toggle) —
-   * resolved BEFORE any rail gating, so these creators never even evaluate
-   * Wise/Stripe prerequisites. Disjoint from `manual`; the close treats
-   * `manual ∪ autoOff` as the manual-payout bucket, the confirm-modal summary
-   * reports them separately ("N manual (auto payout off)").
+   * Manual because a rail IS set but the creator's OWN auto-payout toggle is
+   * OFF (or was never turned on) — resolved BEFORE any rail gating, so these
+   * creators never even evaluate Wise/Stripe prerequisites. Disjoint from
+   * `manual` and `unset`; the confirm-modal summary reports it separately
+   * ("N manual (auto payout off)").
    */
   autoOff: string[];
+  /**
+   * Manual because the creator has NO rail set at all — regardless of their
+   * auto-payout toggle. Disjoint from `manual` and `autoOff`; checked FIRST
+   * (no rail ⇒ nothing else about this creator is even consulted). The
+   * confirm-modal summary reports it separately ("N manual (no payout method
+   * set)").
+   */
+  unset: string[];
 }
 
 /**
- * Pure per-creator rail decision:
- *   1. effective auto payout = prefs.autoPayout ?? brand default — OFF ⇒
- *      LEGACY_MANUAL immediately (no provider prerequisite is consulted);
- *   2. effective rail = prefs.rail ?? brand default, gated by that rail's lane
- *      readiness. A not-ready lane forces LEGACY_MANUAL for exactly this
- *      creator — never a silent reroute to the other rail.
+ * Pure per-creator rail decision — the creator's OWN setting, exactly, no
+ * brand-level fallback (owner ruling, 2026-07-23):
+ *   1. no rail set (null/undefined) ⇒ LEGACY_MANUAL immediately;
+ *   2. effective auto payout = prefs.autoPayout === true (null/false ⇒ NOT
+ *      auto-paid) ⇒ OFF forces LEGACY_MANUAL before any provider prerequisite
+ *      is consulted;
+ *   3. the chosen rail is gated by that rail's lane readiness. A not-ready
+ *      lane forces LEGACY_MANUAL for exactly this creator — never a silent
+ *      reroute to the other rail.
  */
 export function resolveCreatorRail(
   prefs: CreatorRailPrefs | null | undefined,
   facts: RailFacts,
 ): EffectiveLane {
-  const autoPayout = prefs?.autoPayout ?? facts.autoPayoutDefault;
+  const rail = prefs?.rail ?? null;
+  if (rail === null) return "LEGACY_MANUAL";
+  const autoPayout = prefs?.autoPayout === true;
   if (!autoPayout) return "LEGACY_MANUAL";
-  const chosen = prefs?.rail ?? facts.brandDefault;
-  if (chosen === "WISE") {
+  if (rail === "WISE") {
     return facts.wiseLaneReady ? "WISE_BATCH" : "LEGACY_MANUAL";
   }
   return facts.connectLaneReady ? "CONNECT" : "LEGACY_MANUAL";
@@ -106,8 +123,8 @@ export function resolveCreatorRail(
 
 /**
  * Partition a cycle's payable creators into the lanes. Preserves input order
- * inside each lane; every creator lands in exactly one lane (autoOff and manual
- * are disjoint).
+ * inside each lane; every creator lands in exactly one lane (unset, autoOff,
+ * and manual are pairwise disjoint).
  */
 export function partitionCreatorsByRail(
   creatorIds: readonly string[],
@@ -119,10 +136,16 @@ export function partitionCreatorsByRail(
     wise: [],
     manual: [],
     autoOff: [],
+    unset: [],
   };
   for (const creatorId of creatorIds) {
     const prefs = prefsByCreator.get(creatorId) ?? null;
-    const autoPayout = prefs?.autoPayout ?? facts.autoPayoutDefault;
+    const rail = prefs?.rail ?? null;
+    if (rail === null) {
+      partition.unset.push(creatorId);
+      continue;
+    }
+    const autoPayout = prefs?.autoPayout === true;
     if (!autoPayout) {
       partition.autoOff.push(creatorId);
       continue;
@@ -139,29 +162,33 @@ export function partitionCreatorsByRail(
  * Derive the CYCLE-level route from the partition:
  *  - both auto lanes populated → MIXED;
  *  - exactly one auto lane populated → that lane's route;
- *  - no auto-lane creators → the brand default rail's OWN resolution (byte-compat
- *    with the pre-per-creator behaviour: an empty/zero-eligible cycle on a ready
- *    default rail still closes as that rail's zero-eligible route, and an unready
- *    default rail still closes LEGACY_MANUAL).
+ *  - no auto-lane creators → LEGACY_MANUAL, unconditionally. There is no
+ *    brand-level default rail to fall back on (owner ruling, 2026-07-23) — a
+ *    cycle with zero creators on an active lane pays nobody automatically,
+ *    full stop.
  */
 export function deriveCycleRoute(
   partition: Pick<RailPartition, "connect" | "wise">,
-  facts: RailFacts,
+  _facts: RailFacts,
 ): CycleRoute {
   const hasConnect = partition.connect.length > 0;
   const hasWise = partition.wise.length > 0;
   if (hasConnect && hasWise) return "MIXED";
   if (hasConnect) return "CONNECT";
   if (hasWise) return "WISE_BATCH";
-  return resolveCreatorRail(null, facts);
+  return "LEGACY_MANUAL";
 }
 
 /**
  * Capture the lane-readiness facts ONCE (fresh kill-switch reads — the money
- * seam). BOTH lanes are always evaluated: any creator may override to either
- * rail, so neither lane's readiness can be skipped on the brand default alone.
- * (Evaluation is not dependence: the Wise lane's OUTCOME is still never a
- * function of stripeConnectEnabled, and vice versa.)
+ * seam). BOTH lanes are always evaluated: any creator may set either rail, so
+ * neither lane's readiness can be skipped. (Evaluation is not dependence: the
+ * Wise lane's OUTCOME is still never a function of stripeConnectEnabled, and
+ * vice versa.)
+ *
+ * Deliberately does NOT read `User.brandPayoutMethod` / `brandAutoPayoutEnabled`
+ * (owner ruling, 2026-07-23) — those columns are vestigial; there is no
+ * brand-level default for this function to surface.
  *
  * Each lane's predicate + short-circuit order is byte-identical to the
  * pre-existing single-rail `resolvePayoutRoute`:
@@ -172,11 +199,6 @@ export function deriveCycleRoute(
  *             keeps creds but flips status).
  */
 export async function resolveRailFacts(brandId: string): Promise<RailFacts> {
-  const brand = await prisma.user.findUnique({
-    where: { id: brandId },
-    select: { brandPayoutMethod: true, brandAutoPayoutEnabled: true },
-  });
-
   // CONNECT lane (never launch-gated): toggle → funding probe.
   const connectLaneReady = (await getStripeConnectEnabled({ fresh: true }))
     ? await brandHasUsableConnectFundingSource(brandId)
@@ -196,21 +218,17 @@ export async function resolveRailFacts(brandId: string): Promise<RailFacts> {
     wiseLaneReady = integration !== null;
   }
 
-  return {
-    brandDefault: brand?.brandPayoutMethod ?? "STRIPE_CONNECT",
-    // Back-compat: a missing brand row (defensive) keeps auto payout ON —
-    // existing behaviour, and the column default is true.
-    autoPayoutDefault: brand?.brandAutoPayoutEnabled ?? true,
-    connectLaneReady,
-    wiseLaneReady,
-  };
+  return { connectLaneReady, wiseLaneReady };
 }
 
 /**
- * Load the per-creator payout prefs (rail override + auto-payout override) for
+ * Load the per-creator payout prefs (rail + auto-payout, set directly on the
+ * membership — there is no brand-level default to "override") for
  * `creatorIds` under `db` (pass a tx to read INSIDE the close's boundary-locked
- * transaction). Creators without a BrandMembership row — or with both overrides
- * null — inherit the brand defaults (absent from the map).
+ * transaction). Creators without a BrandMembership row — or with both fields
+ * null — are absent from the map; `resolveCreatorRail`/`partitionCreatorsByRail`
+ * treat a missing entry identically to `{ rail: null, autoPayout: null }`
+ * (unset ⇒ manual).
  */
 export async function loadRailOverrides(
   brandId: string,

@@ -74,11 +74,17 @@ type ConnectChipStatus =
   | "paid_to_bank"
   | "failed";
 
-/** Per-creator payout rail + auto-payout resolution (owner feature 2026-07-22). */
+/**
+ * Per-creator payout rail + auto-payout resolution (owner feature 2026-07-22;
+ * per-creator-ONLY ruling 2026-07-23). `effectiveRail` is exactly `override` —
+ * null means "Not set" (no brand-level default to fall back on), and this
+ * creator is ALWAYS manual regardless of `effectiveAutoPayout`.
+ */
 export interface PayoutRailInfo {
   override: "STRIPE_CONNECT" | "WISE" | null;
   autoPayoutOverride: boolean | null;
-  effectiveRail: "STRIPE_CONNECT" | "WISE";
+  effectiveRail: "STRIPE_CONNECT" | "WISE" | null;
+  /** true ONLY when autoPayoutOverride === true. */
   effectiveAutoPayout: boolean;
   warning:
     | "STRIPE_UNAVAILABLE"
@@ -305,36 +311,13 @@ function cycleOptionLabel(cycle: RosterCycleOption): string {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-/**
- * The brand-level payout defaults + handlers, passed from the payments page
- * (which owns the GET/PATCH /api/brand/payout-method state). Renders the
- * "Default payout method" control row above the table — the replacement for
- * the removed PayoutMethodSelector card (owner, 2026-07-22).
- */
-export interface PayoutDefaultsProps {
-  method: "STRIPE_CONNECT" | "WISE";
-  autoPayout: boolean;
-  hasConnectedWise: boolean;
-  hasActiveConnectFunding: boolean;
-  wisePayoutsEnabled: boolean;
-  stripeConnectEnabled: boolean;
-  saving: boolean;
-  error: string;
-  onSelectMethod: (method: "STRIPE_CONNECT" | "WISE") => void;
-  onToggleAutoPayout: (enabled: boolean) => void;
-  onConnectWise: () => void;
-}
-
 interface PaymentsCreatorRosterProps {
   /** The expanded pay cycle that owns this roster. */
   cycle: RosterCycleOption;
-  /** Brand payout defaults row (omitted → the row is hidden, e.g. in tests). */
-  payoutDefaults?: PayoutDefaultsProps;
 }
 
 export function PaymentsCreatorRoster({
   cycle,
-  payoutDefaults,
 }: PaymentsCreatorRosterProps) {
   const { readOnly } = useImpersonation();
   const [roster, setRoster] = useState<RosterResponse | null>(null);
@@ -469,11 +452,11 @@ export function PaymentsCreatorRoster({
     if (refreshSeq.current === seq) setRefreshProgress(null);
   }, [roster, cycle.id, fetchRoster]);
 
-  // Per-creator payout prefs (rail override + auto-payout toggle) — PATCH the
+  // Per-creator payout prefs (rail + auto-payout toggle) — PATCH the
   // membership, then silently refetch so the server recomputes the effective
-  // rail + targeted warning (never duplicated client-side). Selecting the value
-  // that EQUALS the brand default clears the override (null = inherit), so rows
-  // keep following the default unless they genuinely differ.
+  // rail + targeted warning (never duplicated client-side). Rail + auto payout
+  // are set ONLY per creator (owner ruling, 2026-07-23) — there is no brand
+  // default to "clear back to"; every change PATCHes the explicit value.
   const [prefsSavingId, setPrefsSavingId] = useState<string | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const updateCreatorPrefs = useCallback(
@@ -654,88 +637,6 @@ export function PaymentsCreatorRoster({
             </div>
           )}
 
-          {/* ── Brand payout defaults (replaces the removed Payout-method card) ── */}
-          {payoutDefaults && (
-            <div className="mb-3 rounded-lg border border-themed bg-white/40 dark:bg-white/5 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-themed">
-                    Default payout method
-                  </span>
-                  <div
-                    role="group"
-                    aria-label="Default payout method"
-                    className="flex gap-1"
-                  >
-                    {(["STRIPE_CONNECT", "WISE"] as const).map((m) => {
-                      const selected = payoutDefaults.method === m;
-                      const wiseConnectFirst =
-                        m === "WISE" &&
-                        !payoutDefaults.hasConnectedWise &&
-                        !selected;
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          aria-pressed={selected}
-                          disabled={payoutDefaults.saving || readOnly}
-                          onClick={() =>
-                            wiseConnectFirst
-                              ? payoutDefaults.onConnectWise()
-                              : payoutDefaults.onSelectMethod(m)
-                          }
-                          className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                            selected
-                              ? "border-emerald-500/60 bg-emerald-500/15 font-medium text-emerald-600 dark:text-emerald-300"
-                              : "border-themed text-themed-muted hover:text-themed"
-                          }`}
-                        >
-                          {m === "WISE" ? "Wise" : "Stripe"}
-                          {wiseConnectFirst && (
-                            <span className="ml-1 text-themed-dim">
-                              · connect first
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <Toggle
-                  checked={payoutDefaults.autoPayout}
-                  onChange={payoutDefaults.onToggleAutoPayout}
-                  disabled={payoutDefaults.saving || readOnly}
-                  size="sm"
-                  label="Auto payout"
-                />
-                <span className="text-[11px] text-themed-dim">
-                  Applies to creators without their own setting.
-                </span>
-              </div>
-              {payoutDefaults.error && (
-                <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">
-                  {payoutDefaults.error}
-                </p>
-              )}
-              {payoutDefaults.autoPayout &&
-                (payoutDefaults.method === "WISE"
-                  ? !payoutDefaults.hasConnectedWise ||
-                    !payoutDefaults.wisePayoutsEnabled
-                  : !payoutDefaults.hasActiveConnectFunding ||
-                    !payoutDefaults.stripeConnectEnabled) && (
-                  <p className="mt-1.5 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
-                    <AlertTriangle className="h-3 w-3 shrink-0" />
-                    {payoutDefaults.method === "WISE"
-                      ? payoutDefaults.hasConnectedWise
-                        ? "Wise payouts are temporarily disabled — creators on the default will be left for manual payout."
-                        : "Wise isn't connected — creators on the default will be left for manual payout."
-                      : payoutDefaults.hasActiveConnectFunding
-                        ? "Stripe auto-debit is temporarily disabled — creators on the default will be left for manual payout."
-                        : "No active bank funding source — creators on the default will be left for manual payout."}
-                  </p>
-                )}
-            </div>
-          )}
           {prefsError && (
             <p className="mb-2 text-[11px] text-red-600 dark:text-red-400">
               {prefsError}
@@ -776,10 +677,6 @@ export function PaymentsCreatorRoster({
                   const expanded = expandedId === creator.id;
                   const rail = creator.payoutRail;
                   const savingPrefs = prefsSavingId === creator.id;
-                  const defaultRailLabel =
-                    (payoutDefaults?.method ?? rail?.effectiveRail) === "WISE"
-                      ? "Wise"
-                      : "Stripe";
                   return (
                     <Fragment key={creator.id}>
                       <tr
@@ -853,22 +750,20 @@ export function PaymentsCreatorRoster({
                           {rail ? (
                             <select
                               aria-label={`Payout method for ${creator.name ?? "creator"}`}
-                              value={rail.override ?? "DEFAULT"}
+                              value={rail.override ?? "UNSET"}
                               disabled={readOnly || savingPrefs}
                               onChange={(e) => {
                                 const v = e.target.value;
                                 void updateCreatorPrefs(creator.id, {
                                   rail:
-                                    v === "DEFAULT"
+                                    v === "UNSET"
                                       ? null
                                       : (v as "STRIPE_CONNECT" | "WISE"),
                                 });
                               }}
                               className="w-full max-w-[9.5rem] rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed disabled:opacity-50"
                             >
-                              <option value="DEFAULT">
-                                Default ({defaultRailLabel})
-                              </option>
+                              <option value="UNSET">Not set</option>
                               <option value="STRIPE_CONNECT">Stripe</option>
                               <option value="WISE">Wise</option>
                             </select>
@@ -883,16 +778,20 @@ export function PaymentsCreatorRoster({
                           {rail ? (
                             <Toggle
                               checked={rail.effectiveAutoPayout}
-                              onChange={(next) => {
-                                // Equal-to-default clears the override (inherit).
-                                const inheritsTo =
-                                  payoutDefaults?.autoPayout ?? true;
+                              // Auto payout requires a rail (owner ruling,
+                              // 2026-07-23: unset+auto-on is impossible) — the
+                              // toggle is DISABLED, not just visually off,
+                              // until a rail is chosen. Once a rail is set,
+                              // every flip PATCHes the explicit boolean (no
+                              // brand default to "clear back to").
+                              onChange={(next) =>
                                 void updateCreatorPrefs(creator.id, {
-                                  autoPayout:
-                                    next === inheritsTo ? null : next,
-                                });
-                              }}
-                              disabled={readOnly || savingPrefs}
+                                  autoPayout: next,
+                                })
+                              }
+                              disabled={
+                                readOnly || savingPrefs || rail.effectiveRail === null
+                              }
                               size="sm"
                               ariaLabel={`Auto payout for ${creator.name ?? "creator"}`}
                             />

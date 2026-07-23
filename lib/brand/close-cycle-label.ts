@@ -105,21 +105,27 @@ export function manualPayoutRemainderLine(
 /**
  * Per-creator payout rails: the counts of the per-rail SPLIT the funding preview
  * resolved for this close. wise/stripe = creators the lanes WILL actually pay;
- * manual = everyone else with positive pay (manual-rail, prerequisites unmet,
- * lane-ineligible, auto-payout-off); autoOff = the auto-payout-off subset of
- * manual (reported separately so a calculate-only brand sees WHY nobody pays).
+ * manual = everyone else with positive pay (unset rail, prerequisites unmet,
+ * lane-ineligible, auto-payout-off). unsetCount/autoOffCount are the honest,
+ * DISJOINT sub-reasons within manual (reported separately so a brand sees WHY
+ * nobody pays — "no payout method set" vs "auto payout off" vs an unready lane).
  */
 export interface RailSplitSummary {
   wiseCount: number;
   stripeCount: number;
   manualCount: number;
   autoOffCount?: number;
+  /** Creators with NO payout rail set at all (owner ruling, 2026-07-23: rail +
+   *  auto payout are per-creator only, so "unset" is its own honest reason,
+   *  distinct from "auto payout off"). */
+  unsetCount?: number;
 }
 
 /**
  * The one-line per-rail split summary the close-confirm modal renders, e.g.
  *   "Paying 3 creators via Wise and 2 via Stripe; 1 remains for manual payout."
  *   "Paying 2 creators via Stripe; 3 remain for manual payout (auto payout off)."
+ *   "3 manual (no payout method set)."
  * Returns null when there is nothing to summarize (all counts zero) so the
  * caller renders nothing.
  */
@@ -131,6 +137,7 @@ export function railSplitSummaryLine(
   const stripe = Math.max(0, Math.floor(summary.stripeCount || 0));
   const manual = Math.max(0, Math.floor(summary.manualCount || 0));
   const autoOff = Math.max(0, Math.floor(summary.autoOffCount || 0));
+  const unset = Math.max(0, Math.floor(summary.unsetCount || 0));
   if (wise === 0 && stripe === 0 && manual === 0) return null;
 
   const creatorNoun = (n: number) => (n === 1 ? "creator" : "creators");
@@ -141,12 +148,23 @@ export function railSplitSummaryLine(
       paying.length > 0 ? `${stripe} via Stripe` : `${stripe} ${creatorNoun(stripe)} via Stripe`,
     );
 
-  const manualSuffix =
-    autoOff > 0 && autoOff >= manual
-      ? " (auto payout off)"
-      : autoOff > 0
-        ? ` (${autoOff} with auto payout off)`
-        : "";
+  // Honest reason(s) behind the manual bucket. unset (no rail chosen at all)
+  // and autoOff (a rail chosen, toggle off) are disjoint — a reason names
+  // itself ALONE when it accounts for the ENTIRE manual count; otherwise each
+  // nonzero reason is itemized (a residual, unnamed remainder is a chosen
+  // rail whose lane isn't ready — the pre-existing unlabeled case).
+  const reasons: string[] = [];
+  if (unset > 0) {
+    reasons.push(
+      unset >= manual ? "no payout method set" : `${unset} with no payout method set`,
+    );
+  }
+  if (autoOff > 0) {
+    reasons.push(
+      autoOff >= manual ? "auto payout off" : `${autoOff} with auto payout off`,
+    );
+  }
+  const manualSuffix = reasons.length > 0 ? ` (${reasons.join(", ")})` : "";
   const manualPart =
     manual > 0
       ? `${manual} ${manual === 1 ? "remains" : "remain"} for manual payout${manualSuffix}`

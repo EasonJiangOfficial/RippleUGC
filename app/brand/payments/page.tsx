@@ -262,6 +262,8 @@ interface RailSummary {
   stripeCount: number;
   manualCount: number;
   autoOffCount?: number;
+  /** Creators with NO payout rail set at all (owner ruling, 2026-07-23). */
+  unsetCount?: number;
 }
 
 /** The Wise-eligible split carried by a WISE_BATCH / LEGACY_MANUAL preview. */
@@ -280,12 +282,12 @@ interface WiseSplit {
 
 /**
  * The route-discriminated close-confirm funding-preview payload (GET
- * .../funding-preview). `route` mirrors the server's resolvePayoutRoute decision
- * so the modal copy tracks what the close ACTUALLY does, not the chosen method.
+ * .../funding-preview). `route` mirrors the server's per-creator partition
+ * decision so the modal copy tracks what the close ACTUALLY does — there is no
+ * single "chosen method" to fall back on (rail is per-creator only).
  */
 interface FundingPreviewResponse extends Partial<FundingPreview>, Partial<WiseSplit> {
   route?: ResolvedPayoutRoute;
-  chosenMethod?: "STRIPE_CONNECT" | "WISE";
   /** Per-creator rails: the per-rail split counts (every route carries them). */
   railSummary?: RailSummary;
   /** MIXED route: the two lanes' payloads, nested. */
@@ -456,9 +458,12 @@ export default function BrandCreatorPaymentsPage() {
     void refreshConnectAutoPay();
   }, [refreshConnectAutoPay]);
 
-  // Brand's chosen payout rail (STRIPE_CONNECT | WISE) + the prerequisite flags used
-  // to grey each option. Loaded from GET /api/brand/payout-method; the close-confirm
-  // modal branches on it (WISE brands see the Wise copy, not a Stripe fee breakdown).
+  // `User.brandPayoutMethod` is VESTIGIAL for payout ROUTING (owner ruling,
+  // 2026-07-23 — rail is per-creator only, no brand-level default; see
+  // lib/payout/rail-resolution.ts). This state is read ONLY to pick which
+  // funding-SOURCE card BrandFundingSection shows by default (Wise integrations
+  // vs the Stripe ACH bank card) — a display convenience, never a money-routing
+  // decision. Loaded from GET /api/brand/payout-method.
   const [payoutMethod, setPayoutMethod] = useState<"STRIPE_CONNECT" | "WISE">(
     "STRIPE_CONNECT",
   );
@@ -468,11 +473,6 @@ export default function BrandCreatorPaymentsPage() {
   // failed/pending fetch never fabricates an "unavailable" warning.
   const [stripeConnectEnabled, setStripeConnectEnabled] = useState(true);
   const [wisePayoutsEnabled, setWisePayoutsEnabled] = useState(true);
-  const [savingPayoutMethod, setSavingPayoutMethod] = useState(false);
-  const [payoutMethodError, setPayoutMethodError] = useState("");
-  // Per-creator rails: the brand-level "Auto payout" default (owner toggle —
-  // OFF = calculate only, pay by hand). Default true (back-compat).
-  const [autoPayoutDefault, setAutoPayoutDefault] = useState(true);
   // Wise is launched, but a STRIPE_CONNECT brand's funding section shows only its
   // bank card by default (BrandFundingSection). Clicking the unconnected "Connect
   // Wise first" chip reveals the Wise connect card there and scrolls to it — the
@@ -496,7 +496,6 @@ export default function BrandCreatorPaymentsPage() {
         hasActiveConnectFunding?: boolean;
         stripeConnectEnabled?: boolean;
         wisePayoutsEnabled?: boolean;
-        autoPayoutEnabled?: boolean;
       } | null;
       if (!body) return;
       if (body.method === "STRIPE_CONNECT" || body.method === "WISE") {
@@ -507,7 +506,6 @@ export default function BrandCreatorPaymentsPage() {
       // Absent (older server / parse fail) → assume enabled (fail-open on a hint).
       setStripeConnectEnabled(body.stripeConnectEnabled !== false);
       setWisePayoutsEnabled(body.wisePayoutsEnabled !== false);
-      setAutoPayoutDefault(body.autoPayoutEnabled !== false);
     } catch {
       /* leave defaults — the card just shows STRIPE_CONNECT selected */
     }
@@ -515,74 +513,6 @@ export default function BrandCreatorPaymentsPage() {
   useEffect(() => {
     void refreshPayoutMethod();
   }, [refreshPayoutMethod]);
-
-  const savePayoutMethod = useCallback(
-    async (method: "STRIPE_CONNECT" | "WISE") => {
-      if (method === payoutMethod) return;
-      setSavingPayoutMethod(true);
-      setPayoutMethodError("");
-      const previous = payoutMethod;
-      setPayoutMethod(method); // optimistic
-      try {
-        const res = await fetch("/api/brand/payout-method", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ method }),
-        });
-        if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as {
-            error?: string;
-          } | null;
-          setPayoutMethod(previous); // revert on rejection
-          setPayoutMethodError(
-            body?.error ?? "Couldn't save your payout method. Try again.",
-          );
-        }
-      } catch {
-        setPayoutMethod(previous);
-        setPayoutMethodError("Couldn't save your payout method. Try again.");
-      } finally {
-        setSavingPayoutMethod(false);
-      }
-    },
-    [payoutMethod],
-  );
-
-  // Per-creator rails: persist the brand-level "Auto payout" default. Optimistic
-  // with revert-on-rejection, mirroring savePayoutMethod.
-  const saveAutoPayoutDefault = useCallback(
-    async (enabled: boolean) => {
-      if (enabled === autoPayoutDefault) return;
-      setSavingPayoutMethod(true);
-      setPayoutMethodError("");
-      const previous = autoPayoutDefault;
-      setAutoPayoutDefault(enabled); // optimistic
-      try {
-        const res = await fetch("/api/brand/payout-method", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ autoPayout: enabled }),
-        });
-        if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as {
-            error?: string;
-          } | null;
-          setAutoPayoutDefault(previous);
-          setPayoutMethodError(
-            body?.error ?? "Couldn't save the auto-payout setting. Try again.",
-          );
-        }
-      } catch {
-        setAutoPayoutDefault(previous);
-        setPayoutMethodError(
-          "Couldn't save the auto-payout setting. Try again.",
-        );
-      } finally {
-        setSavingPayoutMethod(false);
-      }
-    },
-    [autoPayoutDefault],
-  );
 
   // Payments state
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
@@ -749,23 +679,15 @@ export default function BrandCreatorPaymentsPage() {
     };
   }, [confirmCloseCycle, previewNonce]);
 
-  // Codex F7: the auto-pay signal the "Close Cycle" button label keys on. In the
-  // cycle LIST (no per-cycle preview yet) it's derived from the chosen rail + its
-  // readiness + the kill switch; inside the modal the RESOLVED route (when loaded)
-  // wins. Wise auto-pays when connected AND the Wise kill switch is on; Connect
-  // auto-pays per the funding-source probe (which already folds in its kill switch).
-  // Per-creator rails: a brand-level "Auto payout" OFF means the default lane
-  // dispatches nobody — the list label falls back to the plain "Close Cycle"
-  // (a per-creator ON override can still auto-pay; the modal's resolved route
-  // is authoritative and will show "Close and Pay Cycle" then).
-  const listWillAutoPay =
-    autoPayoutDefault &&
-    (payoutMethod === "WISE"
-      ? hasConnectedWise && wisePayoutsEnabled
-      : connectAutoPay);
-  // §4.1: inside the modal the RESOLVED route + previewed AMOUNTS + balanceState decide the
-  // label / enabled / body via resolveCloseCycleState — that logic now lives in
-  // CloseCycleConfirmModal, so the page only supplies the resolved facts.
+  // Codex F7 → owner ruling 2026-07-23: rail + auto payout are set ONLY per
+  // creator now (no brand-level default), and the LIST view has no per-cycle
+  // preview yet — there is no single brand-wide signal left to guess from
+  // (a cycle could have any mix of per-creator settings). So the list-level
+  // label always stays the fail-safe "Close Cycle" placeholder; the modal's
+  // SERVER-RESOLVED route (fetched the moment it opens) is the only
+  // authoritative "Close and Pay Cycle" signal — see resolveCloseCycleState
+  // in CloseCycleConfirmModal, which the page feeds the resolved facts.
+  const listWillAutoPay = false;
 
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newFrequency, setNewFrequency] =
@@ -1515,23 +1437,13 @@ export default function BrandCreatorPaymentsPage() {
         />
       </div>
 
-      {/* Payout method card REMOVED (owner, 2026-07-22) in favor of per-creator
-          selection: the brand default + per-creator rail/auto-payout controls now
-          live in the creator payouts table (PaymentsCreatorRoster), and the
-          prerequisite warnings moved inline per creator + into the close-confirm
-          modal's split summary. The PayoutMethodSelector component is retained
-          (unit-tested) but no longer rendered here.
-      <PayoutMethodSelector
-        payoutMethod={payoutMethod}
-        hasConnectedWise={hasConnectedWise}
-        hasActiveConnectFunding={hasActiveConnectFunding}
-        wisePayoutsEnabled={wisePayoutsEnabled}
-        stripeConnectEnabled={stripeConnectEnabled}
-        saving={savingPayoutMethod}
-        error={payoutMethodError}
-        onSelect={(m) => void savePayoutMethod(m)}
-        onConnectWise={revealWiseConnect}
-      /> */}
+      {/* Payout method card REMOVED (owner, 2026-07-22), and the roster's
+          "Default payout method" row REMOVED (owner ruling, 2026-07-23) — rail
+          + auto payout are set ONLY per creator now, in the creator payouts
+          table (PaymentsCreatorRoster). Prerequisite warnings render inline per
+          creator + in the close-confirm modal's split summary. The
+          PayoutMethodSelector component is retained (unit-tested) but no
+          longer rendered anywhere. */}
 
       {/* Inline payment error banner */}
       {paymentsError && payments.length > 0 && (
@@ -2291,23 +2203,7 @@ export default function BrandCreatorPaymentsPage() {
                         transition={{ duration: 0.2 }}
                         className="overflow-hidden border-t border-themed"
                       >
-                        <PaymentsCreatorRoster
-                          cycle={cycle}
-                          payoutDefaults={{
-                            method: payoutMethod,
-                            autoPayout: autoPayoutDefault,
-                            hasConnectedWise,
-                            hasActiveConnectFunding,
-                            wisePayoutsEnabled,
-                            stripeConnectEnabled,
-                            saving: savingPayoutMethod,
-                            error: payoutMethodError,
-                            onSelectMethod: (m) => void savePayoutMethod(m),
-                            onToggleAutoPayout: (v) =>
-                              void saveAutoPayoutDefault(v),
-                            onConnectWise: revealWiseConnect,
-                          }}
-                        />
+                        <PaymentsCreatorRoster cycle={cycle} />
 
                         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed">
                           {/* Proof-of-count: when the brand last froze the views
@@ -2748,7 +2644,6 @@ export default function BrandCreatorPaymentsPage() {
         isOpen={confirmCloseCycle !== null}
         cycleTotalOwed={confirmCloseCycle?.totalOwed ?? null}
         route={resolvedRoute}
-        chosenPayoutMethod={payoutMethod}
         wiseSplit={wiseSplit}
         connectPreview={fundingPreview}
         railSummary={railSummary}

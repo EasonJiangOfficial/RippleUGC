@@ -1,16 +1,17 @@
 /**
  * Tests for GET /api/brand/pay-cycles/[id]/funding-preview — the READ-ONLY
- * close-confirm preview, now keyed on the RESOLVED payout route (Codex F1) so its
- * copy tracks what the close ACTUALLY does, not the brand's chosen method alone.
+ * close-confirm preview, keyed on the RESOLVED per-creator partition (owner
+ * ruling, 2026-07-23: rail + auto payout are set ONLY per creator, no
+ * brand-level default — lib/payout/rail-resolution.ts).
  *
  * Covers: act-as blocked (403) before any lookup; a foreign cycle 404s with no
  * existence leak; CONNECT returns the fee breakdown tagged with route (regression,
  * incl. the null-preview 404 + era-guard passthrough); WISE_BATCH returns the
- * Wise-eligible split PLUS (Phase C, gap G3) a balance observation; a WISE-CHOSEN
- * brand whose kill switch/integration lapsed resolves to LEGACY_MANUAL (warning
- * payload, unchanged shape — no balance fields, NOT the Wise auto-pay promise); and
- * a cycle deleted mid-request 404s on EVERY route (F9), while an unexpected error
- * still propagates.
+ * Wise-eligible split PLUS (Phase C, gap G3) a balance observation; a creator
+ * whose OWN rail is WISE but the lane's kill switch/integration lapsed resolves
+ * to LEGACY_MANUAL (warning payload, unchanged shape — no balance fields, NOT the
+ * Wise auto-pay promise); and a cycle deleted mid-request 404s on EVERY route
+ * (F9), while an unexpected error still propagates.
  *
  * Phase C published response shape (consumed verbatim by D1's close-confirm echo
  * and I1's modal):
@@ -29,17 +30,22 @@
  *       }
  *     | {
  *         route: "LEGACY_MANUAL";
- *         chosenMethod: string;
  *         wiseEligibleTotalCents: number;
  *         eligibleCount: number;
  *         ineligibleCount: number;
  *         eligibleCreatorIds: string[];
  *         digest: string;
- *         // NO availableBalanceCents / balanceState — LEGACY_MANUAL's shape is
- *         // unchanged by Phase C; the close pays nobody automatically on this
- *         // route, so there is nothing to fund-check.
+ *         // NO chosenMethod — there is no single brand-level rail to name
+ *         // anymore (each manual creator may be manual for a DIFFERENT
+ *         // reason); railSummary's unsetCount/autoOffCount carry the honest
+ *         // breakdown instead. NO availableBalanceCents / balanceState — the
+ *         // close pays nobody automatically on this route, so there is
+ *         // nothing to fund-check.
  *       }
  *     | { error: string }; // 404 (not found / not caller's brand / mid-request delete)
+ *
+ * Every response also carries `railSummary` (wiseCount/stripeCount/manualCount/
+ * autoOffCount/unsetCount) — the per-rail split the modal renders.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
@@ -101,25 +107,28 @@ vi.mock("@/lib/payout/rail-resolution", async (importOriginal) => {
   };
 });
 
-/** Facts fixtures mirroring the pre-partition single-rail routes. */
+/** Facts fixtures mirroring the pre-partition single-rail routes (lane readiness only — owner ruling 2026-07-23: no brand-level default). */
 const FACTS_CONNECT = {
-  brandDefault: "STRIPE_CONNECT" as const,
-  autoPayoutDefault: true,
   connectLaneReady: true,
   wiseLaneReady: false,
 };
 const FACTS_WISE = {
-  brandDefault: "WISE" as const,
-  autoPayoutDefault: true,
   connectLaneReady: false,
   wiseLaneReady: true,
 };
 const FACTS_LEGACY_WISE_CHOSEN = {
-  brandDefault: "WISE" as const,
-  autoPayoutDefault: true,
   connectLaneReady: false,
   wiseLaneReady: false,
 };
+
+/** creator-1 explicitly on STRIPE_CONNECT with auto payout ON — the regression baseline most tests below share. */
+const OVERRIDES_CONNECT = new Map([
+  ["creator-1", { rail: "STRIPE_CONNECT" as const, autoPayout: true }],
+]);
+/** creator-1 explicitly on WISE with auto payout ON. */
+const OVERRIDES_WISE = new Map([
+  ["creator-1", { rail: "WISE" as const, autoPayout: true }],
+]);
 vi.mock("@/lib/payout/wise-eligibility", async (importOriginal) => {
   // computeWiseBalanceState is the REAL implementation (a pure, tiny function)
   // so its edge-case guarantees are exercised end-to-end through the route, not
@@ -182,6 +191,7 @@ const CONNECT_RAIL_SUMMARY = {
   stripeCount: 1,
   manualCount: 0,
   autoOffCount: 0,
+  unsetCount: 0,
 };
 
 describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
@@ -200,7 +210,10 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     });
     mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT" });
     mockResolveRailFacts.mockResolvedValue(FACTS_CONNECT);
-    mockLoadRailOverrides.mockResolvedValue(new Map());
+    // Regression baseline: creator-1 has EXPLICITLY chosen STRIPE_CONNECT with
+    // auto payout ON (owner ruling, 2026-07-23 — no brand-level default to
+    // inherit; per-test overrides below switch this to WISE/unset/etc).
+    mockLoadRailOverrides.mockResolvedValue(OVERRIDES_CONNECT);
     mockPayCycleEntryFindMany.mockResolvedValue(PREVIEW_ENTRIES);
     mockPreview.mockResolvedValue(PREVIEW);
     mockWiseSplit.mockResolvedValue(SPLIT);
@@ -325,8 +338,8 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
   });
 
   it("WISE_BATCH route → the Wise-eligible split, NO Stripe fee breakdown", async () => {
-    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
     mockResolveRailFacts.mockResolvedValue(FACTS_WISE);
+    mockLoadRailOverrides.mockResolvedValue(OVERRIDES_WISE);
 
     const res = await GET(req(), params());
     const json = await res.json();
@@ -342,6 +355,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
         stripeCount: 0,
         manualCount: 0,
         autoOffCount: 0,
+        unsetCount: 0,
       },
     });
     expect(json.breakdown).toBeUndefined();
@@ -360,8 +374,8 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
 
   describe("Phase C (gap G3): WISE_BATCH balance observation", () => {
     beforeEach(() => {
-      mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
       mockResolveRailFacts.mockResolvedValue(FACTS_WISE);
+      mockLoadRailOverrides.mockResolvedValue(OVERRIDES_WISE);
       // SPLIT's eligible total is 6_000 cents ($60.00) throughout this block.
     });
 
@@ -411,31 +425,32 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     });
   });
 
-  it("Codex F1: WISE chosen but kill switch OFF → LEGACY_MANUAL warning payload (not the Wise promise)", async () => {
-    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+  it("Codex F1: a creator's OWN rail is WISE but the kill switch is OFF → LEGACY_MANUAL warning payload (not the Wise promise)", async () => {
     // The facts re-check the kill switch fresh; an unready Wise lane falls to LEGACY.
     mockResolveRailFacts.mockResolvedValue(FACTS_LEGACY_WISE_CHOSEN);
+    mockLoadRailOverrides.mockResolvedValue(OVERRIDES_WISE);
 
     const res = await GET(req(), params());
     const json = await res.json();
 
     expect(res.status).toBe(200);
     expect(json.route).toBe("LEGACY_MANUAL");
-    expect(json.chosenMethod).toBe("WISE");
     // The response is NOT a WISE_BATCH auto-pay payload.
     expect(json.route).not.toBe("WISE_BATCH");
     expect(mockPreview).not.toHaveBeenCalled();
     // Phase C (gap G3): balance observation is WISE_BATCH/MIXED-only — LEGACY_MANUAL
-    // never fetches the balance (this route pays nobody automatically).
+    // never fetches the balance (this route pays nobody automatically). No
+    // `chosenMethod` — there is no single brand-level rail to name (owner
+    // ruling, 2026-07-23); railSummary's manualCount carries the honest count.
     expect(json).toEqual({
       route: "LEGACY_MANUAL",
-      chosenMethod: "WISE",
       ...SPLIT,
       railSummary: {
         wiseCount: 0,
         stripeCount: 0,
         manualCount: 1,
         autoOffCount: 0,
+        unsetCount: 0,
       },
     });
     expect(json.availableBalanceCents).toBeUndefined();
@@ -443,21 +458,39 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
     expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
-  it("Codex F1: WISE chosen but integration DISCONNECTED → LEGACY_MANUAL (same as kill switch off)", async () => {
-    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
+  it("Codex F1: a creator's OWN rail is WISE but the integration is DISCONNECTED → LEGACY_MANUAL (same as kill switch off)", async () => {
     mockResolveRailFacts.mockResolvedValue(FACTS_LEGACY_WISE_CHOSEN);
+    mockLoadRailOverrides.mockResolvedValue(OVERRIDES_WISE);
 
     const res = await GET(req(), params());
     const json = await res.json();
 
     expect(json.route).toBe("LEGACY_MANUAL");
-    expect(json.chosenMethod).toBe("WISE");
     expect(json.availableBalanceCents).toBeUndefined();
     expect(mockGetWiseBalance).not.toHaveBeenCalled();
   });
 
+  it("MUTATION PIN: a creator with NO rail set at all is LEGACY_MANUAL and counted in unsetCount, even though both lanes are fully ready", async () => {
+    mockResolveRailFacts.mockResolvedValue(FACTS_CONNECT);
+    mockLoadRailOverrides.mockResolvedValue(new Map());
+
+    const res = await GET(req(), params());
+    const json = await res.json();
+
+    expect(json.route).toBe("LEGACY_MANUAL");
+    expect(json.railSummary).toEqual({
+      wiseCount: 0,
+      stripeCount: 0,
+      manualCount: 1,
+      autoOffCount: 0,
+      unsetCount: 1,
+    });
+    expect(mockPreview).not.toHaveBeenCalled();
+  });
+
   it("MIXED route (per-creator rails): both lanes' payloads nested + the split summary", async () => {
-    // Both lanes ready; one creator overridden to WISE, one on the Stripe default.
+    // Both lanes ready; each creator has EXPLICITLY chosen its own rail — no
+    // brand-level default involved (owner ruling, 2026-07-23).
     mockResolveRailFacts.mockResolvedValue({
       ...FACTS_CONNECT,
       wiseLaneReady: true,
@@ -467,7 +500,10 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       { creatorId: "creator-2", totalPay: new Prisma.Decimal(50) },
     ]);
     mockLoadRailOverrides.mockResolvedValue(
-      new Map([["creator-2", { rail: "WISE", autoPayout: null }]]),
+      new Map([
+        ["creator-1", { rail: "STRIPE_CONNECT", autoPayout: true }],
+        ["creator-2", { rail: "WISE", autoPayout: true }],
+      ]),
     );
     mockWiseSplit.mockResolvedValue({
       ...SPLIT,
@@ -507,6 +543,7 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       stripeCount: 1,
       manualCount: 0,
       autoOffCount: 0,
+      unsetCount: 0,
     });
     // The Wise lane moves money → the balance IS fetched on a mixed preview.
     expect(mockGetWiseBalance).toHaveBeenCalledWith("brand-1", "USD");
@@ -522,7 +559,10 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
       { creatorId: "creator-2", totalPay: new Prisma.Decimal(50) },
     ]);
     mockLoadRailOverrides.mockResolvedValue(
-      new Map([["creator-2", { rail: "WISE", autoPayout: null }]]),
+      new Map([
+        ["creator-1", { rail: "STRIPE_CONNECT", autoPayout: true }],
+        ["creator-2", { rail: "WISE", autoPayout: true }],
+      ]),
     );
     mockWiseSplit.mockResolvedValue({
       ...SPLIT,
@@ -542,8 +582,8 @@ describe("GET /api/brand/pay-cycles/[id]/funding-preview", () => {
   });
 
   it("Codex F9: cycle deleted mid-request on the WISE path (split throws 'Pay cycle not found') → 404", async () => {
-    mockUserFindUnique.mockResolvedValue({ brandPayoutMethod: "WISE" });
     mockResolveRailFacts.mockResolvedValue(FACTS_WISE);
+    mockLoadRailOverrides.mockResolvedValue(OVERRIDES_WISE);
     mockWiseSplit.mockRejectedValue(new Error("Pay cycle not found"));
 
     const res = await GET(req(), params());

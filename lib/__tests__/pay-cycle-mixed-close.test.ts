@@ -197,17 +197,22 @@ beforeEach(() => {
   mockPrisma.payment.create.mockResolvedValue({});
   mockPrisma.payment.update.mockResolvedValue({});
   mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
-  // Brand default: STRIPE_CONNECT, auto payout ON.
+  // Vestigial legacy column (owner ruling, 2026-07-23) — kept populated to
+  // prove resolveRailFacts never reads it; routing comes ONLY from the
+  // per-creator membership rows below.
   mockPrisma.user.findUnique.mockResolvedValue({
     brandPayoutMethod: "STRIPE_CONNECT",
     brandAutoPayoutEnabled: true,
   });
   // Wise lane ready (CONNECTED integration).
   mockPrisma.paymentIntegration.findFirst.mockResolvedValue({ id: "int-1" });
-  // creator-w overrides to WISE; creator-m has auto payout OFF.
+  // Per-creator ONLY (owner ruling, 2026-07-23 — no brand-level default):
+  // creator-c EXPLICITLY chose STRIPE_CONNECT; creator-w EXPLICITLY chose
+  // WISE; creator-m chose STRIPE_CONNECT but has auto payout OFF.
   mockPrisma.brandMembership.findMany.mockResolvedValue([
-    { creatorId: "creator-w", payoutRailOverride: "WISE", autoPayoutOverride: null },
-    { creatorId: "creator-m", payoutRailOverride: null, autoPayoutOverride: false },
+    { creatorId: "creator-c", payoutRailOverride: "STRIPE_CONNECT", autoPayoutOverride: true },
+    { creatorId: "creator-w", payoutRailOverride: "WISE", autoPayoutOverride: true },
+    { creatorId: "creator-m", payoutRailOverride: "STRIPE_CONNECT", autoPayoutOverride: false },
   ]);
   // Wise split for the wise lane: creator-w eligible at $50.
   mockPreviewWiseSplit.mockResolvedValue({
@@ -467,7 +472,9 @@ describe("closePayCycle — per-creator gating stays single-rail when a lane is 
     expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
   });
 
-  it("brand-level auto payout OFF with no per-creator ON override closes fully manual: no stamps, no dispatch rows", async () => {
+  it("MUTATION PIN: no per-creator overrides at all closes fully manual — the vestigial brandAutoPayoutEnabled/brandPayoutMethod columns have ZERO effect (owner ruling, 2026-07-23)", async () => {
+    // The legacy columns say STRIPE_CONNECT + auto payout OFF — neither is
+    // ever read; an empty membership table alone is what forces manual.
     mockPrisma.user.findUnique.mockResolvedValue({
       brandPayoutMethod: "STRIPE_CONNECT",
       brandAutoPayoutEnabled: false,
