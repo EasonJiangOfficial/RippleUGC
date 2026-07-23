@@ -48,6 +48,9 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
 import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
+import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
+import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
 import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
 import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
@@ -216,6 +219,41 @@ export default function CommunityCreatorDetailPage({
       setLoading(false);
     }
   }, [creatorId, toast]);
+
+  // Latest-Posts page fetcher — the SHARED LatestPostsSection (dashboard
+  // unification #963) pointed at this ONE member's per-creator endpoint.
+  // Same component the brand/community/creator dashboards mount; only the
+  // data scope differs (the owner's standing parity rule).
+  const fetchLatestPosts = useCallback<FetchLatestPosts>(
+    async ({ offset, limit }) => {
+      const searchParams = new URLSearchParams({
+        offset: String(offset),
+        limit: String(limit),
+      });
+      const res = await fetch(
+        `/api/community/creators/${creatorId}/latest-posts?${searchParams.toString()}`,
+      );
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      return (await res.json()) as LatestPostsPage;
+    },
+    [creatorId],
+  );
+
+  // Thumbnail self-heal (B4) — the SAME rung the community dashboard's Top
+  // Videos / Latest Posts rows already use: `/api/thumbnail`'s org-scope
+  // guard admits a community leader for any of their members' posts, so no
+  // dedicated lens route is needed here (mirrors the community dashboard's
+  // established pattern, not the brand-only dedicated route).
+  const thumbnailHealUrl = useCallback(
+    (postId: string) =>
+      `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`,
+    [],
+  );
 
   useEffect(() => {
     loadDetail();
@@ -544,8 +582,23 @@ export default function CommunityCreatorDetailPage({
           title="Top Videos"
           iconColor="text-amber-500 dark:text-amber-400"
         />
-        <CreatorTopVideosGrid videos={data.topVideos} />
+        <CreatorTopVideosGrid
+          videos={data.topVideos}
+          thumbnailHealUrl={thumbnailHealUrl}
+        />
       </GlassCard>
+
+      {/* Latest posts — this member's newest posts (postedAt desc), NOT
+          de-duped: IG + TikTok copies are separate rows by design (owner:
+          "I should be able to see their most recent posts as well as their
+          top posts — right now it's just the library of their top posts").
+          The SHARED LatestPostsSection, scoped to just this member. */}
+      <LatestPostsSection
+        key={`latest-${creatorId}`}
+        fetchLatestPosts={fetchLatestPosts}
+        subtitle={`Newest posts from ${creator.name ?? creator.username ?? "this member"} · cross-platform copies listed separately`}
+        thumbnailHealUrl={thumbnailHealUrl}
+      />
     </div>
   );
 }
