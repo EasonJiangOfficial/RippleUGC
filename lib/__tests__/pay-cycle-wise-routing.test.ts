@@ -96,11 +96,14 @@ const mockPrisma = vi.hoisted(() => ({
   },
   // Phase D (G11): read era-pin for the in-tx CONNECT plan freeze.
   payCycleFunding: { findUnique: vi.fn() },
+  // Per-creator rails: loadRailOverrides reads the membership overrides in-tx.
+  brandMembership: { findMany: vi.fn() },
   // Phase D (spec 3.2 / G6): the transactional-outbox row written in-tx + claimed
   // post-commit by the real dispatchPayoutIntent (which we let run — see below).
   payoutDispatch: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    findMany: vi.fn(),
     updateMany: vi.fn(),
     update: vi.fn(),
   },
@@ -208,6 +211,17 @@ beforeEach(() => {
     },
   );
   mockPrisma.payoutDispatch.findUnique.mockImplementation(async () => dispatchRow);
+  // Per-creator rails: the dispatcher drains rows via findMany (one row per lane).
+  mockPrisma.payoutDispatch.findMany.mockImplementation(async () =>
+    dispatchRow ? [dispatchRow] : [],
+  );
+  // Default: no per-creator overrides — every creator inherits the brand default.
+  mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+  // Per-creator rails: resolveRailFacts reads brandAutoPayoutEnabled with the method.
+  mockPrisma.user.findUnique.mockResolvedValue({
+    brandPayoutMethod: "WISE",
+    brandAutoPayoutEnabled: true,
+  });
   mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
     count: dispatchRow ? 1 : 0,
   }));
@@ -323,9 +337,16 @@ describe("closePayCycle — WISE routing", () => {
     expect(mockPrisma.paymentIntegration.findFirst).not.toHaveBeenCalled();
   });
 
-  it("WISE routing NEVER consults stripeConnectEnabled", async () => {
+  it("the WISE lane's OUTCOME is independent of stripeConnectEnabled (rails stay independent)", async () => {
+    // Per-creator rails: resolveRailFacts now EVALUATES both lanes on every close
+    // (any creator may override to either rail), so stripeConnectEnabled is READ —
+    // but the Wise lane's decision must never DEPEND on it. Flip it both ways: the
+    // WISE_BATCH outcome (stamp + enqueue, no Connect prep) is identical.
+    mockGetStripeConnectEnabled.mockResolvedValue(false);
     await closePayCycle("cycle-1");
-    expect(mockGetStripeConnectEnabled).not.toHaveBeenCalled();
+    expect(stampProviders()).toContain("WISE");
+    expect(mockEnqueueWiseBatch).toHaveBeenCalledWith("cycle-1");
+    expect(mockPrepareConnect).not.toHaveBeenCalled();
   });
 
   it("I-2: a creator switching PayPal→Wise between preview and close INFLATES the close-time total → 409 DEBIT_DRIFT with ZERO close-side mutations", async () => {
@@ -403,8 +424,25 @@ describe("closePayCycle — STRIPE_CONNECT + default back-compat routing", () =>
       skipEnabledCheck: true,
     });
     expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
-    // WISE kill switch is never read on the Connect path.
-    expect(mockGetWisePayoutsEnabled).not.toHaveBeenCalled();
+    // Per-creator rails: the wise switch is EVALUATED (facts cover both lanes),
+    // but the Connect OUTCOME is independent of it — flip it OFF and the close
+    // still routes CONNECT identically (asserted in the next test's flip cases).
+  });
+
+  it("the CONNECT lane's OUTCOME is independent of the Wise kill switch (rails stay independent)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+    });
+    mockGetWisePayoutsEnabled.mockResolvedValue(false);
+
+    await closePayCycle("cycle-1");
+
+    expect(stampProviders()).toContain("STRIPE_CONNECT");
+    expect(stampProviders()).not.toContain("WISE");
+    expect(mockPrepareConnect).toHaveBeenCalledWith("cycle-1", {
+      skipEnabledCheck: true,
+    });
+    expect(mockEnqueueWiseBatch).not.toHaveBeenCalled();
   });
 
   it("STRIPE_CONNECT without a usable funding source → LEGACY (regression)", async () => {

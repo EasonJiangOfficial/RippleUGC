@@ -8,6 +8,9 @@ const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
+  // Per-creator rails: resolveRailFacts consults the launch gate (real
+  // launch-gate.ts reads this). Empty allowlist = every brand allowed.
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -68,9 +71,12 @@ const mockPrisma = vi.hoisted(() => ({
   payoutDispatch: {
     create: vi.fn(),
     findUnique: vi.fn(),
+    findMany: vi.fn(),
     updateMany: vi.fn(),
     update: vi.fn(),
   },
+  // Per-creator rails: loadRailOverrides reads the membership overrides in-tx.
+  brandMembership: { findMany: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -88,6 +94,10 @@ function installDispatchStub() {
     },
   );
   mockPrisma.payoutDispatch.findUnique.mockImplementation(async () => dispatchRow);
+  // Per-creator rails: the dispatcher drains rows via findMany (one row per lane).
+  mockPrisma.payoutDispatch.findMany.mockImplementation(async () =>
+    dispatchRow ? [dispatchRow] : [],
+  );
   mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
     count: dispatchRow ? 1 : 0,
   }));
@@ -185,6 +195,8 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
       { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    // Per-creator rails: default = no membership overrides (inherit brand default).
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
     installDispatchStub();
   });
 
@@ -339,6 +351,8 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       { userId: "creator-ready" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    // Per-creator rails: default = no membership overrides (inherit brand default).
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
     installDispatchStub();
   });
 

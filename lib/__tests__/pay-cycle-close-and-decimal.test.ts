@@ -48,6 +48,13 @@ const mockPrisma = vi.hoisted(() => {
       findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      // Per-creator rails: the close tx stamps railAtClose on every close
+      // (LEGACY included — everything unstamped becomes LEGACY_MANUAL).
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    // Per-creator rails: loadRailOverrides reads membership overrides in-tx.
+    brandMembership: {
+      findMany: vi.fn(async () => []),
     },
     // Best-effort advisory boundary lock: the REAL acquirePayCycleBoundaryLock
     // (not mocked) calls tx.$executeRaw — a no-op spy lets it "take" and be
@@ -67,6 +74,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
   getWisePayoutsEnabled: vi.fn(async () => true),
+  // Per-creator rails: resolveRailFacts consults the launch gate (empty
+  // allowlist = every brand allowed). The Wise lane still resolves not-ready
+  // here (no CONNECTED integration), keeping these on the LEGACY path.
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));

@@ -30,9 +30,13 @@ const store = vi.hoisted(() => ({
   seq: 0,
 }));
 
-// Legacy (non-Connect) close path — keep the Connect toggle OFF.
+// Legacy (non-Connect) close path — keep the Connect toggle OFF. Per-creator
+// rails: resolveRailFacts also reads the Wise switch + launch gate; OFF keeps
+// the Wise lane unready so every creator stays on the LEGACY path.
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
+  getWisePayoutsEnabled: vi.fn(async () => false),
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
@@ -256,6 +260,9 @@ vi.mock("@/lib/prisma", () => {
       aggregate: vi.fn(async () => ({ _sum: { amount: 0 } })),
       // closePayCycle (Phase C / WS-F) creates Payment rows per entry. Its
       // read-based reconcile loads existing rows for the cycle via findMany.
+      // Per-creator rails: the close tx stamps railAtClose via updateMany on
+      // every close (LEGACY included) — a count-only no-op for this store.
+      updateMany: vi.fn(async () => ({ count: 0 })),
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async ({ where }: any) => {
         return [...store.payments.values()].filter(

@@ -82,7 +82,10 @@ export async function POST(
   // at close from the resolved route and can never be spoofed by a Payment's provider. A
   // legacy cycle closed before this field existed is NULL → fail-closed (refused). The
   // batch still rechecks the kill switch FRESH at run time (F8-wise).
-  if (cycle.payoutRoute !== "WISE_BATCH") {
+  // Per-creator rails: a MIXED cycle's Wise lane is retryable exactly like a pure
+  // WISE_BATCH cycle (the batch scopes to its frozen provider=WISE +
+  // wiseEligibleAtClose rows); every other value still fails closed.
+  if (cycle.payoutRoute !== "WISE_BATCH" && cycle.payoutRoute !== "MIXED") {
     return NextResponse.json(
       {
         error:

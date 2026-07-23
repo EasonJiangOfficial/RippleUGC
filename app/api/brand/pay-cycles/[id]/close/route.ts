@@ -15,6 +15,8 @@ const PAYOUT_ROUTES: readonly PayoutRoute[] = [
   "CONNECT",
   "WISE_BATCH",
   "LEGACY_MANUAL",
+  // Per-creator rails: both lanes active in one close (split-lane cycle).
+  "MIXED",
 ];
 
 /**
@@ -49,11 +51,20 @@ function parseExpectation(body: unknown): CloseExpectation {
     b.expectedConnectPlanDigest.length > 0
       ? b.expectedConnectPlanDigest
       : undefined;
+  // Per-creator rails (MIXED): the Wise-lane total the modal previewed. Same
+  // fail-closed parse — missing/garbage resolves undefined → PREVIEW_REQUIRED on
+  // a money-moving Wise lane of a mixed close.
+  const expectedWiseTotalCents =
+    typeof b.expectedWiseTotalCents === "number" &&
+    Number.isFinite(b.expectedWiseTotalCents)
+      ? b.expectedWiseTotalCents
+      : undefined;
   return {
     expectedRoute,
     expectedTotalDebitCents,
     expectedWiseSetDigest,
     expectedConnectPlanDigest,
+    expectedWiseTotalCents,
   };
 }
 
