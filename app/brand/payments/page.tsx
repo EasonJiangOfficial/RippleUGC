@@ -486,6 +486,20 @@ export default function BrandCreatorPaymentsPage() {
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, []);
+  // Mirror of the above for the opposite rail: a WISE-selected brand's
+  // PaymentIntegrationsCard now carries a Stripe row (owner request
+  // 2026-07-23, per-creator Stripe/Wise rails from #959 made the missing
+  // Stripe option confusing). Clicking its Connect/Manage action reveals the
+  // real ConnectBankCard alongside the Wise card and scrolls to it.
+  const [stripeConnectRevealed, setStripeConnectRevealed] = useState(false);
+  const revealStripeConnect = useCallback(() => {
+    setStripeConnectRevealed(true);
+    if (typeof document !== "undefined") {
+      document
+        .getElementById("brand-funding-source")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
   const refreshPayoutMethod = useCallback(async () => {
     try {
       const res = await fetch("/api/brand/payout-method");
@@ -1512,6 +1526,8 @@ export default function BrandCreatorPaymentsPage() {
           onFundingChanged={refreshConnectAutoPay}
           payoutMethod={payoutMethod}
           showWiseConnect={wiseConnectRevealed}
+          showStripeConnect={stripeConnectRevealed}
+          onManageStripe={revealStripeConnect}
         />
       </div>
 

@@ -8,7 +8,12 @@
  *
  *   - chosen method WISE: always render the Wise/PayPal PaymentIntegrationsCard so
  *     the brand can connect/manage the Wise integration their payouts run on —
- *     regardless of the Connect flag (Wise is an independent rail).
+ *     regardless of the Connect flag (Wise is an independent rail). That card now
+ *     also carries a Stripe row (owner request 2026-07-23 — a WISE-routed brand had
+ *     NO reachable path to the Stripe/bank funding card at all); clicking its
+ *     Connect/Manage action calls `onManageStripe`, and `showStripeConnect` reveals
+ *     the real ConnectBankCard alongside it — the mirror of the showWiseConnect
+ *     reachability fix below, for the opposite direction.
  *   - chosen method STRIPE_CONNECT (or unset): keep the original probe behaviour —
  *     flag ON (200) → the real Stripe ConnectBankCard (ACH bank connect + mandate);
  *     flag OFF (404) / error → the greyed-out legacy PaymentIntegrationsCard.
@@ -44,12 +49,30 @@ interface BrandFundingSectionProps {
    * Default false keeps the standard Stripe funding view uncluttered.
    */
   showWiseConnect?: boolean;
+  /**
+   * Reveal the real Stripe ConnectBankCard alongside the Wise/PayPal
+   * integrations card for a WISE-routed brand — the mirror of
+   * `showWiseConnect` for the opposite rail. Fixes the same class of
+   * reachability gap: a WISE-selected brand's PaymentIntegrationsCard shows a
+   * Stripe row (owner request 2026-07-23), but with this false the card it
+   * points at isn't mounted yet. The payments page flips this on when the
+   * brand clicks Connect/Manage on that row. Default false keeps the
+   * standard Wise funding view uncluttered.
+   */
+  showStripeConnect?: boolean;
+  /**
+   * Forwarded to PaymentIntegrationsCard's Stripe row Connect/Manage action.
+   * See that component's `onManageStripe` prop doc.
+   */
+  onManageStripe?: () => void;
 }
 
 export function BrandFundingSection({
   onFundingChanged,
   payoutMethod = "STRIPE_CONNECT",
   showWiseConnect = false,
+  showStripeConnect = false,
+  onManageStripe,
 }: BrandFundingSectionProps = {}) {
   // null = probing; true = Connect live; false = flag off (legacy card).
   const [connectEnabled, setConnectEnabled] = useState<boolean | null>(null);
@@ -78,7 +101,19 @@ export function BrandFundingSection({
   }, [payoutMethod]);
 
   // WISE brands manage their rail through the Wise/PayPal integrations card.
-  if (payoutMethod === "WISE") return <PaymentIntegrationsCard />;
+  if (payoutMethod === "WISE")
+    return (
+      <>
+        <PaymentIntegrationsCard onManageStripe={onManageStripe} />
+        {/* Reachability (mirror of the Wise fix below): a WISE-selected brand
+            that wants to check/connect Stripe reveals the real ConnectBankCard
+            here, so the new Stripe row's Connect/Manage action has a real
+            destination instead of pointing at nothing. */}
+        {showStripeConnect && (
+          <ConnectBankCard onFundingChanged={onFundingChanged} />
+        )}
+      </>
+    );
 
   if (connectEnabled === true)
     return (
