@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { Eye, Save } from "lucide-react";
 
 interface VisibilityShape {
@@ -23,7 +24,23 @@ interface VisibilityShape {
   showNotificationBell?: boolean;
 }
 
-export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
+/**
+ * @param endpoint  The org settings endpoint (/api/brand/settings for a brand,
+ *                  /api/community/settings for a community).
+ * @param disabled  Render read-only-in-effect (owner-only affordance) when the
+ *                  viewer's PATCH would 403 server-side. On the BRAND surface
+ *                  the whole route is owner-only (requireBrandOwner), so a
+ *                  manager passes true; on COMMUNITY these two fields are
+ *                  leader-wide (not in the community route's owner-only field
+ *                  list), so a manager there passes false/omits it.
+ */
+export function VisibilitySettingsCard({
+  endpoint,
+  disabled = false,
+}: {
+  endpoint: string;
+  disabled?: boolean;
+}) {
   const toast = useToast();
   const [showDashboardAlerts, setShowDashboardAlerts] = useState(true);
   const [showNotificationBell, setShowNotificationBell] = useState(true);
@@ -47,6 +64,7 @@ export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
   }, [endpoint]);
 
   const handleSave = async () => {
+    if (disabled) return; // defense in depth — the Save button is also disabled below.
     setIsSaving(true);
     try {
       const res = await fetch(endpoint, {
@@ -78,12 +96,14 @@ export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
         <Eye className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Visibility</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
       <div className="space-y-5">
         <Toggle
           checked={showDashboardAlerts}
           onChange={setShowDashboardAlerts}
+          disabled={disabled}
           tone="blue"
           testId="show-dashboard-alerts-toggle"
           label="Show alerts on dashboard"
@@ -92,6 +112,7 @@ export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
         <Toggle
           checked={showNotificationBell}
           onChange={setShowNotificationBell}
+          disabled={disabled}
           tone="blue"
           testId="show-notification-bell-toggle"
           label="Show notification bell"
@@ -104,6 +125,8 @@ export function VisibilitySettingsCard({ endpoint }: { endpoint: string }) {
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
+            disabled={disabled}
+            title={disabled ? OWNER_ONLY_TITLE : undefined}
           >
             <Save className="h-4 w-4 mr-1.5" />
             Save Visibility
