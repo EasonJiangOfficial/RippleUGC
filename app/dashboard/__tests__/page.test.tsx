@@ -762,3 +762,34 @@ describe("DashboardPage — header control row (owner: 'Move the time selector t
     expect(row.className).not.toContain("flex-col");
   });
 });
+
+describe("DashboardPage — Charts Row right column (owner: 'move views by platform into the slot where the other one was before')", () => {
+  it("stacks Engagement above the Views-by-platform donut slot, mirroring the left column's two-card shape — closes the #968 gap", async () => {
+    render(<DashboardPage />);
+    await waitFor(() => expect(screen.getByText("Engagement")).toBeTruthy());
+
+    // The right column is a flex-column stack (matches the left column's
+    // "Views by Campaign" + "Posting consistency" stack) — NOT a single lone
+    // card sized far shorter than its neighbor.
+    const engagementHeading = screen.getByText("Engagement");
+    const rightColumn = engagementHeading.closest(".lg\\:col-span-2");
+    expect(rightColumn).not.toBeNull();
+    expect(rightColumn!.className).toContain("flex");
+    expect(rightColumn!.className).toContain("flex-col");
+
+    // The donut's lazy-loaded slot (stubbed by the next/dynamic mock, same
+    // as every other lazy chart on this page) lives INSIDE that same
+    // right-column stack, as a sibling below the Engagement card — the old
+    // bars-based views-by-platform tile's reclaimed slot.
+    const lazySlotsInRightColumn = within(
+      rightColumn as HTMLElement,
+    ).getAllByTestId("campaign-views-chart");
+    expect(lazySlotsInRightColumn.length).toBeGreaterThanOrEqual(1);
+
+    // The analytics band further down the page must NOT also render "Views
+    // by platform" — it moved, it didn't get copied. (The band itself is a
+    // lazy stub here too, so this only guards against a stray duplicate
+    // heading rendered directly by page.tsx.)
+    expect(screen.queryAllByText("Views by platform")).toHaveLength(0);
+  });
+});

@@ -1,21 +1,23 @@
 // @vitest-environment jsdom
 /**
- * CreatorAnalyticsBands — the brand/community bands PORTED to the creator
- * dashboard (owner: "bring them over… only for the creator and their metrics
- * instead").
+ * CreatorAnalyticsBands / ViewsByPlatformCard — the brand/community chart
+ * PRIMITIVES reused (not the `ContentSection` wrapper) so "Views by
+ * platform" can be mounted in a different slot on the page than the rest of
+ * the platform-mix cards (owner, after #968: "move views by platform into
+ * the slot where the other one was before… now there's this weird gap").
  *
  * Pinned:
- *  - ONE fetch, total: GET /api/dashboard/analytics-bands?window=30d. NO
- *    posting-calendar call — the creator dashboard has NO Posting-cadence
- *    card (owner correction, 2026-07-23: "posting cadence and posting
- *    consistency are basically the same thing… get rid of [cadence] on the
- *    creator side" — it duplicated the existing ConsistencyHeatmap widget).
- *  - The SHARED EarningsCard renders ("Earnings over time · accrued per
- *    day") as the platform-mix row's lead card.
- *  - The SHARED ContentSection platform-mix trio renders (Views by platform ·
- *    Videos by platform · View distribution) with NO static top-videos grid
- *    (the interactive card owns that surface), sharing its row with Earnings.
- *  - A failed payload load shows the error + Retry recovers.
+ *  - `CreatorAnalyticsBands` fetches GET /api/dashboard/analytics-bands
+ *    ?window=30d and renders Earnings sharing a row with "Videos by
+ *    platform" and "View distribution" — three cards, NO "Views by
+ *    platform" here (it lives in `ViewsByPlatformCard`, mounted elsewhere
+ *    on the page) and NO Posting-cadence card (owner correction,
+ *    2026-07-23: "posting cadence and posting consistency are basically the
+ *    same thing… get rid of [cadence] on the creator side" — it duplicated
+ *    the existing ConsistencyHeatmap widget).
+ *  - `ViewsByPlatformCard` independently fetches the SAME endpoint and
+ *    renders only the "Views by platform" donut.
+ *  - A failed payload load shows the error + Retry recovers, for both.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -70,7 +72,10 @@ vi.mock("framer-motion", () => {
   };
 });
 
-import { CreatorAnalyticsBands } from "@/app/dashboard/CreatorAnalyticsBands";
+import {
+  CreatorAnalyticsBands,
+  ViewsByPlatformCard,
+} from "@/app/dashboard/CreatorAnalyticsBands";
 
 /** Zero-seeded 3-day series stubs (shape-faithful, minimal). */
 const bandsPayload = {
@@ -134,7 +139,7 @@ afterEach(() => {
 });
 
 describe("CreatorAnalyticsBands", () => {
-  it("fetches ONE analytics-bands payload and renders Earnings sharing the platform-mix row — NO Posting-cadence card", async () => {
+  it("fetches the analytics-bands payload and renders Earnings sharing a row with Videos-by-platform + View distribution — NO Views-by-platform, NO Posting-cadence card", async () => {
     render(<CreatorAnalyticsBands />);
 
     // No Posting-cadence card, no month-calendar browser (owner: the creator
@@ -146,10 +151,11 @@ describe("CreatorAnalyticsBands", () => {
       screen.queryByRole("group", { name: "Cadence view" }),
     ).toBeNull();
 
-    // Platform-mix trio (ContentSection platformMixOnly) — no static grid —
-    // sharing its row with Earnings, reflected in the combined heading.
+    // The remaining platform-mix pair shares its row with Earnings,
+    // reflected in the combined heading. "Views by platform" moved OUT of
+    // this band entirely — it's ViewsByPlatformCard's job now (below).
     expect(screen.getByText("Earnings & platform mix")).toBeInTheDocument();
-    expect(screen.getByText("Views by platform")).toBeInTheDocument();
+    expect(screen.queryByText("Views by platform")).toBeNull();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
     expect(screen.queryByText("Top videos")).toBeNull();
@@ -177,5 +183,40 @@ describe("CreatorAnalyticsBands", () => {
 
     fireEvent.click(screen.getByText("Retry"));
     expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+  });
+});
+
+describe("ViewsByPlatformCard", () => {
+  it("independently fetches the analytics-bands payload and renders ONLY the Views-by-platform donut", async () => {
+    render(<ViewsByPlatformCard />);
+
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    expect(screen.getByText("Share of total views")).toBeInTheDocument();
+    // Nothing from the band this card no longer belongs to.
+    expect(screen.queryByText("Earnings over time")).toBeNull();
+    expect(screen.queryByText("Videos by platform")).toBeNull();
+    expect(screen.queryByText("View distribution")).toBeNull();
+
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
+    );
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
+  });
+
+  it("a failed payload load shows the error and Retry recovers", async () => {
+    const failing = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "boom" }), { status: 500 }),
+      )
+      .mockImplementation(mockFetch());
+    vi.stubGlobal("fetch", failing);
+
+    render(<ViewsByPlatformCard />);
+    expect(await screen.findByText("boom")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
   });
 });
