@@ -304,7 +304,7 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio", "/referrals"] as const)("locks %s until plan (not publish)", (href) => {
+  it.each(["/dashboard/portfolio", "/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -329,7 +329,11 @@ describe("isNavUnlocked", () => {
   });
 
   it("unlocks unknown paths", () => {
-    expect(isNavUnlocked("/dashboard", early)).toBe(true);
+    // "/dashboard" (Analytics) is no longer an unknown path — it now shares
+    // the "/referrals" plan-gate (owner directive: Analytics greys out +
+    // locks in lockstep with the full-dashboard roadmap gate, same as
+    // Finances/Referrals). Use a genuinely NAV_RULES-absent creator route.
+    expect(isNavUnlocked("/posts/create", early)).toBe(true);
   });
 
   it("fails open when step missing", () => {
@@ -361,6 +365,7 @@ describe("navLockReason", () => {
     ["/video-feedback", "Plan your first week"],
     ["/dashboard/portfolio", "Plan your first week"],
     ["/referrals", "Plan your first week"],
+    ["/dashboard", "Plan your first week"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
   });
@@ -373,6 +378,7 @@ describe("navLockReason", () => {
     "/video-feedback",
     "/dashboard/portfolio",
     "/referrals",
+    "/dashboard",
   ] as const)("%s → null once every step is completed", (href) => {
     expect(navLockReason(href, late)).toBeNull();
   });
@@ -420,8 +426,38 @@ describe("navLockReason", () => {
   });
 
   it("returns null for a route with no NAV_RULES entry", () => {
-    expect(navLockReason("/dashboard", early)).toBeNull();
+    // "/dashboard" (Analytics) now HAS a NAV_RULES entry — see the dedicated
+    // "/dashboard now shares the plan gate" test below. Use routes that
+    // genuinely carry no rule.
+    expect(navLockReason("/posts/create", early)).toBeNull();
     expect(navLockReason("/campaigns", early)).toBeNull();
+  });
+
+  it("/dashboard (Analytics) now shares the plan gate with /referrals — owner directive: greyed out + locked in lockstep with the full-dashboard roadmap gate", () => {
+    const midLocked = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(navLockReason("/dashboard", midLocked)).toBe(
+      "Locked — Plan your first week to unlock",
+    );
+    expect(navLockReason("/dashboard", midLocked)).toBe(
+      navLockReason("/referrals", midLocked),
+    );
+
+    const midUnlocked = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      requiresDrive: true,
+    }).steps;
+    expect(navLockReason("/dashboard", midUnlocked)).toBeNull();
   });
 
   it("fails open (null) when the required step can't be found in steps", () => {
@@ -456,7 +492,10 @@ describe("navLockReason", () => {
 });
 
 describe("first-post-gated tabs unlock at plan, not publish (owner directive 2026-07-17)", () => {
-  const PLAN_GATED_ROUTES = ["/tools", "/dashboard/portfolio", "/referrals", "/video-feedback"] as const;
+  // "/dashboard" (Analytics) joined this set later (owner directive: grey
+  // out + lock Analytics in the sidebar in lockstep with the full-dashboard
+  // roadmap gate — the exact condition that already locks Referrals here).
+  const PLAN_GATED_ROUTES = ["/tools", "/dashboard/portfolio", "/referrals", "/video-feedback", "/dashboard"] as const;
 
   it("planned-but-not-published creator: all four plan-gated routes are unlocked", () => {
     const steps = buildCreatorOnboardingRoadmap({
