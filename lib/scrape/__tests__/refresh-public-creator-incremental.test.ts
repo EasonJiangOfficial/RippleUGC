@@ -37,7 +37,6 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
 
-const igWeb = vi.hoisted(() => vi.fn());
 const igRapid = vi.hoisted(() => vi.fn());
 const igGraph = vi.hoisted(() => vi.fn());
 const igCreatorPostsRapid = vi.hoisted(() => vi.fn());
@@ -46,7 +45,6 @@ const igCreatorPostsRapidWithCutoff = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: igGraph,
   scrapeInstagramViaRapidApi: igRapid,
-  scrapeInstagramViaWebApi: igWeb,
   fetchInstagramCreatorPostsViaRapidApi: igCreatorPostsRapid,
   fetchInstagramCreatorPostsViaRapidApiWithCutoff: igCreatorPostsRapidWithCutoff,
 }));
@@ -102,8 +100,6 @@ describe("refreshPublicCreator — incremental-sync threading", () => {
       { platformVideoId: "v-old-a" },
       { platformVideoId: "v-old-b" },
     ]);
-    // Force the chain into the RapidAPI branch.
-    igWeb.mockRejectedValueOnce(new Error("rate limited"));
     igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
       videos: [
         {
@@ -146,7 +142,6 @@ describe("refreshPublicCreator — incremental-sync threading", () => {
       graphApiUnavailable: false,
     });
     findManyVideos.mockResolvedValueOnce([]); // no rows yet
-    igWeb.mockRejectedValueOnce(new Error("no web"));
     igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
       videos: [
         {
@@ -190,8 +185,6 @@ describe("refreshPublicCreator — incremental-sync threading", () => {
       { platformVideoId: "old1" },
       { platformVideoId: "old2" },
     ]);
-    // Web API empty → fall into RapidAPI.
-    igWeb.mockResolvedValueOnce([]);
     igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
       videos: [],
       cutoffApplied: true, // cutoff fired — success, no new content

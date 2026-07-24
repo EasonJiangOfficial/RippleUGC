@@ -278,6 +278,15 @@ vi.mock("@/lib/prisma", () => {
     creatorPayoutInfo: {
       findUnique: vi.fn(async () => null),
     },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by closePayCycle's
+    // era-mutual-exclusion check. This store never sets escrowEnabled on any
+    // user, so the escrow branch stays fully inert.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
+      findUnique: vi.fn(async () => null),
+    },
     progressLogEntry: {
       findMany: vi.fn(async () => []),
     },
