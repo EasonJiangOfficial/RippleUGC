@@ -21,7 +21,11 @@ import { ReferenceVideoType } from "@prisma/client";
 vi.mock("bullmq", () => {
   // Must use a plain function (not arrow) so `new Queue(...)` works.
   function Queue() {
-    // Each Queue instance gets its own add/getJob mocks.
+    // No per-instance state: the mocks below live on the PROTOTYPE, so every
+    // queue constructed by lib/queue.ts shares one `add` / `getJob`. Fine here
+    // because only enqueueTranscription calls `add` — a future test in this
+    // file that enqueues on another queue would see cross-talk and must give
+    // that queue its own instance mocks first.
   }
   Queue.prototype.getJob = vi.fn();
   Queue.prototype.add = vi.fn();
@@ -67,7 +71,7 @@ describe("enqueueTranscription", () => {
     addMock.mockResolvedValue(undefined);
   });
 
-  it("enqueues with the legacy jobId and no referenceType when omitted", async () => {
+  it("enqueues with the legacy jobId and a payload byte-identical to the pre-change one", async () => {
     await enqueueTranscription("vid1");
 
     expect(addMock).toHaveBeenCalledWith(
@@ -75,6 +79,13 @@ describe("enqueueTranscription", () => {
       { videoId: "vid1", referenceType: undefined },
       { jobId: "transcribe-vid1" },
     );
+
+    // `toHaveBeenCalledWith` treats { videoId } and { videoId, referenceType:
+    // undefined } as equal, so it alone cannot prove the payload is unchanged.
+    // What actually reaches Redis is the JSON, and a worker running the OLD
+    // code must see exactly the old shape — assert on the serialization.
+    const payload = addMock.mock.calls[0][1] as unknown;
+    expect(JSON.stringify(payload)).toBe(JSON.stringify({ videoId: "vid1" }));
   });
 
   it("enqueues with the namespaced jobId and referenceType for TREND_VIDEO", async () => {

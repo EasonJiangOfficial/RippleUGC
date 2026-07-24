@@ -278,7 +278,13 @@ const transcribeWorker = new Worker<TranscribeJobData>(
     {
       source: ALERT_SOURCES.SCRAPE_CREATOR,
       code: ALERT_CODES.WORKER_JOB_FAILED,
-      buildContext: (job) => ({ videoId: job.data.videoId }),
+      // referenceType rides along so an on-call engineer knows WHICH table to
+      // look the id up in — a bare videoId sends them to PublicCreatorVideo,
+      // where a failed TrendVideo job's id does not exist.
+      buildContext: (job) => ({
+        videoId: job.data.videoId,
+        referenceType: job.data.referenceType ?? "PUBLIC_CREATOR_VIDEO",
+      }),
     },
     async (job: Job<TranscribeJobData>) => {
       const { videoId, referenceType } = job.data;

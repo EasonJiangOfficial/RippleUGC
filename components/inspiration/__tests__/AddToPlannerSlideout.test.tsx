@@ -130,3 +130,64 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
     expect(el.textContent).toBe("Hello world.\nThis is a test.");
   });
 });
+
+/**
+ * TREND_VIDEO transcripts — this panel is the surface the owner screenshotted
+ * with a greyed-out "Get transcript" and the copy "Transcripts are only
+ * available for creator videos." A trending tile whose `source` is
+ * "TREND_VIDEO" maps (via trendingThumbType) to referenceType "TREND_VIDEO",
+ * which used to be the disabled case. It must now behave identically to a
+ * PUBLIC_CREATOR_VIDEO tile.
+ */
+describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
+  const TREND_ITEM: TrendingItem = { ...ITEM, id: "tv-9", source: "TREND_VIDEO" };
+
+  it("renders an ENABLED 'Get transcript' button with no unsupported warning", async () => {
+    renderSlideout({ item: TREND_ITEM });
+
+    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    expect(btn).toBeEnabled();
+    // The gate rendered a helper span wired to the button via aria-describedby.
+    expect(btn).not.toHaveAttribute("aria-describedby");
+    expect(
+      screen.queryByText(/only available for creator videos/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("POSTs referenceType TREND_VIDEO and renders the returned transcript", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      if (url.includes("/api/transcribe")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ transcript: "Trend transcript." }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    renderSlideout({ item: TREND_ITEM });
+    fireEvent.click(await screen.findByRole("button", { name: /get transcript/i }));
+
+    expect(await screen.findByTestId("transcript-text")).toHaveTextContent(
+      "Trend transcript.",
+    );
+
+    const call = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/api/transcribe"),
+    );
+    expect(call).toBeDefined();
+    expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+      videoId: "tv-9",
+      referenceType: "TREND_VIDEO",
+    });
+  });
+});
