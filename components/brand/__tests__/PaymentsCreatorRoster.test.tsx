@@ -121,6 +121,10 @@ function rosterCreator(over: Partial<Record<string, unknown>> = {}) {
       effectiveAutoPayout: true,
       warning: null,
     },
+    // Read-only "how you get paid" display (owner directive, 2026-07-23 —
+    // set on the creator side, never the brand's). Defaults to match the
+    // fixture's STRIPE_CONNECT rail above.
+    payoutMethod: { kind: "STRIPE_CONNECT", ready: true },
     ...over,
   };
 }
@@ -684,29 +688,27 @@ describe("PaymentsCreatorRoster — per-creator payout warning precedence (owner
   });
 });
 
-describe("PaymentsCreatorRoster — per-creator rail select + auto toggle (no brand default, owner ruling 2026-07-23)", () => {
-  it("selecting Wise PATCHes the membership rail; selecting 'Not set' PATCHes rail:null (no inheriting default)", async () => {
-    const calls: Array<{ url: string; body: unknown }> = [];
+describe("PaymentsCreatorRoster — payout method is READ-ONLY here (owner directive, 2026-07-23: set on the creator side)", () => {
+  it("renders the creator's chosen method + readiness, with NO interactive selector and NO write path", async () => {
+    const calls: Array<{ url: string }> = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      vi.fn(async (input: RequestInfo | URL) => {
         const u = new URL(String(input), "http://localhost");
+        calls.push({ url: u.pathname });
         if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
           return new Response(
             JSON.stringify({
               cycle: { id: "cycle-open" },
               mode: "live",
-              creators: [rosterCreator()],
+              creators: [
+                rosterCreator({
+                  payoutMethod: { kind: "WISE", ready: true },
+                }),
+              ],
             }),
             { status: 200 },
           );
-        }
-        if (u.pathname === "/api/brand/members/creator-a/payout-rail") {
-          calls.push({
-            url: u.pathname,
-            body: init?.body ? JSON.parse(String(init.body)) : null,
-          });
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
         return new Response(JSON.stringify({ error: "unexpected" }), {
           status: 500,
@@ -716,18 +718,79 @@ describe("PaymentsCreatorRoster — per-creator rail select + auto toggle (no br
     render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
     await screen.findByText("Alice");
 
-    const select = screen.getByLabelText("Payout method for Alice");
-    fireEvent.change(select, { target: { value: "WISE" } });
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ rail: "WISE" });
-
-    fireEvent.change(select, { target: { value: "UNSET" } });
-    await waitFor(() => expect(calls).toHaveLength(2));
-    // "Not set" PATCHes an explicit null — there is no brand default to
-    // "inherit" back to (owner ruling, 2026-07-23).
-    expect(calls[1].body).toEqual({ rail: null });
+    expect(screen.getByText("Wise")).toBeInTheDocument();
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    // No select/combobox for payout method anywhere on the row — the brand
+    // has no server-side write path to it and the UI offers none either.
+    expect(
+      screen.queryByLabelText(/payout method for/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    // Never touches the (now autoPayout-only) payout-rail endpoint on render.
+    expect(
+      calls.some((c) => c.url === "/api/brand/members/creator-a/payout-rail"),
+    ).toBe(false);
   });
 
+  it("a not-set method shows 'Awaiting creator setup' (brief: awaiting-creator-setup state)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({ payoutMethod: { kind: null, ready: false } }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+    expect(screen.getByText("Awaiting creator setup")).toBeInTheDocument();
+  });
+
+  it("a chosen-but-incomplete method shows 'Not set up yet'", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({
+                  payoutMethod: { kind: "PAYPAL", ready: false },
+                }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+    expect(screen.getByText("PayPal")).toBeInTheDocument();
+    expect(screen.getByText("Not set up yet")).toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — auto-payout toggle (owner ruling 2026-07-23: brand-only control, independent of the creator's method choice)", () => {
   it("the auto-payout toggle PATCHes the explicit boolean directly — no brand default to differ from", async () => {
     const calls: Array<{ body: unknown }> = [];
     vi.stubGlobal(
@@ -784,6 +847,7 @@ describe("PaymentsCreatorRoster — per-creator rail select + auto toggle (no br
                     effectiveAutoPayout: false,
                     warning: null,
                   },
+                  payoutMethod: { kind: null, ready: false },
                 }),
               ],
             }),
@@ -798,11 +862,7 @@ describe("PaymentsCreatorRoster — per-creator rail select + auto toggle (no br
     render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
     await screen.findByText("Alice");
 
-    const select = screen.getByLabelText(
-      "Payout method for Alice",
-    ) as HTMLSelectElement;
-    expect(select.value).toBe("UNSET");
-    expect(screen.getByText("Not set")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting creator setup")).toBeInTheDocument();
 
     const toggle = screen.getByRole("switch", { name: "Auto payout for Alice" });
     expect(toggle).toBeDisabled();
