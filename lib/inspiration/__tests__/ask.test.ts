@@ -181,7 +181,7 @@ describe("buildAskSystemPrompt", () => {
     // Owner verdict: it should KNOW what Higgsfield is, use trained
     // knowledge, search the web, and "act like an actual Claude Agent."
     it("does NOT confine the model to only the retrieved evidence", () => {
-      for (const tier of ["lookup", "generative"] as const) {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
         const prompt = buildAskSystemPrompt(tier);
         expect(prompt).not.toMatch(/must be grounded only/i);
         expect(prompt).not.toMatch(/grounded only in the evidence/i);
@@ -191,8 +191,8 @@ describe("buildAskSystemPrompt", () => {
       }
     });
 
-    it("instructs combining retrieved items with trained world knowledge, on both tiers", () => {
-      for (const tier of ["lookup", "generative"] as const) {
+    it("instructs combining retrieved items with trained world knowledge, on all three tiers", () => {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
         const prompt = buildAskSystemPrompt(tier);
         expect(prompt).toMatch(/trained world knowledge/i);
         expect(prompt).toMatch(/never the boundary/i);
@@ -206,28 +206,50 @@ describe("buildAskSystemPrompt", () => {
     });
 
     it("never refuses, or asks the user to confirm, solely because an entity isn't in the retrieved items", () => {
-      for (const tier of ["lookup", "generative"] as const) {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
         const prompt = buildAskSystemPrompt(tier);
         expect(prompt).toMatch(/solely because/i);
         expect(prompt).toMatch(/not the same as it being unknown/i);
       }
     });
 
-    it("generative tier uses web tools proactively — before concluding it lacks information, not as a last resort", () => {
-      const prompt = buildAskSystemPrompt("generative");
-      expect(prompt).toMatch(/proactively/i);
-      expect(prompt).toMatch(/before concluding/i);
-      expect(prompt).toMatch(/before asking the user to clarify/i);
+    describe("generative web-tool wording (2026-07-24 ask-latency fix — softened from 'proactively')", () => {
+      // PR #1006 regression: the old "use them PROACTIVELY ... BEFORE
+      // concluding ... BEFORE asking the user to clarify" wording, combined
+      // with the classifier's old defaults, is what drove nearly every
+      // routine ask into a real WebSearch/WebFetch round-trip (observed prod
+      // durations of 19.9s and 50.0s vs ~2s). The tier itself is now reserved
+      // for genuinely web-needing asks (see classifyAskModelTier), so the
+      // prompt no longer needs to hedge with "proactively" language either.
+      it("does NOT use the old proactive/before-concluding/before-clarifying wording", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).not.toMatch(/proactively/i);
+        expect(prompt).not.toMatch(/before concluding/i);
+        expect(prompt).not.toMatch(/before asking the user to clarify/i);
+      });
+
+      it("instead tells the model to use web tools only when the corpus lacks the answer or the question needs current information", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/only when the corpus lacks the answer/i);
+        expect(prompt).toMatch(/needs current information/i);
+      });
+
+      it("explicitly says not to reach for the web as a first resort on every question", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/not as a first resort/i);
+      });
     });
 
-    it("keeps the web-tool names out of the lookup tier's prompt (it has no tool access)", () => {
-      const prompt = buildAskSystemPrompt("lookup");
-      expect(prompt).not.toMatch(/websearch/i);
-      expect(prompt).not.toMatch(/webfetch/i);
+    it("keeps the web-tool names out of the lookup and creative tiers' prompts (neither has web tool access)", () => {
+      for (const tier of ["lookup", "creative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).not.toMatch(/websearch/i);
+        expect(prompt).not.toMatch(/webfetch/i);
+      }
     });
   });
 
-  describe("per-tier prompts (2026-07-23 — web access + markdown for generative)", () => {
+  describe("per-tier prompts (2026-07-23 — web access + markdown for generative; revised 2026-07-24 for the creative tier)", () => {
     it("defaults to the strictly-grounded lookup prompt (no web, no markdown)", () => {
       const prompt = buildAskSystemPrompt();
       expect(prompt).toBe(buildAskSystemPrompt("lookup"));
@@ -292,13 +314,49 @@ describe("buildAskSystemPrompt", () => {
       expect(generative).not.toMatch(/no markdown headings/i);
     });
 
-    it("both tiers share the two-tier grounding core", () => {
-      for (const tier of ["lookup", "generative"] as const) {
+    it("all three tiers share the two-tier grounding core", () => {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
         const prompt = buildAskSystemPrompt(tier);
         expect(prompt).toMatch(/tier 1/i);
         expect(prompt).toMatch(/tier 2/i);
         expect(prompt).toMatch(/not a refusal case/i);
       }
+    });
+
+    describe("creative tier (2026-07-24 ask-latency fix — Sonnet reasoning without a web-tool grant)", () => {
+      // The whole point of this tier: routine "write me hooks" / "adapt this
+      // script" asks get exactly the same reasoning + deliverables framing
+      // as generative, but with zero built-in tools (worker/inspiration-ask.ts
+      // grants it none) — so it never pays for a WebSearch/WebFetch
+      // round-trip it doesn't need.
+      it("shares the reasoning-and-deliverables framing with generative", () => {
+        const creative = buildAskSystemPrompt("creative");
+        expect(creative).toMatch(/one signal among several/i);
+        expect(creative).toMatch(/feedback on each pasted video/i);
+        expect(creative).toMatch(/hook options/i);
+        expect(creative).toMatch(/script ideas/i);
+        expect(creative).toMatch(/own fenced code block/i);
+      });
+
+      it("allows markdown, same as generative — the no-markdown rule stays lookup-only", () => {
+        const creative = buildAskSystemPrompt("creative");
+        expect(creative).toMatch(/may use markdown/i);
+        expect(creative).not.toMatch(/no markdown headings/i);
+      });
+
+      it("does NOT mention WebSearch/WebFetch or any web-tool-usage rule", () => {
+        const creative = buildAskSystemPrompt("creative");
+        expect(creative).not.toMatch(/websearch/i);
+        expect(creative).not.toMatch(/webfetch/i);
+        expect(creative).not.toMatch(/cited inline with the source url/i);
+      });
+
+      it("differs from the generative prompt only by the web-access section (creative's prompt is a strict prefix-equivalent minus web content)", () => {
+        const creative = buildAskSystemPrompt("creative");
+        const generative = buildAskSystemPrompt("generative");
+        expect(generative.length).toBeGreaterThan(creative.length);
+        expect(generative.startsWith(creative)).toBe(true);
+      });
     });
   });
 });
@@ -387,58 +445,106 @@ describe("buildAskUserPrompt", () => {
   });
 });
 
-describe("classifyAskModelTier (2026-07-23 — model routing)", () => {
-  it.each([
-    "How can I adapt this format for Higgsfield?",
-    "Adapt this hook for my niche please",
-    "Write me 5 hooks in this style",
-    "Can you rewrite this script for a skincare niche?",
-    "Help me write a script for my channel",
-    "What hooks would work for a fitness creator?",
-    "Give me some script ideas based on this format",
-    "How can I turn this into a video for my niche?",
-    "How do I adapt this trend for my brand?",
-    "Rewrite this caption to fit my audience",
-    "Write a hook that adapts this format for my niche",
-    "How might I adapt the acceptance-rate format for a study niche?",
-  ])("routes a generative ask to the generative tier: %s", (question) => {
-    expect(classifyAskModelTier(question)).toBe("generative");
+describe("classifyAskModelTier (2026-07-24 ask-latency fix — three-tier routing)", () => {
+  // PR #1006 regression this section covers: the old classifier defaulted
+  // every ambiguous ask to "generative" and CREATIVE_ASK_PATTERNS (then
+  // called GENERATIVE_ASK_PATTERNS) matched ordinary product vocabulary
+  // (hook/script/idea/write/adapt/"how do I"), so nearly every real ask was
+  // routed to the web-tool-granted tier — observed prod durations of 19.9s
+  // and 50.0s vs ~2s for the tool-less path. Now GENERATIVE only fires on an
+  // explicit WEB_SIGNAL_PATTERNS match or an empty corpus; routine creative
+  // asks route to the new tool-less CREATIVE tier instead.
+
+  describe("WEB_SIGNAL_PATTERNS route to the generative (web-tool-granted) tier", () => {
+    it.each([
+      "What's the latest trend in skincare hooks?",
+      "What's trending right now?",
+      "Can you research this campaign for me?",
+      "What was big in 2026?",
+      "Please search the web for this",
+      "What's popular today?",
+      "Any recent updates on TikTok's algorithm?",
+      "What just launched on Instagram?",
+    ])("routes to generative: %s", (question) => {
+      expect(classifyAskModelTier(question)).toBe("generative");
+    });
   });
 
-  it.each([
-    "Show me trending product unboxing videos",
-    "What formats are trending this week?",
-    "Find creators posting about skincare",
-    "What's trending right now?",
-    "What are the stats on this format?",
-    "Show me the top creators in this niche",
-    "List the trending formats this month",
-    "What's the trending format for study accounts?",
-    "Find the top videos from this week",
-    "Show stats for this creator",
-    "What formats are trending in fitness?",
-    "List trending videos in skincare",
-  ])("routes a plain lookup ask to the lookup tier: %s", (question) => {
-    expect(classifyAskModelTier(question)).toBe("lookup");
+  describe("CREATIVE_ASK_PATTERNS route to the creative (Sonnet, no web tools) tier when no web signal fires", () => {
+    it.each([
+      "How can I adapt this format for Higgsfield?",
+      "Adapt this hook for my niche please",
+      "Write me 5 hooks in this style",
+      "Can you rewrite this script for a skincare niche?",
+      "Help me write a script for my channel",
+      "What hooks would work for a fitness creator?",
+      "Give me some script ideas based on this format",
+      "How can I turn this into a video for my niche?",
+      "How do I adapt this trend for my brand?",
+      "Rewrite this caption to fit my audience",
+      "Write a hook that adapts this format for my niche",
+      "How might I adapt the acceptance-rate format for a study niche?",
+    ])("routes to creative: %s", (question) => {
+      expect(classifyAskModelTier(question)).toBe("creative");
+    });
   });
 
-  it("routes a mixed lookup+generative phrasing to generative (generative wins)", () => {
+  describe("LOOKUP_ASK_PATTERNS route to the lookup (no tools) tier when no web or creative signal fires", () => {
+    it.each([
+      "Show me trending product unboxing videos",
+      "Find creators posting about skincare",
+      "What are the stats on this format?",
+      "Show me the top creators in this niche",
+      "List the trending formats this month",
+      "What's the trending format for study accounts?",
+      "Show stats for this creator",
+      "What formats are trending in fitness?",
+      "List trending videos in skincare",
+    ])("routes to lookup: %s", (question) => {
+      expect(classifyAskModelTier(question)).toBe("lookup");
+    });
+  });
+
+  it("routes a mixed lookup+creative phrasing to creative (creative wins over lookup-only wording)", () => {
     expect(classifyAskModelTier("Show me how to write a hook like this")).toBe(
+      "creative",
+    );
+  });
+
+  it("routes a web signal over a creative-pattern match in the same question (web wins)", () => {
+    expect(classifyAskModelTier("Write me the latest trending hooks")).toBe(
       "generative",
     );
   });
 
-  it("defaults an ambiguous question (no pattern matches either way) to generative", () => {
-    expect(classifyAskModelTier("Interesting, tell me more")).toBe("generative");
+  it("routes a web signal over a lookup-only phrasing in the same question (web wins)", () => {
+    expect(classifyAskModelTier("Find trending videos this week")).toBe(
+      "generative",
+    );
   });
 
-  it("always routes generative when a user-provided video link is present, even for lookup phrasing", () => {
+  it("defaults an ambiguous question (no pattern matches at all) to lookup — reversed from the old 'default generative' (2026-07-24 ask-latency fix)", () => {
+    expect(classifyAskModelTier("Interesting, tell me more")).toBe("lookup");
+  });
+
+  it("routes creative, not generative, when a user-provided video link is present and no web signal fires (2026-07-24 fix)", () => {
+    // Owner's stated intent for this signal was reasoning over a fresh
+    // transcript, not web access — the pre-fix code conflated the two by
+    // routing both to the same (then web-granted) "generative" tier.
     expect(
-      classifyAskModelTier("What's trending here?", { hasVideoLinks: true }),
+      classifyAskModelTier("What do you think of this?", { hasVideoLinks: true }),
+    ).toBe("creative");
+  });
+
+  it("still routes generative when a video link is present AND a web signal also fires (web wins over the video-link default)", () => {
+    expect(
+      classifyAskModelTier("What's the latest take on this?", {
+        hasVideoLinks: true,
+      }),
     ).toBe("generative");
   });
 
-  it("always routes generative when emptyCorpus is set (2026-07-24 security-fix follow-up, verifier M1) — the lookup tier has no web tools to answer from otherwise", () => {
+  it("always routes generative when emptyCorpus is set (2026-07-24 security-fix follow-up, verifier M1) — only the generative tier has web tools to answer from otherwise", () => {
     expect(
       classifyAskModelTier("What's trending here?", { emptyCorpus: true }),
     ).toBe("generative");
@@ -446,6 +552,15 @@ describe("classifyAskModelTier (2026-07-23 — model routing)", () => {
     // routes lookup — proves emptyCorpus (not just the question text) is
     // what forces the override above.
     expect(classifyAskModelTier("What's trending here?")).toBe("lookup");
+  });
+
+  it("emptyCorpus wins over hasVideoLinks too — still generative, not creative", () => {
+    expect(
+      classifyAskModelTier("What do you think?", {
+        hasVideoLinks: true,
+        emptyCorpus: true,
+      }),
+    ).toBe("generative");
   });
 });
 
