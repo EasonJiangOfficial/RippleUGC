@@ -578,12 +578,28 @@ export async function addPublicCreator(
     select: { id: true },
   });
 
-  const popularPatch = input.markPopular
+  const popularPatchBase = input.markPopular
     ? {
         isPopular: true as const,
         popularNicheId: input.popularNicheId ?? null,
-        popularRank: input.popularRank ?? 0,
       }
+    : {};
+
+  // popularRank needs different fallbacks for CREATE vs UPDATE, same
+  // invariant fixed in setCreatorPopular (see its matching comment): a
+  // brand-new row has no
+  // curated rank to protect, so an omitted rank lands on an effective 0
+  // (also the column's own schema default). Re-adding an EXISTING creator
+  // through this URL/handle "Add creator" flow, though, must not clobber a
+  // curated nonzero rank just because the admin didn't type one in — so the
+  // update branch uses `?? undefined`, which Prisma omits from the UPDATE
+  // entirely, leaving whatever rank was already on the row untouched. An
+  // explicit popularRank in the input still wins in both branches.
+  const createPopularPatch = input.markPopular
+    ? { ...popularPatchBase, popularRank: input.popularRank ?? 0 }
+    : {};
+  const updatePopularPatch = input.markPopular
+    ? { ...popularPatchBase, popularRank: input.popularRank ?? undefined }
     : {};
 
   const creator = await prisma.publicCreator.upsert({
@@ -596,13 +612,13 @@ export async function addPublicCreator(
     create: {
       platform: parsed.platform,
       username: parsed.handle,
-      ...popularPatch,
+      ...createPopularPatch,
     },
     update: {
       // Clear stale errors so the row doesn't keep displaying a failed status
       // when an admin re-adds it; the next scrape will populate fresh values.
       scrapeError: null,
-      ...popularPatch,
+      ...updatePopularPatch,
     },
     select: {
       id: true,
