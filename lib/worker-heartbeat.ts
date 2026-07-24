@@ -39,7 +39,9 @@ export type ServiceName =
   | "wise-batch-payouts"
   | "referral-withdrawal-reconcile"
   | "escrow-reconcile"
-  | "escrow-deposit-release";
+  | "escrow-deposit-release"
+  | "escrow-disburse"
+  | "escrow-wise-reconcile";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -125,6 +127,10 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "escrow-reconcile": 25 * 60 * 60 * 1000,
   // Escrow deposit release (scope addition, U7 round 2) — hourly, minute 15.
   "escrow-deposit-release": 2 * 60 * 60 * 1000,
+  // Escrow disbursement tick (U4, registered by U7) — every 5 min.
+  "escrow-disburse": 20 * 60 * 1000,
+  // Escrow Wise ambiguous-payout reconcile (U4, registered by U7) — every 30 min.
+  "escrow-wise-reconcile": 90 * 60 * 1000,
 };
 
 /**

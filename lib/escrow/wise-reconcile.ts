@@ -152,7 +152,6 @@ async function resolveConfirmed(payment: {
   try {
     await postLedgerEntry({
       escrowAccountId: reservation.escrowAccountId,
-      brandId: payment.brandId,
       type: "PAYOUT",
       amountCents: -amountCents,
       refType: "PAYOUT_TRANSFER",

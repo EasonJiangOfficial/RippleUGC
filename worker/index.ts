@@ -2692,6 +2692,96 @@ if (roles.has("housekeeping")) cron.schedule("15 * * * *", () => {
   });
 });
 
+// ─── Escrow disbursement tick — every 5 min (U4, registration owned by U7) ──
+// U4 (lib/escrow/disburse.ts, worker/escrow-disburse.ts) implements the
+// disbursement router itself but left worker registration to this file, per
+// the coordinator — same cadence class as the existing Connect/Wise payout
+// ticks below. Finds every OPEN EscrowReservation and runs the router
+// against its cycle; self-alerts per-cycle failures internally (see
+// worker/escrow-disburse.ts), so this registration only needs the standard
+// heartbeat/roles plumbing + an outer defense-in-depth catch.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("escrow-disburse", 4 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowDisburseTick } = await import("@/worker/escrow-disburse");
+      const r = await runEscrowDisburseTick();
+      console.log(
+        `[cron] escrow disburse: ${r.scanned} scanned, ${r.processed} processed` +
+          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-disburse",
+        r.haltedByCoherenceCheck ? "error" : "ok",
+        r.haltedByCoherenceCheck
+          ? "Halted — platform credential mode mismatch"
+          : `Scanned ${r.scanned}, processed ${r.processed}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow disburse tick error:", err);
+      await heartbeat(
+        "escrow-disburse",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow Wise ambiguous-payout reconcile — every 30 min (U4, registration
+// owned by U7) ────────────────────────────────────────────────────────────
+// U4's AMBIGUOUS-outcome backstop for escrow Wise legs (lib/escrow/wise-
+// reconcile.ts, worker/escrow-wise-reconcile.ts) — mirrors the legacy Wise
+// batch's hourly track backstop being a separate tick from the batch send
+// job. Already catches + alerts internally (worker/escrow-wise-reconcile.ts
+// never throws), so the outer catch here is defense-in-depth only.
+if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
+  void safeWithCronLock("escrow-wise-reconcile", 15 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowWiseReconcileTick } = await import("@/worker/escrow-wise-reconcile");
+      const r = await runEscrowWiseReconcileTick();
+      console.log(
+        `[cron] escrow Wise reconcile: ${r.scanned} scanned, ${r.confirmed} confirmed, ` +
+          `${r.failed} failed, ${r.stillPending} still pending` +
+          `${r.skippedNotConfigured ? " (skipped — platform Wise not configured)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-wise-reconcile",
+        "ok",
+        r.skippedNotConfigured
+          ? "Skipped — platform Wise not configured"
+          : `Scanned ${r.scanned}, confirmed ${r.confirmed}, failed ${r.failed}, pending ${r.stillPending}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow Wise reconcile tick error:", err);
+      await heartbeat(
+        "escrow-wise-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Stripe Connect payout reconciliation — hourly settle/transfer sweep ────
 // The queue jobs do the actual work. This cron only enqueues idempotent ticks:
 //  - reconcile-funding waits for ACH charge balance transactions to become

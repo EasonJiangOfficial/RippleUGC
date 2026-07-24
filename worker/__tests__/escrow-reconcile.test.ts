@@ -7,7 +7,10 @@
  * lib/stripe/__tests__/reconcile.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { EscrowInvariantViolationError } from "@/lib/escrow/errors";
+import {
+  EscrowInvariantViolationError,
+  EscrowConsumptionMismatchError,
+} from "@/lib/escrow/errors";
 
 // Distinct sentinel object standing in for the interactive-transaction client
 // ($transaction's callback argument) — distinct identity from `mockPrisma`
@@ -63,6 +66,9 @@ vi.mock("@/lib/escrow/ledger", () => ({
 }));
 vi.mock("@/lib/escrow/tx", () => ({
   acquireEscrowAccountLock: mockAcquireEscrowAccountLock,
+  // Real value (not behavior-under-test) — sweepEscrowInvariants spreads this
+  // into its $transaction options object, matching U1's own escrow tx idiom.
+  ESCROW_TX_OPTIONS: { maxWait: 5_000, timeout: 10_000 },
 }));
 vi.mock("@/lib/escrow/deposits", () => mockDeposits);
 vi.mock("@/lib/stripe", () => ({ getStripe: () => mockStripe }));
@@ -110,6 +116,7 @@ describe("sweepEscrowInvariants", () => {
       accountsChecked: 0,
       violations: [],
       pendingMismatches: [],
+      consumptionMismatches: [],
       checkErrors: 0,
     });
     expect(mockRecordAlert).not.toHaveBeenCalled();
@@ -301,6 +308,42 @@ describe("sweepEscrowInvariants", () => {
       select: { pendingCents: true },
     });
   });
+
+  it("(M7/H1) consumes U1's native EscrowConsumptionMismatchError rather than re-implementing the consumed-vs-ledger cross-check", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      { id: "acct_1", brandId: "brand_1" },
+    ]);
+    mockAssertEscrowInvariant.mockRejectedValue(
+      new EscrowConsumptionMismatchError("acct_1", 5000, 4500),
+    );
+
+    const result = await sweepEscrowInvariants();
+
+    expect(result.consumptionMismatches).toEqual([
+      {
+        escrowAccountId: "acct_1",
+        brandId: "brand_1",
+        reservationConsumedCents: 5000,
+        ledgerPayoutDebitCents: 4500,
+      },
+    ]);
+    expect(result.violations).toEqual([]);
+    expect(result.checkErrors).toBe(0);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "CRITICAL",
+        code: "ESCROW_LEDGER_DRIFT",
+        entityType: "EscrowAccount",
+        entityId: "acct_1",
+        context: expect.objectContaining({
+          brandId: "brand_1",
+          reservationConsumedCents: 5000,
+          ledgerPayoutDebitCents: 4500,
+          deltaCents: 500,
+        }),
+      }),
+    );
+  });
 });
 
 describe("checkEscrowTreasury", () => {
@@ -318,6 +361,7 @@ describe("checkEscrowTreasury", () => {
       ok: true,
       skipped: false,
       ledgerObligationCents: 10000,
+      totalOutstandingDebtCents: 0,
       stripeAvailableCents: 10000,
       wiseAvailableCents: null,
       wiseConfigured: false,
@@ -351,6 +395,30 @@ describe("checkEscrowTreasury", () => {
     expect(result.ledgerObligationCents).toBe(15000);
     expect(result.driftCents).toBe(0);
     expect(result.ok).toBe(true);
+  });
+
+  it("(H4) subtracts recorded brand debt from the ledger obligation — a frozen account with recorded debt is not drift", async () => {
+    // Ledger says $1000 available+reserved, but $50 of that is recorded
+    // EscrowBrandDebt (a post-payout clawback the account couldn't fully
+    // absorb) — Ripple's physical cash is legitimately $50 short of the RAW
+    // obligation, and that's fully explained/tracked, not a data-integrity
+    // drift.
+    mockPrisma.escrowAccount.aggregate.mockResolvedValue({
+      _sum: { availableCents: 100000, reservedCents: 0, outstandingDebtCents: 5000 },
+    });
+    mockStripe.balance.retrieve.mockResolvedValue({
+      available: [{ amount: 95000, currency: "usd" }],
+    });
+
+    const result = await checkEscrowTreasury();
+
+    expect(result.totalOutstandingDebtCents).toBe(5000);
+    expect(result.ledgerObligationCents).toBe(95000); // 100000 - 5000 debt
+    expect(result.driftCents).toBe(0);
+    expect(result.ok).toBe(true);
+    expect(mockRecordAlert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ code: "ESCROW_TREASURY_SHORT" }),
+    );
   });
 
   it("fires a CRITICAL ESCROW_TREASURY_SHORT alert with a per-rail breakdown when drift exceeds tolerance", async () => {
@@ -664,5 +732,63 @@ describe("runEscrowDepositReleaseTick", () => {
       }),
     );
     errorSpy.mockRestore();
+  });
+});
+
+describe("BigInt safety (coordinator finding, U1's lifetime counters)", () => {
+  // EscrowAccount.lifetimeDepositedCents / .lifetimePaidOutCents are BigInt
+  // (U1 round 2). JSON.stringify (which recordAlert's context serialization
+  // uses) throws on an unconverted BigInt. This suite proves the module never
+  // selects those fields (so no BigInt can flow into an alert context), and
+  // stays resilient even if a mocked/real query response carries them anyway
+  // (e.g. a future `select` widened by mistake, or a test double returning a
+  // full row instead of a narrow one).
+
+  it("never selects the BigInt lifetime fields when listing EscrowAccounts for the invariant sweep", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([]);
+
+    await sweepEscrowInvariants();
+
+    const selectArg = mockPrisma.escrowAccount.findMany.mock.calls[0][0].select;
+    expect(selectArg).not.toHaveProperty("lifetimeDepositedCents");
+    expect(selectArg).not.toHaveProperty("lifetimePaidOutCents");
+  });
+
+  it("never sums the BigInt lifetime fields in the treasury check's aggregate", async () => {
+    await checkEscrowTreasury();
+
+    const sumArg = mockPrisma.escrowAccount.aggregate.mock.calls[0][0]._sum;
+    expect(sumArg).not.toHaveProperty("lifetimeDepositedCents");
+    expect(sumArg).not.toHaveProperty("lifetimePaidOutCents");
+  });
+
+  it("survives a BigInt-bearing account row (defense in depth) — every recordAlert context stays JSON.stringify-safe", async () => {
+    // Simulate a row that carries extra BigInt fields beyond what this
+    // module's `select` asked for (a defensive case: even if a future ORM
+    // quirk or a widened `select` let one through, sweepEscrowInvariants
+    // never reads/forwards those two properties, only `id`/`brandId`).
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      {
+        id: "acct_1",
+        brandId: "brand_1",
+        lifetimeDepositedCents: BigInt(500000),
+        lifetimePaidOutCents: BigInt(0),
+      },
+    ]);
+    mockAssertEscrowInvariant.mockRejectedValue(
+      new EscrowInvariantViolationError(
+        "acct_1",
+        { availableCents: 100, reservedCents: 0 },
+        { availableCents: 0, reservedCents: 0 },
+      ),
+    );
+
+    await expect(sweepEscrowInvariants()).resolves.not.toThrow();
+
+    expect(mockRecordAlert).toHaveBeenCalled();
+    for (const call of mockRecordAlert.mock.calls) {
+      const [input] = call;
+      expect(() => JSON.stringify(input.context)).not.toThrow();
+    }
   });
 });

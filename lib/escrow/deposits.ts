@@ -553,7 +553,6 @@ async function postDepositSuccessLedgerEntries(
 ): Promise<void> {
   await postLedgerEntryInTx(tx, {
     escrowAccountId: deposit.escrowAccountId,
-    brandId: deposit.brandId,
     type: "DEPOSIT",
     amountCents: deposit.grossCents,
     refType: "DEPOSIT",
@@ -564,7 +563,6 @@ async function postDepositSuccessLedgerEntries(
   if (deposit.feeCents > 0) {
     await postLedgerEntryInTx(tx, {
       escrowAccountId: deposit.escrowAccountId,
-      brandId: deposit.brandId,
       type: "DEPOSIT_FEE",
       amountCents: -deposit.feeCents,
       refType: "DEPOSIT",
@@ -791,7 +789,6 @@ async function reverseSettledEscrowDeposit(
     await prisma.$transaction(async (tx) => {
       await postLedgerEntryInTx(tx, {
         escrowAccountId: deposit.escrowAccountId,
-        brandId: deposit.brandId,
         type: "REFUND_TO_BRAND",
         amountCents: -deposit.netCreditedCents,
         refType: "DEPOSIT",

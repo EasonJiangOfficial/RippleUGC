@@ -165,13 +165,17 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 43 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 45 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
     // hourly cron ("15 * * * *", same gate) to schedule U2's
     // releaseDueEscrowDeposits().
-    expect(cronLineIdxs.length).toBe(43);
+    // 43 -> 45: U7 round 2 registered U4's two worker ticks (U4 implemented
+    // them but left worker/index.ts registration to U7's owned file):
+    // "escrow-disburse" ("*/5 * * * *") and "escrow-wise-reconcile"
+    // ("*/30 * * * *"), both gated on roles.has("housekeeping").
+    expect(cronLineIdxs.length).toBe(45);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

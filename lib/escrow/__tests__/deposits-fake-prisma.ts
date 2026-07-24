@@ -21,8 +21,8 @@ interface FakeEscrowAccountRow {
   availableCents: number;
   pendingCents: number;
   reservedCents: number;
-  lifetimeDepositedCents: number;
-  lifetimePaidOutCents: number;
+  lifetimeDepositedCents: bigint;
+  lifetimePaidOutCents: bigint;
   status: "ACTIVE" | "FROZEN";
   version: number;
   createdAt: Date;
@@ -148,8 +148,8 @@ export function createDepositsFakePrisma() {
         availableCents: data.availableCents ?? 0,
         pendingCents: data.pendingCents ?? 0,
         reservedCents: data.reservedCents ?? 0,
-        lifetimeDepositedCents: data.lifetimeDepositedCents ?? 0,
-        lifetimePaidOutCents: data.lifetimePaidOutCents ?? 0,
+        lifetimeDepositedCents: data.lifetimeDepositedCents ?? BigInt(0),
+        lifetimePaidOutCents: data.lifetimePaidOutCents ?? BigInt(0),
         status: data.status ?? "ACTIVE",
         version: data.version ?? 0,
         createdAt: now,
@@ -383,8 +383,8 @@ export function createDepositsFakePrisma() {
         availableCents: row.availableCents ?? 0,
         pendingCents: row.pendingCents ?? 0,
         reservedCents: row.reservedCents ?? 0,
-        lifetimeDepositedCents: row.lifetimeDepositedCents ?? 0,
-        lifetimePaidOutCents: row.lifetimePaidOutCents ?? 0,
+        lifetimeDepositedCents: row.lifetimeDepositedCents ?? BigInt(0),
+        lifetimePaidOutCents: row.lifetimePaidOutCents ?? BigInt(0),
         status: row.status ?? "ACTIVE",
         version: row.version ?? 0,
         createdAt: now,

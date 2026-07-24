@@ -65,14 +65,37 @@
  * Always returns + logs a summary, even on an all-green run (proof-of-run —
  * matches every other daily reconciliation cron registered in
  * worker/index.ts, e.g. Stripe reconciliation's "Scanned X, Y divergent").
+ *
+ * BIGINT SAFETY (round 2, coordinator finding from U6): U1's round-2
+ * hardening widened `EscrowAccount.lifetimeDepositedCents` /
+ * `.lifetimePaidOutCents` from Int to BigInt (unbounded lifetime
+ * accumulators). Prisma maps a BigInt column to a native JS `bigint`, and
+ * `JSON.stringify` (which `recordAlert`'s context serialization uses,
+ * lib/alerts/record.ts) throws `TypeError: Do not know how to serialize a
+ * BigInt` on one unconverted. EVERY `prisma.escrowAccount.findMany` /
+ * `.aggregate` / `.findUniqueOrThrow` call in this file explicitly `select`s
+ * / `_sum`s only the specific Int/String/DateTime fields it needs (id,
+ * brandId, pendingCents, availableCents, reservedCents,
+ * outstandingDebtCents) and NEVER the two BigInt lifetime fields — so no
+ * BigInt value can reach a `recordAlert` context or a console.log from this
+ * module by construction. (U6's `lib/escrow/serialize.ts` exists for the
+ * DIFFERENT boundary of returning a whole EscrowAccount row from an admin
+ * API route — this file never does that, so it isn't imported here; the
+ * fix here is "never select the BigInt fields," which is the same
+ * end result at a smaller/no-dependency footprint.) See the "(BigInt
+ * safety)" tests in the test file for a regression guard.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { assertEscrowInvariant } from "@/lib/escrow/ledger";
-import { EscrowInvariantViolationError } from "@/lib/escrow/errors";
-import { acquireEscrowAccountLock } from "@/lib/escrow/tx";
+import {
+  EscrowInvariantViolationError,
+  EscrowConsumptionMismatchError,
+} from "@/lib/escrow/errors";
+import { acquireEscrowAccountLock, ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
 import {
   deriveEscrowPendingCentsFromDeposits,
   releaseDueEscrowDeposits,
@@ -212,11 +235,31 @@ export interface EscrowPendingMismatch {
   derivedPendingCents: number;
 }
 
+/**
+ * (Round 2, M7/H1) U1's own consumed-vs-ledger cross-check, now built INTO
+ * assertEscrowInvariant (EscrowConsumptionMismatchError) — U7 consumes it
+ * rather than re-implementing the query. Kept as its own violation shape
+ * (mirrors EscrowPendingMismatch) since it comes from a different pair of
+ * numbers than the plain bucket check.
+ */
+export interface EscrowConsumptionMismatch {
+  escrowAccountId: string;
+  brandId: string;
+  reservationConsumedCents: number;
+  ledgerPayoutDebitCents: number;
+}
+
 export interface EscrowInvariantSweepResult {
   accountsChecked: number;
   violations: EscrowInvariantViolation[];
   /** (Round 2, M11) pendingCents cache vs EscrowDeposit-replay mismatches. */
   pendingMismatches: EscrowPendingMismatch[];
+  /** (Round 2, M7/H1) Σreservation.consumedCents vs the ledger's net payout
+   * total (Σ|PAYOUT+PAYOUT_FEE| − ΣPAYOUT_REVERSAL) mismatches — thrown
+   * natively by assertEscrowInvariant as of U1 round 2; see the file header
+   * for why PAYOUT_REVERSAL needs no separate handling here (U7 never
+   * reimplements this replay, only U1's ledger.ts does). */
+  consumptionMismatches: EscrowConsumptionMismatch[];
   /** Accounts whose check itself errored (DB blip, etc.) — distinct from a
    * genuine invariant violation; also alerted, at ERROR not CRITICAL. */
   checkErrors: number;
@@ -250,6 +293,7 @@ export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResul
 
   const violations: EscrowInvariantViolation[] = [];
   const pendingMismatches: EscrowPendingMismatch[] = [];
+  const consumptionMismatches: EscrowConsumptionMismatch[] = [];
   let checkErrors = 0;
 
   for (const account of accounts) {
@@ -268,32 +312,54 @@ export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResul
       // false-positive CRITICAL ESCROW_LEDGER_DRIFT on a perfectly healthy
       // account. This transaction is read-only end to end — it takes the
       // lock and reads, it never writes.
-      await prisma.$transaction(async (tx) => {
-        await acquireEscrowAccountLock(tx, account.id);
-        await assertEscrowInvariant(account.id, tx);
+      //
+      // (Round 2, M7 follow-up) assertEscrowInvariant NOW self-locks +
+      // self-wraps in a RepeatableRead transaction when called WITHOUT a
+      // caller tx — but we deliberately keep our OWN explicit tx+lock here
+      // and pass it in (the `client !== prisma` branch, which trusts the
+      // caller's transaction instead of opening a redundant nested one)
+      // rather than switching to their bare-call convenience default: the
+      // pendingCents cross-check (M11) below needs to run under the SAME
+      // lock scope as the bucket/consumed checks, and letting
+      // assertEscrowInvariant open-and-close its own transaction would
+      // release the lock before we got there, reopening the exact race
+      // window M6 exists to close. Isolation level + tx options now match
+      // lib/escrow/tx.ts's ESCROW_TX_OPTIONS / U1's own RepeatableRead
+      // choice for consistency with every other escrow transaction.
+      await prisma.$transaction(
+        async (tx) => {
+          await acquireEscrowAccountLock(tx, account.id);
+          // Throws EscrowInvariantViolationError (bucket mismatch) or, as of
+          // U1 round 2, EscrowConsumptionMismatchError (the consumed-vs-ledger
+          // cross-check, now native to assertEscrowInvariant — see the
+          // EscrowConsumptionMismatch interface doc comment above; U7 does
+          // NOT re-implement that query).
+          await assertEscrowInvariant(account.id, tx);
 
-        // (Round 2, M11) pendingCents replay: U2's
-        // deriveEscrowPendingCentsFromDeposits is the exact inverse of every
-        // EscrowDeposit write that touches pendingCents (adjustPendingCentsInTx),
-        // and EVERY one of those writers takes this same per-account lock
-        // before touching pendingCents — so calling it here, while we hold the
-        // lock, is race-safe even though the helper itself reads via the bare
-        // `prisma` client rather than this `tx` (no concurrent writer can land
-        // between the two reads below: they're all blocked on the lock we're
-        // holding for the lifetime of this transaction).
-        const freshAccount = await tx.escrowAccount.findUniqueOrThrow({
-          where: { id: account.id },
-          select: { pendingCents: true },
-        });
-        const derivedPendingCents = await deriveEscrowPendingCentsFromDeposits(account.id);
-        if (freshAccount.pendingCents !== derivedPendingCents) {
-          throw new EscrowPendingMismatchSignal(
-            account.id,
-            freshAccount.pendingCents,
-            derivedPendingCents,
-          );
-        }
-      });
+          // (Round 2, M11) pendingCents replay: U2's
+          // deriveEscrowPendingCentsFromDeposits is the exact inverse of every
+          // EscrowDeposit write that touches pendingCents (adjustPendingCentsInTx),
+          // and EVERY one of those writers takes this same per-account lock
+          // before touching pendingCents — so calling it here, while we hold
+          // the lock, is race-safe even though the helper itself reads via the
+          // bare `prisma` client rather than this `tx` (no concurrent writer
+          // can land between the two reads below: they're all blocked on the
+          // lock we're holding for the lifetime of this transaction).
+          const freshAccount = await tx.escrowAccount.findUniqueOrThrow({
+            where: { id: account.id },
+            select: { pendingCents: true },
+          });
+          const derivedPendingCents = await deriveEscrowPendingCentsFromDeposits(account.id);
+          if (freshAccount.pendingCents !== derivedPendingCents) {
+            throw new EscrowPendingMismatchSignal(
+              account.id,
+              freshAccount.pendingCents,
+              derivedPendingCents,
+            );
+          }
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, ...ESCROW_TX_OPTIONS },
+      );
     } catch (err) {
       if (err instanceof EscrowPendingMismatchSignal) {
         const deltaPendingCents = err.cachedPendingCents - err.derivedPendingCents;
@@ -354,6 +420,35 @@ export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResul
             deltaReservedCents,
           },
         });
+      } else if (err instanceof EscrowConsumptionMismatchError) {
+        // (Round 2, M7/H1) Consumed via U1's own cross-check — see the
+        // EscrowConsumptionMismatch interface doc comment. Not re-implemented
+        // here; just consumed and alerted.
+        consumptionMismatches.push({
+          escrowAccountId: account.id,
+          brandId: account.brandId,
+          reservationConsumedCents: err.reservationConsumedCents,
+          ledgerPayoutDebitCents: err.ledgerPayoutDebitCents,
+        });
+        await recordAlert({
+          severity: "CRITICAL",
+          source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+          code: ALERT_CODES.ESCROW_LEDGER_DRIFT,
+          message:
+            `EscrowAccount ${account.id} (brand ${account.brandId}) consumption mismatch — ` +
+            `Σreservation.consumedCents=${err.reservationConsumedCents}c != net ledger payout ` +
+            `total (Σ|PAYOUT+PAYOUT_FEE| − ΣPAYOUT_REVERSAL)=${err.ledgerPayoutDebitCents}c. ` +
+            `A reservation's consumedCents moved without a matching ledger entry (or vice versa) ` +
+            `— never auto-corrected, investigate before any further write to this account.`,
+          entityType: "EscrowAccount",
+          entityId: account.id,
+          context: {
+            brandId: account.brandId,
+            reservationConsumedCents: err.reservationConsumedCents,
+            ledgerPayoutDebitCents: err.ledgerPayoutDebitCents,
+            deltaCents: err.reservationConsumedCents - err.ledgerPayoutDebitCents,
+          },
+        });
       } else {
         checkErrors += 1;
         console.error(
@@ -375,7 +470,13 @@ export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResul
     }
   }
 
-  return { accountsChecked: accounts.length, violations, pendingMismatches, checkErrors };
+  return {
+    accountsChecked: accounts.length,
+    violations,
+    pendingMismatches,
+    consumptionMismatches,
+    checkErrors,
+  };
 }
 
 // ─── (b) Treasury check ──────────────────────────────────────────────────
@@ -388,6 +489,10 @@ export interface EscrowTreasuryCheckResult {
    * is null and no CRITICAL/ok verdict was asserted either way. */
   skipped: boolean;
   ledgerObligationCents: number;
+  /** (Round 2, H4) Σ EscrowAccount.outstandingDebtCents already subtracted
+   * out of ledgerObligationCents above — surfaced separately so the alert/
+   * summary shows its work rather than hiding the adjustment. */
+  totalOutstandingDebtCents: number;
   stripeAvailableCents: number | null;
   wiseAvailableCents: number | null;
   wiseConfigured: boolean;
@@ -406,12 +511,30 @@ export interface EscrowTreasuryCheckResult {
 
 export async function checkEscrowTreasury(): Promise<EscrowTreasuryCheckResult> {
   const agg = await prisma.escrowAccount.aggregate({
-    _sum: { availableCents: true, reservedCents: true },
+    _sum: { availableCents: true, reservedCents: true, outstandingDebtCents: true },
   });
   // Spec §7: pendingCents (uncredited/unsettled ACH) is explicitly EXCLUDED —
   // it is not yet Ripple's obligation to any brand.
+  //
+  // (Round 2, H4 coordination) outstandingDebtCents (lib/escrow/debt.ts) is
+  // SUBTRACTED from the obligation: a frozen account with recorded debt means
+  // a post-payout clawback exceeded what the account held — Ripple already
+  // paid money out that a brand's reversed deposit no longer covers, and
+  // that shortfall is a TRACKED receivable (EscrowBrandDebt), not an
+  // untracked drift. Without this, every dollar of recorded debt would look
+  // identical to a genuine treasury shortfall (physical balance permanently
+  // "short" of the naive obligation) and never stop alerting CRITICAL. Uses
+  // the cached EscrowAccount.outstandingDebtCents (same trust-the-cache
+  // pattern as availableCents/reservedCents above — cache correctness for
+  // THIS field isn't independently replayed by U7 today; flagged as a
+  // possible future invariant-sweep extension, not built here since it
+  // wasn't asked for beyond the treasury-math inclusion).
+  const totalOutstandingDebtCents = agg._sum.outstandingDebtCents ?? 0;
   const ledgerObligationCents =
-    (agg._sum.availableCents ?? 0) + (agg._sum.reservedCents ?? 0) + OPERATING_FLOAT_CENTS;
+    (agg._sum.availableCents ?? 0) +
+    (agg._sum.reservedCents ?? 0) +
+    OPERATING_FLOAT_CENTS -
+    totalOutstandingDebtCents;
 
   // Stripe — Ripple's platform balance, existing client.
   let stripeAvailableCents: number | null = null;
@@ -470,6 +593,7 @@ export async function checkEscrowTreasury(): Promise<EscrowTreasuryCheckResult> 
 
   const baseResult = {
     ledgerObligationCents,
+    totalOutstandingDebtCents,
     stripeAvailableCents,
     wiseAvailableCents,
     wiseConfigured: wiseCreds.configured,
@@ -513,8 +637,11 @@ export async function checkEscrowTreasury(): Promise<EscrowTreasuryCheckResult> 
       source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
       code: ALERT_CODES.ESCROW_TREASURY_SHORT,
       message:
-        `Escrow treasury drift: ledger obligation $${(ledgerObligationCents / 100).toFixed(2)} vs ` +
-        `Ripple physical balances $${(physicalTotalCents / 100).toFixed(2)} ` +
+        `Escrow treasury drift: ledger obligation $${(ledgerObligationCents / 100).toFixed(2)}` +
+        (totalOutstandingDebtCents > 0
+          ? ` (already net of $${(totalOutstandingDebtCents / 100).toFixed(2)} recorded brand debt)`
+          : "") +
+        ` vs Ripple physical balances $${(physicalTotalCents / 100).toFixed(2)} ` +
         `(Stripe $${((stripeAvailableCents ?? 0) / 100).toFixed(2)}, Wise $${((wiseAvailableCents ?? 0) / 100).toFixed(2)}, ` +
         `PayPal excluded — no balance-read primitive, connectivity ${paypalVerified === null ? "not configured" : paypalVerified ? "VERIFIED" : "FAILED"}) — ` +
         `drift $${(driftCents / 100).toFixed(2)}, tolerance $${(TREASURY_DRIFT_TOLERANCE_CENTS / 100).toFixed(2)}` +
