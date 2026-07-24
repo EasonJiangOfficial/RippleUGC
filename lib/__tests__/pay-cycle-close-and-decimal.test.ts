@@ -38,6 +38,13 @@ const mockPrisma = vi.hoisted(() => {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+    // maturityWindowDays override under the boundary lock. null/null here
+    // inherits the site default (CYCLE_ONLY, mocked above) — every existing
+    // test in this file stays byte-identical (no settlement row created).
+    campaign: {
+      findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
+    },
     payCycleEntry: {
       findMany: vi.fn(),
       upsert: vi.fn(),
@@ -88,7 +95,7 @@ vi.mock("@/lib/site-settings", () => ({
   // allowlist = every brand allowed). The Wise lane still resolves not-ready
   // here (no CONNECTED integration), keeping these on the LEGACY path.
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 
