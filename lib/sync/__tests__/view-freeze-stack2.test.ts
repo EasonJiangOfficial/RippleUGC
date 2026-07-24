@@ -92,6 +92,13 @@ describe("resolveViewFreezeDays — campaign-over-site inheritance", () => {
     expect(resolveViewFreezeDays(0, 30)).toBe(30); // <1 = invalid → inherit
     expect(resolveViewFreezeDays(9999, 30)).toBe(365);
   });
+  it("a site value above 365 (inherited path) ALSO clamps to the 365 admin bound", () => {
+    // Regression: the site fallback branch previously returned Math.floor(siteDays)
+    // unclamped — an out-of-range SiteSettings value leaked here where the
+    // campaign branch already clamped. Both branches must clamp.
+    expect(resolveViewFreezeDays(null, 9999)).toBe(365);
+    expect(resolveViewFreezeDays(undefined, 366)).toBe(365);
+  });
 });
 
 describe("campaign counting window drives the sync freeze (IG)", () => {
