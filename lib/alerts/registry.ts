@@ -91,6 +91,12 @@ export const ALERT_SOURCES = {
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
   API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
+  // Escrow epic (U6) — the admin break-glass manual ledger adjustment tool
+  // (POST /api/admin/escrow/[brandId]/adjust). Every successful adjustment
+  // files an alert here (not just failures) — spec §4.4 requires "every
+  // adjustment alerts + is logged", since this is the one path that can move
+  // an escrow balance without a Stripe/Wise/PayPal event behind it.
+  API_ADMIN_ESCROW_ADJUST: "api/admin/escrow/[brandId]/adjust",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
   PROVIDER_GROQ: "provider/groq",
@@ -465,6 +471,13 @@ export const ALERT_CODES = {
   ANOMALY_INFLUX: "ANOMALY_INFLUX",
   ANOMALY_SPIKE: "ANOMALY_SPIKE",
   ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
+  // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
+  // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
+  // Always recorded (WARN — audited-but-expected, not a failure) so every
+  // out-of-band balance change is visible in the alert feed with its actor,
+  // amount, and reason. `context` carries { adminUserId, brandId,
+  // amountCents, reason, ledgerEntryId }.
+  ESCROW_MANUAL_ADJUSTMENT: "ESCROW_MANUAL_ADJUSTMENT",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
