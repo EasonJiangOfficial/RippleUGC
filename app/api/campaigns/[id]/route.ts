@@ -99,6 +99,19 @@ const patchSchema = z.object({
   tierEvaluationMode: z
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
+  // Stack 2: how a cross-platform video group's views feed pay math (mirrors
+  // PATCH /api/brand/campaign). HIGHEST (default, today) = best platform's
+  // count; COMBINED = platforms sum. Brand campaigns STRIP it below (owned by
+  // the brand), a creator's OWN campaign may set it.
+  viewAggregationMode: z.enum(["HIGHEST", "COMBINED"]).optional(),
+  // Stack 2: per-campaign view counting window in days (1-365, matching the
+  // admin site-setting bounds). null = inherit the admin site setting.
+  viewFreezeDays: z.number().int().min(1).max(365).nullable().optional(),
+  // Stack 2: fixed per-creator-per-cycle retainer, paid at cycle close to every
+  // active roster member (zero-post creators included; no proration). Brand
+  // campaigns STRIP these below; a creator's OWN campaign may set them.
+  retainerEnabled: z.boolean().optional(),
+  retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
   dailyVideos: z.number().int().min(1).max(30).optional(),
   // Brand-only PLANNING number — an optional $ cap on this campaign's current
   // pay-cycle spend. Positive when set (a $0 cap is meaningless — use null to
@@ -429,6 +442,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete (updateData as { cpmMode?: unknown }).cpmMode;
     delete updateData.cpmMinViews;
     delete (updateData as { tierEvaluationMode?: unknown }).tierEvaluationMode;
+    // Stack 2 counting rules + retainer are brand-controlled on a sponsored
+    // replica (mirrors BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts).
+    delete updateData.viewAggregationMode;
+    delete updateData.viewFreezeDays;
+    delete updateData.retainerEnabled;
+    delete updateData.retainerAmount;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;

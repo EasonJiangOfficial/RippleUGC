@@ -362,3 +362,31 @@ describe("TrendingFormatsSection · loading/error/empty states unaffected", () =
     expect(screen.queryByText("Prev")).toBeNull();
   });
 });
+
+describe("TrendingFormatsSection · example-video tile opens the on-RippleUGC preview (owner: never link out)", () => {
+  it("clicking an example-video tile opens the preview slide-out with an inline player, not a link to Instagram/TikTok", async () => {
+    const formats = [makeFormat("f0")];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    // The slide-out isn't mounted with visible content until a tile is
+    // clicked.
+    expect(screen.queryByTestId("inline-video-player")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /play example video with/i }),
+    );
+
+    const video = await screen.findByTestId("inline-video-player");
+    expect(video).toHaveAttribute(
+      "src",
+      expect.stringContaining(
+        "/api/inspiration/video/f0-ev1/play?source=TRENDING_FORMAT_EXAMPLE",
+      ),
+    );
+    // No external navigation affordance anywhere in the section once the
+    // preview is open.
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});

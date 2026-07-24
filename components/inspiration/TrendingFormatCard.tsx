@@ -18,6 +18,7 @@ import {
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
 import { formatCompact } from "./format";
+import type { VideoPreviewItem } from "./VideoPreviewSlideout";
 
 export interface TrendingFormatCardData {
   id: string;
@@ -52,6 +53,15 @@ interface TrendingFormatCardProps {
   nicheNames: Record<string, string>;
   /** Live trend signal from the ingested corpus — shown as a badge if present. */
   trendSignal?: FormatTrendSignal;
+  /**
+   * INSTAGRAM example-video tile click → open the on-RippleUGC video preview
+   * slide-out (owner: videos must play on RippleUGC, never link out for a
+   * platform that can play here). TIKTOK/YOUTUBE tiles link out instead —
+   * see ExampleVideoThumb's doc comment below for why. Optional so this
+   * component still renders standalone in tests/callers that don't need the
+   * interaction wired up.
+   */
+  onOpenVideo?: (item: VideoPreviewItem) => void;
 }
 
 /** Card for one admin-authored trending format on the Inspiration page. */
@@ -59,6 +69,7 @@ export function TrendingFormatCard({
   format,
   nicheNames,
   trendSignal,
+  onOpenVideo,
 }: TrendingFormatCardProps) {
   const currentNiches = format.currentNicheIds
     .map((id) => nicheNames[id])
@@ -134,7 +145,12 @@ export function TrendingFormatCard({
       {format.exampleVideos.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
           {format.exampleVideos.map((v) => (
-            <ExampleVideoThumb key={v.id} video={v} />
+            <ExampleVideoThumb
+              key={v.id}
+              video={v}
+              formatName={format.name}
+              onOpenVideo={onOpenVideo}
+            />
           ))}
         </div>
       )}
@@ -142,11 +158,29 @@ export function TrendingFormatCard({
   );
 }
 
-/** Per-tile state container so each thumbnail can independently error-swap. */
+/**
+ * Per-tile state container so each thumbnail can independently error-swap.
+ * Clicking an INSTAGRAM tile opens the on-RippleUGC video preview slide-out —
+ * never a link to Instagram (owner: videos must play on RippleUGC, no button
+ * to leave the app). TIKTOK and YOUTUBE tiles fall back to the ORIGINAL
+ * external-link behavior instead: no scraper in this codebase ever populates
+ * a playable media URL for either platform (TikTok's `mediaUrl` field is
+ * declared but never assigned in lib/scrape/tiktok-inspiration.ts; there is
+ * no YouTube scraper in lib/scrape/ at all), and the single-post recovery
+ * fallback (lib/inspiration/transcript-recovery.ts) only supports INSTAGRAM.
+ * Routing these platforms into the slide-out would open a panel that can
+ * never play anything — a dead end where a working external link used to be.
+ * A platform value that's absent/unknown at runtime is treated as
+ * NOT-Instagram (fails toward the working link, never toward a dead panel).
+ */
 function ExampleVideoThumb({
   video,
+  formatName,
+  onOpenVideo,
 }: {
   video: TrendingFormatCardData["exampleVideos"][number];
+  formatName: string;
+  onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
   const [broken, setBroken] = useState(false);
   // Self-healing /api/thumbnail (NOT the byte-forwarding proxy): the stored
@@ -159,14 +193,9 @@ function ExampleVideoThumb({
     "TRENDING_FORMAT_EXAMPLE",
     video.thumbnailUrl,
   );
-  return (
-    <a
-      href={video.postUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-      aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
-    >
+  const isInstagram = video.platform === "INSTAGRAM";
+  const thumbBody = (
+    <>
       {proxied && !broken ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -201,6 +230,36 @@ function ExampleVideoThumb({
           {formatCompact(video.viewCount)}
         </span>
       </div>
+    </>
+  );
+  return isInstagram ? (
+    <button
+      type="button"
+      onClick={() =>
+        onOpenVideo?.({
+          id: video.id,
+          platform: video.platform,
+          source: "TRENDING_FORMAT_EXAMPLE",
+          thumbnailUrl: video.thumbnailUrl,
+          title: video.caption,
+          subtitle: `Example — ${formatName}`,
+          postUrl: video.postUrl,
+        })
+      }
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Play example video with ${formatCompact(video.viewCount)} views`}
+    >
+      {thumbBody}
+    </button>
+  ) : (
+    <a
+      href={video.postUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
+    >
+      {thumbBody}
     </a>
   );
 }

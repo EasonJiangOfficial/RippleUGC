@@ -14,6 +14,7 @@
  *   - the preview issues NO write (findFirst / findUnique only — no create/update).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const requireSessionMock = vi.fn();
 const userFindUniqueMock = vi.fn();
@@ -98,6 +99,18 @@ function joinableMaster(over: Partial<Master> = {}): Master {
     cpmViewUnit: 1000,
     cpmCapViews: null,
     cpmMinViews: null,
+    // The rest of the pay structure. The join wizard renders the SAME shared
+    // PayStructureForm the campaign/finances pages do, so every field that
+    // form displays has to come down here — a master priced on REPLACE /
+    // COMBINED_BRACKETED with a retainer previewed as ADD / PER_VIDEO / no
+    // retainer, which is a different pay deal than the one being joined.
+    cpmTiers: [{ views: 100_000, ratePerUnit: 3 }],
+    cpmMode: "REPLACE",
+    tierEvaluationMode: "COMBINED_BRACKETED",
+    viewAggregationMode: "COMBINED",
+    viewFreezeDays: 30,
+    retainerEnabled: true,
+    retainerAmount: new Prisma.Decimal(250),
     ...over,
   };
 }
@@ -139,6 +152,16 @@ describe("preview GET — happy path", () => {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmMinViews: null,
+      // Advanced CPM + Stack 2, added so the preview matches what the shared
+      // form renders. retainerAmount is a Decimal on the row and MUST be
+      // serialized to a plain number like paymentPerVideo/cpmRate.
+      cpmTiers: [{ views: 100_000, ratePerUnit: 3 }],
+      cpmMode: "REPLACE",
+      tierEvaluationMode: "COMBINED_BRACKETED",
+      viewAggregationMode: "COMBINED",
+      viewFreezeDays: 30,
+      retainerEnabled: true,
+      retainerAmount: 250,
     });
     // ZERO writes at entry — the whole point of Resolution B.
     expect(campaignCreateMock).not.toHaveBeenCalled();
@@ -154,6 +177,72 @@ describe("preview GET — happy path", () => {
     const res = await GET(reqFor("master-b"), params("master-b"));
     expect(res.status).toBe(200);
     expect((await res.json()).brandId).toBeNull();
+  });
+});
+
+describe("preview GET — the whole pay structure reaches the wizard (M3)", () => {
+  // The join wizard's step 4 renders the SAME PayStructureForm as the campaign
+  // detail and finances pages. Anything that form shows but this route does not
+  // send renders as the component's DEFAULT, so the joiner previews a pay deal
+  // the master does not actually offer (ADD instead of REPLACE, PER_VIDEO
+  // instead of COMBINED_BRACKETED, no retainer at all).
+  const FORM_FIELDS = [
+    "cpmTiers",
+    "cpmMode",
+    "tierEvaluationMode",
+    "viewAggregationMode",
+    "viewFreezeDays",
+    "retainerEnabled",
+    "retainerAmount",
+  ] as const;
+
+  it.each(FORM_FIELDS)("selects %s from the master row", async (field) => {
+    store["master-a"] = joinableMaster();
+    await GET(reqFor("master-a"), params("master-a"));
+    const args = campaignFindFirstMock.mock.calls[0][0] as {
+      select?: Record<string, unknown>;
+    };
+    expect(args.select?.[field]).toBe(true);
+  });
+
+  it.each(FORM_FIELDS)("returns %s in the preview body", async (field) => {
+    store["master-a"] = joinableMaster();
+    const body = (await (
+      await GET(reqFor("master-a"), params("master-a"))
+    ).json()) as Record<string, unknown>;
+    expect(field in body).toBe(true);
+    expect(body[field]).not.toBeUndefined();
+  });
+
+  it("serializes the retainer Decimal to a number and keeps the master's real modes", async () => {
+    store["master-a"] = joinableMaster();
+    const body = await (await GET(reqFor("master-a"), params("master-a"))).json();
+    expect(typeof body.retainerAmount).toBe("number");
+    expect(body.retainerAmount).toBe(250);
+    expect(body.cpmMode).toBe("REPLACE");
+    expect(body.tierEvaluationMode).toBe("COMBINED_BRACKETED");
+    expect(body.viewAggregationMode).toBe("COMBINED");
+    expect(body.viewFreezeDays).toBe(30);
+    expect(body.retainerEnabled).toBe(true);
+    expect(body.cpmTiers).toEqual([{ views: 100_000, ratePerUnit: 3 }]);
+  });
+
+  it("a master with the lanes OFF previews them off (no phantom retainer)", async () => {
+    store["master-off"] = joinableMaster({
+      id: "master-off",
+      cpmTiers: null,
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
+    });
+    const body = await (await GET(reqFor("master-off"), params("master-off"))).json();
+    expect(body.retainerEnabled).toBe(false);
+    expect(body.retainerAmount).toBeNull();
+    expect(body.viewFreezeDays).toBeNull();
+    expect(body.cpmTiers).toBeNull();
   });
 });
 
