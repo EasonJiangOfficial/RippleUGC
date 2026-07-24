@@ -1,9 +1,15 @@
 /**
  * Tests for POST /api/admin/campaigns/[id]/absorb — fold a master (standalone
- * OR brand-linked, same-brand-restricted) into a BRAND-linked master (owner
- * directive 2026-07-10; generalized 2026-07-12 for master-to-master merges
- * under the same brand — "its already a master campaign though I dont see an
- * option to merge").
+ * OR brand-linked, same-brand-restricted) into ANOTHER active master, which
+ * may ALSO be standalone OR brand-linked (owner directive 2026-07-10;
+ * generalized 2026-07-12 for master-to-master merges under the same brand —
+ * "its already a master campaign though I dont see an option to merge"; the
+ * TARGET side generalized again 2026-07-24 — "the brand is like a subset of
+ * all the master campaigns" — so a standalone master is now a valid absorb
+ * target too, not just a source. Cross-brand is still rejected: a brand-linked
+ * source may only target a master under ITS OWN brand, never a different
+ * brand's master and never a standalone one — see the "standalone TARGET
+ * accepted" describe block below for that guard's coverage).
  *
  * The transaction callback is RUN (unlike the group route test, which stubs it
  * out) so the per-replica re-point / archive / membership payloads can be
@@ -461,8 +467,8 @@ describe("POST /api/admin/campaigns/[id]/absorb — guards (5): 4xx + ZERO write
     assertNoWrites();
   });
 
-  it("target is standalone (brandId null) → 400, no writes", async () => {
-    cfg.target = { ...TARGET, brandId: null };
+  it("target is standalone but NOT a master (isMaster false) → 400, no writes", async () => {
+    cfg.target = { ...TARGET, brandId: null, isMaster: false };
     const res = await call({ targetMasterId: "tgt-1" });
     expect(res.status).toBe(400);
     assertNoWrites();
@@ -632,5 +638,99 @@ describe("POST /api/admin/campaigns/[id]/absorb — same-brand master-to-master 
     await call({ targetMasterId: "tgt-1" }, "src-2");
     const data = repointOf("rep-b")![0].data;
     expect(Object.keys(data).sort()).toEqual(["brandId", "logo", "masterCampaignId", "name"]);
+  });
+});
+
+// ─── NEW: a STANDALONE master (brandId null, isMaster true) is now a valid
+// absorb TARGET ("the brand is like a subset of all the master campaigns" —
+// grouping/merging anchors to master, not brand). Was a hard 400 before this
+// change (target.brandId === null always failed the old brand-linked-only
+// check). This block is the "standalone target accepted" case the brief asks
+// for, PLUS the reversibility proof (archive semantics identical to the
+// brand-linked path — soft archiveReason/archivedAt, never a delete) and the
+// still-guarded cross-brand case (a brand-linked source may not lose its
+// brand by absorbing into a target with none).
+describe("POST /api/admin/campaigns/[id]/absorb — standalone TARGET accepted (NEW)", () => {
+  beforeEach(() => {
+    cfg.target = { ...TARGET, brandId: null }; // standalone: isMaster true, brandId null
+  });
+
+  it("standalone source → standalone target: 200, re-points with brandId:null, NO membership/inspiration/niche side effects, source archived (reversible: soft-archive, not deleted)", async () => {
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json).toEqual({
+      absorbed: 2,
+      archivedEmpty: 0,
+      skipped: [],
+      keptName: [],
+      sourceArchived: true,
+    });
+
+    // EXACT re-point payload — brandId is NULL (de-linked, not the target's
+    // brand, because the target has none), master/name/logo unchanged.
+    expect(repointOf("rep-a")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: null,
+      name: "Axle Platform",
+      logo: "logo-abc",
+    });
+    expect(repointOf("rep-b")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: null,
+      name: "Axle Platform",
+      logo: "logo-abc",
+    });
+
+    // No brand to join — membership upsert never fires (guarded on targetBrandId).
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
+    // Same guard covers the inspiration/niche best-effort side effects.
+    expect(syncBrandInspirationMock).not.toHaveBeenCalled();
+    expect(stampNicheMock).not.toHaveBeenCalled();
+
+    // REVERSIBILITY: the source row is soft-archived (archivedAt +
+    // archiveReason), never deleted — identical mechanics to the
+    // brand-linked-target path (happy-path (1) test above).
+    const src = archiveOf("src-1")![0].data;
+    expect(src.archivedAt).toBeInstanceOf(Date);
+    expect(src.archiveReason).toBe("ABSORBED");
+    expect(src.isJoinable).toBe(false);
+  });
+
+  it("REVERSIBILITY (duplicate path): an empty duplicate under a standalone target is archived (archivedAt+reason), never deleted, and never re-pointed", async () => {
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r })); // creator-a only
+    cfg.ownersInTarget = new Set(["creator-a"]);
+    cfg.replicaCounts = { "rep-a": { accounts: 0, posts: 0 } };
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.absorbed).toBe(0);
+    expect(json.archivedEmpty).toBe(1);
+    expect(repointOf("rep-a")).toBeUndefined();
+    const archived = archiveOf("rep-a")![0].data;
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    expect(archived.archiveReason).toBe("ABSORBED_DUPLICATE");
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
+
+    // Source itself still soft-archived (reversible), not deleted.
+    const src = archiveOf("src-1")![0].data;
+    expect(src.archivedAt).toBeInstanceOf(Date);
+    expect(src.archiveReason).toBe("ABSORBED");
+  });
+
+  it("brand-linked source → standalone target (no brand at all) still 400s cross-brand, no writes", async () => {
+    cfg.sourceId = "src-2";
+    cfg.source = { ...SOURCE_BRANDED }; // brandId "brand-1"
+    const res = await call({ targetMasterId: "tgt-1" }, "src-2");
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/[Cc]ross-brand master merges are not supported/);
+    expect(txUpdate).not.toHaveBeenCalled();
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
+    expect(txMock).not.toHaveBeenCalled();
   });
 });

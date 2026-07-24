@@ -1,7 +1,11 @@
 /**
- * POST /api/admin/campaigns/[id]/absorb — merge a master campaign into a
- * BRAND-linked master (owner directive 2026-07-10; generalized 2026-07-12 to
- * also cover master-into-master consolidation under the SAME brand).
+ * POST /api/admin/campaigns/[id]/absorb — merge a master campaign into
+ * another ACTIVE master (owner directive 2026-07-10; generalized 2026-07-12
+ * to also cover master-into-master consolidation under the SAME brand;
+ * generalized again to let a STANDALONE master be the TARGET, not just a
+ * brand-linked one — owner: "the brand is like a subset of all the master
+ * campaigns", i.e. brand is an attribute a master may carry, not a
+ * precondition for being a valid merge target).
  *
  * The real-world trap: a standalone master ("Axle", isMaster + brandId null)
  * accrues open-join replicas whose brandId stays null — invisible to the
@@ -11,25 +15,31 @@
  * ends up with TWO ACTIVE brand-linked masters under the same brand (e.g. a
  * re-onboarding) and wants one folded into the other — same mechanics, gated
  * to the SAME brand so a merge can never silently move a creator's campaign
- * to a different brand:
+ * to a different brand. And a THIRD shape: two standalone masters, one
+ * folded into the other — no brand involved on either side.
  *
  *   SOURCE = campaign [id]: an ACTIVE master (isMaster, archivedAt null)
  *     that is EITHER standalone (brandId null — the original path) OR
  *     brand-linked to the SAME brand as TARGET (source.brandId ===
- *     target.brandId — the new path). A brand-linked SOURCE under a
- *     DIFFERENT brand than TARGET 400s — cross-brand master merges are not
- *     supported.
- *   TARGET = body.targetMasterId: an ACTIVE brand-linked master (brandId not
- *     null AND userId == brandId, archivedAt null). Must differ from SOURCE.
+ *     target.brandId — the new path). A brand-linked SOURCE targeting
+ *     anything other than its OWN brand's master — a different brand's
+ *     master, OR a standalone (brandId null) master — 400s: cross-brand
+ *     master merges are not supported, and a brand-linked source silently
+ *     losing its brand by folding into a standalone target is exactly that.
+ *   TARGET = body.targetMasterId: an ACTIVE master that is EITHER
+ *     brand-linked (brandId not null AND userId == brandId) OR standalone
+ *     (isMaster true AND brandId null), archivedAt null. Must differ from
+ *     SOURCE.
  *
  * In ONE transaction, for every ACTIVE replica of SOURCE:
  *   a. Owner has NO active campaign under TARGET → RE-POINT: masterCampaignId
- *      = target, brandId = target.brandId, name = target.name, logo =
- *      target.logo ("the brand one should replace the other one in terms of
- *      the name, image"). If setting name = target.name would collide with
- *      ANOTHER active campaign the owner already holds by that name (the
- *      partial unique (userId, name) on active rows), keep the replica's own
- *      name (still re-brand/re-master/re-logo) and record it in `keptName`.
+ *      = target, brandId = target.brandId (null for a standalone target),
+ *      name = target.name, logo = target.logo ("the brand one should replace
+ *      the other one in terms of the name, image"). If setting name =
+ *      target.name would collide with ANOTHER active campaign the owner
+ *      already holds by that name (the partial unique (userId, name) on
+ *      active rows), keep the replica's own name (still re-brand/re-master/
+ *      re-logo) and record it in `keptName`.
  *   b. Owner ALREADY has an active campaign under TARGET → this replica is a
  *      duplicate. Empty (ZERO ConnectedAccounts AND ZERO PlatformPosts) →
  *      soft-archive it (`archivedEmpty`). Otherwise leave it untouched and
@@ -40,11 +50,14 @@
  *      and open-join (POST /api/campaigns/joinable/[id]/join) flows both filter
  *      archivedAt: null, so archiving alone removes it from those paths.
  *
- * After the tx, for each RE-POINTED creator: BrandMembership upsert for
- * target.brandId (so they're a member WITHOUT having to request/join —
- * "shouldnt have to request permission") + the group route's best-effort
- * side effects (syncBrandInspirationForCreator, campaign-niche stamp). NO pay
- * copy — absorbed creators keep their own pay lanes (group route copyPay=false).
+ * After the tx, for each RE-POINTED creator, ONLY when the target is
+ * brand-linked (a standalone target has no brand-inspiration relationship to
+ * sync — mirrors the group route's targetMasterId path): BrandMembership
+ * upsert for target.brandId (so they're a member WITHOUT having to
+ * request/join — "shouldnt have to request permission") + the group route's
+ * best-effort side effects (syncBrandInspirationForCreator, campaign-niche
+ * stamp). NO pay copy — absorbed creators keep their own pay lanes (group
+ * route copyPay=false).
  *
  * Admin-only (requireAdmin). Plan: docs/plans/admin-campaigns-and-join.md.
  */
@@ -113,13 +126,14 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  // TARGET — the brand-linked master to absorb into.
+  // TARGET — the master to absorb into: brand-linked OR standalone.
   const target = await prisma.campaign.findUnique({
     where: { id: targetMasterId },
     select: {
       id: true,
       userId: true,
       brandId: true,
+      isMaster: true,
       name: true,
       logo: true,
       nicheId: true,
@@ -132,20 +146,29 @@ export async function POST(req: NextRequest, { params }: Params) {
       { status: 404 },
     );
   }
-  // Brand-linked master shape: the master row lives ON the brand org
-  // (userId == brandId) with brandId set.
-  if (target.brandId === null || target.userId !== target.brandId) {
+  // Two valid target shapes: brand-linked (the master row lives ON the brand
+  // org — userId == brandId — with brandId set) OR standalone (isMaster true,
+  // brandId null — mirrors the /group route's targetMasterId acceptance).
+  const isBrandLinkedTarget = target.brandId !== null && target.userId === target.brandId;
+  const isStandaloneTarget = target.isMaster && target.brandId === null;
+  if (!isBrandLinkedTarget && !isStandaloneTarget) {
     return NextResponse.json(
-      { error: "Target must be an active brand-linked master campaign." },
+      { error: "Target must be an active master campaign." },
       { status: 400 },
     );
   }
+  // null for a standalone target — every downstream use already treats a
+  // null targetBrandId as "no brand" (re-point's brandId, the membership
+  // upsert + inspiration/niche sync guards below).
   const targetBrandId = target.brandId;
 
   // SOURCE eligibility, now that target.brandId is known: standalone
-  // (brandId null) is always fine — the original path. Brand-linked is fine
+  // (brandId null) is always fine — the original path, and it's ALSO how a
+  // standalone source reaches a standalone target (targetBrandId is null on
+  // both sides, so this check is vacuously satisfied). Brand-linked is fine
   // ONLY when it's the SAME brand as target — otherwise creators would
-  // silently change brands, which is never allowed.
+  // silently change brands (including silently losing their brand into a
+  // standalone target), which is never allowed.
   if (source.brandId !== null && source.brandId !== targetBrandId) {
     return NextResponse.json(
       { error: "Cross-brand master merges are not supported." },
@@ -252,14 +275,19 @@ export async function POST(req: NextRequest, { params }: Params) {
       // it INSIDE the tx, atomically with the re-point + source archive, so a
       // failure rolls the whole absorb back instead of leaving a re-pointed
       // creator who isn't a member (and a source already archived, which would
-      // make a retry 404). Idempotent on (brandId, creatorId).
-      await tx.brandMembership.upsert({
-        where: {
-          brandId_creatorId: { brandId: targetBrandId, creatorId: replica.userId },
-        },
-        create: { brandId: targetBrandId, creatorId: replica.userId },
-        update: {},
-      });
+      // make a retry 404). Idempotent on (brandId, creatorId). ONLY for a
+      // brand-linked target — a standalone target has no brand to join
+      // (mirrors join-campaign.ts's `if (master.brandId)` and the /group
+      // route's targetMasterId path).
+      if (targetBrandId) {
+        await tx.brandMembership.upsert({
+          where: {
+            brandId_creatorId: { brandId: targetBrandId, creatorId: replica.userId },
+          },
+          create: { brandId: targetBrandId, creatorId: replica.userId },
+          update: {},
+        });
+      }
       absorbed += 1;
       repointed.push({ campaignId: replica.id, ownerId: replica.userId });
       if (nameClash) keptName.push({ campaignId: replica.id, ownerName });
@@ -279,15 +307,20 @@ export async function POST(req: NextRequest, { params }: Params) {
   // effects ONLY (membership is committed in the tx above). Instant mutual
   // inspiration (no lifecycle hook fires on a brandId write) + fill-if-null
   // niche stamp; both swallowed + reconciled daily, so a hiccup never 500s an
-  // absorb that already committed.
-  for (const r of result.repointed) {
-    await syncBrandInspirationForCreator(targetBrandId, r.ownerId).catch((e) =>
-      console.error("[campaigns/absorb] inspiration sync failed:", e),
-    );
-    if (target.nicheId) {
-      await stampCreatorNicheFromCampaign(r.campaignId, r.ownerId).catch((e) =>
-        console.error("[campaigns/absorb] niche stamp failed:", e),
+  // absorb that already committed. BRAND-LINKED TARGETS ONLY — a standalone
+  // target has no brand-inspiration relationship to sync (mirrors the
+  // /group route's targetMasterId path, which gates the identical loop the
+  // same way).
+  if (targetBrandId) {
+    for (const r of result.repointed) {
+      await syncBrandInspirationForCreator(targetBrandId, r.ownerId).catch((e) =>
+        console.error("[campaigns/absorb] inspiration sync failed:", e),
       );
+      if (target.nicheId) {
+        await stampCreatorNicheFromCampaign(r.campaignId, r.ownerId).catch((e) =>
+          console.error("[campaigns/absorb] niche stamp failed:", e),
+        );
+      }
     }
   }
 
