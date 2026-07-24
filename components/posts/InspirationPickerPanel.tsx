@@ -66,6 +66,7 @@ import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/Platform
 import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import {
   copyLinkLabel,
   deriveEmbed,
@@ -1190,11 +1191,15 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
         )}
       </div>
 
-      {/* Transcript / error */}
+      {/* Transcript / error — display-only reflow, one sentence per line;
+       *  the stored transcript itself is never mutated. */}
       {transcript && (
         <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-            {transcript}
+          <pre
+            data-testid="transcript-text"
+            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+          >
+            {normalizeScriptSentences(transcript)}
           </pre>
         </div>
       )}
@@ -1581,11 +1586,15 @@ function CampaignPreview({
         </p>
       )}
 
-      {/* Transcript */}
+      {/* Transcript — display-only reflow, one sentence per line; the
+       *  stored transcript itself is never mutated. */}
       {card.transcript && (
         <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-            {card.transcript}
+          <pre
+            data-testid="transcript-text"
+            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+          >
+            {normalizeScriptSentences(card.transcript)}
           </pre>
         </div>
       )}
