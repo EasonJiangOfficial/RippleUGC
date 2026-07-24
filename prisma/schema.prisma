@@ -297,6 +297,18 @@ model User {
   /// personal cards) on just this creator's own /dashboard. Defaults OFF.
   hideDashboardTodos Boolean @default(false)
 
+  /// Permanent, cross-device dismissal of the sidebar "Join Discord" promo
+  /// card (components/layout/JoinDiscordCard.tsx) — set the first time the
+  /// user hits the card's X, or follows the CTA into Discord itself. Mirrors
+  /// the hideDashboardRoadmap/Todos self-hide pattern above (own User row,
+  /// no org scoping — the invite is role/org-agnostic). The client also
+  /// caches this in localStorage (`ripple:joinDiscordDismissed`) for an
+  /// instant same-device re-hide with no fetch round trip; this column is
+  /// the source of truth that makes the dismissal follow the user to a new
+  /// device/browser. Defaults OFF (current behavior preserved — every user
+  /// sees the card until they act on it once).
+  joinDiscordDismissed Boolean @default(false)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
@@ -932,6 +944,10 @@ model ConnectedAccount {
   engagementSessions EngagementSession[]
   warmupTasks        WarmupTask[]
   refreshTargets     RefreshTarget[]
+  // Reverse of PublicCreator.sourcedFromConnectedAccount — the popular-creator
+  // corpus row(s) this account currently backs (usually 0 or 1; see
+  // lib/inspiration/connected-account-popular-sync.ts).
+  sourcedPublicCreators PublicCreator[] @relation("PublicCreatorSourceAccount")
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
@@ -1618,6 +1634,19 @@ model PostViewSnapshot {
 
 // ─── Public Creators (shared across all users) ──────────────────────────────
 
+/// Provenance for a PublicCreator row that participates in the popular-creators
+/// corpus. ADMIN = hand-curated by an admin via the Inspiration panel (today's
+/// only path, so it is the default for every pre-existing row — a migration
+/// backfill is unnecessary since the column default already gives every
+/// existing row the correct value). PLATFORM = auto-created by the
+/// connected-account reconciler (lib/inspiration/connected-account-popular-sync.ts)
+/// from a creator's own ConnectedAccount. See PublicCreator.source doc comment
+/// for how the two provenances interact.
+enum PublicCreatorSource {
+  ADMIN
+  PLATFORM
+}
+
 model PublicCreator {
   id                  String    @id @default(cuid())
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
@@ -1654,17 +1683,63 @@ model PublicCreator {
   // INSTAGRAM-only — unused for TIKTOK / YOUTUBE.
   igUserId            String?
   igUserIdResolvedAt  DateTime?
+
+  // ─── Connected-account auto-sourcing (owner ruling 2026-07-23) ────────────
+  // Every social account a platform creator connects joins this corpus
+  // automatically — see lib/inspiration/connected-account-popular-sync.ts.
+  // `source` tells apart an admin-curated row from an auto-sourced one; the
+  // reconciler NEVER touches a row whose source is ADMIN (admin curation
+  // always wins outright on a (platform, username) collision — see
+  // `skippedAdminOwned` in ReconcileConnectedAccountsResult).
+  source PublicCreatorSource @default(ADMIN)
+  // The ConnectedAccount currently backing a PLATFORM-sourced row (kept up to
+  // date by the reconciler; unused for ADMIN rows). onDelete: SetNull — a
+  // hard-deleted account (e.g. cascaded by user deletion) must not drag the
+  // corpus row down with it; `autoActive` (below) is the actual signal the
+  // reconciler and UI read for "still connected", not FK presence, since the
+  // FK can also go null on an ordinary reconnect that changes the backing
+  // account id.
+  sourcedFromConnectedAccountId String?
+  // True while a live (disconnectedAt: null) ConnectedAccount still backs
+  // this PLATFORM row. Flipped false by the reconciler's churn pass when the
+  // creator disconnects the account OR the owning creator is deleted (its
+  // ConnectedAccount rows cascade-delete). Forces isPopular back to false
+  // when cleared — see recomputeAutoPopularity in lib/popular-creator-sync.ts.
+  // Always true (unused) for ADMIN rows.
+  autoActive Boolean @default(true)
+  // Admin override: true once an admin explicitly removes a PLATFORM-sourced
+  // row from the popular list (removeCreatorFromInspiration). The reconciler
+  // and the view-threshold auto-promotion both check this and NEVER flip
+  // isPopular back to true for this row again — the underlying corpus row
+  // (and its scraped videos) is preserved, only re-promotion is blocked.
+  // Unused for ADMIN rows (admin curation is already fully manual).
+  excludedByAdmin Boolean @default(false)
+  // Denormalized MAX(PublicCreatorVideo.viewCount) for this creator,
+  // maintained by lib/popular-creator-sync.ts::syncCreator after every video
+  // upsert batch. Drives two things: (1) the auto isPopular derivation for
+  // PLATFORM rows (see POPULAR_VIEW_THRESHOLD in
+  // lib/inspiration/popular-view-threshold.ts), and (2) the "most viral"
+  // sort on the popular-creators listing (both ADMIN and PLATFORM rows sort
+  // by this — see listPopularCreators). Chosen over a live aggregate in the
+  // listing query because the listing is read far more often than videos are
+  // synced, and the daily-sync worker already touches every popular
+  // creator's row once per tick regardless.
+  maxVideoViews Int @default(0)
+
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  videos             PublicCreatorVideo[]
-  refreshTargets     RefreshTarget[]
-  popularNiche       Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
-  popularCampaign    Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
+  videos                      PublicCreatorVideo[]
+  refreshTargets               RefreshTarget[]
+  popularNiche                 Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
+  popularCampaign               Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
+  sourcedFromConnectedAccount ConnectedAccount?    @relation("PublicCreatorSourceAccount", fields: [sourcedFromConnectedAccountId], references: [id], onDelete: SetNull)
 
   @@unique([platform, username])
   @@index([isPopular, popularNicheId])
   @@index([popularCampaignId])
+  @@index([source, autoActive])
+  @@index([sourcedFromConnectedAccountId])
 }
 
 model PublicCreatorVideo {
@@ -5568,6 +5643,14 @@ enum EscrowEntryType {
   DEPOSIT_FEE // provider fee on the deposit (debit; available)
   PAYOUT // creator paid out of escrow (debit; reserved — requires reservationId)
   PAYOUT_FEE // rail fee on a payout (debit; reserved — requires reservationId)
+  // Round-2 hardening (H1): reverses a PAYOUT/PAYOUT_FEE that bounced AFTER
+  // it was sent (ACH R01, Wise/PayPal reversal, Stripe transfer.reversed).
+  // CREDIT (positive), requires reservationId — moves money back into
+  // reservedCents and un-consumes the reservation (reopening it OPEN if it
+  // had gone CONSUMED/RELEASED), so U4 can retry the leg through the SAME
+  // reservation instead of minting a new one. See lib/escrow/ledger.ts's
+  // file header for the exact call contract.
+  PAYOUT_REVERSAL
   REFUND_TO_BRAND // escrow returned to brand (debit; available)
   ADJUSTMENT // audited manual correction (signed; available; createdById required)
 }
@@ -5576,6 +5659,16 @@ enum EscrowReservationStatus {
   OPEN
   CONSUMED
   RELEASED
+}
+
+/// Round-2 hardening (H4): a brand's outstanding receivable to Ripple after a
+/// post-payout clawback (a leg reversed AFTER escrow had already been
+/// debited to zero to cover it — the account couldn't absorb the full
+/// compensating debit). OPEN while any amountCents remains unrepaid;
+/// RESOLVED once repaid to zero. See lib/escrow/debt.ts.
+enum EscrowBrandDebtStatus {
+  OPEN
+  RESOLVED
 }
 
 /// One per brand — the persistent, brand-scoped Ripple-held balance (spec
@@ -5603,18 +5696,49 @@ model EscrowAccount {
   reservedCents Int @default(0)
 
   // Lifetime rollups (cache; derivable) for the balance page + reconciliation.
-  lifetimeDepositedCents Int @default(0)
-  lifetimePaidOutCents   Int @default(0)
+  // BigInt (not Int): unbounded accumulators over the account's whole
+  // lifetime — an Int caps at ~$21.4M (2^31-1 cents), cheap to avoid now,
+  // painful to migrate later once real money has accumulated.
+  // lifetimePaidOutCents is GROSS: it accumulates BOTH PAYOUT (creator net)
+  // AND PAYOUT_FEE (rail fee) amounts — see lib/escrow/ledger.ts's
+  // postLedgerEntryInTx, which increments it by the full `drawCents` for
+  // either type. It is NOT "total creator earnings paid" alone.
+  lifetimeDepositedCents BigInt @default(0)
+  lifetimePaidOutCents   BigInt @default(0)
 
   status  EscrowAccountStatus @default(ACTIVE)
   version Int                 @default(0)
 
+  // Round-2 hardening (H11): which Stripe/Wise/PayPal credential set funded
+  // this account. Immutable in practice (an account is created once, in one
+  // environment) — the disbursement router (later unit) MUST refuse to send
+  // real money for a SANDBOX-funded account, and every EscrowLedgerEntry
+  // stamps its OWN copy from this field at write time (denormalized, never
+  // caller-supplied — see lib/escrow/ledger.ts). Reuses the existing
+  // ProviderEnvironment enum (schema.prisma, used by ConnectedPayoutAccount /
+  // WiseSpendReservation) rather than inventing a parallel one. NOT NULL
+  // (unlike its nullable uses elsewhere) — this is a brand-new model with no
+  // legacy rows to default around.
+  providerEnvironment ProviderEnvironment @default(LIVE)
+
+  // Round-2 hardening (H4): cached sum of OPEN EscrowBrandDebt.amountCents
+  // for this account (derivable; see lib/escrow/debt.ts). Non-zero means the
+  // brand owes Ripple money from a post-payout clawback the account couldn't
+  // fully absorb. Never negative.
+  outstandingDebtCents Int @default(0)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  brand        User                @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  // Round-2 hardening (C3/H6): RESTRICT, not CASCADE — deleting a brand (or
+  // any other parent) must NEVER silently delete financial records. A brand
+  // delete that would orphan an EscrowAccount is blocked at the DB until the
+  // account is explicitly handled (out of this unit's scope — no delete path
+  // exists yet; escrowEnabled defaults false so no brand has one today).
+  brand        User                     @relation(fields: [brandId], references: [id], onDelete: Restrict)
   entries      EscrowLedgerEntry[]
   reservations EscrowReservation[]
+  debts        EscrowBrandDebt[]
 
   @@index([status])
 }
@@ -5629,22 +5753,42 @@ model EscrowLedgerEntry {
   id              String @id @default(cuid())
   escrowAccountId String
   // Denormalized for fast per-brand queries + audit survival independent of
-  // the account row (mirrors PayCycleFunding.brandId).
+  // the account row (mirrors PayCycleFunding.brandId). Round-2 hardening
+  // (M4): ALWAYS server-derived from account.brandId at write time —
+  // lib/escrow/ledger.ts never trusts a caller-supplied brandId.
   brandId String
   type    EscrowEntryType
 
-  // SIGNED cents: credits > 0 (DEPOSIT, positive ADJUSTMENT), debits < 0
-  // (DEPOSIT_FEE, PAYOUT, PAYOUT_FEE, REFUND_TO_BRAND, negative ADJUSTMENT).
-  // Never 0 — a no-op entry is never appended.
+  // SIGNED cents: credits > 0 (DEPOSIT, positive PAYOUT_REVERSAL, positive
+  // ADJUSTMENT), debits < 0 (DEPOSIT_FEE, PAYOUT, PAYOUT_FEE, REFUND_TO_BRAND,
+  // negative ADJUSTMENT). Never 0 — a no-op entry is never appended.
   amountCents Int
-  currency    String @default("USD")
+  // Round-2 hardening (M9): must equal account.currency at write time
+  // (lib/escrow/ledger.ts validates this) — USD-only v1, but the check makes
+  // deriveEscrowBalances's per-account SUM safe by construction rather than
+  // by convention, the moment a second currency ever exists.
+  currency String @default("USD")
+
+  // Round-2 hardening (H11): copied from EscrowAccount.providerEnvironment at
+  // write time (denormalized, never caller-supplied) — lets a reconciliation
+  // or disbursement check "was this money real" without a join, and makes a
+  // SANDBOX/LIVE mix on one account structurally visible per-entry even
+  // though the account's own field should never actually change post-create.
+  providerEnvironment ProviderEnvironment @default(LIVE)
 
   // Running cache: the AFFECTED bucket's value immediately after this entry
   // committed (availableCents for DEPOSIT/DEPOSIT_FEE/REFUND_TO_BRAND/
   // ADJUSTMENT; reservedCents for PAYOUT/PAYOUT_FEE — see the file-header
-  // bucket-ownership note). Lets reconciliation replay + verify without
-  // summing the whole table, and is the first thing that diverges the
-  // instant a cache corrupts.
+  // bucket-ownership note). A point-in-time checkpoint for spot-checking one
+  // entry against a bucket without re-summing the whole table.
+  // NOT a single monotonic sequence to walk row-by-row in createdAt order:
+  // this table interleaves TWO independent running totals (available-bucket
+  // entries and reserved-bucket entries) in one column, so consecutive rows
+  // can belong to different buckets entirely. A true sequential replay check
+  // must first filter by which bucket a type affects, then walk each
+  // filtered subsequence on its own — see lib/escrow/ledger.ts
+  // `deriveEscrowBalances`, which reconstructs both buckets from full
+  // aggregates (not a row-to-row walk) for exactly this reason.
   balanceAfterCents Int
 
   // Polymorphic provenance — what caused this line. Both nullable (a manual
@@ -5658,7 +5802,10 @@ model EscrowLedgerEntry {
   createdById    String?
   createdAt      DateTime @default(now())
 
-  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Cascade)
+  // Round-2 hardening (C3/H6): RESTRICT — the ledger must survive an
+  // EscrowAccount delete (no delete path exists for either model yet; this
+  // is a forward-looking constraint, zero behavior change today).
+  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
 
   // NO updatedAt, NO update/delete paths anywhere in lib/escrow — enforced by
   // convention (postLedgerEntry only ever calls .create), not a DB trigger.
@@ -5677,8 +5824,10 @@ model EscrowLedgerEntry {
 model EscrowReservation {
   id              String @id @default(cuid())
   escrowAccountId String
-  brandId         String
-  payCycleId      String @unique // one reservation per cycle
+  // Round-2 hardening (M4): ALWAYS server-derived from account.brandId —
+  // lib/escrow/reservation.ts never trusts a caller-supplied brandId.
+  brandId    String
+  payCycleId String @unique // one reservation per cycle
 
   // Reserved out of availableCents at creation time; immutable once set — the
   // historical "what did this cycle need at close" record.
@@ -5701,8 +5850,76 @@ model EscrowReservation {
   createdAt  DateTime  @default(now())
   resolvedAt DateTime?
 
-  account  EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Cascade)
-  payCycle PayCycle      @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  // Round-2 hardening (C3/H6): RESTRICT on both — a reservation is part of
+  // the financial record and must survive either parent being deleted (no
+  // delete path exists for EscrowAccount; PayCycle deletes are rare/admin-
+  // only and would otherwise silently erase a reservation's audit trail).
+  account       EscrowAccount                   @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
+  payCycle      PayCycle                        @relation(fields: [payCycleId], references: [id], onDelete: Restrict)
+  releaseEvents EscrowReservationReleaseEvent[]
+
+  @@index([escrowAccountId, status])
+  @@index([brandId])
+}
+
+/// Round-2 hardening (M2): a release has NO ledger entry by design (spec
+/// §2.3 — the money never left the account), so it has no natural home for
+/// an idempotency check the way a ledger post does. This table IS that home:
+/// one immutable row per applied release call, unique on `idempotencyKey`, so
+/// a retried release (a rail-switch, a job re-run) can never double-credit
+/// `availableCents` for the same intent. See lib/escrow/reservation.ts
+/// `releaseEscrowReservationInTx`.
+model EscrowReservationReleaseEvent {
+  id             String  @id @default(cuid())
+  reservationId  String
+  idempotencyKey String  @unique
+  amountCents    Int
+  // Per-leg provenance (M2) — e.g. the creator/leg this release resolved,
+  // mirroring EscrowLedgerEntry.refType/refId.
+  refType        String?
+  refId          String?
+  createdAt      DateTime @default(now())
+
+  reservation EscrowReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@index([reservationId])
+}
+
+/// Round-2 hardening (H4): a brand's outstanding receivable to Ripple — see
+/// the EscrowBrandDebtStatus doc comment. `amountCents` is the OUTSTANDING
+/// balance (decremented as the brand repays; never negative); `repaidCents`
+/// is a lifetime rollup of how much has been repaid against this specific
+/// debt. See lib/escrow/debt.ts (`recordBrandDebtInTx` / `repayBrandDebtInTx`).
+model EscrowBrandDebt {
+  id              String @id @default(cuid())
+  escrowAccountId String
+  // Round-2 hardening (M4): server-derived from account.brandId.
+  brandId String
+
+  // Round-3 hardening (B2): the SAME idempotencyKey the caller passed to
+  // `recordBrandDebt` for this clawback event. Required + unique so a
+  // replayed call (webhook redelivery, retried job) can be detected and
+  // short-circuited BEFORE creating a second debt row — the debit-to-zero
+  // ADJUSTMENT's own ledger idempotencyKey only protected the ledger half;
+  // when availableCents was already 0 (or only partially covered the
+  // clawback), nothing gated debt creation itself, so a replay silently
+  // doubled the shortfall. See lib/escrow/debt.ts.
+  sourceIdempotencyKey String @unique
+
+  amountCents Int      @default(0) // outstanding
+  repaidCents Int      @default(0) // lifetime repaid against this debt
+  status      EscrowBrandDebtStatus @default(OPEN)
+
+  reason  String? @db.Text
+  refType String? // e.g. "PAYOUT_TRANSFER" — the leg whose clawback created this debt
+  refId   String?
+
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  // Round-2 hardening (C3/H6): RESTRICT — a debt record is part of the
+  // financial audit trail and must survive an EscrowAccount delete.
+  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
 
   @@index([escrowAccountId, status])
   @@index([brandId])

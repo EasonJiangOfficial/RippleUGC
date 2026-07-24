@@ -281,6 +281,44 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     return () => clearInterval(interval);
   }, [scrapingSourceIds, campaignId]);
 
+  // Errored sources don't self-heal via the scraping-poll above: the moment
+  // scrapeError is set, isCampaignSourceScraping(s) is false, so that source
+  // is excluded from (or dropped out of) scrapingSourceIds and the 4s poll
+  // never touches it again (inspiration-fix B, owner report 2026-07-21:
+  // "@jordanlifts0 ... 189 videos ... 3h ago" WITH an error banner from an
+  // OLD attempt, despite a later successful scrape having already landed
+  // server-side). The DB write side already nulls scrapeError atomically
+  // with a successful scrape (lib/scrape/refresh-public-creator.ts,
+  // lib/popular-creator-sync.ts::syncCreator) — this is the actual
+  // display-layer cache: a background process (the daily cron, an
+  // admin-triggered rescrape, or a Retry click on a DIFFERENT tab) can fix
+  // the DB row while THIS tab's React state keeps showing the stale error,
+  // with nothing left to ever re-fetch it. Slow-poll (60s — an errored
+  // account isn't as time-sensitive as an in-flight scrape) any source that
+  // currently shows an error, so a background fix surfaces on its own.
+  const hasErroredSource = sources.some((s) => s.scrapeError);
+  useEffect(() => {
+    if (!hasErroredSource) return;
+    const interval = setInterval(() => {
+      fetchSources();
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [hasErroredSource, fetchSources]);
+
+  // Same staleness class, different trigger: the creator tabs away and comes
+  // back later — re-sync immediately on refocus rather than waiting for the
+  // next slow-poll tick (and regardless of whether anything is CURRENTLY
+  // errored — a background scrape could also have failed while the tab was
+  // away, which the poll above wasn't yet running for).
+  useEffect(() => {
+    if (!campaignId) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") fetchSources();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [campaignId, fetchSources]);
+
   const handleAddSource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUsername.trim()) return;
