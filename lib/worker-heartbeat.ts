@@ -37,7 +37,11 @@ export type ServiceName =
   | "sapient-poll-sweep"
   | "stripe-connect-payouts"
   | "wise-batch-payouts"
-  | "referral-withdrawal-reconcile";
+  | "referral-withdrawal-reconcile"
+  | "escrow-reconcile"
+  | "escrow-deposit-release"
+  | "escrow-disburse"
+  | "escrow-wise-reconcile";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -118,6 +122,15 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // Wise batch payout + reconcile ticks — hourly.
   "wise-batch-payouts": 2 * 60 * 60 * 1000,
   "referral-withdrawal-reconcile": 2 * 60 * 60 * 1000,
+  // Escrow epic (U7) — daily reconciliation (worker/escrow-reconcile.ts),
+  // runs at 03:00 UTC. Stale threshold mirrors the other once-daily crons.
+  "escrow-reconcile": 25 * 60 * 60 * 1000,
+  // Escrow deposit release (scope addition, U7 round 2) — hourly, minute 15.
+  "escrow-deposit-release": 2 * 60 * 60 * 1000,
+  // Escrow disbursement tick (U4, registered by U7) — every 5 min.
+  "escrow-disburse": 20 * 60 * 1000,
+  // Escrow Wise ambiguous-payout reconcile (U4, registered by U7) — every 30 min.
+  "escrow-wise-reconcile": 90 * 60 * 1000,
 };
 
 /**

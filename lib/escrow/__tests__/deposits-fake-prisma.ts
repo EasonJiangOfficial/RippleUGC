@@ -73,8 +73,14 @@ function applyUpdateData(row: object, data: Record<string, unknown>): void {
   const target = row as Record<string, unknown>;
   for (const [key, value] of Object.entries(data)) {
     if (value !== null && typeof value === "object" && "increment" in (value as object)) {
-      const inc = (value as { increment: number }).increment;
-      target[key] = (target[key] as number) + inc;
+      const inc = (value as { increment: unknown }).increment;
+      const current = target[key];
+      // Mirrors lib/escrow/__tests__/fake-prisma.ts's (U1's) branch: the two
+      // BigInt lifetime-rollup fields increment with a BigInt delta, every
+      // other numeric field increments with a plain number — branch on the
+      // CURRENT stored value's actual runtime type rather than assuming.
+      target[key] =
+        typeof current === "bigint" ? current + (inc as bigint) : (current as number) + (inc as number);
     } else {
       target[key] = value;
     }
