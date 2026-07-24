@@ -116,10 +116,6 @@ function campaignLabel(count: number): string {
   return count === 1 ? "1 campaign" : `${count} campaigns`;
 }
 
-/** Max subscribers jump the queue when applying for managed Ultra. */
-export const MAX_ULTRA_WAITLIST_PRIORITY =
-  "Max members are prioritized on the Ultra waitlist.";
-
 /** Short taglines shown under plan names on decide + landing surfaces. */
 export const PLAN_CARD_TAGLINES: Record<"free" | "pro" | "max", string> = {
   free: "Essentials only — no inspiration or research agent.",

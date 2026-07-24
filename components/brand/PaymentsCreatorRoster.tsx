@@ -111,6 +111,16 @@ interface RosterCreator {
   /** Per-creator payout rail/auto-payout state (absent on legacy responses). */
   payoutRail?: PayoutRailInfo;
   /**
+   * The creator's OWN "how you get paid" choice — READ-ONLY here (owner
+   * directive, 2026-07-23: set on the creator side, never the brand's).
+   * Absent on legacy responses. `ready` = the creator's own setup is
+   * complete for that method.
+   */
+  payoutMethod?: {
+    kind: "STRIPE_CONNECT" | "PAYPAL" | "WISE" | null;
+    ready: boolean;
+  };
+  /**
    * Freshness watermark for this creator's counted views (max viewsSyncedAt
    * across their in-lens accounts, falling back to max post.updatedAt). null
    * when they have no in-lens posts. Drives the "views last refreshed ~X ago"
@@ -296,6 +306,48 @@ const RAIL_WARNING_COPY: Record<
   WISE_NO_EMAIL: "No Wise email on file — will pay manually",
 };
 
+const PAYOUT_METHOD_LABEL: Record<"STRIPE_CONNECT" | "PAYPAL" | "WISE", string> = {
+  STRIPE_CONNECT: "Bank (Stripe)",
+  PAYPAL: "PayPal",
+  WISE: "Wise",
+};
+
+/**
+ * READ-ONLY payout-method cell (owner directive, 2026-07-23: "It should be
+ * set on the creator side" — the brand can see it, never change it here).
+ * No method chosen at all → "Awaiting creator setup" (brief item 3); a
+ * method IS chosen → its label + whether the creator's OWN setup is done.
+ */
+export function PayoutMethodDisplay({
+  method,
+}: {
+  method?: { kind: "STRIPE_CONNECT" | "PAYPAL" | "WISE" | null; ready: boolean };
+}) {
+  if (!method || method.kind === null) {
+    return (
+      <span className="text-xs italic text-themed-dim">
+        Awaiting creator setup
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs font-medium text-themed">
+        {PAYOUT_METHOD_LABEL[method.kind]}
+      </span>
+      <span
+        className={`text-[11px] ${
+          method.ready
+            ? "text-emerald-600 dark:text-emerald-400"
+            : "text-amber-700 dark:text-amber-300"
+        }`}
+      >
+        {method.ready ? "Ready" : "Not set up yet"}
+      </span>
+    </div>
+  );
+}
+
 function PlatformChipIcon({ platform }: { platform: string }) {
   const p = platform.toUpperCase();
   const cls = "w-2.5 h-2.5 shrink-0";
@@ -452,19 +504,19 @@ export function PaymentsCreatorRoster({
     if (refreshSeq.current === seq) setRefreshProgress(null);
   }, [roster, cycle.id, fetchRoster]);
 
-  // Per-creator payout prefs (rail + auto-payout toggle) — PATCH the
-  // membership, then silently refetch so the server recomputes the effective
-  // rail + targeted warning (never duplicated client-side). Rail + auto payout
-  // are set ONLY per creator (owner ruling, 2026-07-23) — there is no brand
-  // default to "clear back to"; every change PATCHes the explicit value.
+  // Per-creator auto-payout toggle — PATCH the membership, then silently
+  // refetch so the server recomputes the effective rail + targeted warning
+  // (never duplicated client-side). Owner directive (2026-07-23): payout
+  // METHOD (which rail) is set on the creator side now — this brand surface
+  // only ever writes `autoPayout` (whether the brand auto-dispatches at all,
+  // a separate risk-control decision from which provider is used).
   const [prefsSavingId, setPrefsSavingId] = useState<string | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const updateCreatorPrefs = useCallback(
     async (
       creatorId: string,
       patch: {
-        rail?: "STRIPE_CONNECT" | "WISE" | null;
-        autoPayout?: boolean | null;
+        autoPayout: boolean | null;
       },
     ) => {
       setPrefsSavingId(creatorId);
@@ -747,29 +799,7 @@ export function PaymentsCreatorRoster({
                           className="px-3 py-2"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {rail ? (
-                            <select
-                              aria-label={`Payout method for ${creator.name ?? "creator"}`}
-                              value={rail.override ?? "UNSET"}
-                              disabled={readOnly || savingPrefs}
-                              onChange={(e) => {
-                                const v = e.target.value;
-                                void updateCreatorPrefs(creator.id, {
-                                  rail:
-                                    v === "UNSET"
-                                      ? null
-                                      : (v as "STRIPE_CONNECT" | "WISE"),
-                                });
-                              }}
-                              className="w-full max-w-[9.5rem] rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed disabled:opacity-50"
-                            >
-                              <option value="UNSET">Not set</option>
-                              <option value="STRIPE_CONNECT">Stripe</option>
-                              <option value="WISE">Wise</option>
-                            </select>
-                          ) : (
-                            <span className="text-xs text-themed-dim">—</span>
-                          )}
+                          <PayoutMethodDisplay method={creator.payoutMethod} />
                         </td>
                         <td
                           className="px-3 py-2 text-center"

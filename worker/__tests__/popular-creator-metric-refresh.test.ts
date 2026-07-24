@@ -239,6 +239,12 @@ describe("pickRefreshBatch", () => {
           },
         },
       },
+      // Connected-account auto-sourcing (owner ruling 2026-07-23) — a
+      // PLATFORM-sourced, still-active row must stay in the refresh scope
+      // even while isPopular is still false, or it could never accumulate
+      // the views needed to auto-promote. See AUTO_SOURCED_ACTIVE_WHERE in
+      // lib/popular-creator-sync.ts.
+      { source: "PLATFORM", autoActive: true },
     ]);
   });
 

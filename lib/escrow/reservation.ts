@@ -41,6 +41,7 @@ import { prisma } from "@/lib/prisma";
 import {
   EscrowAccountFrozenError,
   EscrowAccountNotFoundError,
+  EscrowAmountTooLargeError,
   InsufficientEscrowError,
   InvalidLedgerEntryError,
   ReservationAmountMismatchError,
@@ -53,6 +54,7 @@ import {
   acquireEscrowAccountLock,
   ESCROW_TX_OPTIONS,
   isUniqueConstraintError,
+  MAX_ESCROW_AMOUNT_CENTS,
   type PrismaTx,
 } from "@/lib/escrow/tx";
 
@@ -90,6 +92,11 @@ export async function createEscrowReservationInTx(
     throw new InvalidLedgerEntryError(
       `reservation amountCents must be a positive integer, got ${input.amountCents}`,
     );
+  }
+  // Round 3 (P0 suite #10/M8): reject BEFORE any read/write — see
+  // lib/escrow/tx.ts's MAX_ESCROW_AMOUNT_CENTS doc comment.
+  if (input.amountCents > MAX_ESCROW_AMOUNT_CENTS) {
+    throw new EscrowAmountTooLargeError(input.amountCents, MAX_ESCROW_AMOUNT_CENTS);
   }
 
   await acquireEscrowAccountLock(tx, input.escrowAccountId);

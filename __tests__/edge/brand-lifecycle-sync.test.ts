@@ -376,7 +376,7 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     expect(refreshLinkUsernames("camp-3")).toContain("c4_ig");
   });
 
-  it("creator with IG only later connects TT → siblings get the new TT account", async () => {
+  it("creator with IG only later connects TT → the new account is a real candidate but the most-viral-per-creator selection keeps just one (owner ruling 2026-07-23)", async () => {
     const brand = "brand-B";
     addCampaign("camp-a", "a", brand);
     addCampaign("camp-b", "b", brand);
@@ -396,25 +396,55 @@ describe("Brand lifecycle: bidirectional inspiration sync", () => {
     addAccount("a", "TIKTOK", "a_tt", "camp-a");
     await syncBrandInspirationForCreator(brand, "a");
 
-    // b now sees both a_ig and a_tt
-    expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
+    // Both a_ig and a_tt are real candidates for camp-b, but "a" is ONE
+    // creator — the sync now keeps only the most viral of a creator's
+    // accounts (lib/inspiration/campaign-scope.ts::pickMostViralAccountPerCreator,
+    // exercised directly in lib/inspiration/__tests__/campaign-scope.test.ts
+    // and end-to-end in lib/__tests__/brand-inspiration-scope.test.ts's
+    // "scope (xi)" suite). Neither account has scrape data in this fixture,
+    // so the stable tie-break keeps the one already present (a_ig) — this
+    // test's remaining job is confirming the SECOND sync doesn't fork a
+    // second link for the same creator.
+    expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig"]);
+    expect(store.refreshLinks.size).toBe(2); // a_ig→camp-b, b_ig→camp-a — no third link
   });
 
-  it("creator disconnects IG → siblings lose IG but keep TT", async () => {
+  it("creator disconnects IG → scoped removal only touches the specified handle (independent of which account the sync had selected)", async () => {
     const brand = "brand-D";
     addCampaign("camp-a", "a", brand);
     addCampaign("camp-b", "b", brand);
     addMembership(brand, "a");
     addMembership(brand, "b");
-    addAccount("a", "INSTAGRAM", "a_ig", "camp-a");
-    addAccount("a", "TIKTOK", "a_tt", "camp-a");
     addAccount("b", "INSTAGRAM", "b_ig", "camp-b");
 
-    await syncBrandInspirationForCreator(brand, "a");
+    // Seed BOTH of "a"'s CAMPAIGN links directly (as if an earlier sync —
+    // pre-dating the most-viral-per-creator selection — had linked both),
+    // so this test verifies removeCreatorFromBrandInspiration's `scope`
+    // param in isolation: it deletes by (platform, username) directly and
+    // never re-runs the sync's account-selection helpers.
+    const igPc = { id: "pc-a-ig", platform: "INSTAGRAM" as const, username: "a_ig" };
+    const ttPc = { id: "pc-a-tt", platform: "TIKTOK" as const, username: "a_tt" };
+    store.publicCreators.set("INSTAGRAM:a_ig", igPc);
+    store.publicCreators.set("TIKTOK:a_tt", ttPc);
+    store.refreshLinks.set("camp-b:pc-a-ig", {
+      id: "link-a-ig",
+      campaignId: "camp-b",
+      publicCreatorId: igPc.id,
+      platform: "INSTAGRAM",
+      username: "a_ig",
+      origin: "CAMPAIGN",
+    });
+    store.refreshLinks.set("camp-b:pc-a-tt", {
+      id: "link-a-tt",
+      campaignId: "camp-b",
+      publicCreatorId: ttPc.id,
+      platform: "TIKTOK",
+      username: "a_tt",
+      origin: "CAMPAIGN",
+    });
     expect(refreshLinkUsernames("camp-b")).toEqual(["a_ig", "a_tt"]);
 
     // A disconnects IG → scoped removal
-    disconnectAccount("a", "INSTAGRAM", "a_ig");
     await removeCreatorFromBrandInspiration(brand, "a", {
       platform: "INSTAGRAM",
       username: "a_ig",

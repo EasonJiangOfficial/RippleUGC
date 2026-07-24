@@ -30,6 +30,7 @@ import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
@@ -298,6 +299,19 @@ async function tiktokCallbackHandler(req: NextRequest) {
     }
 
     if (savedAccount) {
+      // Fire-and-forget: popular-creators corpus reconciliation (owner
+      // ruling 2026-07-23) — the "immediate hook" so this account's handle
+      // joins the corpus right away instead of waiting for the next
+      // daily-sync tick. See lib/inspiration/connected-account-popular-sync.ts.
+      reconcileConnectedAccountsIntoPopularCreators({
+        connectedAccountId: savedAccount.id,
+      }).catch((err) =>
+        console.error(
+          "[tiktok/callback] reconcileConnectedAccountsIntoPopularCreators failed:",
+          err instanceof Error ? err.message : String(err),
+        ),
+      );
+
       // Use `after()` so the serverless function stays alive until the
       // sync finishes. Fire-and-forget here got killed mid-loop by
       // Vercel's function termination — only 2-3 posts would sync.

@@ -129,7 +129,17 @@ describe("scope (i): accounts used on OTHER brands / no campaign are NOT synced"
 });
 
 describe("scope (ii): accounts actually posting for the campaign ARE synced", () => {
-  it("includes an unattached account that has a PostTarget on a peer campaign's post", async () => {
+  /**
+   * Jordan has an attached account (jordan_ig, from seedBrandP) AND posts to
+   * the SAME campaign from a second, never-attached account (jordan_tt) —
+   * both are real candidates for camp-b (beschy's peer campaign). Since the
+   * most-viral-account-per-creator selection (owner ruling 2026-07-23) keeps
+   * only ONE account per real creator, these two sub-tests prove the posting
+   * leg's account (a) IS collected as a genuine candidate — not silently
+   * dropped — and (b) is the one actually chosen once it's the more viral
+   * signal, exactly like the attached leg would be.
+   */
+  function seedJordanTwoAccountsOnCampJ() {
     seedBrandP();
     // Jordan posts to camp-j from a second account that was never attached.
     const posting = addAccount(store, {
@@ -148,10 +158,30 @@ describe("scope (ii): accounts actually posting for the campaign ARE synced", ()
       campaignId: null,
     });
     addPostTarget(store, offBrand.id, "camp-x");
+  }
+
+  it("collects the posting-only account as a real candidate, but keeps only the attached one on a tie (no scrape data for either)", async () => {
+    seedJordanTwoAccountsOnCampJ();
 
     await syncBrandInspirationForCreator("brand-P", "jordan");
 
-    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig", "jordan_tt"]);
+    // Neither account has ever been scraped — the stable first-encountered
+    // tie-break keeps the ATTACHED account (jordan_ig), not the posting-only
+    // one. The off-brand account never appears anywhere.
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    const allLinked = [...store.refreshLinks.values()].map((r) => r.username);
+    expect(allLinked).not.toContain("jordan_offbrand");
+  });
+
+  it("the posting-only account wins when IT has the real view signal (attached ≠ automatically preferred)", async () => {
+    seedJordanTwoAccountsOnCampJ();
+    // jordan_tt (posting-only) is the one with real scraped videos; the
+    // merely-attached jordan_ig has never been scraped.
+    addPublicCreator(store, "TIKTOK", "jordan_tt", { videoCount: 3, maxVideoViews: 40_000 });
+
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_tt"]);
   });
 });
 
@@ -294,16 +324,95 @@ describe("scope (iv): placeholder, disconnected, and junk accounts are excluded"
 
   it("normalizes mixed-case usernames to lowercase so @Maria and @maria can't fork", async () => {
     seedBrandP();
+    // A THIRD member (kim), not jordan — jordan already has jordan_ig
+    // (seedBrandP), and giving her a second qualifying account here would
+    // trigger the most-viral-account-per-creator selection (a DIFFERENT
+    // concern, covered in "scope (ii)"), muddying what this test checks:
+    // mixed-case username normalization on its own.
+    addCampaign(store, { id: "camp-k", userId: "kim", brandId: "brand-P" });
+    addMembership(store, "brand-P", "kim");
     addAccount(store, {
-      userId: "jordan",
+      userId: "kim",
       platform: "TIKTOK",
       username: "BeschyLifts",
-      campaignId: "camp-j",
+      campaignId: "camp-k",
     });
 
     await syncBrandInspirationForCreator("brand-P", "jordan");
 
     expect(linkUsernames(store, "camp-b")).toEqual(["beschylifts", "jordan_ig"]);
+  });
+});
+
+describe("scope (xi): most-viral-account-per-creator selection (owner ruling 2026-07-23)", () => {
+  it("prefers the viral IG over a private/empty TikTok for the SAME creator (the owner's reported case)", async () => {
+    seedBrandP();
+    // Jordan connects BOTH an Instagram (117 scraped videos, real views) and
+    // a TikTok (private — the scraper returned zero videos) to camp-j.
+    addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "jordan_tt_private",
+      campaignId: "camp-j",
+    });
+    addPublicCreator(store, "TIKTOK", "jordan_tt_private", {
+      videoCount: 0,
+      maxVideoViews: 0,
+      scrapeError: "Account is private",
+    });
+    addPublicCreator(store, "INSTAGRAM", "jordan_ig", {
+      videoCount: 117,
+      maxVideoViews: 842_000,
+    });
+
+    await syncBrandInspirationForCreator("brand-P", "jordan");
+
+    // Beschy's campaign (camp-b) sees only jordan's viral, healthy account —
+    // never the dead TikTok sibling.
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    const allLinked = [...store.refreshLinks.values()].map((r) => r.username);
+    expect(allLinked).not.toContain("jordan_tt_private");
+  });
+
+  it("falls back to the errored/empty account when it's the creator's ONLY qualifying account", async () => {
+    seedBrandP();
+    // beschy_phrasly (seeded by seedBrandP) has never been scraped and has
+    // no sibling account — "nothing better exists", so it still surfaces.
+    await syncBrandInspirationForCreator("brand-P", "beschy");
+
+    expect(linkUsernames(store, "camp-j")).toEqual(["beschy_phrasly"]);
+  });
+
+  it("a later reconcile drops the loser account's stale link once it stops being selected", async () => {
+    seedBrandP();
+    addAccount(store, {
+      userId: "jordan",
+      platform: "TIKTOK",
+      username: "jordan_tt_dead",
+      campaignId: "camp-j",
+    });
+    // Pre-existing sync-managed link for the SOON-TO-LOSE account, as if an
+    // earlier (pre-selection) sync had linked it before this feature shipped.
+    const deadPc = addPublicCreator(store, "TIKTOK", "jordan_tt_dead", {
+      videoCount: 0,
+      maxVideoViews: 0,
+    });
+    addRefreshLink(store, {
+      campaignId: "camp-b",
+      publicCreatorId: deadPc.id,
+      platform: "TIKTOK",
+      username: "jordan_tt_dead",
+      origin: "CAMPAIGN",
+    });
+    addPublicCreator(store, "INSTAGRAM", "jordan_ig", {
+      videoCount: 40,
+      maxVideoViews: 500_000,
+    });
+
+    const result = await reconcileAllBrandInspirations();
+
+    expect(linkUsernames(store, "camp-b")).toEqual(["jordan_ig"]);
+    expect(result.sourcesRemoved).toBeGreaterThanOrEqual(1);
   });
 });
 

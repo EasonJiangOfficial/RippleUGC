@@ -27,8 +27,10 @@ import {
   postLedgerEntryInTx,
 } from "@/lib/escrow/ledger";
 import { createEscrowReservationInTx, releaseEscrowReservationInTx } from "@/lib/escrow/reservation";
+import { MAX_ESCROW_AMOUNT_CENTS } from "@/lib/escrow/tx";
 import {
   EscrowAccountFrozenError,
+  EscrowAmountTooLargeError,
   EscrowConsumptionMismatchError,
   EscrowInvariantViolationError,
   IdempotencyPayloadMismatchError,
@@ -149,6 +151,58 @@ describe("postLedgerEntry — currency guard (round 2, M9)", () => {
       idempotencyKey: "default-currency",
     });
     expect(entry.currency).toBe("USD");
+  });
+});
+
+describe("postLedgerEntry — MAX_ESCROW_AMOUNT_CENTS ceiling (round 3, P0 #10/M8)", () => {
+  it("accepts a DEPOSIT of exactly the ceiling", async () => {
+    const account = await seedAccount();
+    const { account: after } = await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: MAX_ESCROW_AMOUNT_CENTS,
+      idempotencyKey: "at-ceiling",
+    });
+    expect(after.availableCents).toBe(MAX_ESCROW_AMOUNT_CENTS);
+  });
+
+  it("rejects a DEPOSIT one cent above the ceiling, writing nothing", async () => {
+    const account = await seedAccount();
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "DEPOSIT",
+        amountCents: MAX_ESCROW_AMOUNT_CENTS + 1,
+        idempotencyKey: "over-ceiling",
+      }),
+    ).rejects.toThrow(EscrowAmountTooLargeError);
+    expect(fp.ledgerEntries.size).toBe(0);
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
+    expect(after!.availableCents).toBe(0);
+  });
+
+  it("rejects a debit (ADJUSTMENT) whose MAGNITUDE exceeds the ceiling, regardless of sign", async () => {
+    const account = await seedAccount();
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "ADJUSTMENT",
+        amountCents: -(MAX_ESCROW_AMOUNT_CENTS + 1),
+        idempotencyKey: "over-ceiling-debit",
+        createdById: "admin_1",
+      }),
+    ).rejects.toThrow(EscrowAmountTooLargeError);
+  });
+
+  it("is checked BEFORE the account is fetched — rejects even for a nonexistent account", async () => {
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: "does-not-exist",
+        type: "DEPOSIT",
+        amountCents: MAX_ESCROW_AMOUNT_CENTS + 1,
+        idempotencyKey: "no-account",
+      }),
+    ).rejects.toThrow(EscrowAmountTooLargeError);
   });
 });
 

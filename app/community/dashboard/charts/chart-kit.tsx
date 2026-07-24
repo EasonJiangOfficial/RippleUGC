@@ -207,7 +207,11 @@ interface ChartCardProps {
   accent?: string;
   /** Optional right-aligned slot (e.g. a metric toggle). */
   action?: ReactNode;
-  /** Chart body height. Default 240px. `"auto"` lets content size itself. */
+  /**
+   * Chart body height. Default 240px. `"auto"` lets content size itself.
+   * A number is a MINIMUM, not a hard cap — see the body-wrapper comment
+   * below for why.
+   */
   height?: number | "auto";
   delay?: number;
   className?: string;
@@ -238,8 +242,8 @@ export function ChartCard({
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
       className={className}
     >
-      <div className="chart-card h-full p-5 sm:p-6">
-        <div className="mb-5 flex items-center gap-3">
+      <div className="chart-card h-full flex flex-col p-5 sm:p-6">
+        <div className="mb-5 flex items-center gap-3 shrink-0">
           <span
             aria-hidden
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
@@ -265,7 +269,23 @@ export function ChartCard({
         {height === "auto" ? (
           <div>{children}</div>
         ) : (
-          <div style={{ height }}>{children}</div>
+          // `flex-1` + `minHeight` (NOT a fixed `height`): when this card
+          // sits in a grid row next to a taller sibling (e.g. the Trends
+          // band's Cadence card, whose Calendar view is naturally much
+          // taller), CSS Grid's default stretch grows THIS card's outer
+          // shell to match the row — but a hard-pixel body used to stay
+          // frozen at its old size, leaving dead space below the chart
+          // inside the now-taller card (owner: "the earnings card ends
+          // early leaving a large dead gap"). `flex-1` on a `flex-col`
+          // parent lets the body claim exactly the extra height the grid
+          // gives it, so the ResponsiveContainer (height="100%") inside
+          // grows with it — the chart fills the card instead of floating in
+          // a fixed-size box at the top. `minHeight` keeps today's byte-
+          // identical size in every case where nothing stretches this card
+          // (a lone card, or a row whose siblings are already this height).
+          <div className="min-h-0 flex-1" style={{ minHeight: height }}>
+            {children}
+          </div>
         )}
       </div>
     </motion.div>

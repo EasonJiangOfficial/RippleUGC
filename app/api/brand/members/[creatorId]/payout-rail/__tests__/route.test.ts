@@ -1,10 +1,12 @@
 /**
- * PATCH /api/brand/members/[creatorId]/payout-rail — per-creator payout prefs
- * (rail override + auto-payout override on BrandMembership).
+ * PATCH /api/brand/members/[creatorId]/payout-rail — auto-payout override on
+ * BrandMembership (BrandMembership.autoPayoutOverride).
  *
- * Money-config seam: OWNER-only, act-as guarded, community-blocked; WISE
- * override launch-gated + requires a CONNECTED integration; membership 404;
- * null clears an override (inherit); omitted fields untouched.
+ * Owner directive (2026-07-23): the RAIL half of this endpoint was removed —
+ * a `rail` key in the body is rejected 403, even from an OWNER, even null.
+ * Payout method is now set by the creator (PATCH
+ * /api/creator/payout-rail/[brandId]). This file covers what remains:
+ * autoPayout writes + the guard stack + the rail-rejection.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -12,10 +14,8 @@ import { NextRequest, NextResponse } from "next/server";
 const mockRequireBrandSession = vi.fn();
 const mockGuardImpersonation = vi.fn();
 const mockBlockCommunity = vi.fn();
-const mockAssertLaunch = vi.fn();
 const mockMembershipFindUnique = vi.fn();
 const mockMembershipUpdate = vi.fn();
-const mockIntegrationFindFirst = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -26,28 +26,16 @@ vi.mock("@/lib/admin/impersonation", () => ({
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: (...a: unknown[]) => mockBlockCommunity(...a),
 }));
-vi.mock("@/lib/payout/launch-gate", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/lib/payout/launch-gate")>();
-  return {
-    ...actual,
-    assertPayoutLaunchAllowed: (...a: unknown[]) => mockAssertLaunch(...a),
-  };
-});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     brandMembership: {
       findUnique: (...a: unknown[]) => mockMembershipFindUnique(...a),
       update: (...a: unknown[]) => mockMembershipUpdate(...a),
     },
-    paymentIntegration: {
-      findFirst: (...a: unknown[]) => mockIntegrationFindFirst(...a),
-    },
   },
 }));
 
 import { PATCH } from "../route";
-import { PayoutLaunchBlockedError } from "@/lib/payout/launch-gate";
 
 function req(body: unknown) {
   return new NextRequest(
@@ -72,13 +60,8 @@ beforeEach(() => {
   });
   mockGuardImpersonation.mockResolvedValue(null);
   mockBlockCommunity.mockResolvedValue(null);
-  mockAssertLaunch.mockResolvedValue(undefined);
-  mockIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
   mockMembershipFindUnique.mockResolvedValue({ id: "mem-1" });
-  mockMembershipUpdate.mockResolvedValue({
-    payoutRailOverride: "WISE",
-    autoPayoutOverride: null,
-  });
+  mockMembershipUpdate.mockResolvedValue({ autoPayoutOverride: false });
 });
 
 describe("PATCH /api/brand/members/[creatorId]/payout-rail — guards", () => {
@@ -88,7 +71,7 @@ describe("PATCH /api/brand/members/[creatorId]/payout-rail — guards", () => {
       teamRole: "MANAGER",
       error: null,
     });
-    const res = await PATCH(req({ rail: "WISE" }), params());
+    const res = await PATCH(req({ autoPayout: false }), params());
     expect(res.status).toBe(403);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
@@ -97,7 +80,7 @@ describe("PATCH /api/brand/members/[creatorId]/payout-rail — guards", () => {
     mockGuardImpersonation.mockResolvedValue(
       NextResponse.json({ error: "impersonating" }, { status: 403 }),
     );
-    const res = await PATCH(req({ rail: "WISE" }), params());
+    const res = await PATCH(req({ autoPayout: false }), params());
     expect(res.status).toBe(403);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
@@ -106,12 +89,12 @@ describe("PATCH /api/brand/members/[creatorId]/payout-rail — guards", () => {
     mockBlockCommunity.mockResolvedValue(
       NextResponse.json({ error: "community" }, { status: 403 }),
     );
-    const res = await PATCH(req({ rail: "WISE" }), params());
+    const res = await PATCH(req({ autoPayout: false }), params());
     expect(res.status).toBe(403);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
 
-  it("empty body → 400 (rail or autoPayout required)", async () => {
+  it("empty body → 400 (autoPayout required)", async () => {
     const res = await PATCH(req({}), params());
     expect(res.status).toBe(400);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
@@ -119,41 +102,42 @@ describe("PATCH /api/brand/members/[creatorId]/payout-rail — guards", () => {
 
   it("unknown membership → 404 (no probing foreign creator ids)", async () => {
     mockMembershipFindUnique.mockResolvedValue(null);
-    const res = await PATCH(req({ rail: "STRIPE_CONNECT" }), params());
+    const res = await PATCH(req({ autoPayout: true }), params());
     expect(res.status).toBe(404);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
 });
 
-describe("PATCH — WISE override prerequisites", () => {
-  it("launch gate blocks a WISE override 403 before any write", async () => {
-    mockAssertLaunch.mockRejectedValue(
-      new PayoutLaunchBlockedError("WISE", "NOT_ALLOWLISTED"),
-    );
+describe("PATCH — rail is rejected, brand has no write path to it anymore", () => {
+  it("a `rail` key in the body → 403, no write, even for an OWNER", async () => {
     const res = await PATCH(req({ rail: "WISE" }), params());
     expect(res.status).toBe(403);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
 
-  it("WISE override without a CONNECTED integration → 400", async () => {
-    mockIntegrationFindFirst.mockResolvedValue(null);
-    const res = await PATCH(req({ rail: "WISE" }), params());
-    expect(res.status).toBe(400);
+  it("`rail: null` is STILL rejected 403 — brands cannot even clear it", async () => {
+    const res = await PATCH(req({ rail: null }), params());
+    expect(res.status).toBe(403);
     expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
 
-  it("a STRIPE_CONNECT override needs NO wise integration probe or gate", async () => {
-    const res = await PATCH(req({ rail: "STRIPE_CONNECT" }), params());
-    expect(res.status).toBe(200);
-    expect(mockAssertLaunch).not.toHaveBeenCalled();
-    expect(mockIntegrationFindFirst).not.toHaveBeenCalled();
+  it("rail alongside autoPayout in the same body is still rejected 403 (no partial apply)", async () => {
+    const res = await PATCH(
+      req({ rail: "STRIPE_CONNECT", autoPayout: true }),
+      params(),
+    );
+    expect(res.status).toBe(403);
+    expect(mockMembershipUpdate).not.toHaveBeenCalled();
   });
 });
 
 describe("PATCH — writes", () => {
-  it("sets the rail override on the SESSION brand's membership row", async () => {
-    const res = await PATCH(req({ rail: "WISE" }), params());
+  it("sets the auto-payout override on the SESSION brand's membership row", async () => {
+    const res = await PATCH(req({ autoPayout: false }), params());
     expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ ok: true, autoPayout: false });
+
     expect(mockMembershipFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -162,31 +146,23 @@ describe("PATCH — writes", () => {
       }),
     );
     expect(mockMembershipUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { payoutRailOverride: "WISE" } }),
-    );
-  });
-
-  it("null CLEARS the rail override (inherit the brand default)", async () => {
-    await PATCH(req({ rail: null }), params());
-    expect(mockMembershipUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { payoutRailOverride: null } }),
-    );
-  });
-
-  it("autoPayout-only PATCH touches ONLY the auto-payout override (rail untouched)", async () => {
-    await PATCH(req({ autoPayout: false }), params());
-    expect(mockMembershipUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: { autoPayoutOverride: false } }),
     );
-    // An auto-payout toggle is not a rail selection — no gate/integration read.
-    expect(mockAssertLaunch).not.toHaveBeenCalled();
-    expect(mockIntegrationFindFirst).not.toHaveBeenCalled();
   });
 
   it("null clears the auto-payout override (inherit)", async () => {
     await PATCH(req({ autoPayout: null }), params());
     expect(mockMembershipUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: { autoPayoutOverride: null } }),
+    );
+  });
+
+  it("autoPayout: true sets it explicitly true", async () => {
+    mockMembershipUpdate.mockResolvedValue({ autoPayoutOverride: true });
+    const res = await PATCH(req({ autoPayout: true }), params());
+    expect(res.status).toBe(200);
+    expect(mockMembershipUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { autoPayoutOverride: true } }),
     );
   });
 });
