@@ -111,6 +111,21 @@ export interface FakeEscrowBrandDebtRow {
   resolvedAt: Date | null;
 }
 
+/** U6 fast-follow (H12) — the second-approver proposal queue. */
+export interface FakeEscrowAdjustmentProposalRow {
+  id: string;
+  escrowAccountId: string;
+  brandId: string;
+  action: "ADJUSTMENT" | "UNFREEZE";
+  amountCents: number;
+  reason: string;
+  proposedByUserId: string;
+  approvedByUserId: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
 function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
     code: "P2002",
@@ -165,6 +180,7 @@ export function createFakePrisma() {
   const releaseEventsByIdemKey = new Map<string, string>();
   const brandDebts = new Map<string, FakeEscrowBrandDebtRow>();
   const brandDebtsBySourceKey = new Map<string, string>();
+  const adjustmentProposals = new Map<string, FakeEscrowAdjustmentProposalRow>();
 
   const escrowAccount = {
     async findUnique({ where }: { where: { id?: string; brandId?: string } }) {
@@ -417,6 +433,78 @@ export function createFakePrisma() {
     },
   };
 
+  const escrowAdjustmentProposal = {
+    async findUnique({ where }: { where: { id?: string } }) {
+      if (where.id) {
+        const row = adjustmentProposals.get(where.id);
+        return row ? { ...row } : null;
+      }
+      throw new Error("fake escrowAdjustmentProposal.findUnique: unsupported where");
+    },
+    async findUniqueOrThrow(args: { where: { id?: string } }) {
+      const row = await escrowAdjustmentProposal.findUnique(args);
+      if (!row) throw new Error("fake escrowAdjustmentProposal.findUniqueOrThrow: not found");
+      return row;
+    },
+    async findMany({
+      where,
+      orderBy,
+    }: {
+      where?: { escrowAccountId?: string; brandId?: string; status?: string };
+      orderBy?: { createdAt?: "asc" | "desc" };
+    } = {}) {
+      let out = [...adjustmentProposals.values()];
+      if (where?.escrowAccountId) out = out.filter((p) => p.escrowAccountId === where.escrowAccountId);
+      if (where?.brandId) out = out.filter((p) => p.brandId === where.brandId);
+      if (where?.status) out = out.filter((p) => p.status === where.status);
+      if (orderBy?.createdAt) {
+        const dir = orderBy.createdAt === "asc" ? 1 : -1;
+        out.sort((a, b) => dir * (a.createdAt.getTime() - b.createdAt.getTime()));
+      }
+      return out.map((p) => ({ ...p }));
+    },
+    async create({
+      data,
+    }: {
+      data: Partial<FakeEscrowAdjustmentProposalRow> & {
+        escrowAccountId: string;
+        brandId: string;
+        reason: string;
+        proposedByUserId: string;
+      };
+    }): Promise<FakeEscrowAdjustmentProposalRow> {
+      const now = new Date();
+      const row: FakeEscrowAdjustmentProposalRow = {
+        id: nextId("prop"),
+        escrowAccountId: data.escrowAccountId,
+        brandId: data.brandId,
+        action: data.action ?? "ADJUSTMENT",
+        amountCents: data.amountCents ?? 0,
+        reason: data.reason,
+        proposedByUserId: data.proposedByUserId,
+        approvedByUserId: data.approvedByUserId ?? null,
+        status: data.status ?? "PENDING",
+        createdAt: now,
+        resolvedAt: null,
+      };
+      adjustmentProposals.set(row.id, row);
+      return { ...row };
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where: { id: string } & Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) {
+      const row = adjustmentProposals.get(where.id);
+      if (!row) return { count: 0 };
+      if (!matchesWhere(row, where)) return { count: 0 };
+      applyUpdateData(row, data);
+      return { count: 1 };
+    },
+  };
+
   // Named separately (rather than `typeof client` inline below) to avoid the
   // classic circular-self-reference TS error for an object literal whose own
   // method signature refers to the literal's own type.
@@ -426,6 +514,7 @@ export function createFakePrisma() {
     escrowReservation: typeof escrowReservation;
     escrowReservationReleaseEvent: typeof escrowReservationReleaseEvent;
     escrowBrandDebt: typeof escrowBrandDebt;
+    escrowAdjustmentProposal: typeof escrowAdjustmentProposal;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -436,6 +525,7 @@ export function createFakePrisma() {
     escrowReservation,
     escrowReservationReleaseEvent,
     escrowBrandDebt,
+    escrowAdjustmentProposal,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // The `options` (maxWait/timeout/isolationLevel — round 2, M6/M7) arg
       // is accepted and ignored: the fake is single-process/in-memory, so
@@ -471,6 +561,7 @@ export function createFakePrisma() {
     reservations,
     releaseEvents,
     brandDebts,
+    adjustmentProposals,
     /** Clears every internal Map in place — keeps the SAME `client` object
      * identity so a `vi.mock("@/lib/prisma", () => ({ prisma: fake.client }))`
      * captured once at module load still points at a freshly-empty store when
