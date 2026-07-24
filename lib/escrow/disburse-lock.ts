@@ -39,6 +39,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
 
 function treasuryLockKey(rail: string): string {
   return `escrow-treasury:${rail}`;
@@ -50,7 +51,9 @@ function treasuryLockKey(rail: string): string {
  * scoped to `rail`. Best-effort-skipped (with a one-time console warning,
  * matching lib/escrow/tx.ts's own convention) when the Prisma client has no
  * `$executeRaw` — light unit-test mocks only; on real Postgres this is the
- * primary guard.
+ * primary guard. Uses U1's shared `ESCROW_TX_OPTIONS` (explicit
+ * maxWait/timeout) rather than Prisma's library defaults, matching every
+ * other escrow money-path entrypoint.
  */
 export async function withTreasuryCheckLock<T>(
   rail: string,
@@ -63,5 +66,5 @@ export async function withTreasuryCheckLock<T>(
       );
     }
     return fn();
-  });
+  }, ESCROW_TX_OPTIONS);
 }

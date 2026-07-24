@@ -57,6 +57,8 @@ import { toNum } from "@/lib/money";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { postLedgerEntry, postLedgerEntryInTx } from "@/lib/escrow/ledger";
+import { recordBrandDebt } from "@/lib/escrow/debt";
+import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import {
@@ -76,6 +78,7 @@ import {
   checkPlatformWiseBalance,
   checkPlatformPayPalBalance,
   checkPlatformCredentialModeCoherence,
+  checkEscrowAccountEnvironmentCoherence,
   type PhysicalBalanceCheck,
 } from "@/lib/escrow/treasury";
 import { createTransfer, transferIdempotencyKey } from "@/lib/stripe/connect";
@@ -116,12 +119,21 @@ export interface DisburseEscrowCycleResult {
   payCycleId: string;
   reservationId: string | null;
   skipped: boolean;
-  skipReason?: "NO_RESERVATION" | "RESERVATION_NOT_OPEN" | "NO_CANDIDATES";
+  skipReason?:
+    | "NO_RESERVATION"
+    | "RESERVATION_NOT_OPEN"
+    | "NO_CANDIDATES"
+    | "ACCOUNT_ENVIRONMENT_MISMATCH";
   legs: LegDispatchResult[];
   unresolvedCount: number;
 }
 
 const IDEMPOTENCY_PREFIX = "escrow-payout";
+
+/** Sentinel `createdById` for audited ADJUSTMENT-shaped entries the router
+ * posts on its OWN initiative (no human admin acted) — `createdById` is a
+ * plain unconstrained string column (no FK to User), so this is safe. */
+const ESCROW_SYSTEM_ACTOR_ID = "system:escrow-disburse";
 
 function paymentPayoutKey(paymentId: string): string {
   return `${IDEMPOTENCY_PREFIX}:${paymentId}`;
@@ -301,11 +313,13 @@ async function alertLegHeld(
  * atomically when possible. See the file-header invariant #3 note for why
  * the fallback exists: the leg-level headroom pre-check makes this the rare
  * path, not the common one.
+ *
+ * Round 2: `brandId` is NO LONGER a `postLedgerEntry` input (U1 now derives
+ * it server-side from the account) — never passed here.
  */
 async function postPayoutLedgerEntries(params: {
   payCycleId: string;
   escrowAccountId: string;
-  brandId: string;
   reservationId: string;
   paymentId: string;
   amountCents: number;
@@ -314,7 +328,6 @@ async function postPayoutLedgerEntries(params: {
 }): Promise<{ payoutPosted: boolean; feePosted: boolean }> {
   const payoutInput = {
     escrowAccountId: params.escrowAccountId,
-    brandId: params.brandId,
     type: "PAYOUT" as const,
     amountCents: -params.amountCents,
     refType: "PAYOUT_TRANSFER",
@@ -327,7 +340,6 @@ async function postPayoutLedgerEntries(params: {
     params.feeCents > 0
       ? {
           escrowAccountId: params.escrowAccountId,
-          brandId: params.brandId,
           type: "PAYOUT_FEE" as const,
           amountCents: -params.feeCents,
           refType: "PAYOUT_TRANSFER",
@@ -342,7 +354,7 @@ async function postPayoutLedgerEntries(params: {
     await prisma.$transaction(async (tx) => {
       await postLedgerEntryInTx(tx, payoutInput);
       if (feeInput) await postLedgerEntryInTx(tx, feeInput);
-    });
+    }, ESCROW_TX_OPTIONS);
     return { payoutPosted: true, feePosted: feeInput !== null };
   } catch (err: unknown) {
     // Atomic PAYOUT+FEE failed — most likely a reservation overdraw from an
@@ -370,20 +382,57 @@ async function postPayoutLedgerEntries(params: {
       });
       return { payoutPosted: true, feePosted: false };
     } catch (err2: unknown) {
-      await recordAlert({
-        severity: "CRITICAL",
-        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
-        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-        message:
-          `Escrow PAYOUT ledger entry failed to post for payment ${params.paymentId} ` +
-          `(cycle ${params.payCycleId}, rail ${params.rail}) even after the money already left ` +
-          `the provider. MUST reconcile by hand: ${
+      // Genuinely couldn't post even the PAYOUT alone — money left the
+      // provider with NOTHING recoverable from the reservation. Round 2
+      // (H4): this is exactly the "unrecoverable clawback" `lib/escrow/
+      // debt.ts` exists for — record it as a brand debt (debits whatever IS
+      // in availableCents to zero via an audited ADJUSTMENT, the uncovered
+      // remainder becomes an EscrowBrandDebt receivable, and the account
+      // FREEZES until resolved) instead of leaving a bare alert with no
+      // compensating ledger action at all.
+      try {
+        await recordBrandDebt({
+          escrowAccountId: params.escrowAccountId,
+          totalOwedCents: params.amountCents + params.feeCents,
+          idempotencyKey: `escrow-debt:${params.paymentId}`,
+          refType: "PAYOUT_TRANSFER",
+          refId: params.paymentId,
+          reason: `Escrow disbursement (${params.rail}, cycle ${params.payCycleId}) — money left the provider but neither PAYOUT nor PAYOUT_FEE could be posted to the reservation: ${
             err2 instanceof Error ? err2.message : String(err2)
           }`,
-        entityType: "payment",
-        entityId: params.paymentId,
-        context: { payCycleId: params.payCycleId, rail: params.rail },
-      });
+          createdById: ESCROW_SYSTEM_ACTOR_ID,
+        });
+        await recordAlert({
+          severity: "CRITICAL",
+          source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+          code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+          message:
+            `Escrow PAYOUT ledger entry failed to post for payment ${params.paymentId} ` +
+            `(cycle ${params.payCycleId}, rail ${params.rail}) even after the money already left ` +
+            `the provider — recorded as an EscrowBrandDebt and FROZE the account. Owner must review.`,
+          entityType: "payment",
+          entityId: params.paymentId,
+          context: { payCycleId: params.payCycleId, rail: params.rail },
+        });
+      } catch (err3: unknown) {
+        // Even the debt fallback failed (e.g. the account row itself is
+        // gone) — this is the true last resort: alert loudly, never pretend
+        // this is handled.
+        await recordAlert({
+          severity: "CRITICAL",
+          source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+          code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+          message:
+            `Escrow PAYOUT ledger entry AND the brand-debt fallback both failed to post for ` +
+            `payment ${params.paymentId} (cycle ${params.payCycleId}, rail ${params.rail}) after ` +
+            `the money already left the provider. MUST reconcile by hand: ${
+              err3 instanceof Error ? err3.message : String(err3)
+            }`,
+          entityType: "payment",
+          entityId: params.paymentId,
+          context: { payCycleId: params.payCycleId, rail: params.rail },
+        });
+      }
       return { payoutPosted: false, feePosted: false };
     }
   }
@@ -647,7 +696,6 @@ async function dispatchConnectLeg(
       const posted = await postPayoutLedgerEntries({
         payCycleId,
         escrowAccountId,
-        brandId: c.brandId,
         reservationId,
         paymentId: c.id,
         amountCents: c.amountCents,
@@ -829,7 +877,6 @@ async function dispatchWiseLeg(
       await postPayoutLedgerEntries({
         payCycleId,
         escrowAccountId,
-        brandId: c.brandId,
         reservationId,
         paymentId: c.id,
         amountCents: c.amountCents,
@@ -1056,7 +1103,6 @@ async function dispatchPayPalLeg(
       await postPayoutLedgerEntries({
         payCycleId,
         escrowAccountId,
-        brandId: c.brandId,
         reservationId,
         paymentId: c.id,
         amountCents: c.amountCents,
@@ -1105,6 +1151,7 @@ export async function disburseEscrowCycle(
 ): Promise<DisburseEscrowCycleResult> {
   const reservation = await prisma.escrowReservation.findUnique({
     where: { payCycleId },
+    include: { account: { select: { providerEnvironment: true } } },
   });
   if (!reservation) {
     return { payCycleId, reservationId: null, skipped: true, skipReason: "NO_RESERVATION", legs: [], unresolvedCount: 0 };
@@ -1115,6 +1162,33 @@ export async function disburseEscrowCycle(
       reservationId: reservation.id,
       skipped: true,
       skipReason: "RESERVATION_NOT_OPEN",
+      legs: [],
+      unresolvedCount: 0,
+    };
+  }
+
+  // H11 (round 2): refuse the WHOLE cycle if this brand's EscrowAccount was
+  // stamped LIVE/SANDBOX inconsistent with how the app is currently running
+  // — see lib/escrow/treasury.ts checkEscrowAccountEnvironmentCoherence.
+  const envCoherence = checkEscrowAccountEnvironmentCoherence(reservation.account.providerEnvironment);
+  if (!envCoherence.coherent) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message:
+        `Escrow disbursement REFUSED for cycle ${payCycleId}: this brand's EscrowAccount is ` +
+        `stamped ${envCoherence.accountEnvironment} but the app is running ${envCoherence.appMode}. ` +
+        `No creator was paid — fix the account/app environment mismatch.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, reservationId: reservation.id, ...envCoherence },
+    });
+    return {
+      payCycleId,
+      reservationId: reservation.id,
+      skipped: true,
+      skipReason: "ACCOUNT_ENVIRONMENT_MISMATCH",
       legs: [],
       unresolvedCount: 0,
     };

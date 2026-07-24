@@ -212,3 +212,34 @@ export function checkPlatformCredentialModeCoherence(): PlatformCredentialModeCo
   }
   return { coherent: true };
 }
+
+export type EscrowAccountEnvironmentCoherence =
+  | { coherent: true }
+  | { coherent: false; appMode: "live" | "sandbox"; accountEnvironment: "LIVE" | "SANDBOX" };
+
+/**
+ * Round 2 (H11) — `EscrowAccount.providerEnvironment` is stamped ONCE at
+ * account creation (lib/escrow/account.ts `getOrCreateEscrowAccount`) and
+ * every ledger entry it ever posts denormalizes that SAME value (ledger.ts).
+ * If the app-wide `PAYMENT_MODE` and an account's stamped environment ever
+ * disagree — e.g. a SANDBOX-created account whose brand later got flipped
+ * into a LIVE-running app without a matching account migration — every
+ * disbursement for that ONE brand would silently execute against the wrong
+ * provider environment while every OTHER brand runs correctly. Checked
+ * per-cycle (not just globally, unlike `checkPlatformCredentialModeCoherence`)
+ * because this is a PER-ACCOUNT property, not a platform-wide one.
+ */
+export function checkEscrowAccountEnvironmentCoherence(
+  accountProviderEnvironment: "LIVE" | "SANDBOX",
+): EscrowAccountEnvironmentCoherence {
+  const appLive = process.env.PAYMENT_MODE === "live";
+  const accountLive = accountProviderEnvironment === "LIVE";
+  if (appLive !== accountLive) {
+    return {
+      coherent: false,
+      appMode: appLive ? "live" : "sandbox",
+      accountEnvironment: accountProviderEnvironment,
+    };
+  }
+  return { coherent: true };
+}
