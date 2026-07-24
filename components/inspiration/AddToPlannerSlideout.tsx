@@ -4,8 +4,12 @@
  * AddToPlannerSlideout — right-side slide-out opened by clicking a Trending
  * Now tile on the inspiration page. Top to bottom:
  *
- *   1. Preview — EmbedFrame renders the platform embed when the permalink is
- *      embeddable, else the thumbnail + "Watch on <platform>" CTA.
+ *   1. Preview — InlineVideoPlayer plays the video ON RIPPLEUGC (native
+ *      <video>, resolved server-side via /api/inspiration/video/[id]/play —
+ *      see lib/inspiration/media-proxy.ts). No "View on Instagram/TikTok"
+ *      link — the owner's explicit ask is that a viewer never has to leave
+ *      the app to watch it. No view/save/comment/like metrics are shown here
+ *      either (this slide-out never rendered them).
  *   2. Transcribe — shared useReferenceTranscript hook, on-demand for BOTH
  *      TrendVideo and PublicCreatorVideo references (the route dispatches on
  *      referenceType to the matching table).
@@ -33,20 +37,15 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { ChevronDown, ExternalLink, FileText, Plus } from "lucide-react";
+import { ChevronDown, FileText, Plus } from "lucide-react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
-import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
-import {
-  deriveEmbed,
-  safeExternalHref,
-  viewOnLabel,
-  type ReferenceVideoSnapshot,
-} from "@/lib/planner/reference-video";
+import { type ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { trendingThumbType, type TrendingItem } from "./TrendingNowSection";
@@ -133,10 +132,12 @@ function AddToPlannerBody({
   // for the self-healing thumbnail; doubles as the reference-video enum.
   const refType = trendingThumbType(item.source);
 
-  // Snapshot for the embed preview. `videoUrl` is null (the trending feed
-  // carries no direct CDN media URL) so the embed derives from the permalink;
-  // the thumbnail routes through the SELF-HEALING /api/thumbnail so an expired
-  // IG/TikTok CDN URL is recovered instead of rendering blank.
+  // Snapshot used for title + the InlineVideoPlayer's poster. The thumbnail
+  // routes through the SELF-HEALING /api/thumbnail so an expired IG/TikTok
+  // CDN URL is recovered instead of rendering blank. Actual playback does NOT
+  // use this snapshot's videoUrl/postUrl — it's resolved server-side by
+  // InlineVideoPlayer via /api/inspiration/video/[id]/play (see
+  // lib/inspiration/media-proxy.ts), which never trusts a stored URL as-is.
   const snapshot = useMemo<ReferenceVideoSnapshot>(
     () => ({
       title: item.caption,
@@ -148,14 +149,6 @@ function AddToPlannerBody({
     }),
     [item, refType],
   );
-
-  // Effective open-original URL — videoUrl ?? postUrl (mirrors the viewer).
-  const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
-  const embed = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
-    [snapshot.platform, effectiveUrl],
-  );
-  const externalHref = safeExternalHref(effectiveUrl);
 
   const {
     transcript,
@@ -317,34 +310,22 @@ function AddToPlannerBody({
 
   return (
     <div className="space-y-5">
-      {/* Playback */}
+      {/* Playback — plays ON RippleUGC; never a "View on <platform>" link out. */}
       <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <EmbedFrame
-          embed={embed}
-          snapshot={snapshot}
-          externalUrl={effectiveUrl}
+        <InlineVideoPlayer
+          id={item.id}
+          source={refType}
+          posterUrl={snapshot.thumbnailUrl}
+          platform={item.platform}
         />
       </div>
 
-      {/* Title + creator + open-original */}
+      {/* Title + creator */}
       <div className="space-y-1">
         <div className="text-sm font-medium text-themed">
           {snapshot.title?.trim() || "Untitled"}
         </div>
-        <div className="flex items-center gap-2 text-xs text-themed-dim">
-          <span>@{item.creatorHandle}</span>
-          {externalHref && (
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline"
-            >
-              {viewOnLabel(snapshot.platform)}
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
+        <div className="text-xs text-themed-dim">@{item.creatorHandle}</div>
       </div>
 
       {/* Transcribe */}

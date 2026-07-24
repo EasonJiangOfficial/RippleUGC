@@ -99,6 +99,73 @@ describe("AddToPlannerSlideout — 'Auto Poster' copy sweep", () => {
   });
 });
 
+describe("AddToPlannerSlideout — playable on RippleUGC (no metrics, no external link)", () => {
+  it("never renders view/save/comment/like metrics for a popular/trending video", async () => {
+    const { container } = renderSlideout();
+    await screen.findByRole("heading", { name: "Add to Auto Poster" });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/\bviews\b/i);
+    expect(text).not.toMatch(/\bsaves\b/i);
+    expect(text).not.toMatch(/\bcomments\b/i);
+    expect(text).not.toMatch(/\blikes\b/i);
+    // The raw viewCount number from the fixture (5000) must not leak either.
+    expect(text).not.toMatch(/5000/);
+  });
+
+  it("never renders a 'View on TikTok/Instagram' link or any anchor out to the source platform", async () => {
+    const { container } = renderSlideout();
+    await screen.findByRole("heading", { name: "Add to Auto Poster" });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).not.toMatch(/view on/i);
+    expect(container.textContent).not.toMatch(/watch on/i);
+  });
+
+  it("points the inline player at the resolve+redirect route, scoped by id and source", async () => {
+    renderSlideout();
+    const video = await screen.findByTestId("inline-video-player");
+    expect(video.tagName).toBe("VIDEO");
+    expect(video).toHaveAttribute(
+      "src",
+      expect.stringContaining(
+        `/api/inspiration/video/${ITEM.id}/play?source=PUBLIC_CREATOR_VIDEO`,
+      ),
+    );
+    // The poster routes through the self-healing thumbnail proxy, not the
+    // raw stored thumbnailUrl (same as the rest of the inspiration surface).
+    expect(video).toHaveAttribute(
+      "poster",
+      "/api/thumbnail?id=trend-1&type=PUBLIC_CREATOR_VIDEO",
+    );
+    expect(video).toHaveAttribute("controls");
+    // React sets `muted` as a DOM property (not a reflected attribute) on
+    // <video> — assert the property directly rather than hasAttribute.
+    expect((video as HTMLVideoElement).muted).toBe(true);
+  });
+
+  it("degrades to a poster + retry state (never a link) when inline playback errors", async () => {
+    renderSlideout();
+    const video = await screen.findByTestId("inline-video-player");
+    fireEvent.error(video);
+
+    const fallback = await screen.findByTestId(
+      "inline-video-player-unavailable",
+    );
+    expect(fallback).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /retry/i }),
+    ).toBeInTheDocument();
+    // Still no external link anywhere, even in the degraded state.
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
 describe("AddToPlannerSlideout — transcript line breaks", () => {
   it("renders a multi-sentence transcript one sentence per line (display-only reflow)", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {

@@ -143,3 +143,176 @@ describe("TrendingFormatCard example-video thumbnails", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 });
+
+describe("TrendingFormatCard example videos play on RippleUGC for INSTAGRAM examples (owner: never link out for a platform that can play here)", () => {
+  it("opens the on-RippleUGC video preview via onOpenVideo when an example-video tile is clicked, instead of linking out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector(
+      'button[aria-label^="Play example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenCalledWith({
+      id: "ev1",
+      platform: "INSTAGRAM",
+      source: "TRENDING_FORMAT_EXAMPLE",
+      thumbnailUrl: "https://scontent.cdninstagram.com/v/t.jpg?sig=x",
+      title: "caption",
+      subtitle: "Example — Talking head hook",
+      postUrl: "https://www.instagram.com/p/ev1/",
+    });
+  });
+
+  it("renders the example-video tile as a <button>, never an <a>, for INSTAGRAM examples — TIKTOK/YOUTUBE fixtures restore the <a> instead (see the P0 describe below)", () => {
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+          exampleVideo("ev2", "https://scontent.cdninstagram.com/v/t2.jpg?sig=y"),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={vi.fn()}
+      />,
+    );
+    // No <a> tags on this card for these INSTAGRAM fixtures — unlike
+    // PopularCreatorCard, there is no profile link here at all. (A TIKTOK/
+    // YOUTUBE fixture DOES render an <a> — see the P0 describe below.)
+    expect(container.querySelectorAll("a")).toHaveLength(0);
+    const tileButtons = container.querySelectorAll(
+      'button[aria-label^="Play example video with"]',
+    );
+    expect(tileButtons.length).toBe(2);
+    for (const btn of Array.from(tileButtons)) {
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.getAttribute("href")).toBeNull();
+    }
+  });
+
+  it("still renders (no crash) and does not throw when onOpenVideo is omitted — a tile click is then a no-op", () => {
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+        ])}
+        nicheNames={{}}
+      />,
+    );
+    const tile = container.querySelector(
+      'button[aria-label^="Play example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(() => fireEvent.click(tile!)).not.toThrow();
+  });
+});
+
+describe("TrendingFormatCard P0: TikTok/YouTube example tiles fall back to the external link, never a dead slide-out", () => {
+  // Same reasoning as PopularCreatorCard: no scraper in this codebase ever
+  // populates a playable mediaUrl for TIKTOK/YOUTUBE, and the single-post
+  // recovery fallback only supports INSTAGRAM. Routing these platforms into
+  // the on-RippleUGC slide-out would open a panel that can never play
+  // anything.
+  const exampleVideoOf = (
+    id: string,
+    platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+    postUrl: string,
+  ): TrendingFormatCardData["exampleVideos"][number] => ({
+    id,
+    platform,
+    postUrl,
+    caption: "caption",
+    thumbnailUrl: null,
+    viewCount: 1234,
+  });
+
+  it("renders an INSTAGRAM example tile as a <button> that opens the slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideoOf("ev1", "INSTAGRAM", "https://www.instagram.com/reel/ev1/"),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector(
+      '[aria-label^="Play example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("BUTTON");
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a TIKTOK example tile as an <a> to postUrl and opens NO slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideoOf(
+            "ev1",
+            "TIKTOK",
+            "https://www.tiktok.com/@creator/video/123",
+          ),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector(
+      '[aria-label^="Open example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("A");
+    expect(tile!.getAttribute("href")).toBe(
+      "https://www.tiktok.com/@creator/video/123",
+    );
+    expect(tile!.getAttribute("target")).toBe("_blank");
+    expect(tile!.getAttribute("rel")).toBe("noopener noreferrer");
+    fireEvent.click(tile!);
+    expect(onOpenVideo).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('button[aria-label^="Play example video with"]'),
+    ).toBeNull();
+  });
+
+  it("renders a YOUTUBE example tile as an <a> to postUrl and opens NO slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideoOf(
+            "ev1",
+            "YOUTUBE",
+            "https://www.youtube.com/shorts/abc123",
+          ),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector(
+      '[aria-label^="Open example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("A");
+    expect(tile!.getAttribute("href")).toBe(
+      "https://www.youtube.com/shorts/abc123",
+    );
+    fireEvent.click(tile!);
+    expect(onOpenVideo).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('button[aria-label^="Play example video with"]'),
+    ).toBeNull();
+  });
+});

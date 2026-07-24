@@ -11,6 +11,10 @@ import {
   type TrendingFormatCardData,
   type FormatTrendSignal,
 } from "./TrendingFormatCard";
+import {
+  VideoPreviewSlideout,
+  type VideoPreviewItem,
+} from "./VideoPreviewSlideout";
 
 interface TrendingFormatsSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
@@ -88,6 +92,11 @@ export function TrendingFormatsSection({
   const [recencyWindow, setRecencyWindow] = useState<FormatWindow>("all");
   // 0-based PAGE index (not an offset — the whole list is already in memory).
   const [pageIndex, setPageIndex] = useState(0);
+  // Example-video tile click → the on-RippleUGC video preview slide-out.
+  // Null = closed.
+  const [activeVideo, setActiveVideo] = useState<VideoPreviewItem | null>(
+    null,
+  );
 
   const visibleFormats = useMemo(
     () => formats.filter((f) => formatInWindow(f, recencyWindow)),
@@ -270,6 +279,7 @@ export function TrendingFormatsSection({
                 format={format}
                 nicheNames={nicheNames}
                 trendSignal={signalByName.get(format.name.toLowerCase())}
+                onOpenVideo={setActiveVideo}
               />
             ))}
           </div>
@@ -304,6 +314,14 @@ export function TrendingFormatsSection({
           )}
         </>
       )}
+
+      {/* Example-video tile click → on-RippleUGC video preview slide-out.
+          Portalled to document.body by SlideoutPanel, so placement here is
+          purely logical. */}
+      <VideoPreviewSlideout
+        item={activeVideo}
+        onClose={() => setActiveVideo(null)}
+      />
     </section>
   );
 }
