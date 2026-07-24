@@ -25,23 +25,48 @@ import {
 
 type Params = { params: Promise<{ brandId: string }> };
 
-// Bound to a sane cap so a fat-fingered admin can't post a nine-figure
-// adjustment through this form — $1,000,000.00. A correction that large is
-// not a "confirm the dialog twice" operation; it should go through code
-// review / a migration, not this endpoint.
-const MAX_ADJUSTMENT_ABS_CENTS = 100_000_000;
+// Coordinator finding H12 (abuse-control hardening): a single break-glass
+// adjustment through this form must be capped well below "move a brand's
+// entire balance" territory. Configurable (ops can raise it for a
+// known-large one-off correction) but fails closed to a conservative
+// default — $5,000.00 — so a fat-fingered admin can't post a five/six-figure
+// adjustment through a single confirm click. A correction above the cap
+// needs a distinct-second-admin approval step (H12's "propose→approve"
+// two-step) — NOT YET BUILT here: it depends on primitives (freeze/reopen,
+// a persisted pending-approval concept) from U1's round-2 hardening pass,
+// which per the coordinator was still landing on feat/escrow-ledger-core at
+// the time this unit shipped. Tracked as a fast-follow once that lands
+// rather than improvised blind in this PR (see PR description).
+const DEFAULT_MAX_ADJUSTMENT_ABS_CENTS = 500_000; // $5,000.00
 
-const adjustSchema = z.object({
-  amountCents: z
-    .number()
-    .int()
-    .refine((n) => n !== 0, "amountCents must be non-zero")
-    .refine(
-      (n) => Math.abs(n) <= MAX_ADJUSTMENT_ABS_CENTS,
-      `amountCents magnitude must be <= ${MAX_ADJUSTMENT_ABS_CENTS}`,
-    ),
-  reason: z.string().trim().min(1, "reason is required").max(2000),
-});
+/** Read fresh per-request (not cached at module load) so an env change takes
+ * effect without a redeploy, and so this is directly unit-testable. */
+function resolveMaxAdjustmentAbsCents(): number {
+  const raw = process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+  if (!raw) return DEFAULT_MAX_ADJUSTMENT_ABS_CENTS;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    console.warn(
+      `[admin/escrow/adjust] ESCROW_MAX_ADJUSTMENT_CENTS=${raw} is not a positive integer — falling back to the ${DEFAULT_MAX_ADJUSTMENT_ABS_CENTS}c default.`,
+    );
+    return DEFAULT_MAX_ADJUSTMENT_ABS_CENTS;
+  }
+  return parsed;
+}
+
+function buildAdjustSchema(maxAbsCents: number) {
+  return z.object({
+    amountCents: z
+      .number()
+      .int()
+      .refine((n) => n !== 0, "amountCents must be non-zero")
+      .refine(
+        (n) => Math.abs(n) <= maxAbsCents,
+        `amountCents magnitude must be <= ${maxAbsCents}`,
+      ),
+    reason: z.string().trim().min(1, "reason is required").max(2000),
+  });
+}
 
 async function postHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
   const guard = await requireAdmin();
@@ -59,7 +84,7 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
   }
 
   const body = await parseJsonBody(req);
-  const parsed = adjustSchema.safeParse(body);
+  const parsed = buildAdjustSchema(resolveMaxAdjustmentAbsCents()).safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Invalid request body." },

@@ -5,7 +5,7 @@
  * core; this file covers the ROUTE contract (auth gate, validation, actor
  * threading, error-code mapping).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const requireAdminMock = vi.hoisted(() => vi.fn());
@@ -114,6 +114,47 @@ describe("POST .../adjust — validation (400s before calling the ledger)", () =
     );
     expect(res.status).toBe(400);
     expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
+  });
+});
+
+// Coordinator finding H12 — cap single-adjustment magnitude, default $5,000,
+// configurable via ESCROW_MAX_ADJUSTMENT_CENTS.
+describe("POST .../adjust — magnitude cap (H12)", () => {
+  const ORIGINAL_ENV = process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+  afterEach(() => {
+    if (ORIGINAL_ENV === undefined) delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+    else process.env.ESCROW_MAX_ADJUSTMENT_CENTS = ORIGINAL_ENV;
+  });
+
+  it("default cap is $5,000 (500,000c) — exactly at the cap succeeds", async () => {
+    delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+    const res = await POST(makeReq({ amountCents: 500_000, reason: "at cap" }), ctx);
+    expect(res.status).toBe(201);
+  });
+
+  it("default cap is $5,000 (500,000c) — one cent over rejects", async () => {
+    delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+    const res = await POST(makeReq({ amountCents: 500_001, reason: "over cap" }), ctx);
+    expect(res.status).toBe(400);
+    expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
+  });
+
+  it("also caps the magnitude of a negative (debit) adjustment", async () => {
+    delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+    const res = await POST(makeReq({ amountCents: -500_001, reason: "over cap debit" }), ctx);
+    expect(res.status).toBe(400);
+  });
+
+  it("honors ESCROW_MAX_ADJUSTMENT_CENTS override", async () => {
+    process.env.ESCROW_MAX_ADJUSTMENT_CENTS = "1000000"; // $10,000
+    const res = await POST(makeReq({ amountCents: 900_000, reason: "under raised cap" }), ctx);
+    expect(res.status).toBe(201);
+  });
+
+  it("falls back to the default when the env var is not a positive integer", async () => {
+    process.env.ESCROW_MAX_ADJUSTMENT_CENTS = "not-a-number";
+    const res = await POST(makeReq({ amountCents: 500_001, reason: "should still be capped" }), ctx);
+    expect(res.status).toBe(400);
   });
 });
 
