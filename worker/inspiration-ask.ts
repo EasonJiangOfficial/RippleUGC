@@ -155,29 +155,79 @@ function resolveAskModel(tier: ReturnType<typeof classifyAskModelTier>): string 
 // touched by this flag.
 
 /**
- * Ensure the `claude` CLI is on PATH — best-effort install if missing.
- * Pinned to `CLAUDE_CLI_VERSION` (not "latest"): the permission-restriction
+ * Install the pinned `@anthropic-ai/claude-code` version. Shared by both
+ * `ensureClaudeCli` branches that need it — the missing-CLI case and the
+ * found-but-wrong-version case (2026-07-24 security review finding, see
+ * `ensureClaudeCli`) — so the install command string lives in exactly one
+ * place instead of being duplicated across branches.
+ */
+function installPinnedClaudeCli(): void {
+  console.log(
+    `[inspiration-ask] Installing @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}...`,
+  );
+  try {
+    execSync(`npm install -g @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}`, {
+      stdio: "inherit",
+    });
+    console.log("[inspiration-ask] claude CLI installed ✓");
+  } catch (e) {
+    console.warn("[inspiration-ask] Failed to install claude CLI:", e);
+  }
+}
+
+/**
+ * Ensure the `claude` CLI is on PATH — best-effort install if missing — AND
+ * is exactly `CLAUDE_CLI_VERSION`, reinstalling the pinned
+ * version otherwise. Pinned (not "latest"): the permission-restriction
  * scheme in `runClaude` was empirically verified against this exact version;
  * an unpinned install could silently pick up a later CLI whose `--tools` /
  * `--permission-mode` semantics changed. Bumping this requires re-verifying.
+ *
+ * (2026-07-24 security review finding: a claude binary can already be
+ * present for reasons other than this function's own install — a future
+ * base-image bake-in, a persistent volume, or any co-located process
+ * installing its own copy — and there is no guarantee it's the pinned
+ * version. The pre-fix behavior only checked "is `claude` on PATH at all"
+ * and trusted whatever version that was. Now the found binary's own
+ * `claude --version` is checked against `CLAUDE_CLI_VERSION`; anything other
+ * than an exact match — a different version, or a version-check command
+ * that itself throws or prints something unparseable — fails toward the
+ * pin: reinstall the exact verified version rather than trust the unknown
+ * binary.)
  */
 function ensureClaudeCli(): void {
   try {
     execSync("which claude", { stdio: "ignore" });
-    console.log("[inspiration-ask] claude CLI found");
   } catch {
-    console.log(
-      `[inspiration-ask] Installing @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}...`,
-    );
-    try {
-      execSync(`npm install -g @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}`, {
-        stdio: "inherit",
-      });
-      console.log("[inspiration-ask] claude CLI installed ✓");
-    } catch (e) {
-      console.warn("[inspiration-ask] Failed to install claude CLI:", e);
-    }
+    installPinnedClaudeCli();
+    return;
   }
+
+  let versionOutput: string;
+  try {
+    versionOutput = execSync("claude --version", { encoding: "utf8" }).toString();
+  } catch (e) {
+    console.warn(
+      `[inspiration-ask] claude --version check failed (pinned ${CLAUDE_CLI_VERSION}) — reinstalling pinned version:`,
+      e,
+    );
+    installPinnedClaudeCli();
+    return;
+  }
+
+  const match = versionOutput.match(/(\d+\.\d+\.\d+)/);
+  const foundVersion = match ? match[1] : null;
+  if (foundVersion === CLAUDE_CLI_VERSION) {
+    console.log("[inspiration-ask] claude CLI found");
+    return;
+  }
+
+  console.warn(
+    `[inspiration-ask] claude CLI version mismatch — found ${
+      foundVersion ?? `unparseable output: ${JSON.stringify(versionOutput.trim())}`
+    }, pinned ${CLAUDE_CLI_VERSION} — reinstalling pinned version`,
+  );
+  installPinnedClaudeCli();
 }
 
 /** Detect a Claude-CLI rate-limit signal in its output. */
