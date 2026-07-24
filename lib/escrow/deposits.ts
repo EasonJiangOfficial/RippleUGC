@@ -39,12 +39,16 @@
  *     - during the ACH hold window (deposit is SETTLED_HELD): the whole point
  *       of C1 — pendingCents is simply released, NO ledger entry (nothing was
  *       ever credited to availableCents to reverse).
- *     - after the hold cleared / for CARD (deposit is SUCCEEDED): posts a
- *       compensating REFUND_TO_BRAND debit of -netCreditedCents. If that would
- *       drive availableCents negative (the money was already reserved/paid out
- *       downstream — U3/U4 territory), the debit is REFUSED (ledger core's own
- *       guard) and the account is FROZEN + a CRITICAL alert fired instead —
- *       never let a bucket go negative (spec §3.1/§2.1 invariant).
+ *     - after the hold cleared / for CARD (deposit is SUCCEEDED): routed
+ *       through U1's `recordBrandDebt` (lib/escrow/debt.ts, round-2 hardening
+ *       H4) for netCreditedCents — debits whatever IS currently in
+ *       availableCents (an audited ADJUSTMENT, not a raw column write), and
+ *       if that doesn't fully cover it (the money was already reserved/paid
+ *       out downstream — U3/U4 territory), records the uncovered remainder as
+ *       an EscrowBrandDebt receivable and FREEZES the account — never let a
+ *       bucket go negative (spec §3.1/§2.1 invariant). This is the "card
+ *       dispute risk is a brand-debt concern" the coordinator's campaign
+ *       directive names.
  *   Both shapes are reached ONLY via the escrow-specific charge.refunded /
  *   charge.dispute.created handlers below — the webhook route tries these
  *   BEFORE the generic plan/portfolio reversal alert and treats any match
@@ -81,11 +85,11 @@
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
-import type { EscrowDepositMethod, EscrowDepositStatus } from "@prisma/client";
+import type { EscrowDepositMethod, EscrowDepositStatus, ProviderEnvironment } from "@prisma/client";
 import { getOrCreateEscrowAccountInTx } from "@/lib/escrow/account";
 import { postLedgerEntryInTx } from "@/lib/escrow/ledger";
-import { acquireEscrowAccountLock, type PrismaTx } from "@/lib/escrow/tx";
-import { InsufficientEscrowError } from "@/lib/escrow/errors";
+import { recordBrandDebt } from "@/lib/escrow/debt";
+import { acquireEscrowAccountLock, ESCROW_TX_OPTIONS, type PrismaTx } from "@/lib/escrow/tx";
 import { stripeAchFeeCents } from "@/lib/stripe/connect-payouts-worker";
 import { getOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { recordAlert } from "@/lib/alerts/record";
@@ -233,6 +237,26 @@ function currentStripeLivemode(): boolean {
   return process.env.STRIPE_SECRET_KEY?.startsWith("sk_live_") === true;
 }
 
+/**
+ * The `EscrowAccount.providerEnvironment` (U1 round-2, H11) counterpart of
+ * `currentStripeLivemode()` — SAME underlying check, different vocabulary.
+ * Passed to `getOrCreateEscrowAccountInTx` when an account is lazily created
+ * so every `EscrowLedgerEntry` this unit's deposits generate (denormalized
+ * from the account at write time — see lib/escrow/ledger.ts) is stamped with
+ * the environment that ACTUALLY matches this deposit's own `livemode` value.
+ * A brand's escrow account is created once and its `providerEnvironment` is
+ * immutable thereafter, so this alignment only matters at first-deposit time
+ * — a deployment never mixes Stripe key modes for the same running process.
+ */
+function currentProviderEnvironment(): ProviderEnvironment {
+  return currentStripeLivemode() ? "LIVE" : "SANDBOX";
+}
+
+/** Audit-trail sentinel for escrow ledger writes triggered by an incoming
+ * Stripe webhook rather than a human admin action (ADJUSTMENT's `createdById`
+ * is required/audited regardless of trigger source — see lib/escrow/debt.ts). */
+const ESCROW_WEBHOOK_SYSTEM_ACTOR = "system:stripe-webhook";
+
 // ─── Create ──────────────────────────────────────────────────────────────────
 
 type EscrowDepositRow = Awaited<ReturnType<typeof prisma.escrowDeposit.findUniqueOrThrow>>;
@@ -276,8 +300,9 @@ export async function createEscrowDeposit(
     };
   }
 
-  const account = await prisma.$transaction((tx) =>
-    getOrCreateEscrowAccountInTx(tx, input.brandId),
+  const account = await prisma.$transaction(
+    (tx) => getOrCreateEscrowAccountInTx(tx, input.brandId, currentProviderEnvironment()),
+    ESCROW_TX_OPTIONS,
   );
   const { feeCents, netCreditedCents } = previewEscrowDeposit({
     method: input.method,
@@ -494,14 +519,10 @@ async function adjustPendingCentsInTx(
   }
 }
 
-async function freezeEscrowAccount(escrowAccountId: string): Promise<void> {
-  await prisma.escrowAccount.updateMany({
-    where: { id: escrowAccountId, status: "ACTIVE" },
-    data: { status: "FROZEN" },
-  });
-}
-
 // ─── Webhook handlers (escrow-branch only; called from app/api/stripe/webhook) ─
+// (Freezing on a reversal that can't be fully covered is now U1's own
+// recordBrandDebt primitive — lib/escrow/debt.ts — used by
+// reverseSettledEscrowDeposit below. No local freeze helper needed here.)
 
 function isEscrowDepositMethod(method: EscrowDepositMethod): method is "ACH_DEBIT" {
   return method === "ACH_DEBIT";
@@ -527,14 +548,17 @@ export async function handleEscrowDepositPaymentIntentProcessing(
   });
   if (!deposit || !isEscrowDepositMethod(deposit.method)) return { matched: false };
 
-  await prisma.$transaction(async (tx) => {
-    const claim = await tx.escrowDeposit.updateMany({
-      where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING"] } },
-      data: { status: "PENDING_SETTLEMENT" },
-    });
-    if (claim.count !== 1) return; // already advanced — idempotent no-op
-    await adjustPendingCentsInTx(tx, deposit.escrowAccountId, deposit.grossCents);
-  });
+  await prisma.$transaction(
+    async (tx) => {
+      const claim = await tx.escrowDeposit.updateMany({
+        where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING"] } },
+        data: { status: "PENDING_SETTLEMENT" },
+      });
+      if (claim.count !== 1) return; // already advanced — idempotent no-op
+      await adjustPendingCentsInTx(tx, deposit.escrowAccountId, deposit.grossCents);
+    },
+    ESCROW_TX_OPTIONS,
+  );
   return { matched: true };
 }
 
@@ -551,17 +575,10 @@ async function postDepositSuccessLedgerEntries(
   tx: PrismaTx,
   deposit: EscrowDepositRow,
 ): Promise<void> {
+  // U1 round-2 (M4): brandId is server-derived from the account inside
+  // postLedgerEntryInTx — never passed by the caller.
   await postLedgerEntryInTx(tx, {
     escrowAccountId: deposit.escrowAccountId,
-    // P0 verification suite (merge-coherence fix): U1's round-2 hardening
-    // (M4) dropped `brandId` from PostLedgerEntryInput — the ledger entry's
-    // brandId is ALWAYS server-derived from account.brandId inside
-    // postLedgerEntryInTx now, never caller-supplied (a caller-supplied
-    // brandId would poison a per-brand-indexed statement, which is the exact
-    // cross-tenant leak M4 closes). U2 was written against a pre-hardening
-    // snapshot of U1's API; this call site did not compile against the
-    // hardened tip until this fix — `deposit.brandId` was already redundant
-    // (and silently ignored) at runtime.
     type: "DEPOSIT",
     amountCents: deposit.grossCents,
     refType: "DEPOSIT",
@@ -615,14 +632,17 @@ export async function handleEscrowDepositPaymentIntentSucceeded(
   }
 
   if (deposit.method === "CARD") {
-    await prisma.$transaction(async (tx) => {
-      const claim = await tx.escrowDeposit.updateMany({
-        where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING"] } },
-        data: { status: "SUCCEEDED", availableAt: new Date() },
-      });
-      if (claim.count !== 1) return; // lost the race
-      await postDepositSuccessLedgerEntries(tx, deposit);
-    });
+    await prisma.$transaction(
+      async (tx) => {
+        const claim = await tx.escrowDeposit.updateMany({
+          where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING"] } },
+          data: { status: "SUCCEEDED", availableAt: new Date() },
+        });
+        if (claim.count !== 1) return; // lost the race
+        await postDepositSuccessLedgerEntries(tx, deposit);
+      },
+      ESCROW_TX_OPTIONS,
+    );
     return { matched: true };
   }
 
@@ -633,19 +653,22 @@ export async function handleEscrowDepositPaymentIntentSucceeded(
   const wasPendingSettlement = deposit.status === "PENDING_SETTLEMENT";
   const holdUntil = addBusinessDays(new Date(), achHoldBusinessDays());
 
-  await prisma.$transaction(async (tx) => {
-    const claim = await tx.escrowDeposit.updateMany({
-      where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING", "PENDING_SETTLEMENT"] } },
-      data: { status: "SETTLED_HELD", holdUntil },
-    });
-    if (claim.count !== 1) return; // lost the race
-    if (!wasPendingSettlement) {
-      // Out-of-order delivery: succeeded arrived before (or instead of) the
-      // processing event — credit pendingCents now so the money is visible
-      // (as pending, never available) throughout the hold window either way.
-      await adjustPendingCentsInTx(tx, deposit.escrowAccountId, deposit.grossCents);
-    }
-  });
+  await prisma.$transaction(
+    async (tx) => {
+      const claim = await tx.escrowDeposit.updateMany({
+        where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING", "PENDING_SETTLEMENT"] } },
+        data: { status: "SETTLED_HELD", holdUntil },
+      });
+      if (claim.count !== 1) return; // lost the race
+      if (!wasPendingSettlement) {
+        // Out-of-order delivery: succeeded arrived before (or instead of) the
+        // processing event — credit pendingCents now so the money is visible
+        // (as pending, never available) throughout the hold window either way.
+        await adjustPendingCentsInTx(tx, deposit.escrowAccountId, deposit.grossCents);
+      }
+    },
+    ESCROW_TX_OPTIONS,
+  );
   return { matched: true };
 }
 
@@ -679,16 +702,19 @@ export async function releaseDueEscrowDeposits(
 
   const releasedIds: string[] = [];
   for (const deposit of due) {
-    await prisma.$transaction(async (tx) => {
-      const claim = await tx.escrowDeposit.updateMany({
-        where: { id: deposit.id, status: "SETTLED_HELD" },
-        data: { status: "SUCCEEDED", availableAt: new Date() },
-      });
-      if (claim.count !== 1) return; // lost the race to a concurrent sweep
-      await adjustPendingCentsInTx(tx, deposit.escrowAccountId, -deposit.grossCents);
-      await postDepositSuccessLedgerEntries(tx, deposit);
-      releasedIds.push(deposit.id);
-    });
+    await prisma.$transaction(
+      async (tx) => {
+        const claim = await tx.escrowDeposit.updateMany({
+          where: { id: deposit.id, status: "SETTLED_HELD" },
+          data: { status: "SUCCEEDED", availableAt: new Date() },
+        });
+        if (claim.count !== 1) return; // lost the race to a concurrent sweep
+        await adjustPendingCentsInTx(tx, deposit.escrowAccountId, -deposit.grossCents);
+        await postDepositSuccessLedgerEntries(tx, deposit);
+        releasedIds.push(deposit.id);
+      },
+      ESCROW_TX_OPTIONS,
+    );
   }
   return { released: releasedIds.length, depositIds: releasedIds };
 }
@@ -746,16 +772,19 @@ export async function handleEscrowDepositPaymentIntentFailed(
     paymentIntent.last_payment_error?.message ??
     `PaymentIntent ${paymentIntent.id} failed (${paymentIntent.status})`;
 
-  await prisma.$transaction(async (tx) => {
-    const claim = await tx.escrowDeposit.updateMany({
-      where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING", "PENDING_SETTLEMENT"] } },
-      data: { status: "FAILED", failureReason },
-    });
-    if (claim.count !== 1) return;
-    if (wasPendingSettlement) {
-      await adjustPendingCentsInTx(tx, deposit.escrowAccountId, -deposit.grossCents);
-    }
-  });
+  await prisma.$transaction(
+    async (tx) => {
+      const claim = await tx.escrowDeposit.updateMany({
+        where: { id: deposit.id, status: { in: ["CREATED", "PROCESSING", "PENDING_SETTLEMENT"] } },
+        data: { status: "FAILED", failureReason },
+      });
+      if (claim.count !== 1) return;
+      if (wasPendingSettlement) {
+        await adjustPendingCentsInTx(tx, deposit.escrowAccountId, -deposit.grossCents);
+      }
+    },
+    ESCROW_TX_OPTIONS,
+  );
 
   await recordAlert({
     severity: "WARN",
@@ -778,70 +807,66 @@ export async function handleEscrowDepositPaymentIntentFailed(
 /**
  * Shared POST-settlement reversal path (spec §3.1): a card dispute
  * (`charge.dispute.created`) or a late ACH return/R01 (`charge.refunded`) on a
- * deposit that already reached SUCCEEDED (money already credited). Posts a
- * compensating REFUND_TO_BRAND debit for the FULL netCreditedCents that was
- * originally credited. If that would drive availableCents negative — the
- * money was already reserved/paid out downstream — the ledger core itself
- * refuses the write (InsufficientEscrowError); this catches that and instead
- * FREEZES the account + fires a CRITICAL alert (never let a bucket go
- * negative), leaving the mismatch for a manual admin ADJUSTMENT.
+ * deposit that already reached SUCCEEDED (money already credited).
+ *
+ * Routed through U1 round-2's `recordBrandDebt` (lib/escrow/debt.ts, H4) for
+ * the FULL netCreditedCents that was originally credited — this is the
+ * "card dispute risk is a brand-debt concern" the coordinator's campaign
+ * directive names. `recordBrandDebt` debits whatever IS currently in
+ * availableCents (an audited ADJUSTMENT — REFUND_TO_BRAND was this unit's own
+ * pre-round-2 approximation of the same idea) and, if that doesn't fully
+ * cover it (the money was already reserved/paid out downstream — U3/U4
+ * territory), records the shortfall as an `EscrowBrandDebt` receivable AND
+ * freezes the account in the SAME transaction — never let a bucket go
+ * negative (spec §3.1/§2.1 invariant), and never lose track of what's owed.
  */
 async function reverseSettledEscrowDeposit(
   deposit: EscrowDepositRow,
   kind: "refunded" | "disputed",
   stripeObjectId: string,
 ): Promise<void> {
-  const reversalKey = `escrow-deposit:${deposit.id}:REFUND_TO_BRAND`;
+  const debtKey = `escrow-deposit:${deposit.id}:REFUND_TO_BRAND`;
   const kindLabel = kind === "refunded" ? "refund/return" : "dispute";
 
-  try {
-    await prisma.$transaction(async (tx) => {
-      await postLedgerEntryInTx(tx, {
-        escrowAccountId: deposit.escrowAccountId,
-        // merge-coherence fix — see postDepositSuccessLedgerEntries's note above.
-        type: "REFUND_TO_BRAND",
-        amountCents: -deposit.netCreditedCents,
-        refType: "DEPOSIT",
-        refId: deposit.id,
-        idempotencyKey: reversalKey,
-        memo: `Escrow deposit ${deposit.id} reversed post-settlement (${kindLabel}, Stripe object ${stripeObjectId})`,
-      });
-      await tx.escrowDeposit.updateMany({
-        where: { id: deposit.id, status: "SUCCEEDED" },
-        data: {
-          status: "REVERSED",
-          failureReason: `Stripe ${stripeObjectId} (${kindLabel}) reversed this deposit after settlement`,
-        },
-      });
+  const result = await recordBrandDebt({
+    escrowAccountId: deposit.escrowAccountId,
+    totalOwedCents: deposit.netCreditedCents,
+    idempotencyKey: debtKey,
+    refType: "DEPOSIT",
+    refId: deposit.id,
+    reason: `Escrow deposit ${deposit.id} reversed post-settlement (${kindLabel}, Stripe object ${stripeObjectId})`,
+    createdById: ESCROW_WEBHOOK_SYSTEM_ACTOR,
+  });
+
+  await prisma.escrowDeposit.updateMany({
+    where: { id: deposit.id, status: "SUCCEEDED" },
+    data: {
+      status: "REVERSED",
+      failureReason: result.debt
+        ? `Stripe ${stripeObjectId} (${kindLabel}) reversed this deposit after settlement — ${result.debt.amountCents}c could not be covered from available funds (recorded as EscrowBrandDebt ${result.debt.id}; account FROZEN).`
+        : `Stripe ${stripeObjectId} (${kindLabel}) reversed this deposit after settlement`,
+    },
+  });
+
+  if (result.debt) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.API_BRAND_ESCROW_DEPOSIT,
+      code: ALERT_CODES.ESCROW_NEGATIVE_GUARD,
+      message: `Escrow deposit ${deposit.id} (brand ${deposit.brandId}) was ${kindLabel === "dispute" ? "disputed" : "refunded"} post-settlement (${stripeObjectId}) — ${result.debt.amountCents}c could not be covered from available funds. Recorded as EscrowBrandDebt ${result.debt.id}; account FROZEN. Repay via lib/escrow/debt.ts's repayBrandDebt once collected.`,
+      entityType: "escrowAccount",
+      entityId: deposit.escrowAccountId,
+      context: {
+        depositId: deposit.id,
+        brandId: deposit.brandId,
+        netCreditedCents: deposit.netCreditedCents,
+        stripeObjectId,
+        kind,
+        debtId: result.debt.id,
+        debtAmountCents: result.debt.amountCents,
+      },
     });
-  } catch (err) {
-    if (err instanceof InsufficientEscrowError) {
-      await freezeEscrowAccount(deposit.escrowAccountId);
-      await prisma.escrowDeposit.updateMany({
-        where: { id: deposit.id, status: "SUCCEEDED" },
-        data: {
-          status: "REVERSED",
-          failureReason: `Stripe ${stripeObjectId} (${kindLabel}) reversed this deposit after settlement, but the compensating ledger debit was BLOCKED (would drive availableCents negative — funds already reserved/paid out). Account FROZEN; needs a manual admin ADJUSTMENT.`,
-        },
-      });
-      await recordAlert({
-        severity: "CRITICAL",
-        source: ALERT_SOURCES.API_BRAND_ESCROW_DEPOSIT,
-        code: ALERT_CODES.ESCROW_NEGATIVE_GUARD,
-        message: `Escrow deposit ${deposit.id} (brand ${deposit.brandId}) was ${kindLabel === "dispute" ? "disputed" : "refunded"} post-settlement (${stripeObjectId}) but reversing it would drive availableCents negative — account FROZEN. Manual ADJUSTMENT + reconciliation required.`,
-        entityType: "escrowAccount",
-        entityId: deposit.escrowAccountId,
-        context: {
-          depositId: deposit.id,
-          brandId: deposit.brandId,
-          netCreditedCents: deposit.netCreditedCents,
-          stripeObjectId,
-          kind,
-        },
-      });
-      return;
-    }
-    throw err;
+    return;
   }
 
   await recordAlert({
@@ -878,17 +903,20 @@ async function reverseHeldEscrowDeposit(
 ): Promise<void> {
   const kindLabel = kind === "refunded" ? "refund/return" : "dispute";
 
-  await prisma.$transaction(async (tx) => {
-    const claim = await tx.escrowDeposit.updateMany({
-      where: { id: deposit.id, status: "SETTLED_HELD" },
-      data: {
-        status: "REVERSED",
-        failureReason: `Stripe ${stripeObjectId} (${kindLabel}) reversed this deposit DURING the ACH hold window — released before it ever became available`,
-      },
-    });
-    if (claim.count !== 1) return; // already resolved concurrently
-    await adjustPendingCentsInTx(tx, deposit.escrowAccountId, -deposit.grossCents);
-  });
+  await prisma.$transaction(
+    async (tx) => {
+      const claim = await tx.escrowDeposit.updateMany({
+        where: { id: deposit.id, status: "SETTLED_HELD" },
+        data: {
+          status: "REVERSED",
+          failureReason: `Stripe ${stripeObjectId} (${kindLabel}) reversed this deposit DURING the ACH hold window — released before it ever became available`,
+        },
+      });
+      if (claim.count !== 1) return; // already resolved concurrently
+      await adjustPendingCentsInTx(tx, deposit.escrowAccountId, -deposit.grossCents);
+    },
+    ESCROW_TX_OPTIONS,
+  );
 
   await recordAlert({
     severity: "WARN",

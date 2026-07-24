@@ -378,7 +378,7 @@ describe("getEscrowDepositForBrand", () => {
 // ─── Webhook handlers ────────────────────────────────────────────────────────
 
 async function seedProcessingAchDeposit(overrides?: { grossCents?: number }) {
-  const account = fp.seedAccount({ brandId: "brand_1" });
+  const account = await fp.seedAccount({ brandId: "brand_1" });
   const grossCents = overrides?.grossCents ?? 10_000;
   const deposit = await fp.client.escrowDeposit.create({
     data: {
@@ -397,7 +397,7 @@ async function seedProcessingAchDeposit(overrides?: { grossCents?: number }) {
 }
 
 async function seedProcessingCardDeposit(overrides?: { grossCents?: number }) {
-  const account = fp.seedAccount({ brandId: "brand_1" });
+  const account = await fp.seedAccount({ brandId: "brand_1" });
   const grossCents = overrides?.grossCents ?? 10_000;
   const deposit = await fp.client.escrowDeposit.create({
     data: {
@@ -572,7 +572,7 @@ describe("handleEscrowDepositPaymentIntentFailed", () => {
 });
 
 describe("post-settlement reversal (charge.refunded / charge.dispute.created)", () => {
-  it("charge.refunded on a SUCCEEDED deposit: posts REFUND_TO_BRAND, marks REVERSED", async () => {
+  it("charge.refunded on a SUCCEEDED deposit (fully covered): debits via recordBrandDebt, marks REVERSED, creates NO debt row", async () => {
     const { account, deposit } = await seedProcessingCardDeposit({ grossCents: 10_000 });
     await handleEscrowDepositPaymentIntentSucceeded({ id: deposit.stripePaymentIntentId! } as never);
     expect(fp.accounts.get(account.id)!.availableCents).toBe(9_680);
@@ -584,7 +584,14 @@ describe("post-settlement reversal (charge.refunded / charge.dispute.created)", 
 
     expect(result.matched).toBe(true);
     expect(fp.accounts.get(account.id)!.availableCents).toBe(0);
+    expect(fp.accounts.get(account.id)!.status).toBe("ACTIVE"); // fully covered — no freeze
     expect(fp.deposits.get(deposit.id)!.status).toBe("REVERSED");
+    // U1 round-2: reversal is now an audited ADJUSTMENT posted via
+    // recordBrandDebt (lib/escrow/debt.ts), not a bespoke REFUND_TO_BRAND —
+    // "card dispute risk is a brand-debt concern".
+    const adjustmentEntry = [...fp.ledgerEntries.values()].find((e) => e.type === "ADJUSTMENT");
+    expect(adjustmentEntry?.amountCents).toBe(-9_680);
+    expect([...fp.brandDebts.values()]).toHaveLength(0); // fully covered — no debt
     expect(recordAlertMock).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "ERROR", code: "ESCROW_DEPOSIT_FAILED" }),
     );
@@ -601,7 +608,7 @@ describe("post-settlement reversal (charge.refunded / charge.dispute.created)", 
     expect(fp.accounts.get(account.id)!.availableCents).toBe(0);
   });
 
-  it("FREEZES the account + fires CRITICAL when the reversal would go negative (money already left)", async () => {
+  it("records an EscrowBrandDebt + FREEZES the account when the reversal isn't fully covered (money already left)", async () => {
     const { account, deposit } = await seedProcessingCardDeposit({ grossCents: 10_000 });
     await handleEscrowDepositPaymentIntentSucceeded({ id: deposit.stripePaymentIntentId! } as never);
     // Simulate the credited money having already been spent downstream
@@ -615,6 +622,12 @@ describe("post-settlement reversal (charge.refunded / charge.dispute.created)", 
 
     expect(fp.accounts.get(account.id)!.status).toBe("FROZEN");
     expect(fp.deposits.get(deposit.id)!.status).toBe("REVERSED");
+    // U1 round-2 (H4): the uncovered remainder is a real, auditable
+    // EscrowBrandDebt row (lib/escrow/debt.ts), not just an alert.
+    const debtRows = [...fp.brandDebts.values()];
+    expect(debtRows).toHaveLength(1);
+    expect(debtRows[0]).toMatchObject({ escrowAccountId: account.id, amountCents: 9_680, status: "OPEN" });
+    expect(fp.accounts.get(account.id)!.outstandingDebtCents).toBe(9_680);
     expect(recordAlertMock).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_NEGATIVE_GUARD" }),
     );
@@ -783,7 +796,7 @@ describe("releaseDueEscrowDeposits (coordinator blocker C1)", () => {
 
 describe("deriveEscrowPendingCentsFromDeposits (coordinator blocker M11, for U7)", () => {
   it("sums PENDING_SETTLEMENT + SETTLED_HELD grossCents, excludes everything else", async () => {
-    const account = fp.seedAccount({ brandId: "brand_1" });
+    const account = await fp.seedAccount({ brandId: "brand_1" });
 
     // PENDING_SETTLEMENT: counts.
     await fp.client.escrowDeposit.create({
@@ -834,7 +847,7 @@ describe("deriveEscrowPendingCentsFromDeposits (coordinator blocker M11, for U7)
   });
 
   it("returns 0 for an account with no in-flight deposits", async () => {
-    const account = fp.seedAccount({ brandId: "brand_1" });
+    const account = await fp.seedAccount({ brandId: "brand_1" });
     expect(await deriveEscrowPendingCentsFromDeposits(account.id)).toBe(0);
   });
 });

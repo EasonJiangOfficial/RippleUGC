@@ -5959,7 +5959,11 @@ model EscrowDeposit {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Cascade)
+  // Aligned with U1 round-2 hardening (C3/H6): RESTRICT, not CASCADE — a
+  // deposit is part of the financial audit trail and must survive an
+  // EscrowAccount delete (no delete path exists yet; matches every other
+  // escrow FK's convention post-round-2).
+  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
 
   @@index([escrowAccountId, status])
   @@index([status])
