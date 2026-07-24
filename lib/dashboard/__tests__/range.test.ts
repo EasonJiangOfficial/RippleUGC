@@ -15,6 +15,7 @@
 import { describe, it, expect } from "vitest";
 import {
   DASHBOARD_RANGE_TABS,
+  earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
   resolveDashboardWindow,
@@ -188,5 +189,19 @@ describe("viaRippleLabel (label honesty)", () => {
     expect(viaRippleLabel("2w")).toBe("Via Ripple (2w)");
     expect(viaRippleLabel("1m")).toBe("Via Ripple (1m)");
     expect(viaRippleLabel("custom")).toBe("Via Ripple (custom)");
+  });
+});
+
+describe("earningsSpanLabel (CreatorAnalyticsBands' Earnings-card subtitle)", () => {
+  it("reflects each preset's actual trailing window, distinctly per preset", () => {
+    expect(earningsSpanLabel("1d")).toBe("last 24 hours");
+    expect(earningsSpanLabel("1w")).toBe("last 7 days");
+    expect(earningsSpanLabel("2w")).toBe("last 14 days");
+    expect(earningsSpanLabel("1m")).toBe("last 30 days");
+    expect(earningsSpanLabel("custom")).toBe("custom range");
+  });
+
+  it("REGRESSION PIN: all-time keeps the OLD hardcoded copy — the analytics-bands endpoint still sends no window override for it", () => {
+    expect(earningsSpanLabel("all")).toBe("last 30 days");
   });
 });

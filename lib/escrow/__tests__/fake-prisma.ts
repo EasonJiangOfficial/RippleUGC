@@ -577,7 +577,6 @@ export function createFakePrisma() {
       releaseEventsByIdemKey.clear();
       brandDebts.clear();
       brandDebtsBySourceKey.clear();
-      adjustmentProposals.clear();
       idCounter = 0;
     },
   };

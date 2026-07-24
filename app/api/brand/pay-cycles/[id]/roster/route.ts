@@ -48,6 +48,7 @@ import {
   type RailFacts,
 } from "@/lib/payout/rail-resolution";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
+import { decrypt } from "@/lib/encrypt";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -112,6 +113,26 @@ interface RosterCreator {
     effectiveAutoPayout: boolean;
     warning: PayoutRailWarning | null;
   };
+  /**
+   * The creator's OWN "how you get paid" choice, READ-ONLY on this surface
+   * (owner directive, 2026-07-23 — "set on the creator side", not the
+   * brand's). Distinct from `payoutRail` above: `payoutRail` is the
+   * close-time AUTOMATIC-lane resolution (Stripe/Wise only, gates the auto
+   * payout toggle); `payoutMethod` is the broader creator-facing identity
+   * that also covers PayPal (which has no automatic lane — it rides the
+   * existing manual Pay Now flow off CreatorPayoutInfo). Priority when
+   * both a rail override and a CreatorPayoutInfo row exist: STRIPE_CONNECT
+   * rail > WISE rail > CreatorPayoutInfo.method (covers PayPal, and a
+   * legacy WISE identity saved before this field existed with no rail set).
+   * `ready` = the CREATOR's own setup is complete for that method (Stripe
+   * onboarding done / Wise email on file, same signal as WISE_NO_EMAIL below)
+   * — independent of whether the BRAND'S side of that rail is ready (that's
+   * `payoutRail.warning`).
+   */
+  payoutMethod: {
+    kind: "STRIPE_CONNECT" | "PAYPAL" | "WISE" | null;
+    ready: boolean;
+  };
 }
 
 type PayoutRailWarning =
@@ -147,6 +168,52 @@ function derivePayoutRailWarning(args: {
   // STRIPE_CONNECT
   if (!args.facts.connectLaneReady) return "STRIPE_UNAVAILABLE";
   return args.creatorConnectReady ? null : "STRIPE_NOT_ONBOARDED";
+}
+
+/**
+ * Derive the creator-facing "how you get paid" method for the READ-ONLY
+ * roster display. See the `payoutMethod` field doc on RosterCreator for the
+ * priority order and what `ready` means.
+ */
+function derivePayoutMethod(args: {
+  override: BrandRail | null;
+  creatorInfoMethod: "PAYPAL" | "WISE" | null;
+  creatorHasWiseDetails: boolean;
+  creatorHasPaypalEmail: boolean;
+  creatorConnectReady: boolean;
+}): { kind: "STRIPE_CONNECT" | "PAYPAL" | "WISE" | null; ready: boolean } {
+  if (args.override === "STRIPE_CONNECT") {
+    return { kind: "STRIPE_CONNECT", ready: args.creatorConnectReady };
+  }
+  if (args.override === "WISE") {
+    return { kind: "WISE", ready: args.creatorHasWiseDetails };
+  }
+  if (args.creatorInfoMethod === "PAYPAL") {
+    return { kind: "PAYPAL", ready: args.creatorHasPaypalEmail };
+  }
+  if (args.creatorInfoMethod === "WISE") {
+    // Legacy state: a Wise identity saved (old PayoutInfoCard) with no rail
+    // override — still the creator's honest choice, just never auto-dispatched.
+    return { kind: "WISE", ready: args.creatorHasWiseDetails };
+  }
+  return { kind: null, ready: false };
+}
+
+/** Best-effort decrypt of a CreatorPayoutInfo.details blob — corrupted/
+ *  undecryptable details read as "no destination on file" (never eligible),
+ *  never a 500. */
+function safeDecryptPayoutDetails(
+  encrypted: string,
+): { paypalEmail?: string; wiseEmail?: string; wisePaymentLink?: string } {
+  try {
+    const parsed = JSON.parse(decrypt(encrypted)) as unknown;
+    if (parsed && typeof parsed === "object") {
+      return parsed as { paypalEmail?: string };
+    }
+  } catch {
+    /* corrupted / undecryptable → treat as empty */
+  }
+  return {};
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
@@ -282,11 +349,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
       select: { id: true },
     }),
   ]);
-  // Per-creator prerequisite probes — only when the lane could actually pay
-  // (an unready lane resolves the brand-level *_UNAVAILABLE warning without any
-  // per-creator read, and the flag-OFF path keeps querying ZERO Connect models).
+  // Per-creator payout-identity rows (CreatorPayoutInfo): fetched unconditionally
+  // (not gated on wiseLaneReady) because the read-only `payoutMethod` display
+  // needs to know a creator's PayPal/Wise choice regardless of whether the
+  // brand's Wise lane happens to be ready right now.
+  //
+  // Connect account READY probe stays gated on connectLaneReady (unchanged) —
+  // the flag-OFF path must keep querying ZERO Connect models (existing tested
+  // contract, "Stripe Connect flag OFF" suite). This means `payoutMethod.ready`
+  // for a STRIPE_CONNECT creator reads false whenever the lane itself isn't
+  // ready, same signal as `payoutRail.warning: STRIPE_UNAVAILABLE` — a
+  // defensible reading of "ready" (ready to actually be paid this way), not a
+  // gap: an onboarded creator whose lane later flips on becomes ready on the
+  // very next roster read, nothing to reconcile.
   const [payoutInfos, readyAccounts] = await Promise.all([
-    railFacts.wiseLaneReady && creatorIds.length > 0
+    creatorIds.length > 0
       ? prisma.creatorPayoutInfo.findMany({
           where: { brandId: brandId!, creatorId: { in: creatorIds } },
           select: { creatorId: true, method: true, details: true },
@@ -308,6 +385,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
     payoutInfos
       .filter((i) => i.method === "WISE" && parseWiseEmail(i.details))
       .map((i) => i.creatorId),
+  );
+  const paypalEmailByCreator = new Set(
+    payoutInfos
+      .filter(
+        (i) =>
+          i.method === "PAYPAL" &&
+          Boolean(safeDecryptPayoutDetails(i.details).paypalEmail),
+      )
+      .map((i) => i.creatorId),
+  );
+  const payoutInfoMethodByCreator = new Map(
+    payoutInfos.map((i) => [i.creatorId, i.method as "PAYPAL" | "WISE"]),
   );
   const connectReadyCreators = new Set(readyAccounts.map((a) => a.userId));
 
@@ -366,6 +455,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
           creatorConnectReady: connectReadyCreators.has(m.creatorId),
         }),
       },
+      payoutMethod: derivePayoutMethod({
+        override,
+        creatorInfoMethod: payoutInfoMethodByCreator.get(m.creatorId) ?? null,
+        creatorHasWiseDetails: wiseEmailByCreator.has(m.creatorId),
+        creatorHasPaypalEmail: paypalEmailByCreator.has(m.creatorId),
+        creatorConnectReady: connectReadyCreators.has(m.creatorId),
+      }),
     };
 
     if (mode === "frozen") {

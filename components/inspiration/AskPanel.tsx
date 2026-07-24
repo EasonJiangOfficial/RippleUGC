@@ -14,20 +14,24 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { CitationCard } from "./CitationCard";
+import { AskPanelFullPage } from "./AskPanelFullPage";
 import type { AskCitation } from "@/lib/inspiration/ask";
 // Imported from the leaf module (not "@/lib/inspiration/ask", which pulls in
 // "@/lib/prisma") so this client component doesn't ship Prisma to the
 // browser. See lib/inspiration/ask-citations.ts.
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 
-interface ChatTurn {
+// Exported so AskPanelFullPage (the ChatGPT/Claude-style takeover rendered
+// when the console expands) can share these shapes and constants verbatim
+// instead of redeclaring or forking them.
+export interface ChatTurn {
   role: "user" | "assistant";
   text: string;
   citations?: AskCitation[];
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */
-interface HistoryItem {
+export interface HistoryItem {
   id: string;
   question: string;
   answer: string | null;
@@ -40,7 +44,7 @@ interface HistoryListResponse {
   nextCursor: string | null;
 }
 
-const SUGGESTIONS = [
+export const SUGGESTIONS = [
   "What hooks are working best right now?",
   "Show me trending product unboxing videos",
   "What formats are rising this week?",
@@ -78,7 +82,7 @@ interface AskEntryResponse extends AskPollResponse {
 }
 
 /** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
-function relativeTime(iso: string): string {
+export function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const seconds = Math.floor(diff / 1000);
   if (seconds < 60) return "just now";
@@ -125,6 +129,14 @@ export function AskPanel() {
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
+  // Full-page chat takeover — focusing the composer expands the console into
+  // a ChatGPT/Claude-style full-page experience (see AskPanelFullPage).
+  // `activeThreadId` highlights the loaded thread in the full-page sidebar;
+  // it tracks the same turns/history state the inline console already owns,
+  // so collapsing back to inline restores everything exactly as it was.
+  const [expanded, setExpanded] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -137,6 +149,24 @@ export function AskPanel() {
     setHistoryOpen(true);
     if (historyItems.length > 0) return; // already loaded
     await loadHistoryPage();
+  }
+
+  /** Reset to a blank conversation — shared by the inline "New question"
+   *  button and the full-page sidebar's "New chat" button. */
+  function startNewChat() {
+    setTurns([]);
+    setError(null);
+    setActiveThreadId(null);
+  }
+
+  /** Focusing the composer expands into full-page mode. Lazily loads the
+   *  first page of history (same guard as `openHistory`) so the sidebar
+   *  isn't empty on first expand. */
+  function expandToFullPage() {
+    setExpanded(true);
+    if (historyItems.length === 0 && !historyLoading) {
+      loadHistoryPage();
+    }
   }
 
   async function loadHistoryPage(cursor?: string) {
@@ -182,6 +212,7 @@ export function AskPanel() {
   async function loadHistoryEntry(item: HistoryItem) {
     setHistoryOpen(false);
     setError(null);
+    setActiveThreadId(item.id);
     const assistantText = item.answer ?? "";
     setTurns([
       { role: "user", text: item.question },
@@ -250,6 +281,7 @@ export function AskPanel() {
       if (!startRes.ok) {
         throw new Error(start?.error ?? "The assistant could not respond.");
       }
+      setActiveThreadId(start.id);
 
       // 2. Poll for the grounded answer (unless it resolved synchronously).
       const result =
@@ -301,6 +333,13 @@ export function AskPanel() {
 
   return (
     <section aria-labelledby="ask-heading">
+      {/* Inline console — hidden (not unmounted-from-DOM via early return,
+          just not rendered) while the full-page takeover is open, so there
+          is exactly one composer/history UI live at a time. Collapsing
+          re-renders this exact tree from the same shared state, which is
+          how "restores inline state exactly as it was" falls out for free. */}
+      {!expanded && (
+        <>
       {/* Hero console — accent-edged surface that sets it apart from the
           standard content sections below. */}
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
@@ -364,10 +403,7 @@ export function AskPanel() {
               {turns.length > 0 && !loading && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setTurns([]);
-                    setError(null);
-                  }}
+                  onClick={startNewChat}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -562,6 +598,7 @@ export function AskPanel() {
                 id="ask-input"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onFocus={expandToFullPage}
                 placeholder="Ask about hooks, formats, creators, or what's trending…"
                 disabled={loading}
                 className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
@@ -605,6 +642,28 @@ export function AskPanel() {
           </form>
         </div>
       </div>
+        </>
+      )}
+
+      <AskPanelFullPage
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        turns={turns}
+        loading={loading}
+        error={error}
+        input={input}
+        onInputChange={setInput}
+        onSubmit={submit}
+        onNewChat={startNewChat}
+        historyItems={historyItems}
+        historyLoading={historyLoading}
+        historyError={historyError}
+        historyNextCursor={historyNextCursor}
+        activeThreadId={activeThreadId}
+        onSelectHistoryItem={loadHistoryEntry}
+        onDeleteHistoryItem={deleteHistoryItem}
+        onLoadMoreHistory={() => loadHistoryPage(historyNextCursor ?? undefined)}
+      />
     </section>
   );
 }
@@ -613,8 +672,11 @@ export function AskPanel() {
  * Renders the assistant answer text with inline [N] markers converted to
  * clickable mini-anchors that scroll the matching citation card into view,
  * followed by a horizontal rail of citation cards.
+ *
+ * Exported so AskPanelFullPage reuses this verbatim for the full-page thread
+ * — the exact same answer + Sources carousel rendering, not a fork of it.
  */
-function AnswerWithCitations({
+export function AnswerWithCitations({
   text,
   citations,
 }: {
