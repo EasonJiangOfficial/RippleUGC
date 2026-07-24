@@ -21,8 +21,15 @@ interface FakeEscrowAccountRow {
   availableCents: number;
   pendingCents: number;
   reservedCents: number;
-  lifetimeDepositedCents: number;
-  lifetimePaidOutCents: number;
+  // P0 verification suite (merge-coherence fix): U1's round-2 hardening
+  // widened these two columns to BigInt (schema.prisma + lib/escrow/fake-prisma.ts)
+  // so lifetime rollups can't overflow int4 (M8's lifetime half). This fake
+  // predates that hardening and modeled them as plain `number` — every DEPOSIT
+  // (postLedgerEntryInTx's `account.lifetimeDepositedCents + BigInt(...)`)
+  // then threw "Cannot mix BigInt and other types" against this store. Widened
+  // to match lib/escrow/__tests__/fake-prisma.ts's (U1's) already-correct shape.
+  lifetimeDepositedCents: bigint;
+  lifetimePaidOutCents: bigint;
   status: "ACTIVE" | "FROZEN";
   version: number;
   createdAt: Date;
@@ -99,8 +106,14 @@ function applyUpdateData(row: object, data: Record<string, unknown>): void {
   const target = row as Record<string, unknown>;
   for (const [key, value] of Object.entries(data)) {
     if (value !== null && typeof value === "object" && "increment" in (value as object)) {
-      const inc = (value as { increment: number }).increment;
-      target[key] = (target[key] as number) + inc;
+      const inc = (value as { increment: unknown }).increment;
+      const current = target[key];
+      // Mirrors lib/escrow/__tests__/fake-prisma.ts's (U1's) branch: the two
+      // BigInt lifetime-rollup fields increment with a BigInt delta, every
+      // other numeric field increments with a plain number — branch on the
+      // CURRENT stored value's actual runtime type rather than assuming.
+      target[key] =
+        typeof current === "bigint" ? current + (inc as bigint) : (current as number) + (inc as number);
     } else {
       target[key] = value;
     }
@@ -148,8 +161,8 @@ export function createDepositsFakePrisma() {
         availableCents: data.availableCents ?? 0,
         pendingCents: data.pendingCents ?? 0,
         reservedCents: data.reservedCents ?? 0,
-        lifetimeDepositedCents: data.lifetimeDepositedCents ?? 0,
-        lifetimePaidOutCents: data.lifetimePaidOutCents ?? 0,
+        lifetimeDepositedCents: data.lifetimeDepositedCents ?? BigInt(0),
+        lifetimePaidOutCents: data.lifetimePaidOutCents ?? BigInt(0),
         status: data.status ?? "ACTIVE",
         version: data.version ?? 0,
         createdAt: now,
@@ -383,8 +396,8 @@ export function createDepositsFakePrisma() {
         availableCents: row.availableCents ?? 0,
         pendingCents: row.pendingCents ?? 0,
         reservedCents: row.reservedCents ?? 0,
-        lifetimeDepositedCents: row.lifetimeDepositedCents ?? 0,
-        lifetimePaidOutCents: row.lifetimePaidOutCents ?? 0,
+        lifetimeDepositedCents: row.lifetimeDepositedCents ?? BigInt(0),
+        lifetimePaidOutCents: row.lifetimePaidOutCents ?? BigInt(0),
         status: row.status ?? "ACTIVE",
         version: row.version ?? 0,
         createdAt: now,

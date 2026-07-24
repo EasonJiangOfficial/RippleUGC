@@ -106,7 +106,14 @@ export async function evaluateEscrowCloseGate(
 
   const reservationInput: CreateEscrowReservationInput = {
     escrowAccountId: account.id,
-    brandId,
+    // P0 verification suite (merge-coherence fix): U1's round-2 hardening
+    // (M4) dropped `brandId` from CreateEscrowReservationInput — the
+    // reservation's brandId is ALWAYS server-derived from account.brandId
+    // inside createEscrowReservationInTx now, never caller-supplied. This
+    // branch's `brandId` local var is unused here as a result (still used
+    // above for the account lookup) — U3 was written against a pre-hardening
+    // snapshot of U1's API; this call site did not compile against the
+    // hardened tip until this fix.
     payCycleId,
     amountCents: owedCents,
   };
@@ -196,5 +203,18 @@ export async function releasePayCycleReservation(
     select: { id: true, status: true },
   });
   if (!reservation || reservation.status !== "OPEN") return null;
-  return releaseEscrowReservationInTx(tx, { reservationId: reservation.id });
+  // P0 verification suite (merge-coherence fix): U1's round-2 hardening (M2)
+  // made `idempotencyKey` REQUIRED on ReleaseEscrowReservationInput (release
+  // has no ledger entry to dedupe against, so it needs its own idempotency
+  // mechanism — see reservation.ts's EscrowReservationReleaseEvent). This
+  // call site (still unreachable in production today — no caller cancels an
+  // already-CLOSED cycle; see this function's doc comment) predates that
+  // hardening and did not compile against it. `payCycleId` is a stable,
+  // natural key for "release the WHOLE cycle's reservation" — a retried call
+  // for the same cycle is a safe no-op ack via the SAME mechanism every other
+  // release call site uses.
+  return releaseEscrowReservationInTx(tx, {
+    reservationId: reservation.id,
+    idempotencyKey: `release:paycycle:${payCycleId}:full`,
+  });
 }

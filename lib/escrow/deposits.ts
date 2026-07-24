@@ -553,7 +553,15 @@ async function postDepositSuccessLedgerEntries(
 ): Promise<void> {
   await postLedgerEntryInTx(tx, {
     escrowAccountId: deposit.escrowAccountId,
-    brandId: deposit.brandId,
+    // P0 verification suite (merge-coherence fix): U1's round-2 hardening
+    // (M4) dropped `brandId` from PostLedgerEntryInput — the ledger entry's
+    // brandId is ALWAYS server-derived from account.brandId inside
+    // postLedgerEntryInTx now, never caller-supplied (a caller-supplied
+    // brandId would poison a per-brand-indexed statement, which is the exact
+    // cross-tenant leak M4 closes). U2 was written against a pre-hardening
+    // snapshot of U1's API; this call site did not compile against the
+    // hardened tip until this fix — `deposit.brandId` was already redundant
+    // (and silently ignored) at runtime.
     type: "DEPOSIT",
     amountCents: deposit.grossCents,
     refType: "DEPOSIT",
@@ -564,7 +572,6 @@ async function postDepositSuccessLedgerEntries(
   if (deposit.feeCents > 0) {
     await postLedgerEntryInTx(tx, {
       escrowAccountId: deposit.escrowAccountId,
-      brandId: deposit.brandId,
       type: "DEPOSIT_FEE",
       amountCents: -deposit.feeCents,
       refType: "DEPOSIT",
@@ -791,7 +798,7 @@ async function reverseSettledEscrowDeposit(
     await prisma.$transaction(async (tx) => {
       await postLedgerEntryInTx(tx, {
         escrowAccountId: deposit.escrowAccountId,
-        brandId: deposit.brandId,
+        // merge-coherence fix — see postDepositSuccessLedgerEntries's note above.
         type: "REFUND_TO_BRAND",
         amountCents: -deposit.netCreditedCents,
         refType: "DEPOSIT",
