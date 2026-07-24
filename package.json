@@ -136,6 +136,9 @@
     "vitest": "^4.1.2"
   },
   "overrides": {
-    "@auth/core": "0.41.3"
+    "@auth/core": "0.41.3",
+    "next": {
+      "postcss": "8.5.18"
+    }
   }
 }
