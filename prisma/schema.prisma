@@ -925,6 +925,10 @@ model ConnectedAccount {
   engagementSessions EngagementSession[]
   warmupTasks        WarmupTask[]
   refreshTargets     RefreshTarget[]
+  // Reverse of PublicCreator.sourcedFromConnectedAccount — the popular-creator
+  // corpus row(s) this account currently backs (usually 0 or 1; see
+  // lib/inspiration/connected-account-popular-sync.ts).
+  sourcedPublicCreators PublicCreator[] @relation("PublicCreatorSourceAccount")
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
@@ -1611,6 +1615,19 @@ model PostViewSnapshot {
 
 // ─── Public Creators (shared across all users) ──────────────────────────────
 
+/// Provenance for a PublicCreator row that participates in the popular-creators
+/// corpus. ADMIN = hand-curated by an admin via the Inspiration panel (today's
+/// only path, so it is the default for every pre-existing row — a migration
+/// backfill is unnecessary since the column default already gives every
+/// existing row the correct value). PLATFORM = auto-created by the
+/// connected-account reconciler (lib/inspiration/connected-account-popular-sync.ts)
+/// from a creator's own ConnectedAccount. See PublicCreator.source doc comment
+/// for how the two provenances interact.
+enum PublicCreatorSource {
+  ADMIN
+  PLATFORM
+}
+
 model PublicCreator {
   id                  String    @id @default(cuid())
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
@@ -1647,17 +1664,63 @@ model PublicCreator {
   // INSTAGRAM-only — unused for TIKTOK / YOUTUBE.
   igUserId            String?
   igUserIdResolvedAt  DateTime?
+
+  // ─── Connected-account auto-sourcing (owner ruling 2026-07-23) ────────────
+  // Every social account a platform creator connects joins this corpus
+  // automatically — see lib/inspiration/connected-account-popular-sync.ts.
+  // `source` tells apart an admin-curated row from an auto-sourced one; the
+  // reconciler NEVER touches a row whose source is ADMIN (admin curation
+  // always wins outright on a (platform, username) collision — see
+  // `skippedAdminOwned` in ReconcileConnectedAccountsResult).
+  source PublicCreatorSource @default(ADMIN)
+  // The ConnectedAccount currently backing a PLATFORM-sourced row (kept up to
+  // date by the reconciler; unused for ADMIN rows). onDelete: SetNull — a
+  // hard-deleted account (e.g. cascaded by user deletion) must not drag the
+  // corpus row down with it; `autoActive` (below) is the actual signal the
+  // reconciler and UI read for "still connected", not FK presence, since the
+  // FK can also go null on an ordinary reconnect that changes the backing
+  // account id.
+  sourcedFromConnectedAccountId String?
+  // True while a live (disconnectedAt: null) ConnectedAccount still backs
+  // this PLATFORM row. Flipped false by the reconciler's churn pass when the
+  // creator disconnects the account OR the owning creator is deleted (its
+  // ConnectedAccount rows cascade-delete). Forces isPopular back to false
+  // when cleared — see recomputeAutoPopularity in lib/popular-creator-sync.ts.
+  // Always true (unused) for ADMIN rows.
+  autoActive Boolean @default(true)
+  // Admin override: true once an admin explicitly removes a PLATFORM-sourced
+  // row from the popular list (removeCreatorFromInspiration). The reconciler
+  // and the view-threshold auto-promotion both check this and NEVER flip
+  // isPopular back to true for this row again — the underlying corpus row
+  // (and its scraped videos) is preserved, only re-promotion is blocked.
+  // Unused for ADMIN rows (admin curation is already fully manual).
+  excludedByAdmin Boolean @default(false)
+  // Denormalized MAX(PublicCreatorVideo.viewCount) for this creator,
+  // maintained by lib/popular-creator-sync.ts::syncCreator after every video
+  // upsert batch. Drives two things: (1) the auto isPopular derivation for
+  // PLATFORM rows (see POPULAR_VIEW_THRESHOLD in
+  // lib/inspiration/popular-view-threshold.ts), and (2) the "most viral"
+  // sort on the popular-creators listing (both ADMIN and PLATFORM rows sort
+  // by this — see listPopularCreators). Chosen over a live aggregate in the
+  // listing query because the listing is read far more often than videos are
+  // synced, and the daily-sync worker already touches every popular
+  // creator's row once per tick regardless.
+  maxVideoViews Int @default(0)
+
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  videos             PublicCreatorVideo[]
-  refreshTargets     RefreshTarget[]
-  popularNiche       Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
-  popularCampaign    Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
+  videos                      PublicCreatorVideo[]
+  refreshTargets               RefreshTarget[]
+  popularNiche                 Niche?               @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
+  popularCampaign               Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
+  sourcedFromConnectedAccount ConnectedAccount?    @relation("PublicCreatorSourceAccount", fields: [sourcedFromConnectedAccountId], references: [id], onDelete: SetNull)
 
   @@unique([platform, username])
   @@index([isPopular, popularNicheId])
   @@index([popularCampaignId])
+  @@index([source, autoActive])
+  @@index([sourcedFromConnectedAccountId])
 }
 
 model PublicCreatorVideo {

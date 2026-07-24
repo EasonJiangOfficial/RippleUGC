@@ -10,6 +10,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
+import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
 import dynamic from "next/dynamic";
 import { motion, useMotionValue, useSpring } from "framer-motion";
@@ -50,18 +51,19 @@ const CreatorAnalyticsBands = dynamic(
   },
 );
 
-// The "Views by platform" donut, split out of the analytics bands above so
-// it can live in the Charts Row instead (owner, after #968 removed the old
-// bars-based tile: "move views by platform into the slot where the other
-// one was before"). Lazy for the same reason — Donut/recharts stay out of
-// the initial bundle.
-const ViewsByPlatformCard = dynamic(
+// "Earnings over time", split out of the analytics bands above so it can sit
+// next to the Engagement stat card instead of the 280px-tall platform-mix
+// chart trio (layout restructure — see CreatorAnalyticsBands.tsx's file
+// header: pairing Earnings with cards of very different natural height was
+// exactly what kept leaving gaps). Lazy for the same reason the other charts
+// are — recharts stays out of the initial bundle.
+const EarningsOverTimeCard = dynamic(
   () =>
-    import("./CreatorAnalyticsBands").then((m) => m.ViewsByPlatformCard),
+    import("./CreatorAnalyticsBands").then((m) => m.EarningsOverTimeCard),
   {
     ssr: false,
     loading: () => (
-      <div className="chart-card skeleton-shimmer h-[380px]" />
+      <div className="chart-card skeleton-shimmer h-[280px]" />
     ),
   },
 );
@@ -897,183 +899,179 @@ export default function DashboardPage() {
       {/* ── Instagram (last 30 days) widget ── */}
       <InstagramInsightsWidget />
 
-      {/* ── Charts Row ──
-          5-col grid. Left column (col-span-3) is itself a flex-column
-          stacking Views by Campaign on top of the GitHub-style Posting
-          consistency heatmap. The right column (col-span-2) mirrors that
-          same flex-column shape — Engagement stacked on top of the "Views
-          by platform" donut — so both columns read as a matched pair of
-          two-card stacks instead of one tall stack beside one short card
-          (owner: the old bars-based views-by-platform tile used to sit in
-          this exact slot; #968 deleted it in favor of the donut ported into
-          the analytics band further down, which left this column short and
-          the donut orphaned in a 4-card band below — the donut moves back
-          up here, into its predecessor's slot). */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-        {/* Left stack — Views by Campaign + Posting consistency */}
-        <div className="lg:col-span-3 flex flex-col gap-4 min-w-0">
-        <motion.div
-          data-tutorial="views-by-campaign"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.15 }}
-        >
-          <Card className="p-5">
-            {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
-                the chart follows the page-level analytics range. All time
-                renders the endpoint's widest 90d grid (see the route doc). */}
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-themed">
-                Views by Campaign
-              </h2>
-            </div>
-            {campaignViewData &&
-            campaignViewData.campaigns.length > 0 &&
-            campaignViewData.data.length > 0 ? (
-              <CampaignViewsChart
-                campaigns={campaignViewData.campaigns}
-                data={campaignViewData.data}
-              />
-            ) : (
-              <div className="h-[220px] flex flex-col items-center justify-center gap-3">
-                <Folders className="h-8 w-8 text-themed-dim" />
-                <p className="text-sm text-themed-dim">
-                  No campaign data yet
-                </p>
-                <Link href="/campaigns">
-                  <Button variant="primary" size="sm">
-                    Create a campaign
-                  </Button>
-                </Link>
-              </div>
-            )}
-          </Card>
-        </motion.div>
+      {/* ── Layout restructure (owner: "there are still these weird gaps" —
+          #972 tried pairing a tall stack against a short one and gaps
+          persisted). The fix is structural, not another spot-fix: cards of
+          very different natural height no longer share a row. Each tall
+          visual gets its own full-width row; short cards only ever pair with
+          another short card of comparable height; the platform-mix trio
+          stays homogeneous (same shared ChartCard, same fixed height) —
+          the one grouping already proven gap-free elsewhere in this app. ── */}
 
-        {/* Posting consistency (GitHub-style heatmap) — fills the dead
-            space under Views by Campaign so the row visually balances
-            with the taller Engagement + Platform stack on the right. */}
-        <motion.div
-          className="flex-1 min-w-0"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.22 }}
-        >
-          <ConsistencyHeatmap />
-        </motion.div>
-        </div>
-
-        {/* Right stack — Engagement + Views by platform. Mirrors the left
-            column's flex-column shape (two stacked cards) instead of a lone
-            short card beside the taller left stack. */}
-        <div className="lg:col-span-2 flex flex-col gap-4 min-w-0">
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-        >
-          <Card className="p-5">
-            <h2 className="text-sm font-semibold text-themed mb-4">
-              Engagement
+      {/* Views by Campaign — full-width row. Was squeezed into a 3-of-5
+          column sharing a row with a short right-hand stack; a line chart
+          reads better with the whole content width anyway. */}
+      <motion.div
+        data-tutorial="views-by-campaign"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.15 }}
+      >
+        <Card className="p-5">
+          {/* The card's own 7d/30d/90d selector is GONE (owner 2026-07-21):
+              the chart follows the page-level analytics range. All time
+              renders the endpoint's widest 90d grid (see the route doc). */}
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-semibold text-themed">
+              Views by Campaign
             </h2>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="surface-secondary p-3 rounded-lg min-w-0">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <Eye className="h-3.5 w-3.5 text-themed-dim shrink-0" />
-                  <span className="text-xs text-themed-dim">Views</span>
-                </div>
-                <p
-                  className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
-                  title={data.totalViews.toLocaleString()}
-                >
-                  <AnimatedNumber value={data.totalViews} compact />
-                </p>
-              </div>
-              <div className="surface-secondary p-3 rounded-lg min-w-0">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <Heart className="h-3.5 w-3.5 text-themed-dim shrink-0" />
-                  <span className="text-xs text-themed-dim">Likes</span>
-                </div>
-                <p
-                  className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
-                  title={data.totalLikes.toLocaleString()}
-                >
-                  <AnimatedNumber value={data.totalLikes} compact />
-                </p>
-              </div>
-              <div className="surface-secondary p-3 rounded-lg min-w-0">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <MessageCircle className="h-3.5 w-3.5 text-themed-dim shrink-0" />
-                  <span className="text-xs text-themed-dim">Comments</span>
-                </div>
-                <p
-                  className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
-                  title={data.totalComments.toLocaleString()}
-                >
-                  <AnimatedNumber value={data.totalComments} compact />
-                </p>
-              </div>
-              {data.totalEarnings > 0 && (
-                <div className="surface-secondary p-3 rounded-lg border border-blue-500/20 min-w-0">
+          </div>
+          {campaignViewData &&
+          campaignViewData.campaigns.length > 0 &&
+          campaignViewData.data.length > 0 ? (
+            <CampaignViewsChart
+              campaigns={campaignViewData.campaigns}
+              data={campaignViewData.data}
+            />
+          ) : (
+            <div className="h-[220px] flex flex-col items-center justify-center gap-3">
+              <Folders className="h-8 w-8 text-themed-dim" />
+              <p className="text-sm text-themed-dim">
+                No campaign data yet
+              </p>
+              <Link href="/campaigns">
+                <Button variant="primary" size="sm">
+                  Create a campaign
+                </Button>
+              </Link>
+            </div>
+          )}
+        </Card>
+      </motion.div>
+
+      {/* Posting consistency (GitHub-style heatmap) — also full-width, own
+          row. The 52-week grid now gets the whole content width instead of
+          squeezing into 3-of-5 columns and relying on its own
+          overflow-x-auto scroll on narrower viewports. */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.2 }}
+      >
+        <ConsistencyHeatmap />
+      </motion.div>
+
+      {/* ── Engagement & earnings — two comparable-height "totals so far"
+          cards, side by side. Engagement already shows an Earnings tile
+          itself, so pairing the number with its own trend line is the
+          natural read; unlike the platform-mix charts (fixed 280px body),
+          neither card here is forced to match a much taller sibling. ── */}
+      <div className="space-y-5">
+        <SectionHeading eyebrow="Performance" title="Engagement & earnings" />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.05 }}
+          >
+            <Card className="p-5">
+              <h2 className="text-sm font-semibold text-themed mb-4">
+                Engagement
+              </h2>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="surface-secondary p-3 rounded-lg min-w-0">
                   <div className="flex items-center gap-1.5 mb-1">
-                    <DollarSign className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                    <span className="text-xs text-blue-600 dark:text-blue-400">
-                      Earnings
-                    </span>
+                    <Eye className="h-3.5 w-3.5 text-themed-dim shrink-0" />
+                    <span className="text-xs text-themed-dim">Views</span>
                   </div>
                   <p
-                    className="text-lg sm:text-xl font-semibold text-blue-600 dark:text-blue-400 tabular-nums truncate"
-                    title={`$${data.totalEarnings.toLocaleString()}`}
+                    className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
+                    title={data.totalViews.toLocaleString()}
                   >
-                    ${formatCompactNumber(data.totalEarnings)}
+                    <AnimatedNumber value={data.totalViews} compact />
                   </p>
                 </div>
-              )}
-            </div>
-          </Card>
-        </motion.div>
+                <div className="surface-secondary p-3 rounded-lg min-w-0">
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <Heart className="h-3.5 w-3.5 text-themed-dim shrink-0" />
+                    <span className="text-xs text-themed-dim">Likes</span>
+                  </div>
+                  <p
+                    className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
+                    title={data.totalLikes.toLocaleString()}
+                  >
+                    <AnimatedNumber value={data.totalLikes} compact />
+                  </p>
+                </div>
+                <div className="surface-secondary p-3 rounded-lg min-w-0">
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <MessageCircle className="h-3.5 w-3.5 text-themed-dim shrink-0" />
+                    <span className="text-xs text-themed-dim">Comments</span>
+                  </div>
+                  <p
+                    className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
+                    title={data.totalComments.toLocaleString()}
+                  >
+                    <AnimatedNumber value={data.totalComments} compact />
+                  </p>
+                </div>
+                {data.totalEarnings > 0 && (
+                  <div className="surface-secondary p-3 rounded-lg border border-blue-500/20 min-w-0">
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <DollarSign className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                      <span className="text-xs text-blue-600 dark:text-blue-400">
+                        Earnings
+                      </span>
+                    </div>
+                    <p
+                      className="text-lg sm:text-xl font-semibold text-blue-600 dark:text-blue-400 tabular-nums truncate"
+                      title={`$${data.totalEarnings.toLocaleString()}`}
+                    >
+                      ${formatCompactNumber(data.totalEarnings)}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </Card>
+          </motion.div>
 
-        {/* Views by platform donut — the old bars-based tile's slot,
-            reclaimed (owner: "move views by platform into the slot where
-            the other one was before"). Self-fetching, lazy-loaded; keyed by
-            refreshNonce like CreatorAnalyticsBands so a manual Refresh
-            re-pulls it too. `range`/`rangePending` are the SAME `win`/
-            `customPending` every other windowed fetch on this page uses
-            (owner: "the pie chart components… are not really changing when
-            the time range is changing" — this donut used to hardcode
-            window=30d regardless). See CreatorAnalyticsBands.tsx for the
-            shared fetch hook. */}
-        <div className="flex-1 min-w-0">
-          <ViewsByPlatformCard
-            key={`views-by-platform-${refreshNonce}`}
-            delay={0.25}
+          {/* Earnings over time — self-fetching, lazy-loaded; keyed by
+              refreshNonce like CreatorAnalyticsBands so a manual Refresh
+              re-pulls it too. `range`/`rangePending`/`earningsSpan` are the
+              SAME `win`/`customPending`/`rangeKey` every other windowed
+              fetch on this page uses (owner: "the pie chart components…
+              are not really changing when the time range is changing" —
+              this card used to hardcode window=30d + "last 30 days"
+              regardless). See CreatorAnalyticsBands.tsx for the shared
+              fetch hook. */}
+          <EarningsOverTimeCard
+            key={`earnings-over-time-${refreshNonce}`}
+            delay={0.1}
             range={win}
             rangePending={customPending}
+            earningsSpan={earningsSpanLabel(rangeKey)}
           />
-        </div>
         </div>
       </div>
 
-      {/* ── Ported analytics bands (owner: "bring them over… only for the
-          creator and their metrics instead") ──
-          The SHARED EarningsCard + the remaining platform-mix pair (Videos
-          by platform · View distribution) — three equal cards, one row.
-          "Views by platform" is NOT here; it moved up into the Charts Row's
-          right column (see ViewsByPlatformCard above) so the old bars-based
-          tile's slot doesn't sit empty. Both pieces fetch
-          /api/dashboard/analytics-bands independently — see
-          CreatorAnalyticsBands.tsx. `range`/`rangePending`/`earningsSpan`
-          thread the page-level range selector through (same fix as the
-          donut above — earnings-over-time used to hardcode "last 30 days"
-          regardless of the selector too). NO Posting-cadence card (owner
-          2026-07-23: it duplicated the ConsistencyHeatmap posting-
-          consistency widget above). Keyed by refreshNonce so a manual
-          Refresh re-pulls it. */}
+      {/* ── Platform mix (owner: "bring them over… only for the creator and
+          their metrics instead") ── "Views by platform" + "Videos by
+          platform" + "View distribution" — three cards on the SAME shared
+          ChartCard at the SAME fixed height, one row. This is the identical
+          pattern the brand/community trio already proves gap-free (same
+          component, same height, same grid) — see CreatorAnalyticsBands.tsx.
+          NO Earnings card here (moved above, next to Engagement). NO
+          Posting-cadence card (owner 2026-07-23: it duplicated the
+          ConsistencyHeatmap posting-consistency widget above). `range`/
+          `rangePending` are the SAME `win`/`customPending` every other
+          windowed fetch on this page uses (owner: "the pie chart
+          components… are not really changing when the time range is
+          changing" — this trio used to hardcode window=30d regardless).
+          Keyed by refreshNonce so a manual Refresh re-pulls it. */}
       <CreatorAnalyticsBands
         key={`bands-${refreshNonce}`}
         range={win}
         rangePending={customPending}
-        earningsSpan={earningsSpanLabel(rangeKey)}
       />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
