@@ -117,22 +117,108 @@ async function persistDurable(
 }
 
 /**
+ * Recover a fresh (still-ephemeral) Instagram thumbnail url via the FREE IG
+ * oEmbed endpoint (app-token auth — never a paid scraper). Pure: no DB
+ * writes, no image byte fetch. Never throws — returns null on any failure
+ * (missing app credentials, network error, no thumbnail in the response).
+ *
+ * Exported so `scripts/backfill-mirror-thumbnails.ts` can reuse the EXACT
+ * same recovery strategy the request-time heal-on-serve core
+ * ({@link serveHealingThumbnail}) uses, instead of forking a second
+ * implementation of the oEmbed call.
+ */
+export async function recoverFreshInstagramUrl(
+  postUrl: string,
+): Promise<string | null> {
+  try {
+    const oembedRes = await axios.get(
+      "https://graph.facebook.com/v25.0/instagram_oembed",
+      {
+        params: {
+          url: postUrl,
+          access_token: `${process.env.INSTAGRAM_APP_ID}|${process.env.INSTAGRAM_APP_SECRET}`,
+        },
+        timeout: 8_000,
+      },
+    );
+    return (oembedRes.data?.thumbnail_url as string | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Recover a fresh (still-ephemeral) TikTok thumbnail url via the FREE TikTok
+ * oEmbed endpoint (no auth required). Pure: no DB writes, no image byte
+ * fetch. Never throws — returns null on any failure. See
+ * {@link recoverFreshInstagramUrl} for why this is exported.
+ */
+export async function recoverFreshTikTokUrl(
+  postUrl: string,
+): Promise<string | null> {
+  try {
+    const oembedRes = await axios.get("https://www.tiktok.com/oembed", {
+      params: { url: postUrl },
+      timeout: 8_000,
+    });
+    return (oembedRes.data?.thumbnail_url as string | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Recover a fresh YouTube thumbnail url DETERMINISTICALLY from the post url —
+ * no API call, no expiry (`i.ytimg.com/vi/<id>/hqdefault.jpg` is stable for
+ * the life of the video). Pure, synchronous. Returns null when `postUrl`
+ * isn't a recognisable YouTube video url. See {@link recoverFreshInstagramUrl}
+ * for why this is exported.
+ */
+export function recoverFreshYouTubeUrl(postUrl: string): string | null {
+  const videoId = extractYouTubeVideoId(postUrl);
+  return videoId
+    ? `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`
+    : null;
+}
+
+/**
+ * Single dispatch entry point over the three per-platform recovery
+ * strategies above — the same fallback ladder {@link serveHealingThumbnail}
+ * uses, minus the stored-URL fast path (callers already know the stored URL
+ * is dead; that's why they're calling this). Pure: no DB writes, no image
+ * byte fetch, never throws. Returns null for an unrecognised platform, a
+ * missing `postUrl`, or when the platform-specific strategy fails.
+ */
+export async function recoverFreshThumbnailUrl(
+  platform: string,
+  postUrl: string | null | undefined,
+): Promise<string | null> {
+  if (!postUrl) return null;
+  if (platform === "INSTAGRAM") return recoverFreshInstagramUrl(postUrl);
+  if (platform === "TIKTOK") return recoverFreshTikTokUrl(postUrl);
+  if (platform === "YOUTUBE") return recoverFreshYouTubeUrl(postUrl);
+  return null;
+}
+
+/**
  * Recover a fresh thumbnail via a platform oEmbed endpoint, then mirror it.
  * Returns the image response on success, or null so the caller can fall through
  * to the next strategy / the transparent pixel. Never throws.
  */
 async function recoverThumbnailViaOEmbed(
-  endpoint: string,
-  params: Record<string, string>,
+  platform: "INSTAGRAM" | "TIKTOK",
+  postUrl: string,
   id: string,
   source: ThumbnailSource,
 ): Promise<NextResponse | null> {
   try {
-    const oembedRes = await axios.get(endpoint, { params, timeout: 8_000 });
-    const freshUrl: string | undefined = oembedRes.data?.thumbnail_url;
+    const freshUrl =
+      platform === "INSTAGRAM"
+        ? await recoverFreshInstagramUrl(postUrl)
+        : await recoverFreshTikTokUrl(postUrl);
     if (!freshUrl) return null;
 
-    // Immediate improvement: store the fresh (still ephemeral) URL.
+    // Immediate improvement: store the fresh (still-ephemeral) URL.
     await updateRowThumbnail(id, source, freshUrl);
 
     const imgRes = await axios.get(freshUrl, {
@@ -201,9 +287,8 @@ async function recoverYouTubeThumbnail(
   id: string,
   source: ThumbnailSource,
 ): Promise<NextResponse | null> {
-  const videoId = extractYouTubeVideoId(postUrl);
-  if (!videoId) return null;
-  const freshUrl = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+  const freshUrl = recoverFreshYouTubeUrl(postUrl);
+  if (!freshUrl) return null;
   try {
     await updateRowThumbnail(id, source, freshUrl);
     const imgRes = await axios.get(freshUrl, {
@@ -296,19 +381,16 @@ export async function serveHealingThumbnail(
   if (row.postUrl) {
     if (row.platform === "INSTAGRAM") {
       const recovered = await recoverThumbnailViaOEmbed(
-        "https://graph.facebook.com/v25.0/instagram_oembed",
-        {
-          url: row.postUrl,
-          access_token: `${process.env.INSTAGRAM_APP_ID}|${process.env.INSTAGRAM_APP_SECRET}`,
-        },
+        "INSTAGRAM",
+        row.postUrl,
         id,
         source,
       );
       if (recovered) return recovered;
     } else if (row.platform === "TIKTOK") {
       const recovered = await recoverThumbnailViaOEmbed(
-        "https://www.tiktok.com/oembed",
-        { url: row.postUrl },
+        "TIKTOK",
+        row.postUrl,
         id,
         source,
       );
