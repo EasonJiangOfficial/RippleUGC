@@ -22,6 +22,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import {
   buildAskSystemPrompt,
   buildAskUserPrompt,
+  classifyAskModelTier,
   formatVideoBlock,
   formatCreatorBlock,
   formatFormatBlock,
@@ -30,6 +31,7 @@ import {
   searchFormats,
   RETRIEVAL_K,
   ASK_NO_RESULTS_ANSWER,
+  ASK_EMPTY_CORPUS_NOTE,
   type AskCreatorCitation,
   type AskFormatCitation,
 } from "@/lib/inspiration/ask";
@@ -114,6 +116,7 @@ describe("formatFormatBlock", () => {
       description: "You basically rank 5 things from worst to best.",
       nicheNames: ["Study", "Productivity"],
       exampleCount: 6,
+      exampleVideos: [],
     };
     const block = formatFormatBlock(cite);
     expect(block).toContain('[7] Format "Tier List"');
@@ -133,6 +136,171 @@ describe("buildAskSystemPrompt", () => {
     expect(prompt).toMatch(/creator/i);
     expect(prompt).toMatch(/format/i);
   });
+
+  describe("two-tier grounding (2026-07-23 — refusal-on-reasoning fix)", () => {
+    it("names both tiers", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/tier 1/i);
+      expect(prompt).toMatch(/tier 2/i);
+    });
+
+    it("keeps Tier 1 strictly grounded — no invented facts", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/never invent/i);
+      expect(prompt).toMatch(/fabricate/i);
+    });
+
+    it("explicitly encourages Tier-2 reasoning/adaptation instead of refusing it", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/encouraged/i);
+      expect(prompt).toMatch(/adapt/i);
+      // The owner's literal reproduction case: adapting a format to a
+      // different tool must be framed as answerable, not a refusal.
+      expect(prompt).toMatch(/not a refusal case/i);
+    });
+
+    it("reserves an actual clarifying question for genuine ambiguity, not a missing index entry", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/clarifying question/i);
+      expect(prompt).toMatch(/genuine ambiguity/i);
+    });
+
+    it("tells the model to cite user-provided videos by URL, not [n]", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/user-provided video/i);
+      expect(prompt).toMatch(/url/i);
+    });
+  });
+
+  describe("world knowledge + no confinement (2026-07-24 — Higgsfield production fix)", () => {
+    // Production bug: a user asked to adapt a source to "the higgsfield
+    // campaign" and the agent refused, saying it had no information about
+    // Higgsfield in the retrieved items and couldn't confirm anything
+    // without that being stated in the retrieved data — a real, well-known
+    // AI video tool, refused for the sole reason it wasn't in the index.
+    // Owner verdict: it should KNOW what Higgsfield is, use trained
+    // knowledge, search the web, and "act like an actual Claude Agent."
+    it("does NOT confine the model to only the retrieved evidence", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).not.toMatch(/must be grounded only/i);
+        expect(prompt).not.toMatch(/grounded only in the evidence/i);
+        expect(prompt).not.toMatch(
+          /if the evidence doesn't cover a factual question, say so plainly instead of guessing/i,
+        );
+      }
+    });
+
+    it("instructs combining retrieved items with trained world knowledge, on both tiers", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toMatch(/trained world knowledge/i);
+        expect(prompt).toMatch(/never the boundary/i);
+      }
+    });
+
+    it("says a world-knowledge claim needs no citation (the [N]-only-for-retrieved convention)", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/needs no citation/i);
+      expect(prompt).toMatch(/cited inline like \[1\]/i);
+    });
+
+    it("never refuses, or asks the user to confirm, solely because an entity isn't in the retrieved items", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toMatch(/solely because/i);
+        expect(prompt).toMatch(/not the same as it being unknown/i);
+      }
+    });
+
+    it("generative tier uses web tools proactively — before concluding it lacks information, not as a last resort", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/proactively/i);
+      expect(prompt).toMatch(/before concluding/i);
+      expect(prompt).toMatch(/before asking the user to clarify/i);
+    });
+
+    it("keeps the web-tool names out of the lookup tier's prompt (it has no tool access)", () => {
+      const prompt = buildAskSystemPrompt("lookup");
+      expect(prompt).not.toMatch(/websearch/i);
+      expect(prompt).not.toMatch(/webfetch/i);
+    });
+  });
+
+  describe("per-tier prompts (2026-07-23 — web access + markdown for generative)", () => {
+    it("defaults to the strictly-grounded lookup prompt (no web, no markdown)", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toBe(buildAskSystemPrompt("lookup"));
+      expect(prompt).toMatch(/no markdown headings/i);
+      expect(prompt).not.toMatch(/websearch/i);
+      expect(prompt).not.toMatch(/webfetch/i);
+    });
+
+    it("generative prompt frames the corpus as one signal among several", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/one signal among several/i);
+      expect(prompt).toMatch(/not the boundary of your knowledge/i);
+    });
+
+    it("generative prompt permits the web and requires URL citations for web facts", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/WebSearch/);
+      expect(prompt).toMatch(/WebFetch/);
+      expect(prompt).toMatch(/cited inline with the source URL/i);
+      expect(prompt).toMatch(/never invent a URL/i);
+      // Corpus [N] citations must survive alongside web URLs, un-renumbered.
+      expect(prompt).toMatch(/never renumber/i);
+    });
+
+    it("generative prompt names the concrete deliverables (feedback, hooks, scripts)", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/feedback on each pasted video/i);
+      expect(prompt).toMatch(/hook options/i);
+      expect(prompt).toMatch(/script ideas/i);
+      expect(prompt).toMatch(/always when video links were pasted/i);
+    });
+
+    describe("script ideas — one complete script per fenced code block (2026-07-24 — copy bubble)", () => {
+      it("instructs putting each complete script in its own fenced code block", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/own fenced code block/i);
+        expect(prompt).toMatch(/triple backticks/i);
+      });
+
+      it("instructs script-only content inside the fence, no meta-commentary or citations", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/only the script content itself/i);
+        expect(prompt).toMatch(/no meta-commentary, beat labels, or citations/i);
+        expect(prompt).toMatch(/outside the fence/i);
+      });
+
+      it("instructs a separate fence per script when multiple ideas are given", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/own separate fenced block/i);
+        expect(prompt).toMatch(/never combine two scripts in one fence/i);
+      });
+
+      it("does not require fenced scripts on the lookup tier (no web/markdown deliverables there)", () => {
+        const prompt = buildAskSystemPrompt("lookup");
+        expect(prompt).not.toMatch(/own fenced code block/i);
+      });
+    });
+
+    it("generative prompt allows markdown; the no-markdown rule is lookup-only", () => {
+      const generative = buildAskSystemPrompt("generative");
+      expect(generative).toMatch(/may use markdown/i);
+      expect(generative).not.toMatch(/no markdown headings/i);
+    });
+
+    it("both tiers share the two-tier grounding core", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toMatch(/tier 1/i);
+        expect(prompt).toMatch(/tier 2/i);
+        expect(prompt).toMatch(/not a refusal case/i);
+      }
+    });
+  });
 });
 
 describe("buildAskUserPrompt", () => {
@@ -147,6 +315,137 @@ describe("buildAskUserPrompt", () => {
     const prompt = buildAskUserPrompt("Anything?", []);
     expect(prompt).toContain("no items were retrieved");
     expect(prompt).toContain("Question: Anything?");
+  });
+
+  it("omits the user-provided-videos section when there are no links", () => {
+    const prompt = buildAskUserPrompt("Anything?", ["[1] foo"]);
+    expect(prompt).not.toMatch(/user-provided videos/i);
+  });
+
+  it("adds a user-provided-videos section alongside the corpus context (mixed corpus + links)", () => {
+    const prompt = buildAskUserPrompt(
+      "What do you think of this video?",
+      ["[1] a corpus video"],
+      ["[Provided video 1] a pasted link with a transcript"],
+    );
+    expect(prompt).toContain("[1] a corpus video");
+    expect(prompt).toMatch(/user-provided videos/i);
+    expect(prompt).toContain("[Provided video 1] a pasted link with a transcript");
+    // Order: corpus, then user videos, then the question.
+    const corpusIdx = prompt.indexOf("[1] a corpus video");
+    const userIdx = prompt.indexOf("[Provided video 1]");
+    const questionIdx = prompt.indexOf("Question:");
+    expect(corpusIdx).toBeLessThan(userIdx);
+    expect(userIdx).toBeLessThan(questionIdx);
+  });
+
+  it("still works with zero corpus hits but a real pasted link (not limited to the corpus)", () => {
+    const prompt = buildAskUserPrompt(
+      "What do you think of this video?",
+      [],
+      ["[Provided video 1] a pasted link with a transcript"],
+    );
+    expect(prompt).toContain("no items were retrieved");
+    expect(prompt).toContain("[Provided video 1] a pasted link with a transcript");
+  });
+
+  describe("contextNote (2026-07-24 security-fix follow-up, verifier M1)", () => {
+    it("omits the context note section when none is passed (existing 2-3 arg callers unaffected)", () => {
+      const prompt = buildAskUserPrompt("Anything?", ["[1] foo"], []);
+      expect(prompt).not.toContain(ASK_EMPTY_CORPUS_NOTE);
+    });
+
+    it("threads a 4th contextNote argument into the prompt, between the retrieved items and any user videos", () => {
+      const prompt = buildAskUserPrompt(
+        "What's trending?",
+        [],
+        [],
+        ASK_EMPTY_CORPUS_NOTE,
+      );
+      expect(prompt).toContain(ASK_EMPTY_CORPUS_NOTE);
+      expect(prompt).toContain("no items were retrieved");
+      expect(prompt).toContain("Question: What's trending?");
+      const retrievedIdx = prompt.indexOf("Retrieved items:");
+      const noteIdx = prompt.indexOf(ASK_EMPTY_CORPUS_NOTE);
+      const questionIdx = prompt.indexOf("Question:");
+      expect(retrievedIdx).toBeLessThan(noteIdx);
+      expect(noteIdx).toBeLessThan(questionIdx);
+    });
+
+    it("orders the context note before the user-provided-videos section when both are present", () => {
+      const prompt = buildAskUserPrompt(
+        "What do you think of this video?",
+        [],
+        ["[Provided video 1] a pasted link with a transcript"],
+        ASK_EMPTY_CORPUS_NOTE,
+      );
+      const noteIdx = prompt.indexOf(ASK_EMPTY_CORPUS_NOTE);
+      const userIdx = prompt.indexOf("[Provided video 1]");
+      expect(noteIdx).toBeGreaterThan(-1);
+      expect(noteIdx).toBeLessThan(userIdx);
+    });
+  });
+});
+
+describe("classifyAskModelTier (2026-07-23 — model routing)", () => {
+  it.each([
+    "How can I adapt this format for Higgsfield?",
+    "Adapt this hook for my niche please",
+    "Write me 5 hooks in this style",
+    "Can you rewrite this script for a skincare niche?",
+    "Help me write a script for my channel",
+    "What hooks would work for a fitness creator?",
+    "Give me some script ideas based on this format",
+    "How can I turn this into a video for my niche?",
+    "How do I adapt this trend for my brand?",
+    "Rewrite this caption to fit my audience",
+    "Write a hook that adapts this format for my niche",
+    "How might I adapt the acceptance-rate format for a study niche?",
+  ])("routes a generative ask to the generative tier: %s", (question) => {
+    expect(classifyAskModelTier(question)).toBe("generative");
+  });
+
+  it.each([
+    "Show me trending product unboxing videos",
+    "What formats are trending this week?",
+    "Find creators posting about skincare",
+    "What's trending right now?",
+    "What are the stats on this format?",
+    "Show me the top creators in this niche",
+    "List the trending formats this month",
+    "What's the trending format for study accounts?",
+    "Find the top videos from this week",
+    "Show stats for this creator",
+    "What formats are trending in fitness?",
+    "List trending videos in skincare",
+  ])("routes a plain lookup ask to the lookup tier: %s", (question) => {
+    expect(classifyAskModelTier(question)).toBe("lookup");
+  });
+
+  it("routes a mixed lookup+generative phrasing to generative (generative wins)", () => {
+    expect(classifyAskModelTier("Show me how to write a hook like this")).toBe(
+      "generative",
+    );
+  });
+
+  it("defaults an ambiguous question (no pattern matches either way) to generative", () => {
+    expect(classifyAskModelTier("Interesting, tell me more")).toBe("generative");
+  });
+
+  it("always routes generative when a user-provided video link is present, even for lookup phrasing", () => {
+    expect(
+      classifyAskModelTier("What's trending here?", { hasVideoLinks: true }),
+    ).toBe("generative");
+  });
+
+  it("always routes generative when emptyCorpus is set (2026-07-24 security-fix follow-up, verifier M1) — the lookup tier has no web tools to answer from otherwise", () => {
+    expect(
+      classifyAskModelTier("What's trending here?", { emptyCorpus: true }),
+    ).toBe("generative");
+    // Even a plain lookup-phrased question, with neither option set, still
+    // routes lookup — proves emptyCorpus (not just the question text) is
+    // what forces the override above.
+    expect(classifyAskModelTier("What's trending here?")).toBe("lookup");
   });
 });
 
@@ -213,6 +512,7 @@ describe("searchFormats", () => {
           { niche: { name: "Productivity" } },
         ],
         _count: { exampleVideos: 6 },
+        exampleVideos: [],
       },
     ]);
 
@@ -226,6 +526,7 @@ describe("searchFormats", () => {
       formatId: "f1",
       name: "Tier List",
       exampleCount: 6,
+      exampleVideos: [],
     });
     expect(out[0].nicheNames).toEqual(["Study", "Productivity"]);
 
@@ -235,6 +536,49 @@ describe("searchFormats", () => {
       niches: { some: { nicheId: "n1" } },
     });
     expect(Array.isArray(args.where.OR)).toBe(true);
+    // Sources-carousel fix: example videos are now fetched (view-ranked,
+    // OK-only) so the citation card can render real thumbnails instead of
+    // leaving dead space.
+    expect(args.include.exampleVideos).toMatchObject({
+      where: { fetchStatus: "OK" },
+      orderBy: { viewCount: "desc" },
+      take: 3,
+    });
+  });
+
+  it("maps example videos onto the citation for the Sources-carousel thumbnails", async () => {
+    prismaMock.trendingFormat.findMany.mockResolvedValue([
+      {
+        id: "f1",
+        name: "Tier List",
+        description: "rank 5 things",
+        sortOrder: 0,
+        niches: [],
+        _count: { exampleVideos: 2 },
+        exampleVideos: [
+          {
+            id: "ex1",
+            platform: "TIKTOK",
+            postUrl: "https://t/ex1",
+            thumbnailUrl: "https://cdn/ex1.jpg",
+            viewCount: 5000,
+          },
+          {
+            id: "ex2",
+            platform: "INSTAGRAM",
+            postUrl: "https://t/ex2",
+            thumbnailUrl: null,
+            viewCount: 1000,
+          },
+        ],
+      },
+    ]);
+
+    const out = await searchFormats("tier list");
+    expect(out[0].exampleVideos).toEqual([
+      { id: "ex1", platform: "TIKTOK", postUrl: "https://t/ex1", thumbnailUrl: "https://cdn/ex1.jpg", viewCount: 5000 },
+      { id: "ex2", platform: "INSTAGRAM", postUrl: "https://t/ex2", thumbnailUrl: null, viewCount: 1000 },
+    ]);
   });
 });
 
@@ -395,6 +739,7 @@ describe("retrieveAskContext", () => {
         sortOrder: 0,
         niches: [{ niche: { name: "Study" } }],
         _count: { exampleVideos: 6 },
+        exampleVideos: [],
       },
     ]);
 
@@ -436,6 +781,7 @@ describe("retrieveAskContext", () => {
         sortOrder: 0,
         niches: [],
         _count: { exampleVideos: 1 },
+        exampleVideos: [],
       },
     ]);
 
@@ -470,6 +816,7 @@ describe("retrieveAskContext", () => {
         sortOrder: 0,
         niches: [],
         _count: { exampleVideos: 1 },
+        exampleVideos: [],
       },
     ]);
 
@@ -487,8 +834,17 @@ describe("retrieveAskContext", () => {
   });
 });
 
-describe("ASK_NO_RESULTS_ANSWER", () => {
-  it("is a non-empty grounded fallback string", () => {
+describe("ASK_NO_RESULTS_ANSWER (2026-07-24: kept exported, no longer wired into the live route)", () => {
+  it("is a non-empty grounded fallback string, mentioning the missing corpus", () => {
     expect(ASK_NO_RESULTS_ANSWER.length).toBeGreaterThan(20);
+    expect(ASK_NO_RESULTS_ANSWER).toMatch(/couldn't find/i);
+  });
+});
+
+describe("ASK_EMPTY_CORPUS_NOTE (2026-07-24 security-fix follow-up, verifier M1)", () => {
+  it("tells the agent to answer from trained knowledge + web research and not cite corpus items", () => {
+    expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/trained knowledge/i);
+    expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/web research/i);
+    expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/do not cite corpus items/i);
   });
 });

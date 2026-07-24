@@ -566,6 +566,29 @@ export interface InspirationAskJobData {
   question: string;
   /** Retrieved grounding context (top-K videos) — built by the API route. */
   context: AskRetrievalContext;
+  /**
+   * TikTok/Instagram/YouTube links detected in the question (capped to
+   * lib/inspiration/ask-links.ts#MAX_ASK_VIDEO_LINKS by the route). Fetched
+   * + transcribed on the worker (needs yt-dlp) and injected as first-class
+   * context alongside the corpus. Undefined/empty when none were found.
+   */
+  videoUrls?: string[];
+  /**
+   * Count of additional valid video links found beyond the cap — surfaced as
+   * a note in the final answer; those links themselves are never processed.
+   */
+  excessVideoLinkCount?: number;
+  /**
+   * True when the route's retrieval found nothing (no corpus hits AND no
+   * pasted video links). The job is still enqueued (owner directive: never
+   * refuse just because the internal index is empty) — this flag tells the
+   * worker to thread `ASK_EMPTY_CORPUS_NOTE` (lib/inspiration/ask.ts) into the
+   * prompt and force the generative (web-capable) tier via
+   * `classifyAskModelTier`'s `emptyCorpus` option, so the agent answers from
+   * trained knowledge + web research instead of a canned refusal.
+   * Undefined/false in the normal (non-empty-corpus) case.
+   */
+  corpusEmpty?: boolean;
 }
 
 // ─── Media-URL backfill queue (post-mortem #2) ──────────────────────────────
