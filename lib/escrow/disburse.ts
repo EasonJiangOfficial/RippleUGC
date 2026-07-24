@@ -61,6 +61,7 @@ import { recordBrandDebt } from "@/lib/escrow/debt";
 import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
 import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
+import { computePayoutDestinationDigest } from "@/lib/escrow/cycle-close";
 import {
   sendWisePayoutWithCredentials,
   type WiseCredentials,
@@ -123,7 +124,8 @@ export interface DisburseEscrowCycleResult {
     | "NO_RESERVATION"
     | "RESERVATION_NOT_OPEN"
     | "NO_CANDIDATES"
-    | "ACCOUNT_ENVIRONMENT_MISMATCH";
+    | "ACCOUNT_ENVIRONMENT_MISMATCH"
+    | "DESTINATION_DRIFT";
   legs: LegDispatchResult[];
   unresolvedCount: number;
 }
@@ -1138,6 +1140,94 @@ async function dispatchPayPalLeg(
   };
 }
 
+// ─── H13 (round 2) — cycle-level destination-digest verification ─────────
+
+/**
+ * Resolves which of `creatorIds` are Connect-lane for the digest recompute
+ * — SAME priority rule as `partitionByRail` (CreatorPayoutInfo WISE/PAYPAL
+ * with a valid email wins; else a READY ConnectedPayoutAccount is
+ * Connect-lane) — independent of current Payment status, since the digest
+ * must cover EVERY payable creator from close (including already-paid
+ * ones), not just the currently-unpaid candidates `partitionByRail` sees.
+ */
+async function resolveConnectLaneCreatorIds(
+  creatorIds: readonly string[],
+  brandId: string,
+): Promise<Set<string>> {
+  if (creatorIds.length === 0) return new Set();
+  const ids = [...creatorIds];
+  const [payoutInfos, connectedAccounts] = await Promise.all([
+    prisma.creatorPayoutInfo.findMany({ where: { brandId, creatorId: { in: ids } } }),
+    prisma.connectedPayoutAccount.findMany({ where: { userId: { in: ids }, status: "READY" } }),
+  ]);
+  const infoByCreator = new Map(payoutInfos.map((i) => [i.creatorId, i]));
+  const readyConnect = new Set(connectedAccounts.map((a) => a.userId));
+  const connectLane = new Set<string>();
+  for (const creatorId of ids) {
+    const info = infoByCreator.get(creatorId);
+    if (info?.method === "WISE" && parseWiseEmail(info.details)) continue;
+    if (info?.method === "PAYPAL" && parsePaypalEmail(info.details)) continue;
+    if (readyConnect.has(creatorId)) connectLane.add(creatorId);
+  }
+  return connectLane;
+}
+
+/**
+ * H13 (round 2) — U3's canonical destination-freeze mechanism (spec §5,
+ * "pay exactly the destination frozen at close"): recompute the SAME
+ * digest U3 computed at close time (`PayCycle.escrowDestinationDigest`,
+ * lib/escrow/cycle-close.ts `computePayoutDestinationDigest` — reused
+ * VERBATIM, never reimplemented) from the CURRENT DB state and compare. A
+ * mismatch means at least one payable creator's destination (or rail)
+ * changed since close, and this router cannot isolate WHICH creator from a
+ * single combined hash — the safe, conservative response is to HOLD THE
+ * WHOLE CYCLE rather than risk paying a drifted destination nobody
+ * verified at close. Run FRESH on every `disburseEscrowCycle` call (never
+ * cached), so it re-verifies on every tick, not just the first attempt.
+ *
+ * This is IN ADDITION TO (not a replacement for) `freezeOrVerifyRecipient
+ * Fingerprint` below, which independently protects the NARROWER
+ * first-attempt-to-retry window at PER-CREATOR granularity — the two
+ * layers compose: this one catches "close -> any tick" drift for
+ * everyone; that one catches "first dispatch attempt -> a later retry"
+ * drift for one specific creator even after this check has passed.
+ */
+async function verifyDestinationDigest(
+  payCycleId: string,
+  brandId: string,
+  storedDigest: string | null,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!storedDigest) {
+    // Never guess: a missing digest on an escrow cycle (should always be
+    // set by U3's close — see cycle-close.ts) is treated as unverifiable,
+    // not as "nothing to check".
+    return { ok: false, reason: "no escrowDestinationDigest on file for this cycle" };
+  }
+
+  const entries = await prisma.payCycleEntry.findMany({
+    where: { payCycleId },
+    select: { creatorId: true, totalPay: true },
+  });
+  const payableCreatorIds = entries
+    .filter((e) => e.creatorId !== null && e.creatorId !== brandId && toNum(e.totalPay) > 0)
+    .map((e) => e.creatorId as string);
+
+  const connectLaneCreatorIds = await resolveConnectLaneCreatorIds(payableCreatorIds, brandId);
+  const recomputed = await computePayoutDestinationDigest(prisma, {
+    brandId,
+    creatorIds: payableCreatorIds,
+    connectLaneCreatorIds,
+  });
+
+  if (recomputed !== storedDigest) {
+    return {
+      ok: false,
+      reason: "at least one payable creator's payout destination (or rail) drifted since cycle close",
+    };
+  }
+  return { ok: true };
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────
 
 /**
@@ -1151,7 +1241,10 @@ export async function disburseEscrowCycle(
 ): Promise<DisburseEscrowCycleResult> {
   const reservation = await prisma.escrowReservation.findUnique({
     where: { payCycleId },
-    include: { account: { select: { providerEnvironment: true } } },
+    include: {
+      account: { select: { providerEnvironment: true } },
+      payCycle: { select: { escrowDestinationDigest: true } },
+    },
   });
   if (!reservation) {
     return { payCycleId, reservationId: null, skipped: true, skipReason: "NO_RESERVATION", legs: [], unresolvedCount: 0 };
@@ -1189,6 +1282,33 @@ export async function disburseEscrowCycle(
       reservationId: reservation.id,
       skipped: true,
       skipReason: "ACCOUNT_ENVIRONMENT_MISMATCH",
+      legs: [],
+      unresolvedCount: 0,
+    };
+  }
+
+  // H13 (round 2): recompute + verify U3's close-time destination digest
+  // BEFORE any leg is even partitioned — see verifyDestinationDigest.
+  const digestCheck = await verifyDestinationDigest(
+    payCycleId,
+    reservation.brandId,
+    reservation.payCycle.escrowDestinationDigest,
+  );
+  if (!digestCheck.ok) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message: `Escrow disbursement REFUSED for cycle ${payCycleId}: ${digestCheck.reason}. No creator was paid.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, reservationId: reservation.id },
+    });
+    return {
+      payCycleId,
+      reservationId: reservation.id,
+      skipped: true,
+      skipReason: "DESTINATION_DRIFT",
       legs: [],
       unresolvedCount: 0,
     };

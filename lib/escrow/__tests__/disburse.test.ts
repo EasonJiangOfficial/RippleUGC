@@ -22,6 +22,13 @@ vi.mock("@/lib/payout/recipient-fingerprint", () => ({
   recipientFingerprint: (...a: [Record<string, unknown>]) => mockRecipientFingerprint(...a),
 }));
 
+const mockComputeDestinationDigest = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/escrow/cycle-close", () => ({
+  computePayoutDestinationDigest: (...a: unknown[]) => mockComputeDestinationDigest(...a),
+}));
+
+const mockPayCycleEntryFindMany = vi.hoisted(() => vi.fn());
+
 const mockReservationFindUnique = vi.hoisted(() => vi.fn());
 const mockReservationFindUniqueOrThrow = vi.hoisted(() => vi.fn());
 const mockPaymentFindMany = vi.hoisted(() => vi.fn());
@@ -52,6 +59,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (...a: unknown[]) => mockConnectedPayoutAccountFindUnique(...a),
     },
     paymentTransaction: { upsert: (...a: unknown[]) => mockPaymentTransactionUpsert(...a) },
+    payCycleEntry: { findMany: (...a: unknown[]) => mockPayCycleEntryFindMany(...a) },
     $transaction: (...a: unknown[]) => mockTransaction(...a),
   },
 }));
@@ -136,6 +144,7 @@ function reservation(overrides: Record<string, unknown> = {}) {
     createdAt: new Date(),
     resolvedAt: null,
     account: { providerEnvironment: "LIVE" },
+    payCycle: { escrowDestinationDigest: "digest-abc" },
     ...overrides,
   };
 }
@@ -179,6 +188,10 @@ beforeEach(() => {
   });
   mockCheckCoherence.mockReturnValue({ coherent: true });
   mockCheckAccountEnvCoherence.mockReturnValue({ coherent: true });
+  // Default: destination digest matches (the common case) — tests exercise
+  // a mismatch explicitly where relevant.
+  mockPayCycleEntryFindMany.mockResolvedValue([{ creatorId: "creator-1", totalPay: 100 }]);
+  mockComputeDestinationDigest.mockResolvedValue("digest-abc");
   mockRecordBrandDebt.mockResolvedValue({ ledgerEntry: {}, debt: null, account: {} });
 });
 
