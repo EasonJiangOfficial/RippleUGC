@@ -150,6 +150,8 @@ async function resolveConfirmed(payment: {
 
   const amountCents = Math.round(toNum(payment.amount) * 100);
   try {
+    // Round 2: brandId is server-derived by postLedgerEntry (never a caller
+    // input) — not passed here.
     await postLedgerEntry({
       escrowAccountId: reservation.escrowAccountId,
       type: "PAYOUT",

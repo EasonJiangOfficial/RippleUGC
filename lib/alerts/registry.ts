@@ -544,6 +544,14 @@ export const ALERT_CODES = {
   // so a still-existing OPEN row past the threshold is the observable signal).
   // WARN — informational, no money moved.
   ESCROW_RESERVATION_STALE: "ESCROW_RESERVATION_STALE",
+  // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
+  // because Ripple's platform credentials for that rail are not configured
+  // (missing env vars) — a clean, alerted HELD state, never a crash. Also
+  // covers PayPal's documented balance-unverifiable gap (see
+  // lib/escrow/treasury.ts). ERROR (operator-actionable, not yet a proven
+  // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
+  // { rail, reason }. Entity-scoped per (payCycleId, rail).
+  ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
   // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
   // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
   // Always recorded (WARN — audited-but-expected, not a failure) so every
@@ -571,14 +579,6 @@ export const ALERT_CODES = {
   // self-healing: un-released deposits stay SETTLED_HELD and are retried next
   // tick; already-committed releases before the failure are not lost).
   ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
-  // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
-  // because Ripple's platform credentials for that rail are not configured
-  // (missing env vars) — a clean, alerted HELD state, never a crash. Also
-  // covers PayPal's documented balance-unverifiable gap (see
-  // lib/escrow/treasury.ts). ERROR (operator-actionable, not yet a proven
-  // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
-  // { rail, reason }. Entity-scoped per (payCycleId, rail).
-  ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

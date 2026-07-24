@@ -22,6 +22,13 @@ vi.mock("@/lib/payout/recipient-fingerprint", () => ({
   recipientFingerprint: (...a: [Record<string, unknown>]) => mockRecipientFingerprint(...a),
 }));
 
+const mockComputeDestinationDigest = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/escrow/cycle-close", () => ({
+  computePayoutDestinationDigest: (...a: unknown[]) => mockComputeDestinationDigest(...a),
+}));
+
+const mockPayCycleEntryFindMany = vi.hoisted(() => vi.fn());
+
 const mockReservationFindUnique = vi.hoisted(() => vi.fn());
 const mockReservationFindUniqueOrThrow = vi.hoisted(() => vi.fn());
 const mockPaymentFindMany = vi.hoisted(() => vi.fn());
@@ -52,6 +59,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (...a: unknown[]) => mockConnectedPayoutAccountFindUnique(...a),
     },
     paymentTransaction: { upsert: (...a: unknown[]) => mockPaymentTransactionUpsert(...a) },
+    payCycleEntry: { findMany: (...a: unknown[]) => mockPayCycleEntryFindMany(...a) },
     $transaction: (...a: unknown[]) => mockTransaction(...a),
   },
 }));
@@ -64,6 +72,15 @@ const mockPostLedgerEntryInTx = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/escrow/ledger", () => ({
   postLedgerEntry: (...a: unknown[]) => mockPostLedgerEntry(...a),
   postLedgerEntryInTx: (...a: unknown[]) => mockPostLedgerEntryInTx(...a),
+}));
+
+const mockRecordBrandDebt = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/escrow/debt", () => ({
+  recordBrandDebt: (...a: unknown[]) => mockRecordBrandDebt(...a),
+}));
+
+vi.mock("@/lib/escrow/tx", () => ({
+  ESCROW_TX_OPTIONS: { maxWait: 5_000, timeout: 10_000 },
 }));
 
 const mockReleaseReservation = vi.hoisted(() => vi.fn());
@@ -92,11 +109,13 @@ const mockCheckStripe = vi.hoisted(() => vi.fn());
 const mockCheckWise = vi.hoisted(() => vi.fn());
 const mockCheckPayPal = vi.hoisted(() => vi.fn());
 const mockCheckCoherence = vi.hoisted(() => vi.fn());
+const mockCheckAccountEnvCoherence = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/escrow/treasury", () => ({
   checkPlatformStripeBalance: (...a: unknown[]) => mockCheckStripe(...a),
   checkPlatformWiseBalance: (...a: unknown[]) => mockCheckWise(...a),
   checkPlatformPayPalBalance: (...a: unknown[]) => mockCheckPayPal(...a),
   checkPlatformCredentialModeCoherence: (...a: unknown[]) => mockCheckCoherence(...a),
+  checkEscrowAccountEnvironmentCoherence: (...a: unknown[]) => mockCheckAccountEnvCoherence(...a),
 }));
 
 const mockCreateTransfer = vi.hoisted(() => vi.fn());
@@ -124,6 +143,8 @@ function reservation(overrides: Record<string, unknown> = {}) {
     status: "OPEN",
     createdAt: new Date(),
     resolvedAt: null,
+    account: { providerEnvironment: "LIVE" },
+    payCycle: { escrowDestinationDigest: "digest-abc" },
     ...overrides,
   };
 }
@@ -166,6 +187,12 @@ beforeEach(() => {
     value: { clientId: "cid", clientSecret: "sec", mode: "live" },
   });
   mockCheckCoherence.mockReturnValue({ coherent: true });
+  mockCheckAccountEnvCoherence.mockReturnValue({ coherent: true });
+  // Default: destination digest matches (the common case) — tests exercise
+  // a mismatch explicitly where relevant.
+  mockPayCycleEntryFindMany.mockResolvedValue([{ creatorId: "creator-1", totalPay: 100 }]);
+  mockComputeDestinationDigest.mockResolvedValue("digest-abc");
+  mockRecordBrandDebt.mockResolvedValue({ ledgerEntry: {}, debt: null, account: {} });
 });
 
 describe("disburseEscrowCycle — legacy / no-op safety", () => {
@@ -192,6 +219,23 @@ describe("disburseEscrowCycle — legacy / no-op safety", () => {
     mockPaymentFindMany.mockResolvedValue([]);
     const result = await disburseEscrowCycle("cycle-1");
     expect(result).toMatchObject({ skipped: true, skipReason: "NO_CANDIDATES" });
+  });
+
+  it("H11 (round 2): refuses the WHOLE cycle when the EscrowAccount's stamped environment disagrees with the app's PAYMENT_MODE", async () => {
+    mockReservationFindUnique.mockResolvedValue(
+      reservation({ account: { providerEnvironment: "SANDBOX" } }),
+    );
+    mockCheckAccountEnvCoherence.mockReturnValue({
+      coherent: false,
+      appMode: "live",
+      accountEnvironment: "SANDBOX",
+    });
+    const result = await disburseEscrowCycle("cycle-1");
+    expect(result).toMatchObject({ skipped: true, skipReason: "ACCOUNT_ENVIRONMENT_MISMATCH" });
+    expect(mockPaymentFindMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_PAYOUT_HELD" }),
+    );
   });
 
   it("never guards a self-payment (creatorId === brandId) into any leg", async () => {
@@ -413,6 +457,43 @@ describe("disburseEscrowCycle — never a standalone reservation consumer", () =
 
     expect(mockReleaseReservation).not.toHaveBeenCalled();
     expect(mockPostLedgerEntryInTx).toHaveBeenCalled();
+  });
+
+  it("round 2 (M4): never passes brandId in any postLedgerEntry(InTx) input — it is server-derived by U1", async () => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-c1", amount: 100 })]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([{ userId: "creator-1" }]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({ stripeAccountId: "acct_123", status: "READY" });
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_123" });
+
+    await disburseEscrowCycle("cycle-1");
+
+    for (const call of mockPostLedgerEntryInTx.mock.calls) {
+      expect(call[1]).not.toHaveProperty("brandId");
+    }
+  });
+
+  it("round 2 (H4): falls back to recordBrandDebt when the PAYOUT ledger entry can't post even alone after money left the provider", async () => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-c1", amount: 100 })]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([{ userId: "creator-1" }]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({ stripeAccountId: "acct_123", status: "READY" });
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_123" });
+    mockPostLedgerEntryInTx.mockRejectedValue(new Error("reservation overdrawn"));
+    mockPostLedgerEntry.mockRejectedValue(new Error("still overdrawn"));
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockRecordBrandDebt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        escrowAccountId: "acct-1",
+        refType: "PAYOUT_TRANSFER",
+        refId: "pay-c1",
+      }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_PAYOUT_HELD" }),
+    );
   });
 });
 
