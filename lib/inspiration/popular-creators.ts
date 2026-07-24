@@ -101,6 +101,17 @@ export interface PopularCreator {
   popularNicheId: string | null;
   popularRank: number;
   videoCount: number;
+  /**
+   * True when the creator has ZERO videos posted within the recency window
+   * (POPULAR_VIDEO_RECENCY_DAYS) but DOES have older videos — `videoCount`
+   * and `topVideos` were backfilled from the creator's all-time top-viewed
+   * videos instead of the (empty) recent set, so the card never renders as a
+   * broken-looking empty shell. The UI uses this to add a small staleness
+   * signal ("none in last 30 days"). False both for creators with ≥1 recent
+   * video (no fallback needed) AND for creators with zero videos ever (there
+   * is nothing to fall back to, so it's a genuine empty state, not staleness).
+   */
+  recencyFallback: boolean;
   topVideos: Array<{
     id: string;
     thumbnailUrl: string | null;
@@ -110,11 +121,23 @@ export interface PopularCreator {
   }>;
 }
 
+/** Trimmed video shape shared by the recency-window and all-time paths. */
+type PopularVideoPreview = PopularCreator["topVideos"][number];
+
 // ─── Read ───────────────────────────────────────────────────────────────────
 
 /**
  * List admin-curated popular creators, optionally filtered by niche.
  * Each creator carries its top 3 videos (by view count) for the card preview.
+ *
+ * Cards must never render as an empty shell just because a creator's recent
+ * catalog is thin: when the recency window yields zero videos for a creator
+ * but they DO have an all-time back catalog, we fall back to their all-time
+ * top 3 (by viewCount) + all-time count instead — see `recencyFallback` on
+ * {@link PopularCreator}. The fallback data for every empty-window creator is
+ * fetched in a SINGLE batched query (see `fetchAllTimeTopVideos`), never one
+ * query per creator, so a page full of dormant creators doesn't turn into an
+ * N+1.
  */
 export async function listPopularCreators(
   nicheId?: string,
@@ -128,7 +151,8 @@ export async function listPopularCreators(
     orderBy: [{ popularRank: "asc" }, { followerCount: "desc" }],
     include: {
       // Count only videos within the recency window so the card's video count
-      // matches the previews shown below it.
+      // matches the previews shown below it — UNLESS the window is empty, in
+      // which case we backfill from the all-time query below.
       _count: { select: { videos: { where: recentOnly } } },
       videos: {
         where: recentOnly,
@@ -145,21 +169,88 @@ export async function listPopularCreators(
     },
   });
 
-  return creators.map((c) => ({
-    id: c.id,
-    // Safe narrow: PublicCreator rows are created only by the inspiration
-    // scrape pipeline (RapidAPI / yt-dlp), which supports IG/TikTok/YouTube
-    // exclusively — FACEBOOK exists only on ConnectedAccount.
-    platform: c.platform as PopularCreator["platform"],
-    username: c.username,
-    displayName: c.displayName,
-    profilePicUrl: c.profilePicUrl,
-    followerCount: c.followerCount,
-    popularNicheId: c.popularNicheId,
-    popularRank: c.popularRank,
-    videoCount: c._count.videos,
-    topVideos: c.videos,
-  }));
+  const emptyWindowIds = creators
+    .filter((c) => c._count.videos === 0)
+    .map((c) => c.id);
+  const allTimeByCreator = emptyWindowIds.length
+    ? await fetchAllTimeTopVideos(emptyWindowIds)
+    : new Map<string, { count: number; topVideos: PopularVideoPreview[] }>();
+
+  return creators.map((c) => {
+    const allTime = c._count.videos === 0 ? allTimeByCreator.get(c.id) : undefined;
+    // Only treat it as a fallback when the all-time catalog actually has
+    // something to show — a creator with truly zero videos ever stays a
+    // plain (non-flagged) zero, not a "stale" state.
+    const useFallback = !!allTime && allTime.count > 0;
+
+    return {
+      id: c.id,
+      // Safe narrow: PublicCreator rows are created only by the inspiration
+      // scrape pipeline (RapidAPI / yt-dlp), which supports IG/TikTok/YouTube
+      // exclusively — FACEBOOK exists only on ConnectedAccount.
+      platform: c.platform as PopularCreator["platform"],
+      username: c.username,
+      displayName: c.displayName,
+      profilePicUrl: c.profilePicUrl,
+      followerCount: c.followerCount,
+      popularNicheId: c.popularNicheId,
+      popularRank: c.popularRank,
+      videoCount: useFallback ? allTime!.count : c._count.videos,
+      recencyFallback: useFallback,
+      topVideos: useFallback ? allTime!.topVideos : c.videos,
+    };
+  });
+}
+
+/**
+ * Batched all-time (no recency filter) top-3-by-viewCount + total count per
+ * creator, for exactly the creators whose recency window came back empty.
+ *
+ * ONE `findMany` for the whole batch — ordered by viewCount desc so grouping
+ * by creatorId in JS preserves each creator's videos in rank order, which
+ * lets us derive BOTH the top-3 slice and the all-time count from a single
+ * pass without a second query. This scales with the number of empty-window
+ * creators, never with the total popular-creator list, so it stays a fixed
+ * ~1 extra query regardless of how many cards need the fallback.
+ */
+async function fetchAllTimeTopVideos(
+  creatorIds: string[],
+): Promise<Map<string, { count: number; topVideos: PopularVideoPreview[] }>> {
+  const videos = await prisma.publicCreatorVideo.findMany({
+    where: { creatorId: { in: creatorIds } },
+    orderBy: { viewCount: "desc" },
+    select: {
+      id: true,
+      creatorId: true,
+      thumbnailUrl: true,
+      postUrl: true,
+      viewCount: true,
+      likeCount: true,
+    },
+  });
+
+  const byCreator = new Map<
+    string,
+    { count: number; topVideos: PopularVideoPreview[] }
+  >();
+  for (const v of videos) {
+    let entry = byCreator.get(v.creatorId);
+    if (!entry) {
+      entry = { count: 0, topVideos: [] };
+      byCreator.set(v.creatorId, entry);
+    }
+    entry.count += 1;
+    if (entry.topVideos.length < 3) {
+      entry.topVideos.push({
+        id: v.id,
+        thumbnailUrl: v.thumbnailUrl,
+        postUrl: v.postUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+      });
+    }
+  }
+  return byCreator;
 }
 
 /**

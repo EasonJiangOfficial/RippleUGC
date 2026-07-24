@@ -20,6 +20,8 @@ export interface PopularCreatorCardData {
   profilePicUrl: string | null;
   followerCount: number | null;
   videoCount: number;
+  /** See `PopularCreator.recencyFallback` in lib/inspiration/popular-creators.ts. */
+  recencyFallback: boolean;
   topVideos: Array<{
     id: string;
     thumbnailUrl: string | null;
@@ -108,9 +110,24 @@ export function PopularCreatorCard({
             followers
           </span>
         )}
-        <span className="flex items-center gap-1.5">
+        <span
+          className="flex items-center gap-1.5"
+          title={
+            creator.recencyFallback
+              ? "No videos posted in the last 30 days — showing this creator's all-time top videos instead"
+              : undefined
+          }
+        >
           <Play className="h-3.5 w-3.5 text-themed-dim" />
-          <span className="tabular-nums">{creator.videoCount}</span> videos
+          <span>
+            <span className="tabular-nums">{creator.videoCount}</span> videos
+            {creator.recencyFallback && (
+              <span className="text-amber-600 dark:text-amber-300">
+                {" "}
+                · none in last 30 days
+              </span>
+            )}
+          </span>
         </span>
       </div>
 
