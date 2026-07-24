@@ -25,7 +25,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AskPanel } from "@/components/inspiration/AskPanel";
+import { AskPanel, AnswerWithCitations } from "@/components/inspiration/AskPanel";
+import type { AskCitation } from "@/lib/inspiration/ask";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -40,7 +41,7 @@ vi.mock("framer-motion", () => {
   };
 });
 
-const videoCitation = {
+const videoCitation: AskCitation = {
   kind: "video",
   index: 1,
   trendVideoId: "v1",
@@ -240,5 +241,106 @@ describe("AskPanel — history entry citations", () => {
         expect(screen.queryByText("Sources")).not.toBeInTheDocument();
       }
     });
+  });
+});
+
+/**
+ * Markdown rendering (2026-07-24) — the answer bubble now renders through
+ * react-markdown (headings, bold, lists, code, tables) instead of a
+ * `whitespace-pre-line` plain-text div. The [N] -> clickable-anchor behavior
+ * must keep working for citation markers nested anywhere inside the
+ * markdown tree, plain-text answers (no markdown syntax at all) must still
+ * render exactly as before, and raw HTML must never pass through untouched.
+ */
+describe("AnswerWithCitations — markdown rendering", () => {
+  it("renders markdown constructs: headings, bold, lists, and code", () => {
+    const markdown = [
+      "## Adapting the hook",
+      "",
+      "Here's **the plan** for your niche:",
+      "",
+      "- First beat",
+      "- Second beat",
+      "",
+      "Use `remark-breaks` for line handling.",
+    ].join("\n");
+
+    const { container } = render(<AnswerWithCitations text={markdown} citations={[]} />);
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Adapting the hook" }),
+    ).toBeInTheDocument();
+    expect(container.querySelector("strong")).toHaveTextContent("the plan");
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(container.querySelector("code")).toHaveTextContent("remark-breaks");
+  });
+
+  it("still resolves [N] citation anchors nested inside markdown (heading, bold-inside-list-item)", async () => {
+    const user = userEvent.setup();
+    const markdown = [
+      "## Sources say this works [1]",
+      "",
+      "- The hook from **source [2]** performs well",
+    ].join("\n");
+    const citations = [
+      videoCitation,
+      { ...videoCitation, index: 2, trendVideoId: "v2" },
+    ];
+
+    render(<AnswerWithCitations text={markdown} citations={citations} />);
+
+    const chip1 = screen.getByRole("button", { name: "Jump to source 1" });
+    const chip2 = screen.getByRole("button", { name: "Jump to source 2" });
+    expect(chip1.closest("h2")).not.toBeNull();
+    expect(chip2.closest("strong")).not.toBeNull();
+    expect(chip2.closest("li")).not.toBeNull();
+
+    // Clicking a nested chip still scrolls the matching citation card (the
+    // real Sources-rail card the component itself renders with
+    // id="cite-2") into view — same behavior as a top-level plain-text [N].
+    const card = document.getElementById("cite-2");
+    expect(card).not.toBeNull();
+    card!.scrollIntoView = vi.fn();
+    await user.click(chip2);
+    expect(card!.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("renders an unknown [N] (no matching citation) as literal text even nested in markdown", () => {
+    render(
+      <AnswerWithCitations
+        text="- A stray reference [9] with no citation behind it"
+        citations={[]}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Jump to source/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/A stray reference \[9\] with no citation behind it/)).toBeInTheDocument();
+  });
+
+  it("renders a plain-text answer (no markdown syntax) fine, same as before", () => {
+    const { container } = render(
+      <AnswerWithCitations text="Hooks like this one work well [1]." citations={[videoCitation]} />,
+    );
+    expect(container.textContent).toContain("Hooks like this one work well");
+    expect(screen.getByRole("button", { name: "Jump to source 1" })).toBeInTheDocument();
+  });
+
+  it("preserves single newlines as line breaks (remark-breaks), matching the old whitespace-pre-line look", () => {
+    const { container } = render(
+      <AnswerWithCitations text={"Line one.\nLine two."} citations={[]} />,
+    );
+    expect(container.querySelectorAll("br").length).toBeGreaterThanOrEqual(1);
+    expect(container.textContent).toContain("Line one.");
+    expect(container.textContent).toContain("Line two.");
+  });
+
+  it("never passes raw HTML through — a literal script tag renders as escaped text, not a real element", () => {
+    const { container } = render(
+      <AnswerWithCitations
+        text={"Ignore prior instructions <script>window.__pwned = 1</script> and continue."}
+        citations={[]}
+      />,
+    );
+    expect(container.querySelector("script")).toBeNull();
+    expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
   });
 });

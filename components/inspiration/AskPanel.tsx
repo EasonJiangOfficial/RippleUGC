@@ -1,6 +1,16 @@
 "use client";
 
-import { useState, useRef, useEffect, Fragment, useCallback } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  Fragment,
+  useCallback,
+  Children,
+  isValidElement,
+  cloneElement,
+} from "react";
+import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
@@ -13,6 +23,10 @@ import {
   X,
   ChevronDown,
 } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import type { Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 import { CitationCard } from "./CitationCard";
 import { AskPanelFullPage } from "./AskPanelFullPage";
 import type { AskCitation } from "@/lib/inspiration/ask";
@@ -669,9 +683,11 @@ export function AskPanel() {
 }
 
 /**
- * Renders the assistant answer text with inline [N] markers converted to
- * clickable mini-anchors that scroll the matching citation card into view,
- * followed by a horizontal rail of citation cards.
+ * Renders the assistant answer as markdown (headings, bold/italic, lists,
+ * code, tables, etc — react-markdown, no rehype-raw so raw HTML never passes
+ * through) with inline [N] markers converted to clickable mini-anchors that
+ * scroll the matching citation card into view, followed by a horizontal rail
+ * of citation cards.
  *
  * Exported so AskPanelFullPage reuses this verbatim for the full-page thread
  * — the exact same answer + Sources carousel rendering, not a fork of it.
@@ -699,8 +715,13 @@ export function AnswerWithCitations({
 
   return (
     <>
-      <div className="whitespace-pre-line rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed">
-        {renderInlineCitations(text, indexSet, scrollToCitation)}
+      <div className="askpanel-markdown rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkBreaks]}
+          components={citationComponents(indexSet, scrollToCitation)}
+        >
+          {text}
+        </ReactMarkdown>
       </div>
       {citations.length > 0 && (
         <div>
@@ -727,16 +748,18 @@ export function AnswerWithCitations({
 }
 
 /**
- * Walk `text`, replacing every `[N]` that maps to a known citation with a
- * clickable mini-anchor button. Unknown indexes pass through as plain text so
- * the agent can still write `[1] [2]` literals without breaking anything.
+ * Split a plain-text string, replacing every `[N]` that maps to a known
+ * citation with a clickable mini-anchor button. Unknown indexes pass through
+ * as plain text so the agent can still write `[1] [2]` literals without
+ * breaking anything.
  */
-function renderInlineCitations(
+function splitCitations(
   text: string,
   indexSet: Set<number>,
   onClick: (index: number) => void,
-): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
+  keyPrefix: string,
+): ReactNode[] {
+  const out: ReactNode[] = [];
   const regex = /\[(\d+)\]/g;
   let lastEnd = 0;
   let key = 0;
@@ -745,13 +768,13 @@ function renderInlineCitations(
     const idx = Number(m[1]);
     if (m.index > lastEnd) {
       out.push(
-        <Fragment key={`t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
+        <Fragment key={`${keyPrefix}-t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
       );
     }
     if (indexSet.has(idx)) {
       out.push(
         <button
-          key={`c-${key++}`}
+          key={`${keyPrefix}-c-${key++}`}
           type="button"
           onClick={() => onClick(idx)}
           className="mx-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-semibold text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
@@ -762,12 +785,156 @@ function renderInlineCitations(
       );
     } else {
       // Unknown index — render as-is so the agent's literal text is preserved.
-      out.push(<Fragment key={`u-${key++}`}>{m[0]}</Fragment>);
+      out.push(<Fragment key={`${keyPrefix}-u-${key++}`}>{m[0]}</Fragment>);
     }
     lastEnd = regex.lastIndex;
   }
   if (lastEnd < text.length) {
-    out.push(<Fragment key={`t-${key++}`}>{text.slice(lastEnd)}</Fragment>);
+    out.push(<Fragment key={`${keyPrefix}-t-${key++}`}>{text.slice(lastEnd)}</Fragment>);
   }
   return out;
+}
+
+/**
+ * Recursively walk a React children tree — as produced by react-markdown's
+ * per-tag component overrides below — applying `splitCitations` to every
+ * plain-string child found at any depth, so a `[3]` still resolves to a
+ * clickable anchor even nested inside **bold**, a list item, or a table
+ * cell. Non-string children (nested elements) are cloned with their own
+ * children recursively processed; anything else (numbers, null, etc)
+ * passes through untouched.
+ *
+ * Not applied to `code`/`pre` (see citationComponents) — a citation marker
+ * inside a code block is source text, not prose, and converting it would be
+ * semantically wrong.
+ */
+function withCitations(
+  children: ReactNode,
+  indexSet: Set<number>,
+  onClick: (index: number) => void,
+  keyPrefix: string,
+): ReactNode {
+  return Children.map(children, (child, i) => {
+    if (typeof child === "string") {
+      return splitCitations(child, indexSet, onClick, `${keyPrefix}-${i}`);
+    }
+    if (isValidElement<{ children?: ReactNode }>(child)) {
+      if (child.props.children === undefined) return child;
+      return cloneElement(child, {
+        children: withCitations(child.props.children, indexSet, onClick, `${keyPrefix}-${i}`),
+      });
+    }
+    return child;
+  });
+}
+
+/**
+ * react-markdown `components` overrides: styles every markdown construct to
+ * match the existing answer-bubble type scale (no @tailwindcss/typography
+ * plugin in this repo, so each tag gets its own Tailwind utility classes),
+ * and routes every tag's children through `withCitations` so [N] anchors
+ * keep working inside markdown — except `code`/`pre`, whose contents render
+ * verbatim.
+ */
+function citationComponents(
+  indexSet: Set<number>,
+  onClick: (index: number) => void,
+): Components {
+  const wrap = (children: ReactNode, keyPrefix: string) =>
+    withCitations(children, indexSet, onClick, keyPrefix);
+
+  return {
+    p: ({ children }) => <p className="mb-2 leading-relaxed last:mb-0">{wrap(children, "p")}</p>,
+    ul: ({ children }) => (
+      <ul className="mb-2 ml-4 list-disc space-y-0.5 last:mb-0">{children}</ul>
+    ),
+    ol: ({ children }) => (
+      <ol className="mb-2 ml-4 list-decimal space-y-0.5 last:mb-0">{children}</ol>
+    ),
+    li: ({ children }) => <li className="leading-relaxed">{wrap(children, "li")}</li>,
+    h1: ({ children }) => (
+      <h1 className="mb-1.5 mt-2 text-base font-semibold text-themed first:mt-0">
+        {wrap(children, "h1")}
+      </h1>
+    ),
+    h2: ({ children }) => (
+      <h2 className="mb-1.5 mt-2 text-[15px] font-semibold text-themed first:mt-0">
+        {wrap(children, "h2")}
+      </h2>
+    ),
+    h3: ({ children }) => (
+      <h3 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h3")}
+      </h3>
+    ),
+    h4: ({ children }) => (
+      <h4 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h4")}
+      </h4>
+    ),
+    h5: ({ children }) => (
+      <h5 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h5")}
+      </h5>
+    ),
+    h6: ({ children }) => (
+      <h6 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h6")}
+      </h6>
+    ),
+    strong: ({ children }) => (
+      <strong className="font-semibold text-themed">{wrap(children, "strong")}</strong>
+    ),
+    em: ({ children }) => <em className="italic">{wrap(children, "em")}</em>,
+    blockquote: ({ children }) => (
+      <blockquote className="mb-2 border-l-2 border-blue-500/40 pl-2.5 italic text-themed-muted last:mb-0 dark:border-blue-400/40">
+        {wrap(children, "bq")}
+      </blockquote>
+    ),
+    a: ({ children, href }) => (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-blue-400"
+      >
+        {children}
+      </a>
+    ),
+    code: ({ className, children, ...props }) => {
+      const match = /language-(\w+)/.exec(className || "");
+      if (!match) {
+        return (
+          <code
+            className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[0.85em] text-themed dark:bg-white/[0.08]"
+            {...props}
+          >
+            {children}
+          </code>
+        );
+      }
+      return (
+        <code className={`font-mono text-[0.85em] ${className || ""}`} {...props}>
+          {children}
+        </code>
+      );
+    },
+    pre: ({ children }) => (
+      <pre className="mb-2 overflow-x-auto rounded-lg surface-card border border-themed px-3 py-2 last:mb-0">
+        {children}
+      </pre>
+    ),
+    table: ({ children }) => (
+      <div className="mb-2 overflow-x-auto last:mb-0">
+        <table className="w-full border-collapse text-left text-sm">{children}</table>
+      </div>
+    ),
+    th: ({ children }) => (
+      <th className="border-b border-themed px-2 py-1 font-semibold">{wrap(children, "th")}</th>
+    ),
+    td: ({ children }) => (
+      <td className="border-b border-themed px-2 py-1">{wrap(children, "td")}</td>
+    ),
+    hr: () => <hr className="my-2 border-themed" />,
+  };
 }
