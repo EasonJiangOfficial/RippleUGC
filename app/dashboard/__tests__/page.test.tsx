@@ -790,9 +790,19 @@ describe("DashboardPage — layout restructure (owner: 'there are still these we
     const engagementHeading = screen.getByText("Engagement");
     const row = engagementHeading.closest(".lg\\:grid-cols-2");
     expect(row).not.toBeNull();
-    // items-start: two cards of different-but-comparable natural height
-    // must never be force-stretched to match each other.
-    expect(row!.className).toContain("items-start");
+    // Default grid stretch (NOT items-start): the "comparable-height"
+    // premise this row was built on turned out stale — EarningsOverTimeCard's
+    // ChartCard shell runs ~60px taller than the plain stat-tile Engagement
+    // card, so items-start visibly misaligned their bottom edges (owner:
+    // "weird spacing gap" around this section). Default stretch matches both
+    // cards to the row's tallest member; the Engagement card fills that
+    // height via its own `h-full` (see below) instead of leaving dead space.
+    expect(row!.className).not.toContain("items-start");
+
+    // The Engagement card's motion.div wrapper stretches to the row height
+    // (h-full) so it actually fills whatever height the grid gives it.
+    const engagementCard = engagementHeading.closest(".h-full");
+    expect(engagementCard).not.toBeNull();
 
     // EarningsOverTimeCard's lazy-loaded slot (stubbed by the next/dynamic
     // mock, same as every other lazy chart on this page) lives INSIDE that

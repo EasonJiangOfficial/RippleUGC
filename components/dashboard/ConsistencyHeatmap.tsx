@@ -9,16 +9,27 @@
  * month labels (matches GitHub). Month labels render above the first
  * column of each month.
  *
- * Mobile: cells are fixed px (not 1fr / aspect-square), so the grid keeps
- * its natural ~52-column width and the overflow-x-auto wrapper scrolls
- * horizontally on a narrow viewport instead of squishing cells into dots.
- * The day-label gutter is a fixed width so 3-letter labels never clip.
+ * Mobile: cells never shrink below a fixed minimum px (not 1fr /
+ * aspect-square), so the grid keeps at least its natural ~52-column width
+ * and the overflow-x-auto wrapper scrolls horizontally on a narrow viewport
+ * instead of squishing cells into dots. The day-label gutter is a fixed
+ * width so 3-letter labels never clip.
+ *
+ * Desktop: cells GROW past that minimum to fill the card's full content
+ * width (owner: the 52-column grid at a fixed 11px left a large dead gap on
+ * the right of the full-width card). A ResizeObserver on the card's content
+ * wrapper measures the available width and the cell size is derived from it
+ * every render — capped so cells don't balloon into oversized squares on
+ * very wide/2xl viewports. Falls back to the fixed minimum (byte-identical
+ * to the pre-fix layout) whenever the width hasn't been measured yet — the
+ * initial paint, and every render in jsdom tests, where ResizeObserver is a
+ * no-op stub (see vitest.setup.ts) and never reports a size.
  *
  * Pure client component — fetches /api/dashboard/posting-consistency
  * (365-day window) once on mount, polls every 5 min so freshly-
  * published posts tint their cell without a manual refresh.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Flame, CalendarDays, Trophy } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -40,17 +51,62 @@ const POLL_MS = 5 * 60 * 1000;
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /**
- * Fixed cell + gap sizing (px). The grid uses these as a *minimum* legible
- * cell size rather than stretching `1fr` columns to fill the card — on a
- * narrow viewport `1fr` columns collapsed the 52-week grid into illegible
- * dots. With fixed-px cells the grid keeps its natural width and the
- * `overflow-x-auto` wrapper lets the user scroll horizontally through the
- * year on mobile while every cell stays a legible square.
+ * Cell + gap sizing (px). MIN_CELL_PX is the legible floor — below it a
+ * narrow viewport would collapse the 52-week grid into illegible dots, so
+ * the computed cell size (see `useMeasuredCellPx` below) never drops under
+ * it; the `overflow-x-auto` wrapper lets the user scroll horizontally
+ * through the year whenever the card is narrower than 52 columns at the
+ * floor size. MAX_CELL_PX caps how large squares grow on a wide card so
+ * they stay proportionate rather than ballooning on 2xl viewports. GAP_PX
+ * stays fixed at every size — only the cell itself scales.
  */
-const CELL_PX = 11;
+const MIN_CELL_PX = 11;
+const MAX_CELL_PX = 18;
 const GAP_PX = 3;
 /** Day-label gutter — wide enough for 3-letter labels (Mon/Wed/Fri). */
 const LABEL_COL_PX = 30;
+
+/**
+ * Measures the card's available content width (via ResizeObserver on the
+ * returned ref) and derives the cell px that makes `columns` week-columns
+ * exactly fill it, clamped to [MIN_CELL_PX, MAX_CELL_PX]. Returns
+ * MIN_CELL_PX — the pre-fix fixed size — until a real measurement lands,
+ * which covers both the very first paint and every jsdom test render (the
+ * shared ResizeObserver stub never invokes its callback).
+ */
+function useMeasuredCellPx(columns: number) {
+  // A callback ref (not a plain ref object read inside a mount-only effect):
+  // the measured div only enters the DOM once `data` has loaded (it's inside
+  // the `data ? (...) : null` branch below), which is AFTER this hook's own
+  // first render. A `useEffect(..., [])` reading `ref.current` on mount would
+  // see `null` and never re-run once the div actually appears. The callback
+  // ref fires exactly when React attaches (or detaches) the node, whichever
+  // render that happens on, so the observer always gets set up.
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const measureRef = useCallback((el: HTMLDivElement | null) => {
+    setNode(el);
+  }, []);
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    if (!node) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w) setWidth(w);
+    });
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [node]);
+
+  const cellPx = useMemo(() => {
+    if (columns <= 0 || width <= 0) return MIN_CELL_PX;
+    const available = width - LABEL_COL_PX - GAP_PX - (columns - 1) * GAP_PX;
+    const raw = Math.floor(available / columns);
+    return Math.min(MAX_CELL_PX, Math.max(MIN_CELL_PX, raw));
+  }, [width, columns]);
+
+  return { measureRef, cellPx };
+}
 
 function intensityClass(count: number): string {
   if (count === 0) {
@@ -137,6 +193,9 @@ export function ConsistencyHeatmap() {
     () => (data ? groupIntoWeeks(data.days) : []),
     [data],
   );
+  // Cells grow to fill the card's measured width (floor MIN_CELL_PX, cap
+  // MAX_CELL_PX) — see useMeasuredCellPx's doc comment.
+  const { measureRef, cellPx } = useMeasuredCellPx(weeks.length);
 
   // Month labels above the grid — one label at the first week-column
   // whose first non-null day lands in a new month.
@@ -204,12 +263,18 @@ export function ConsistencyHeatmap() {
         <div className="text-center py-8 text-xs text-themed-dim">{error}</div>
       ) : data ? (
         <div
+          ref={measureRef}
           data-testid="heatmap-scroll"
           className="overflow-x-auto pb-1"
         >
+          {/* This block-level container reports the CARD's full available
+              width (its own layout width doesn't shrink to the inline-block
+              content below, even though overflow-x-auto lets that content
+              overflow/scroll past it on a narrow viewport) — exactly the
+              width useMeasuredCellPx needs to size cellPx from. */}
           <div className="inline-block">
             {/* Month-label row, aligned to the day-label gutter on the left.
-                Fixed-px columns (CELL_PX) keep every column the same width as
+                Fixed-px columns (cellPx) keep every column the same width as
                 the grid below so labels line up regardless of viewport. */}
             <div className="flex">
               <div
@@ -219,7 +284,7 @@ export function ConsistencyHeatmap() {
               <div
                 className="grid mb-1.5"
                 style={{
-                  gridTemplateColumns: `repeat(${weeks.length}, ${CELL_PX}px)`,
+                  gridTemplateColumns: `repeat(${weeks.length}, ${cellPx}px)`,
                   gap: GAP_PX,
                 }}
               >
@@ -238,10 +303,12 @@ export function ConsistencyHeatmap() {
             </div>
 
             {/* Day-label column + week columns. Cells are fixed-px squares
-                (CELL_PX) so the grid keeps its natural width — on a narrow
-                viewport the parent's overflow-x-auto scrolls horizontally
-                instead of squishing cells into dots. The label gutter is a
-                fixed width (LABEL_COL_PX) so 3-letter labels never clip. */}
+                (cellPx, floor MIN_CELL_PX/cap MAX_CELL_PX — see
+                useMeasuredCellPx) so the grid never falls back to
+                collapsible 1fr columns — on a narrow viewport the parent's
+                overflow-x-auto scrolls horizontally instead of squishing
+                cells into dots. The label gutter is a fixed width
+                (LABEL_COL_PX) so 3-letter labels never clip. */}
             <div className="flex" style={{ gap: GAP_PX }}>
               {/* Day-label column */}
               <div
@@ -253,7 +320,7 @@ export function ConsistencyHeatmap() {
                     key={d}
                     className="text-[10px] text-themed-dim flex items-center whitespace-nowrap"
                     style={{
-                      height: CELL_PX,
+                      height: cellPx,
                       visibility: i % 2 === 1 ? "visible" : "hidden",
                     }}
                   >
@@ -265,8 +332,8 @@ export function ConsistencyHeatmap() {
               <div
                 className="grid"
                 style={{
-                  gridTemplateColumns: `repeat(${weeks.length}, ${CELL_PX}px)`,
-                  gridTemplateRows: `repeat(7, ${CELL_PX}px)`,
+                  gridTemplateColumns: `repeat(${weeks.length}, ${cellPx}px)`,
+                  gridTemplateRows: `repeat(7, ${cellPx}px)`,
                   gridAutoFlow: "column",
                   gap: GAP_PX,
                 }}
@@ -308,6 +375,7 @@ export function ConsistencyHeatmap() {
           </div>
         </div>
       ) : null}
+
     </Card>
   );
 }

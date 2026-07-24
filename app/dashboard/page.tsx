@@ -960,24 +960,32 @@ export default function DashboardPage() {
         <ConsistencyHeatmap />
       </motion.div>
 
-      {/* ── Engagement & earnings — two comparable-height "totals so far"
-          cards, side by side. Engagement already shows an Earnings tile
-          itself, so pairing the number with its own trend line is the
-          natural read; unlike the platform-mix charts (fixed 280px body),
-          neither card here is forced to match a much taller sibling. ── */}
+      {/* ── Engagement & earnings — two "totals so far" cards, side by side.
+          Engagement already shows an Earnings tile itself, so pairing the
+          number with its own trend line is the natural read. `items-start`
+          previously left them at their own natural heights — the visual-
+          polish pass (owner: "weird spacing gap" around this section)
+          found that assumption was stale: EarningsOverTimeCard's ChartCard
+          shell (icon-chip header + fixed 220px body) runs ~60px taller than
+          the plain stat-tile Engagement card, so `items-start` visibly
+          misaligned their bottom edges. Default grid stretch (no
+          `items-start`) + `h-full` on the Engagement card matches them;
+          `content-center` on its tile grid centers the tiles in the extra
+          height instead of leaving dead space under them. ── */}
       <div className="space-y-5">
         <SectionHeading eyebrow="Performance" title="Engagement & earnings" />
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <motion.div
+            className="h-full"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.05 }}
           >
-            <Card className="p-5">
+            <Card className="p-5 h-full flex flex-col">
               <h2 className="text-sm font-semibold text-themed mb-4">
                 Engagement
               </h2>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 flex-1 content-center">
                 <div className="surface-secondary p-3 rounded-lg min-w-0">
                   <div className="flex items-center gap-1.5 mb-1">
                     <Eye className="h-3.5 w-3.5 text-themed-dim shrink-0" />

@@ -64,8 +64,8 @@ import {
   ChartCard,
   ChartEmpty,
   Donut,
-  PLATFORM_COLORS,
   PLATFORM_LABELS,
+  PLATFORM_ORDER,
   axisTick,
   chartTooltipStyle,
   chartTooltipItemStyle,
@@ -227,13 +227,25 @@ export function CreatorAnalyticsBands() {
     (s, p) => s + p.views,
     0,
   );
+  // Donut slice color: the brand-per-platform `PLATFORM_COLORS` (pink IG /
+  // teal TikTok / red YouTube / blue Facebook) is deliberately kept on the
+  // brand/community dashboards — those need platform brand-recognition at a
+  // glance. The CREATOR dashboard's own analytics (owner directive) instead
+  // stay on-palette: every slice is a shade from the SAME brand-blue ramp
+  // (`seqColor`/`--chart-N`, already used for the view-distribution bars
+  // below), keyed off `PLATFORM_ORDER` so a given platform gets the same
+  // blue tint in both donuts. Only this file's color choice changes —
+  // `PLATFORM_LABELS`/`PLATFORM_COLORS` and every other consumer of
+  // chart-kit's platform palette are untouched.
+  const platformBlue = (platform: (typeof PLATFORM_ORDER)[number]) =>
+    seqColor(PLATFORM_ORDER.indexOf(platform));
   const viewSlices: DonutSlice[] = content.platformViews
     .filter((p) => p.views > 0)
     .map((p) => ({
       id: p.platform,
       label: PLATFORM_LABELS[p.platform],
       value: p.views,
-      color: PLATFORM_COLORS[p.platform],
+      color: platformBlue(p.platform),
     }));
   const videoSlices: DonutSlice[] = (content.platformVideos ?? [])
     .filter((p) => p.videos > 0)
@@ -241,7 +253,7 @@ export function CreatorAnalyticsBands() {
       id: p.platform,
       label: PLATFORM_LABELS[p.platform],
       value: p.videos,
-      color: PLATFORM_COLORS[p.platform],
+      color: platformBlue(p.platform),
     }));
   const histData = content.viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = content.viewDistribution.every((b) => b.count === 0);
