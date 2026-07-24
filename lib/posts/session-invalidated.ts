@@ -33,8 +33,25 @@ export interface PostLogLike {
 // match on the stable suffix rather than the full sentence. `user['’]s`
 // tolerates both straight and curly apostrophes since we don't control which
 // one Meta's API emits.
-const SESSION_INVALIDATED =
-  /session has been invalidated|error validating access token|permission (?:was |has been )?revoked|confirm your identity|permission\(s\) must be granted|before impersonating a user['’]s page/i;
+//
+// Kept as its own named pattern (rather than inlined into SESSION_INVALIDATED
+// below) so callers that need to tell "session expired" apart from "Page
+// permissions never granted" — e.g. the post-detail reconnect banner, which
+// names the actual fix (approve ALL requested permissions) for this class —
+// can match on it directly instead of re-deriving/duplicating the regex.
+const NEVER_GRANTED_PAGE_PERMISSION =
+  /permission\(s\) must be granted|before impersonating a user['’]s page/i;
+
+const SESSION_INVALIDATED = new RegExp(
+  [
+    "session has been invalidated",
+    "error validating access token",
+    "permission (?:was |has been )?revoked",
+    "confirm your identity",
+    NEVER_GRANTED_PAGE_PERMISSION.source,
+  ].join("|"),
+  "i",
+);
 
 // TikTok's dead-refresh-token shape (recon 2026-07-11: 7x in 48h for
 // @spc_T328PgqXW49u). Kept as its own regex — different platform, different
@@ -46,6 +63,13 @@ const TIKTOK_REFRESH_TOKEN_DEAD = /refresh token is invalid or expired/i;
 
 export function isSessionInvalidatedMessage(message: string): boolean {
   return SESSION_INVALIDATED.test(message);
+}
+
+/** True for the never-granted-Page-permission Meta shape specifically (a
+ * subset of isSessionInvalidatedMessage) — the account's token is valid but
+ * the creator never granted the Page permissions PFM needs to post. */
+export function isNeverGrantedPagePermissionMessage(message: string): boolean {
+  return NEVER_GRANTED_PAGE_PERMISSION.test(message);
 }
 
 export function isTikTokRefreshTokenDeadMessage(message: string): boolean {
@@ -71,6 +95,18 @@ export function isHardCredentialFailureMessage(message: string): boolean {
 
 export function postNeedsAccountReconnect(logs: readonly PostLogLike[]): boolean {
   return logs.some((l) => l.level === "ERROR" && isSessionInvalidatedMessage(l.message));
+}
+
+/** True when a reconnect-worthy ERROR log is specifically the never-granted-
+ * Page-permission Meta shape — lets the reconnect banner pick copy that names
+ * the actual fix (approve ALL requested permissions) instead of the generic
+ * "session expired" wording. */
+export function postHasNeverGrantedPagePermissionFailure(
+  logs: readonly PostLogLike[],
+): boolean {
+  return logs.some(
+    (l) => l.level === "ERROR" && isNeverGrantedPagePermissionMessage(l.message),
+  );
 }
 
 /** Platforms mentioned in recovery logs for a session-invalidated failure. */
