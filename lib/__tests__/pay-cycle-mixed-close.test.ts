@@ -106,6 +106,9 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   payCycleFunding: { findUnique: vi.fn() },
+  // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+  // exclusion check; inert here (no test sets escrowEnabled on `user`).
+  escrowReservation: { findUnique: vi.fn(async () => null) },
   brandMembership: { findMany: vi.fn() },
   payoutDispatch: {
     create: vi.fn(),

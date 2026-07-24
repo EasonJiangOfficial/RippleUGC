@@ -33,6 +33,10 @@ const tx = vi.hoisted(() => ({
   postTarget: {
     count: vi.fn(),
   },
+  // Escrow epic (U3 round 2, M13/M20/L3).
+  escrowReservation: {
+    count: vi.fn(),
+  },
   campaign: {
     delete: vi.fn(),
   },
@@ -60,6 +64,9 @@ beforeEach(() => {
   tx.unifiedVideo.deleteMany.mockResolvedValue({ count: 0 });
   // No in-flight publishing target by default.
   tx.postTarget.count.mockResolvedValue(0);
+  // Escrow epic (U3 round 2): no OPEN reservation on any of this campaign's
+  // pay cycles by default.
+  tx.escrowReservation.count.mockResolvedValue(0);
   tx.campaign.delete.mockResolvedValue({ id: CAMPAIGN_ID });
 });
 
@@ -228,6 +235,28 @@ describe("dissolveCampaign", () => {
         where: expect.objectContaining({ status: "PUBLISHING" }),
       }),
     );
+    expect(tx.campaign.delete).toHaveBeenCalledOnce();
+  });
+
+  it("aborts (CampaignDeleteBlockedError) when a pay cycle has an OPEN escrow reservation", async () => {
+    tx.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+    tx.escrowReservation.count.mockResolvedValue(1);
+
+    await expect(dissolveCampaign(CAMPAIGN_ID)).rejects.toBeInstanceOf(
+      CampaignDeleteBlockedError,
+    );
+    expect(tx.escrowReservation.count).toHaveBeenCalledWith({
+      where: { status: "OPEN", payCycle: { campaignId: CAMPAIGN_ID } },
+    });
+    expect(tx.campaign.delete).not.toHaveBeenCalled();
+  });
+
+  it("proceeds when the campaign's pay cycles have no OPEN reservation", async () => {
+    tx.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+    tx.escrowReservation.count.mockResolvedValue(0);
+
+    await dissolveCampaign(CAMPAIGN_ID);
+
     expect(tx.campaign.delete).toHaveBeenCalledOnce();
   });
 

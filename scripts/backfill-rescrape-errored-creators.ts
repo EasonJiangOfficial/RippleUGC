@@ -37,14 +37,13 @@
  *   - active RapidAPI subscriptions to:
  *       • instagram-looter2       (Instagram creators)
  *       • tiktok-api23            (TikTok creators)
- *   - SCRAPE_PROXY_URL (ideally)  — Instagram blocks datacenter IPs; without a
- *                                   residential/mobile proxy IG scrapes 429 /
- *                                   return empty even with a valid key.
  *   - DATABASE_URL                — the Postgres the daily sync writes to.
  *
- * Run it against the SAME environment the worker uses (e.g. Railway), not a
- * laptop missing the proxy — otherwise you've spent API calls re-confirming
- * the failure.
+ * Both scrape paths are unproxied RapidAPI providers (the IPRoyal
+ * residential proxy this doc previously recommended for Instagram was
+ * removed — it was out of credit and the proxied fallback strategies that
+ * used it are gone; see lib/scrape/instagram-inspiration.ts's module doc).
+ * Run it against the SAME environment the worker uses (e.g. Railway).
  *
  * Usage
  * ─────

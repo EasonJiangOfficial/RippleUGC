@@ -39,8 +39,6 @@ vi.mock("axios", async () => {
   };
 });
 
-vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
-
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {

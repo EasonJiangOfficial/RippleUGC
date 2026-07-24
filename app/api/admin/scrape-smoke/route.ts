@@ -2,11 +2,11 @@
  * GET /api/admin/scrape-smoke?platform=tiktok|instagram&username=<handle>&limit=<n>
  *
  * Admin-only diagnostic endpoint. Runs the same scraper code paths the
- * worker uses (yt-dlp / RapidAPI / HTML / web API for TikTok; looter2
- * /reels + /user-feeds for Instagram) on a single account and reports
- * what worked, sample metadata, and timing. Useful for confirming
- * production env vars (RAPIDAPI_KEY etc.) are wired correctly on the
- * Vercel + Railway environments without dropping into the worker logs.
+ * worker uses (RapidAPI tiktok-api23 for TikTok; looter2 /reels +
+ * /user-feeds for Instagram) on a single account and reports what worked,
+ * sample metadata, and timing. Useful for confirming production env vars
+ * (RAPIDAPI_KEY etc.) are wired correctly on the Vercel + Railway
+ * environments without dropping into the worker logs.
  *
  * Safe-by-default:
  *   - Admin-only (requireAdmin throws 403 for non-ADMIN sessions).
@@ -50,7 +50,6 @@ interface SmokeResult {
   readonly envHints: {
     readonly hasRapidApiKey: boolean;
     readonly hasLooter2Key: boolean;
-    readonly hasScrapeProxy: boolean;
   };
 }
 
@@ -77,9 +76,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const envHints = {
     hasRapidApiKey: Boolean(process.env.RAPIDAPI_KEY),
     hasLooter2Key: Boolean(process.env.LOOTER2_RAPIDAPI_KEY),
-    hasScrapeProxy: Boolean(
-      process.env.SCRAPE_PROXY_URL || process.env.SCRAPE_PROXY_URLS,
-    ),
   };
 
   const start = Date.now();
