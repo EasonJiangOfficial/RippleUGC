@@ -97,14 +97,34 @@ export function TrendingFormatsSection({
   // Back to page 1 whenever the underlying list (a fetch, e.g. a niche
   // change) or the recency-window filter changes — a stale page index would
   // otherwise either show a mismatched slice or fall past the new last page.
-  useEffect(() => {
+  //
+  // Deliberately NOT a `useEffect(() => setPageIndex(0), [formats,
+  // recencyWindow])`: an effect resets pageIndex in a SEPARATE commit, one
+  // render tick after the new list/filter lands. For that one intervening
+  // commit the DOM renders the NEW list sliced at the STALE page index — e.g.
+  // switching from a 12-item niche on page 2 to an 8-item niche briefly
+  // renders items 6-8 instead of 1-5. Harmless in a live browser (one dropped
+  // frame), but it is a genuine extra effect-scheduling round trip, and under
+  // CI's full-suite CPU contention that round trip is what stretched
+  // real-clock findBy*/waitFor calls past their timeout (see the test
+  // file's header comment for the repro). Resetting here — during render,
+  // following React's
+  // documented "adjust state when a prop changes" pattern — lands the reset
+  // in the SAME commit as the triggering change: no stale-page flash, no
+  // extra effect round trip for anything to race.
+  const [pageResetFor, setPageResetFor] = useState({
+    formats,
+    window: recencyWindow,
+  });
+  if (pageResetFor.formats !== formats || pageResetFor.window !== recencyWindow) {
+    setPageResetFor({ formats, window: recencyWindow });
     setPageIndex(0);
-  }, [formats, recencyWindow]);
+  }
 
   const pageCount = Math.max(1, Math.ceil(visibleFormats.length / PAGE_SIZE));
-  // Clamped defensively — the reset effect above already keeps this in
-  // range, but a shrinking list mid-render (e.g. a fast double-click) must
-  // never index past the end.
+  // Clamped defensively — the reset above already keeps this in range, but a
+  // shrinking list mid-render (e.g. a fast double-click) must never index
+  // past the end.
   const clampedPageIndex = Math.min(pageIndex, pageCount - 1);
   const pageStart = clampedPageIndex * PAGE_SIZE;
   const pageFormats = visibleFormats.slice(pageStart, pageStart + PAGE_SIZE);
