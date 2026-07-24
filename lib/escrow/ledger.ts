@@ -99,6 +99,7 @@ import { prisma } from "@/lib/prisma";
 import {
   EscrowAccountFrozenError,
   EscrowAccountNotFoundError,
+  EscrowAmountTooLargeError,
   EscrowConsumptionMismatchError,
   EscrowInvariantViolationError,
   IdempotencyPayloadMismatchError,
@@ -115,6 +116,7 @@ import {
   acquireEscrowAccountLock,
   ESCROW_TX_OPTIONS,
   isUniqueConstraintError,
+  MAX_ESCROW_AMOUNT_CENTS,
   type PrismaTx,
 } from "@/lib/escrow/tx";
 
@@ -169,6 +171,11 @@ function validateEntryShape(input: PostLedgerEntryInput): void {
     throw new InvalidLedgerEntryError(
       `amountCents must be a non-zero integer, got ${input.amountCents}`,
     );
+  }
+  // Round 3 (P0 suite #10/M8): reject BEFORE any read/write — see
+  // lib/escrow/tx.ts's MAX_ESCROW_AMOUNT_CENTS doc comment.
+  if (Math.abs(input.amountCents) > MAX_ESCROW_AMOUNT_CENTS) {
+    throw new EscrowAmountTooLargeError(input.amountCents, MAX_ESCROW_AMOUNT_CENTS);
   }
   switch (input.type) {
     case "DEPOSIT":
