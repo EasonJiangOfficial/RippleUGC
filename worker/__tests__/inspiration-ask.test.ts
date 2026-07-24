@@ -76,13 +76,44 @@ vi.mock("@/lib/queue", () => ({
   inspirationAskQueue: { add: vi.fn() },
 }));
 
+const buildAskUserPromptMock = vi.hoisted(() => vi.fn(() => "user prompt"));
+const classifyAskModelTierMock = vi.hoisted(() =>
+  vi.fn(() => "generative" as "generative" | "lookup"),
+);
 vi.mock("@/lib/inspiration/ask", () => ({
   buildAskSystemPrompt: vi.fn(() => "system prompt"),
-  buildAskUserPrompt: vi.fn(() => "user prompt"),
+  buildAskUserPrompt: buildAskUserPromptMock,
+  classifyAskModelTier: classifyAskModelTierMock,
 }));
 
+interface FakeUserVideoItem {
+  url: string;
+  cached: boolean;
+}
+interface FakeUserVideoFailure {
+  url: string;
+  reason: string;
+}
+const askLinksMock = vi.hoisted(() => ({
+  resolveUserVideoLinks: vi.fn(
+    async (): Promise<{
+      items: FakeUserVideoItem[];
+      failures: FakeUserVideoFailure[];
+    }> => ({ items: [], failures: [] }),
+  ),
+  formatUserVideoBlock: vi.fn(
+    (item: { url: string }, i: number) => `[Provided video ${i}] ${item.url}`,
+  ),
+  buildLinkNote: vi.fn(() => null as string | null),
+}));
+vi.mock("@/lib/inspiration/ask-links", () => askLinksMock);
+
+const buildInspirationAskChildEnvMock = vi.hoisted(() =>
+  vi.fn((sourceEnv: NodeJS.ProcessEnv) => ({ ...sourceEnv })),
+);
 vi.mock("@/lib/claude/child-env", () => ({
   buildClaudeChildEnv: vi.fn(() => ({})),
+  buildInspirationAskChildEnv: buildInspirationAskChildEnvMock,
 }));
 
 // child_process — the actual Claude CLI spawn + the `ensureClaudeCli`
@@ -238,5 +269,227 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     // Explicit negative assertion: no citations key anywhere in the call.
     const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
     expect(Object.keys(updateCall.data)).not.toContain("citations");
+  });
+
+  describe("model pin + routing (2026-07-23 owner directive)", () => {
+    async function runOnce(
+      question: string,
+      tier: "generative" | "lookup",
+      askQueryId = "ask-4",
+    ) {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      classifyAskModelTierMock.mockReturnValueOnce(tier);
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: askQueryId,
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnSyncMock.mockReturnValue({
+        stdout: "Answer.",
+        stderr: "",
+        status: 0,
+        error: undefined,
+      });
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: `job-${askQueryId}`,
+        data: { askQueryId, question, context: { videoBlocks: [] } },
+      });
+    }
+
+    it("pins the CLI invocation with an explicit --model flag", async () => {
+      await runOnce("What hooks work?", "generative");
+
+      expect(spawnSyncMock).toHaveBeenCalledTimes(1);
+      const [bin, args] = spawnSyncMock.mock.calls[0];
+      expect(bin).toBe("claude");
+      const modelFlagIndex = args.indexOf("--model");
+      expect(modelFlagIndex).toBeGreaterThan(-1);
+      // A real, resolvable model value — never left to the CLI's own default.
+      expect(typeof args[modelFlagIndex + 1]).toBe("string");
+      expect(args[modelFlagIndex + 1].length).toBeGreaterThan(0);
+    });
+
+    it("routes a GENERATIVE-tier ask to the Sonnet model id", async () => {
+      await runOnce("How can I adapt this hook for my niche?", "generative");
+      const args = spawnSyncMock.mock.calls[0][1];
+      expect(args[args.indexOf("--model") + 1]).toBe("claude-sonnet-5");
+    });
+
+    it("routes a LOOKUP-tier ask to the Haiku model id", async () => {
+      await runOnce("What's trending this week?", "lookup");
+      const args = spawnSyncMock.mock.calls[0][1];
+      expect(args[args.indexOf("--model") + 1]).toBe(
+        "claude-haiku-4-5-20251001",
+      );
+    });
+
+    it("classifies with hasVideoLinks derived from the job's videoUrls", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-5b",
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnSyncMock.mockReturnValue({
+        stdout: "Answer.",
+        stderr: "",
+        status: 0,
+        error: undefined,
+      });
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-5b",
+        data: {
+          askQueryId: "ask-5b",
+          question: "What's trending?",
+          context: { videoBlocks: [] },
+          videoUrls: ["https://www.tiktok.com/@a/video/1"],
+        },
+      });
+
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "What's trending?",
+        { hasVideoLinks: true },
+      );
+    });
+  });
+
+  describe("metered API billing isolation (2026-07-23 owner directive)", () => {
+    it("builds the spawn env via buildInspirationAskChildEnv(process.env) — never touches process.env itself", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-6",
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnSyncMock.mockReturnValue({
+        stdout: "Answer.",
+        stderr: "",
+        status: 0,
+        error: undefined,
+      });
+      const processEnvSnapshot = { ...process.env };
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-6",
+        data: {
+          askQueryId: "ask-6",
+          question: "What hooks work?",
+          context: { videoBlocks: [] },
+        },
+      });
+
+      expect(buildInspirationAskChildEnvMock).toHaveBeenCalledWith(process.env);
+      const spawnOpts = spawnSyncMock.mock.calls[0][2];
+      expect(spawnOpts.env).toBe(
+        buildInspirationAskChildEnvMock.mock.results[0].value,
+      );
+      // The real global process.env is never mutated by this call.
+      expect(process.env).toEqual(processEnvSnapshot);
+    });
+  });
+
+  describe("user-provided video links (owner: not limited to the corpus)", () => {
+    beforeEach(() => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-5",
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnSyncMock.mockReturnValue({
+        stdout: "Answer grounded in the pasted video.",
+        stderr: "",
+        status: 0,
+        error: undefined,
+      });
+    });
+
+    it("does not call resolveUserVideoLinks when no links were detected", async () => {
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: "job-5",
+        data: {
+          askQueryId: "ask-5",
+          question: "What hooks work?",
+          context: { videoBlocks: ["[1] a video"] },
+        },
+      });
+      expect(askLinksMock.resolveUserVideoLinks).not.toHaveBeenCalled();
+    });
+
+    it("resolves video links, threads their blocks into the prompt, and appends the link note", async () => {
+      askLinksMock.resolveUserVideoLinks.mockResolvedValueOnce({
+        items: [{ url: "https://www.tiktok.com/@a/video/1", cached: false }],
+        failures: [{ url: "https://youtu.be/bad", reason: "private video" }],
+      });
+      askLinksMock.buildLinkNote.mockReturnValueOnce(
+        "Note: 1 provided link could not be processed:\n- https://youtu.be/bad — private video",
+      );
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-5",
+        data: {
+          askQueryId: "ask-5",
+          question: "What do you make of https://www.tiktok.com/@a/video/1 ?",
+          context: { videoBlocks: [] },
+          videoUrls: [
+            "https://www.tiktok.com/@a/video/1",
+            "https://youtu.be/bad",
+          ],
+          excessVideoLinkCount: 2,
+        },
+      });
+
+      expect(askLinksMock.resolveUserVideoLinks).toHaveBeenCalledWith([
+        "https://www.tiktok.com/@a/video/1",
+        "https://youtu.be/bad",
+      ]);
+      // The resolved item's formatted block is threaded through as the 3rd
+      // (user-video) arg to buildAskUserPrompt, alongside the corpus blocks.
+      expect(buildAskUserPromptMock).toHaveBeenCalledWith(
+        "What do you make of https://www.tiktok.com/@a/video/1 ?",
+        [],
+        ["[Provided video 1] https://www.tiktok.com/@a/video/1"],
+      );
+      expect(askLinksMock.buildLinkNote).toHaveBeenCalledWith(
+        [{ url: "https://youtu.be/bad", reason: "private video" }],
+        2,
+      );
+      // Deterministic note appended to the persisted answer — never relies on
+      // the model to accurately restate a failure.
+      const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(updateCall.data.answer).toBe(
+        "Answer grounded in the pasted video.\n\nNote: 1 provided link could not be processed:\n- https://youtu.be/bad — private video",
+      );
+    });
+
+    it("persists the raw CLI answer unchanged when there is nothing to note", async () => {
+      askLinksMock.resolveUserVideoLinks.mockResolvedValueOnce({
+        items: [{ url: "https://www.tiktok.com/@a/video/1", cached: true }],
+        failures: [],
+      });
+      askLinksMock.buildLinkNote.mockReturnValueOnce(null);
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-5",
+        data: {
+          askQueryId: "ask-5",
+          question: "What do you make of this?",
+          context: { videoBlocks: [] },
+          videoUrls: ["https://www.tiktok.com/@a/video/1"],
+        },
+      });
+
+      const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(updateCall.data.answer).toBe(
+        "Answer grounded in the pasted video.",
+      );
+    });
   });
 });

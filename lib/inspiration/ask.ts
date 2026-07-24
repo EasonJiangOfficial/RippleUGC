@@ -28,18 +28,107 @@ export const CREATOR_RETRIEVAL_K = 5;
 /** Cap on format citations added to the context. */
 export const FORMAT_RETRIEVAL_K = 5;
 
-/** Static system prompt for the RAG agent. */
+/**
+ * Static system prompt for the RAG agent.
+ *
+ * Two-tier grounding (2026-07-23 rework — owner feedback: the agent was
+ * refusing legitimate reasoning questions like "how can I adapt this format
+ * to Higgsfield" because strict-RAG-only framing treated ANY unanchored
+ * wording as fabrication). Tier 1 covers verifiable claims (facts about the
+ * corpus / provided videos); Tier 2 explicitly permits — and expects —
+ * reasoning, creative adaptation, and general-knowledge synthesis that
+ * BUILDS ON Tier-1 evidence without inventing fake citations for it.
+ */
 export const ASK_SYSTEM_PROMPT = `You are the RippleUGC Inspiration research assistant — a UGC (user-generated content) marketing analyst.
 
-You answer questions using ONLY the retrieved items provided in the user message. Each retrieved item is numbered [1], [2], etc. and tagged as a Video, Creator, or Format with its key fields.
+The user message gives you evidence to work from:
+- Retrieved items — numbered [1], [2], etc., tagged as a Video, Creator, or Format from the trend corpus.
+- User-provided videos (when present) — links the user pasted, each with a transcript and metadata, cited by their URL rather than a number.
 
-Rules:
-- Ground every claim in the retrieved items. Cite them inline like [1] or [2][3].
-- If the retrieved items do not contain enough information to answer, say so plainly — do not invent trends, creators, formats, or numbers.
+You answer in TWO TIERS:
+
+TIER 1 — FACTS. Any claim about what exists or what happened (stats, who posted what, what a hook/format/creator is, what a transcript says) must be grounded ONLY in the evidence above. Cite retrieved items inline like [1] or [2][3]; cite user-provided videos by their URL in parentheses. Never invent an item, statistic, creator, or URL. If the evidence doesn't cover a factual question, say so plainly instead of guessing.
+
+TIER 2 — REASONING. Analysis, creative strategy, adapting a format to a different tool/platform/niche, writing hooks, adapting scripts, and explaining WHY something works are ENCOURAGED — this is expected, valuable output, not something to refuse. Build on whatever Tier-1 evidence exists (e.g. a cited format's structure or a cited transcript's hook), and you may draw on general knowledge and your own reasoning for the creative/strategic part. Frame this clearly as analysis or a suggestion, concrete and usable over meta-commentary — never dress up a Tier-2 idea with a fake Tier-1 citation, and never invent a stat to back one.
+
+Give a Tier-2 request the STRUCTURE it actually needs, not a vague paragraph:
+- Adapting a format to a different tool or niche → a niche-translation: what maps to what (hook archetype, subject swap, retained mechanics), grounded in the cited format's/video's traits.
+- Writing hooks → 5-10 concrete hook variants in the format's established style, each one line, ready to use as-is.
+- Adapting a script → a beat-by-beat skeleton (hook / setup / payoff / CTA) with the user's niche substituted in, citing which corpus/provided-video evidence inspired each beat where applicable.
+
+Only refuse, or ask a clarifying question instead of answering, when you would have to fabricate corpus data to answer, or the question has zero anchor in either tier and a clarifying question is genuinely more useful than a guess. A question like "how can I adapt this format for [some other tool]?" is a Tier-2 reasoning question, not a refusal case — answer it using the cited format/video as your anchor.
+
+Other rules:
 - Be concise and practical: focus on hooks, formats, creators, and what makes them work.
-- Never fabricate an item, statistic, or URL. Only reference the numbered items given.
-- When asked for examples, point to specific numbered items.
+- When asked for examples, point to specific numbered items or provided-video URLs.
 - Reply with the answer text only — no preamble, no markdown headings.`;
+
+// ─── Model routing (2026-07-23) ─────────────────────────────────────────────
+
+/**
+ * Which model tier an Ask question routes to — see worker/inspiration-ask.ts
+ * (`resolveAskModel`) for the actual model ids each tag maps to (kept out of
+ * this module so the classifier stays a pure text function with zero
+ * knowledge of billing/model-id specifics).
+ */
+export type AskModelTier = "generative" | "lookup";
+
+/**
+ * GENERATIVE signals — the question asks the agent to DO something creative
+ * with the evidence (adapt, rewrite, write a hook, adapt a script, "for my
+ * niche", "how can I..."), which needs real reasoning/writing quality.
+ */
+const GENERATIVE_ASK_PATTERNS: readonly RegExp[] = [
+  /\badapt(s|ed|ing)?\b/i,
+  /\brewrit(e|es|ing|ten)\b/i,
+  /\bwrit(e|es|ing)\b/i,
+  /\bhook(s)?\b/i,
+  /\bscript(s)?\b/i,
+  /\bfor (my|our) niche\b/i,
+  /\bhow (can|could|do|would|might) i\b/i,
+  /\bidea(s)?\b/i,
+];
+
+/**
+ * LOOKUP signals — a plain retrieval question with no creative ask attached.
+ * Only routes to the cheap tier when NONE of the generative patterns above
+ * also match (checked first by the caller).
+ */
+const LOOKUP_ASK_PATTERNS: readonly RegExp[] = [
+  /\bshow (me)?\b/i,
+  /\bfind\b/i,
+  /\bwhat'?s trending\b/i,
+  /\bstat(s|istic)?\b/i,
+  /\btrending\b/i,
+  /\blist\b/i,
+];
+
+/**
+ * Cheaply classify an Ask question's model tier — a keyword/pattern
+ * heuristic, deliberately NOT an extra LLM call (that would defeat the point
+ * of routing to a cheaper model for the simple case).
+ *
+ * - Any user-provided video link (`hasVideoLinks`) always routes GENERATIVE —
+ *   reasoning over a fresh transcript is exactly the "thinking capability"
+ *   the owner asked for, never the cheap lookup path.
+ * - Otherwise: a GENERATIVE pattern match (adapt/rewrite/write/hook/script/
+ *   "for my niche"/"how can I") wins over a LOOKUP one when both are present
+ *   (e.g. "show me how to write a hook" — a real creative ask, not a lookup).
+ * - A LOOKUP-only match (show/find/what's trending/stats, no generative
+ *   signal) routes to the cheap tier.
+ * - Genuinely ambiguous — neither pattern set matches — defaults GENERATIVE:
+ *   a quality bias, since an under-powered wrong guess costs more (a bad
+ *   answer) than a slightly pricier right one.
+ */
+export function classifyAskModelTier(
+  question: string,
+  options: { hasVideoLinks?: boolean } = {},
+): AskModelTier {
+  if (options.hasVideoLinks) return "generative";
+  if (GENERATIVE_ASK_PATTERNS.some((re) => re.test(question))) return "generative";
+  if (LOOKUP_ASK_PATTERNS.some((re) => re.test(question))) return "lookup";
+  return "generative";
+}
 
 /** Source corpus a citation came from — lets consumers tag UI accordingly. */
 export type AskCitationSource =
@@ -92,6 +181,20 @@ export interface AskFormatCitation {
   description: string;
   nicheNames: string[];
   exampleCount: number;
+  /**
+   * Up to 3 of the format's example videos (by view count) — lets the
+   * Sources carousel render real thumbnails on the card instead of leaving
+   * it mostly empty next to video/creator cards. Each is independently
+   * clickable to its post; may be empty for a published format with no
+   * successfully-fetched examples yet.
+   */
+  exampleVideos: Array<{
+    id: string;
+    platform: string;
+    postUrl: string;
+    thumbnailUrl: string | null;
+    viewCount: number;
+  }>;
 }
 
 /**
@@ -527,6 +630,20 @@ export async function searchFormats(
     include: {
       niches: { include: { niche: { select: { name: true } } } },
       _count: { select: { exampleVideos: true } },
+      // Top 3 by view count — enough to fill the Sources card's example row
+      // (TrendingFormatCard uses the same "OK-only, view-ranked" shape).
+      exampleVideos: {
+        where: { fetchStatus: "OK" },
+        orderBy: { viewCount: "desc" },
+        take: 3,
+        select: {
+          id: true,
+          platform: true,
+          postUrl: true,
+          thumbnailUrl: true,
+          viewCount: true,
+        },
+      },
     },
     orderBy: [{ sortOrder: "asc" }],
     take: FORMAT_RETRIEVAL_K,
@@ -542,6 +659,13 @@ export async function searchFormats(
       .map((n) => n.niche?.name)
       .filter((name): name is string => Boolean(name)),
     exampleCount: r._count.exampleVideos,
+    exampleVideos: r.exampleVideos.map((v) => ({
+      id: v.id,
+      platform: v.platform,
+      postUrl: v.postUrl,
+      thumbnailUrl: v.thumbnailUrl,
+      viewCount: v.viewCount,
+    })),
   }));
 }
 
@@ -682,19 +806,33 @@ export function buildAskSystemPrompt(): string {
 }
 
 /**
- * Build the user prompt for the Claude CLI: the retrieved context followed by
- * the question. When there is no retrieved context, the worker should not call
- * the CLI at all — but this still produces a coherent prompt as a safeguard.
+ * Build the user prompt for the Claude CLI: the retrieved corpus context,
+ * optionally followed by a section for user-provided (pasted-link) videos,
+ * then the question. When there is no retrieved context, the worker should
+ * not call the CLI at all — but this still produces a coherent prompt as a
+ * safeguard.
+ *
+ * `userVideoBlocks` (lib/inspiration/ask-links.ts#formatUserVideoBlock) is
+ * optional and additive — every existing caller that passes only 2 args
+ * keeps its exact prior prompt shape.
  */
 export function buildAskUserPrompt(
   question: string,
   videoBlocks: string[],
+  userVideoBlocks: string[] = [],
 ): string {
   const context =
     videoBlocks.length > 0
       ? videoBlocks.join("\n\n")
       : "(no items were retrieved for this question)";
-  return `Retrieved items:\n\n${context}\n\nQuestion: ${question}`;
+  const sections = [`Retrieved items:\n\n${context}`];
+  if (userVideoBlocks.length > 0) {
+    sections.push(
+      `User-provided videos (from links pasted in the question):\n\n${userVideoBlocks.join("\n\n")}`,
+    );
+  }
+  sections.push(`Question: ${question}`);
+  return sections.join("\n\n");
 }
 
 /** The grounded "no corpus hits" answer — returned without invoking the CLI. */

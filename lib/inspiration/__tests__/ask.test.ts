@@ -22,6 +22,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import {
   buildAskSystemPrompt,
   buildAskUserPrompt,
+  classifyAskModelTier,
   formatVideoBlock,
   formatCreatorBlock,
   formatFormatBlock,
@@ -114,6 +115,7 @@ describe("formatFormatBlock", () => {
       description: "You basically rank 5 things from worst to best.",
       nicheNames: ["Study", "Productivity"],
       exampleCount: 6,
+      exampleVideos: [],
     };
     const block = formatFormatBlock(cite);
     expect(block).toContain('[7] Format "Tier List"');
@@ -133,6 +135,41 @@ describe("buildAskSystemPrompt", () => {
     expect(prompt).toMatch(/creator/i);
     expect(prompt).toMatch(/format/i);
   });
+
+  describe("two-tier grounding (2026-07-23 — refusal-on-reasoning fix)", () => {
+    it("names both tiers", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/tier 1/i);
+      expect(prompt).toMatch(/tier 2/i);
+    });
+
+    it("keeps Tier 1 strictly grounded — no invented facts", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/never invent/i);
+      expect(prompt).toMatch(/fabricate/i);
+    });
+
+    it("explicitly encourages Tier-2 reasoning/adaptation instead of refusing it", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/encouraged/i);
+      expect(prompt).toMatch(/adapt/i);
+      // The owner's literal reproduction case: adapting a format to a
+      // different tool must be framed as answerable, not a refusal.
+      expect(prompt).toMatch(/not a refusal case/i);
+    });
+
+    it("reserves refusal for fabrication or a genuinely zero-anchor question", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/only refuse/i);
+      expect(prompt).toMatch(/clarifying question/i);
+    });
+
+    it("tells the model to cite user-provided videos by URL, not [n]", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/user-provided video/i);
+      expect(prompt).toMatch(/url/i);
+    });
+  });
 });
 
 describe("buildAskUserPrompt", () => {
@@ -147,6 +184,90 @@ describe("buildAskUserPrompt", () => {
     const prompt = buildAskUserPrompt("Anything?", []);
     expect(prompt).toContain("no items were retrieved");
     expect(prompt).toContain("Question: Anything?");
+  });
+
+  it("omits the user-provided-videos section when there are no links", () => {
+    const prompt = buildAskUserPrompt("Anything?", ["[1] foo"]);
+    expect(prompt).not.toMatch(/user-provided videos/i);
+  });
+
+  it("adds a user-provided-videos section alongside the corpus context (mixed corpus + links)", () => {
+    const prompt = buildAskUserPrompt(
+      "What do you think of this video?",
+      ["[1] a corpus video"],
+      ["[Provided video 1] a pasted link with a transcript"],
+    );
+    expect(prompt).toContain("[1] a corpus video");
+    expect(prompt).toMatch(/user-provided videos/i);
+    expect(prompt).toContain("[Provided video 1] a pasted link with a transcript");
+    // Order: corpus, then user videos, then the question.
+    const corpusIdx = prompt.indexOf("[1] a corpus video");
+    const userIdx = prompt.indexOf("[Provided video 1]");
+    const questionIdx = prompt.indexOf("Question:");
+    expect(corpusIdx).toBeLessThan(userIdx);
+    expect(userIdx).toBeLessThan(questionIdx);
+  });
+
+  it("still works with zero corpus hits but a real pasted link (not limited to the corpus)", () => {
+    const prompt = buildAskUserPrompt(
+      "What do you think of this video?",
+      [],
+      ["[Provided video 1] a pasted link with a transcript"],
+    );
+    expect(prompt).toContain("no items were retrieved");
+    expect(prompt).toContain("[Provided video 1] a pasted link with a transcript");
+  });
+});
+
+describe("classifyAskModelTier (2026-07-23 — model routing)", () => {
+  it.each([
+    "How can I adapt this format for Higgsfield?",
+    "Adapt this hook for my niche please",
+    "Write me 5 hooks in this style",
+    "Can you rewrite this script for a skincare niche?",
+    "Help me write a script for my channel",
+    "What hooks would work for a fitness creator?",
+    "Give me some script ideas based on this format",
+    "How can I turn this into a video for my niche?",
+    "How do I adapt this trend for my brand?",
+    "Rewrite this caption to fit my audience",
+    "Write a hook that adapts this format for my niche",
+    "How might I adapt the acceptance-rate format for a study niche?",
+  ])("routes a generative ask to the generative tier: %s", (question) => {
+    expect(classifyAskModelTier(question)).toBe("generative");
+  });
+
+  it.each([
+    "Show me trending product unboxing videos",
+    "What formats are trending this week?",
+    "Find creators posting about skincare",
+    "What's trending right now?",
+    "What are the stats on this format?",
+    "Show me the top creators in this niche",
+    "List the trending formats this month",
+    "What's the trending format for study accounts?",
+    "Find the top videos from this week",
+    "Show stats for this creator",
+    "What formats are trending in fitness?",
+    "List trending videos in skincare",
+  ])("routes a plain lookup ask to the lookup tier: %s", (question) => {
+    expect(classifyAskModelTier(question)).toBe("lookup");
+  });
+
+  it("routes a mixed lookup+generative phrasing to generative (generative wins)", () => {
+    expect(classifyAskModelTier("Show me how to write a hook like this")).toBe(
+      "generative",
+    );
+  });
+
+  it("defaults an ambiguous question (no pattern matches either way) to generative", () => {
+    expect(classifyAskModelTier("Interesting, tell me more")).toBe("generative");
+  });
+
+  it("always routes generative when a user-provided video link is present, even for lookup phrasing", () => {
+    expect(
+      classifyAskModelTier("What's trending here?", { hasVideoLinks: true }),
+    ).toBe("generative");
   });
 });
 
@@ -213,6 +334,7 @@ describe("searchFormats", () => {
           { niche: { name: "Productivity" } },
         ],
         _count: { exampleVideos: 6 },
+        exampleVideos: [],
       },
     ]);
 
@@ -226,6 +348,7 @@ describe("searchFormats", () => {
       formatId: "f1",
       name: "Tier List",
       exampleCount: 6,
+      exampleVideos: [],
     });
     expect(out[0].nicheNames).toEqual(["Study", "Productivity"]);
 
@@ -235,6 +358,49 @@ describe("searchFormats", () => {
       niches: { some: { nicheId: "n1" } },
     });
     expect(Array.isArray(args.where.OR)).toBe(true);
+    // Sources-carousel fix: example videos are now fetched (view-ranked,
+    // OK-only) so the citation card can render real thumbnails instead of
+    // leaving dead space.
+    expect(args.include.exampleVideos).toMatchObject({
+      where: { fetchStatus: "OK" },
+      orderBy: { viewCount: "desc" },
+      take: 3,
+    });
+  });
+
+  it("maps example videos onto the citation for the Sources-carousel thumbnails", async () => {
+    prismaMock.trendingFormat.findMany.mockResolvedValue([
+      {
+        id: "f1",
+        name: "Tier List",
+        description: "rank 5 things",
+        sortOrder: 0,
+        niches: [],
+        _count: { exampleVideos: 2 },
+        exampleVideos: [
+          {
+            id: "ex1",
+            platform: "TIKTOK",
+            postUrl: "https://t/ex1",
+            thumbnailUrl: "https://cdn/ex1.jpg",
+            viewCount: 5000,
+          },
+          {
+            id: "ex2",
+            platform: "INSTAGRAM",
+            postUrl: "https://t/ex2",
+            thumbnailUrl: null,
+            viewCount: 1000,
+          },
+        ],
+      },
+    ]);
+
+    const out = await searchFormats("tier list");
+    expect(out[0].exampleVideos).toEqual([
+      { id: "ex1", platform: "TIKTOK", postUrl: "https://t/ex1", thumbnailUrl: "https://cdn/ex1.jpg", viewCount: 5000 },
+      { id: "ex2", platform: "INSTAGRAM", postUrl: "https://t/ex2", thumbnailUrl: null, viewCount: 1000 },
+    ]);
   });
 });
 
@@ -395,6 +561,7 @@ describe("retrieveAskContext", () => {
         sortOrder: 0,
         niches: [{ niche: { name: "Study" } }],
         _count: { exampleVideos: 6 },
+        exampleVideos: [],
       },
     ]);
 
@@ -436,6 +603,7 @@ describe("retrieveAskContext", () => {
         sortOrder: 0,
         niches: [],
         _count: { exampleVideos: 1 },
+        exampleVideos: [],
       },
     ]);
 
@@ -470,6 +638,7 @@ describe("retrieveAskContext", () => {
         sortOrder: 0,
         niches: [],
         _count: { exampleVideos: 1 },
+        exampleVideos: [],
       },
     ]);
 

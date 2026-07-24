@@ -566,6 +566,18 @@ export interface InspirationAskJobData {
   question: string;
   /** Retrieved grounding context (top-K videos) — built by the API route. */
   context: AskRetrievalContext;
+  /**
+   * TikTok/Instagram/YouTube links detected in the question (capped to
+   * lib/inspiration/ask-links.ts#MAX_ASK_VIDEO_LINKS by the route). Fetched
+   * + transcribed on the worker (needs yt-dlp) and injected as first-class
+   * context alongside the corpus. Undefined/empty when none were found.
+   */
+  videoUrls?: string[];
+  /**
+   * Count of additional valid video links found beyond the cap — surfaced as
+   * a note in the final answer; those links themselves are never processed.
+   */
+  excessVideoLinkCount?: number;
 }
 
 // ─── Media-URL backfill queue (post-mortem #2) ──────────────────────────────

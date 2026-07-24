@@ -203,9 +203,13 @@ describe("POST /api/inspiration/ask", () => {
     expect(jobData.askQueryId).toBe("q1");
     expect(jobData.question).toBe("What hooks work best?");
     expect(jobData.context.videoBlocks).toHaveLength(1);
+    // No links in this question — undefined, not an empty array, so the
+    // BullMQ payload stays byte-identical to before this feature.
+    expect(jobData.videoUrls).toBeUndefined();
+    expect(jobData.excessVideoLinkCount).toBeUndefined();
   });
 
-  it("resolves the row immediately with no job when retrieval finds nothing", async () => {
+  it("resolves the row immediately with no job when retrieval finds nothing and no link was pasted", async () => {
     requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
     trendAskQueryCreateMock.mockResolvedValue({ id: "q2", status: "done" });
@@ -224,6 +228,65 @@ describe("POST /api/inspiration/ask", () => {
         answer: "no data answer",
         status: "done",
       },
+    });
+  });
+
+  describe("user-provided video links (owner: not limited to the corpus)", () => {
+    it("still enqueues a job when a video link is pasted, even with zero corpus hits", async () => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q3", status: "pending" });
+
+      const question =
+        "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?";
+      const res = await POST(makeReq({ question }));
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.status).toBe("pending");
+      // No corpus hits, so no citations — but the job was still enqueued.
+      expect(askQueueAddMock).toHaveBeenCalledTimes(1);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toEqual([
+        "https://www.tiktok.com/@user/video/7123456789012345678",
+      ]);
+      expect(jobData.excessVideoLinkCount).toBeUndefined();
+    });
+
+    it("caps at 5 links and reports the rest as excessVideoLinkCount", async () => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q4", status: "pending" });
+
+      const urls = Array.from(
+        { length: 7 },
+        (_, i) => `https://www.tiktok.com/@user/video/${1000 + i}`,
+      );
+      const res = await POST(makeReq({ question: `Compare these: ${urls.join(" ")}` }));
+
+      expect(res.status).toBe(200);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toHaveLength(5);
+      expect(jobData.excessVideoLinkCount).toBe(2);
+    });
+
+    it("a video link with no corpus hits still creates a citable row (not the synchronous no-data answer)", async () => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q5", status: "pending" });
+
+      await POST(
+        makeReq({ question: "https://youtu.be/dQw4w9WgXcQ what's the hook?" }),
+      );
+
+      // The synchronous "no data" answer is NOT written — the worker job path
+      // runs instead, exactly the fix for the owner's "shouldn't be limited
+      // to the corpus" complaint.
+      expect(trendAskQueryCreateMock).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ answer: "no data answer" }),
+        }),
+      );
     });
   });
 
