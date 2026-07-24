@@ -1,7 +1,7 @@
 /**
  * GET /api/dashboard/posting-consistency
  *
- * Returns per-day post counts for the past 365 days, plus derived
+ * Returns per-day post counts for the trailing window, plus derived
  * consistency stats (total / current streak / longest streak). Powers
  * the GitHub-style heatmap on the dashboard.
  *
@@ -28,13 +28,34 @@
  * Date keys are local-server-time YYYY-MM-DD; the client maps to its
  * own week grid. Days with zero posts are returned as `count: 0` so the
  * client doesn't have to fill gaps.
+ *
+ * `?days=` (optional, additive): the heatmap's week-column count now grows
+ * to fill wide viewports (owner: "the entire row is fully filled out"), which
+ * on 1440px+/1920px+ cards needs MORE than 365 days of history to avoid
+ * padding the extra columns with empty zero-state cells. The client measures
+ * its own width and re-requests a wider window only when the fitted column
+ * count needs it — omitted (the common case) is byte-identical to the
+ * pre-widening 365-day response. Bounded to [WINDOW_DAYS, MAX_WINDOW_DAYS]:
+ * missing/non-numeric/out-of-range values all fall back to the 365-day
+ * default (`.catch`, same pattern as the `window` param below) rather than
+ * clamping to the nearer bound — legitimate callers (the heatmap itself)
+ * only ever request a value already inside the range.
  */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { resolveActingUserId } from "@/lib/community";
 import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 const WINDOW_DAYS = 365;
+/** Hard ceiling on a widened window — ~2 years, keeps the query bounded. */
+const MAX_WINDOW_DAYS = 730;
+const daysSchema = z.coerce
+  .number()
+  .int()
+  .min(WINDOW_DAYS)
+  .max(MAX_WINDOW_DAYS)
+  .catch(WINDOW_DAYS);
 
 interface DayBucket {
   readonly date: string; // YYYY-MM-DD
@@ -145,7 +166,9 @@ export function buildConsistencyResponse(
   };
 }
 
-export async function GET(): Promise<NextResponse<ConsistencyResponse | { error: string }>> {
+export async function GET(
+  req?: NextRequest,
+): Promise<NextResponse<ConsistencyResponse | { error: string }>> {
   const {
     actingUserId: userId,
     scopeOrgId,
@@ -154,8 +177,13 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
   } = await resolveActingUserId();
   if (error) return error as NextResponse<ConsistencyResponse | { error: string }>;
 
+  // `req` is optional (not `?req: NextRequest` — a bare no-arg `GET()` call,
+  // e.g. from existing unit tests, must keep working byte-identically) so
+  // the widened-window param is read defensively.
+  const windowDays = daysSchema.parse(req?.nextUrl?.searchParams.get("days"));
+
   const since = new Date();
-  since.setDate(since.getDate() - WINDOW_DAYS + 1);
+  since.setDate(since.getDate() - windowDays + 1);
   since.setHours(0, 0, 0, 0);
 
   // Pull every PlatformPost on any of the user's connected accounts in
@@ -202,7 +230,7 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
     scopedRows.map((r) => ({ postedAt: r.postedAt, platform: r.platform })),
     since,
     new Date(),
-    WINDOW_DAYS,
+    windowDays,
   );
 
   // Cache the response per-user for 5 minutes. The heatmap polls every 5 min

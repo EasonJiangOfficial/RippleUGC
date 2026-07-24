@@ -66,6 +66,25 @@ export class StaleEscrowVersionError extends EscrowError {
  * PAYOUT/PAYOUT_FEE) is missing. */
 export class InvalidLedgerEntryError extends EscrowError {}
 
+/**
+ * Round-3 hardening (P0 suite #10/M8): a single ledger-entry or reservation
+ * amount exceeded `MAX_ESCROW_AMOUNT_CENTS` (lib/escrow/tx.ts). Rejected
+ * BEFORE any read or write — catches an absurd/malformed amount with a
+ * typed, readable error instead of letting it reach an int4 bucket column
+ * and fail as a raw Postgres `22003` ("integer out of range") mid-transaction.
+ */
+export class EscrowAmountTooLargeError extends EscrowError {
+  constructor(
+    public readonly amountCents: number,
+    public readonly maxAmountCents: number,
+  ) {
+    super(
+      `amountCents ${amountCents} exceeds the maximum single-entry amount of ` +
+        `${maxAmountCents}c ($${(maxAmountCents / 100).toLocaleString()})`,
+    );
+  }
+}
+
 /** reservationId referenced a row that does not exist (or belongs to a
  * different EscrowAccount than the entry's escrowAccountId). */
 export class ReservationNotFoundError extends EscrowError {

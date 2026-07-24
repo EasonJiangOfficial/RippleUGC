@@ -59,7 +59,7 @@
  * scrapeQueue worker already lacks a YouTube branch). Marked TODO inline.
  */
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PublicCreatorSource } from "@prisma/client";
 import {
   scrapeInstagramViaRapidApi,
   scrapeInstagramViaWebApi,
@@ -68,6 +68,7 @@ import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
 import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import { qualifiesAsPopular } from "@/lib/inspiration/popular-view-threshold";
 
 /**
  * SHARED eligibility predicate — the single source of truth for "is this
@@ -136,15 +137,37 @@ export const CAMPAIGN_LINKED_INSPIRATION_WHERE: Prisma.PublicCreatorWhereInput =
 const UNSYNCABLE_PLATFORMS = ["YOUTUBE", "FACEBOOK"] as const;
 
 /**
+ * A PublicCreator auto-sourced from a creator's own connected account
+ * (lib/inspiration/connected-account-popular-sync.ts) whose backing account
+ * is still live. MUST be in the daily-sync target set even while
+ * `isPopular` is still false (0 videos, or under the view threshold) —
+ * otherwise a freshly-reconciled row could NEVER accumulate the views
+ * needed to auto-promote (see `recomputeAutoPopularity` below): the scrape
+ * IS the mechanism that recomputes the qualification check. Once a creator
+ * disconnects (or is deleted), the reconciler's churn pass flips
+ * `autoActive` false, which drops the row out of this arm on the very next
+ * tick — no separate "excluded from future sync" bookkeeping needed.
+ */
+const AUTO_SOURCED_ACTIVE_WHERE: Prisma.PublicCreatorWhereInput = {
+  source: "PLATFORM",
+  autoActive: true,
+};
+
+/**
  * Full selection where-shape for the daily-sync tick's non-scoped findMany:
- * isPopular OR linked to an eligible campaign, excluding platforms that can
- * never actually sync. Exported so worker/popular-creator-daily-sync.ts
- * imports this SAME object rather than re-typing it (lib → worker is the
- * only allowed import direction between these two modules).
+ * isPopular OR linked to an eligible campaign OR auto-sourced-and-active,
+ * excluding platforms that can never actually sync. Exported so
+ * worker/popular-creator-daily-sync.ts imports this SAME object rather than
+ * re-typing it (lib → worker is the only allowed import direction between
+ * these two modules).
  */
 export const POPULAR_OR_LINKED_SELECTION_WHERE: Prisma.PublicCreatorWhereInput = {
   platform: { notIn: [...UNSYNCABLE_PLATFORMS] },
-  OR: [{ isPopular: true }, CAMPAIGN_LINKED_INSPIRATION_WHERE],
+  OR: [
+    { isPopular: true },
+    CAMPAIGN_LINKED_INSPIRATION_WHERE,
+    AUTO_SOURCED_ACTIVE_WHERE,
+  ],
 };
 
 /**
@@ -430,6 +453,56 @@ export async function retireStaleVideos(
 }
 
 /**
+ * Derive the `isPopular` write for a PLATFORM row after a (re)computed
+ * `maxVideoViews` — the auto view-threshold promotion (owner ruling
+ * 2026-07-23). Returns `undefined` for ADMIN rows, meaning "don't touch
+ * isPopular at all" — admin curation is exclusively manual (setCreatorPopular
+ * / removeCreatorFromInspiration), never derived. `excludedByAdmin` is a
+ * PERMANENT override: once set, a PLATFORM row never auto-promotes again
+ * regardless of view count, until an admin explicitly re-includes it
+ * (setCreatorPopular clears the flag — see lib/inspiration/popular-creators.ts).
+ */
+export function deriveAutoIsPopular(
+  source: PublicCreatorSource,
+  excludedByAdmin: boolean,
+  maxVideoViews: number,
+): boolean | undefined {
+  if (source !== "PLATFORM") return undefined;
+  if (excludedByAdmin) return false;
+  return qualifiesAsPopular(maxVideoViews);
+}
+
+/**
+ * Recompute the two things a video sync can change about a creator's
+ * popular-corpus standing: the denormalized `maxVideoViews` (drives the
+ * "most viral" sort — see listPopularCreators) and, for PLATFORM rows only,
+ * the auto `isPopular` derivation. Aggregates across ALL of the creator's
+ * PublicCreatorVideo rows (including soft-retired ones) — a creator's
+ * all-time best video is what "gotten a video over 10,000 views" means, not
+ * just its currently-active refresh-window rows.
+ *
+ * Called from BOTH syncCreator success paths (see below) so an ADMIN row's
+ * maxVideoViews stays fresh too (it's already in the scrape target set via
+ * isPopular=true, and the "most viral" sort applies to every popular row
+ * regardless of source).
+ */
+export async function recomputeAutoPopularity(
+  creatorId: string,
+  source: PublicCreatorSource,
+  excludedByAdmin: boolean,
+): Promise<{ maxVideoViews: number; isPopular?: boolean }> {
+  const agg = await prisma.publicCreatorVideo.aggregate({
+    where: { creatorId },
+    _max: { viewCount: true },
+  });
+  const maxVideoViews = agg._max.viewCount ?? 0;
+  return {
+    maxVideoViews,
+    isPopular: deriveAutoIsPopular(source, excludedByAdmin, maxVideoViews),
+  };
+}
+
+/**
  * Sync a single popular creator: scrape latest videos, upsert by
  * (creatorId, platformVideoId), classify each as new vs updated.
  *
@@ -459,6 +532,12 @@ export async function syncCreator(
       username: true,
       isPopular: true,
       lastScrapedAt: true,
+      // Auto-sourcing provenance — see AUTO_SOURCED_ACTIVE_WHERE (the third
+      // guard arm below) and recomputeAutoPopularity (the post-scrape
+      // qualification derivation at the bottom of this function).
+      source: true,
+      excludedByAdmin: true,
+      autoActive: true,
       // Needed only to evaluate the "campaign-linked" branch of the guard
       // below — do we count as an inspiration source for at least one
       // ACTIVE campaign (see ELIGIBLE_CAMPAIGN_LINK_WHERE)? The `where` on
@@ -517,7 +596,13 @@ export async function syncCreator(
   const isCampaignLinked = creator.refreshTargets.some(
     (rt) => rt.campaignLinks.length > 0,
   );
-  if (!creator.isPopular && !isCampaignLinked) {
+  // Auto-sourced-and-active (see AUTO_SOURCED_ACTIVE_WHERE): a freshly
+  // reconciled connected-account row starts isPopular=false and isn't
+  // campaign-linked, so without this third arm it would never be scraped —
+  // and could therefore never accumulate the views needed to auto-promote
+  // past POPULAR_VIEW_THRESHOLD (see recomputeAutoPopularity below).
+  const isAutoSourcedActive = creator.source === "PLATFORM" && creator.autoActive;
+  if (!creator.isPopular && !isCampaignLinked && !isAutoSourcedActive) {
     return {
       creatorId: creator.id,
       platform: creator.platform,
@@ -638,10 +723,23 @@ export async function syncCreator(
 
   if (candidates.length === 0) {
     // Healthy empty result — bump lastScrapedAt + clear any prior error so
-    // the creator doesn't get stuck in a re-tried error state.
+    // the creator doesn't get stuck in a re-tried error state. Still
+    // recompute the auto-popularity derivation: a creator whose EXISTING
+    // videos' view counts drifted past the threshold via a previous sync's
+    // updated (not new) rows can qualify even on a sync with zero new posts.
+    const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
+      creator.id,
+      creator.source,
+      creator.excludedByAdmin,
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { lastScrapedAt: now, scrapeError: null },
+      data: {
+        lastScrapedAt: now,
+        scrapeError: null,
+        maxVideoViews,
+        ...(isPopular !== undefined ? { isPopular } : {}),
+      },
     });
     // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
     // recently must still have rows that fell outside the retention window
@@ -745,9 +843,23 @@ export async function syncCreator(
     }
   }
 
+  // Recompute AFTER the video upserts above so a video that just crossed
+  // POPULAR_VIEW_THRESHOLD this exact sync is reflected immediately — this
+  // IS the "promoted automatically on next sync" mechanism (owner ruling
+  // 2026-07-23).
+  const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
+    creator.id,
+    creator.source,
+    creator.excludedByAdmin,
+  );
   await prisma.publicCreator.update({
     where: { id: creator.id },
-    data: { lastScrapedAt: now, scrapeError: null },
+    data: {
+      lastScrapedAt: now,
+      scrapeError: null,
+      maxVideoViews,
+      ...(isPopular !== undefined ? { isPopular } : {}),
+    },
   });
 
   // RETENTION age-out (subsequent syncs only). The initial sync just backfilled

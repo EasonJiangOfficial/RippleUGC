@@ -53,6 +53,7 @@ beforeEach(() => {
     autoLoadTrendingFormats: true,
     hideDashboardRoadmap: false,
     hideDashboardTodos: false,
+    joinDiscordDismissed: false,
     _count: { connectedAccounts: 0, scheduledPosts: 0, campaigns: 0 },
   });
   mockPrisma.portfolio.findMany.mockResolvedValue([]);
@@ -167,6 +168,39 @@ describe("PATCH /api/user/profile · dashboard-blocks self-hide (2026-07-17)", (
   });
 });
 
+describe("PATCH /api/user/profile · joinDiscordDismissed (permanent Discord popup dismissal)", () => {
+  it("persists joinDiscordDismissed=true scoped to the session user", async () => {
+    mockPrisma.user.update.mockResolvedValue({ id: "creator-1", joinDiscordDismissed: true });
+    const res = await PATCH(patchReq({ joinDiscordDismissed: true }));
+    expect(res.status).toBe(200);
+    const args = mockPrisma.user.update.mock.calls[0][0];
+    expect(args.where).toEqual({ id: "creator-1" });
+    expect(args.data).toEqual({ joinDiscordDismissed: true });
+  });
+
+  it("rejects a non-boolean value (400, nothing written)", async () => {
+    const res = await PATCH(patchReq({ joinDiscordDismissed: "yes" }));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("is self-scoped — a smuggled body `id`/`userId` is ignored, write targets the session user only", async () => {
+    await PATCH(patchReq({ id: "victim-999", userId: "victim-999", joinDiscordDismissed: true }));
+    const args = mockPrisma.user.update.mock.calls[0][0];
+    expect(args.where).toEqual({ id: "creator-1" });
+    expect(args.data).not.toHaveProperty("id");
+    expect(args.data).not.toHaveProperty("userId");
+  });
+
+  it("returns the guard error for an unauthenticated caller; nothing written", async () => {
+    const forbidden = new Response(JSON.stringify({ error: "unauth" }), { status: 401 });
+    mockRequireSession.mockResolvedValue({ userId: null, error: forbidden });
+    const res = await PATCH(patchReq({ joinDiscordDismissed: true }));
+    expect(res).toBe(forbidden);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("GET /api/user/profile · dashboard-blocks self-hide fields", () => {
   it("selects and returns hideDashboardRoadmap/hideDashboardTodos", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
@@ -188,17 +222,20 @@ describe("GET /api/user/profile · dashboard-blocks self-hide fields", () => {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: false,
+      joinDiscordDismissed: true,
       _count: { connectedAccounts: 0, scheduledPosts: 0, campaigns: 0 },
     });
     const res = await GET();
     const body = await res.json();
     expect(body.hideDashboardRoadmap).toBe(true);
     expect(body.hideDashboardTodos).toBe(false);
+    expect(body.joinDiscordDismissed).toBe(true);
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         select: expect.objectContaining({
           hideDashboardRoadmap: true,
           hideDashboardTodos: true,
+          joinDiscordDismissed: true,
         }),
       }),
     );

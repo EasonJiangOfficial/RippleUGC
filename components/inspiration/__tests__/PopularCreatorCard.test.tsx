@@ -53,6 +53,7 @@ function makeCreator(
     profilePicUrl: PROFILE_PIC,
     followerCount: 10_000,
     videoCount: 3,
+    recencyFallback: false,
     topVideos: [
       {
         id: "v1",
@@ -158,5 +159,36 @@ describe("PopularCreatorCard thumbnails", () => {
       i.getAttribute("src"),
     );
     expect(srcs.some((s) => s?.startsWith("/api/thumbnail"))).toBe(false);
+  });
+});
+
+describe("PopularCreatorCard recency-fallback staleness copy", () => {
+  it("shows no staleness copy for a normal (window-hit) creator", () => {
+    const { getByText, queryByText } = render(
+      <PopularCreatorCard creator={makeCreator({ videoCount: 3, recencyFallback: false })} />,
+    );
+    expect(getByText("3")).toBeTruthy();
+    expect(getByText(/videos/)).toBeTruthy();
+    expect(queryByText(/none in last 30 days/)).toBeNull();
+  });
+
+  it("shows the 'none in last 30 days' staleness copy when recencyFallback is true", () => {
+    const { getByText } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ videoCount: 199, recencyFallback: true })}
+      />,
+    );
+    expect(getByText("199")).toBeTruthy();
+    expect(getByText(/none in last 30 days/)).toBeTruthy();
+  });
+
+  it("shows a plain '0 videos' with no staleness copy for a creator with genuinely zero videos", () => {
+    const { getByText, queryByText } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ videoCount: 0, recencyFallback: false, topVideos: [] })}
+      />,
+    );
+    expect(getByText("0")).toBeTruthy();
+    expect(queryByText(/none in last 30 days/)).toBeNull();
   });
 });

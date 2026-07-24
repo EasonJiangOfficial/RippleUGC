@@ -75,10 +75,14 @@ describe("syncBrandInspirationForCreator", () => {
 
     // Alice's campaign should have 2 inspiration sources (bob_ig, carol_tt)
     expect(linkUsernames(store, "camp-alice")).toEqual(["bob_ig", "carol_tt"]);
-    // The sync heals the whole campaign group: bob and carol each see ALL
-    // their campaign-mates' campaign accounts (not just alice's).
-    expect(linkUsernames(store, "camp-bob")).toEqual(["alice_ig", "alice_tt", "carol_tt"]);
-    expect(linkUsernames(store, "camp-carol")).toEqual(["alice_ig", "alice_tt", "bob_ig"]);
+    // The sync heals the whole campaign group: bob and carol each see
+    // alice's campaign accounts too — but only ONE of them (most-viral-
+    // account-per-creator selection, owner ruling 2026-07-23): alice
+    // contributes TWO qualifying accounts (alice_ig, alice_tt), and with no
+    // scrape data for either, the stable tie-break keeps the FIRST one
+    // (alice_ig) rather than syncing both.
+    expect(linkUsernames(store, "camp-bob")).toEqual(["alice_ig", "carol_tt"]);
+    expect(linkUsernames(store, "camp-carol")).toEqual(["alice_ig", "bob_ig"]);
 
     // Calling again is a no-op (idempotent)
     const beforeCount = store.refreshLinks.size;
@@ -131,15 +135,32 @@ describe("syncBrandInspirationForCreator", () => {
 describe("removeCreatorFromBrandInspiration", () => {
   it("removes only the scoped account from siblings", async () => {
     const brand = "brand-K";
-    addCampaign(store, { id: "camp-a", userId: "a", brandId: brand });
+    // A brand campaign owned by someone other than "a" — the function needs
+    // at least one such campaign to know camp-b is in scope for removal.
     addCampaign(store, { id: "camp-b", userId: "b", brandId: brand });
-    addMembership(store, brand, "a");
-    addMembership(store, brand, "b");
-    addAccount(store, { userId: "a", platform: "INSTAGRAM", username: "a_ig", campaignId: "camp-a" });
-    addAccount(store, { userId: "a", platform: "TIKTOK", username: "a_tt", campaignId: "camp-a" });
-    addAccount(store, { userId: "b", platform: "INSTAGRAM", username: "b_ig", campaignId: "camp-b" });
-
-    await syncBrandInspirationForCreator(brand, "a");
+    // removeCreatorFromBrandInspiration's `scope` path is orthogonal to the
+    // sync's most-viral-account-per-creator selection (owner ruling
+    // 2026-07-23) — it deletes by (platform, username) directly and never
+    // calls the sync's account-selection helpers. Seed both of "a"'s
+    // CAMPAIGN links straight into the store (as if an earlier sync, or a
+    // legacy pre-selection sync, had linked both) so this test verifies the
+    // scoped-delete behavior in isolation.
+    const igPc = addPublicCreator(store, "INSTAGRAM", "a_ig");
+    const ttPc = addPublicCreator(store, "TIKTOK", "a_tt");
+    addRefreshLink(store, {
+      campaignId: "camp-b",
+      publicCreatorId: igPc.id,
+      platform: "INSTAGRAM",
+      username: "a_ig",
+      origin: "CAMPAIGN",
+    });
+    addRefreshLink(store, {
+      campaignId: "camp-b",
+      publicCreatorId: ttPc.id,
+      platform: "TIKTOK",
+      username: "a_tt",
+      origin: "CAMPAIGN",
+    });
     expect(linkUsernames(store, "camp-b")).toEqual(["a_ig", "a_tt"]);
 
     // Scoped removal: only a_ig
@@ -162,7 +183,10 @@ describe("removeCreatorFromBrandInspiration", () => {
     addAccount(store, { userId: "b", platform: "INSTAGRAM", username: "b_ig", campaignId: "camp-b" });
 
     await syncBrandInspirationForCreator(brand, "a");
-    expect(inspirationCount("camp-b")).toBe(2);
+    // "a" has two qualifying accounts (a_ig, a_tt) but the sync now keeps
+    // only the most viral one (a_ig wins the no-signal tie-break) — see
+    // "is bidirectional and idempotent for any brand-creator pair" above.
+    expect(inspirationCount("camp-b")).toBe(1);
 
     await removeCreatorFromBrandInspiration(brand, "a");
     expect(inspirationCount("camp-b")).toBe(0);
