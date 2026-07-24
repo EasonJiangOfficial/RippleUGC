@@ -84,7 +84,7 @@
     "https-proxy-agent": "^9.0.0",
     "ioredis": "^5.10.1",
     "lucide-react": "^0.577.0",
-    "next": "^16.1.6",
+    "next": "^16.2.11",
     "next-auth": "^4.24.15",
     "node-cron": "^4.2.1",
     "patchright": "^1.59.4",
