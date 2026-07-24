@@ -7,10 +7,9 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice, MAX_ULTRA_WAITLIST_PRIORITY } from "@/lib/pricing-display";
-import { Check, X, Crown, Rocket, Timer, Sparkles } from "lucide-react";
+import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
+import { Check, X, Crown, Rocket, Timer } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -233,7 +232,7 @@ export default function PricingDecidePage() {
           </span>
         </div>
 
-        {/* ── Tier cards (Free / Pro / Max / Ultra) ──────────────────── */}
+        {/* ── Tier cards (Free / Pro / Max) ──────────────────────────── */}
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6 items-start">
           {cards.map((c, i) => {
             const Icon = c.icon;
@@ -340,38 +339,6 @@ export default function PricingDecidePage() {
                     ))}
                   </ul>
 
-                  {/* Ultra-managed callout — done-for-you automation, NOT org
-                      team seats (Editor/VA staff are Brand/Community org roles). */}
-                  {c.key !== "free" && (
-                    <div className="-mt-4 mb-8 border-t border-white/10 pt-4">
-                      <p className="mb-2.5 text-xs font-medium uppercase tracking-wider text-themed-dim">
-                        Not included — <span className="font-bold text-[var(--color-primary)]">Ultra managed</span>
-                      </p>
-                      <ul className="flex flex-col gap-1.5 text-xs text-themed-dim">
-                        {[
-                          "Human VA warm-up & posting",
-                          "Done-for-you editing",
-                          "Daily niche scripts",
-                        ].map((f) => (
-                          <li key={f} className="flex items-center gap-2">
-                            <X className="h-3 w-3 shrink-0 opacity-60" />
-                            {f}
-                          </li>
-                        ))}
-                      </ul>
-                      <p className="mt-2.5 text-[11px] leading-snug text-themed-dim">
-                        Editor &amp; VA team seats are org features for Brand/Community
-                        accounts — separate from creator plans.
-                      </p>
-                    </div>
-                  )}
-
-                  {c.key === "max" && (
-                    <p className="-mt-4 mb-4 rounded-lg border border-[var(--color-primary)]/20 bg-[var(--color-primary)]/5 px-3 py-2 text-xs leading-snug text-themed-muted">
-                      {MAX_ULTRA_WAITLIST_PRIORITY}
-                    </p>
-                  )}
-
                   {/* CTA button */}
                   <button
                     onClick={c.onClick}
@@ -402,65 +369,6 @@ export default function PricingDecidePage() {
 
         </div>
 
-        {/* ── Ripple Ultra — managed / done-for-you (by application, no checkout) ── */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut", delay: 0.2 }}
-          className="surface-card mb-12 flex flex-col gap-6 rounded-3xl border border-[var(--color-primary)]/40 p-6 md:p-8 lg:flex-row lg:items-center lg:gap-10"
-        >
-          <div className="shrink-0 lg:max-w-xs">
-            <div className="mb-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-[var(--color-primary)] px-3 py-1 text-xs font-bold text-[var(--color-primary-foreground)]">
-              <Crown className="h-3 w-3" />
-              MANAGED
-            </div>
-            <h3 className="text-2xl font-bold text-themed">Ultra</h3>
-            <p className="mt-1 text-sm text-themed-muted">Done for you — we run your content engine</p>
-            <div className="mt-3 text-2xl font-extrabold text-themed">By application</div>
-            <p className="mt-1 text-xs text-themed-dim">Managed service · limited spots</p>
-            <p className="mt-2 text-xs leading-snug text-themed-muted">
-              {MAX_ULTRA_WAITLIST_PRIORITY}
-            </p>
-          </div>
-          <ul className="grid flex-1 grid-cols-1 gap-x-8 gap-y-2.5 text-sm text-themed-muted sm:grid-cols-2">
-            {[
-              { label: "Everything in Max", exclusive: false },
-              { label: "Human VA warm-up & posting", exclusive: true },
-              { label: "Done-for-you video editing", exclusive: true },
-              { label: "Daily niche scripts", exclusive: true },
-            ].map((f) => (
-              <li key={f.label} className="flex items-center gap-2">
-                <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                {f.label}
-                {f.exclusive && (
-                  <span className="whitespace-nowrap rounded-full bg-[var(--color-primary)]/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[var(--color-primary)]">
-                    ULTRA ONLY
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-          {/* Ultra apply → qualification modal → WAITLIST. Was a direct Calendly
-              redirect; owner will re-wire Calendly in a few weeks. The old
-              redirect is preserved (commented) below and in /api/ultra-lead. */}
-          {/* TODO(owner, Calendly — ~few weeks): restore the direct Calendly redirect:
-          <button
-            type="button"
-            onClick={() => {
-              window.location.href =
-                process.env.NEXT_PUBLIC_CALENDLY_URL ?? "mailto:support@rippleugc.com?subject=Apply%20for%20Ultra";
-            }}
-            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
-          >
-            Apply for Ultra
-          </button>
-          */}
-          <UltraApplyButton
-            label="Apply for Ultra"
-            className="shrink-0 rounded-xl bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90"
-          />
-        </motion.div>
-
         {/* ── Feature comparison table ────────────────────────────── */}
         <motion.div
           initial={{ opacity: 0, y: 16 }}
@@ -469,7 +377,7 @@ export default function PricingDecidePage() {
         >
           <GlassCard className="p-0 overflow-hidden">
             {/* Table header */}
-            <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr]">
+            <div className="grid grid-cols-[2fr_1fr_1fr_1fr]">
               {/* Feature column header */}
               <div className="px-5 py-4 border-b border-themed">
                 <span className="text-xs font-bold uppercase tracking-widest text-themed-dim">
@@ -507,18 +415,6 @@ export default function PricingDecidePage() {
                 </div>
               </div>
 
-              {/* Ultra column header — the managed / by-application top tier.
-                  Amber accent distinguishes it from the blue self-serve tiers. */}
-              <div className="px-3 py-4 border-b border-themed text-center bg-amber-500/[0.06]">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400">
-                    <Sparkles className="w-3 h-3" />
-                    Ultra
-                  </span>
-                  <div className="w-8 h-0.5 rounded-full bg-amber-500/60" />
-                </div>
-              </div>
-
               {/* Feature rows */}
               {PLAN_FEATURES.map((feature, i) => (
                 <FeatureRow
@@ -547,7 +443,7 @@ function Cell({
   odd,
 }: {
   value: string | boolean;
-  tone: "" | "blue" | "amber";
+  tone: "" | "blue";
   last: boolean;
   odd: boolean;
 }) {
@@ -557,19 +453,10 @@ function Cell({
       ? odd
         ? "bg-blue-500/[0.06]"
         : "bg-blue-500/[0.03]"
-      : tone === "amber"
-      ? odd
-        ? "bg-amber-500/[0.07]"
-        : "bg-amber-500/[0.035]"
       : odd
       ? "bg-[var(--surface-secondary)]"
       : "";
-  const checkColor =
-    tone === "blue"
-      ? "text-blue-500"
-      : tone === "amber"
-      ? "text-amber-500"
-      : "text-themed-dim";
+  const checkColor = tone === "blue" ? "text-blue-500" : "text-themed-dim";
   return (
     <div
       className={`px-3 py-3.5 flex items-center justify-center text-center ${bg} ${border}`}
@@ -606,7 +493,6 @@ function FeatureRow({
       <Cell value={feature.free} tone="" last={last} odd={odd} />
       <Cell value={feature.pro} tone="blue" last={last} odd={odd} />
       <Cell value={feature.max} tone="blue" last={last} odd={odd} />
-      <Cell value={feature.ultra} tone="amber" last={last} odd={odd} />
     </>
   );
 }

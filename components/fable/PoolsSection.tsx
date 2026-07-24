@@ -60,7 +60,7 @@ export function PoolsSection() {
             </h3>
             <p className="mt-2.5 text-[15px] leading-relaxed text-[#8A94A8]">
               Editors drop finished cuts in Drive. RippleUGC imports what is
-              marked ready and lines it up. Ultra tier.
+              marked ready and lines it up.
             </p>
           </article>
 

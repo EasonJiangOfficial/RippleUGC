@@ -183,6 +183,26 @@ export function pfmAccountChoiceInterstitial(
     "&amp;",
   );
 
+  // INSTAGRAM-only: Meta's account picker silently shows nothing for personal
+  // accounts (no Business/Creator + linked Facebook Page), with no error
+  // explaining why — this callout front-loads the requirement so the user
+  // doesn't get stuck staring at an empty picker. Wording mirrors the
+  // existing pfmFailureCopy() IG message in
+  // components/campaigns/wizard/JoinStepConnect.tsx for consistency.
+  const instagramRequirements =
+    platform === "INSTAGRAM"
+      ? `
+      <div class="callout">
+        <h2>Before you continue</h2>
+        <p>Meta's account picker only lists Instagram accounts that meet all of these — if yours doesn't, the picker will look empty with no explanation:</p>
+        <ul>
+          <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
+          <li>Linked to a Facebook Page</li>
+          <li>Approve <strong>every</strong> permission on Meta's login screens</li>
+        </ul>
+      </div>`
+      : "";
+
   return new NextResponse(
     `<!doctype html>
 <html>
@@ -196,13 +216,20 @@ export function pfmAccountChoiceInterstitial(
       h1 { font-size: 20px; line-height: 1.25; margin: 0 0 12px; }
       p { font-size: 14px; line-height: 1.5; color: #4b5563; margin: 0 0 16px; }
       a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; background: #111827; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
+      .callout { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; }
+      .callout h2 { font-size: 14px; line-height: 1.25; margin: 0 0 6px; color: #111827; }
+      .callout p { font-size: 13px; margin: 0 0 8px; }
+      .callout ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #4b5563; }
+      .callout li { margin: 0 0 2px; }
+      .note { font-size: 13px; color: #6b7280; }
     </style>
   </head>
   <body>
     <main>
       <h1>Confirm the ${label} account first</h1>
       <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, close this popup, switch accounts or use a private window, then start Connect again.</p>
-      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>
+      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
+      <p class="note">This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.</p>
       <a href="${href}">Continue to ${label}</a>
     </main>
   </body>

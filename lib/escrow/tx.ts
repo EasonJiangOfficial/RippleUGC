@@ -33,6 +33,39 @@ export function isUniqueConstraintError(err: unknown): boolean {
  */
 export const ESCROW_TX_OPTIONS = { maxWait: 5_000, timeout: 10_000 } as const;
 
+/**
+ * Round-3 hardening (P0 suite finding #10 / M8): a sane ceiling on any
+ * SINGLE ledger-entry or reservation amount. The int4 bucket columns
+ * (EscrowAccount.availableCents/reservedCents/pendingCents,
+ * EscrowLedgerEntry.amountCents, EscrowReservation.amountCents) top out at
+ * 2^31-1 (~$21.4M) — an absurd or malformed single value (a caller bug, a
+ * unit-confusion, a fuzzed webhook payload) would otherwise reach Postgres
+ * and fail as a raw, untyped `22003` ("integer out of range") mid-
+ * transaction instead of a typed, pre-validated rejection. Enforced in
+ * `lib/escrow/ledger.ts`'s `validateEntryShape` and
+ * `lib/escrow/reservation.ts`'s `createEscrowReservationInTx`, BEFORE any
+ * read or write. Lifetime accumulators (lifetimeDepositedCents/
+ * lifetimePaidOutCents) are already BigInt (round 1) and unaffected — this
+ * bounds the per-operation int4 columns specifically, not the lifetime
+ * rollups.
+ *
+ * Env-overridable (`MAX_ESCROW_AMOUNT_CENTS`, read once at module load) for
+ * environments that need a different ceiling; the override itself must be a
+ * positive integer, checked at load time so a misconfigured value fails
+ * immediately and loudly rather than silently disabling the guard.
+ */
+export const MAX_ESCROW_AMOUNT_CENTS = (() => {
+  const raw = process.env.MAX_ESCROW_AMOUNT_CENTS;
+  if (!raw) return 50_000_000; // $500,000 default ceiling
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(
+      `MAX_ESCROW_AMOUNT_CENTS env override must be a positive integer, got ${JSON.stringify(raw)}`,
+    );
+  }
+  return parsed;
+})();
+
 const warnedSkippedLockKeys = new Set<string>();
 
 async function acquireNamedLock(tx: PrismaTx, key: string, logScope: string): Promise<void> {

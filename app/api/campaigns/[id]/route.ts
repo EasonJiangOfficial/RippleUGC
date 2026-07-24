@@ -287,19 +287,45 @@ export async function GET(_req: NextRequest, { params }: Params) {
     brandLogoUrl = await resolveDisplayImage(ownerLogo);
     if (!brandLogoName) brandLogoName = ownerName;
   }
+  // budgetCap is the OWNING ORG's own financial-planning number. Owner
+  // 2026-07-23 (widening #981): "budget cap is a brand campaign type thing
+  // it shouldn't appear on open campaigns or campaigns you create yourself...
+  // budget cap is for brands" — it must not appear on ANY creator-side
+  // campaign surface (self-created, community replica, brand replica), only
+  // on ORG-side surfaces (brand/community org campaign MANAGEMENT). This
+  // route is ownership-scoped (`where: { id, userId: userId! }`), so the only
+  // row it can ever return that genuinely belongs to an org — as opposed to a
+  // creator's copy of one — is the org's own MASTER row itself
+  // (`campaign.isMaster`; masters are created with `userId === brandId`, the
+  // org's own account — see app/api/admin/campaigns/route.ts). EVERY other
+  // row (a self-serve campaign, a COMMUNITY-org replica, or a brand-sponsored
+  // replica) is creator-owned regardless of brandId/orgType, so budgetCap is
+  // omitted from all of them. Gated on ROW OWNERSHIP (isMaster), not campaign
+  // "type" (brandId/orgType) — a dual-account org login reading/patching
+  // their OWN master through this same generic route must still see their
+  // own planning number; `isBrandSponsoredReplica` alone can't tell that case
+  // apart from a brand-sponsored replica (both carry brandId + a non-COMMUNITY
+  // orgType). Destructure it OFF the raw `campaign` spread below so a
+  // creator-side response omits the key entirely instead of leaking the raw
+  // Decimal (or a computed value) through `...campaign`.
+  const { budgetCap: rawBudgetCap, ...campaignWithoutBudgetCap } = campaign;
+  const sponsored = isBrandSponsoredReplica(campaign);
+  const isOrgOwnedRow = campaign.isMaster === true;
   const enrichedCampaign = {
-    ...campaign,
+    ...campaignWithoutBudgetCap,
     campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,
     // Discriminator the creator-facing page uses to decide whether the
     // brand-controlled fields (name/hashtags/daily/pay) are editable. A
     // COMMUNITY-org replica is creator-owned → editable; a real brand replica is
-    // locked. Mirrors the PATCH strip so the UI and server agree.
-    brandSponsored: isBrandSponsoredReplica(campaign),
+    // locked. Mirrors the PATCH strip so the UI and server agree. Unrelated to
+    // the budgetCap ownership gate above (that one widens to self-serve +
+    // COMMUNITY too; this one still only covers the brand-controlled fields).
+    brandSponsored: sponsored,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
-    budgetCap: toNumOrNull(campaign.budgetCap),
+    ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawBudgetCap) } : {}),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
       // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
@@ -389,7 +415,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // so a load failure can never silently unlock brand config.
   // Keep this list in sync with BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts
   const updateData: typeof parsed.data = { ...parsed.data };
-  if (isBrandSponsoredReplica(campaign)) {
+  const sponsoredForPatch = isBrandSponsoredReplica(campaign);
+  if (sponsoredForPatch) {
     delete updateData.name;
     delete updateData.paymentPerVideo;
     delete updateData.basePayMinViews;
@@ -405,10 +432,29 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
-    delete updateData.budgetCap;
     delete updateData.color;
     // payCycleFrequency isn't in patchSchema today but if it's added, it
     // belongs in this strip list too.
+    // budgetCap is NOT stripped here — it has its own broader, ownership-based
+    // gate below (isOrgOwnedRow) that covers this branch too, plus self-serve
+    // and COMMUNITY-org replicas this branch never reaches.
+  }
+
+  // budgetCap ownership gate (owner 2026-07-23 widening #981 — "budget cap is
+  // a brand campaign type thing... it shouldn't appear on open campaigns or
+  // campaigns you create yourself... budget cap is for brands"). Strip it
+  // from EVERY creator-owned row's write — self-serve, COMMUNITY-org replica,
+  // AND brand-sponsored replica alike — server-side consistency with the UI,
+  // which no longer exposes a budget-cap control anywhere on the creator
+  // page. Only the org's own MASTER row (`isMaster`, userId === the org's own
+  // account) may actually set its own planning number. Independent of the
+  // sponsoredForPatch strip-list above, which still governs the
+  // brand-CONTROLLED fields (name/pay/hashtags/dailyVideos/color) on
+  // isBrandSponsoredReplica only — a COMMUNITY replica and a self-serve
+  // campaign keep editing those, just never budgetCap.
+  const isOrgOwnedRow = campaign.isMaster === true;
+  if (!isOrgOwnedRow) {
+    delete updateData.budgetCap;
   }
 
   // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
@@ -513,11 +559,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       }
     }
     // Serialize the Decimal money columns to plain numbers (audit P1-8).
+    // budgetCap: same ownership omission as GET (isOrgOwnedRow, computed
+    // above) — a creator-owned campaign's PATCH response (e.g. saving
+    // `notes`, the one field a joiner may set) must not hand the org's
+    // planning number back to the creator's Network tab even though the
+    // write itself was already stripped above. Destructure it OFF `updated`
+    // so the `...updated` spread can't leak the raw Decimal through.
+    const { budgetCap: rawUpdatedBudgetCap, ...updatedWithoutBudgetCap } = updated;
     return NextResponse.json({
-      ...updated,
+      ...updatedWithoutBudgetCap,
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
-      budgetCap: toNumOrNull(updated.budgetCap),
+      ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawUpdatedBudgetCap) } : {}),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Update failed";

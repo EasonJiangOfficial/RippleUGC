@@ -101,6 +101,48 @@ describe("pfmAccountChoiceInterstitial", () => {
       expect(body).toContain(`${PFM_CONFIRM_PARAM}=1`);
     });
   });
+
+  it("Instagram gets the Business/Creator + linked Facebook Page requirements callout", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1",
+    );
+    const res = pfmAccountChoiceInterstitial(req, "INSTAGRAM");
+    return res.text().then((body) => {
+      expect(body).toContain("Before you continue");
+      expect(body).toContain("Business");
+      expect(body).toContain("Creator");
+      expect(body).toContain("Facebook Page");
+      expect(body).toContain("Approve");
+    });
+  });
+
+  it.each(["TIKTOK", "YOUTUBE"] as const)(
+    "%s does NOT get the Instagram-specific requirements callout",
+    (platform) => {
+      const req = new NextRequest(
+        `https://app.example.com/api/oauth/${platform.toLowerCase()}?campaignId=c1`,
+      );
+      const res = pfmAccountChoiceInterstitial(req, platform);
+      return res.text().then((body) => {
+        expect(body).not.toContain("Before you continue");
+        expect(body).not.toContain("Facebook Page");
+      });
+    },
+  );
+
+  it.each(["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const)(
+    "%s gets the new-window/tab return note",
+    (platform) => {
+      const req = new NextRequest(
+        `https://app.example.com/api/oauth/${platform.toLowerCase()}?campaignId=c1`,
+      );
+      const res = pfmAccountChoiceInterstitial(req, platform);
+      return res.text().then((body) => {
+        expect(body).toContain("new window or tab");
+        expect(body).toContain("come back to this page");
+      });
+    },
+  );
 });
 
 describe("parsePfmCallbackParams", () => {

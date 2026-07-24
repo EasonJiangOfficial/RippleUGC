@@ -44,6 +44,10 @@ const updateSchema = z
     // creator's own /dashboard. See lib/creator/dashboard-block-visibility.ts.
     hideDashboardRoadmap: z.boolean().optional(),
     hideDashboardTodos: z.boolean().optional(),
+    // Permanent cross-device dismissal of the sidebar Join Discord promo
+    // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
+    // sent back to false by any client surface today.
+    joinDiscordDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -57,7 +61,8 @@ const updateSchema = z
       v.emailOnPerformance !== undefined ||
       v.autoLoadTrendingFormats !== undefined ||
       v.hideDashboardRoadmap !== undefined ||
-      v.hideDashboardTodos !== undefined,
+      v.hideDashboardTodos !== undefined ||
+      v.joinDiscordDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -95,6 +100,7 @@ export async function PATCH(req: NextRequest) {
     autoLoadTrendingFormats?: boolean;
     hideDashboardRoadmap?: boolean;
     hideDashboardTodos?: boolean;
+    joinDiscordDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -118,6 +124,8 @@ export async function PATCH(req: NextRequest) {
     data.hideDashboardRoadmap = parsed.data.hideDashboardRoadmap;
   if (parsed.data.hideDashboardTodos !== undefined)
     data.hideDashboardTodos = parsed.data.hideDashboardTodos;
+  if (parsed.data.joinDiscordDismissed !== undefined)
+    data.joinDiscordDismissed = parsed.data.joinDiscordDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -137,6 +145,7 @@ export async function PATCH(req: NextRequest) {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
+      joinDiscordDismissed: true,
     },
   });
 
@@ -172,6 +181,7 @@ export async function GET() {
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
+      joinDiscordDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,
