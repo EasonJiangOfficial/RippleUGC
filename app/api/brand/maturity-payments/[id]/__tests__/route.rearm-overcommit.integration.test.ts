@@ -517,3 +517,239 @@ describe("PATCH re-arm ↔ cross-creator headroom (real engine, round 2)", () =>
     ).toBe("FAILED");
   });
 });
+
+// ── Round 3 (B1): the SETTLEMENT-TERMINALITY bound ─────────────────────────
+// The round-2 guard's ceiling was a LIVE recompute with no time bound, so it
+// kept climbing with view counts forever. But the engine stops minting the
+// moment a settlement goes terminal — `settleCycleMaturity` fast-fails on
+// SETTLED, `sweepMaturitySettlements` only scans PENDING/PARTIAL — so after
+// terminality the live ceiling invents headroom no wave will ever fill, and a
+// stale FAILED row can be re-armed on top of an already-SENT re-mint covering
+// the SAME accrual. These flows drive the REAL engine to terminality and then
+// exercise the REAL route against it.
+
+const CREATOR_1 = "creator-1";
+
+/** ONE creator on the tiered campaign: closed at $100.00 persisted. 13k live
+ *  views → $130 (owed $30); 20k → $200 (owed $100). `windowEndsAt` is caller-
+ *  controlled so a wave can be made FINAL (terminal) on demand. */
+function seedTerminalityWorld(windowEndsAt: Date) {
+  mockPrisma.payCycle.findUnique.mockResolvedValue({
+    id: PAY_CYCLE_ID,
+    campaignId: CAMPAIGN_ID,
+    brandId: BRAND_ID,
+    status: "OPEN",
+    periodStart: new Date("2026-01-01T00:00:00Z"),
+    periodEnd: new Date("2026-01-08T00:00:00Z"),
+    campaign: makeTieredCampaign(),
+  });
+  mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+    { creatorId: CREATOR_1, totalPay: dec("100.00") },
+  ]);
+  mockPrisma.__settlements.push({
+    id: SETTLEMENT_ID,
+    payCycleId: PAY_CYCLE_ID,
+    campaignId: CAMPAIGN_ID,
+    windowEndsAt,
+    status: "PARTIAL",
+    settledAt: null,
+    entriesJson: null,
+    totalDeltaCents: null,
+    settledOwedByCreatorJson: null,
+    createdAt: new Date(),
+  });
+}
+
+function setCreator1Views(views: number) {
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    {
+      id: "sp-1",
+      userId: CREATOR_1,
+      targets: [{ viewCount: views, platformPostId: null, connectedAccountId: "ca-1" }],
+    },
+  ]);
+}
+
+const FUTURE = () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+const PAST = () => new Date(Date.now() - 60 * 60 * 1000);
+
+describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", () => {
+  it("B1: books closed at $30 (SETTLED), views keep climbing post-window → re-arming the original FAILED $30 on top of the SENT re-mint is 409, not allowed by a stale live ceiling", async () => {
+    seedTerminalityWorld(FUTURE());
+    setCreator1Views(13_000); // current $130 vs persisted $100 → owed $30
+
+    // ── wave 1 mints $30 → its dispatch FAILS definitively (escrow reversed).
+    const wave1 = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(wave1.payments).toHaveLength(1);
+    expect(String(wave1.payments[0].amount)).toBe("30");
+    const failedId = wave1.payments[0].id;
+    const failedRow = mockPrisma.__payments.find((p: { id: string }) => p.id === failedId);
+    failedRow.status = "FAILED";
+    failedRow.failureReason = "provider declined";
+
+    // ── wave 2 re-mints the same $30 (a FAILED row is excluded from the paid
+    //    baseline BY DESIGN) and that one is actually PAID.
+    const wave2 = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(wave2.payments).toHaveLength(1);
+    const paidId = wave2.payments[0].id;
+    expect(paidId).not.toBe(failedId);
+    expect(String(wave2.payments[0].amount)).toBe("30");
+    const paidRow = mockPrisma.__payments.find((p: { id: string }) => p.id === paidId);
+    paidRow.status = "SENT";
+
+    // ── the window ends → the FINAL wave runs. Delta is $0 (the SENT re-mint
+    //    already covers the whole accrual), so it mints nothing and the
+    //    settlement goes TERMINAL with its books closed at $30 owed.
+    const settlement = mockPrisma.__settlements[0];
+    settlement.windowEndsAt = PAST();
+    const finalWave = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(finalWave.payments).toEqual([]);
+    expect(settlement.status).toBe("SETTLED");
+    // The ceiling was FROZEN at terminality — cumulative owed, NOT the final
+    // wave's $0 incremental delta (which is what entriesJson records).
+    expect(settlement.entriesJson).toEqual([]);
+    expect(settlement.totalDeltaCents).toBe(0);
+    expect(settlement.settledOwedByCreatorJson).toEqual({ [CREATOR_1]: 3_000 });
+
+    // ── views keep climbing AFTER the window closed. No wave will ever mint
+    //    again (SETTLED is terminal), but a LIVE owed recompute now reads $100.
+    setCreator1Views(20_000); // current $200 vs persisted $100 → live owed $100
+
+    // ── the owner tries to re-arm the ORIGINAL failed row. The SENT re-mint
+    //    already covers this creator's entire settled accrual, so this must 409.
+    //    (Pre-fix, the live $100 ceiling made 6000 ≤ 10000 pass → double-pay.)
+    const res = await patchReArm(failedId);
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error).toMatch(/over-commit/i);
+    expect(body).toMatchObject({ owedCents: 3_000, liveTotalCents: 6_000 });
+
+    // The rejected alternative, pinned explicitly: "Σ of ALL payments ever
+    // minted, INCLUDING FAILED" is not a sound ceiling — it equals the
+    // projected total exactly ($30 FAILED + $30 SENT = $60), so `>` is false
+    // and it would have ALLOWED this very double-pay.
+    const sumIncludingFailed = mockPrisma.__payments.reduce(
+      (sum: number, p: { amount: Prisma.Decimal }) => sum + p.amount.mul(100).toNumber(),
+      0,
+    );
+    expect(sumIncludingFailed).toBe(6_000);
+    expect(body.liveTotalCents).toBe(sumIncludingFailed);
+
+    // No money armed: the FAILED row is untouched and the SENT row is the only
+    // live row for this creator.
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === failedId).status,
+    ).toBe("FAILED");
+    const live = mockPrisma.__payments.filter((p: { status: string }) => p.status !== "FAILED");
+    expect(live).toHaveLength(1);
+    expect(live[0].id).toBe(paidId);
+  });
+
+  it("B1-mirror: when the FINAL wave's OWN mint is the row that FAILED, that row still covers genuinely-owed money → re-arm is ALLOWED (200)", async () => {
+    // Same terminal settlement, opposite history: nothing was ever paid before
+    // the final wave, so the failed row is the settlement's ONLY coverage of a
+    // real $30 debt. Freezing the ceiling must not turn this into a dead-end.
+    seedTerminalityWorld(PAST()); // window already over → the first wave is FINAL
+    setCreator1Views(13_000); // owed $30
+
+    const finalWave = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(finalWave.payments).toHaveLength(1);
+    const onlyId = finalWave.payments[0].id;
+    expect(String(finalWave.payments[0].amount)).toBe("30");
+
+    const settlement = mockPrisma.__settlements[0];
+    expect(settlement.status).toBe("SETTLED");
+    expect(settlement.settledOwedByCreatorJson).toEqual({ [CREATOR_1]: 3_000 });
+
+    // Its dispatch fails definitively.
+    const row = mockPrisma.__payments.find((p: { id: string }) => p.id === onlyId);
+    row.status = "FAILED";
+
+    // Views climb post-window too — irrelevant either way, the ceiling is frozen.
+    setCreator1Views(20_000);
+
+    // Nothing else is live for this creator, so projected ($30) lands exactly AT
+    // the frozen ceiling ($30) → allowed. A blanket "refuse every terminal
+    // re-arm" fix would have stranded a real debt here.
+    const res = await patchReArm(onlyId);
+    expect(res.status).toBe(200);
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === onlyId).status,
+    ).toBe("PENDING");
+  });
+
+  it("B1-legacy: a TERMINAL settlement with NO frozen snapshot fails CLOSED (409) — no headroom is guessed for a row that cannot prove what it settled", async () => {
+    // A settlement that went terminal before `settledOwedByCreatorJson` shipped.
+    seedTerminalityWorld(PAST());
+    const settlement = mockPrisma.__settlements[0];
+    settlement.status = "SETTLED";
+    settlement.settledAt = new Date();
+    settlement.settledOwedByCreatorJson = null; // legacy: never written
+    setCreator1Views(20_000); // a live recompute would read owed $100
+
+    mockPrisma.__payments.push({
+      id: "mp-legacy-failed",
+      settlementId: SETTLEMENT_ID,
+      originPayCycleId: PAY_CYCLE_ID,
+      brandId: BRAND_ID,
+      creatorId: CREATOR_1,
+      amount: dec("30.00"),
+      currency: "USD",
+      method: "PAYPAL",
+      status: "FAILED",
+      recipientFingerprint: null,
+      escrowBacked: false,
+    });
+
+    const res = await patchReArm("mp-legacy-failed");
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    // Ceiling collapses to this creator's already-live non-FAILED total (0
+    // here), so any positive re-arm over-commits. Never the live $10,000.
+    expect(body).toMatchObject({ owedCents: 0, liveTotalCents: 3_000 });
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === "mp-legacy-failed").status,
+    ).toBe("FAILED");
+  });
+
+  it("M2: a creator whose live metrics VANISHED is owed 0, so a real FAILED debt is permanently un-re-armable through this lane — 409, documented dead-end (a)", async () => {
+    // Non-terminal settlement (the live path), but the creator's metrics are
+    // gone from the recompute entirely — the connected account was
+    // disconnected, or every matching video is excludeFromEarnings /
+    // markedIrrelevantAt (all filtered inside computePayCycleEntryValues).
+    seedTerminalityWorld(FUTURE());
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]); // nothing survives the filters
+
+    mockPrisma.__payments.push({
+      id: "mp-vanished",
+      settlementId: SETTLEMENT_ID,
+      originPayCycleId: PAY_CYCLE_ID,
+      brandId: BRAND_ID,
+      creatorId: CREATOR_1,
+      amount: dec("30.00"),
+      currency: "USD",
+      method: "PAYPAL",
+      status: "FAILED",
+      recipientFingerprint: null,
+      escrowBacked: false,
+    });
+
+    // current 0 vs persisted $100 → floored to owed 0 (no clawback, and no
+    // headroom either).
+    const res = await patchReArm("mp-vanished");
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body).toMatchObject({ owedCents: 0, liveTotalCents: 3_000 });
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === "mp-vanished").status,
+    ).toBe("FAILED");
+
+    // And the wave lane is equally shut — the engine would not mint for this
+    // creator either, which is what makes the refusal consistent rather than
+    // arbitrary. This is the ACCEPTED fail-closed dead-end documented in the
+    // route's module doc; recovery means fixing the underlying metrics data.
+    const wave = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(wave.payments).toEqual([]);
+  });
+});

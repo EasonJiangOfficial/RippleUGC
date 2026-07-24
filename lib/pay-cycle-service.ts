@@ -2049,6 +2049,63 @@ export interface MaturitySettlementDelta {
    * iteration order. */
   entries: MaturitySettlementDeltaEntry[];
   totalDeltaCents: number;
+  /**
+   * Round 3 (B1) — the CUMULATIVE per-creator owed, `{ [creatorId]: cents }`,
+   * relative to the CLOSE baseline ONLY: max(0, currentTotal − persistedTotal),
+   * with nothing netted out for what has already been paid. Creators owed 0 are
+   * omitted (same omission as `entries`).
+   *
+   * This is deliberately NOT the same quantity as `entries`/`totalDeltaCents`,
+   * which are INCREMENTAL (already netted against every non-FAILED top-up paid
+   * so far) — a wave that owes nothing new has `entries: []` while this map
+   * still reports the full $30 the settlement has settled in total. It is
+   * computed from the SAME baselines by the SAME
+   * {@link reduceMaturityDeltaEntries} formula (an EMPTY paid map), so it can
+   * never fork from the delta's rounding or floor-at-0.
+   *
+   * Persisted to `PayCycleMaturitySettlement.settledOwedByCreatorJson` at
+   * TERMINALITY, where it becomes the frozen ceiling the PATCH re-arm guard
+   * compares against.
+   */
+  owedByCreatorCents: Record<string, number>;
+}
+
+/**
+ * Round 3 (B1) — the settlement statuses after which NO wave will EVER mint
+ * again, so the re-arm ceiling must stop tracking live metrics and freeze:
+ *   - SETTLED — `settleCycleMaturity` fast-fails on it (both before the tx and
+ *     again under the lock) and returns the existing payments verbatim.
+ *   - SKIPPED — `settleCycleMaturity` throws {@link MaturitySettlementNotReadyError}.
+ * `sweepMaturitySettlements` reinforces both: it only ever scans
+ * `PENDING`/`PARTIAL`, so a terminal row is never re-evaluated either.
+ * PENDING/PARTIAL/READY/HELD are all still-mintable wave states.
+ */
+export const TERMINAL_MATURITY_SETTLEMENT_STATUSES = ["SETTLED", "SKIPPED"] as const;
+
+export function isTerminalMaturitySettlementStatus(status: string): boolean {
+  return (TERMINAL_MATURITY_SETTLEMENT_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * Round 3 (B1) — read a persisted `settledOwedByCreatorJson` snapshot back into
+ * a per-creator cents lookup. Returns `null` for a MISSING snapshot (JSON null,
+ * SQL NULL, or any non-object shape), which callers MUST treat as fail-closed —
+ * distinct from a PRESENT-but-empty `{}` snapshot, which legitimately means
+ * "every creator on this settlement is owed 0".
+ */
+function readSettledOwedSnapshot(
+  raw: Prisma.JsonValue | null | undefined,
+): Map<string, number> | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = new Map<string, number>();
+  for (const [creatorId, value] of Object.entries(raw)) {
+    // Defensive: a hand-edited/corrupt entry contributes 0 rather than NaN —
+    // NaN would make every `>` comparison false and silently OPEN the guard.
+    const cents = typeof value === "number" && Number.isFinite(value) ? value : 0;
+    out.set(creatorId, Math.max(0, Math.trunc(cents)));
+  }
+  return out;
 }
 
 /**
@@ -2068,7 +2125,7 @@ function reduceMaturityDeltaEntries(
   persistedByCreator: Map<string, Prisma.Decimal>,
   current: Map<string, ComputedPayCycleEntry>,
   paidByCreator: Map<string, Prisma.Decimal>,
-): MaturitySettlementDelta {
+): Pick<MaturitySettlementDelta, "entries" | "totalDeltaCents"> {
   const allCreatorIds = new Set<string>([
     ...persistedByCreator.keys(),
     ...current.keys(),
@@ -2215,7 +2272,23 @@ export async function computeMaturitySettlementDelta(
     paidByCreator.set(p.creatorId, running.plus(p.amount));
   }
 
-  return reduceMaturityDeltaEntries(persistedByCreator, current, paidByCreator);
+  const delta = reduceMaturityDeltaEntries(persistedByCreator, current, paidByCreator);
+
+  // Round 3 (B1) — the CUMULATIVE owed alongside the INCREMENTAL delta, from the
+  // SAME already-loaded baselines (pure, no extra read, so the two can never
+  // drift even under a concurrent view sync) and the SAME formula with an EMPTY
+  // paid map. `settleCycleMaturity`/`sweepMaturitySettlements` freeze this into
+  // `settledOwedByCreatorJson` when the settlement goes terminal.
+  const owedByCreatorCents: Record<string, number> = {};
+  for (const entry of reduceMaturityDeltaEntries(
+    persistedByCreator,
+    current,
+    new Map<string, Prisma.Decimal>(),
+  ).entries) {
+    owedByCreatorCents[entry.creatorId] = entry.deltaCents;
+  }
+
+  return { ...delta, owedByCreatorCents };
 }
 
 /**
@@ -2250,6 +2323,41 @@ export async function computeMaturitySettlementDelta(
  * the delta skips null-creator payments — so the engine would never mint for
  * it, and 0 is that same answer rather than a special case. PURE — reads only;
  * pass a `tx` to read inside the guard's boundary-locked transaction.
+ *
+ * ── ROUND 3 (B1): TERMINALITY BOUND ──────────────────────────────────────────
+ * The live recompute above reads CURRENT view counts with NO time bound, so its
+ * value keeps climbing for as long as the view-sync jobs keep running. That is
+ * correct ONLY while the settlement can still mint. It cannot, once terminal:
+ * `settleCycleMaturity` fast-fails on SETTLED and throws on SKIPPED, and
+ * `sweepMaturitySettlements` only scans PENDING/PARTIAL. After terminality the
+ * engine's books are CLOSED at whatever the final wave determined — so a
+ * ceiling that kept tracking live metrics would invent headroom the engine will
+ * never fill, and a stale FAILED row could be re-armed on top of an already-SENT
+ * re-mint covering the SAME accrual (wave1 mints $30 → FAILS; wave2 re-mints $30
+ * → SENT; final wave sees delta $0 → SETTLED at $30 owed; views then climb
+ * post-window → a live ceiling of $90 would ALLOW re-arming the $30 FAILED row,
+ * paying it twice).
+ *
+ * So on a TERMINAL settlement this returns the FROZEN per-creator ceiling
+ * persisted at terminality (`settledOwedByCreatorJson`) instead of recomputing.
+ * That snapshot is the CUMULATIVE owed (max(0, current − closeBaseline), NOT
+ * netted against payments), which is exactly what this comparison needs: it
+ * still ALLOWS the legitimate case where the FINAL wave's OWN mint is the row
+ * that failed (nothing else is live for that creator, so projected == frozen
+ * owed ≤ owed), while refusing the double-cover above (an already-SENT re-mint
+ * pushes projected to 2× the frozen owed).
+ *
+ * A MISSING snapshot on a terminal settlement (NULL — the settlement went
+ * terminal before this column shipped) fails CLOSED rather than falling back to
+ * the live recompute: the ceiling collapses to that creator's CURRENT non-FAILED
+ * total, leaving exactly zero headroom, so any re-arm of a positive amount is
+ * refused. No migration backfill is performed or needed.
+ *
+ * Rejected alternative — "Σ of ALL payments ever minted, including FAILED" — is
+ * NOT a sound ceiling: in the repro above that sum is $60 (the $30 FAILED plus
+ * the $30 SENT re-mint), which is exactly the projected total, so `>` is false
+ * and the double-pay is ALLOWED. It over-counts by precisely the failed-then-
+ * re-minted amount, i.e. by the amount the guard exists to catch.
  */
 export async function computeMaturitySettlementOwedCentsForCreator(
   payCycleId: string,
@@ -2257,6 +2365,28 @@ export async function computeMaturitySettlementOwedCentsForCreator(
   db: Prisma.TransactionClient = prisma,
 ): Promise<number> {
   if (!creatorId) return 0;
+
+  // Round 3 (B1): terminality check FIRST — a terminal settlement's ceiling is
+  // frozen and must never be recomputed from live metrics.
+  const settlement = await db.payCycleMaturitySettlement.findUnique({
+    where: { payCycleId },
+    select: { id: true, status: true, settledOwedByCreatorJson: true },
+  });
+  if (settlement && isTerminalMaturitySettlementStatus(settlement.status)) {
+    const frozen = readSettledOwedSnapshot(settlement.settledOwedByCreatorJson);
+    if (frozen) return frozen.get(creatorId) ?? 0;
+    // Fail CLOSED on a legacy terminal settlement with no snapshot: the ceiling
+    // is this creator's already-live non-FAILED total, so the caller's
+    // `projected = live + thisRow` can only be ≤ it when this row is $0.
+    const live = await db.payCycleMaturityPayment.findMany({
+      where: { settlementId: settlement.id, creatorId, status: { not: "FAILED" } },
+      select: { amount: true },
+    });
+    let sum = new Prisma.Decimal(0);
+    for (const row of live) sum = sum.plus(row.amount);
+    return sum.mul(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
+  }
+
   const { persistedByCreator, current } = await loadMaturitySettlementBaselines(
     payCycleId,
     db,
@@ -2538,6 +2668,20 @@ export async function settleCycleMaturity(
           ...(isFinal ? { settledAt: new Date() } : {}),
           entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
           totalDeltaCents: delta.totalDeltaCents,
+          // Round 3 (B1): freeze the per-creator owed ceiling at TERMINALITY.
+          // `entriesJson` above is this wave's INCREMENTAL delta (`[]` on a
+          // final wave that owed nothing new), so it cannot serve as the
+          // ceiling; this is the CUMULATIVE owed from the same baselines. After
+          // SETTLED no wave ever mints again, so the PATCH re-arm guard reads
+          // this frozen figure instead of a live recompute that would keep
+          // climbing with view counts. Written INSIDE this boundary-locked tx,
+          // so it is atomic with the status flip.
+          ...(isFinal
+            ? {
+                settledOwedByCreatorJson:
+                  delta.owedByCreatorCents as unknown as Prisma.InputJsonValue,
+              }
+            : {}),
         },
       });
 
@@ -2727,6 +2871,18 @@ export async function sweepMaturitySettlements(): Promise<MaturitySettlementSwee
           ...(nextStatus === "SETTLED" ? { settledAt: new Date() } : {}),
           entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
           totalDeltaCents: delta.totalDeltaCents,
+          // Round 3 (B1): the sweep is the OTHER path to terminality (SETTLED
+          // when earlier waves already paid and nothing is left; SKIPPED when
+          // nothing was ever owed). Freeze the same per-creator owed ceiling
+          // here too — otherwise a settlement that ended via the sweep would
+          // reach the PATCH re-arm guard with a NULL snapshot and be refused by
+          // the fail-closed branch even when a re-arm is legitimate.
+          ...(isTerminalMaturitySettlementStatus(nextStatus)
+            ? {
+                settledOwedByCreatorJson:
+                  delta.owedByCreatorCents as unknown as Prisma.InputJsonValue,
+              }
+            : {}),
         },
       });
       if (nextStatus === "READY") readyCount++;

@@ -63,10 +63,50 @@
  *      serialised: whichever takes the lock first defines the state the other reads,
  *      and the loser can never over-commit.
  *
+ *      TERMINALITY BOUND (round 3, B1): "owed" is the ENGINE'S OWN BOOKS, not a live
+ *      metric read. On a NON-terminal settlement the two coincide — the next wave will
+ *      re-derive owed from current view counts, so tracking them is right. On a TERMINAL
+ *      settlement (SETTLED/SKIPPED) they diverge and the live read is WRONG: no wave will
+ *      EVER mint again (`settleCycleMaturity` fast-fails on SETTLED and throws on SKIPPED;
+ *      `sweepMaturitySettlements` only scans PENDING/PARTIAL), yet a live ceiling keeps
+ *      climbing as views sync post-window. That invented headroom re-opened the exact
+ *      double-pay this guard exists to close: wave 1 mints $30 → dispatch FAILS (escrow
+ *      reversed); wave 2 re-mints $30 → SENT; the final wave sees delta $0 and marks the
+ *      settlement SETTLED with its books closed at $30; views then climb post-window, a
+ *      live ceiling reads $90, and re-arming the ORIGINAL FAILED $30 passes (60 ≤ 90) —
+ *      two live rows covering ONE $30 accrual. So the ceiling FREEZES at terminality:
+ *      `computeMaturitySettlementOwedCentsForCreator` returns the per-creator snapshot
+ *      persisted into `PayCycleMaturitySettlement.settledOwedByCreatorJson` in the same
+ *      boundary-locked tx that marked it terminal. The legitimate mirror image still
+ *      passes: when the FINAL wave's OWN mint is the row that failed, nothing else is
+ *      live for that creator, so projected == frozen owed → allowed.
+ *
  *      A row whose creator was deleted (`creatorId` is nullable — ON DELETE SET NULL
  *      keeps the financial record) is owed 0 by that same math and therefore can no
  *      longer be re-armed: fail-closed, and consistent with the fingerprint branch
  *      below, which already refuses a retry once the creator account is gone.
+ *
+ *      ── KNOWN DEAD-ENDS (accepted, fail-closed — not bugs, but not silent either) ──
+ *      Three states make a FAILED row permanently un-re-armable THROUGH THIS LANE. In
+ *      every one the engine would not mint for that creator either, so the guard is not
+ *      inventing a refusal — but there is currently NO other recovery lane, so a real
+ *      unpaid debt can end up with no in-product path. Each is pinned by a test.
+ *
+ *        (a) VANISHED METRICS (round 3, M2). If the creator's metrics drop out of the
+ *            recompute — the connected account gets `disconnectedAt`, or every matching
+ *            video is `excludeFromEarnings` / `markedIrrelevantAt` (all filtered inside
+ *            `computePayCycleEntryValues`) — their current total collapses toward 0, so
+ *            owed floors to 0 and EVERY re-arm 409s. A genuine $30 FAILED debt is then
+ *            stuck: the next wave mints nothing for the same reason. Resolving it means
+ *            fixing the underlying data (reconnect the account, un-exclude the video) so
+ *            owed comes back, or paying out-of-band. ACCEPTED: paying against metrics the
+ *            engine no longer recognises is the worse failure.
+ *        (b) DELETED CREATOR — `creatorId` is NULL, owed is 0 (see above).
+ *        (c) LEGACY TERMINAL SETTLEMENT — terminal with no `settledOwedByCreatorJson`
+ *            snapshot (it went terminal before that column shipped). The ceiling
+ *            collapses to the creator's already-live non-FAILED total, i.e. zero
+ *            headroom, so any positive re-arm 409s. Deliberate: a legacy row cannot
+ *            prove what it settled, and guessing high on a money path re-opens B1.
  *
  * Escrow reservation state is intentionally untouched here: a definitive
  * escrow-backed failure already reopened the reservation (via the reversal
@@ -143,7 +183,10 @@ export async function PATCH(
     select: {
       brandId: true,
       creatorId: true,
-      status: true,
+      // NOTE (round 3, MI3): `status` is deliberately NOT selected here. The
+      // authoritative FAILED check is the re-read INSIDE the boundary-locked
+      // transaction below (plus the updateMany CAS); a pre-lock status read is
+      // stale by construction and was dead code.
       recipientFingerprint: true,
       // Round 1 (M1): the origin pay cycle + campaign the over-commit guard needs
       // — payCycleId to recompute the owed ceiling for this row's creator,
@@ -240,6 +283,17 @@ export async function PATCH(
 
   const outcome = await prisma.$transaction(
     async (tx) => {
+      // MUST be the FIRST statement in this tx, keyed on the settlement's OWN
+      // pay cycle's campaignId — the same key `settleCycleMaturity` locks on.
+      // Pinned by route.rearm-lock.test.ts (a wrong key, a brandId key, or a
+      // lock moved after the reads all fail that suite).
+      //
+      // ACCEPTED COST (round 3, MI1): this per-campaign advisory lock is held
+      // across the owed recompute, which scans the brand's posts for the cycle,
+      // inside a 30s tx. That is latency/liveness only — it briefly serialises
+      // this campaign's cycle-boundary writers behind a recovery action — and is
+      // accepted rather than narrowed, because reading owed OUTSIDE the lock is
+      // exactly the TOCTOU the guard exists to close.
       await acquirePayCycleBoundaryLock(tx, campaignId);
 
       // Re-read FRESH under the lock — a concurrent dispatch could have moved

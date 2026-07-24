@@ -3178,6 +3178,25 @@ model PayCycleMaturitySettlement {
   settledAt       DateTime?
   entriesJson     Json?
   totalDeltaCents Int?
+  /// Round 3 (B1) — the per-creator owed ceiling FROZEN at terminality, as
+  /// `{ [creatorId]: owedCents }` (whole cents, creators owed 0 omitted).
+  ///
+  /// `entriesJson` cannot serve this purpose: it holds the LAST WAVE's
+  /// INCREMENTAL delta (already netted against everything paid), so a final
+  /// wave that owed $0 persists `[]` and erases all memory of the $30 the
+  /// settlement actually settled. This column instead records
+  /// max(0, currentTotal − closeBaseline) per creator — the CUMULATIVE owed,
+  /// independent of what has been paid — computed under the SAME boundary lock,
+  /// from the SAME baselines, by the SAME formula as the wave delta.
+  ///
+  /// Written EXACTLY when the settlement becomes terminal (SETTLED or SKIPPED,
+  /// via `settleCycleMaturity`'s final wave or `sweepMaturitySettlements`), and
+  /// never after: once terminal, no wave will ever mint again, so the ceiling
+  /// the PATCH re-arm guard compares against must stop tracking live view
+  /// counts. NULL means "no snapshot" — a legacy row that went terminal before
+  /// this column existed — and the guard fails CLOSED on it (see
+  /// `computeMaturitySettlementOwedCentsForCreator`).
+  settledOwedByCreatorJson Json?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
