@@ -54,14 +54,26 @@
  *      RACE-SAFETY: every mint of a PayCycleMaturityPayment goes through exactly ONE
  *      writer — `settleCycleMaturity` (reached from `settleMaturityOnClose` on the
  *      next cycle close, and from the brand's manual confirm route; the nightly
- *      `sweepMaturitySettlements` only flips settlement STATUS and never mints). That
- *      writer takes `acquirePayCycleBoundaryLock(tx, campaignId)` as the first
- *      statement of its transaction, so this guard takes the SAME per-campaign
- *      advisory lock, on the SAME campaign, and does the owed recompute + live-total
- *      sum + the flip inside ONE transaction under it. A concurrent wave mint (or a
- *      concurrent re-arm of a SECOND failed row on the same settlement) is therefore
- *      serialised: whichever takes the lock first defines the state the other reads,
- *      and the loser can never over-commit.
+ *      `sweepMaturitySettlements` never mints). That writer takes
+ *      `acquirePayCycleBoundaryLock(tx, campaignId)` as the first statement of its
+ *      transaction, so this guard takes the SAME per-campaign advisory lock, on the
+ *      SAME campaign, and does the owed recompute + live-total sum + the flip inside
+ *      ONE transaction under it. A concurrent wave mint (or a concurrent re-arm of a
+ *      SECOND failed row on the same settlement) is therefore serialised: whichever
+ *      takes the lock first defines the state the other reads, and the loser can never
+ *      over-commit.
+ *
+ *      Minting is not the only thing this guard races, though (round 4, MAJOR-1). The
+ *      nightly sweep never mints, but it IS the other path to terminality, and on a
+ *      terminal outcome it writes `settledOwedByCreatorJson` — the very ceiling the
+ *      TERMINALITY BOUND below reads. While that write sat outside any transaction,
+ *      this guard could take the lock in the gap between the sweep's delta read and
+ *      its write, still see a non-terminal status, pass against a LIVE ceiling that a
+ *      view sync had since raised, and leave two live rows against books the sweep
+ *      then froze at the older, lower figure. The sweep now performs its terminal
+ *      decision and that write inside ONE transaction under this SAME lock, so this
+ *      guard observes either the pre-sweep state or the fully-frozen post-sweep state
+ *      and never the gap between them.
  *
  *      TERMINALITY BOUND (round 3, B1): "owed" is the ENGINE'S OWN BOOKS, not a live
  *      metric read. On a NON-terminal settlement the two coincide — the next wave will
@@ -87,7 +99,7 @@
  *      below, which already refuses a retry once the creator account is gone.
  *
  *      ── KNOWN DEAD-ENDS (accepted, fail-closed — not bugs, but not silent either) ──
- *      Three states make a FAILED row permanently un-re-armable THROUGH THIS LANE. In
+ *      Four states make a FAILED row permanently un-re-armable THROUGH THIS LANE. In
  *      every one the engine would not mint for that creator either, so the guard is not
  *      inventing a refusal — but there is currently NO other recovery lane, so a real
  *      unpaid debt can end up with no in-product path. Each is pinned by a test.
@@ -101,12 +113,27 @@
  *            fixing the underlying data (reconnect the account, un-exclude the video) so
  *            owed comes back, or paying out-of-band. ACCEPTED: paying against metrics the
  *            engine no longer recognises is the worse failure.
+ *        (a') FROZEN-TOO-LOW (round 4, MINOR-3) — the SAME trap as (a) under a different
+ *            name, and worth naming separately because (a) reads as "the metrics VANISHED"
+ *            and this one needs no vanishing at all, just a PARTIAL DROP. If
+ *            `current − closeBaseline` falls between the moment a top-up was minted and
+ *            the moment the settlement goes terminal (a DOWNWARD `manualEarningsOverride`,
+ *            one video flipped `excludeFromEarnings`, one account picking up
+ *            `disconnectedAt` while others stay), the ceiling FREEZES at the lower figure.
+ *            A $30 FAILED row against a frozen $20 ceiling then 409s ENTIRELY — the guard
+ *            compares whole rows, so the row is refused outright rather than re-armed for
+ *            the $20 that is still genuinely owed. NOT A REGRESSION: pre-freeze, the live
+ *            ceiling read that same lower number and refused identically; freezing only
+ *            fixes the number in place. Recovery is the same as (a) — restore the
+ *            underlying figure, or pay out-of-band. A partial re-arm (splitting the row
+ *            down to the surviving ceiling) is deliberately NOT implemented: it would
+ *            mint money on a route whose entire safety argument is that it only ever
+ *            re-arms an amount the engine already minted.
  *        (b) DELETED CREATOR — `creatorId` is NULL, owed is 0 (see above).
  *        (c) LEGACY TERMINAL SETTLEMENT — terminal with no `settledOwedByCreatorJson`
- *            snapshot (it went terminal before that column shipped). The ceiling
- *            collapses to the creator's already-live non-FAILED total, i.e. zero
- *            headroom, so any positive re-arm 409s. Deliberate: a legacy row cannot
- *            prove what it settled, and guessing high on a money path re-opens B1.
+ *            snapshot (it went terminal before that column shipped). The ceiling is 0,
+ *            i.e. zero headroom, so any positive re-arm 409s. Deliberate: a legacy row
+ *            cannot prove what it settled, and guessing high on a money path re-opens B1.
  *
  * Escrow reservation state is intentionally untouched here: a definitive
  * escrow-backed failure already reopened the reservation (via the reversal

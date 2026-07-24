@@ -85,9 +85,42 @@ const mockPrisma = vi.hoisted(() => {
         if (where.payCycleId) return settlements.find((s) => s.payCycleId === where.payCycleId) ?? null;
         return null;
       }),
+      // The nightly sweep's candidate scan. Projects `payCycle.campaignId`
+      // because that is the boundary-lock key the sweep takes per row; the
+      // fixtures denormalise it onto the settlement.
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where?: { status?: { in?: string[] }; windowEndsAt?: { lte?: Date } };
+        } = {}) => {
+          let list = [...settlements];
+          if (Array.isArray(where?.status?.in)) {
+            const allowed = where!.status!.in!;
+            list = list.filter((s) => allowed.includes(s.status));
+          }
+          if (where?.windowEndsAt?.lte) {
+            const cutoff = where.windowEndsAt.lte;
+            list = list.filter((s) => s.windowEndsAt.getTime() <= cutoff.getTime());
+          }
+          return list.map((s) => ({
+            id: s.id,
+            payCycleId: s.payCycleId,
+            payCycle: { campaignId: s.campaignId },
+          }));
+        },
+      ),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
         const row = settlements.find((s) => s.id === where.id);
         if (!row) throw new Error("fake settlement.update: not found");
+        // ONE-SHOT INTERLEAVE HOOK — runs in the gap between the writer's
+        // decision (already computed by now) and the row actually changing.
+        // This is the exact instant the MAJOR-1 race lived in.
+        const hook = mp.__beforeSettlementUpdate;
+        if (hook) {
+          mp.__beforeSettlementUpdate = null;
+          await hook();
+        }
         Object.assign(row, data);
         return row;
       }),
@@ -166,16 +199,58 @@ const mockPrisma = vi.hoisted(() => {
     },
     $executeRaw: vi.fn(async () => 0),
   };
-  mp.$transaction = vi.fn(async (fn: (tx: unknown) => unknown, _opts?: unknown) => fn(mp));
+
+  // ── An in-memory model of the Postgres TRANSACTION-SCOPED advisory lock ────
+  // Round 4 (MAJOR-1). Until now `$transaction` was a bare passthrough, so the
+  // fake could not express "this writer WAITS for that one" — every concurrent
+  // flow ran to completion regardless of the lock, and no missing-lock defect
+  // could ever be observed here.
+  //
+  // The model, matching `pg_advisory_xact_lock` semantics one for one:
+  //   - the lock is taken by `acquirePayCycleBoundaryLock` calling `$executeRaw`
+  //     on the TX CLIENT (so a tx that never calls it never blocks anyone);
+  //   - a second transaction asking for it while it is held awaits the holder;
+  //   - it is released when the tx callback SETTLES (= COMMIT/ROLLBACK), not
+  //     when the statement returns.
+  // One global key is enough: every flow in this file is the same campaign.
+  let lockHolder: Promise<void> | null = null;
+  mp.$transaction = vi.fn(async (fn: (tx: unknown) => unknown, _opts?: unknown) => {
+    let release: (() => void) | null = null;
+    const tx = {
+      ...mp,
+      $executeRaw: async (..._args: unknown[]) => {
+        if (release) return 0; // already held by THIS tx — re-entrant no-op
+        while (lockHolder) await lockHolder;
+        let signal!: () => void;
+        const held = new Promise<void>((resolve) => {
+          signal = resolve;
+        });
+        lockHolder = held;
+        release = () => {
+          if (lockHolder === held) lockHolder = null;
+          signal();
+        };
+        return 0;
+      },
+    };
+    try {
+      return await fn(tx);
+    } finally {
+      (release as (() => void) | null)?.();
+    }
+  });
   mp.__settlements = settlements;
   mp.__payments = payments;
+  // One-shot `async () => void` fired inside `settlement.update` just before the
+  // row changes; see that fake. Reset in beforeEach.
+  mp.__beforeSettlementUpdate = null;
   return mp;
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 // REAL engine + REAL route (+ real boundary lock) under the fake prisma above.
-import { settleCycleMaturity } from "@/lib/pay-cycle-service";
+import { settleCycleMaturity, sweepMaturitySettlements } from "@/lib/pay-cycle-service";
 import { PATCH } from "@/app/api/brand/maturity-payments/[id]/route";
 import type { NextRequest } from "next/server";
 
@@ -259,10 +334,22 @@ function patchReArm(id: string) {
   return PATCH(req, { params: Promise.resolve({ id }) });
 }
 
+/** Yield the macrotask queue N times. Every fake here is microtask-only, so a
+ *  flow that CAN proceed will have run to completion after one turn; a flow
+ *  parked on the boundary lock cannot proceed no matter how many turns pass.
+ *  That asymmetry is what makes the round-4 serialisation assertion decisive
+ *  rather than timing-dependent. */
+async function drainMacrotasks(turns = 10): Promise<void> {
+  for (let i = 0; i < turns; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.__settlements.length = 0;
   mockPrisma.__payments.length = 0;
+  mockPrisma.__beforeSettlementUpdate = null;
   mockPrisma.user.findUnique.mockResolvedValue({ escrowEnabled: false });
   mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
@@ -679,6 +766,51 @@ describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", 
     ).toBe("PENDING");
   });
 
+  it("B1-mirror-2 (round 4, MINOR-1): the frozen ceiling EXCEEDS the live one (views DROPPED post-terminality) → the frozen books, not the shrunken live recompute, decide, and a real debt stays re-armable (200)", async () => {
+    // B1-mirror above is direction-blind: its frozen ceiling ($30) is BELOW the
+    // post-window live one ($100), so a live recompute would have allowed the
+    // same re-arm and the test passes with the frozen path deleted. This is its
+    // missing mirror — the ONE direction where the two ceilings disagree in
+    // favour of the creator. Views drop after terminality (a platform view
+    // correction, or a video excluded from earnings), so a LIVE ceiling would
+    // shrink BELOW money the books already committed and strand a genuine debt.
+    seedTerminalityWorld(PAST()); // window already over → the first wave is FINAL
+    setCreator1Views(20_000); // current $200 vs persisted $100 → owed $100
+
+    const finalWave = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(finalWave.payments).toHaveLength(1);
+    const onlyId = finalWave.payments[0].id;
+    expect(String(finalWave.payments[0].amount)).toBe("100");
+
+    const settlement = mockPrisma.__settlements[0];
+    expect(settlement.status).toBe("SETTLED");
+    expect(settlement.settledOwedByCreatorJson).toEqual({ [CREATOR_1]: 10_000 });
+
+    // Its dispatch fails definitively — $100 of genuinely-owed money is now
+    // uncovered, and no wave will ever re-mint it (SETTLED is terminal).
+    const row = mockPrisma.__payments.find((p: { id: string }) => p.id === onlyId);
+    row.status = "FAILED";
+
+    // NOW the metrics fall back. The books say $100; a live recompute says $30.
+    setCreator1Views(13_000); // current $130 vs persisted $100 → live owed $30
+
+    const res = await patchReArm(onlyId);
+    expect(res.status).toBe(200);
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === onlyId).status,
+    ).toBe("PENDING");
+
+    // Pin WHICH ceiling answered, so this can never quietly become vacuous the
+    // way B1-mirror did: the live recompute ($30) is strictly below the re-armed
+    // amount ($100), so ONLY the frozen $100 can have allowed this. Deleting the
+    // frozen branch turns this 200 into a 409.
+    const liveOwedCents = 3_000;
+    const frozenOwedCents = settlement.settledOwedByCreatorJson[CREATOR_1];
+    expect(frozenOwedCents).toBeGreaterThan(liveOwedCents);
+    expect(row.amount.mul(100).toNumber()).toBeGreaterThan(liveOwedCents);
+    expect(row.amount.mul(100).toNumber()).toBe(frozenOwedCents);
+  });
+
   it("B1-legacy: a TERMINAL settlement with NO frozen snapshot fails CLOSED (409) — no headroom is guessed for a row that cannot prove what it settled", async () => {
     // A settlement that went terminal before `settledOwedByCreatorJson` shipped.
     seedTerminalityWorld(PAST());
@@ -751,5 +883,118 @@ describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", 
     // route's module doc; recovery means fixing the underlying metrics data.
     const wave = await settleCycleMaturity(PAY_CYCLE_ID);
     expect(wave.payments).toEqual([]);
+  });
+});
+
+// ── Round 4 (MAJOR-1): the SWEEP is the other route to terminality ──────────
+// `settleCycleMaturity` freezes the ceiling inside a boundary-locked
+// transaction. `sweepMaturitySettlements` writes the SAME column on the SAME
+// rows — and did it unserialised, deciding terminality from an unlocked read
+// and writing the frozen ceiling outside any transaction. A PATCH re-arm
+// landing in that read→write gap evaluated its guard against the STILL-LIVE
+// (larger) ceiling and armed a row the about-to-be-frozen books could not
+// cover: two live rows totalling $60 against books frozen at $30.
+//
+// The fake `$transaction` above models `pg_advisory_xact_lock` so that gap is
+// observable: with the sweep's lock in place the PATCH parks until the sweep
+// COMMITS; with it removed the PATCH runs to completion inside the gap.
+describe("sweep ↔ PATCH re-arm interleave (round 4, MAJOR-1)", () => {
+  it("the sweep's terminal decision and its frozen-ceiling write are ONE locked transaction — a PATCH re-arm cannot land between them, and afterwards reads the frozen $30 books → 409", async () => {
+    seedTerminalityWorld(PAST()); // PARTIAL, window already ended → sweep-eligible
+    setCreator1Views(13_000); // current $130 vs persisted $100 → cumulative owed $30
+
+    // The settlement's history: one $30 dispatch that FAILED definitively, and
+    // its $30 re-mint that was actually SENT. So the accrual is fully covered,
+    // the incremental delta is $0, and a non-FAILED payment exists → the sweep
+    // will flip PARTIAL → SETTLED and freeze the books at $30.
+    mockPrisma.__payments.push(
+      {
+        id: "mp-failed",
+        settlementId: SETTLEMENT_ID,
+        originPayCycleId: PAY_CYCLE_ID,
+        brandId: BRAND_ID,
+        creatorId: CREATOR_1,
+        amount: dec("30.00"),
+        currency: "USD",
+        method: "PAYPAL",
+        status: "FAILED",
+        recipientFingerprint: null,
+        escrowBacked: false,
+      },
+      {
+        id: "mp-sent",
+        settlementId: SETTLEMENT_ID,
+        originPayCycleId: PAY_CYCLE_ID,
+        brandId: BRAND_ID,
+        creatorId: CREATOR_1,
+        amount: dec("30.00"),
+        currency: "USD",
+        method: "PAYPAL",
+        status: "SENT",
+        recipientFingerprint: null,
+        escrowBacked: false,
+      },
+    );
+
+    let patchPromise: Promise<Response> | null = null;
+    let patchResult: Response | null = null;
+    let patchError: unknown = null;
+    let patchFinishedInsideTheGap = false;
+
+    // Fire the interleave at the EXACT instant the race lived in: the sweep has
+    // decided (delta + paid rows already read) but the row has not changed yet.
+    mockPrisma.__beforeSettlementUpdate = async () => {
+      // A metrics sync lands first, so a LIVE ceiling would now read $100 —
+      // enough headroom to wave the stale FAILED row through.
+      setCreator1Views(20_000);
+      // The owner clicks "retry" in the same instant. NOT awaited: the point is
+      // whether it can COMPLETE while the sweep holds the boundary lock.
+      patchPromise = patchReArm("mp-failed");
+      void patchPromise.then(
+        (res) => {
+          patchResult = res;
+        },
+        (err) => {
+          patchError = err;
+        },
+      );
+      await drainMacrotasks();
+      // Snapshot taken INSIDE the sweep's transaction, before its write.
+      patchFinishedInsideTheGap = patchResult !== null || patchError !== null;
+    };
+
+    const sweep = await sweepMaturitySettlements();
+    expect(sweep).toEqual({ scanned: 1, readyCount: 0, skippedCount: 0, settledCount: 1 });
+
+    // ── THE serialisation assertion. The PATCH got ten macrotask turns against
+    //    fakes that are otherwise microtask-only, so "did not finish" can only
+    //    mean "was blocked". Remove the sweep's lock and this flips to true.
+    expect(patchFinishedInsideTheGap).toBe(false);
+
+    // The books the sweep committed: terminal, frozen at the CUMULATIVE $30 the
+    // SENT row already covers — not the $100 the mid-gap metrics sync implies.
+    const settlement = mockPrisma.__settlements[0];
+    expect(settlement.status).toBe("SETTLED");
+    expect(settlement.settledOwedByCreatorJson).toEqual({ [CREATOR_1]: 3_000 });
+
+    // Now let the PATCH through. It ran its guard AFTER the sweep committed, so
+    // it reads the frozen $30 and refuses to arm a second $30 on top of the SENT
+    // one. (Pre-fix it read the live $100 and returned 200 → two live rows
+    // totalling $60 against books frozen at $30.)
+    const res = await patchPromise!;
+    const body = await res.json();
+    expect(patchError).toBeNull();
+    expect(res.status).toBe(409);
+    expect(body.error).toMatch(/over-commit/i);
+    expect(body).toMatchObject({ owedCents: 3_000, liveTotalCents: 6_000 });
+
+    // No money armed: the FAILED row is untouched and the SENT re-mint is still
+    // the only live row for this creator.
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === "mp-failed").status,
+    ).toBe("FAILED");
+    const live = mockPrisma.__payments.filter((p: { status: string }) => p.status !== "FAILED");
+    expect(live).toHaveLength(1);
+    expect(live[0].id).toBe("mp-sent");
   });
 });

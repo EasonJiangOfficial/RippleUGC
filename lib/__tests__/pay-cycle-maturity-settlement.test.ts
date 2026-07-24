@@ -269,7 +269,15 @@ const mockPrisma = vi.hoisted(() => {
                 ((a.createdAt as Date).getTime() - (b.createdAt as Date).getTime()),
             );
           }
-          return list.map((s) => ({ id: s.id, payCycleId: s.payCycleId }));
+          // `payCycle.campaignId` is the relation the sweep selects for its
+          // per-row boundary-lock key (round 4, MAJOR-1); the seeded fixtures
+          // denormalise it onto the settlement row, same as the relation
+          // FILTER above does.
+          return list.map((s) => ({
+            id: s.id,
+            payCycleId: s.payCycleId,
+            payCycle: { campaignId: s.campaignId },
+          }));
         },
       ),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -1031,6 +1039,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.__maturitySettlements.push({
       id: "settle-ready",
       payCycleId: "pc-ready",
+      campaignId: "camp-mat-1",
       windowEndsAt: new Date(Date.now() - 1000),
       status: "PENDING",
     });
@@ -1052,7 +1061,11 @@ describe("sweepMaturitySettlements", () => {
     expect(result).toEqual({ scanned: 1, readyCount: 1, skippedCount: 0, settledCount: 0 });
     expect(mockPrisma.__maturitySettlements[0].status).toBe("READY");
     expect(mockPrisma.__maturitySettlements[0].totalDeltaCents).toBe(1000);
-    // READ+PERSIST ONLY — never reserves escrow or creates a payment.
+    // Round 4 (MAJOR-2): READY is NON-terminal, so the owed ceiling must NOT be
+    // frozen — a later wave can still mint against this settlement, and a frozen
+    // ceiling here would cap money the engine is still going to owe.
+    expect(mockPrisma.__maturitySettlements[0].settledOwedByCreatorJson).toBeUndefined();
+    // Never reserves escrow or creates a payment.
     expect(mockPrisma.escrowAccount.findUnique).not.toHaveBeenCalled();
     expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
   });
@@ -1061,6 +1074,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.__maturitySettlements.push({
       id: "settle-skip",
       payCycleId: "pc-skip",
+      campaignId: "camp-mat-1",
       windowEndsAt: new Date(Date.now() - 1000),
       status: "PENDING",
     });
@@ -1076,12 +1090,24 @@ describe("sweepMaturitySettlements", () => {
 
     expect(result).toEqual({ scanned: 1, readyCount: 0, skippedCount: 1, settledCount: 0 });
     expect(mockPrisma.__maturitySettlements[0].status).toBe("SKIPPED");
+    // Round 4 (MAJOR-2): SKIPPED is TERMINAL, so the sweep must freeze the
+    // per-creator owed ceiling here too. Nothing was ever owed, so the correct
+    // snapshot is PRESENT-AND-EMPTY — NOT null/undefined. The distinction is
+    // load-bearing: `computeMaturitySettlementOwedCentsForCreator` reads `{}` as
+    // "every creator on this settlement is owed 0" (a verified zero) and a
+    // MISSING snapshot as the legacy fail-closed case. If this write regressed,
+    // every sweep-terminalized settlement would reach the PATCH re-arm guard
+    // through the legacy branch and refuse LEGITIMATE re-arms forever.
+    expect(mockPrisma.__maturitySettlements[0].settledOwedByCreatorJson).toEqual({});
+    expect(mockPrisma.__maturitySettlements[0].settledOwedByCreatorJson).not.toBeNull();
+    expect(mockPrisma.__maturitySettlements[0].settledOwedByCreatorJson).not.toBeUndefined();
   });
 
   it("rolling: a PARTIAL whose window ENDED with a residual delta flips PARTIAL -> READY (final wave to confirm)", async () => {
     mockPrisma.__maturitySettlements.push({
       id: "settle-partial-ready",
       payCycleId: "pc-partial-ready",
+      campaignId: "camp-mat-1",
       windowEndsAt: new Date(Date.now() - 1000),
       status: "PARTIAL",
     });
@@ -1118,6 +1144,7 @@ describe("sweepMaturitySettlements", () => {
     mockPrisma.__maturitySettlements.push({
       id: "settle-partial-settled",
       payCycleId: "pc-partial-settled",
+      campaignId: "camp-mat-1",
       windowEndsAt: new Date(Date.now() - 1000),
       status: "PARTIAL",
     });
@@ -1149,6 +1176,15 @@ describe("sweepMaturitySettlements", () => {
     expect(result).toEqual({ scanned: 1, readyCount: 0, skippedCount: 0, settledCount: 1 });
     expect(mockPrisma.__maturitySettlements[0].status).toBe("SETTLED");
     expect(mockPrisma.__maturitySettlements[0].settledAt).toBeTruthy();
+    // Round 4 (MAJOR-2): SETTLED is TERMINAL, so the CUMULATIVE per-creator owed
+    // is frozen here — the ceiling the PATCH re-arm guard reads from now on.
+    // CUMULATIVE, not the incremental delta: `totalDeltaCents` is 0 on this
+    // final pass (the prior $10 wave covered everything), while the frozen owed
+    // is the full max(0, current 35 − closeBaseline 25) = $10.00.
+    expect(mockPrisma.__maturitySettlements[0].settledOwedByCreatorJson).toEqual({
+      "creator-1": 1000,
+    });
+    expect(mockPrisma.__maturitySettlements[0].totalDeltaCents).toBe(0);
   });
 
   it("fencepost: a settlement due 1ms in the PAST is swept; one due 1ms in the FUTURE is not", async () => {
@@ -1157,12 +1193,14 @@ describe("sweepMaturitySettlements", () => {
       {
         id: "settle-past",
         payCycleId: "pc-past",
+        campaignId: "camp-mat-1",
         windowEndsAt: new Date(now - 1),
         status: "PENDING",
       },
       {
         id: "settle-future",
         payCycleId: "pc-future",
+        campaignId: "camp-mat-1",
         windowEndsAt: new Date(now + 60_000),
         status: "PENDING",
       },
@@ -1186,8 +1224,8 @@ describe("sweepMaturitySettlements", () => {
 
   it("isolates a per-row failure: one bad settlement does not abort the rest of the sweep", async () => {
     mockPrisma.__maturitySettlements.push(
-      { id: "settle-bad", payCycleId: "pc-bad", windowEndsAt: new Date(Date.now() - 1000), status: "PENDING" },
-      { id: "settle-ok", payCycleId: "pc-ok", windowEndsAt: new Date(Date.now() - 1000), status: "PENDING" },
+      { id: "settle-bad", payCycleId: "pc-bad", campaignId: "camp-mat-1", windowEndsAt: new Date(Date.now() - 1000), status: "PENDING" },
+      { id: "settle-ok", payCycleId: "pc-ok", campaignId: "camp-mat-1", windowEndsAt: new Date(Date.now() - 1000), status: "PENDING" },
     );
     mockPrisma.payCycle.findUnique.mockImplementation(async ({ where }: any) => {
       if (where.id === "pc-bad") return null; // computePayCycleEntryValues throws "Pay cycle not found"

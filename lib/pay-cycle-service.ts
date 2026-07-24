@@ -2349,9 +2349,11 @@ export async function computeMaturitySettlementDelta(
  *
  * A MISSING snapshot on a terminal settlement (NULL — the settlement went
  * terminal before this column shipped) fails CLOSED rather than falling back to
- * the live recompute: the ceiling collapses to that creator's CURRENT non-FAILED
- * total, leaving exactly zero headroom, so any re-arm of a positive amount is
- * refused. No migration backfill is performed or needed.
+ * the live recompute: the ceiling is 0, i.e. exactly zero headroom, so any
+ * re-arm of a positive amount is refused. No migration backfill is performed or
+ * needed. (Round 4, MINOR-2: this used to return that creator's Σ non-FAILED
+ * total instead; see the inline note — it was provably the same 409 at the cost
+ * of an extra query held under the caller's boundary lock.)
  *
  * Rejected alternative — "Σ of ALL payments ever minted, including FAILED" — is
  * NOT a sound ceiling: in the repro above that sum is $60 (the $30 FAILED plus
@@ -2375,16 +2377,30 @@ export async function computeMaturitySettlementOwedCentsForCreator(
   if (settlement && isTerminalMaturitySettlementStatus(settlement.status)) {
     const frozen = readSettledOwedSnapshot(settlement.settledOwedByCreatorJson);
     if (frozen) return frozen.get(creatorId) ?? 0;
-    // Fail CLOSED on a legacy terminal settlement with no snapshot: the ceiling
-    // is this creator's already-live non-FAILED total, so the caller's
-    // `projected = live + thisRow` can only be ≤ it when this row is $0.
-    const live = await db.payCycleMaturityPayment.findMany({
-      where: { settlementId: settlement.id, creatorId, status: { not: "FAILED" } },
-      select: { amount: true },
-    });
-    let sum = new Prisma.Decimal(0);
-    for (const row of live) sum = sum.plus(row.amount);
-    return sum.mul(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
+    // Fail CLOSED on a legacy terminal settlement with no snapshot: ZERO
+    // headroom, so the caller's `projected = Σlive + thisRow` exceeds it for
+    // any positive row and the re-arm is refused.
+    //
+    // ── WHY A CONSTANT 0 AND NOT A QUERY (round 4, MINOR-2) ───────────────────
+    // This branch used to `findMany` this creator's non-FAILED rows and return
+    // Σlive. That is NOT a meaningful ceiling and never was: the caller's test
+    // is `Σlive + thisRow > owed`, so with `owed = Σlive` it reduces to
+    // `thisRow > 0` — the query's ENTIRE contribution to the decision is
+    // "is the row being re-armed worth more than $0?". Since
+    // `settleCycleMaturity` is the ONLY minter of PayCycleMaturityPayment rows
+    // and it mints strictly one row per delta entry with `deltaCents > 0`
+    // (see `reduceMaturityDeltaEntries`, which never pushes a 0), a $0 row
+    // CANNOT EXIST — so `thisRow > 0` is unconditionally true and the query
+    // could only ever return the same 409 that a constant 0 returns.
+    //
+    // Dropping it removes a table scan held under the per-campaign boundary
+    // advisory lock (the lock-hold cost flagged as a latency concern in an
+    // earlier round) for zero behavioural gain. DO NOT "restore" it: it buys
+    // nothing but lock-hold time. The only input it ever changed was the
+    // unreachable $0-row case, where a constant 0 is the MORE fail-closed
+    // answer anyway (refuse rather than allow), and where nothing moves money
+    // in either direction.
+    return 0;
   }
 
   const { persistedByCreator, current } = await loadMaturitySettlementBaselines(
@@ -2676,6 +2692,12 @@ export async function settleCycleMaturity(
           // this frozen figure instead of a live recompute that would keep
           // climbing with view counts. Written INSIDE this boundary-locked tx,
           // so it is atomic with the status flip.
+          //
+          // SCOPE OF THAT ATOMICITY CLAIM (round 4, MAJOR-1): it covers THIS
+          // function's path only. `sweepMaturitySettlements` is the OTHER route
+          // to terminality and writes the same column; it is separately
+          // serialised under the SAME per-campaign boundary lock — see its own
+          // doc comment. Neither claim covers the other.
           ...(isFinal
             ? {
                 settledOwedByCreatorJson:
@@ -2816,22 +2838,60 @@ export interface MaturitySettlementSweepResult {
  * terminal no-action state, distinct from READY, so the brand-payments UI
  * never surfaces a "confirm $0.00" prompt).
  *
- * READ+PERSIST ONLY — mirrors `autoCreatePayCycles`'s own "CREATION ONLY"
- * guarantee for this track: this function NEVER reserves escrow, NEVER
- * creates a PayCycleMaturityPayment row, and NEVER moves money. The only
- * writer of those is `settleCycleMaturity`, invoked exclusively by the
- * brand's own confirm click. A READY settlement sits inert until that
+ * NO MINTING, NO MONEY MOVEMENT — mirrors `autoCreatePayCycles`'s own
+ * "CREATION ONLY" guarantee for this track: this function NEVER reserves
+ * escrow, NEVER creates a PayCycleMaturityPayment row, and NEVER moves money.
+ * The only writer of those is `settleCycleMaturity`, invoked exclusively by
+ * the brand's own confirm click. A READY settlement sits inert until that
  * happens; there is no auto-confirm.
+ *
+ * It is NOT, however, "read + persist a status only" (round 4, MAJOR-1): on a
+ * TERMINAL outcome it also writes `settledOwedByCreatorJson`, which is a MONEY-
+ * GUARD INPUT — the frozen per-creator ceiling the PATCH re-arm route reads
+ * (`computeMaturitySettlementOwedCentsForCreator` → the terminal branch). An
+ * earlier revision of this comment claimed "no transaction/lock: there is
+ * nothing here to race against". That reasoning held while the sweep wrote only
+ * status/entriesJson; it became FALSE the moment the frozen ceiling landed
+ * here, and the gap was reproducible: the sweep decided SETTLED from a delta
+ * read at T0, a view sync then moved the metrics, a PATCH re-arm took the
+ * boundary lock and — still seeing PARTIAL — passed against the LIVE (now
+ * higher) ceiling, and only then did the sweep write SETTLED plus a ceiling
+ * frozen at the T0 figure. Result: two live payment rows covering books frozen
+ * at half their total, i.e. exactly the double-cover the guard exists to close.
+ *
+ * SERIALISATION (the fix): each row's terminal DECISION and its WRITE run
+ * inside ONE `prisma.$transaction` holding `acquirePayCycleBoundaryLock` on
+ * that settlement's OWN campaign, with the delta RECOMPUTED inside that
+ * transaction — so the value that decides the status and the value that gets
+ * frozen come from the same locked read, and the PATCH guard can only observe
+ * the before-state or the after-state, never the gap between them.
+ *
+ *  - PER CAMPAIGN, PER ROW — the lock is taken and released once per settlement
+ *    (it is transaction-scoped, so COMMIT releases it). The sweep never holds
+ *    one campaign's lock while processing another campaign's settlement, and
+ *    never holds a lock across the whole scan.
+ *  - NO NESTED-LOCK DEADLOCK — every party to this lock (`closePayCycle`,
+ *    `cancelHeldPayCycle`, `settleCycleMaturity`, the PATCH re-arm guard, and
+ *    now this sweep) acquires EXACTLY ONE advisory lock and holds no other
+ *    while it does, so no two-lock ordering exists to invert. In particular
+ *    `settleMaturityOnClose` runs its per-origin `settleCycleMaturity` waves
+ *    AFTER `closePayCycle`'s transaction has committed and released, one
+ *    independent locked transaction at a time — it never nests, and this sweep
+ *    never calls it (or `settleCycleMaturity`) from inside its transaction.
+ *  - RE-READ UNDER THE LOCK — the pre-lock scan below is only a candidate list.
+ *    A concurrent wave may have terminalized a row (freezing ITS ceiling) in
+ *    the gap, so the status is re-read inside the transaction and a row that is
+ *    no longer PENDING/PARTIAL is left completely alone rather than being
+ *    re-terminalized over a freshly-recomputed, higher ceiling.
+ *    (`windowEndsAt` needs no such re-check: it is write-once at close and
+ *    never updated afterwards.)
  *
  * Each row is evaluated independently and failures are isolated (a bad row
  * is logged and skipped rather than aborting the whole sweep) — this exactly
- * mirrors the per-campaign isolation in `autoCreatePayCycles` below.
- *
- * No transaction/lock: this only touches PayCycleMaturitySettlement (a row
- * NEITHER `closePayCycle` nor `settleCycleMaturity` writes outside of their
- * own boundary-locked transactions), so there is nothing here to race against
- * a concurrent close/settle — worst case a stale PENDING row is evaluated
- * again on tomorrow's run.
+ * mirrors the per-campaign isolation in `autoCreatePayCycles` below. A row
+ * skipped by the under-lock re-read, or lost to an error, counts toward
+ * `scanned` but toward none of the outcome counters, and is simply re-evaluated
+ * on tomorrow's run.
  */
 export async function sweepMaturitySettlements(): Promise<MaturitySettlementSweepResult> {
   // Rolling settlement — scan BOTH still-open states whose window has ended:
@@ -2839,7 +2899,10 @@ export async function sweepMaturitySettlements(): Promise<MaturitySettlementSwee
   // the window was open). Both are flipped to their terminal window-end state.
   const due = await prisma.payCycleMaturitySettlement.findMany({
     where: { status: { in: ["PENDING", "PARTIAL"] }, windowEndsAt: { lte: new Date() } },
-    select: { id: true, payCycleId: true },
+    // `payCycle.campaignId` is the boundary-lock key each row's transaction
+    // takes below — the SAME key `settleCycleMaturity` and the PATCH re-arm
+    // guard lock on for this settlement's cycle.
+    select: { id: true, payCycleId: true, payCycle: { select: { campaignId: true } } },
   });
 
   let readyCount = 0;
@@ -2848,46 +2911,80 @@ export async function sweepMaturitySettlements(): Promise<MaturitySettlementSwee
 
   for (const row of due) {
     try {
-      const delta = await computeMaturitySettlementDelta(row.payCycleId);
-      // Delta here is INCREMENTAL (baseline already nets out every non-FAILED
-      // top-up paid so far). A positive remainder → READY for the brand to
-      // confirm the final wave. Zero remainder splits on history: if top-ups
-      // were already paid, the window ends terminally SETTLED (nothing left);
-      // if nothing was ever owed, it is SKIPPED (never surface a $0 confirm).
-      let nextStatus: "READY" | "SKIPPED" | "SETTLED";
-      if (delta.totalDeltaCents > 0) {
-        nextStatus = "READY";
-      } else {
-        const paid = await prisma.payCycleMaturityPayment.findMany({
-          where: { settlementId: row.id, status: { not: "FAILED" } },
-          select: { id: true },
-        });
-        nextStatus = paid.length > 0 ? "SETTLED" : "SKIPPED";
-      }
-      await prisma.payCycleMaturitySettlement.update({
-        where: { id: row.id },
-        data: {
-          status: nextStatus,
-          ...(nextStatus === "SETTLED" ? { settledAt: new Date() } : {}),
-          entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
-          totalDeltaCents: delta.totalDeltaCents,
-          // Round 3 (B1): the sweep is the OTHER path to terminality (SETTLED
-          // when earlier waves already paid and nothing is left; SKIPPED when
-          // nothing was ever owed). Freeze the same per-creator owed ceiling
-          // here too — otherwise a settlement that ended via the sweep would
-          // reach the PATCH re-arm guard with a NULL snapshot and be refused by
-          // the fail-closed branch even when a re-arm is legitimate.
-          ...(isTerminalMaturitySettlementStatus(nextStatus)
-            ? {
-                settledOwedByCreatorJson:
-                  delta.owedByCreatorCents as unknown as Prisma.InputJsonValue,
-              }
-            : {}),
+      // ONE boundary-locked transaction PER SETTLEMENT (round 4, MAJOR-1): the
+      // terminal decision and the write of the money-guard input it implies
+      // must be atomic w.r.t. the PATCH re-arm guard. Released at COMMIT, so
+      // the next row starts from a clean slate and no lock spans the scan.
+      const nextStatus = await prisma.$transaction(
+        async (tx) => {
+          // MUST be the FIRST statement in this tx, before any read acted on.
+          await acquirePayCycleBoundaryLock(tx, row.payCycle.campaignId);
+
+          // Re-read FRESH under the lock. A concurrent wave (a close-triggered
+          // `settleMaturityOnClose`, or the brand's manual confirm) may have
+          // terminalized this row — and frozen ITS OWN ceiling — since the
+          // pre-lock scan. Re-terminalizing it here would overwrite that frozen
+          // figure with a later recompute that has since climbed with views,
+          // handing the re-arm guard headroom no wave will ever fill.
+          const current = await tx.payCycleMaturitySettlement.findUnique({
+            where: { id: row.id },
+            select: { status: true },
+          });
+          if (!current) return null;
+          if (current.status !== "PENDING" && current.status !== "PARTIAL") return null;
+
+          // Recomputed INSIDE the lock, never trusting the pre-lock scan — so
+          // the delta that decides `nextStatus` and the owed snapshot frozen
+          // alongside it are the same locked read, exactly as
+          // `settleCycleMaturity` recomputes its own authoritative delta.
+          const delta = await computeMaturitySettlementDelta(row.payCycleId, tx);
+          // Delta here is INCREMENTAL (baseline already nets out every non-FAILED
+          // top-up paid so far). A positive remainder → READY for the brand to
+          // confirm the final wave. Zero remainder splits on history: if top-ups
+          // were already paid, the window ends terminally SETTLED (nothing left);
+          // if nothing was ever owed, it is SKIPPED (never surface a $0 confirm).
+          let next: "READY" | "SKIPPED" | "SETTLED";
+          if (delta.totalDeltaCents > 0) {
+            next = "READY";
+          } else {
+            const paid = await tx.payCycleMaturityPayment.findMany({
+              where: { settlementId: row.id, status: { not: "FAILED" } },
+              select: { id: true },
+            });
+            next = paid.length > 0 ? "SETTLED" : "SKIPPED";
+          }
+          await tx.payCycleMaturitySettlement.update({
+            where: { id: row.id },
+            data: {
+              status: next,
+              ...(next === "SETTLED" ? { settledAt: new Date() } : {}),
+              entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
+              totalDeltaCents: delta.totalDeltaCents,
+              // Round 3 (B1): the sweep is the OTHER path to terminality (SETTLED
+              // when earlier waves already paid and nothing is left; SKIPPED when
+              // nothing was ever owed). Freeze the same per-creator owed ceiling
+              // here too — otherwise a settlement that ended via the sweep would
+              // reach the PATCH re-arm guard with a NULL snapshot and be refused by
+              // the fail-closed branch even when a re-arm is legitimate.
+              // Round 4 (MAJOR-1): this is a MONEY-GUARD INPUT, which is why the
+              // whole decision now sits under the boundary lock above.
+              ...(isTerminalMaturitySettlementStatus(next)
+                ? {
+                    settledOwedByCreatorJson:
+                      delta.owedByCreatorCents as unknown as Prisma.InputJsonValue,
+                  }
+                : {}),
+            },
+          });
+          return next;
         },
-      });
+        { timeout: 30_000, maxWait: 5_000 },
+      );
+      // `null` = the under-lock re-read found the row gone or already terminal;
+      // it counts toward `scanned` but toward no outcome, and needs no retry.
       if (nextStatus === "READY") readyCount++;
       else if (nextStatus === "SETTLED") settledCount++;
-      else skippedCount++;
+      else if (nextStatus === "SKIPPED") skippedCount++;
     } catch (err) {
       // Isolated per-row: one bad settlement (e.g. its pay cycle was deleted
       // out from under it) must not abort the rest of the sweep. Surfaced to
