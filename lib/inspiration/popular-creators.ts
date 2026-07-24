@@ -582,6 +582,15 @@ export async function addPublicCreator(
     ? {
         isPopular: true as const,
         popularNicheId: input.popularNicheId ?? null,
+        // The Add-creator flow is always a direct/manual niche pick — no
+        // campaign backs it — so it clears campaign provenance, the same
+        // invariant as setCreatorPopular's manual path. Without this, re-
+        // adding a creator that was previously "Assign to campaign…"-ed
+        // keeps a stale popularCampaignId whose campaign no longer derives
+        // the niche, and the admin dropdown re-binds to the wrong campaign
+        // after reload. (On the create branch this is the column's default
+        // anyway — a fresh row has no provenance to clear.)
+        popularCampaignId: null,
       }
     : {};
 
