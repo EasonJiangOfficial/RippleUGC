@@ -2,13 +2,20 @@
  * Cycle payout maturity window (pay stack 3) — POST
  * /api/brand/pay-cycles/[id]/maturity-settle
  *
- * The brand-confirm action for a READY (or retried HELD) maturity
- * settlement: recomputes the post-close delta one final time and, on
- * success, materialises PayCycleMaturityPayment rows (PENDING, deferred
- * dispatch — see settleCycleMaturity's doc comment). Mirrors the close
- * route's auth/ownership/error-shape pattern exactly (requireSession +
- * guardAdminImpersonation + blockIfCommunityOrg + manual brandId ownership
- * check) since this is the same "money-adjacent pay-cycle action" family.
+ * The brand-confirm fallback for a maturity settlement wave: recomputes the
+ * post-close delta and, on success, materialises PayCycleMaturityPayment rows
+ * (PENDING, deferred dispatch — see settleCycleMaturity's doc comment). All
+ * gating lives in the service now (rolling settlement): PENDING/PARTIAL (window
+ * open) confirm a PARTIAL top-up wave, READY/HELD (window ended) confirm the
+ * final SETTLED wave, an already-SETTLED row is an idempotent no-op, and only a
+ * truly terminal SKIPPED row is rejected (400 via MaturitySettlementNotReadyError).
+ * The primary settlement path is now the automatic close-triggered driver
+ * (settleMaturityOnClose) + the nightly sweep; this route remains the manual
+ * fallback. Mirrors the close route's auth/ownership/error-shape pattern exactly
+ * (requireSession + guardAdminImpersonation + blockIfCommunityOrg + manual
+ * brandId ownership check) since this is the same "money-adjacent pay-cycle
+ * action" family. `settled` is true only for a terminal SETTLED outcome; a
+ * PARTIAL wave returns settled:false with its freshly-paid `payments`.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";

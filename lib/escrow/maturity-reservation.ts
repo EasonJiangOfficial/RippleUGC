@@ -204,6 +204,90 @@ export async function createEscrowMaturityReservationInTx(
   }
 }
 
+export interface GrowEscrowMaturityReservationInput {
+  escrowAccountId: string;
+  settlementId: string;
+  /** Positive integer — reserved out of availableCents ON TOP of whatever this
+   * settlement's reservation already holds. */
+  additionalCents: number;
+}
+
+/**
+ * Rolling settlement — grow an EXISTING settlement reservation in place so a
+ * SUBSEQUENT wave can be funded against the same single (settlementId-unique)
+ * row. Reserves `additionalCents` more out of availableCents (same CAS/lock
+ * invariants as create), bumps the reservation's amountCents, and reopens it
+ * to OPEN (a prior wave's full consume may have flipped it CONSUMED). Chosen
+ * over relaxing the settlementId uniqueness so every existing
+ * `findUnique({ settlementId })` caller — the consume, the reversal, the
+ * dispatch probe — keeps working unchanged, and the one-to-one relation and
+ * its additive migration stay intact. Idempotency of the WAVE itself lives in
+ * the ledger key on the consume, not here: this only moves available→reserved.
+ */
+export async function growEscrowMaturityReservationInTx(
+  tx: PrismaTx,
+  input: GrowEscrowMaturityReservationInput,
+): Promise<MaturityReservationRow> {
+  if (!Number.isInteger(input.additionalCents) || input.additionalCents <= 0) {
+    throw new InvalidLedgerEntryError(
+      `maturity reservation additionalCents must be a positive integer, got ${input.additionalCents}`,
+    );
+  }
+  if (input.additionalCents > MAX_ESCROW_AMOUNT_CENTS) {
+    throw new EscrowAmountTooLargeError(input.additionalCents, MAX_ESCROW_AMOUNT_CENTS);
+  }
+
+  await acquireEscrowAccountLock(tx, input.escrowAccountId);
+
+  const reservation = await tx.escrowMaturityReservation.findUnique({
+    where: { settlementId: input.settlementId },
+  });
+  if (!reservation) throw new MaturityReservationNotFoundError(input.settlementId);
+  if (reservation.escrowAccountId !== input.escrowAccountId) {
+    throw new InvalidLedgerEntryError(
+      `EscrowMaturityReservation ${reservation.id} belongs to EscrowAccount ` +
+        `${reservation.escrowAccountId}, not the requested ${input.escrowAccountId}`,
+    );
+  }
+
+  const account = await tx.escrowAccount.findUnique({ where: { id: input.escrowAccountId } });
+  if (!account) throw new EscrowAccountNotFoundError(input.escrowAccountId);
+  if (account.status === "FROZEN") throw new EscrowAccountFrozenError(account.id);
+
+  const newAvailable = account.availableCents - input.additionalCents;
+  if (newAvailable < 0) {
+    throw new InsufficientEscrowError("available", account.availableCents, input.additionalCents);
+  }
+
+  const accountCas = await tx.escrowAccount.updateMany({
+    where: { id: account.id, version: account.version, status: "ACTIVE" },
+    data: {
+      availableCents: newAvailable,
+      reservedCents: account.reservedCents + input.additionalCents,
+      version: { increment: 1 },
+    },
+  });
+  if (accountCas.count !== 1) throw new StaleEscrowVersionError(account.id);
+
+  // Exact-value guard on amountCents (the running total this write's math was
+  // based on); reopen to OPEN and clear any resolvedAt a prior full consume set.
+  const reservationCas = await tx.escrowMaturityReservation.updateMany({
+    where: { id: reservation.id, amountCents: reservation.amountCents },
+    data: {
+      amountCents: reservation.amountCents + input.additionalCents,
+      status: "OPEN",
+      resolvedAt: null,
+    },
+  });
+  if (reservationCas.count !== 1) throw new StaleEscrowVersionError(account.id);
+
+  const updated = await tx.escrowMaturityReservation.findUnique({
+    where: { settlementId: input.settlementId },
+  });
+  if (!updated) throw new MaturityReservationNotFoundError(input.settlementId);
+  return updated;
+}
+
 export interface PostMaturityPayoutLedgerEntryInput {
   escrowAccountId: string;
   settlementId: string;

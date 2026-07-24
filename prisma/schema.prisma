@@ -3218,6 +3218,14 @@ model PayCycleMaturityPayment {
   // Payment.recipientFingerprint so a mutated CreatorPayoutInfo cannot silently
   // redirect an in-flight or retried maturity payout. NULL until first dispatch.
   recipientFingerprint String?
+  // Rolling-settlement escrow marker: TRUE when this top-up was funded from the
+  // brand's escrow reservation at materialisation, FALSE when paid off-escrow.
+  // NULL only for legacy rows created before rolling settlement — the dispatch
+  // path (lib/escrow/maturity-dispatch.ts) then falls back to probing for a
+  // reservation on the settlement. Set explicitly on every new row so escrow
+  // provenance no longer has to be inferred from the shared reservation, which
+  // now spans multiple settlement waves.
+  escrowBacked Boolean?
   failureReason String? @db.Text
   approvedAt  DateTime?
   sentAt      DateTime?

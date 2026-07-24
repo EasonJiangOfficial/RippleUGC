@@ -148,6 +148,7 @@ const mockPrisma = vi.hoisted(() => {
           where: {
             id: string;
             status?: string;
+            amountCents?: number;
             consumedCents?: number;
             releasedCents?: number;
           };
@@ -156,6 +157,13 @@ const mockPrisma = vi.hoisted(() => {
           const row = escrowMaturityReservations.find((r) => r.id === where.id);
           if (!row) return { count: 0 };
           if (where.status && row.status !== where.status) return { count: 0 };
+          // Grow CAS guards on the running amountCents the write's math used.
+          if (
+            typeof where.amountCents === "number" &&
+            row.amountCents !== where.amountCents
+          ) {
+            return { count: 0 };
+          }
           if (
             typeof where.consumedCents === "number" &&
             row.consumedCents !== where.consumedCents
@@ -182,6 +190,27 @@ const mockPrisma = vi.hoisted(() => {
         escrowLedgerEntries.push(row);
         return row;
       }),
+      // Wave counter — settleCycleMaturity derives the next wave number from the
+      // count of this settlement's prior MATURITY_PAYOUT ledger keys.
+      count: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { escrowAccountId?: string; idempotencyKey?: { startsWith?: string } };
+        }) =>
+          escrowLedgerEntries.filter((e) => {
+            if (where.escrowAccountId && e.escrowAccountId !== where.escrowAccountId) {
+              return false;
+            }
+            if (where.idempotencyKey?.startsWith) {
+              return (
+                typeof e.idempotencyKey === "string" &&
+                (e.idempotencyKey as string).startsWith(where.idempotencyKey.startsWith)
+              );
+            }
+            return true;
+          }).length,
+      ),
     },
     payCycleMaturitySettlement: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; payCycleId?: string } }) => {
@@ -194,14 +223,51 @@ const mockPrisma = vi.hoisted(() => {
       findMany: vi.fn(
         async ({
           where,
+          orderBy,
         }: {
-          where?: { status?: string; windowEndsAt?: { lte?: Date } };
+          where?: {
+            status?: string | { in?: string[] };
+            windowEndsAt?: { lte?: Date };
+            payCycleId?: { not?: string; in?: string[] };
+            payCycle?: { campaignId?: string };
+          };
+          orderBy?: { createdAt?: "asc" | "desc" };
         } = {}) => {
           let list = [...maturitySettlements];
-          if (where?.status) list = list.filter((s) => s.status === where.status);
+          if (where?.status !== undefined) {
+            if (typeof where.status === "string") {
+              list = list.filter((s) => s.status === where.status);
+            } else if (Array.isArray(where.status.in)) {
+              const allowed = where.status.in;
+              list = list.filter((s) => allowed.includes(s.status as string));
+            }
+          }
           if (where?.windowEndsAt?.lte) {
             const cutoff = where.windowEndsAt.lte as Date;
             list = list.filter((s) => (s.windowEndsAt as Date).getTime() <= cutoff.getTime());
+          }
+          if (where?.payCycleId?.not !== undefined) {
+            const excluded = where.payCycleId.not;
+            list = list.filter((s) => s.payCycleId !== excluded);
+          }
+          if (Array.isArray(where?.payCycleId?.in)) {
+            const ids = where!.payCycleId!.in!;
+            list = list.filter((s) => ids.includes(s.payCycleId as string));
+          }
+          if (where?.payCycle?.campaignId !== undefined) {
+            // Relation filter — the real DB joins to PayCycle; a seeded
+            // settlement fixture denormalises its origin cycle's campaignId so
+            // the mock can honour `where: { payCycle: { campaignId } }`.
+            const campaignId = where.payCycle.campaignId;
+            list = list.filter((s) => s.campaignId === campaignId);
+          }
+          if (orderBy?.createdAt) {
+            const dir = orderBy.createdAt === "desc" ? -1 : 1;
+            list = [...list].sort(
+              (a, b) =>
+                dir *
+                ((a.createdAt as Date).getTime() - (b.createdAt as Date).getTime()),
+            );
           }
           return list.map((s) => ({ id: s.id, payCycleId: s.payCycleId }));
         },
@@ -226,8 +292,29 @@ const mockPrisma = vi.hoisted(() => {
       }),
     },
     payCycleMaturityPayment: {
-      findMany: vi.fn(async ({ where }: { where: { settlementId: string } }) =>
-        maturityPayments.filter((p) => p.settlementId === where.settlementId),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            settlementId: string;
+            status?: string | { not?: string; in?: string[] };
+          };
+        }) => {
+          let list = maturityPayments.filter((p) => p.settlementId === where.settlementId);
+          if (where.status !== undefined) {
+            if (typeof where.status === "string") {
+              list = list.filter((p) => p.status === where.status);
+            } else if (where.status.not !== undefined) {
+              const excluded = (where.status as { not: string }).not;
+              list = list.filter((p) => p.status !== excluded);
+            } else if (Array.isArray(where.status.in)) {
+              const allowed = where.status.in;
+              list = list.filter((p) => allowed.includes(p.status as string));
+            }
+          }
+          return list;
+        },
       ),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         const row = { id: `mpay_${maturityPayments.length + 1}`, createdAt: new Date(), ...data };
@@ -265,6 +352,7 @@ import {
   closePayCycle,
   computeMaturitySettlementDelta,
   settleCycleMaturity,
+  settleMaturityOnClose,
   sweepMaturitySettlements,
   MaturitySettlementNotFoundError,
   MaturitySettlementNotReadyError,
@@ -605,6 +693,91 @@ describe("settleCycleMaturity", () => {
     expect(account.reservedCents).toBe(0); // reserved then immediately consumed
   });
 
+  it("rolling escrow: a SECOND wave GROWS the single settlement reservation and consumes under a wave-scoped ledger key", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    // State AFTER wave 1: brand started at $100, wave 1 already consumed $10.
+    seedAccount({ availableCents: 9_000, reservedCents: 0, version: 0 });
+    // Window still OPEN → this wave stays PARTIAL (non-terminal).
+    seedSettlement({
+      id: "settle-1",
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    // Wave-1 artifacts: a fully-CONSUMED $10 reservation and its ledger entry.
+    mockPrisma.__escrowMaturityReservations.push({
+      id: "mresv_1",
+      escrowAccountId: "acct-mat-1",
+      brandId: "brand-mat-1",
+      settlementId: "settle-1",
+      amountCents: 1_000,
+      consumedCents: 1_000,
+      releasedCents: 0,
+      status: "CONSUMED",
+      resolvedAt: new Date(),
+      createdAt: new Date(),
+    });
+    mockPrisma.__escrowLedgerEntries.push({
+      id: "ledger_seed_1",
+      escrowAccountId: "acct-mat-1",
+      type: "MATURITY_PAYOUT",
+      amountCents: -1_000,
+      idempotencyKey: "maturity-settle:settle-1:1",
+      createdAt: new Date(),
+    });
+    // Wave-1 already paid $10 to creator-1 (non-FAILED → nets out of the baseline).
+    mockPrisma.__maturityPayments.push({
+      id: "mpay-wave1",
+      settlementId: "settle-1",
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "PENDING",
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    // Views grew further and crossed a $30 tier — current total 55.00.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 30 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // baseline = persisted 25 + already-paid 10 = 35; current 55 → wave-2 delta 20.
+    expect(result.settlement.status).toBe("PARTIAL");
+    expect(result.payments).toHaveLength(1);
+    expect(String(result.payments[0].amount)).toBe("20");
+    expect(result.payments[0].escrowBacked).toBe(true);
+
+    // The SAME reservation grew 1000 → 3000, fully consumed again.
+    expect(mockPrisma.__escrowMaturityReservations).toHaveLength(1);
+    const reservation = mockPrisma.__escrowMaturityReservations[0];
+    expect(reservation.amountCents).toBe(3_000);
+    expect(reservation.consumedCents).toBe(3_000);
+    expect(reservation.status).toBe("CONSUMED");
+
+    // Wave 2 draws under its own key; wave-1 entry untouched.
+    expect(mockPrisma.__escrowLedgerEntries).toHaveLength(2);
+    const wave2 = mockPrisma.__escrowLedgerEntries.find(
+      (e: Record<string, unknown>) => e.idempotencyKey === "maturity-settle:settle-1:2",
+    );
+    expect(wave2).toBeTruthy();
+    expect(wave2!.amountCents).toBe(-2_000);
+    expect(wave2!.type).toBe("MATURITY_PAYOUT");
+
+    // Grow reserved 2000 out of available (9000→7000), then consumed it (→0).
+    const account = mockPrisma.__escrowAccounts[0];
+    expect(account.availableCents).toBe(7_000);
+    expect(account.reservedCents).toBe(0);
+  });
+
   it("escrow-enabled brand, short balance: HELD, zero payments, zero money moved, alert fired with the exact shortfall", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       brandPayoutMethod: "STRIPE_CONNECT",
@@ -682,11 +855,58 @@ describe("settleCycleMaturity", () => {
     expect(mockPrisma.escrowAccount.findUnique).not.toHaveBeenCalled();
   });
 
-  it("PENDING (window hasn't closed) throws MaturitySettlementNotReadyError", async () => {
-    seedSettlement({ status: "PENDING" });
-    await expect(settleCycleMaturity("pc-mat-1")).rejects.toThrow(
-      MaturitySettlementNotReadyError,
+  it("PENDING with the window still OPEN pays a PARTIAL wave (rolling settlement — NOT a terminal reject anymore)", async () => {
+    // Explicit non-escrow brand — a prior escrow test's mockResolvedValue would
+    // otherwise leak (clearAllMocks resets call history, not implementations).
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    seedSettlement({
+      status: "PENDING",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
     );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // Window open → non-terminal PARTIAL, settledAt stays null, top-up paid NOW.
+    expect(result.settlement.status).toBe("PARTIAL");
+    expect(result.settlement.settledAt).toBeNull();
+    expect(result.payments).toHaveLength(1);
+    expect(String(result.payments[0].amount)).toBe("10");
+    expect(result.held).toBeNull();
+  });
+
+  it("a zero-delta wave on an OPEN window is a pure no-op: no payment, no status change, no write", async () => {
+    const settlement = seedSettlement({
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    // Nothing crossed a bonus/CPM tier since the last wave — current == persisted.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 500),
+    ]);
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    expect(result.settlement.status).toBe("PARTIAL"); // unchanged
+    expect(result.payments).toEqual([]);
+    expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
+    expect(settlement.status).toBe("PARTIAL"); // the in-store row was never written
   });
 
   it("SKIPPED (the nightly sweep found nothing owed) throws MaturitySettlementNotReadyError", async () => {
@@ -728,7 +948,7 @@ describe("sweepMaturitySettlements", () => {
 
     const result = await sweepMaturitySettlements();
 
-    expect(result).toEqual({ scanned: 1, readyCount: 1, skippedCount: 0 });
+    expect(result).toEqual({ scanned: 1, readyCount: 1, skippedCount: 0, settledCount: 0 });
     expect(mockPrisma.__maturitySettlements[0].status).toBe("READY");
     expect(mockPrisma.__maturitySettlements[0].totalDeltaCents).toBe(1000);
     // READ+PERSIST ONLY — never reserves escrow or creates a payment.
@@ -753,8 +973,81 @@ describe("sweepMaturitySettlements", () => {
 
     const result = await sweepMaturitySettlements();
 
-    expect(result).toEqual({ scanned: 1, readyCount: 0, skippedCount: 1 });
+    expect(result).toEqual({ scanned: 1, readyCount: 0, skippedCount: 1, settledCount: 0 });
     expect(mockPrisma.__maturitySettlements[0].status).toBe("SKIPPED");
+  });
+
+  it("rolling: a PARTIAL whose window ENDED with a residual delta flips PARTIAL -> READY (final wave to confirm)", async () => {
+    mockPrisma.__maturitySettlements.push({
+      id: "settle-partial-ready",
+      payCycleId: "pc-partial-ready",
+      windowEndsAt: new Date(Date.now() - 1000),
+      status: "PARTIAL",
+    });
+    // Wave(s) already paid $10; the post kept earning past the window end.
+    mockPrisma.__maturityPayments.push({
+      id: "mpay-prior",
+      settlementId: "settle-partial-ready",
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "PENDING",
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        id: "pc-partial-ready",
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 30 }] }),
+      }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+
+    const result = await sweepMaturitySettlements();
+
+    // baseline 25 + paid 10 = 35; current 55 → residual 20 remains → READY.
+    expect(result).toEqual({ scanned: 1, readyCount: 1, skippedCount: 0, settledCount: 0 });
+    expect(mockPrisma.__maturitySettlements[0].status).toBe("READY");
+    expect(mockPrisma.__maturitySettlements[0].totalDeltaCents).toBe(2000);
+  });
+
+  it("rolling: a PARTIAL whose window ENDED fully covered by prior waves flips PARTIAL -> SETTLED (not a $0 READY)", async () => {
+    mockPrisma.__maturitySettlements.push({
+      id: "settle-partial-settled",
+      payCycleId: "pc-partial-settled",
+      windowEndsAt: new Date(Date.now() - 1000),
+      status: "PARTIAL",
+    });
+    // A prior wave paid the full $10 that ever accrued — nothing left to owe.
+    mockPrisma.__maturityPayments.push({
+      id: "mpay-prior-2",
+      settlementId: "settle-partial-settled",
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "PENDING",
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        id: "pc-partial-settled",
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+
+    const result = await sweepMaturitySettlements();
+
+    // baseline 25 + paid 10 = 35; current 35 → residual 0, but a wave DID pay →
+    // terminal SETTLED, never a "confirm $0.00" READY prompt.
+    expect(result).toEqual({ scanned: 1, readyCount: 0, skippedCount: 0, settledCount: 1 });
+    expect(mockPrisma.__maturitySettlements[0].status).toBe("SETTLED");
+    expect(mockPrisma.__maturitySettlements[0].settledAt).toBeTruthy();
   });
 
   it("fencepost: a settlement due 1ms in the PAST is swept; one due 1ms in the FUTURE is not", async () => {
@@ -817,5 +1110,260 @@ describe("sweepMaturitySettlements", () => {
     expect(mockPrisma.__maturitySettlements.find((s: { id: string; status: string }) => s.id === "settle-ok")?.status).toBe(
       "READY",
     );
+  });
+});
+
+// ─── 5. computeMaturitySettlementDelta — rolling baseline (prior waves) ──────
+
+describe("computeMaturitySettlementDelta — rolling baseline (already-paid waves net out)", () => {
+  function seedSettlementRow(id = "settle-roll") {
+    const row = {
+      id,
+      payCycleId: "pc-mat-1",
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      createdAt: new Date(),
+    };
+    mockPrisma.__maturitySettlements.push(row);
+    return row;
+  }
+
+  it("subtracts every NON-FAILED prior top-up from the baseline (no double-pay across waves)", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 30 }] }) }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000), // current 55.00
+    ]);
+    const s = seedSettlementRow();
+    mockPrisma.__maturityPayments.push({
+      id: "mp-1",
+      settlementId: s.id,
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "PENDING",
+    });
+
+    const delta = await computeMaturitySettlementDelta("pc-mat-1");
+
+    // 55 - (25 persisted + 10 already paid) = 20.00 = 2000 cents.
+    expect(delta.totalDeltaCents).toBe(2000);
+    expect(delta.entries).toEqual([{ creatorId: "creator-1", deltaCents: 2000 }]);
+  });
+
+  it("a FAILED (reversed) prior top-up RE-ENTERS the payable delta — its amount is NOT in the baseline", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 15 }] }) }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000), // current 40.00
+    ]);
+    const s = seedSettlementRow();
+    // This $10 wave FAILED (was reversed) — it must NOT reduce the baseline.
+    mockPrisma.__maturityPayments.push({
+      id: "mp-failed",
+      settlementId: s.id,
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "FAILED",
+    });
+
+    const delta = await computeMaturitySettlementDelta("pc-mat-1");
+
+    // baseline = 25 only (FAILED excluded); current 40 → 15.00 = 1500 cents.
+    // If the FAILED $10 were wrongly counted, this would be 500.
+    expect(delta.totalDeltaCents).toBe(1500);
+  });
+
+  it("cross-wave idempotency: a creator whose current total exactly equals persisted + already-paid contributes 0", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }) }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000), // current 35.00
+    ]);
+    const s = seedSettlementRow();
+    mockPrisma.__maturityPayments.push({
+      id: "mp-2",
+      settlementId: s.id,
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "PENDING",
+    });
+
+    const delta = await computeMaturitySettlementDelta("pc-mat-1");
+
+    // 35 - (25 + 10) = 0 → no new wave.
+    expect(delta.totalDeltaCents).toBe(0);
+    expect(delta.entries).toEqual([]);
+  });
+
+  it("floors at 0 even with prior payments (an over-paid creator never claws back)", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle());
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 500), // current 25.00 (base only)
+    ]);
+    const s = seedSettlementRow();
+    mockPrisma.__maturityPayments.push({
+      id: "mp-3",
+      settlementId: s.id,
+      creatorId: "creator-1",
+      amount: dec("20.00"),
+      status: "PENDING",
+    });
+
+    const delta = await computeMaturitySettlementDelta("pc-mat-1");
+
+    // 25 - (25 + 20) = -20 → floored to 0.
+    expect(delta.totalDeltaCents).toBe(0);
+  });
+});
+
+// ─── 6. settleMaturityOnClose — close-triggered rolling wave driver ──────────
+
+describe("settleMaturityOnClose", () => {
+  beforeEach(() => {
+    // Non-escrow brand; each prior settlement computes a deterministic +$10 wave.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    mockPrisma.payCycle.findUnique.mockImplementation(async ({ where }: any) =>
+      makePayCycle({
+        id: where.id,
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+  });
+
+  function seedPriorSettlement(over: Record<string, unknown>) {
+    const row = {
+      id: `settle-${over.payCycleId}`,
+      status: "PENDING",
+      totalDeltaCents: null,
+      entriesJson: null,
+      settledAt: null,
+      createdAt: new Date(),
+      ...over,
+    };
+    mockPrisma.__maturitySettlements.push(row);
+    return row;
+  }
+
+  it("settles every prior non-terminal settlement of the SAME campaign: OPEN windows PARTIAL, ended windows SETTLED; excludes the just-closed cycle, other campaigns, and terminals", async () => {
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const past = new Date(Date.now() - 1000);
+    // Prior, same campaign, window OPEN → PARTIAL wave.
+    seedPriorSettlement({
+      payCycleId: "pc-open",
+      campaignId: "camp-X",
+      windowEndsAt: future,
+      status: "PENDING",
+      createdAt: new Date(1),
+    });
+    // Prior, same campaign, window ENDED → final SETTLED wave.
+    seedPriorSettlement({
+      payCycleId: "pc-ended",
+      campaignId: "camp-X",
+      windowEndsAt: past,
+      status: "PENDING",
+      createdAt: new Date(2),
+    });
+    // Different campaign — excluded by the relation filter.
+    const other = seedPriorSettlement({
+      payCycleId: "pc-otherC",
+      campaignId: "camp-Y",
+      windowEndsAt: future,
+      status: "PENDING",
+    });
+    // The just-closed cycle's OWN fresh settlement — excluded by payCycleId.
+    const own = seedPriorSettlement({
+      payCycleId: "pc-closing",
+      campaignId: "camp-X",
+      windowEndsAt: future,
+      status: "PENDING",
+    });
+    // Terminal — excluded by status.
+    const done = seedPriorSettlement({
+      payCycleId: "pc-done",
+      campaignId: "camp-X",
+      windowEndsAt: past,
+      status: "SETTLED",
+    });
+
+    const result = await settleMaturityOnClose("camp-X", "pc-closing");
+
+    expect(result.attempted).toEqual(["pc-open", "pc-ended"]); // createdAt asc
+    expect(result.paid).toEqual(["pc-open", "pc-ended"]);
+    expect(result.held).toEqual([]);
+
+    const open = mockPrisma.__maturitySettlements.find(
+      (s: Record<string, unknown>) => s.payCycleId === "pc-open",
+    );
+    const ended = mockPrisma.__maturitySettlements.find(
+      (s: Record<string, unknown>) => s.payCycleId === "pc-ended",
+    );
+    expect(open!.status).toBe("PARTIAL"); // window open → keeps rolling
+    expect(ended!.status).toBe("SETTLED"); // window ended → terminal
+    // Untouched:
+    expect(other.status).toBe("PENDING");
+    expect(own.status).toBe("PENDING");
+    expect(done.status).toBe("SETTLED");
+  });
+
+  it("isolates a per-origin failure: one bad prior settlement never blocks the others (or the close)", async () => {
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    seedPriorSettlement({
+      payCycleId: "pc-bad",
+      campaignId: "camp-X",
+      windowEndsAt: future,
+      status: "PENDING",
+      createdAt: new Date(1),
+    });
+    seedPriorSettlement({
+      payCycleId: "pc-good",
+      campaignId: "camp-X",
+      windowEndsAt: future,
+      status: "PENDING",
+      createdAt: new Date(2),
+    });
+    mockPrisma.payCycle.findUnique.mockImplementation(async ({ where }: any) => {
+      if (where.id === "pc-bad") return null; // settleCycleMaturity throws "Pay cycle not found"
+      return makePayCycle({
+        id: where.id,
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      });
+    });
+
+    const result = await settleMaturityOnClose("camp-X", "pc-closing");
+
+    expect(result.attempted).toEqual(["pc-bad", "pc-good"]);
+    expect(result.paid).toEqual(["pc-good"]);
+    const good = mockPrisma.__maturitySettlements.find(
+      (s: Record<string, unknown>) => s.payCycleId === "pc-good",
+    );
+    expect(good!.status).toBe("PARTIAL");
+    const bad = mockPrisma.__maturitySettlements.find(
+      (s: Record<string, unknown>) => s.payCycleId === "pc-bad",
+    );
+    expect(bad!.status).toBe("PENDING"); // never flipped
   });
 });

@@ -4,6 +4,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import {
   calculateLivePayCycleOwedEntries,
+  computeMaturitySettlementDelta,
   createPayCycle,
   ensureBrandPayCycles,
   payCycleEarningsCampaignSelect,
@@ -63,6 +64,7 @@ function serializePayCycle<
   pc: T,
   paymentStatusByCreator: Map<string, string>,
   liveEntries?: LivePayCycleOwedEntry[],
+  maturityAccrual?: MaturityAccrual,
 ) {
   const entries = pc.entries
     ? pc.entries.map((e) => {
@@ -124,7 +126,23 @@ function serializePayCycle<
     totalOwed,
     latestViewSnapshot,
     ...(entries ? { entries } : {}),
+    // Rolling settlement — live top-up accrued on this ALREADY-CLOSED cycle
+    // since close, computed on read (same math a wave would pay right now).
+    // Present only while the window is still open with a positive delta.
+    ...(maturityAccrual ? { maturityAccrual } : {}),
   };
+}
+
+/**
+ * Rolling settlement — live extra earnings accrued on a closed cycle's posts
+ * since close, attributed to the ORIGIN cycle's window so the UI can label it
+ * ("extra from Jun 1 – Jun 14") and render it visually distinct from normal
+ * current-cycle earnings.
+ */
+interface MaturityAccrual {
+  totalDeltaCents: number;
+  entries: { creatorId: string; name: string | null; deltaCents: number }[];
+  originCycle: { periodStart: Date; periodEnd: Date };
 }
 
 // Reject strings that don't parse to a real date — an Invalid Date sneaking
@@ -258,9 +276,58 @@ export async function GET(req: NextRequest) {
       }),
   );
 
+  // Rolling settlement — for every CLOSED cycle whose maturity window is still
+  // OPEN (settlement PENDING or PARTIAL), compute the live top-up accrued since
+  // close so the card can SHOW the extra earnings owner ruling 1 requires,
+  // attributed to this origin cycle's window. Terminal/READY/HELD settlements
+  // carry their own persisted snapshot and are skipped here.
+  const maturityAccrualByCycle = new Map<string, MaturityAccrual>();
+  await Promise.all(
+    payCycles
+      .filter(
+        (c) =>
+          c.maturitySettlement != null &&
+          (c.maturitySettlement.status === "PENDING" ||
+            c.maturitySettlement.status === "PARTIAL"),
+      )
+      .map(async (cycle) => {
+        try {
+          const delta = await computeMaturitySettlementDelta(cycle.id);
+          if (delta.totalDeltaCents <= 0) return;
+          const nameByCreator = new Map<string, string | null>();
+          for (const e of cycle.entries) {
+            if (e.creatorId) nameByCreator.set(e.creatorId, e.creator?.name ?? null);
+          }
+          maturityAccrualByCycle.set(cycle.id, {
+            totalDeltaCents: delta.totalDeltaCents,
+            entries: delta.entries.map((d) => ({
+              creatorId: d.creatorId,
+              name: nameByCreator.get(d.creatorId) ?? null,
+              deltaCents: d.deltaCents,
+            })),
+            originCycle: {
+              periodStart: cycle.periodStart,
+              periodEnd: cycle.periodEnd,
+            },
+          });
+        } catch (err) {
+          // Fail-soft: a compute hiccup on one cycle must not blank the list.
+          console.error(
+            `[pay-cycles] maturity accrual compute failed for cycle ${cycle.id}:`,
+            err,
+          );
+        }
+      }),
+  );
+
   return NextResponse.json(
     payCycles.map((c) =>
-      serializePayCycle(c, paymentStatusByCreator, liveEntriesByCycle.get(c.id)),
+      serializePayCycle(
+        c,
+        paymentStatusByCreator,
+        liveEntriesByCycle.get(c.id),
+        maturityAccrualByCycle.get(c.id),
+      ),
     ),
   );
 }

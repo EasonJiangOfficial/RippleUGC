@@ -78,19 +78,30 @@ export interface MaturityEscrowContext {
 }
 
 /**
- * Escrow-backed detection (brief item 2): a maturity payment is escrow-backed
- * iff an `EscrowMaturityReservation` exists keyed on its settlementId — the
- * state FROZEN at settle time, NOT the campaign's live escrowEnabled flag
- * (which can flip after settlement without moving the already-reserved money).
+ * Escrow-backed detection (brief item 2): read the per-payment `escrowBacked`
+ * marker set at materialisation — the state FROZEN at settle time, NOT the
+ * campaign's live escrowEnabled flag (which can flip after settlement without
+ * moving the already-reserved money).
+ *
+ * Rolling settlement made the reservation SPAN MULTIPLE settlement waves, so
+ * "a reservation exists for this settlementId" no longer implies THIS payment
+ * was escrow-funded (a later wave could be off-escrow, or vice versa). The
+ * marker is now the source of truth. A NULL marker is only a LEGACY row created
+ * before this column existed — fall back to the old reservation probe for those
+ * (backward compatible, fail-open toward the pre-rolling behaviour).
  */
 export async function isEscrowBackedMaturityPayment(
   maturityPaymentId: string,
 ): Promise<boolean> {
   const payment = await prisma.payCycleMaturityPayment.findUnique({
     where: { id: maturityPaymentId },
-    select: { settlementId: true },
+    select: { settlementId: true, escrowBacked: true },
   });
   if (!payment) return false;
+  if (payment.escrowBacked !== null && payment.escrowBacked !== undefined) {
+    return payment.escrowBacked;
+  }
+  // Legacy (null marker): probe for a reservation, as before.
   const reservation = await prisma.escrowMaturityReservation.findUnique({
     where: { settlementId: payment.settlementId },
     select: { id: true },
@@ -100,8 +111,11 @@ export async function isEscrowBackedMaturityPayment(
 
 /**
  * Load the escrow context needed to consume/reverse for one maturity payment,
- * or null when the payment is NOT escrow-backed (no reservation for its
- * settlement). `amountCents` is this payment's own cents; `alreadyReversed`
+ * or null when the payment is NOT escrow-backed. Reads the per-payment
+ * `escrowBacked` marker first: an explicit `false` means off-escrow, so return
+ * null even if the settlement's (now multi-wave) reservation exists for some
+ * OTHER wave. `true` or NULL (legacy) falls through to loading the shared
+ * reservation. `amountCents` is this payment's own cents; `alreadyReversed`
  * distinguishes a first attempt from a post-reversal retry.
  */
 export async function getMaturityEscrowContext(
@@ -109,9 +123,10 @@ export async function getMaturityEscrowContext(
 ): Promise<MaturityEscrowContext | null> {
   const payment = await prisma.payCycleMaturityPayment.findUnique({
     where: { id: maturityPaymentId },
-    select: { settlementId: true, amount: true },
+    select: { settlementId: true, amount: true, escrowBacked: true },
   });
   if (!payment) return null;
+  if (payment.escrowBacked === false) return null;
   const reservation = await prisma.escrowMaturityReservation.findUnique({
     where: { settlementId: payment.settlementId },
     select: { escrowAccountId: true },

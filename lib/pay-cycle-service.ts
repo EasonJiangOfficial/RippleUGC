@@ -71,7 +71,7 @@ import {
   computePayoutDestinationDigest,
   releasePayCycleReservation,
   EscrowEraMismatchError,
-  evaluateMaturitySettlementGate,
+  evaluateMaturityWaveGate,
   type MaturitySettlementGateResult,
 } from "@/lib/escrow/cycle-close";
 import { postMaturityPayoutLedgerEntryInTx } from "@/lib/escrow/maturity-reservation";
@@ -1956,6 +1956,27 @@ export async function closePayCycle(
     }
   }
 
+  // Rolling settlement (owner ruling): a cycle close ALSO progressively settles
+  // every PRIOR still-open maturity window of the SAME campaign. Fires AFTER
+  // this close's own tx has committed (and after dispatch) — one independent,
+  // boundary-locked tx per origin settlement inside settleMaturityOnClose. A
+  // crash between them is safe: whatever didn't settle is simply picked up by
+  // the next close or the nightly sweep. Best-effort + guarded so it can never
+  // turn a committed close into a 500, and so partial test doubles that don't
+  // mock the settlement table are skipped entirely (production always mocks it).
+  if (typeof prisma.payCycleMaturitySettlement?.findMany === "function") {
+    try {
+      await settleMaturityOnClose(payCycle.campaignId, payCycleId);
+    } catch (err) {
+      console.error(
+        `[closePayCycle] rolling maturity settlement after closing ${payCycleId} ` +
+          `(campaign ${payCycle.campaignId}) failed — prior windows will settle on the ` +
+          `next close or the nightly sweep:`,
+        err,
+      );
+    }
+  }
+
   return { ...closed.closedCycle, dispatchPending };
 }
 
@@ -2080,12 +2101,16 @@ export async function computeMaturitySettlementDelta(
   payCycleId: string,
   db: Prisma.TransactionClient = prisma,
 ): Promise<MaturitySettlementDelta> {
-  const [persisted, current] = await Promise.all([
+  const [persisted, current, settlement] = await Promise.all([
     db.payCycleEntry.findMany({
       where: { payCycleId },
       select: { creatorId: true, totalPay: true },
     }),
     computePayCycleEntryValues(payCycleId, db),
+    db.payCycleMaturitySettlement.findUnique({
+      where: { payCycleId },
+      select: { id: true },
+    }),
   ]);
 
   const persistedByCreator = new Map<string, Prisma.Decimal>(
@@ -2097,18 +2122,43 @@ export async function computeMaturitySettlementDelta(
       .map((e) => [e.creatorId, e.totalPay]),
   );
 
+  // Rolling settlement — the baseline per creator is NOT just the close-time
+  // PayCycleEntry.totalPay: it is that PLUS every non-FAILED maturity top-up
+  // ALREADY paid to this creator for this settlement in earlier waves. Diffing
+  // against the cumulative-already-paid figure is what makes successive waves
+  // idempotent and no-double-pay BY CONSTRUCTION — a creator whose current
+  // total has not moved since the last wave contributes a fresh 0 delta. A
+  // FAILED (reversed) top-up is EXCLUDED from the baseline, so its amount
+  // correctly re-enters the payable delta on the next wave. Legacy/no-settlement
+  // cycles read []: baseline collapses to the pre-rolling close-time total.
+  const priorPayments = settlement
+    ? await db.payCycleMaturityPayment.findMany({
+        where: { settlementId: settlement.id, status: { not: "FAILED" } },
+        select: { creatorId: true, amount: true },
+      })
+    : [];
+  const paidByCreator = new Map<string, Prisma.Decimal>();
+  for (const p of priorPayments) {
+    if (p.creatorId === null) continue;
+    const running = paidByCreator.get(p.creatorId) ?? new Prisma.Decimal(0);
+    paidByCreator.set(p.creatorId, running.plus(p.amount));
+  }
+
   const allCreatorIds = new Set<string>([
     ...persistedByCreator.keys(),
     ...current.keys(),
+    ...paidByCreator.keys(),
   ]);
 
   const entries: MaturitySettlementDeltaEntry[] = [];
   let totalDeltaCents = 0;
   for (const creatorId of allCreatorIds) {
     const persistedTotal = persistedByCreator.get(creatorId) ?? new Prisma.Decimal(0);
+    const paidSoFar = paidByCreator.get(creatorId) ?? new Prisma.Decimal(0);
     const currentTotal = current.get(creatorId)?.totalPay ?? new Prisma.Decimal(0);
     const rawDeltaCents = currentTotal
       .minus(persistedTotal)
+      .minus(paidSoFar)
       .mul(100)
       .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
       .toNumber();
@@ -2139,9 +2189,10 @@ export class MaturitySettlementNotFoundError extends Error {
 export class MaturitySettlementNotReadyError extends Error {
   constructor(payCycleId: string, actualStatus: string) {
     super(
-      `Pay cycle ${payCycleId}'s maturity settlement is ${actualStatus} — only READY ` +
-        `(or a retried HELD) can be settled. PENDING means its maturity window hasn't ` +
-        `closed yet; SKIPPED means the nightly sweep found nothing owed.`,
+      `Pay cycle ${payCycleId}'s maturity settlement is ${actualStatus} — a terminal ` +
+        `state with nothing left to settle. SKIPPED means the sweep found the window ` +
+        `closed with nothing ever owed; there is no top-up to confirm. (PENDING/PARTIAL/` +
+        `READY/HELD are all settleable wave states and never reach here.)`,
     );
     this.name = "MaturitySettlementNotReadyError";
   }
@@ -2235,7 +2286,12 @@ export async function settleCycleMaturity(
     });
     return { settlement, payments, held: null };
   }
-  if (settlement.status !== "READY" && settlement.status !== "HELD") {
+  // SKIPPED is the ONLY genuinely-terminal reject: the sweep already found the
+  // window closed with nothing ever owed. Every other non-terminal state —
+  // PENDING/PARTIAL (window still open) and READY/HELD (window ended) — is a
+  // valid wave entry point. (The close-triggered and sweep paths never pass a
+  // SKIPPED row here; only a stray manual confirm can, and it gets a 400.)
+  if (settlement.status === "SKIPPED") {
     throw new MaturitySettlementNotReadyError(payCycleId, settlement.status);
   }
 
@@ -2243,8 +2299,8 @@ export async function settleCycleMaturity(
     async (tx) => {
       await acquirePayCycleBoundaryLock(tx, payCycle.campaignId);
 
-      // Re-read UNDER the lock: a concurrent settle could have flipped
-      // status between the fast-fail read above and here.
+      // Re-read UNDER the lock: a concurrent settle/close-wave could have
+      // flipped status between the fast-fail read above and here.
       const current = await tx.payCycleMaturitySettlement.findUnique({
         where: { payCycleId },
       });
@@ -2255,12 +2311,27 @@ export async function settleCycleMaturity(
         });
         return { settlement: current, payments, held: null };
       }
-      if (current.status !== "READY" && current.status !== "HELD") {
+      if (current.status === "SKIPPED") {
         throw new MaturitySettlementNotReadyError(payCycleId, current.status);
       }
 
+      // Rolling settlement — this is ONE WAVE. `isFinal` is decided purely by
+      // the window: a wave that runs at/after `windowEndsAt` is the last one
+      // (SETTLED, terminal); a wave while the window is still open is a PARTIAL
+      // top-up (materialise what is owed NOW, stay non-terminal, so the next
+      // cycle's close keeps settling this same settlement forward).
+      const isFinal = current.windowEndsAt.getTime() <= Date.now();
+
       const delta = await computeMaturitySettlementDelta(payCycleId, tx);
       const owedCents = delta.totalDeltaCents;
+
+      // Zero-delta wave while the window is still OPEN: a genuine no-op (nothing
+      // new crossed a bonus/CPM tier since the last wave). Do NOT write — leave
+      // the settlement's status and last snapshot untouched so a PARTIAL stays
+      // PARTIAL and a PENDING stays PENDING, and no empty payment set is minted.
+      if (owedCents === 0 && !isFinal) {
+        return { settlement: current, payments: [] as PayCycleMaturityPayment[], held: null };
+      }
 
       const brandEscrow = await tx.user.findUnique({
         where: { id: payCycle.brandId },
@@ -2270,12 +2341,17 @@ export async function settleCycleMaturity(
 
       let reservationOutcome: MaturitySettlementGateResult | null = null;
       if (escrowEnabled && owedCents > 0) {
-        reservationOutcome = await evaluateMaturitySettlementGate(tx, {
+        // Wave-aware gate: first wave creates the reservation, later waves GROW
+        // the same (settlementId-unique) row by only this wave's shortfall.
+        reservationOutcome = await evaluateMaturityWaveGate(tx, {
           brandId: payCycle.brandId,
           settlementId: current.id,
           owedCents,
         });
         if (reservationOutcome.outcome === "HELD") {
+          // Fail-closed: this wave couldn't be funded. Flip HELD and leave it —
+          // a brand top-up + retry (or the next close's wave) un-holds it. The
+          // caller's cycle close is NEVER blocked by a held top-up.
           const heldSettlement = await tx.payCycleMaturitySettlement.update({
             where: { id: current.id },
             data: {
@@ -2297,9 +2373,13 @@ export async function settleCycleMaturity(
         }
       }
 
-      // PROCEED (escrow-reserved, non-escrow brand, or a $0 delta):
+      // PROCEED (escrow-reserved, non-escrow brand, or a $0 final delta):
       // materialise a PENDING PayCycleMaturityPayment per creator with a
-      // positive delta.
+      // positive delta this wave. `escrowBacked` records provenance per row so
+      // the dispatch path no longer has to infer it from the now multi-wave
+      // shared reservation.
+      const escrowBacked =
+        reservationOutcome?.outcome === "PROCEED" && reservationOutcome.reservation != null;
       const payments: PayCycleMaturityPayment[] = [];
       for (const entry of delta.entries) {
         const info = await tx.creatorPayoutInfo.findUnique({
@@ -2320,31 +2400,46 @@ export async function settleCycleMaturity(
             currency: "USD",
             method: info?.method ?? "PAYPAL",
             status: "PENDING",
+            escrowBacked,
           },
         });
         payments.push(payment);
       }
 
-      // Consume the reservation via one real MATURITY_PAYOUT ledger entry —
-      // only when the gate above actually reserved something (a non-escrow
-      // brand or a $0 delta never does).
+      // Consume the reservation via one real MATURITY_PAYOUT ledger entry per
+      // wave — only when the gate above actually reserved/grew something. The
+      // idempotency key is WAVE-SCOPED (`:${wave}`) so a retried settle of the
+      // SAME wave is a no-op, but a genuinely NEW wave (a later close) draws
+      // again. The wave number is the count of this settlement's prior
+      // maturity ledger entries + 1, read under this boundary lock.
       if (reservationOutcome?.outcome === "PROCEED" && reservationOutcome.reservation) {
+        const priorWaves = await tx.escrowLedgerEntry.count({
+          where: {
+            escrowAccountId: reservationOutcome.reservation.escrowAccountId,
+            idempotencyKey: { startsWith: `maturity-settle:${current.id}:` },
+          },
+        });
+        const wave = priorWaves + 1;
         await postMaturityPayoutLedgerEntryInTx(tx, {
           escrowAccountId: reservationOutcome.reservation.escrowAccountId,
           settlementId: current.id,
           amountCents: owedCents,
-          idempotencyKey: `maturity-settle:${current.id}`,
+          idempotencyKey: `maturity-settle:${current.id}:${wave}`,
           refType: "PayCycleMaturitySettlement",
           refId: current.id,
-          memo: `Maturity top-up settle for pay cycle ${payCycleId}`,
+          memo: `Maturity top-up wave ${wave} for pay cycle ${payCycleId}`,
         });
       }
 
+      // Terminal status only once the window has ended; otherwise this wave paid
+      // a top-up while the window is still open → PARTIAL (non-terminal, keeps
+      // rolling on the next close). A final wave that paid $0 still SETTLES.
+      const nextStatus = isFinal ? "SETTLED" : "PARTIAL";
       const settledSettlement = await tx.payCycleMaturitySettlement.update({
         where: { id: current.id },
         data: {
-          status: "SETTLED",
-          settledAt: new Date(),
+          status: nextStatus,
+          ...(isFinal ? { settledAt: new Date() } : {}),
           entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
           totalDeltaCents: delta.totalDeltaCents,
         },
@@ -2386,10 +2481,89 @@ export async function settleCycleMaturity(
   return result;
 }
 
+export interface SettleMaturityOnCloseResult {
+  /** settlementIds (one per prior origin cycle) a wave was attempted for. */
+  attempted: string[];
+  /** subset that a wave actually paid a top-up for this close (PARTIAL or SETTLED). */
+  paid: string[];
+  /** subset that came back HELD (unfunded) — left for a retry/next close. */
+  held: string[];
+}
+
+/**
+ * Rolling settlement — the close-triggered wave driver (owner ruling 1: "from
+ * the new cycle if it hits a view bonus / more CPM pay, it should show how much
+ * extra that post gets paid out ... and new cycle"). When a pay cycle closes,
+ * EVERY PRIOR still-open maturity window of the SAME campaign gets one wave:
+ *   - window still OPEN  → a PARTIAL wave pays what accrued since the last wave,
+ *     materialising payment rows NOW and keeping the settlement non-terminal.
+ *   - window already ENDED (READY/HELD) → the FINAL wave, marking it SETTLED.
+ *
+ * Runs OUTSIDE (after) the closing cycle's own committed tx — one independent
+ * boundary-locked `settleCycleMaturity` tx per origin settlement — so a crash
+ * partway leaves the rest for the next close or the nightly sweep (idempotent
+ * by construction: each wave's baseline nets out everything already paid, and
+ * the escrow consume is wave-keyed).
+ *
+ * Deliberately EXCLUDES the just-closed cycle's OWN freshly-opened PENDING
+ * settlement (`payCycleId != closingPayCycleId`): its window just opened, so
+ * its accrual belongs to the NEXT close, not this one. Terminal settlements
+ * (SETTLED/SKIPPED) are filtered out at the query. A per-origin failure is
+ * isolated and logged — one bad prior settlement never blocks the others or
+ * the close that triggered this.
+ */
+export async function settleMaturityOnClose(
+  campaignId: string,
+  closingPayCycleId: string,
+): Promise<SettleMaturityOnCloseResult> {
+  const priorSettlements = await prisma.payCycleMaturitySettlement.findMany({
+    where: {
+      payCycleId: { not: closingPayCycleId },
+      status: { in: ["PENDING", "PARTIAL", "READY", "HELD"] },
+      payCycle: { campaignId },
+    },
+    select: { payCycleId: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const attempted: string[] = [];
+  const paid: string[] = [];
+  const held: string[] = [];
+
+  for (const row of priorSettlements) {
+    attempted.push(row.payCycleId);
+    try {
+      const result = await settleCycleMaturity(row.payCycleId);
+      if (result.held) {
+        held.push(row.payCycleId);
+      } else if (result.payments.length > 0) {
+        paid.push(row.payCycleId);
+      }
+    } catch (err) {
+      // Isolated per origin cycle — a bad prior settlement (deleted cycle,
+      // transient escrow error) must not abort the remaining waves or bubble
+      // into the close that triggered this. The next close / nightly sweep
+      // retries it.
+      console.error(
+        `[settleMaturityOnClose] wave for prior cycle ${row.payCycleId} (campaign ` +
+          `${campaignId}, triggered by close of ${closingPayCycleId}) failed:`,
+        err,
+      );
+    }
+  }
+
+  return { attempted, paid, held };
+}
+
 export interface MaturitySettlementSweepResult {
   scanned: number;
   readyCount: number;
   skippedCount: number;
+  /** Rolling settlement — PARTIAL (or PENDING) rows whose window has now ended
+   * and whose delta is fully covered by top-ups ALREADY paid across earlier
+   * waves: nothing left to confirm, so the sweep marks them terminally SETTLED
+   * rather than surfacing a "confirm $0.00" READY prompt. */
+  settledCount: number;
 }
 
 /**
@@ -2420,27 +2594,47 @@ export interface MaturitySettlementSweepResult {
  * again on tomorrow's run.
  */
 export async function sweepMaturitySettlements(): Promise<MaturitySettlementSweepResult> {
+  // Rolling settlement — scan BOTH still-open states whose window has ended:
+  // PENDING (no wave ever paid) and PARTIAL (earlier waves paid top-ups while
+  // the window was open). Both are flipped to their terminal window-end state.
   const due = await prisma.payCycleMaturitySettlement.findMany({
-    where: { status: "PENDING", windowEndsAt: { lte: new Date() } },
+    where: { status: { in: ["PENDING", "PARTIAL"] }, windowEndsAt: { lte: new Date() } },
     select: { id: true, payCycleId: true },
   });
 
   let readyCount = 0;
   let skippedCount = 0;
+  let settledCount = 0;
 
   for (const row of due) {
     try {
       const delta = await computeMaturitySettlementDelta(row.payCycleId);
-      const nextStatus = delta.totalDeltaCents > 0 ? "READY" : "SKIPPED";
+      // Delta here is INCREMENTAL (baseline already nets out every non-FAILED
+      // top-up paid so far). A positive remainder → READY for the brand to
+      // confirm the final wave. Zero remainder splits on history: if top-ups
+      // were already paid, the window ends terminally SETTLED (nothing left);
+      // if nothing was ever owed, it is SKIPPED (never surface a $0 confirm).
+      let nextStatus: "READY" | "SKIPPED" | "SETTLED";
+      if (delta.totalDeltaCents > 0) {
+        nextStatus = "READY";
+      } else {
+        const paid = await prisma.payCycleMaturityPayment.findMany({
+          where: { settlementId: row.id, status: { not: "FAILED" } },
+          select: { id: true },
+        });
+        nextStatus = paid.length > 0 ? "SETTLED" : "SKIPPED";
+      }
       await prisma.payCycleMaturitySettlement.update({
         where: { id: row.id },
         data: {
           status: nextStatus,
+          ...(nextStatus === "SETTLED" ? { settledAt: new Date() } : {}),
           entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
           totalDeltaCents: delta.totalDeltaCents,
         },
       });
       if (nextStatus === "READY") readyCount++;
+      else if (nextStatus === "SETTLED") settledCount++;
       else skippedCount++;
     } catch (err) {
       // Isolated per-row: one bad settlement (e.g. its pay cycle was deleted
@@ -2455,7 +2649,7 @@ export async function sweepMaturitySettlements(): Promise<MaturitySettlementSwee
     }
   }
 
-  return { scanned: due.length, readyCount, skippedCount };
+  return { scanned: due.length, readyCount, skippedCount, settledCount };
 }
 
 /**

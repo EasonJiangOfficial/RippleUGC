@@ -122,12 +122,56 @@ describe("isEscrowBackedMaturityPayment — frozen-settlement detection", () => 
   it("is FALSE (never throws) for a missing maturity payment", async () => {
     expect(await isEscrowBackedMaturityPayment("does-not-exist")).toBe(false);
   });
+
+  it("marker TRUE wins WITHOUT probing — escrowBacked:true returns true even when no reservation exists", async () => {
+    await seedPayment({ escrowBacked: true });
+    // No reservation seeded — the pre-rolling probe would have said false; the
+    // per-payment marker is now authoritative.
+    expect(await isEscrowBackedMaturityPayment("mp_1")).toBe(true);
+  });
+
+  it("marker FALSE wins over a live reservation — a later off-escrow wave's row is not mis-detected", async () => {
+    await seedPayment({ escrowBacked: false });
+    // The settlement's (now multi-wave) reservation exists for SOME other wave…
+    await fp.client.escrowMaturityReservation.create({
+      data: { escrowAccountId: "acct_x", brandId: "brand_1", settlementId: "settle_1", amountCents: 100_000 },
+    });
+    // …but THIS payment was funded off-escrow, so the marker says false.
+    expect(await isEscrowBackedMaturityPayment("mp_1")).toBe(false);
+  });
+
+  it("NULL marker (legacy row) falls back to the reservation probe", async () => {
+    await seedPayment({ escrowBacked: null });
+    await fp.client.escrowMaturityReservation.create({
+      data: { escrowAccountId: "acct_x", brandId: "brand_1", settlementId: "settle_1", amountCents: 100_000 },
+    });
+    expect(await isEscrowBackedMaturityPayment("mp_1")).toBe(true);
+  });
 });
 
 describe("getMaturityEscrowContext", () => {
   it("returns null for a NON-escrow payment (no reservation)", async () => {
     await seedPayment();
     expect(await getMaturityEscrowContext("mp_1")).toBeNull();
+  });
+
+  it("returns null when the marker is FALSE even though the settlement's reservation exists (another wave's)", async () => {
+    await seedPayment({ amount: 1_000, escrowBacked: false });
+    await seedSettledEscrow("settle_1", 100_000); // reservation exists for the settlement
+    // This payment is off-escrow → no escrow consume/reverse path for it.
+    expect(await getMaturityEscrowContext("mp_1")).toBeNull();
+  });
+
+  it("loads context when the marker is TRUE (escrow-backed wave)", async () => {
+    await seedPayment({ amount: 1_000, escrowBacked: true });
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+    const ctx = await getMaturityEscrowContext("mp_1");
+    expect(ctx).toEqual({
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+      alreadyReversed: false,
+    });
   });
 
   it("returns the escrow context with this payment's own cents and alreadyReversed=false before any reversal", async () => {

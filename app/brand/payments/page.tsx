@@ -30,6 +30,7 @@ import {
   Save,
   Trash2,
   Info,
+  TrendingUp,
 } from "lucide-react";
 import { format } from "date-fns";
 import {
@@ -148,6 +149,9 @@ interface MaturityPaymentRecord {
   createdAt: string;
   creator: { id: string; name: string | null; email: string } | null;
   campaign: { id: string; name: string } | null;
+  /** Rolling settlement — the ORIGIN cycle window this top-up was earned in,
+   * used to attribute + visually distinguish it in the table. */
+  originCycle: { periodStart: string; periodEnd: string } | null;
   deletedCreatorName: string | null;
   deletedCreatorEmail: string | null;
   deletedBrandName: string | null;
@@ -199,17 +203,29 @@ interface PayCycleData {
   } | null;
   /**
    * Pay stack 3 — only present on a CLOSED cycle whose campaign was on
-   * MATURITY_WINDOW mode at close time. PENDING = window still open (nothing
-   * to do yet); READY = the nightly sweep found a positive top-up, ready to
-   * confirm; HELD = a confirm attempt found insufficient escrow, retry after
-   * funding; SETTLED = already paid out; SKIPPED = the sweep found nothing
-   * owed (terminal, no action).
+   * MATURITY_WINDOW mode at close time. PENDING = window still open, no wave
+   * has paid yet; PARTIAL = window still open and at least one rolling wave has
+   * already paid a top-up (keeps accruing); READY = the window ended with a
+   * positive top-up ready to confirm; HELD = a wave found insufficient escrow,
+   * retry after funding; SETTLED = fully paid out (terminal); SKIPPED = the
+   * window ended with nothing ever owed (terminal, no action).
    */
   maturitySettlement: {
     id: string;
-    status: "PENDING" | "READY" | "HELD" | "SETTLED" | "SKIPPED";
+    status: "PENDING" | "PARTIAL" | "READY" | "HELD" | "SETTLED" | "SKIPPED";
     windowEndsAt: string;
     totalDeltaCents: number | null;
+  } | null;
+  /**
+   * Rolling settlement — live extra earnings accrued on this closed cycle's
+   * posts SINCE close, computed on read (only present while the window is open
+   * with a positive delta). Shown as a distinct "still earning" section on the
+   * cycle card and paid out as the next wave when a later cycle closes.
+   */
+  maturityAccrual?: {
+    totalDeltaCents: number;
+    entries: { creatorId: string; name: string | null; deltaCents: number }[];
+    originCycle: { periodStart: string; periodEnd: string };
   } | null;
 }
 
@@ -1511,7 +1527,9 @@ export default function BrandCreatorPaymentsPage() {
       } else {
         toast.success(
           data.totalDeltaCents > 0
-            ? `Maturity top-up settled: ${fmtMoneyShort(data.totalDeltaCents / 100)}`
+            ? data.status === "PARTIAL"
+              ? `Top-up paid: ${fmtMoneyShort(data.totalDeltaCents / 100)} — window still open, more may follow`
+              : `Maturity top-up settled: ${fmtMoneyShort(data.totalDeltaCents / 100)}`
             : "Maturity window closed — nothing additional owed",
         );
       }
@@ -2696,9 +2714,11 @@ export default function BrandCreatorPaymentsPage() {
 
                         {/* Pay stack 3 — cycle payout maturity window. Only present
                             on a CLOSED cycle whose campaign was on MATURITY_WINDOW
-                            mode at close time. PENDING is informational (window still
-                            open); READY/HELD get an actionable confirm/retry button;
-                            SETTLED/SKIPPED are terminal, shown for the record only. */}
+                            mode at close time. PENDING/PARTIAL = window still open (a
+                            rolling top-up may already be accruing, shown in the violet
+                            "still earning" box below); READY/HELD get an actionable
+                            confirm/retry button; SETTLED/SKIPPED are terminal, shown
+                            for the record only. */}
                         {cycle.maturitySettlement && (
                           <div
                             className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed ${
@@ -2706,7 +2726,9 @@ export default function BrandCreatorPaymentsPage() {
                                 ? "bg-red-500/5"
                                 : cycle.maturitySettlement.status === "READY"
                                   ? "bg-emerald-500/5"
-                                  : ""
+                                  : cycle.maturityAccrual
+                                    ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.05]"
+                                    : ""
                             }`}
                           >
                             <div className="flex items-center gap-2 text-[11px]">
@@ -2722,6 +2744,21 @@ export default function BrandCreatorPaymentsPage() {
                                       )}
                                     </span>{" "}
                                     — this post can still earn bonuses/CPM until then.
+                                  </span>
+                                </>
+                              )}
+                              {cycle.maturitySettlement.status === "PARTIAL" && (
+                                <>
+                                  <TrendingUp className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                                  <span className="text-themed-muted">
+                                    Rolling top-ups active — window open until{" "}
+                                    <span className="font-medium text-themed">
+                                      {format(
+                                        new Date(cycle.maturitySettlement.windowEndsAt),
+                                        "MMM d, yyyy",
+                                      )}
+                                    </span>
+                                    . Extra earnings pay out as later cycles close.
                                   </span>
                                 </>
                               )}
@@ -2790,6 +2827,69 @@ export default function BrandCreatorPaymentsPage() {
                                   : "Confirm top-up"}
                               </Button>
                             )}
+                            {/* Rolling live-accrual — owner ruling: an old post that
+                                keeps earning (view bonus / CPM) after close must SHOW
+                                how much extra it has accrued and that it pays out with
+                                the current cycle. Visually distinct (violet, TrendingUp)
+                                so it never reads as a normal current-cycle payout. Only
+                                on an open window (PENDING/PARTIAL) with a positive
+                                delta — maturityAccrual is omitted server-side otherwise. */}
+                            {cycle.maturityAccrual &&
+                              cycle.maturityAccrual.totalDeltaCents > 0 && (
+                                <div className="w-full mt-1 rounded-lg border border-violet-500/25 dark:border-violet-400/20 bg-violet-500/[0.07] dark:bg-violet-400/[0.06] px-3.5 py-3">
+                                  <div className="flex items-start gap-2">
+                                    <TrendingUp className="w-4 h-4 text-violet-500 shrink-0 mt-0.5" />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                                        Still earning:{" "}
+                                        {fmtMoneyShort(
+                                          cycle.maturityAccrual.totalDeltaCents / 100,
+                                        )}{" "}
+                                        extra since this cycle closed
+                                      </p>
+                                      <p className="text-[11px] text-themed-dim mt-0.5">
+                                        Bonus &amp; CPM this post kept earning after close
+                                        {cycle.maturityAccrual.originCycle && (
+                                          <>
+                                            {" "}
+                                            (
+                                            {format(
+                                              new Date(
+                                                cycle.maturityAccrual.originCycle.periodStart,
+                                              ),
+                                              "MMM d",
+                                            )}{" "}
+                                            –{" "}
+                                            {format(
+                                              new Date(
+                                                cycle.maturityAccrual.originCycle.periodEnd,
+                                              ),
+                                              "MMM d",
+                                            )}
+                                            )
+                                          </>
+                                        )}
+                                        . Pays out with the current cycle.
+                                      </p>
+                                      <ul className="mt-2 space-y-1">
+                                        {cycle.maturityAccrual.entries.map((e) => (
+                                          <li
+                                            key={e.creatorId}
+                                            className="flex items-center justify-between text-[11px]"
+                                          >
+                                            <span className="text-themed-muted truncate pr-2">
+                                              {e.name ?? "Creator"}
+                                            </span>
+                                            <span className="font-medium text-violet-600 dark:text-violet-300 shrink-0">
+                                              +{fmtMoneyShort(e.deltaCents / 100)}
+                                            </span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
                           </div>
                         )}
 
@@ -2978,9 +3078,23 @@ export default function BrandCreatorPaymentsPage() {
                         return (
                           <tr
                             key={`${row.rowKind}-${row.id}`}
-                            className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                            className={`border-b border-themed last:border-0 transition-colors ${
+                              isMaturity
+                                ? "bg-violet-500/[0.05] dark:bg-violet-400/[0.04] hover:bg-violet-500/[0.09] dark:hover:bg-violet-400/[0.07]"
+                                : "hover:bg-[var(--surface-hover)]"
+                            }`}
                           >
-                            <td className="px-4 py-3 text-sm">
+                            {/* Maturity top-ups get a violet left rail + tint so an
+                                old post's extra earnings never read as a normal
+                                current-cycle payout (owner ruling: must look
+                                different). Rail lives on the leftmost cell. */}
+                            <td
+                              className={`px-4 py-3 text-sm ${
+                                isMaturity
+                                  ? "border-l-2 border-l-violet-400/70 dark:border-l-violet-400/50"
+                                  : ""
+                              }`}
+                            >
                               <span className="font-medium text-themed">
                                 {row.creator?.name ??
                                   row.creator?.email ??
@@ -2991,10 +3105,25 @@ export default function BrandCreatorPaymentsPage() {
                               {isMaturity && (
                                 <Badge
                                   variant="glass"
-                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide"
+                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide border-violet-400/40 text-violet-600 dark:text-violet-300"
                                 >
                                   Maturity
                                 </Badge>
+                              )}
+                              {isMaturity && row.originCycle && (
+                                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-violet-600/90 dark:text-violet-300/90">
+                                  <TrendingUp className="w-3 h-3 shrink-0" />
+                                  Extra from{" "}
+                                  {format(
+                                    new Date(row.originCycle.periodStart),
+                                    "MMM d",
+                                  )}{" "}
+                                  –{" "}
+                                  {format(
+                                    new Date(row.originCycle.periodEnd),
+                                    "MMM d",
+                                  )}
+                                </p>
                               )}
                               {row.note && (
                                 <p

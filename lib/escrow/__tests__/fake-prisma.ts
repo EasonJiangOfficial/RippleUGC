@@ -160,6 +160,9 @@ export interface FakeMaturityPaymentRow {
   recipientFingerprint: string | null;
   failureReason: string | null;
   sentAt: Date | null;
+  // Rolling-settlement provenance marker (Boolean?): true = escrow-funded at
+  // materialisation, false = off-escrow, null = legacy pre-marker row.
+  escrowBacked: boolean | null;
   createdAt: Date;
 }
 
@@ -691,6 +694,8 @@ export function createFakePrisma() {
         recipientFingerprint: data.recipientFingerprint ?? null,
         failureReason: data.failureReason ?? null,
         sentAt: data.sentAt ?? null,
+        // Preserve an explicit false; default to null (legacy) when unspecified.
+        escrowBacked: data.escrowBacked ?? null,
         createdAt: now,
       };
       maturityPayments.set(row.id, row);
