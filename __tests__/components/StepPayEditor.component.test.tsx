@@ -58,6 +58,10 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   cpmCapViews: null,
   cpmTiers: null,
   cpmMinViews: null,
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
   requiredPlatforms: [],
 };
 
@@ -133,6 +137,10 @@ describe("StepPay — saving", () => {
       cpmTiers: [],
       viewBonuses: [{ views: 10_000, bonus: 50 }],
       viewBonusMode: "ADD",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 
@@ -147,6 +155,10 @@ describe("StepPay — saving", () => {
       cpmTiers: [],
       viewBonuses: [],
       viewBonusMode: "ADD",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 
@@ -167,6 +179,10 @@ describe("StepPay — saving", () => {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmMinViews: null,
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 
@@ -188,6 +204,10 @@ describe("StepPay — saving", () => {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmMinViews: null,
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 

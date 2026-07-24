@@ -370,6 +370,126 @@ describe("PATCH /api/campaigns/[id] — COMBINED_FLAT monotonic-rate guard (F5)"
   });
 });
 
+describe("PATCH /api/campaigns/[id] — stack 2: counting rules + retainer (creator side)", () => {
+  // The pay-structure unification opened these four fields on the creator
+  // route so a self-serve campaign's PayStructureForm can save view-counting
+  // rules + a retainer — the SAME lanes the brand payments page has. They stay
+  // brand-controlled on a brand-SPONSORED replica (stripped here), but a
+  // creator's OWN campaign and a COMMUNITY-org replica own them.
+  it("accepts viewAggregationMode COMBINED on a creator-OWN campaign and persists it", async () => {
+    const res = await PATCH(
+      patchReq({ viewAggregationMode: "COMBINED" }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.viewAggregationMode).toBe("COMBINED");
+  });
+
+  it("rejects an unknown viewAggregationMode with 400", async () => {
+    const res = await PATCH(patchReq({ viewAggregationMode: "SUM" }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts viewFreezeDays 14 and null (inherit) on a creator-OWN campaign", async () => {
+    const set = await PATCH(patchReq({ viewFreezeDays: 14 }), params());
+    expect(set.status).toBe(200);
+    expect(mocks.prisma.campaign.update.mock.calls[0][0].data.viewFreezeDays).toBe(14);
+    const inherit = await PATCH(patchReq({ viewFreezeDays: null }), params());
+    expect(inherit.status).toBe(200);
+    expect(mocks.prisma.campaign.update.mock.calls[1][0].data.viewFreezeDays).toBeNull();
+  });
+
+  it.each([
+    [0, "below the 1-day floor"],
+    [366, "above the 365-day admin bound"],
+    [14.5, "non-integer"],
+  ])("rejects viewFreezeDays %s (%s) with 400", async (days) => {
+    const res = await PATCH(patchReq({ viewFreezeDays: days }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts enabling the retainer with an amount on a creator-OWN campaign and persists both", async () => {
+    const res = await PATCH(
+      patchReq({ retainerEnabled: true, retainerAmount: 250 }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.retainerEnabled).toBe(true);
+    expect(call.data.retainerAmount).toBe(250);
+  });
+
+  it("rejects a negative and a non-finite retainerAmount with 400", async () => {
+    const neg = await PATCH(patchReq({ retainerAmount: -5 }), params());
+    expect(neg.status).toBe(400);
+    const inf = await PATCH(rawPatchReq('{"retainerAmount":1e999}'), params());
+    expect(inf.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("BRAND-sponsored replica: all four fields are STRIPPED (brand-controlled) — 200, none written", async () => {
+    // brandId set with no brand.orgType loaded → isBrandSponsoredReplica
+    // FAIL-CLOSES to sponsored, so the strip fires (mirrors pay/hashtags).
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+    });
+    const res = await PATCH(
+      patchReq({
+        viewAggregationMode: "COMBINED",
+        viewFreezeDays: 14,
+        retainerEnabled: true,
+        retainerAmount: 250,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect("viewAggregationMode" in data).toBe(false);
+    expect("viewFreezeDays" in data).toBe(false);
+    expect("retainerEnabled" in data).toBe(false);
+    expect("retainerAmount" in data).toBe(false);
+  });
+
+  it("COMMUNITY-org replica: the four fields are KEPT (creator-owned replica)", async () => {
+    // brandId set BUT brand.orgType COMMUNITY → NOT a brand-sponsored replica,
+    // so the joiner owns these lanes (mirrors finish-join's gate).
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+      brand: { orgType: "COMMUNITY" },
+    });
+    const res = await PATCH(
+      patchReq({
+        viewAggregationMode: "COMBINED",
+        viewFreezeDays: 14,
+        retainerEnabled: true,
+        retainerAmount: 250,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect(data.viewAggregationMode).toBe("COMBINED");
+    expect(data.viewFreezeDays).toBe(14);
+    expect(data.retainerEnabled).toBe(true);
+    expect(data.retainerAmount).toBe(250);
+  });
+
+  it("a save NOT touching stack-2 fields never writes them (regression pin)", async () => {
+    const res = await PATCH(patchReq({ paymentPerVideo: 30 }), params());
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect("viewAggregationMode" in data).toBe(false);
+    expect("viewFreezeDays" in data).toBe(false);
+    expect("retainerEnabled" in data).toBe(false);
+    expect("retainerAmount" in data).toBe(false);
+  });
+});
+
 describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)", () => {
   it.each([
     ['{"paymentPerVideo":1e999}', "Infinity rate"],

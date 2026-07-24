@@ -35,6 +35,10 @@ const TIERS_ONLY: PayStructureValues = {
   cpmCapViews: null,
   cpmTiers: [{ views: 500_000, ratePerUnit: 1.5 }], // …but a live tier lane
   cpmMinViews: null,
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
 };
 
 function cpmToggle(): HTMLElement {

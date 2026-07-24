@@ -162,7 +162,17 @@ export function calcPay(
 export function composeCampaignTotal(
   rows: ReadonlyArray<{ lanes: { baseBonus: number; cpm: number } }>,
   cpmMode?: string | null,
+  /**
+   * Stack 2 — a fixed per-cycle retainer ADDED on top of the composed video
+   * pay (ESTIMATE ONLY — the real ledger is the pay-cycle engine,
+   * lib/pay-cycle-service.ts). Default 0 keeps every existing caller
+   * (budget-cap spend.ts) byte-identical; only callers that opt in (the
+   * campaign page's own-earnings estimate) pass a positive amount. Negatives
+   * / NaN are floored to 0.
+   */
+  retainer: number = 0,
 ): number {
+  let composed: number;
   if (cpmMode === "REPLACE") {
     let baseBonus = 0;
     let cpm = 0;
@@ -170,9 +180,11 @@ export function composeCampaignTotal(
       baseBonus += r.lanes.baseBonus;
       cpm += r.lanes.cpm;
     }
-    return Math.max(baseBonus, cpm);
+    composed = Math.max(baseBonus, cpm);
+  } else {
+    let total = 0;
+    for (const r of rows) total += r.lanes.baseBonus + r.lanes.cpm;
+    composed = total;
   }
-  let total = 0;
-  for (const r of rows) total += r.lanes.baseBonus + r.lanes.cpm;
-  return total;
+  return composed + (Number.isFinite(retainer) && retainer > 0 ? retainer : 0);
 }

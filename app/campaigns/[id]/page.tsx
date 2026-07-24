@@ -28,6 +28,7 @@ import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreat
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats";
+import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
@@ -197,6 +198,23 @@ interface Campaign {
    * HIGHEST (default) = best platform's count; COMBINED = platforms sum.
    */
   viewAggregationMode?: string | null;
+  /**
+   * Stack 2 — per-campaign view-count freeze window in days (1-365).
+   * null/absent = inherit the admin site-setting default.
+   */
+  viewFreezeDays?: number | null;
+  /**
+   * Stack 2 — fixed per-cycle retainer paid to every active roster member
+   * regardless of views. Estimate-only surface today (folded into the
+   * earnings estimate; no real payout path reads it yet).
+   */
+  retainerEnabled?: boolean;
+  /**
+   * Retainer amount / cycle. Decimal on the server and NOT numeric-serialized
+   * by the API (unlike paymentPerVideo), so it may arrive as a string — coerce
+   * with Number() before any math. null/0 = the retainer lane is inactive.
+   */
+  retainerAmount?: number | string | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
@@ -1546,6 +1564,67 @@ export default function CampaignDetailPage() {
     }
   };
 
+  // Save handler for the shared PayStructureForm (the swapped-in editor). The
+  // form hands us a ready PATCH body (base pay, bonus/CPM lanes, Stack 2
+  // counting rules + retainer); we PATCH /api/campaigns/[id] and reconcile
+  // client state from the echoed row. Brand-controlled fields the server
+  // strips (a sponsored replica) simply come back unchanged — the `?? prev`
+  // guards below never regress them. Mirrors handleSaveRevenue's setCampaign,
+  // extended with the four Stack 2 fields.
+  const handlePayFormSubmit = async (body: Record<string, unknown>) => {
+    if (!campaign) return;
+    setSavingRevenue(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setCampaign((prev) =>
+          prev
+            ? {
+                ...prev,
+                paymentPerVideo: updated.paymentPerVideo,
+                basePayMinViews: updated.basePayMinViews,
+                viewBonuses: updated.viewBonuses,
+                viewBonusMode: updated.viewBonusMode,
+                cpmRate: updated.cpmRate,
+                cpmViewUnit: updated.cpmViewUnit,
+                cpmCapViews: updated.cpmCapViews,
+                cpmTiers: updated.cpmTiers,
+                cpmMode: updated.cpmMode,
+                cpmMinViews: updated.cpmMinViews,
+                viewAggregationMode:
+                  updated.viewAggregationMode ?? prev.viewAggregationMode,
+                viewFreezeDays: updated.viewFreezeDays ?? prev.viewFreezeDays,
+                retainerEnabled:
+                  updated.retainerEnabled ?? prev.retainerEnabled,
+                retainerAmount: updated.retainerAmount ?? prev.retainerAmount,
+              }
+            : prev,
+        );
+        setDraftBonusType(deriveBonusType(updated));
+        setEditingRevenue(false);
+        toast.success("Revenue settings saved");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        console.error("[Revenue Save] API error:", res.status, d);
+        toast.error(
+          typeof d.error === "string"
+            ? d.error
+            : JSON.stringify(d.error) || "Failed to save revenue settings",
+        );
+      }
+    } catch (err) {
+      console.error("[Revenue Save] Exception:", err);
+      toast.error("Failed to save revenue settings");
+    } finally {
+      setSavingRevenue(false);
+    }
+  };
+
   const handleUpdateViews = async (targetId: string, viewCount: number) => {
     const res = await fetch(`/api/targets/${targetId}`, {
       method: "PATCH",
@@ -1612,11 +1691,27 @@ export default function CampaignDetailPage() {
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
+  // Retainer (Stack 2, estimate-only): a fixed per-cycle amount that pays on
+  // top of video earnings regardless of views. retainerAmount arrives as a
+  // Decimal (may be a string) and is inactive unless enabled AND > 0 — coerce
+  // before the finite/positive guard. Folded into the headline lifetime total
+  // only (composeCampaignTotal adds it once); the day/month scope cutoffs
+  // below intentionally omit it — retainer periodicity vs. scope windows is a
+  // deferred refinement (estimate MVP), and no real payout path reads it yet.
+  const retainerVal = (() => {
+    if (!campaign?.retainerEnabled) return 0;
+    const n = Number(campaign?.retainerAmount);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  })();
   // Campaign totals compose the cpmMode ONCE on lane sums — summing the
   // per-video composed `total` would overstate REPLACE deals (sum of maxes
   // >= max of sums; Bugbot, PR #341). Row-level `total` stays a per-video
   // estimate, so under REPLACE the rows intentionally don't sum to this.
-  const grandTotal = composeCampaignTotal(revenueByVideo, cpmModeVal);
+  const grandTotal = composeCampaignTotal(
+    revenueByVideo,
+    cpmModeVal,
+    retainerVal,
+  );
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
   // "month" — matches the finance page's default and what most users
@@ -2573,17 +2668,7 @@ export default function CampaignDetailPage() {
               <Pencil className="w-3.5 h-3.5" />
               Edit
             </button>
-          ) : (
-            <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); setDraftCpmRate(String(campaign.cpmRate ?? "")); setDraftCpmViewUnit(String(campaign.cpmViewUnit ?? 1000)); setDraftCpmCap(String(campaign.cpmCapViews ?? "")); setDraftCpmTiers(campaign.cpmTiers ?? []); setDraftCpmMode(campaign.cpmMode ?? "ADD"); setDraftCpmMinViews(campaign.cpmMinViews ? String(campaign.cpmMinViews) : ""); setDraftBonusType(deriveBonusType(campaign)); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
-                Cancel
-              </button>
-              <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
-                <Check className="w-3.5 h-3.5" />
-                {savingRevenue ? "Saving…" : "Save"}
-              </button>
-            </div>
-          )}
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -2621,389 +2706,35 @@ export default function CampaignDetailPage() {
               </div>
             </div>
 
-            <div>
-              <label className="text-xs text-themed-dim mb-1.5 block">Base pay per video</label>
-              {editingRevenue ? (
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-themed-dim text-sm">$</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={draftPayment}
-                    onChange={(e) => setDraftPayment(e.target.value)}
-                    className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 focus:ring-1 focus:ring-black/30 dark:focus:ring-white/30 rounded-xl pl-7 pr-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
-                  />
-                </div>
-              ) : (
-                <p className="text-2xl font-bold text-themed">${fmt(payPerVideo)}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="text-xs text-themed-dim mb-1.5 block">Minimum views for base pay</label>
-              {editingRevenue ? (
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="0 (no minimum)"
-                  value={draftMinViews}
-                  onChange={(e) => setDraftMinViews(e.target.value)}
-                  className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 focus:ring-1 focus:ring-black/30 dark:focus:ring-white/30 rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
-                />
-              ) : (
-                <p className="text-sm text-themed-muted">
-                  {(campaign?.basePayMinViews ?? 0) > 0
-                    ? `${fmtViews(campaign!.basePayMinViews)} views required`
-                    : "No minimum"}
-                </p>
-              )}
-            </div>
-
-            {/* Bonus components — independently toggleable lanes (owner
-                2026-07-22): view bonuses and CPM pay mix and match on top of
-                base pay. Both off = base pay only. */}
-            {editingRevenue && (
-              <div>
-                <label className="text-xs text-themed-dim mb-1.5 block">Bonus components</label>
-                <p className="text-xs text-themed-dim mb-2">
-                  Mix and match on top of base pay: view bonuses, CPM pay,
-                  both together, or neither.
-                </p>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus components">
-                  {(
-                    [
-                      ["VIEW_BONUSES", "View bonuses"],
-                      ["CPM", "CPM pay"],
-                    ] as const
-                  ).map(([value, label]) => {
-                    const active =
-                      draftBonusType === value || draftBonusType === "BOTH";
-                    const otherActive =
-                      draftBonusType === "BOTH" ||
-                      (value === "VIEW_BONUSES"
-                        ? draftBonusType === "CPM"
-                        : draftBonusType === "VIEW_BONUSES");
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => {
-                          const other =
-                            value === "VIEW_BONUSES" ? "CPM" : "VIEW_BONUSES";
-                          setDraftBonusType(
-                            active
-                              ? otherActive
-                                ? other
-                                : "NONE"
-                              : otherActive
-                                ? "BOTH"
-                                : value,
-                          );
-                          // Enabling view bonuses with NO tiers yet pre-seeds
-                          // the five common thresholds so the user only types
-                          // the pay amounts. Rows left with a blank/0 bonus are
-                          // dropped on save (handleSaveRevenue); existing tiers
-                          // are never overwritten.
-                          if (value === "VIEW_BONUSES" && !active) {
-                            setDraftTiers((tiers) =>
-                              tiers.length === 0 ? seedViewBonusTiers() : tiers,
-                            );
-                          }
-                        }}
-                        aria-pressed={active}
-                        className={`text-xs px-2.5 py-1 rounded-md transition-colors ${active ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* CPM component — combinable with view bonuses */}
-            {(!editingRevenue || draftBonusType === "CPM" || draftBonusType === "BOTH") && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <label className="text-xs text-themed-dim">CPM pay (per views)</label>
-                  <p className="text-xs text-themed-dim mt-0.5">
-                    Pays per view block, e.g. $2 per 1,000 views
-                  </p>
-                </div>
-                {editingRevenue && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftCpmTiers((t) => [...t, { views: 0, ratePerUnit: 0 }])}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add CPM tier
-                  </button>
-                )}
-              </div>
-              {editingRevenue ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Rate"
-                        aria-label="CPM rate in dollars"
-                        value={draftCpmRate}
-                        onChange={(e) => setDraftCpmRate(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                      />
-                    </div>
-                    <span className="text-themed-dim text-xs shrink-0">per</span>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="1000"
-                      aria-label="CPM view unit"
-                      value={draftCpmViewUnit}
-                      onChange={(e) => setDraftCpmViewUnit(e.target.value)}
-                      className="flex-1 bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                    />
-                    <span className="text-themed-dim text-xs shrink-0">views</span>
-                  </div>
-                  <div className="relative">
-                    <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
-                    <input
-                      type="number"
-                      min="0"
-                      placeholder="View cap: flat rate stops here (optional)"
-                      aria-label="CPM view cap"
-                      value={draftCpmCap}
-                      onChange={(e) => setDraftCpmCap(e.target.value)}
-                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                    />
-                  </div>
-                  {draftCpmTiers.map((tier, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="Above views"
-                          aria-label="CPM tier views threshold"
-                          value={tier.views || ""}
-                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <span className="text-themed-dim text-xs shrink-0">→</span>
-                      <div className="relative flex-1">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="Rate"
-                          aria-label="CPM tier rate per unit"
-                          value={tier.ratePerUnit || ""}
-                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, ratePerUnit: parseFloat(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <button onClick={() => setDraftCpmTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0" aria-label="Remove CPM tier">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                  {/* CPM mode: add on top of base pay vs replace it */}
-                  <div className="flex items-center gap-2 flex-wrap p-2.5 rounded-lg surface-secondary border border-themed">
-                    <span className="text-xs text-themed-dim shrink-0">CPM mode:</span>
-                    <button
-                      type="button"
-                      onClick={() => setDraftCpmMode("ADD")}
-                      aria-pressed={draftCpmMode === "ADD"}
-                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftCpmMode === "ADD" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                    >
-                      Adds to base pay
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDraftCpmMode("REPLACE")}
-                      aria-pressed={draftCpmMode === "REPLACE"}
-                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftCpmMode === "REPLACE" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                    >
-                      Replaces base pay, creator gets the higher
-                    </button>
-                  </div>
-                  {/* CPM starting floor */}
-                  <div>
-                    <label className="text-xs text-themed-dim mb-1 block">
-                      CPM starts counting after this many views (0 or empty = from the first view)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="e.g. 10000"
-                      aria-label="CPM starts counting after views"
-                      value={draftCpmMinViews}
-                      onChange={(e) => setDraftCpmMinViews(e.target.value)}
-                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                    />
-                  </div>
-                </div>
-              ) : hasCpm ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
-                      {cpmModeVal === "REPLACE"
-                        ? "Replaces base pay, creator gets the higher"
-                        : "Adds to base pay"}
-                    </span>
-                    {cpmMinViewsVal !== null && cpmMinViewsVal > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
-                        Starts counting after {fmtViews(cpmMinViewsVal)} views
-                      </span>
-                    )}
-                  </div>
-                  {cpmRateVal !== null && cpmRateVal > 0 && (
-                    <p className="text-sm text-themed-muted">
-                      <span className="text-blue-400 font-medium">${fmt(cpmRateVal)}</span>
-                      {" "}per {fmtViews(cpmViewUnitVal)} views
-                      {cpmCapViewsVal && cpmCapViewsVal > 0
-                        ? ` up to ${fmtViews(cpmCapViewsVal)} views`
-                        : ""}
-                    </p>
-                  )}
-                  {cpmTiersVal.map((tier, i) => (
-                    <div key={i} className="flex items-center gap-3 text-sm">
-                      <div className="flex items-center gap-1.5 text-themed-muted">
-                        <Eye className="w-3.5 h-3.5 text-blue-500" />
-                        <span>Above {fmtViews(tier.views)} views</span>
-                      </div>
-                      <span className="text-themed-dim">→</span>
-                      <span className="text-blue-400 font-medium">${fmt(tier.ratePerUnit)} / {fmtViews(cpmViewUnitVal)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-themed-dim italic">No CPM pay set</p>
-              )}
-            </div>
-            )}
-
-            {/* View pay tiers — combinable with CPM */}
-            {(!editingRevenue || draftBonusType === "VIEW_BONUSES" || draftBonusType === "BOTH") && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <label className="text-xs text-themed-dim">View pay tiers</label>
-                  <p className="text-xs text-themed-dim mt-0.5">
-                    {(editingRevenue ? draftBonusMode : bonusMode) === "ADD"
-                      ? "Bonus adds onto base pay when views threshold is met"
-                      : "Replaces base pay when views threshold is met"}
-                  </p>
-                </div>
-                {editingRevenue && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add tier
-                  </button>
-                )}
-              </div>
-
-              {/* Bonus mode toggle */}
-              {editingRevenue && (
-                <div className="flex items-center gap-3 mb-3 p-2.5 rounded-lg surface-secondary border border-themed">
-                  <span className="text-xs text-themed-dim">Bonus mode:</span>
-                  <button
-                    type="button"
-                    onClick={() => setDraftBonusMode("REPLACE")}
-                    className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusMode === "REPLACE" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                  >
-                    Replaces base pay
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDraftBonusMode("ADD")}
-                    className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusMode === "ADD" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                  >
-                    Adds to base pay
-                  </button>
-                </div>
-              )}
-              {!editingRevenue && bonusTiers.length > 0 && (
-                <div className="mb-2">
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
-                    {bonusMode === "ADD" ? "Adds to base pay" : "Replaces base pay"}
-                  </span>
-                </div>
-              )}
-
-              {editingRevenue ? (
-                <div className="space-y-2">
-                  {draftTiers.length === 0 && (
-                    <p className="text-xs text-themed-dim italic">No view pay tiers yet. Click "Add tier" to create one.</p>
-                  )}
-                  {draftTiers.map((tier, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="Views"
-                          value={tier.views || ""}
-                          onChange={(e) => setDraftTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <span className="text-themed-dim text-xs shrink-0">→</span>
-                      <div className="relative flex-1">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="Pay"
-                          value={tier.bonus || ""}
-                          onChange={(e) => setDraftTiers((ts) => ts.map((t, j) => j === i ? { ...t, bonus: parseFloat(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <button onClick={() => setDraftTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {bonusTiers.length === 0 ? (
-                    <p className="text-sm text-themed-dim italic">No view pay tiers set</p>
-                  ) : (
-                    [...bonusTiers].sort((a, b) => a.views - b.views).map((tier, i) => (
-                      <div key={i} className="flex items-center gap-3 text-sm">
-                        <div className="flex items-center gap-1.5 text-themed-muted">
-                          <Eye className="w-3.5 h-3.5 text-blue-500" />
-                          <span>{fmtViews(tier.views)} views</span>
-                        </div>
-                        <span className="text-themed-dim">→</span>
-                        <span className="text-emerald-400 font-medium">${fmt(tier.bonus)}</span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-            )}
+            <PayStructureForm
+              key={editingRevenue ? "edit" : "view"}
+              initial={{
+                paymentPerVideo: campaign.paymentPerVideo,
+                basePayMinViews: campaign.basePayMinViews,
+                viewBonuses: campaign.viewBonuses ?? [],
+                viewBonusMode:
+                  campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+                cpmRate: campaign.cpmRate,
+                cpmViewUnit: campaign.cpmViewUnit,
+                cpmCapViews: campaign.cpmCapViews,
+                cpmMinViews: campaign.cpmMinViews,
+                cpmTiers: campaign.cpmTiers,
+                viewAggregationMode:
+                  campaign.viewAggregationMode === "COMBINED"
+                    ? "COMBINED"
+                    : "HIGHEST",
+                viewFreezeDays: campaign.viewFreezeDays ?? null,
+                retainerEnabled: campaign.retainerEnabled ?? false,
+                retainerAmount:
+                  campaign.retainerAmount != null
+                    ? Number(campaign.retainerAmount)
+                    : null,
+              }}
+              saving={savingRevenue}
+              readOnly={brandControlled || !editingRevenue}
+              onSubmit={handlePayFormSubmit}
+              onCancel={() => setEditingRevenue(false)}
+            />
           </div>
 
           {/* Earnings breakdown — grouped by tier */}

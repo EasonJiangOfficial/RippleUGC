@@ -524,6 +524,11 @@ export default function FinancesPage() {
             cpmCapViews: c.cpmCapViews == null ? null : Number(c.cpmCapViews),
             cpmTiers: Array.isArray(c.cpmTiers) ? c.cpmTiers : null,
             cpmMinViews: c.cpmMinViews == null ? null : Number(c.cpmMinViews),
+            viewAggregationMode:
+              c.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+            viewFreezeDays: c.viewFreezeDays == null ? null : Number(c.viewFreezeDays),
+            retainerEnabled: c.retainerEnabled === true,
+            retainerAmount: c.retainerAmount == null ? null : Number(c.retainerAmount),
             brandName: c.brandId ? (c.brand?.brandName ?? "brand") : null,
           };
         }

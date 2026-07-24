@@ -37,6 +37,10 @@ const INFO: CampaignPayInfo = {
   cpmCapViews: null,
   cpmTiers: null,
   cpmMinViews: null,
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
   brandName: null,
 };
 
@@ -126,6 +130,13 @@ describe("CampaignPayEditor — saving through PATCH /api/campaigns/[id]", () =>
         { views: 100_000, bonus: 250 },
       ],
       viewBonusMode: "REPLACE",
+      // Stack 2 counting rules + retainer ride in EVERY form body now (the
+      // shared editor always emits them). The retainer lane is off here, so
+      // it clears to (false, null); aggregation defaults to HIGHEST.
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
     // Editor collapsed back to the summary row.
     await waitFor(() =>

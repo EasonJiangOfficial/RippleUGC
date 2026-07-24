@@ -244,6 +244,16 @@ export interface CampaignRateScope {
   fallback: FallbackRate;
   /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
   viewAggregationMode?: string | null;
+  /**
+   * Stack 2 — fixed per-cycle retainer (ESTIMATE ONLY). When enabled with a
+   * positive amount, calcSnapshotDashboardEarnings adds ONE retainer per
+   * campaign (not per account, not per video) to the dashboard total —
+   * mirroring the pay-cycle engine, which pays it to every roster member
+   * including zero-post creators. Absent/false/≤0 keeps the total
+   * byte-identical (the pre-retainer behavior).
+   */
+  retainerEnabled?: boolean;
+  retainerAmount?: number | null;
 }
 
 /**
@@ -276,6 +286,20 @@ export function calcSnapshotDashboardEarnings(
     const list = groups.get(key) ?? [];
     list.push(post);
     groups.set(key, list);
+  }
+
+  // Stack 2 retainer (ESTIMATE ONLY): one fixed amount per campaign the creator
+  // is on that enables it — keyed by campaignId (deduped across the campaign's
+  // connected accounts). The pay-cycle engine (lib/pay-cycle-service.ts) is the
+  // real ledger; this only reflects the retainer in the dashboard estimate,
+  // even for a campaign the creator hasn't posted to yet (zero-post members are
+  // still owed it). Empty map ⇒ total is byte-identical to the pre-retainer path.
+  const retainerByCampaign = new Map<string, number>();
+  for (const scope of accountScopes.values()) {
+    const amount = scope.retainerAmount ?? 0;
+    if (scope.retainerEnabled === true && Number.isFinite(amount) && amount > 0) {
+      retainerByCampaign.set(scope.campaignId, amount);
+    }
   }
 
   // Best-platform row drives rate + campaign attribution; inputs collect
@@ -315,6 +339,11 @@ export function calcSnapshotDashboardEarnings(
   let total = new Prisma.Decimal(0);
   for (const inputs of inputsByCampaign.values()) {
     total = total.plus(computeAggregatePay(inputs).totalPay);
+  }
+  // Add each retainer campaign's fixed amount ONCE (see retainerByCampaign
+  // above) — independent of whether the creator has posted to it.
+  for (const amount of retainerByCampaign.values()) {
+    total = total.plus(amount);
   }
   return toNum(total);
 }

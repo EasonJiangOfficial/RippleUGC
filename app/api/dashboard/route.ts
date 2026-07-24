@@ -507,6 +507,10 @@ export async function GET(_req: NextRequest) {
         tierEvaluationMode: true,
         // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
         viewAggregationMode: true,
+        // Stack 2: fixed per-cycle retainer, folded into the dashboard earnings
+        // ESTIMATE (one retainer per retainer campaign the creator is on).
+        retainerEnabled: true,
+        retainerAmount: true,
         // Feeds accountScopes → earningsAccountIds below, which the
         // platformPost earnings query ALSO filters by
         // `connectedAccount: { disconnectedAt: null }` (see below) — so this
@@ -580,6 +584,10 @@ export async function GET(_req: NextRequest) {
         fallback,
         // Stack 2: cross-platform view aggregation (HIGHEST = today's max).
         viewAggregationMode: campaign.viewAggregationMode ?? null,
+        // Stack 2: per-cycle retainer (ESTIMATE ONLY) — added once per campaign
+        // in calcSnapshotDashboardEarnings, regardless of video count.
+        retainerEnabled: campaign.retainerEnabled ?? false,
+        retainerAmount: toNumOrNull(campaign.retainerAmount),
       });
     }
   }
