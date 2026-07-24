@@ -147,13 +147,22 @@ export async function resolvePlayableVideoUrl(
   );
 
   if (recovery.status === "refreshed") {
-    if (deps.persistMediaUrl) {
-      await deps.persistMediaUrl(row.id, recovery.mediaUrl).catch(() => {
-        // Best-effort cache write — a failure here only costs a future
-        // re-scrape, never today's playback.
-      });
+    // The recovery transcript re-scrape returns whatever RapidAPI handed
+    // back — same untrusted-origin shape as the stored `mediaUrl` above, so
+    // it gets the identical host/protocol allowlist check before a <video>
+    // is ever pointed at it. A refreshed URL that fails this is treated the
+    // same as any other unresolvable playback: `unavailable`, never a
+    // redirect to an unvetted host.
+    if (isPlayableStoredUrl(recovery.mediaUrl)) {
+      if (deps.persistMediaUrl) {
+        await deps.persistMediaUrl(row.id, recovery.mediaUrl).catch(() => {
+          // Best-effort cache write — a failure here only costs a future
+          // re-scrape, never today's playback.
+        });
+      }
+      return { status: "playable", url: recovery.mediaUrl, origin: "refreshed" };
     }
-    return { status: "playable", url: recovery.mediaUrl, origin: "refreshed" };
+    return { status: "unavailable", reason: "refreshed-url-off-allowlist" };
   }
 
   if (recovery.status === "unsupported") {

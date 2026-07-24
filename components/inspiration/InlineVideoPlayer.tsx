@@ -5,7 +5,7 @@ import { RefreshCw } from "lucide-react";
 
 export interface InlineVideoPlayerProps {
   readonly id: string;
-  readonly source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+  readonly source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
   readonly posterUrl: string | null;
   readonly platform: string;
 }

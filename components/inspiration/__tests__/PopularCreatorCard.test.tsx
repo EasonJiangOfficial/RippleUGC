@@ -162,6 +162,62 @@ describe("PopularCreatorCard thumbnails", () => {
   });
 });
 
+describe("PopularCreatorCard video tiles play on RippleUGC (owner: never link out to Instagram/TikTok)", () => {
+  it("opens the on-RippleUGC video preview via onOpenVideo when a top-video tile is clicked, instead of linking out", () => {
+    const onOpenVideo = vi.fn();
+    const creator = makeCreator();
+    const { container } = render(
+      <PopularCreatorCard creator={creator} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector(
+      'button[aria-label^="Play video with"]',
+    );
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenCalledWith({
+      id: "v1",
+      platform: "INSTAGRAM",
+      source: "PUBLIC_CREATOR_VIDEO",
+      thumbnailUrl: "https://scontent.cdninstagram.com/v/t1.jpg?sig=a",
+      title: null,
+      subtitle: "@creator",
+    });
+  });
+
+  it("renders the video tile as a <button>, not an <a> — no external navigation affordance on the tile itself", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} onOpenVideo={vi.fn()} />,
+    );
+    // The card's only anchor is the creator-profile link at the top of the
+    // card — the video tiles must have zero <a> tags among them.
+    const anchors = Array.from(container.querySelectorAll("a"));
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].getAttribute("href")).toBe(
+      "https://www.instagram.com/creator",
+    );
+    // Every top-video tile is a <button>, and none carry an href/target to
+    // Instagram/TikTok's postUrl.
+    const tileButtons = container.querySelectorAll(
+      'button[aria-label^="Play video with"]',
+    );
+    expect(tileButtons.length).toBe(2);
+    for (const btn of Array.from(tileButtons)) {
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.getAttribute("href")).toBeNull();
+    }
+  });
+
+  it("still renders (no crash) and does not throw when onOpenVideo is omitted — a tile click is then a no-op", () => {
+    const { container } = render(<PopularCreatorCard creator={makeCreator()} />);
+    const tile = container.querySelector(
+      'button[aria-label^="Play video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(() => fireEvent.click(tile!)).not.toThrow();
+  });
+});
+
 describe("PopularCreatorCard recency is a non-issue on the card (owner ruling 2026-07-24)", () => {
   it("shows no recency copy or warning styling for a normal (window-hit) creator", () => {
     const { getByText, queryByText, container } = render(

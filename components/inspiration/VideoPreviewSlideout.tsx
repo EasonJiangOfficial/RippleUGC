@@ -1,0 +1,114 @@
+"use client";
+
+/**
+ * VideoPreviewSlideout — minimal, playback-only right-side slide-out for
+ * catalog-browsing surfaces (Popular Creators, Trending Formats) whose video
+ * tiles used to be a bare `<a href={postUrl} target="_blank">` straight to
+ * Instagram/TikTok. Owner's explicit ask: "the video should be playable on
+ * RippleUGC ... you shouldn't have to go to Instagram or TikTok to watch a
+ * video. There shouldn't be a button to do that." — no external link, ever,
+ * from any tile in any state.
+ *
+ * Deliberately NOT a reuse of AddToPlannerSlideout (transcribe + campaign
+ * picker + "Add to Auto Poster"): that flow is scoped to Trending Now's "pick
+ * something to post" workflow, and its reference-video attach path only
+ * supports TREND_VIDEO/PUBLIC_CREATOR_VIDEO (see
+ * lib/planner/reference-video.ts's `ReferenceVideoType`). Trending Formats'
+ * example videos are backed by a THIRD, distinct Prisma model
+ * (TrendingFormatExampleVideo) that has no reference-video support and no
+ * `mediaUrl` column at all — wiring "Add to Auto Poster" onto it would need a
+ * schema/route change outside this fix's scope, and the owner never asked for
+ * an add-to-planner affordance on these curated, browse-only cards to begin
+ * with (only: play inline, never link out). This component reuses the exact
+ * same InlineVideoPlayer + SlideoutPanel building blocks AddToPlannerSlideout
+ * is built on, so both surfaces share the identical "plays on RippleUGC"
+ * experience — just without the planner-specific actions that don't apply to
+ * either card.
+ */
+import { useEffect, useState } from "react";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+
+export interface VideoPreviewItem {
+  readonly id: string;
+  readonly platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  /** Backing Prisma model — selects both the self-healing thumbnail route's
+   *  `type` and the inline-player play route's `source`. */
+  readonly source: "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+  readonly thumbnailUrl: string | null;
+  /** Optional title line (e.g. a caption). Null renders no title line. */
+  readonly title: string | null;
+  /** Optional subtitle line (e.g. "@creator" or a format name). */
+  readonly subtitle: string | null;
+}
+
+export interface VideoPreviewSlideoutProps {
+  /** The video to preview. Null = the slide-out is closed. */
+  readonly item: VideoPreviewItem | null;
+  readonly onClose: () => void;
+}
+
+export function VideoPreviewSlideout({
+  item,
+  onClose,
+}: VideoPreviewSlideoutProps) {
+  const open = item !== null;
+
+  // Retain the last non-null item so the panel's slide-out EXIT animation
+  // doesn't flash empty — SlideoutPanel keeps children mounted until the exit
+  // transition finishes, but `item` is already null by then (same pattern as
+  // AddToPlannerSlideout).
+  const [renderedItem, setRenderedItem] = useState<VideoPreviewItem | null>(
+    item,
+  );
+  if (item !== null && item !== renderedItem) setRenderedItem(item);
+
+  // Esc support — SlideoutPanel doesn't listen for Escape itself.
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [open, onClose]);
+
+  return (
+    <SlideoutPanel open={open} onClose={onClose} title="Preview" width="max-w-xl">
+      {renderedItem && (
+        // Keyed by video id so switching videos resets InlineVideoPlayer's
+        // internal retry/error state even if the panel never fully closed.
+        <div key={renderedItem.id} className="space-y-4">
+          {/* Plays ON RippleUGC; never a "View on <platform>" link out. */}
+          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
+            <InlineVideoPlayer
+              id={renderedItem.id}
+              source={renderedItem.source}
+              posterUrl={selfHealingThumbUrl(
+                renderedItem.id,
+                renderedItem.source,
+                renderedItem.thumbnailUrl,
+              )}
+              platform={renderedItem.platform}
+            />
+          </div>
+          {(renderedItem.title || renderedItem.subtitle) && (
+            <div className="space-y-1">
+              {renderedItem.title && (
+                <div className="text-sm font-medium text-themed">
+                  {renderedItem.title}
+                </div>
+              )}
+              {renderedItem.subtitle && (
+                <div className="text-xs text-themed-dim">
+                  {renderedItem.subtitle}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </SlideoutPanel>
+  );
+}

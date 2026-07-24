@@ -1,5 +1,5 @@
 /**
- * GET /api/inspiration/video/[id]/play?source=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO>
+ * GET /api/inspiration/video/[id]/play?source=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE>
  *
  * Server-side resolve+redirect for inline playback of a trending/popular
  * inspiration video inside the "Add to Auto Poster" slide-out
@@ -33,11 +33,12 @@ import { resolvePlayableVideoUrl, type PlaybackRow } from "@/lib/inspiration/med
 
 type Params = { params: Promise<{ id: string }> };
 
-type VideoSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+type VideoSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
 
 function parseSource(raw: string | null): VideoSource | null {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
   if (raw === "PUBLIC_CREATOR_VIDEO") return "PUBLIC_CREATOR_VIDEO";
+  if (raw === "TRENDING_FORMAT_EXAMPLE") return "TRENDING_FORMAT_EXAMPLE";
   return null;
 }
 
@@ -48,6 +49,26 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
       select: { id: true, platform: true, postUrl: true, mediaUrl: true, platformVideoId: true },
     });
     return row;
+  }
+  if (source === "TRENDING_FORMAT_EXAMPLE") {
+    // TrendingFormatExampleVideo has NO mediaUrl column at all (unlike its two
+    // siblings) — there is nothing to try as a stored fast path, so every open
+    // goes straight to resolvePlayableVideoUrl's re-scrape recovery branch.
+    // Accepted follow-up, not attempted here (schema/migrations are outside
+    // this fix's scope): add a mediaUrl column so this source gets the same
+    // free stored-url path and persisted cache the other two sources have.
+    const row = await prisma.trendingFormatExampleVideo.findUnique({
+      where: { id },
+      select: { id: true, platform: true, postUrl: true, platformVideoId: true },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      platform: row.platform,
+      postUrl: row.postUrl,
+      mediaUrl: null,
+      platformVideoId: row.platformVideoId,
+    };
   }
   const row = await prisma.publicCreatorVideo.findUnique({
     where: { id },
@@ -72,6 +93,11 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
 async function persistMediaUrl(source: VideoSource, id: string, mediaUrl: string): Promise<void> {
   if (source === "TREND_VIDEO") {
     await prisma.trendVideo.update({ where: { id }, data: { mediaUrl } });
+    return;
+  }
+  if (source === "TRENDING_FORMAT_EXAMPLE") {
+    // No mediaUrl column to cache to on this model — see loadRow's comment.
+    // A no-op here only costs a future re-resolve, never today's playback.
     return;
   }
   await prisma.publicCreatorVideo.update({ where: { id }, data: { mediaUrl } });

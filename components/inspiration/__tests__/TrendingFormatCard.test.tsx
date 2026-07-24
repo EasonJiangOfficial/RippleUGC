@@ -143,3 +143,72 @@ describe("TrendingFormatCard example-video thumbnails", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 });
+
+describe("TrendingFormatCard example videos play on RippleUGC (owner: never link out to Instagram/TikTok)", () => {
+  it("opens the on-RippleUGC video preview via onOpenVideo when an example-video tile is clicked, instead of linking out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector(
+      'button[aria-label^="Play example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenCalledWith({
+      id: "ev1",
+      platform: "INSTAGRAM",
+      source: "TRENDING_FORMAT_EXAMPLE",
+      thumbnailUrl: "https://scontent.cdninstagram.com/v/t.jpg?sig=x",
+      title: "caption",
+      subtitle: "Example — Talking head hook",
+    });
+  });
+
+  it("renders the example-video tile as a <button>, never an <a> — no external navigation affordance anywhere on the card", () => {
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+          exampleVideo("ev2", "https://scontent.cdninstagram.com/v/t2.jpg?sig=y"),
+        ])}
+        nicheNames={{}}
+        onOpenVideo={vi.fn()}
+      />,
+    );
+    // No <a> tags anywhere on this card — unlike PopularCreatorCard, there is
+    // no profile link here at all.
+    expect(container.querySelectorAll("a")).toHaveLength(0);
+    const tileButtons = container.querySelectorAll(
+      'button[aria-label^="Play example video with"]',
+    );
+    expect(tileButtons.length).toBe(2);
+    for (const btn of Array.from(tileButtons)) {
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.getAttribute("href")).toBeNull();
+    }
+  });
+
+  it("still renders (no crash) and does not throw when onOpenVideo is omitted — a tile click is then a no-op", () => {
+    const { container } = render(
+      <TrendingFormatCard
+        format={makeFormat([
+          exampleVideo("ev1", "https://scontent.cdninstagram.com/v/t.jpg?sig=x"),
+        ])}
+        nicheNames={{}}
+      />,
+    );
+    const tile = container.querySelector(
+      'button[aria-label^="Play example video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(() => fireEvent.click(tile!)).not.toThrow();
+  });
+});

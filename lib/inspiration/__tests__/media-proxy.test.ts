@@ -185,4 +185,21 @@ describe("resolvePlayableVideoUrl — Instagram, re-scrape fallback", () => {
     );
     expect(res.status).toBe("unsupported");
   });
+
+  it("is unavailable (never playable) when the re-scrape hands back a mediaUrl on a non-allowlisted host — the recovery path is just as untrusted an origin as the stored url and gets the identical allowlist check", async () => {
+    const scrapeInstagramPost = vi
+      .fn()
+      .mockResolvedValue({ mediaUrl: "https://evil.example.com/payload.mp4" });
+    const persistMediaUrl = vi.fn();
+    const res = await resolvePlayableVideoUrl(row({ mediaUrl: null }), {
+      recoveryDeps: { scrapeInstagramPost },
+      persistMediaUrl,
+    });
+    expect(res).toEqual({
+      status: "unavailable",
+      reason: "refreshed-url-off-allowlist",
+    });
+    // Never redirect a <video> at an unvetted host, and never cache it either.
+    expect(persistMediaUrl).not.toHaveBeenCalled();
+  });
 });

@@ -11,6 +11,7 @@ import {
 } from "@/lib/inspiration/thumbnail-proxy";
 import { CopyLinkButton } from "./CopyLinkButton";
 import { formatCompact } from "./format";
+import type { VideoPreviewItem } from "./VideoPreviewSlideout";
 
 export interface PopularCreatorCardData {
   id: string;
@@ -43,8 +44,16 @@ function profileUrl(
 /** Card for one admin-curated popular creator on the Inspiration page. */
 export function PopularCreatorCard({
   creator,
+  onOpenVideo,
 }: {
   creator: PopularCreatorCardData;
+  /**
+   * Tile click → open the on-RippleUGC video preview slide-out (owner:
+   * videos must play on RippleUGC, never link out to Instagram/TikTok).
+   * Optional so this component still renders standalone in tests/callers
+   * that don't need the interaction wired up.
+   */
+  onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
   const [profileBroken, setProfileBroken] = useState(false);
   // Profile pics stay on the byte-forwarding proxy: /api/thumbnail self-heals
@@ -136,7 +145,12 @@ export function PopularCreatorCard({
       {creator.topVideos.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5">
           {creator.topVideos.map((v) => (
-            <VideoThumb key={v.id} video={v} platform={creator.platform} />
+            <VideoThumb
+              key={v.id}
+              video={v}
+              creator={creator}
+              onOpenVideo={onOpenVideo}
+            />
           ))}
         </div>
       )}
@@ -149,13 +163,19 @@ export function PopularCreatorCard({
  * `/api/thumbnail` route (these are PublicCreatorVideo rows): an expired
  * Instagram/TikTok signed URL is recovered via free IG oEmbed and mirrored to
  * durable storage instead of 410ing. Swaps to a generic icon on hard failure.
+ *
+ * Clicking the tile opens the on-RippleUGC video preview slide-out — never a
+ * link to Instagram/TikTok (owner: videos must play on RippleUGC, no button
+ * to leave the app).
  */
 function VideoThumb({
   video,
-  platform,
+  creator,
+  onOpenVideo,
 }: {
   video: PopularCreatorCardData["topVideos"][number];
-  platform: PopularCreatorCardData["platform"];
+  creator: PopularCreatorCardData;
+  onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
   const [broken, setBroken] = useState(false);
   const proxied = selfHealingThumbUrl(
@@ -163,23 +183,32 @@ function VideoThumb({
     "PUBLIC_CREATOR_VIDEO",
     video.thumbnailUrl,
   );
-  // The copy-link button lives OUTSIDE the anchor (a <button> can't nest in an
-  // <a>), so wrap the tile in a relative container and overlay the button.
+  // The copy-link button lives OUTSIDE the tile trigger (a <button> can't
+  // nest inside another <button>), so wrap the tile in a relative container
+  // and overlay the button.
   return (
     <div className="group relative aspect-[9/16]">
       <div className="absolute right-1 top-1 z-10">
         <CopyLinkButton
           postUrl={video.postUrl}
-          platform={platform}
+          platform={creator.platform}
           className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
-      <a
-        href={video.postUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="block h-full w-full overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-        aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
+      <button
+        type="button"
+        onClick={() =>
+          onOpenVideo?.({
+            id: video.id,
+            platform: creator.platform,
+            source: "PUBLIC_CREATOR_VIDEO",
+            thumbnailUrl: video.thumbnailUrl,
+            title: null,
+            subtitle: `@${creator.username}`,
+          })
+        }
+        className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        aria-label={`Play video with ${formatCompact(video.viewCount)} views`}
       >
         {proxied && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -208,7 +237,7 @@ function VideoThumb({
             {formatCompact(video.viewCount)}
           </span>
         </div>
-      </a>
+      </button>
     </div>
   );
 }
