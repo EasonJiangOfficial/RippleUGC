@@ -5,19 +5,44 @@
  * Given a resolved row (thumbnailUrl + postUrl + platform), it:
  *   1. Serves the stored URL if it still resolves (mirroring ephemeral bytes to
  *      durable storage on the way through so the next expiry can't blank it).
- *   2. Recovers a fresh URL via the platform's FREE oEmbed endpoint when the
- *      stored URL 403s (expired) — Instagram (app-token) + TikTok (no auth) —
- *      mirrors it durably, and repoints the row.
+ *   2. Recovers a fresh URL when the stored URL 403s (expired):
+ *        - TikTok   → the platform's FREE oEmbed endpoint (no auth).
+ *        - Instagram → a budget-tiered, negative-cached RapidAPI scraper
+ *          (see the note below — there is deliberately NO IG oEmbed rung).
+ *      Mirrors the recovered bytes durably and repoints the row.
  *   3. Falls back to a transparent 1×1 GIF (HTTP 200) so the UI never shows a
  *      browser broken-image glyph (callers detect it via
  *      `loadedTerminalThumbPixel`).
  *
  * Row LOADING and its auth/visibility scoping are the CALLER'S job — this
- * module only heals + serves what it is handed, so the byte-fetch + oEmbed +
- * durable-mirror pipeline lives in exactly ONE place.
+ * module only heals + serves what it is handed, so the byte-fetch + recovery
+ * + durable-mirror pipeline lives in exactly ONE place.
  *
- * Recovery deliberately uses ONLY the free oEmbed endpoints — never the paid
- * RapidAPI scrapers — so thumbnail traffic can't burn scraper quota.
+ * There is NO Instagram oEmbed rung, and this is deliberate, not a gap: an
+ * earlier version of this module sent `${INSTAGRAM_APP_ID}|${INSTAGRAM_APP_SECRET}`
+ * as a Facebook-Graph app access token to `graph.facebook.com/.../instagram_oembed`.
+ * A live read-only probe against production credentials (2026-07-24) confirmed
+ * this is a categorical mismatch, not an expired secret: `INSTAGRAM_APP_ID`/
+ * `INSTAGRAM_APP_SECRET` are an "Instagram API with Instagram Login" app
+ * identity (see `app/api/oauth/instagram/debug/route.ts`'s own checklist),
+ * which `graph.facebook.com` app-token auth does not accept — confirmed by
+ * (a) `GET graph.facebook.com/v25.0/<APP_ID>?access_token=<APP_ID>|<SECRET>`
+ * returning HTTP 400 `OAuthException` code 190 ("Error validating
+ * application") even for a bare identity check with no oEmbed call involved,
+ * and (b) the real OAuth login flow (`api.instagram.com/oauth/access_token`)
+ * behaving normally (only rejecting a deliberately-invalid `code`, never the
+ * client). So the IG oEmbed rung has been failing 100% of the time since it
+ * was written — there is no credential to regenerate, and owner guidance is
+ * that inspiration (public creators who never connected an account) should
+ * not depend on a Meta app at all. Per the owner's standing ruling
+ * ("if it fails just use a scraper"), Instagram goes straight from the
+ * stored-URL fast path to the RapidAPI scraper rung — budget-tiered ("bulk",
+ * see SCRAPER_HEAL_TIER below) and negative-cached (see
+ * `recoverFreshInstagramUrlViaScraper`) so a tile that fails scraper recovery
+ * doesn't re-hit RapidAPI on every subsequent page-view. (The same category
+ * error also exists in `lib/platform-posts/thumbnail-heal.ts` as a secondary
+ * fallback rung for connected-account posts — a different feature, out of
+ * scope here, flagged separately.)
  */
 import { NextResponse } from "next/server";
 import axios, { type AxiosHeaderValue } from "axios";
@@ -26,6 +51,9 @@ import {
   isDurableThumbnailUrl,
   mirrorThumbnailBytes,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { fetchInstagramPostViaRapidApi } from "@/lib/scrape/instagram-inspiration";
+import type { Looter2Tier } from "@/lib/scrape/looter2-budget";
+import { getPublisher } from "@/lib/redis-pubsub";
 
 /**
  * Which source model a thumbnail id belongs to. Mirrors
@@ -117,41 +145,133 @@ async function persistDurable(
 }
 
 /**
- * Recover a fresh (still-ephemeral) Instagram thumbnail url via the FREE IG
- * oEmbed endpoint (app-token auth — never a paid scraper). Pure: no DB
- * writes, no image byte fetch. Never throws — returns null on any failure
- * (missing app credentials, network error, no thumbnail in the response).
- *
- * Exported so `scripts/backfill-mirror-thumbnails.ts` can reuse the EXACT
- * same recovery strategy the request-time heal-on-serve core
- * ({@link serveHealingThumbnail}) uses, instead of forking a second
- * implementation of the oEmbed call.
+ * Priority tier for the scraper-fallback rung's RapidAPI call
+ * (lib/scrape/looter2-budget.ts). Deliberately "bulk", not "interactive":
+ * this rung fires from thumbnail *page renders* — every grey tile on the
+ * Inspiration grid can trigger one — not a single deliberate user action, so
+ * it belongs with "popular-creator daily sync, discovery helpers, media
+ * backfill" (the budget module's own "bulk" examples), not "user-triggered
+ * creator refresh, single-post fetch". "bulk" self-blocks at 80% of the
+ * daily looter2 budget, guaranteeing the reserved 20% headroom for genuine
+ * interactive scrapes can never be starved by thumbnail healing — exactly
+ * the failure mode the two-tier budget exists to prevent. RapidAPI itself is
+ * currently healthy (239,952/250,000 remaining as of 2026-07-24) — the
+ * constraint this tier guards against is unbounded per-pageview FANOUT, not
+ * quota exhaustion.
  */
-export async function recoverFreshInstagramUrl(
+const SCRAPER_HEAL_TIER: Looter2Tier = "bulk";
+
+/**
+ * How long a confirmed scraper-recovery miss is negatively cached before the
+ * scraper rung is allowed to retry the same Instagram post. Deliberately
+ * NOT permanent: a transient RapidAPI/budget hiccup must not blank a tile
+ * forever once the underlying issue clears, and there is no per-model
+ * "unrecoverable" marker for TrendVideo/TrendingFormatExampleVideo to persist
+ * one in anyway (PublicCreatorVideo's unEnrichable* columns are
+ * enrichment-scoped, a different concern — see the schema doc). A Redis TTL
+ * key (rather than an in-memory Map, cf. lib/platform-posts/thumbnail-heal.ts)
+ * is used specifically so the guard survives across serverless instances —
+ * an in-memory per-process cache would let each new Lambda/edge instance
+ * re-hit RapidAPI for the same broken tile.
+ */
+const SCRAPER_MISS_TTL_SECONDS = 4 * 60 * 60; // 4h
+
+function scraperMissCacheKey(postUrl: string): string {
+  return `ig-thumb-heal:scraper-miss:${postUrl}`;
+}
+
+/**
+ * Best-effort: has the scraper rung already failed for this exact Instagram
+ * post recently? Fail-open (treats a Redis error as "no recent miss", i.e.
+ * allows the attempt) — this is a fan-out guard, not a correctness guard;
+ * a Redis hiccup must never permanently or incorrectly block a real attempt.
+ */
+async function hasRecentScraperMiss(postUrl: string): Promise<boolean> {
+  try {
+    const redis = getPublisher();
+    const hit = await redis.get(scraperMissCacheKey(postUrl));
+    return hit !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best-effort: remember that the scraper rung failed for this post, so
+ * subsequent page-views within the TTL skip straight past RapidAPI instead
+ * of re-hitting it per tile render. `NX` so a losing race between concurrent
+ * requests doesn't repeatedly reset the TTL. Never throws.
+ */
+async function recordScraperMiss(postUrl: string): Promise<void> {
+  try {
+    const redis = getPublisher();
+    await redis.set(
+      scraperMissCacheKey(postUrl),
+      "1",
+      "EX",
+      SCRAPER_MISS_TTL_SECONDS,
+      "NX",
+    );
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
+ * Recover a fresh Instagram thumbnail URL via the RapidAPI looter2 scraper —
+ * the ONLY recovery rung for Instagram (there is deliberately no oEmbed
+ * rung; see the module-level docstring for why the old IG oEmbed call was a
+ * categorical mismatch, not an expired credential, and was removed rather
+ * than kept as a guaranteed-failing first hop). Per owner ruling 2026-07-24
+ * ("if it fails just use a scraper"), this is what actually heals production
+ * Instagram tiles.
+ *
+ * Delegates to `fetchInstagramPostViaRapidApi` (lib/scrape/instagram-inspiration.ts),
+ * which delegates to `fetchLooter2Post` (lib/scrape/looter2.ts) — the SAME
+ * single-post scraper used elsewhere, budget-gated at the "bulk" tier (see
+ * {@link SCRAPER_HEAL_TIER}). Negative-cached via Redis (see
+ * {@link hasRecentScraperMiss}/{@link recordScraperMiss}) so a broken tile
+ * doesn't re-hit RapidAPI on every subsequent page-load — the cache expires
+ * after {@link SCRAPER_MISS_TTL_SECONDS} so a post that becomes recoverable
+ * later (e.g. a transient budget block clears) is retried, not blanked
+ * forever.
+ *
+ * Pure aside from the RapidAPI call + Redis cache check: no DB writes on the
+ * row itself. Never throws — returns null on any failure (recent negative
+ * cache hit, budget exhausted, missing RAPIDAPI_KEY, network error, no
+ * usable thumbnail in the response).
+ *
+ * Exported so `scripts/backfill-mirror-thumbnails.ts` (via
+ * {@link recoverFreshThumbnailUrl}) reaches the same scraper rung the
+ * request-time heal-on-serve core ({@link serveHealingThumbnail}) uses.
+ */
+export async function recoverFreshInstagramUrlViaScraper(
   postUrl: string,
 ): Promise<string | null> {
+  if (await hasRecentScraperMiss(postUrl)) return null;
+
+  let freshUrl: string | null = null;
   try {
-    const oembedRes = await axios.get(
-      "https://graph.facebook.com/v25.0/instagram_oembed",
-      {
-        params: {
-          url: postUrl,
-          access_token: `${process.env.INSTAGRAM_APP_ID}|${process.env.INSTAGRAM_APP_SECRET}`,
-        },
-        timeout: 8_000,
-      },
-    );
-    return (oembedRes.data?.thumbnail_url as string | undefined) ?? null;
+    const result = await fetchInstagramPostViaRapidApi(postUrl, {
+      tier: SCRAPER_HEAL_TIER,
+    });
+    freshUrl = result?.thumbnailUrl ?? null;
   } catch {
-    return null;
+    // Looter2BudgetExhaustedError (thrown, not returned-null, by the
+    // looter2 layer) or any other failure — fail closed to null so the
+    // caller falls through to the transparent pixel, never crashes.
+    freshUrl = null;
   }
+
+  if (!freshUrl) await recordScraperMiss(postUrl);
+  return freshUrl;
 }
 
 /**
  * Recover a fresh (still-ephemeral) TikTok thumbnail url via the FREE TikTok
  * oEmbed endpoint (no auth required). Pure: no DB writes, no image byte
  * fetch. Never throws — returns null on any failure. See
- * {@link recoverFreshInstagramUrl} for why this is exported.
+ * {@link recoverFreshInstagramUrlViaScraper} for why this is exported.
  */
 export async function recoverFreshTikTokUrl(
   postUrl: string,
@@ -171,8 +291,8 @@ export async function recoverFreshTikTokUrl(
  * Recover a fresh YouTube thumbnail url DETERMINISTICALLY from the post url —
  * no API call, no expiry (`i.ytimg.com/vi/<id>/hqdefault.jpg` is stable for
  * the life of the video). Pure, synchronous. Returns null when `postUrl`
- * isn't a recognisable YouTube video url. See {@link recoverFreshInstagramUrl}
- * for why this is exported.
+ * isn't a recognisable YouTube video url. See
+ * {@link recoverFreshInstagramUrlViaScraper} for why this is exported.
  */
 export function recoverFreshYouTubeUrl(postUrl: string): string | null {
   const videoId = extractYouTubeVideoId(postUrl);
@@ -182,40 +302,48 @@ export function recoverFreshYouTubeUrl(postUrl: string): string | null {
 }
 
 /**
- * Single dispatch entry point over the three per-platform recovery
- * strategies above — the same fallback ladder {@link serveHealingThumbnail}
- * uses, minus the stored-URL fast path (callers already know the stored URL
- * is dead; that's why they're calling this). Pure: no DB writes, no image
+ * Single dispatch entry point over the per-platform recovery strategies
+ * above — the same fallback ladder {@link serveHealingThumbnail} uses,
+ * minus the stored-URL fast path (callers already know the stored URL is
+ * dead; that's why they're calling this). Instagram goes straight to the
+ * RapidAPI scraper (no oEmbed rung — see the module-level docstring for
+ * why), exactly like the request-time core. Pure: no DB writes, no image
  * byte fetch, never throws. Returns null for an unrecognised platform, a
- * missing `postUrl`, or when the platform-specific strategy fails.
+ * missing `postUrl`, or when every strategy fails.
+ *
+ * This is what lets `scripts/backfill-mirror-thumbnails.ts` (via
+ * lib/inspiration/backfill-thumbnail-selection.ts's injected
+ * `deps.recoverFreshUrl`) reach the scraper rung with zero changes to the
+ * backfill script itself.
  */
 export async function recoverFreshThumbnailUrl(
   platform: string,
   postUrl: string | null | undefined,
 ): Promise<string | null> {
   if (!postUrl) return null;
-  if (platform === "INSTAGRAM") return recoverFreshInstagramUrl(postUrl);
+  if (platform === "INSTAGRAM") return recoverFreshInstagramUrlViaScraper(postUrl);
   if (platform === "TIKTOK") return recoverFreshTikTokUrl(postUrl);
   if (platform === "YOUTUBE") return recoverFreshYouTubeUrl(postUrl);
   return null;
 }
 
 /**
- * Recover a fresh thumbnail via a platform oEmbed endpoint, then mirror it.
- * Returns the image response on success, or null so the caller can fall through
- * to the next strategy / the transparent pixel. Never throws.
+ * Recover a fresh TikTok thumbnail via TikTok's free oEmbed endpoint, then
+ * mirror it. Returns the image response on success, or null so the caller
+ * can fall through to the transparent pixel. Never throws.
+ *
+ * TikTok-only: Instagram has no oEmbed rung (removed — see the module-level
+ * docstring for why sending IG app credentials to `graph.facebook.com` was
+ * a categorical mismatch, not an expired secret) and YouTube uses the
+ * deterministic {@link recoverYouTubeThumbnail} path instead.
  */
-async function recoverThumbnailViaOEmbed(
-  platform: "INSTAGRAM" | "TIKTOK",
+async function recoverThumbnailViaTikTokOEmbed(
   postUrl: string,
   id: string,
   source: ThumbnailSource,
 ): Promise<NextResponse | null> {
   try {
-    const freshUrl =
-      platform === "INSTAGRAM"
-        ? await recoverFreshInstagramUrl(postUrl)
-        : await recoverFreshTikTokUrl(postUrl);
+    const freshUrl = await recoverFreshTikTokUrl(postUrl);
     if (!freshUrl) return null;
 
     // Immediate improvement: store the fresh (still-ephemeral) URL.
@@ -239,6 +367,48 @@ async function recoverThumbnailViaOEmbed(
     }
   } catch {
     // oEmbed failed — caller falls through.
+  }
+  return null;
+}
+
+/**
+ * Recover a fresh Instagram thumbnail via the RapidAPI scraper — the ONLY
+ * Instagram recovery rung (no oEmbed precedes it; see the module-level
+ * docstring), then mirror it. Mirrors
+ * {@link recoverThumbnailViaTikTokOEmbed}'s shape exactly. Returns the image
+ * response on success, or null so the caller falls through to the
+ * transparent pixel. Never throws.
+ */
+async function recoverThumbnailViaScraper(
+  postUrl: string,
+  id: string,
+  source: ThumbnailSource,
+): Promise<NextResponse | null> {
+  try {
+    const freshUrl = await recoverFreshInstagramUrlViaScraper(postUrl);
+    if (!freshUrl) return null;
+
+    // Immediate improvement: store the fresh (still-ephemeral) URL.
+    await updateRowThumbnail(id, source, freshUrl);
+
+    const imgRes = await axios.get(freshUrl, {
+      responseType: "arraybuffer",
+      timeout: 8_000,
+    });
+    if (imgRes.status === 200 && imgRes.data) {
+      const ct = resolveContentType(imgRes.headers["content-type"]);
+      // Upgrade to a durable mirror so the freshly-recovered thumbnail can't
+      // expire into a blank again.
+      await persistDurable(id, source, imgRes.data, ct);
+      return new NextResponse(imgRes.data, {
+        headers: {
+          "Content-Type": ct,
+          "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
+        },
+      });
+    }
+  } catch {
+    // Scraper-recovered URL fetch failed — caller falls through.
   }
   return null;
 }
@@ -329,9 +499,11 @@ function transparentPixel(): NextResponse {
 }
 
 /**
- * Heal + serve a thumbnail for an already-loaded row. This is the shared core:
- * stored-URL fast path → oEmbed recovery → durable mirror → transparent pixel.
- * Always resolves to a 200 image response (never throws, never leaks).
+ * Heal + serve a thumbnail for an already-loaded row. This is the shared
+ * core: stored-URL fast path → per-platform recovery (Instagram: RapidAPI
+ * scraper directly, no oEmbed; TikTok: free oEmbed; YouTube: deterministic
+ * reconstruction) → durable mirror → transparent pixel. Always resolves to
+ * a 200 image response (never throws, never leaks).
  */
 export async function serveHealingThumbnail(
   id: string,
@@ -366,30 +538,34 @@ export async function serveHealingThumbnail(
         });
       }
     } catch {
-      // URL expired — fall through to oEmbed recovery.
+      // URL expired — fall through to platform recovery.
     }
   }
 
   // 2. Recover a fresh thumbnail per platform (the only way to refresh a CDN
   //    URL that already expired):
-  //      - Instagram → free IG oEmbed via the app token.
-  //      - TikTok    → free TikTok oEmbed.
+  //      - Instagram → RapidAPI scraper rung directly (owner ruling
+  //        2026-07-24, budget-tiered + negative-cached — see
+  //        recoverFreshInstagramUrlViaScraper). There is deliberately NO IG
+  //        oEmbed rung here: the module-level docstring documents why the
+  //        old `graph.facebook.com` app-token call was a categorical
+  //        mismatch (Instagram-Login app credentials, not a Facebook app
+  //        identity) that failed 100% of the time, not an expired secret.
+  //      - TikTok    → free TikTok oEmbed (verified working, no auth).
   //      - YouTube   → DETERMINISTIC i.ytimg.com reconstruction (no API). A
   //        YouTube stored URL rarely expires, but a legacy/odd row can point at
   //        a dead variant — before this branch it fell straight to the blank
   //        pixel; now it self-repairs like the PlatformPost heal core.
   if (row.postUrl) {
     if (row.platform === "INSTAGRAM") {
-      const recovered = await recoverThumbnailViaOEmbed(
-        "INSTAGRAM",
+      const recoveredViaScraper = await recoverThumbnailViaScraper(
         row.postUrl,
         id,
         source,
       );
-      if (recovered) return recovered;
+      if (recoveredViaScraper) return recoveredViaScraper;
     } else if (row.platform === "TIKTOK") {
-      const recovered = await recoverThumbnailViaOEmbed(
-        "TIKTOK",
+      const recovered = await recoverThumbnailViaTikTokOEmbed(
         row.postUrl,
         id,
         source,
