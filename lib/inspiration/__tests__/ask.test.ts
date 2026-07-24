@@ -470,6 +470,51 @@ describe("classifyAskModelTier (2026-07-24 ask-latency fix — three-tier routin
     });
   });
 
+  describe("year/date cue requires actual year context — a bare 1900-2099 number must NOT match (2026-07-24 fix round 1, reproduced blocker B1)", () => {
+    // B1: the original WEB_SIGNAL_PATTERNS year regex `/\b(19|20)\d{2}\b/`
+    // fired on ordinary view/like/follower COUNTS, not just years — forcing
+    // the expensive web-tool-granted tier (5-minute timeout) on exactly the
+    // routine count-lookup asks this branch exists to keep fast. Reintroduces
+    // the regression the whole branch was built to fix for a realistic class
+    // of asks (users reference exact counts constantly in this domain). The
+    // four phrases below are reproduced verbatim from the verifier's report.
+    it.each([
+      "Which video got 2000 views in this niche?",
+      "Show me formats with over 1999 followers",
+      "What format got 2024 likes on this video?",
+      "Show me the top format with 2005 views",
+    ])(
+      "does NOT route to generative — a count, not a year cue: %s",
+      (question) => {
+        expect(classifyAskModelTier(question)).not.toBe("generative");
+      },
+    );
+
+    // Exact expected tier for each (none of the four contains a creative
+    // verb, so per the coordinator's requirement they land on lookup — two
+    // via the explicit "show me" keyword, two via the ambiguous default).
+    it.each([
+      ["Which video got 2000 views in this niche?", "lookup"],
+      ["Show me formats with over 1999 followers", "lookup"],
+      ["What format got 2024 likes on this video?", "lookup"],
+      ["Show me the top format with 2005 views", "lookup"],
+    ] as const)("routes %s to %s exactly", (question, expected) => {
+      expect(classifyAskModelTier(question)).toBe(expected);
+    });
+
+    it.each([
+      "Best hooks in 2026",
+      "What worked since 2024?",
+      "What are the 2026 content trends in this niche?",
+      "What's the 2025 meta for hooks?",
+    ])(
+      "still routes generative on a genuine year/date cue (preposition or trailing year-topic word): %s",
+      (question) => {
+        expect(classifyAskModelTier(question)).toBe("generative");
+      },
+    );
+  });
+
   describe("CREATIVE_ASK_PATTERNS route to the creative (Sonnet, no web tools) tier when no web signal fires", () => {
     it.each([
       "How can I adapt this format for Higgsfield?",

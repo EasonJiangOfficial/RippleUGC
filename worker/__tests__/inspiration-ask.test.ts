@@ -906,6 +906,70 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
         }),
       ).rejects.toThrow(/empty answer/i);
     });
+
+    // 2026-07-24 fix round 1 (verifier M1): neither of these two spawn-error
+    // paths had any coverage before — the child.on("error", ...) handler
+    // (async spawn error, e.g. the CLI binary is gone/ENOENT after spawn()
+    // already returned a child handle) and the synchronous try/catch around
+    // spawn() itself (e.g. EMFILE — spawn() throws before ever returning a
+    // child). Both must surface the same "Claude CLI failed to spawn: ..."
+    // message so callers don't need to distinguish which path fired.
+
+    it("throws 'Claude CLI failed to spawn: ...' when the child emits an async spawn error (e.g. ENOENT)", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      classifyAskModelTierMock.mockReturnValueOnce("lookup");
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-spawn-error-event",
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnMock.mockImplementationOnce(() => {
+        const child = makeFakeChild();
+        queueMicrotask(() => {
+          child.emit("error", new Error("spawn claude ENOENT"));
+        });
+        return child;
+      });
+      await import("@/worker/inspiration-ask");
+
+      await expect(
+        capturedWorkerArgs.processor!({
+          id: "job-spawn-error-event",
+          data: {
+            askQueryId: "ask-spawn-error-event",
+            question: "irrelevant",
+            context: { videoBlocks: [] },
+          },
+        }),
+      ).rejects.toThrow(/Claude CLI failed to spawn: spawn claude ENOENT/);
+    });
+
+    it("throws 'Claude CLI failed to spawn: ...' when spawn() itself throws synchronously (e.g. EMFILE, before any child handle exists)", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      classifyAskModelTierMock.mockReturnValueOnce("lookup");
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-spawn-sync-throw",
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnMock.mockImplementationOnce(() => {
+        throw new Error("EMFILE: too many open files");
+      });
+      await import("@/worker/inspiration-ask");
+
+      await expect(
+        capturedWorkerArgs.processor!({
+          id: "job-spawn-sync-throw",
+          data: {
+            askQueryId: "ask-spawn-sync-throw",
+            question: "irrelevant",
+            context: { videoBlocks: [] },
+          },
+        }),
+      ).rejects.toThrow(
+        /Claude CLI failed to spawn: EMFILE: too many open files/,
+      );
+    });
   });
 
   describe("metered API billing isolation (2026-07-23 owner directive)", () => {

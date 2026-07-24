@@ -191,7 +191,17 @@ const WEB_SIGNAL_PATTERNS: readonly RegExp[] = [
   /\brecent(ly)?\b/i,
   /\bthis week\b/i,
   /\btoday\b/i,
-  /\b(19|20)\d{2}\b/, // an explicit year/date reference
+  // Genuine year/date cues only — NOT a bare 1900-2099 number. A bare
+  // `/\b(19|20)\d{2}\b/` (pre-2026-07-24 fix-round-1 shape) also matched
+  // ordinary view/like/follower COUNTS ("2000 views", "1999 followers",
+  // "2024 likes", "2005 views"), forcing generative (web tools + the 5-minute
+  // timeout) on exactly the routine count-lookup asks this branch exists to
+  // keep fast — a reproduced regression (verifier B1). Require either a
+  // preposition immediately before the year ("in/since/from/before/after/
+  // by/until/during 2026") or a trailing year-topic word ("2024 trends" /
+  // "2025 meta" / "2026 content") so a bare count never matches.
+  /\b(in|since|from|before|after|by|until|during)\s+(19|20)\d{2}\b/i,
+  /\b(19|20)\d{2}\s+(trends?|meta|content)\b/i,
   /\bsearch the web\b/i,
   /\blook (it |this )?up online\b/i,
   /\bgoogle (it|this)\b/i,
