@@ -46,7 +46,6 @@ vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: vi.fn(),
   scrapeInstagramViaRapidApi: vi.fn(),
-  scrapeInstagramViaWebApi: vi.fn(),
   fetchInstagramCreatorPostsViaRapidApi: vi.fn(),
   fetchInstagramCreatorPostsViaRapidApiWithCutoff: vi.fn(),
 }));

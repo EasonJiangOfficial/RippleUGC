@@ -28,6 +28,7 @@ import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
+import AdminPayoutTreasuryCard from "./components/AdminPayoutTreasuryCard";
 import AdminReferralsTab from "./components/AdminReferralsTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminInvoicesTab from "./components/AdminInvoicesTab";
@@ -885,13 +886,22 @@ export default function AdminPage() {
           ) : activeTab === "campaigns" ? (
             <AdminCampaignsTab />
           ) : activeTab === "settings" ? (
-            <AdminSettingsTab
-              settingsForm={settingsForm}
-              saving={saving}
-              saveSuccess={saveSuccess}
-              onSetSettingsForm={setSettingsForm}
-              onSaveSettings={handleSaveSettings}
-            />
+            <>
+              <AdminSettingsTab
+                settingsForm={settingsForm}
+                saving={saving}
+                saveSuccess={saveSuccess}
+                onSetSettingsForm={setSettingsForm}
+                onSaveSettings={handleSaveSettings}
+              />
+              {/* Env-only, read-only status — deliberately its OWN component
+                  with its OWN fetch/Verify actions rather than a SettingsGroup
+                  batched into the staged settingsForm/Save flow above: it has
+                  no field to stage (there is nothing to edit here at all). */}
+              <div className="mt-6">
+                <AdminPayoutTreasuryCard />
+              </div>
+            </>
           ) : activeTab === "referrals" ? (
             <AdminReferralsTab />
           ) : activeTab === "costs" ? (

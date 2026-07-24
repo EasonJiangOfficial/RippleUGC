@@ -121,6 +121,52 @@ export class InFlightPayoutError extends Error {
   }
 }
 
+/**
+ * Escrow epic (U3 round 2) — thrown when the user (as a BRAND) has a real
+ * EscrowAccount balance (available/pending/reserved > 0) or an OPEN
+ * EscrowReservation. Both `EscrowAccount.brand` and `EscrowReservation.payCycle`
+ * cascade on user delete (schema.prisma) — deleting straight through would
+ * silently discard a real Ripple-held liability to this brand with NO
+ * compensating REFUND_TO_BRAND ledger entry and no audit trail, and (for an
+ * OPEN reservation) would cascade the reservation away without ever releasing
+ * its hold. Refused (409): the owner must resolve the balance first (an admin
+ * REFUND_TO_BRAND adjustment + withdrawal, or waiting for the reservation to
+ * resolve) before the account can be deleted. This is the service-layer
+ * backstop; U1's FK on `EscrowReservation.payCycle` is the DB-level backstop
+ * for the reservation half — this check exists so the FAILURE MODE is a
+ * clean typed 409 instead of a raw Postgres constraint violation, and so it
+ * ALSO catches the settled-balance case an FK alone can't (a
+ * zero-reservation account can still hold real
+ * availableCents/pendingCents).
+ *
+ * Deliberately EXTENDS {@link InFlightPayoutError} (not a bare Error): every
+ * existing caller (app/api/brand/delete, app/api/admin/brands,
+ * app/api/admin/users) already narrows its catch block on
+ * `instanceof InFlightPayoutError` → 409. Subclassing means this NEW failure
+ * mode is handled correctly by all three with ZERO changes to those route
+ * files — the `instanceof` check matches up the prototype chain, and each
+ * route surfaces THIS error's own (escrow-specific) `.message`.
+ */
+export class EscrowFundsInFlightError extends InFlightPayoutError {
+  constructor(
+    userId: string,
+    public readonly detail: {
+      availableCents: number;
+      pendingCents: number;
+      reservedCents: number;
+      openReservationCount: number;
+    },
+  ) {
+    super(userId);
+    this.name = "EscrowFundsInFlightError";
+    this.message =
+      `User ${userId} has escrow funds in flight — available=${detail.availableCents}c ` +
+      `pending=${detail.pendingCents}c reserved=${detail.reservedCents}c, ` +
+      `${detail.openReservationCount} OPEN reservation(s). Refund/withdraw the ` +
+      `escrow balance and resolve any OPEN reservation before deleting this account.`;
+  }
+}
+
 export interface DeleteUserResult {
   /** Payments where the user was the BRAND: snapshotted + detached (brandId → null). */
   paymentsDetachedAsBrand: number;
@@ -167,6 +213,43 @@ async function assertNoInFlightPayouts(
   ]);
   if (brandCycleTransfers > 0 || payeeTransfers > 0 || funding > 0) {
     throw new InFlightPayoutError(userId);
+  }
+  await assertNoEscrowFundsInFlight(client, userId);
+}
+
+/**
+ * Escrow epic (U3 round 2) — the user (as a BRAND) must have a clean escrow
+ * slate before deletion: no real balance in any bucket, and no OPEN
+ * reservation. A brand who was never escrow-enabled (no EscrowAccount row at
+ * all) trivially passes. Run inside the SAME transaction/client as
+ * {@link assertNoInFlightPayouts} so it shares its consistency guarantees.
+ */
+async function assertNoEscrowFundsInFlight(
+  client: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  const account = await client.escrowAccount.findUnique({
+    where: { brandId: userId },
+    select: { availableCents: true, pendingCents: true, reservedCents: true },
+  });
+  if (!account) return; // never escrow-enabled / never funded — nothing to guard.
+
+  const openReservationCount = await client.escrowReservation.count({
+    where: { brandId: userId, status: "OPEN" },
+  });
+
+  if (
+    account.availableCents > 0 ||
+    account.pendingCents > 0 ||
+    account.reservedCents > 0 ||
+    openReservationCount > 0
+  ) {
+    throw new EscrowFundsInFlightError(userId, {
+      availableCents: account.availableCents,
+      pendingCents: account.pendingCents,
+      reservedCents: account.reservedCents,
+      openReservationCount,
+    });
   }
 }
 

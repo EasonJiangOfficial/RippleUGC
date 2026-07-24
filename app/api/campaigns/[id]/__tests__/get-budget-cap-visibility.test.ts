@@ -1,19 +1,22 @@
 /**
  * GET /api/campaigns/[id] — budgetCap visibility.
  *
- * Owner bug report: "Why do I see the budget cap on the creator side?...
- * It's the brand's budget cap. The creator shouldn't have access or should
- * not be able to view that." budgetCap is the org's OWN financial-planning
- * number on a brand-sponsored campaign — the fix is not "read-only", it's
- * "absent entirely": a brand-sponsored campaign's GET response must OMIT
- * the `budgetCap` key outright (not merely serialize it as null), so a
- * creator inspecting the raw network response can never see it either.
+ * Owner bug report (#981): "Why do I see the budget cap on the creator
+ * side?... It's the brand's budget cap. The creator shouldn't have access
+ * or should not be able to view that." #981 shipped the fix scoped to
+ * BRAND-sponsored campaigns only (a COMMUNITY-org replica and a creator's
+ * own standalone campaign kept budgetCap visible, on the theory that it was
+ * "their own" planning number).
  *
- * A COMMUNITY-org replica (brandId set, brand.orgType === "COMMUNITY") and
- * a creator's own standalone campaign are BOTH creator-owned — budgetCap is
- * their own planning number, not the org's — so it stays present there,
- * mirroring the PATCH strip's isBrandSponsoredReplica gate
- * (patch-brand-pay-rail.test.ts / budget-cap-validation.test.ts).
+ * Owner 2026-07-23 widened the rule: "budget cap is a brand campaign type
+ * thing it shouldn't appear on open campaigns or campaigns you create
+ * yourself... budget cap is for brands." budgetCap must now be OMITTED from
+ * every creator-owned row this ownership-scoped route (`where: { id, userId
+ * }`) can return — self-serve, COMMUNITY-org replica, AND brand-sponsored
+ * replica alike — not merely brand-sponsored ones. It stays present ONLY
+ * when the row is the org's own MASTER campaign (`isMaster: true`, whose
+ * userId === the org's own account — see app/api/admin/campaigns/route.ts),
+ * proving org-side management is unaffected by the widening.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -56,6 +59,7 @@ function baseCampaign(overrides: Record<string, unknown> = {}) {
     userId: USER_ID,
     logo: null,
     masterCampaignId: null,
+    isMaster: false,
     brandId: null,
     brand: null,
     connectedAccounts: [],
@@ -74,7 +78,7 @@ beforeEach(() => {
 });
 
 describe("GET /api/campaigns/[id] — budgetCap visibility", () => {
-  it("BRAND-sponsored campaign: response OMITS the budgetCap key entirely, even when a value is set on the row", async () => {
+  it("BRAND-sponsored campaign (replica, not master): response OMITS the budgetCap key entirely, even when a value is set on the row", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(
       baseCampaign({
         brandId: "brand-1",
@@ -121,7 +125,7 @@ describe("GET /api/campaigns/[id] — budgetCap visibility", () => {
     expect(body.brandSponsored).toBe(true);
   });
 
-  it("COMMUNITY-org replica: budgetCap stays PRESENT — creator-owned, not org data", async () => {
+  it("WIDENED RULE: COMMUNITY-org replica now OMITS budgetCap too — creator-owned, but budget cap is brand/org-only per the 2026-07-23 widening", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(
       baseCampaign({
         brandId: "brand-1",
@@ -132,24 +136,57 @@ describe("GET /api/campaigns/[id] — budgetCap visibility", () => {
 
     const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
     const body = await res.json();
-    expect(body).toHaveProperty("budgetCap");
-    expect(body.budgetCap).toBe(500);
+    expect(body).not.toHaveProperty("budgetCap");
     expect(body.brandSponsored).toBe(false);
   });
 
-  it("creator's own standalone campaign (no brandId): budgetCap stays present", async () => {
+  it("WIDENED RULE: creator's own standalone (self-serve, no brandId) campaign now OMITS budgetCap — 'budget cap is for brands', not campaigns you create yourself", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(
       baseCampaign({ budgetCap: new Prisma.Decimal(250) }),
     );
 
     const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
     const body = await res.json();
-    expect(body).toHaveProperty("budgetCap");
-    expect(body.budgetCap).toBe(250);
+    expect(body).not.toHaveProperty("budgetCap");
   });
 
-  it("creator's own standalone campaign with no cap set: budgetCap present as null", async () => {
+  it("WIDENED RULE: creator's own standalone campaign with no cap set — still omits the key (not merely null)", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue(baseCampaign({ budgetCap: null }));
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    const body = await res.json();
+    expect(body).not.toHaveProperty("budgetCap");
+  });
+
+  it("ORG-SIDE UNAFFECTED: the org's OWN MASTER campaign (isMaster: true) keeps budgetCap present — this IS org-side management, not a creator view", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({
+        userId: "brand-1",
+        brandId: "brand-1",
+        brand: { id: "brand-1", brandName: "Acme", orgType: "BRAND" },
+        isMaster: true,
+        budgetCap: new Prisma.Decimal(50_000),
+      }),
+    );
+    mocks.resolveActingUserId.mockResolvedValue({ actingUserId: "brand-1", error: null });
+
+    const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
+    const body = await res.json();
+    expect(body).toHaveProperty("budgetCap");
+    expect(body.budgetCap).toBe(50_000);
+  });
+
+  it("ORG-SIDE UNAFFECTED: the org's OWN MASTER campaign with no cap set is present as null (not omitted)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(
+      baseCampaign({
+        userId: "brand-1",
+        brandId: "brand-1",
+        brand: { id: "brand-1", brandName: "Acme", orgType: "BRAND" },
+        isMaster: true,
+        budgetCap: null,
+      }),
+    );
+    mocks.resolveActingUserId.mockResolvedValue({ actingUserId: "brand-1", error: null });
 
     const res = await GET(new NextRequest(`http://localhost/api/campaigns/${CAMPAIGN_ID}`), params());
     const body = await res.json();

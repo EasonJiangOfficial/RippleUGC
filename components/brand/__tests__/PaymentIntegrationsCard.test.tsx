@@ -100,15 +100,54 @@ function routedFetch(routes: Record<string, () => Response>) {
   });
 }
 
+/**
+ * Routes `/api/brand/integrations` to `gateBody` and `/api/brand/escrow` to
+ * a not-enabled 404 by default (`opts.escrowStatus` overrides — pass 200 to
+ * simulate an escrow-enabled brand). Every "server gate" test below cares
+ * about the Wise/Stripe gate, not escrow, so 404 (legacy/unaffected) is the
+ * right default — this is what makes the pre-existing assertions in this
+ * describe block double as the "escrow OFF renders unchanged" proof.
+ */
+function mockGateFetch(
+  gateBody: unknown,
+  opts: { escrowStatus?: number } = {},
+) {
+  const escrowStatus = opts.escrowStatus ?? 404;
+  return vi.fn((input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url === "/api/brand/integrations") {
+      return Promise.resolve(jsonRes(200, gateBody));
+    }
+    if (url === "/api/brand/escrow") {
+      return Promise.resolve(
+        jsonRes(
+          escrowStatus,
+          escrowStatus === 200
+            ? {
+                availableCents: 0,
+                pendingCents: 0,
+                reservedCents: 0,
+                currency: "usd",
+                status: "ACTIVE",
+                lifetimeDepositedCents: 0,
+                lifetimePaidOutCents: 0,
+                heldCycles: [],
+              }
+            : { error: "Not found" },
+        ),
+      );
+    }
+    throw new Error(`Unstubbed fetch: ${url}`);
+  });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("PaymentIntegrationsCard — server gate", () => {
-  it("gate OFF: explanatory copy, no 'Coming soon' string, and no network calls beyond the initial GET", async () => {
-    const fetchMock = vi.fn(() =>
-      Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_OFF })),
-    );
+  it("gate OFF: explanatory copy, no 'Coming soon' string, and no network calls beyond the integrations GET + the escrow probe", async () => {
+    const fetchMock = mockGateFetch({ paypal: null, wise: null, gate: GATE_OFF });
     vi.stubGlobal("fetch", fetchMock);
 
     renderCard();
@@ -119,17 +158,17 @@ describe("PaymentIntegrationsCard — server gate", () => {
     expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /connect wise/i })).not.toBeInTheDocument();
 
-    // Only the single status GET fired — no further integration network calls.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Only the integrations GET + the (unconditional) escrow gate probe fired
+    // — no further network calls (e.g. no Stripe funding-source probe).
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenCalledWith("/api/brand/integrations");
+    expect(fetchMock).toHaveBeenCalledWith("/api/brand/escrow");
   });
 
   it("gate ON, never connected: shows 'Connect Wise'", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_ON })),
-      ),
+      mockGateFetch({ paypal: null, wise: null, gate: GATE_ON }),
     );
     renderCard();
     expect(await screen.findByRole("button", { name: /connect wise/i })).toBeInTheDocument();
@@ -138,20 +177,16 @@ describe("PaymentIntegrationsCard — server gate", () => {
   it("gate ON, disconnected-but-retained (row exists, no lastError): shows 'Reconnect', not an error", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          jsonRes(200, {
-            paypal: null,
-            wise: {
-              connected: false,
-              live: false,
-              lastTestedAt: "2026-01-01T00:00:00.000Z",
-              lastError: null,
-            },
-            gate: GATE_ON,
-          }),
-        ),
-      ),
+      mockGateFetch({
+        paypal: null,
+        wise: {
+          connected: false,
+          live: false,
+          lastTestedAt: "2026-01-01T00:00:00.000Z",
+          lastError: null,
+        },
+        gate: GATE_ON,
+      }),
     );
     renderCard();
     expect(await screen.findByRole("button", { name: /reconnect/i })).toBeInTheDocument();
@@ -161,20 +196,16 @@ describe("PaymentIntegrationsCard — server gate", () => {
   it("gate ON, error state: surfaces lastError and offers Reconnect", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          jsonRes(200, {
-            paypal: null,
-            wise: {
-              connected: false,
-              live: false,
-              lastTestedAt: "2026-01-01T00:00:00.000Z",
-              lastError: "Unable to reach Wise",
-            },
-            gate: GATE_ON,
-          }),
-        ),
-      ),
+      mockGateFetch({
+        paypal: null,
+        wise: {
+          connected: false,
+          live: false,
+          lastTestedAt: "2026-01-01T00:00:00.000Z",
+          lastError: "Unable to reach Wise",
+        },
+        gate: GATE_ON,
+      }),
     );
     renderCard();
     expect(await screen.findByText("Unable to reach Wise")).toBeInTheDocument();
@@ -184,22 +215,18 @@ describe("PaymentIntegrationsCard — server gate", () => {
   it("gate ON, connected LIVE: badge, profile name + type, lastTestedAt", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          jsonRes(200, {
-            paypal: null,
-            wise: {
-              connected: true,
-              live: true,
-              profileName: "Acme Inc",
-              profileType: "BUSINESS",
-              lastTestedAt: "2026-01-15T12:30:00.000Z",
-              lastError: null,
-            },
-            gate: GATE_ON,
-          }),
-        ),
-      ),
+      mockGateFetch({
+        paypal: null,
+        wise: {
+          connected: true,
+          live: true,
+          profileName: "Acme Inc",
+          profileType: "BUSINESS",
+          lastTestedAt: "2026-01-15T12:30:00.000Z",
+          lastError: null,
+        },
+        gate: GATE_ON,
+      }),
     );
     renderCard();
     expect(await screen.findByText("Live")).toBeInTheDocument();
@@ -215,15 +242,11 @@ describe("PaymentIntegrationsCard — server gate", () => {
   it("gate ON: PayPal connect UI is hidden (provider not working — owner request 2026-07-22), Wise is unaffected", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          jsonRes(200, {
-            paypal: null,
-            wise: null,
-            gate: GATE_ON,
-          }),
-        ),
-      ),
+      mockGateFetch({
+        paypal: null,
+        wise: null,
+        gate: GATE_ON,
+      }),
     );
     renderCard();
 
@@ -245,22 +268,18 @@ describe("PaymentIntegrationsCard — server gate", () => {
   it("gate ON, connected SANDBOX: shows the Sandbox badge, not Live", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          jsonRes(200, {
-            paypal: null,
-            wise: {
-              connected: true,
-              live: false,
-              profileName: "Acme Inc",
-              profileType: "BUSINESS",
-              lastTestedAt: "2026-01-15T12:30:00.000Z",
-              lastError: null,
-            },
-            gate: GATE_ON,
-          }),
-        ),
-      ),
+      mockGateFetch({
+        paypal: null,
+        wise: {
+          connected: true,
+          live: false,
+          profileName: "Acme Inc",
+          profileType: "BUSINESS",
+          lastTestedAt: "2026-01-15T12:30:00.000Z",
+          lastError: null,
+        },
+        gate: GATE_ON,
+      }),
     );
     renderCard();
     expect(await screen.findByText("Sandbox")).toBeInTheDocument();
@@ -270,9 +289,7 @@ describe("PaymentIntegrationsCard — server gate", () => {
   it("gate ON: the Wise row carries the business-account helper line", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(() =>
-        Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_ON })),
-      ),
+      mockGateFetch({ paypal: null, wise: null, gate: GATE_ON }),
     );
     renderCard();
     expect(
@@ -288,20 +305,23 @@ describe("PaymentIntegrationsCard — Stripe row", () => {
     return routedFetch({
       "/api/brand/integrations": () =>
         jsonRes(200, { paypal: null, wise: null, gate: GATE_ON }),
+      // Not-enabled by default — these tests exercise the Wise gate, not
+      // escrow, and the Stripe-row effect only fires once escrow is
+      // confirmed OFF (see PaymentIntegrationsCard's guard).
+      "/api/brand/escrow": () => jsonRes(404, { error: "Not found" }),
       "/api/stripe/connect/funding-source": fundingSource,
     });
   }
 
   it("does not fetch Stripe status while the gate is off", async () => {
-    const fetchMock = vi.fn(() =>
-      Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_OFF })),
-    );
+    const fetchMock = mockGateFetch({ paypal: null, wise: null, gate: GATE_OFF });
     vi.stubGlobal("fetch", fetchMock);
     renderCard();
     await screen.findByText(/automated payouts aren.t enabled/i);
-    // Same assertion the pre-existing gate-off test locks: exactly one GET,
-    // even with the new Stripe probe wired in — it must stay gate-conditional.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Same assertion the pre-existing gate-off test locks: exactly the
+    // integrations GET + the escrow probe, even with the new Stripe probe
+    // wired in — it must stay gate-conditional.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("NOT_STARTED: shows Not connected + a Connect Stripe button", async () => {
@@ -437,6 +457,12 @@ describe("PaymentIntegrationsCard — Wise connect modal", () => {
           jsonRes(200, { paypal: null, wise: null, gate: GATE_ON }),
         );
       }
+      // Not-enabled — these tests exercise the Wise connect flow, not
+      // escrow; escrow must resolve OFF so the legacy card (with the
+      // Connect Wise button these tests click) is what renders.
+      if (url === "/api/brand/escrow") {
+        return Promise.resolve(jsonRes(404, { error: "Not found" }));
+      }
       if (url === "/api/brand/integrations/wise" && init?.method === "POST") {
         const resp = opts.postResponses[Math.min(call, opts.postResponses.length - 1)];
         call += 1;
@@ -493,6 +519,9 @@ describe("PaymentIntegrationsCard — Wise connect modal", () => {
         return Promise.resolve(
           jsonRes(200, { paypal: null, wise: null, gate: GATE_ON }),
         );
+      }
+      if (url === "/api/brand/escrow") {
+        return Promise.resolve(jsonRes(404, { error: "Not found" }));
       }
       if (url === "/api/brand/integrations/wise" && init?.method === "POST") {
         return pending;
@@ -580,5 +609,134 @@ describe("PaymentIntegrationsCard — Wise connect modal", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
+  });
+});
+
+// ─── Escrow gate ────────────────────────────────────────────────────────────
+//
+// GET /api/brand/escrow: 200 = escrow-enabled brand → the WHOLE card body is
+// replaced with the compact Balance-page pointer, ahead of `gate.wiseAllowed`.
+// 404/403/network-error = not enabled → the legacy card (asserted throughout
+// "server gate" and "Stripe row" above, all of which pin escrow to 404) is
+// completely unaffected — proved explicitly below too.
+
+describe("PaymentIntegrationsCard — Escrow gate", () => {
+  const POINTER_TEXT =
+    /creator payouts are handled by ripple.*you don.t need to connect any payment accounts/i;
+
+  it("escrow ON: replaces the entire card with the Balance pointer (gate ON underneath)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockGateFetch(
+        { paypal: null, wise: null, gate: GATE_ON },
+        { escrowStatus: 200 },
+      ),
+    );
+    renderCard();
+
+    expect(await screen.findByText(POINTER_TEXT)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /go to your balance/i });
+    expect(link).toHaveAttribute("href", "/brand/balance");
+
+    // None of the legacy connect-provider UI is present.
+    expect(screen.queryByRole("button", { name: /connect wise/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("stripe-provider-row")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/automated payouts aren.t enabled/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("escrow ON takes priority over gate OFF: pointer renders, not the 'not enabled' copy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockGateFetch(
+        { paypal: null, wise: null, gate: GATE_OFF },
+        { escrowStatus: 200 },
+      ),
+    );
+    renderCard();
+
+    expect(await screen.findByText(POINTER_TEXT)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/automated payouts aren.t enabled/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("escrow ON: never probes Stripe funding-source (no Stripe row is mounted to need it)", async () => {
+    const fetchMock = mockGateFetch(
+      { paypal: null, wise: null, gate: GATE_ON },
+      { escrowStatus: 200 },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderCard();
+
+    await screen.findByText(POINTER_TEXT);
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/stripe/connect/funding-source");
+  });
+
+  it("escrow OFF (404), gate ON, connected LIVE: renders the legacy card exactly as before — byte-identical proof", async () => {
+    const fetchMock = mockGateFetch(
+      {
+        paypal: null,
+        wise: {
+          connected: true,
+          live: true,
+          profileName: "Acme Inc",
+          profileType: "BUSINESS",
+          lastTestedAt: "2026-01-15T12:30:00.000Z",
+          lastError: null,
+        },
+        gate: GATE_ON,
+      },
+      { escrowStatus: 404 },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderCard();
+
+    // Same assertions as the pre-existing "gate ON, connected LIVE" test —
+    // every legacy element is still exactly where it was.
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(screen.getByText(/acme inc\s*·\s*business/i)).toBeInTheDocument();
+    expect(screen.getByText(/last tested/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /disconnect/i })).toBeInTheDocument();
+    expect(await screen.findByTestId("stripe-provider-row")).toBeInTheDocument();
+
+    // The pointer never appears for a legacy brand.
+    expect(screen.queryByText(POINTER_TEXT)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /go to your balance/i })).not.toBeInTheDocument();
+  });
+
+  it("escrow OFF (404), gate OFF: renders the legacy 'not enabled' copy exactly as before", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockGateFetch(
+        { paypal: null, wise: null, gate: GATE_OFF },
+        { escrowStatus: 404 },
+      ),
+    );
+    renderCard();
+
+    expect(
+      await screen.findByText(/automated payouts aren.t enabled for your brand yet/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(POINTER_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("escrow probe network error: fails CLOSED to the legacy card, never stuck loading", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/brand/integrations") {
+        return Promise.resolve(jsonRes(200, { paypal: null, wise: null, gate: GATE_ON }));
+      }
+      if (url === "/api/brand/escrow") {
+        return Promise.reject(new Error("network down"));
+      }
+      throw new Error(`Unstubbed fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderCard();
+
+    expect(await screen.findByRole("button", { name: /connect wise/i })).toBeInTheDocument();
+    expect(screen.queryByText(POINTER_TEXT)).not.toBeInTheDocument();
   });
 });

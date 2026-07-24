@@ -15,12 +15,10 @@ import { POPULAR_VIEW_THRESHOLD } from "@/lib/inspiration/popular-view-threshold
 
 // ─── Scrape helpers — mocked at the module boundary ────────────────────────
 const igScrapeMock = vi.hoisted(() => vi.fn());
-const igWebScrapeMock = vi.hoisted(() => vi.fn());
 const tiktokScrapeMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),

@@ -36,7 +36,6 @@ import {
   PanelLeft,
   Shield,
   Gift,
-  Clock,
   Lock,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
@@ -254,7 +253,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
   const [planLoaded, setPlanLoaded] = useState(false);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
-  const [ultraHubStatus, setUltraHubStatus] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   // Org-settings feature flags (Roadmap/Alerts master toggles) — gate the
@@ -301,17 +299,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [sessionRole]);
-
-  // Ultra apply hub status — drives the sidebar promo / pending card.
-  useEffect(() => {
-    if (sessionRole === "BRAND") return;
-    fetch("/api/ultra/apply")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.status) setUltraHubStatus(data.status);
-      })
-      .catch(() => {});
   }, [sessionRole]);
 
   // Fetch avatar from profile API
@@ -725,9 +712,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
-  const isTrialing = planData.trial?.isTrialing ?? false;
-  const isPaidNonTrialSubscriber =
-    (userPlan === "PRO" || userPlan === "MAX") && !isTrialUser && !isTrialing;
   const trialExpired = planData.trial?.trialExpired ?? false;
   const trialDaysLeft = planData.trial?.daysLeft ?? 0;
 
@@ -1021,33 +1005,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           >
             <Sparkles className="h-3.5 w-3.5" />
             Upgrade to Pro
-          </Link>
-        </div>
-      )}
-
-      {/* Ultra apply promo — paid PRO/MAX subscribers only (not trial). */}
-      {!isBrand && !coachOnlyNav && planLoaded && isPaidNonTrialSubscriber && ultraHubStatus !== "APPROVED" && ultraHubStatus === "PENDING" && (
-        <div className="mx-4 mb-3 rounded-xl bg-amber-500/10 border border-amber-500/20 p-3">
-          <p className="text-xs font-medium text-amber-700 dark:text-amber-400 mb-2">Ultra application pending</p>
-          <Link
-            href="/dashboard/ultra"
-            onClick={onNavigate}
-            className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:text-amber-600 transition-colors"
-          >
-            <Clock className="h-3 w-3" />
-            View status
-          </Link>
-        </div>
-      )}
-      {!isBrand && !coachOnlyNav && planLoaded && isPaidNonTrialSubscriber && ultraHubStatus !== "APPROVED" && ultraHubStatus !== "PENDING" && (
-        <div className="mx-4 mb-3">
-          <Link
-            href="/dashboard/ultra"
-            onClick={onNavigate}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-800 text-white text-xs font-medium hover:bg-blue-700 transition-colors"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Apply for Ultra
           </Link>
         </div>
       )}
