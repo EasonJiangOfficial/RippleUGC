@@ -37,6 +37,12 @@ const INFO: CampaignPayInfo = {
   cpmCapViews: null,
   cpmTiers: null,
   cpmMinViews: null,
+  cpmMode: "ADD",
+  tierEvaluationMode: "PER_VIDEO",
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
   brandName: null,
 };
 
@@ -117,15 +123,31 @@ describe("CampaignPayEditor — saving through PATCH /api/campaigns/[id]", () =>
       paymentPerVideo: 30,
       // Untouched min-views round-trips unchanged, as before the extraction.
       basePayMinViews: 5000,
-      // CPM lane off clears rate AND tiers (#955 verifier — stale tiers kept
-      // the engine's CPM lane active).
+      // CPM lane off clears the WHOLE lane: rate AND tiers (#955 verifier —
+      // stale tiers kept the engine's CPM lane active) AND the cap / minimum
+      // gates, which used to be cleared only by the brand page's own merge and
+      // so leaked stale values on every other call site.
       cpmRate: null,
       cpmTiers: [],
+      cpmCapViews: null,
+      cpmMinViews: null,
+      // cpmMode + tierEvaluationMode ride in EVERY body now that the shared
+      // form is their only editor (B1's "Advanced CPM" disclosure). With the
+      // CPM lane off, tier evaluation resets so COMBINED_FLAT can't linger.
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
       viewBonuses: [
         { views: 10_000, bonus: 50 },
         { views: 100_000, bonus: 250 },
       ],
       viewBonusMode: "REPLACE",
+      // Stack 2 counting rules + retainer ride in EVERY form body now (the
+      // shared editor always emits them). The retainer lane is off here, so
+      // it clears to (false, null); aggregation defaults to HIGHEST.
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
     // Editor collapsed back to the summary row.
     await waitFor(() =>

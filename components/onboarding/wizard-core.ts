@@ -12,7 +12,11 @@
  * state = existing campaign data + a localStorage step marker.
  */
 
-import type { PayStructureValues } from "@/components/campaigns/PayStructureForm";
+import type {
+  CpmMode,
+  PayStructureValues,
+  TierEvaluationMode,
+} from "@/components/campaigns/PayStructureForm";
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
@@ -76,6 +80,17 @@ export interface WizardCampaign {
   readonly cpmCapViews: number | null;
   readonly cpmTiers: readonly { views: number; ratePerUnit: number }[] | null;
   readonly cpmMinViews: number | null;
+  /** Advanced CPM shape — whether CPM stacks with view bonuses (ADD) or
+   *  replaces them (REPLACE), and how tier schedules are evaluated. */
+  readonly cpmMode: CpmMode;
+  readonly tierEvaluationMode: TierEvaluationMode;
+  /** Stack 2 — cross-platform view counting (HIGHEST = best platform, the
+   *  default; COMBINED = platforms sum) + the freeze window (null = inherit). */
+  readonly viewAggregationMode: "HIGHEST" | "COMBINED";
+  readonly viewFreezeDays: number | null;
+  /** Stack 2 — fixed per-cycle retainer (null amount = inactive). */
+  readonly retainerEnabled: boolean;
+  readonly retainerAmount: number | null;
   /** Brand-set required platforms (owner request 2026-07-22). Always an
    *  array — [] = no requirement (today's default). */
   readonly requiredPlatforms: readonly string[];
@@ -144,6 +159,17 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
         )
       : null,
     cpmMinViews: toViewsOrNull(r.cpmMinViews),
+    cpmMode: r.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+    tierEvaluationMode:
+      r.tierEvaluationMode === "COMBINED_BRACKETED"
+        ? "COMBINED_BRACKETED"
+        : r.tierEvaluationMode === "COMBINED_FLAT"
+          ? "COMBINED_FLAT"
+          : "PER_VIDEO",
+    viewAggregationMode: r.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+    viewFreezeDays: toViewsOrNull(r.viewFreezeDays),
+    retainerEnabled: r.retainerEnabled === true,
+    retainerAmount: toFiniteNumberOrNull(r.retainerAmount),
     requiredPlatforms: Array.isArray(r.requiredPlatforms)
       ? r.requiredPlatforms.filter((p): p is string => typeof p === "string")
       : [],
@@ -240,6 +266,12 @@ export function wizardCampaignToPayValues(
     cpmCapViews: campaign.cpmCapViews,
     cpmTiers: campaign.cpmTiers ? campaign.cpmTiers.map((t) => ({ ...t })) : null,
     cpmMinViews: campaign.cpmMinViews,
+    cpmMode: campaign.cpmMode,
+    tierEvaluationMode: campaign.tierEvaluationMode,
+    viewAggregationMode: campaign.viewAggregationMode,
+    viewFreezeDays: campaign.viewFreezeDays,
+    retainerEnabled: campaign.retainerEnabled,
+    retainerAmount: campaign.retainerAmount,
   };
 }
 
