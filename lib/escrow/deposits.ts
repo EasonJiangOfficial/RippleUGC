@@ -825,7 +825,21 @@ async function reverseSettledEscrowDeposit(
   kind: "refunded" | "disputed",
   stripeObjectId: string,
 ): Promise<void> {
-  const debtKey = `escrow-deposit:${deposit.id}:REFUND_TO_BRAND`;
+  // U1 round-3 (B2): recordBrandDebt's idempotencyKey now ALSO guards debt-row
+  // creation (EscrowBrandDebt.sourceIdempotencyKey, unique), not just the
+  // debit-to-zero ledger entry — so this key must be stable across a replay
+  // of the SAME clawback event but must NOT collide across two genuinely
+  // DIFFERENT Stripe objects. Keyed on the triggering charge/dispute id (not
+  // just the deposit id, which the pre-round-3 key used) — consistent with
+  // this file's existing `escrow-deposit:${id}:{TYPE}` convention, extended
+  // with the object id for the extra specificity a replay-safe clawback key
+  // needs. In practice a given deposit is reversed at most once (the outer
+  // dispatch's SUCCEEDED-only gate already prevents a second attempt once
+  // status flips to REVERSED), but this key is what protects the rare
+  // concurrent-delivery race where two redeliveries of the SAME event both
+  // read SUCCEEDED before either commits — see the "replayed reversal ->
+  // one debt" regression test.
+  const debtKey = `escrow-deposit:${deposit.id}:BRAND_DEBT:${stripeObjectId}`;
   const kindLabel = kind === "refunded" ? "refund/return" : "dispute";
 
   const result = await recordBrandDebt({
