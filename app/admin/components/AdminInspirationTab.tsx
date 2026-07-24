@@ -71,6 +71,14 @@ interface AdminCreator {
   videoCount: number;
   lastScrapedAt: string | null;
   scrapeError: string | null;
+  // Provenance — "PLATFORM" rows were auto-created by the connected-account
+  // reconciler (lib/inspiration/connected-account-popular-sync.ts) from a
+  // creator's own connected social account, not hand-curated by an admin.
+  source: "ADMIN" | "PLATFORM";
+  // True once an admin has explicitly un-popularized a PLATFORM row — the
+  // reconciler and the view-threshold auto-promotion both permanently
+  // respect this, so it never resurfaces on its own.
+  excludedByAdmin: boolean;
 }
 
 // The admin Trending Formats view uses the server's TrendingFormatView shape
@@ -868,6 +876,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   <span className="text-sm font-medium text-themed">
                     @{c.username}
                   </span>
+                  {c.source === "PLATFORM" && (
+                    <span
+                      className="ml-2 inline-flex items-center rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-400 border border-blue-500/30"
+                      title={
+                        c.excludedByAdmin
+                          ? "Auto-joined from a creator's connected account, then removed from Popular by an admin — won't resurface on its own."
+                          : "Auto-joined from a creator's own connected social account."
+                      }
+                    >
+                      {c.excludedByAdmin ? "Auto · excluded" : "Auto"}
+                    </span>
+                  )}
                   <span className="ml-2 text-xs text-themed/40">
                     {c.platform} · {c.videoCount} videos ·{" "}
                     {formatLastScraped(c.lastScrapedAt)}

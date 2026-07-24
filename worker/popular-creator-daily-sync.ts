@@ -55,6 +55,7 @@ import {
   syncCreator,
   POPULAR_OR_LINKED_SELECTION_WHERE,
 } from "@/lib/popular-creator-sync";
+import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
@@ -105,6 +106,13 @@ async function runDailySync(
   errors: number;
   /** Creators NOT attempted because the looter2 daily budget ran out. */
   deferred: number;
+  /**
+   * Net-new PublicCreator rows the connected-account reconciler created THIS
+   * tick (the scrape-volume delta from owner ruling 2026-07-23 — "every
+   * connected account joins the corpus"). 0 on a scoped (admin single-creator)
+   * run, which skips the reconciler entirely (see below).
+   */
+  reconciledCreated: number;
 }> {
   if (!ENABLED) {
     console.log(
@@ -117,7 +125,42 @@ async function runDailySync(
       retiredVideos: 0,
       errors: 0,
       deferred: 0,
+      reconciledCreated: 0,
     };
+  }
+
+  // Connected-account → popular-creators reconciliation (owner ruling
+  // 2026-07-23) runs FIRST, reusing this tick's cadence — see
+  // lib/inspiration/connected-account-popular-sync.ts. This is deliberately
+  // NOT a separate BullMQ queue/worker: the selection query right below
+  // (POPULAR_OR_LINKED_SELECTION_WHERE) already matches newly-reconciled
+  // `source: PLATFORM, autoActive: true` rows, so running the reconciler
+  // in-line, in the SAME tick, BEFORE that query means a freshly-connected
+  // account is eligible for its first scrape in this very tick rather than
+  // waiting for a second, independently-scheduled job to catch up. Also
+  // doubles as the one-time backfill for every pre-existing ConnectedAccount
+  // (idempotent — ordinary re-runs after the first tick are no-ops for
+  // already-reconciled rows). Skipped on a scoped (admin single-creator)
+  // run — scanning every ConnectedAccount on a manual single-creator
+  // re-scrape trigger would be pure waste. Best-effort: a reconciler hiccup
+  // must never block the scrape tick that follows it.
+  let reconciledCreated = 0;
+  if (!scopedCreatorId) {
+    try {
+      const reconciled = await reconcileConnectedAccountsIntoPopularCreators();
+      reconciledCreated = reconciled.created;
+      console.log(
+        `[popular-creator-daily-sync] reconcile: scanned=${reconciled.scannedAccounts} ` +
+          `created=${reconciled.created} updated=${reconciled.updated} ` +
+          `skipped_admin_owned=${reconciled.skippedAdminOwned} churned=${reconciled.churned} ` +
+          `nicheless=${reconciled.nicheless}`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[popular-creator-daily-sync] connected-account reconcile failed (tick continues): ${msg}`,
+      );
+    }
   }
 
   // Coverage note (freshness for campaign-linked inspiration sources): the
@@ -174,6 +217,7 @@ async function runDailySync(
       retiredVideos: 0,
       errors: 0,
       deferred: 0,
+      reconciledCreated,
     };
   }
 
@@ -305,7 +349,7 @@ async function runDailySync(
   }
 
   console.log(
-    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} retired_videos=${retiredVideos} errors=${errors} deferred=${deferred}`,
+    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} retired_videos=${retiredVideos} errors=${errors} deferred=${deferred} reconciled_created=${reconciledCreated}`,
   );
 
   return {
@@ -315,6 +359,7 @@ async function runDailySync(
     retiredVideos,
     errors,
     deferred,
+    reconciledCreated,
   };
 }
 
