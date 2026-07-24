@@ -1,22 +1,26 @@
 /**
- * Tests for the resilient Instagram fallback chain in the daily-sync path
+ * Tests for the Instagram scrape path in the daily-sync path
  * (`syncCreator` in lib/popular-creator-sync.ts).
  *
- * Root cause this hardens against: the IG daily-sync path was RapidAPI-ONLY.
- * When RAPIDAPI_KEY is missing/lapsed/quota-exhausted, the scrape threw and the
- * creator showed "0 videos" with no fallback. The sync path now mirrors
- * refresh-public-creator.ts:
+ * Root cause this originally hardened against: the IG daily-sync path was
+ * RapidAPI-ONLY, and when RAPIDAPI_KEY was missing/lapsed/quota-exhausted
+ * the scrape threw and the creator showed "0 videos" with no fallback. A
+ * free-web-API fallback was later added to mirror refresh-public-creator.ts,
+ * but it depended on the IPRoyal residential proxy to have any chance of
+ * getting past IG's bot detection from a datacenter IP. IPRoyal is out of
+ * credit and won't be topped up (owner decision), so that fallback was
+ * removed along with the proxy helper (lib/scrape/proxy.ts) — see
+ * lib/popular-creator-sync.ts's scrapeInstagramForSync doc comment.
  *
- *   1) RapidAPI (instagram-scraper-stable-api)
- *   2) Free web API (proxy'd) — the resilience backstop
- *
- * These tests verify:
- *   (a) IG sync falls back to the web API when RapidAPI throws, and still
- *       returns videos (no silent 0).
- *   (b) When BOTH IG strategies fail, scrapeError is written (not a clean
- *       empty result that bumps lastScrapedAt + clears the error).
- *   (c) When RAPIDAPI_KEY is unset, a distinctive WARN is emitted and the
- *       chain skips RapidAPI entirely, going straight to the web API.
+ * The sync path is now RapidAPI (Looter2)-only, same shape as
+ * refresh-public-creator.ts's IG branch. These tests verify:
+ *   (a) a healthy RapidAPI scrape returns videos and clears scrapeError.
+ *   (b) a RapidAPI failure writes scrapeError (not a silent 0) — no second
+ *       strategy is attempted.
+ *   (b2) an empty-but-not-thrown RapidAPI result is ALSO treated as a
+ *       failure — `[]` must not be mistaken for a healthy 0-video creator.
+ *   (c) when RAPIDAPI_KEY is unset, a distinctive WARN is emitted and the
+ *       scrape fails immediately — RapidAPI is never called.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -58,10 +62,8 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const igRapid = vi.hoisted(() => vi.fn());
-const igWeb = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: igRapid,
-  scrapeInstagramViaWebApi: igWeb,
 }));
 
 const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
@@ -88,7 +90,7 @@ const igCreator = {
   lastScrapedAt: new Date("2026-06-01T00:00:00Z"),
   // syncCreator's coverage guard (popular OR campaign-linked) selects this
   // field; isPopular=true already satisfies the guard so an empty relation
-  // is inert for these fallback-chain tests.
+  // is inert for these tests.
   refreshTargets: [] as Array<{ campaignLinks: Array<{ id: string }> }>,
 };
 
@@ -120,8 +122,8 @@ function makeVideo(id: string): {
 beforeEach(() => {
   vi.clearAllMocks();
   findUniqueMock.mockResolvedValue(igCreator);
-  // Subsequent sync (creator already has rows) — keeps these fallback-chain
-  // tests on the normal 7-day-window path. The age-out queries default to inert.
+  // Subsequent sync (creator already has rows) — keeps these tests on the
+  // normal 7-day-window path. The age-out queries default to inert.
   videoCountMock.mockResolvedValue(5);
   videoFindManyMock.mockResolvedValue([]);
   videoUpsertMock.mockResolvedValue({ id: "row-1" });
@@ -133,25 +135,22 @@ afterEach(() => {
   delete process.env.RAPIDAPI_KEY;
 });
 
-describe("syncCreator — Instagram resilient fallback chain", () => {
-  it("(a) falls back to the web API when RapidAPI throws and still returns videos", async () => {
+describe("syncCreator — Instagram scrape path (RapidAPI-only)", () => {
+  it("(a) a healthy RapidAPI scrape returns videos and clears scrapeError", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
-    igRapid.mockRejectedValueOnce(new Error("RapidAPI 429 quota exceeded"));
-    igWeb.mockResolvedValueOnce([makeVideo("vidWEB")]);
+    igRapid.mockResolvedValueOnce([makeVideo("vidRAPID")]);
 
     const result = await syncCreator("c-ig");
 
-    // RapidAPI was attempted (key present), then the web API caught the slack.
     // RapidAPI is called with the bulk-tier signature
-    // (username, videoLimit, undefined, "bulk"); assert just the leading args.
+    // (username, videoLimit, undefined, "bulk").
     expect(igRapid).toHaveBeenCalledWith(
       "someone",
       expect.any(Number),
       undefined,
       "bulk",
     );
-    expect(igWeb).toHaveBeenCalledWith("someone", expect.any(Number));
 
     // No silent 0: the new video was upserted and surfaced.
     expect(result.error).toBeUndefined();
@@ -166,22 +165,18 @@ describe("syncCreator — Instagram resilient fallback chain", () => {
     expect(successUpdate?.[0]?.data?.lastScrapedAt).toBeInstanceOf(Date);
   });
 
-  it("(b) writes scrapeError (not a silent 0) when BOTH IG strategies fail", async () => {
+  it("(b) writes scrapeError (not a silent 0) when RapidAPI fails — no second strategy is attempted", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
     igRapid.mockRejectedValueOnce(new Error("RapidAPI down"));
-    igWeb.mockRejectedValueOnce(new Error("Web API 403 (IP blocked)"));
 
     const result = await syncCreator("c-ig");
 
-    expect(igRapid).toHaveBeenCalled();
-    expect(igWeb).toHaveBeenCalled();
+    expect(igRapid).toHaveBeenCalledTimes(1);
 
     // The result reports a hard failure.
     expect(result.error).toBeDefined();
-    expect(result.error).toMatch(/All Instagram methods failed/);
-    expect(result.error).toMatch(/RapidAPI: RapidAPI down/);
-    expect(result.error).toMatch(/Web API: Web API 403/);
+    expect(result.error).toMatch(/RapidAPI down/);
     expect(result.newVideoCount).toBe(0);
 
     // Critical: scrapeError is written non-null — NOT cleared to null. The
@@ -190,30 +185,25 @@ describe("syncCreator — Instagram resilient fallback chain", () => {
       (c) => typeof c[0]?.data?.scrapeError === "string",
     );
     expect(errorUpdate).toBeDefined();
-    expect(errorUpdate?.[0]?.data?.scrapeError).toMatch(
-      /All Instagram methods failed/,
-    );
+    expect(errorUpdate?.[0]?.data?.scrapeError).toMatch(/RapidAPI down/);
     const clearingUpdate = creatorUpdateMock.mock.calls.find(
       (c) => c[0]?.data?.scrapeError === null,
     );
     expect(clearingUpdate).toBeUndefined();
   });
 
-  it("(b2) writes scrapeError when both strategies return empty (no silent success)", async () => {
-    // Empty-but-no-throw from both strategies is still a failure for IG —
-    // `[]` must not be mistaken for a healthy 0-video creator and clear the
+  it("(b2) writes scrapeError when RapidAPI returns empty (no silent success)", async () => {
+    // Empty-but-no-throw from RapidAPI is still a failure for IG — `[]`
+    // must not be mistaken for a healthy 0-video creator and clear the
     // error. This is the `if (!scrapedVideos)` regression in disguise.
     process.env.RAPIDAPI_KEY = "test-key";
 
     igRapid.mockResolvedValueOnce([]);
-    igWeb.mockResolvedValueOnce([]);
 
     const result = await syncCreator("c-ig");
 
     expect(result.error).toBeDefined();
-    expect(result.error).toMatch(/All Instagram methods failed/);
     expect(result.error).toMatch(/RapidAPI: returned 0 videos/);
-    expect(result.error).toMatch(/Web API: returned 0 videos/);
 
     const clearingUpdate = creatorUpdateMock.mock.calls.find(
       (c) => c[0]?.data?.scrapeError === null,
@@ -221,10 +211,8 @@ describe("syncCreator — Instagram resilient fallback chain", () => {
     expect(clearingUpdate).toBeUndefined();
   });
 
-  it("(c) emits the no-RAPIDAPI_KEY WARN and skips RapidAPI, using the web API directly", async () => {
+  it("(c) emits the no-RAPIDAPI_KEY WARN and fails immediately — RapidAPI is never called", async () => {
     delete process.env.RAPIDAPI_KEY;
-
-    igWeb.mockResolvedValueOnce([makeVideo("vidWEB")]);
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await syncCreator("c-ig");
@@ -242,29 +230,11 @@ describe("syncCreator — Instagram resilient fallback chain", () => {
     );
     expect(matched).toBe(true);
 
-    // RapidAPI must never be invoked when the key is missing.
-    expect(igRapid).not.toHaveBeenCalled();
-    // The web API ran and produced videos — no silent 0.
-    expect(igWeb).toHaveBeenCalledWith("someone", expect.any(Number));
-    expect(result.error).toBeUndefined();
-    expect(result.newVideoCount).toBe(1);
-  });
-
-  it("(c2) when the key is missing AND the web API fails, scrapeError is still written", async () => {
-    delete process.env.RAPIDAPI_KEY;
-
-    igWeb.mockRejectedValueOnce(new Error("Web API timeout"));
-
-    const result = await syncCreator("c-ig");
-
+    // RapidAPI must never be invoked when the key is missing, and there is
+    // no fallback strategy left to try instead.
     expect(igRapid).not.toHaveBeenCalled();
     expect(result.error).toBeDefined();
     expect(result.error).toMatch(/no RAPIDAPI_KEY configured/);
-    expect(result.error).toMatch(/Web API: Web API timeout/);
-
-    const errorUpdate = creatorUpdateMock.mock.calls.find(
-      (c) => typeof c[0]?.data?.scrapeError === "string",
-    );
-    expect(errorUpdate).toBeDefined();
+    expect(result.newVideoCount).toBe(0);
   });
 });

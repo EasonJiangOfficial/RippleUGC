@@ -11,15 +11,14 @@
  *   - the deferral count is logged + returned (`deferred`),
  *   - it is NOT counted as a creator error and writes NO scrapeError,
  *   - videos collected BEFORE the stop are still enqueued for enrichment,
- *   - the web-API fallback is skipped for the budget-blocked creator
- *     (lib/popular-creator-sync rethrows the typed error immediately).
+ *   - the typed error short-circuits scrapeInstagramForSync immediately
+ *     (there is no fallback strategy to skip anymore).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const {
   prismaMock,
   igScrapeMock,
-  igWebScrapeMock,
   tiktokScrapeMock,
   dailySyncQueueMock,
   enrichQueueMock,
@@ -42,7 +41,6 @@ const {
     },
   },
   igScrapeMock: vi.fn(),
-  igWebScrapeMock: vi.fn(),
   tiktokScrapeMock: vi.fn(),
   dailySyncQueueMock: {
     getRepeatableJobs: vi.fn(async () => []),
@@ -77,7 +75,6 @@ vi.mock("@/lib/redis-connection", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
@@ -188,9 +185,6 @@ describe("runDailySync — looter2 budget exhaustion", () => {
     // The loop stopped: c3's syncCreator never ran.
     expect(prismaMock.publicCreator.findUnique).toHaveBeenCalledTimes(2);
     expect(igScrapeMock).toHaveBeenCalledTimes(2);
-    // The blocked creator must NOT burn the free web-API fallback either —
-    // the typed error short-circuits the whole chain.
-    expect(igWebScrapeMock).not.toHaveBeenCalled();
 
     // No scrapeError written for the budget-blocked creator.
     const c2ErrorWrites = prismaMock.publicCreator.update.mock.calls.filter(

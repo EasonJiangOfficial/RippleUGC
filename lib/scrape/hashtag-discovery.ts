@@ -2,17 +2,23 @@
  * Niche-wide trending-video discovery by hashtag.
  *
  * The Inspiration v2 ingestion pipeline needs *niche-wide* trending videos,
- * not a single creator's feed. This module discovers videos by hashtag on
- * TikTok and Instagram, reusing the same yt-dlp / web-API / RapidAPI strategy
- * stack the per-creator scrapers use.
+ * not a single creator's feed. This module discovers TikTok videos by
+ * hashtag via the RapidAPI tiktok-api23 provider.
  *
- * Discovery is best-effort: each strategy is tried in order, the first that
- * yields videos wins, and an empty array is returned (not thrown) if every
+ * TikTok previously also tried yt-dlp against the hashtag page first, and
+ * Instagram had its own hashtag discovery via IG's public web API — both
+ * depended on the IPRoyal residential proxy to have any chance of getting
+ * past bot detection from a datacenter IP. IPRoyal is out of credit and
+ * won't be topped up (owner decision), so both were removed along with the
+ * proxy helper (lib/scrape/proxy.ts). There is no unproxied replacement for
+ * Instagram hashtag discovery, so `discoverInstagramByHashtag` is gone —
+ * lib/inspiration/ingest.ts no longer calls it and niche ingestion is
+ * TikTok-only until a proxy-free IG provider exists.
+ *
+ * Discovery is best-effort: an empty array is returned (not thrown) if the
  * strategy fails — the ingestion worker treats that as "nothing new".
  */
 import axios from "axios";
-import { execFile } from "child_process";
-import { getProxyConfig } from "./proxy";
 import {
   meterRapidApiRequest,
   captureRapidApiHeaders,
@@ -29,14 +35,6 @@ import type { InspirationVideoData } from "./tiktok-inspiration";
 export interface DiscoveredVideo extends InspirationVideoData {
   /** Public account handle that posted the video (without @). */
   creatorHandle: string;
-}
-
-/** First configured proxy URL — used by yt-dlp's --proxy flag. */
-function ytDlpProxyArg(): string[] {
-  const single = process.env.SCRAPE_PROXY_URL?.trim();
-  const multi = process.env.SCRAPE_PROXY_URLS?.trim();
-  const proxy = single || multi?.split(",")[0]?.trim();
-  return proxy ? ["--proxy", proxy] : [];
 }
 
 /**
@@ -61,17 +59,17 @@ export function hashtagsForNiche(name: string, slug?: string): string[] {
 // ─── TikTok hashtag discovery ───────────────────────────────────────────────
 
 /**
- * Discover trending TikTok videos for a hashtag. yt-dlp can enumerate a
- * hashtag page; RapidAPI is the paid fallback.
+ * Discover trending TikTok videos for a hashtag via the RapidAPI
+ * tiktok-api23 hashtag endpoint.
  *
- * PR-A item 9: the RapidAPI strategy runs at "bulk" tiktok-api23 budget
- * tier — every current caller (lib/inspiration/ingest.ts's ingestNiche, via
+ * PR-A item 9: runs at "bulk" tiktok-api23 budget tier — every current
+ * caller (lib/inspiration/ingest.ts's ingestNiche, via
  * worker/trend-ingest.ts) is a cron/discovery path, never a direct
  * user-triggered request, so there is no "interactive" caller to protect
  * headroom for here (unlike the per-creator scraper in tiktok-inspiration.ts,
- * which IS shared with interactive callers). Gate-block skips Strategy 2 and
- * falls through to the existing "return []" best-effort contract — discovery
- * already treats an empty result as "nothing new", never a hard error.
+ * which IS shared with interactive callers). Gate-block falls through to the
+ * existing "return []" best-effort contract — discovery already treats an
+ * empty result as "nothing new", never a hard error.
  */
 export async function discoverTikTokByHashtag(
   hashtag: string,
@@ -80,19 +78,6 @@ export async function discoverTikTokByHashtag(
   const tag = hashtag.replace(/^#/, "").trim();
   if (!tag) return [];
 
-  // Strategy 1: yt-dlp on the hashtag page.
-  try {
-    const videos = await tiktokHashtagViaYtDlp(tag, limit);
-    if (videos.length > 0) return videos;
-  } catch (err) {
-    console.warn(
-      `[hashtag-discovery] TikTok yt-dlp failed for #${tag}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-  }
-
-  // Strategy 2: RapidAPI hashtag endpoint.
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (rapidApiKey) {
     try {
@@ -113,63 +98,6 @@ export async function discoverTikTokByHashtag(
   }
 
   return [];
-}
-
-function tiktokHashtagViaYtDlp(
-  tag: string,
-  limit: number,
-): Promise<DiscoveredVideo[]> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "yt-dlp",
-      [
-        "--flat-playlist",
-        "--dump-json",
-        "--playlist-items",
-        `1:${limit}`,
-        "--no-warnings",
-        ...ytDlpProxyArg(),
-        `https://www.tiktok.com/tag/${encodeURIComponent(tag)}`,
-      ],
-      { maxBuffer: 50 * 1024 * 1024, timeout: 90_000 },
-      (err, stdout) => {
-        if (err) return reject(new Error(`yt-dlp error: ${err.message}`));
-
-        const lines = stdout.trim().split("\n").filter(Boolean);
-        const videos: DiscoveredVideo[] = [];
-        for (const line of lines) {
-          try {
-            const item = JSON.parse(line);
-            const handle = String(
-              item.uploader_id ?? item.uploader ?? item.channel ?? "",
-            ).replace(/^@/, "");
-            const id = String(item.id ?? "");
-            if (!id) continue;
-            videos.push({
-              platformVideoId: id,
-              creatorHandle: handle || "unknown",
-              caption: item.title ?? item.description ?? null,
-              thumbnailUrl: item.thumbnails?.[0]?.url ?? null,
-              mediaUrl: item.url ?? null,
-              postUrl:
-                item.webpage_url ??
-                item.url ??
-                `https://www.tiktok.com/@${handle}/video/${id}`,
-              viewCount: Number(item.view_count ?? 0),
-              likeCount: Number(item.like_count ?? 0),
-              commentCount: Number(item.comment_count ?? 0),
-              postedAt: item.timestamp
-                ? new Date(item.timestamp * 1000)
-                : new Date(),
-            });
-          } catch {
-            // skip unparseable lines
-          }
-        }
-        resolve(videos);
-      },
-    );
-  });
 }
 
 async function tiktokHashtagViaRapidApi(
@@ -229,94 +157,9 @@ async function tiktokHashtagViaRapidApi(
   });
 }
 
-// ─── Instagram hashtag discovery ────────────────────────────────────────────
-
-const IG_USER_AGENTS = [
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-];
-
-/**
- * Discover trending Instagram videos for a hashtag via IG's public hashtag
- * web API. Best-effort — returns [] on rate-limit / parse failure.
- */
-export async function discoverInstagramByHashtag(
-  hashtag: string,
-  limit = 20,
-): Promise<DiscoveredVideo[]> {
-  const tag = hashtag.replace(/^#/, "").trim().toLowerCase();
-  if (!tag) return [];
-
-  try {
-    const ua = IG_USER_AGENTS[Math.floor(Math.random() * IG_USER_AGENTS.length)];
-    const res = await axios.get(
-      `https://www.instagram.com/api/v1/tags/web_info/?tag_name=${encodeURIComponent(tag)}`,
-      {
-        headers: {
-          "User-Agent": ua,
-          "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
-        },
-        timeout: 15_000,
-        ...getProxyConfig(),
-      },
-    );
-
-    const sections: Array<Record<string, unknown>> =
-      (res.data?.data?.recent?.sections as Array<Record<string, unknown>>) ??
-      (res.data?.data?.top?.sections as Array<Record<string, unknown>>) ??
-      [];
-
-    const videos: DiscoveredVideo[] = [];
-    for (const section of sections) {
-      const medias =
-        ((section.layout_content as Record<string, unknown>)?.medias as Array<
-          Record<string, unknown>
-        >) ?? [];
-      for (const wrapper of medias) {
-        const media = wrapper.media as Record<string, unknown> | undefined;
-        if (!media) continue;
-        // media_type 2 = video / reel.
-        if (media.media_type !== 2 && !media.video_versions) continue;
-
-        const user = (media.user ?? {}) as Record<string, unknown>;
-        const code = String(media.code ?? "");
-        const id = String(media.pk ?? media.id ?? "");
-        if (!id) continue;
-
-        const caption = media.caption as Record<string, unknown> | undefined;
-        const versions = media.video_versions as
-          | Array<Record<string, unknown>>
-          | undefined;
-        const images = (
-          (media.image_versions2 as Record<string, unknown>)?.candidates as
-            | Array<Record<string, unknown>>
-            | undefined
-        );
-
-        videos.push({
-          platformVideoId: id,
-          creatorHandle: String(user.username ?? "unknown"),
-          caption: (caption?.text as string) ?? null,
-          thumbnailUrl: (images?.[0]?.url as string) ?? null,
-          mediaUrl: (versions?.[0]?.url as string) ?? null,
-          postUrl: code
-            ? `https://www.instagram.com/reel/${code}/`
-            : `https://www.instagram.com/reel/${id}/`,
-          viewCount: Number(media.play_count ?? media.view_count ?? 0),
-          likeCount: Number(media.like_count ?? 0),
-          commentCount: Number(media.comment_count ?? 0),
-          postedAt: new Date(Number(media.taken_at ?? 0) * 1000 || Date.now()),
-        });
-        if (videos.length >= limit) return videos;
-      }
-    }
-    return videos;
-  } catch (err) {
-    console.warn(
-      `[hashtag-discovery] Instagram failed for #${tag}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return [];
-  }
-}
+// Instagram hashtag discovery (discoverInstagramByHashtag) was removed here.
+// It scraped IG's public hashtag web API directly, which — like the deleted
+// TikTok yt-dlp strategy above — depended on the IPRoyal residential proxy
+// to get past IG's bot detection from a datacenter IP. There is no
+// unproxied replacement, so niche ingestion (lib/inspiration/ingest.ts) is
+// TikTok-only until a proxy-free IG discovery provider exists.
