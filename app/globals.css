@@ -347,6 +347,20 @@
   .bg-themed-hover:hover { background: var(--glass-hover); }
   .border-themed { border-color: var(--glass-border); }
 
+  /* Ask agent answers (components/inspiration/AskPanel.tsx#citationComponents):
+     the `code` renderer applies a small "inline chip" look (pill background +
+     padding) whenever its `className` lacks a `language-*` tag — which is
+     also true of a fenced ```-only block with no language annotation (the
+     script-ideas prompt convention doesn't require one). That fenced block is
+     still always nested inside <pre>, though, so this descendant selector
+     neutralizes the chip look whenever code renders inside a block — real
+     inline code (never inside <pre>) is untouched. */
+  .askpanel-markdown pre code {
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+  }
+
   /* Platform color utilities */
   .text-instagram { color: var(--color-instagram); }
   .text-tiktok { color: var(--color-tiktok); }

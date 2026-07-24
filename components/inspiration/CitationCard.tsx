@@ -256,18 +256,23 @@ function CreatorCitationCard({
   );
 }
 
-/** Format citation card — name + description + niches + example count. */
+/**
+ * Format citation card — name + description + niches + example count.
+ *
+ * There is no in-app format-detail destination to link the whole card to
+ * (the `/inspiration` page has no `?format=` deep link), so — unlike the
+ * video/creator cards — this is NOT a single anchor. Each example-video
+ * thumbnail below is its OWN real link to that video's post, mirroring the
+ * exact pattern TrendingFormatCard already uses on the main Inspiration
+ * page. This also fills the space that used to render as a dead gap below
+ * the tags when the card had no thumbnails to show.
+ */
 function FormatCitationCard({
   citation,
   baseClasses,
 }: VariantProps<AskFormatCitation>) {
   return (
-    <a
-      id={`cite-${citation.index}`}
-      href={`/inspiration?format=${citation.formatId}`}
-      className={baseClasses + " w-64 shrink-0"}
-      aria-label={`Open trending format ${citation.name}`}
-    >
+    <div id={`cite-${citation.index}`} className={baseClasses + " w-64 shrink-0"}>
       <div className="flex items-start gap-2">
         <span className="mt-0.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow">
           {citation.index}
@@ -301,6 +306,61 @@ function FormatCitationCard({
           </Badge>
         )}
       </div>
+      {citation.exampleVideos.length > 0 && (
+        <div className="grid grid-cols-3 gap-1">
+          {citation.exampleVideos.map((v) => (
+            <FormatExampleThumb key={v.id} video={v} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One clickable example-video thumbnail inside a format citation card. */
+function FormatExampleThumb({
+  video,
+}: {
+  video: AskFormatCitation["exampleVideos"][number];
+}) {
+  const [broken, setBroken] = useState(false);
+  // Same self-healing route + row type TrendingFormatCard uses for its own
+  // example thumbnails — the stored signed CDN URL expires within hours.
+  const proxied = selfHealingThumbUrl(
+    video.id,
+    "TRENDING_FORMAT_EXAMPLE",
+    video.thumbnailUrl,
+  );
+  return (
+    <a
+      href={video.postUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="group/thumb relative block aspect-[9/16] overflow-hidden rounded-md surface-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
+    >
+      {proxied && !broken ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={proxied}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+          onLoad={(e) => {
+            if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
+          }}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover/thumb:scale-[1.08]"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-themed-dim">
+          <Play className="h-3.5 w-3.5" />
+        </div>
+      )}
+      <PlatformGlyph
+        platform={video.platform}
+        className="absolute right-0.5 top-0.5 h-3 w-3 text-white drop-shadow"
+      />
     </a>
   );
 }
