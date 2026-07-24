@@ -10,9 +10,13 @@
  * POST: The Claude Code CLI cannot run inside a Vercel serverless function, so
  * the LLM step is async via the Railway worker. This route:
  *   1. Embeds the question + retrieves the top-K most similar TrendVideos.
+ *   1b. Scans the question text for pasted TikTok/Instagram/YouTube links
+ *       (lib/inspiration/ask-links.ts#extractVideoUrls) — pure text scan, no
+ *       fetch. The actual fetch + transcription happens on the worker (needs
+ *       yt-dlp), never here.
  *   2. Creates a pending TrendAskQuery row.
  *   3. Enqueues an inspiration-ask job carrying the question + retrieved
- *      context.
+ *      context + any detected video links.
  *   4. Returns the row id — the client polls GET /api/inspiration/ask/[id].
  *
  * Both routes are Max-gated. POST degrades gracefully:
@@ -21,8 +25,15 @@
  *    row is created or job enqueued, so disabled means fail-fast, not an
  *    orphaned "pending" row the client polls forever.
  *  - 503 when OPENAI_API_KEY is missing (no embeddings → no retrieval).
- *  - When retrieval finds nothing, the row is created already `done` with a
- *    grounded "no data" answer (no job, no CLI call).
+ *  - When retrieval finds nothing AND no video link was pasted, the job is
+ *    STILL enqueued (2026-07-24 security-fix follow-up, verifier finding
+ *    M1) — flagged `corpusEmpty: true` so the worker threads
+ *    `ASK_EMPTY_CORPUS_NOTE` into the prompt and forces the generative
+ *    (web-capable) tier, instead of returning a static "no data" refusal.
+ *    Matches the owner's standing directive that the agent must think/use
+ *    the web rather than refuse just because the internal index is empty.
+ *    A pasted link alone (zero corpus hits) already enqueued the job before
+ *    this fix too — the agent was never meant to be limited to the corpus.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -32,10 +43,8 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
-import {
-  retrieveAskContext,
-  ASK_NO_RESULTS_ANSWER,
-} from "@/lib/inspiration/ask";
+import { retrieveAskContext } from "@/lib/inspiration/ask";
+import { extractVideoUrls } from "@/lib/inspiration/ask-links";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
@@ -137,23 +146,22 @@ export async function POST(req: NextRequest) {
       nicheId: parsed.data.nicheId,
     });
 
-    // 2. No corpus hits — return a grounded "no data" answer immediately.
-    //    The row is created already resolved; the client's first poll sees it.
-    if (context.videoBlocks.length === 0) {
-      const row = await prisma.trendAskQuery.create({
-        data: {
-          userId: userId!,
-          question: parsed.data.question,
-          answer: ASK_NO_RESULTS_ANSWER,
-          status: "done",
-        },
-      });
-      return NextResponse.json({
-        id: row.id,
-        status: row.status,
-        citations: [],
-      });
-    }
+    // 1b. Detect pasted video links — pure text scan, no I/O, safe on
+    //     Vercel. Actual fetch + transcription happens on the worker (needs
+    //     yt-dlp — see lib/inspiration/ask-links.ts). A question can be
+    //     answerable from a pasted link ALONE, with zero corpus hits, so
+    //     this feeds the `corpusEmpty` flag below too.
+    const { urls: videoUrls, excess } = extractVideoUrls(parsed.data.question);
+
+    // 2. No corpus hits AND no video links — the job is STILL enqueued
+    //    (2026-07-24 security-fix follow-up, verifier finding M1: a static
+    //    refusal here contradicted the owner's standing directive that the
+    //    agent must think/use the web instead of refusing). `corpusEmpty`
+    //    tells the worker to thread ASK_EMPTY_CORPUS_NOTE into the prompt and
+    //    force the generative (web-capable) tier via
+    //    classifyAskModelTier's `emptyCorpus` option.
+    const corpusEmpty =
+      context.videoBlocks.length === 0 && videoUrls.length === 0;
 
     // 3. Create the pending row, then enqueue the worker job. Citations are
     //    captured on the row NOW — the pgvector retrieval context is
@@ -180,6 +188,9 @@ export async function POST(req: NextRequest) {
         askQueryId: row.id,
         question: parsed.data.question,
         context,
+        videoUrls: videoUrls.length > 0 ? videoUrls : undefined,
+        excessVideoLinkCount: excess.length > 0 ? excess.length : undefined,
+        corpusEmpty: corpusEmpty || undefined,
       } satisfies InspirationAskJobData,
       { jobId: `ask-${row.id}` },
     );

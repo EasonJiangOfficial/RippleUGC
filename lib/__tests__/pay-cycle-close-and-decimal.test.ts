@@ -24,9 +24,26 @@ const mockPrisma = vi.hoisted(() => {
     paymentIntegration: {
       findFirst: vi.fn(async () => null),
     },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+    // exclusion check. Defaults (no legacy funding, no reservation) combined
+    // with `escrowEnabled` never being set on the `user` mock above keep the
+    // escrow branch fully inert — byte-identical to pre-round-2 behaviour.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
+      findUnique: vi.fn(async () => null),
+    },
     payCycle: {
       findUnique: vi.fn(),
       update: vi.fn(),
+    },
+    // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+    // maturityWindowDays override under the boundary lock. null/null here
+    // inherits the site default (CYCLE_ONLY, mocked above) — every existing
+    // test in this file stays byte-identical (no settlement row created).
+    campaign: {
+      findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
     },
     payCycleEntry: {
       findMany: vi.fn(),
@@ -78,7 +95,7 @@ vi.mock("@/lib/site-settings", () => ({
   // allowlist = every brand allowed). The Wise lane still resolves not-ready
   // here (no CONNECTED integration), keeping these on the LEGACY path.
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 

@@ -275,17 +275,23 @@ export function TrendsSection({
           here) so it rows 3-up; community keeps earnings AND gains the
           engagement card (parity pass) so its 4 cards row as a deliberate 2×2
           — never a 3-up with one orphaned cell.
-          `items-start`: the Cadence card's Calendar view (month grid + legend
-          + stats) is naturally much taller than its fixed-height siblings.
-          Without this, CSS Grid's default `align-items: stretch` inflates
-          every OTHER card in the row to match Cadence's height — their fixed
-          220px chart body then sits at the TOP of a much taller card, leaving
-          a huge dead area below (owner: "the chart itself is literally taking
-          up one half of the vertical length"). `items-start` lets every card
-          size to its own content instead of stretching to the tallest
-          sibling. */}
+          Default grid stretch (NOT `items-start`): the Cadence card's
+          Calendar view (month grid + legend + stats) is naturally much
+          taller than its siblings. `items-start` was tried first, but CSS
+          Grid sizes an auto row track to the TALLEST item in it regardless
+          of `align-items` — `items-start` only changes whether shorter
+          siblings get STRETCHED to fill that row, not how tall the row
+          itself is. So with `items-start` the row was still exactly as
+          tall as Cadence, and Earnings/Engagement/New-members just stopped
+          at their own short height inside it, leaving a dead gap below them
+          before the next row started (owner: "the earnings card ends early
+          leaving a large dead gap in its column"). Default stretch fills
+          that same tall row with every card's own background instead of
+          bare space, and `ChartCard`'s body now flexes to fill the height
+          it's given (see chart-kit.tsx), so each chart itself grows to use
+          the space rather than floating in a fixed-size box at the top. */}
       <div
-        className={`grid grid-cols-1 items-start gap-4 ${(() => {
+        className={`grid grid-cols-1 gap-4 ${(() => {
           const cards =
             2 + (hideEarnings ? 0 : 1) + (showEngagementRate ? 1 : 0);
           if (cards >= 4) return "lg:grid-cols-2";

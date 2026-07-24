@@ -53,6 +53,7 @@ function makeCreator(
     profilePicUrl: PROFILE_PIC,
     followerCount: 10_000,
     videoCount: 3,
+    recencyFallback: false,
     topVideos: [
       {
         id: "v1",
@@ -158,5 +159,54 @@ describe("PopularCreatorCard thumbnails", () => {
       i.getAttribute("src"),
     );
     expect(srcs.some((s) => s?.startsWith("/api/thumbnail"))).toBe(false);
+  });
+});
+
+describe("PopularCreatorCard recency is a non-issue on the card (owner ruling 2026-07-24)", () => {
+  it("shows no recency copy or warning styling for a normal (window-hit) creator", () => {
+    const { getByText, queryByText, container } = render(
+      <PopularCreatorCard creator={makeCreator({ videoCount: 3, recencyFallback: false })} />,
+    );
+    expect(getByText("3")).toBeTruthy();
+    expect(getByText(/videos/)).toBeTruthy();
+    expect(queryByText(/none in last 30 days/)).toBeNull();
+    expect(container.querySelector('[class*="amber"]')).toBeNull();
+  });
+
+  it("renders a fallback creator's video count identically to a normal one — no visible warning text or amber styling, even though every one of its videos is older than 30 days", () => {
+    const { getByText, queryByText, container } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ videoCount: 199, recencyFallback: true })}
+      />,
+    );
+    expect(getByText("199")).toBeTruthy();
+    expect(getByText(/videos/)).toBeTruthy();
+    // The old amber "· none in last 30 days" banner is gone — the owner does
+    // not care about recency on this card, so nothing should call attention
+    // to it by default.
+    expect(queryByText(/none in last 30 days/)).toBeNull();
+    expect(container.querySelector('[class*="amber"]')).toBeNull();
+  });
+
+  it("keeps the fallback state as neutral hover-only metadata (title attribute), not visible copy", () => {
+    const { container } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ videoCount: 199, recencyFallback: true })}
+      />,
+    );
+    const tooltipHost = container.querySelector('[title]');
+    expect(tooltipHost).toBeTruthy();
+    expect(tooltipHost?.getAttribute("title")).toMatch(/all-time top videos/i);
+  });
+
+  it("shows a plain '0 videos' with no recency copy for a creator with genuinely zero videos", () => {
+    const { getByText, queryByText, container } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ videoCount: 0, recencyFallback: false, topVideos: [] })}
+      />,
+    );
+    expect(getByText("0")).toBeTruthy();
+    expect(queryByText(/none in last 30 days/)).toBeNull();
+    expect(container.querySelector('[title]')).toBeNull();
   });
 });

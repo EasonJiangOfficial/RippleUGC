@@ -9,7 +9,7 @@ import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
-import { PRICING, UGC_VIDEO_RATE, vidsForPrice, MAX_ULTRA_WAITLIST_PRIORITY } from "@/lib/pricing-display";
+import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 type Interval = "monthly" | "yearly";
@@ -210,12 +210,6 @@ export default function PricingPage() {
                     );
                   })}
                 </ul>
-
-                {c.tier === "MAX" && (
-                  <p className="mb-4 rounded-lg border border-blue-500/20 bg-blue-500/5 px-3 py-2 text-xs leading-snug text-themed-muted">
-                    {MAX_ULTRA_WAITLIST_PRIORITY}
-                  </p>
-                )}
 
                 <button
                   onClick={() => handleUpgrade(c.tier)}

@@ -2571,6 +2571,217 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
   });
 });
 
+// ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
+// Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
+// ledger drift check (Stripe + Wise platform balances), and stale-OPEN-
+// reservation hygiene. ALERTS only — never mutates EscrowAccount /
+// EscrowLedgerEntry / EscrowReservation. See worker/escrow-reconcile.ts for
+// the full design + documented deviations (PayPal has no balance-read
+// primitive; the treasury tolerance is a placeholder until U2/U4 exist).
+if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
+  void safeWithCronLock("escrow-reconcile", 15 * 60 * 1000, async () => {
+    // Mirrors the stripe-reconciliation guard above: not every worker
+    // replica carries STRIPE_SECRET_KEY. Skip quietly (not an ERROR) rather
+    // than firing a daily alert from a replica that was never meant to hold
+    // this secret.
+    if (!process.env.STRIPE_SECRET_KEY) {
+      console.warn(
+        "[cron] Escrow reconciliation skipped — STRIPE_SECRET_KEY not set in this worker env.",
+      );
+      await heartbeat(
+        "escrow-reconcile",
+        "ok",
+        "Skipped — STRIPE_SECRET_KEY not set in this worker",
+        0,
+      );
+      return;
+    }
+    console.log("[cron] Running escrow reconciliation...");
+    const start = Date.now();
+    try {
+      const { runEscrowReconciliation } = await import("@/worker/escrow-reconcile");
+      const r = await runEscrowReconciliation();
+      // Digest line even when green (proof-of-run) — mirrors every other
+      // daily reconciliation cron in this file.
+      console.log(
+        `[cron] escrow reconciliation: ${r.accountsChecked} account(s) checked, ` +
+          `${r.invariantViolations} invariant violation(s), ${r.pendingMismatches} pendingCents mismatch(es), ` +
+          `treasury ${r.treasurySkipped ? "SKIPPED" : r.treasuryOk ? "OK" : "DRIFT"}` +
+          `${r.treasuryDriftCents !== null ? ` (drift ${r.treasuryDriftCents}c)` : ""}, ` +
+          `${r.staleReservations} stale reservation(s)`,
+      );
+      const allClean =
+        r.invariantViolations === 0 &&
+        r.pendingMismatches === 0 &&
+        r.invariantCheckErrors === 0 &&
+        r.treasuryOk &&
+        !r.treasurySkipped &&
+        r.staleReservations === 0;
+      await heartbeat(
+        "escrow-reconcile",
+        "ok",
+        allClean
+          ? `Clean — ${r.accountsChecked} account(s), treasury OK`
+          : `${r.invariantViolations} violation(s), treasury ${r.treasurySkipped ? "skipped" : r.treasuryOk ? "ok" : "DRIFT"}, ${r.staleReservations} stale reservation(s)`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow reconciliation error:", err);
+      await heartbeat(
+        "escrow-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow deposit release — hourly, minute 15 (scope addition, U7 round 2) ─
+// U2's releaseDueEscrowDeposits() (lib/escrow/deposits.ts) moves ACH deposits
+// from SETTLED_HELD to available once their fraud-return holdUntil elapses,
+// but U2 owns no worker/cron path — U7 owns worker cron registration, so this
+// tick lives here. Separate registration from the daily 03:00 reconciliation
+// cron above (different cadence, different failure domain — a deposit-release
+// hiccup must not affect the invariant/treasury sweep's own lock or vice
+// versa). See worker/escrow-reconcile.ts `runEscrowDepositReleaseTick` for the
+// isolation contract (tick-level, not per-deposit — flagged as a cross-unit
+// concern for U2 in the PR notes).
+if (roles.has("housekeeping")) cron.schedule("15 * * * *", () => {
+  void safeWithCronLock("escrow-deposit-release", 10 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowDepositReleaseTick } = await import("@/worker/escrow-reconcile");
+      const r = await runEscrowDepositReleaseTick();
+      console.log(
+        `[cron] escrow deposit release: ${r.released} deposit(s) released${r.failed ? " (tick FAILED — see alert)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-deposit-release",
+        r.failed ? "error" : "ok",
+        r.failed ? "Release tick failed — see ESCROW_DEPOSIT_RELEASE_FAILED alert" : `Released ${r.released} deposit(s)`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      // runEscrowDepositReleaseTick already catches + alerts internally; this
+      // outer catch only guards against a failure in the import/dispatch
+      // itself (should be unreachable in practice, kept for defense in depth
+      // matching every other cron in this file).
+      console.error("[cron] Escrow deposit release dispatch error:", err);
+      await heartbeat(
+        "escrow-deposit-release",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow disbursement tick — every 5 min (U4, registration owned by U7) ──
+// U4 (lib/escrow/disburse.ts, worker/escrow-disburse.ts) implements the
+// disbursement router itself but left worker registration to this file, per
+// the coordinator — same cadence class as the existing Connect/Wise payout
+// ticks below. Finds every OPEN EscrowReservation and runs the router
+// against its cycle; self-alerts per-cycle failures internally (see
+// worker/escrow-disburse.ts), so this registration only needs the standard
+// heartbeat/roles plumbing + an outer defense-in-depth catch.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("escrow-disburse", 4 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowDisburseTick } = await import("@/worker/escrow-disburse");
+      const r = await runEscrowDisburseTick();
+      console.log(
+        `[cron] escrow disburse: ${r.scanned} scanned, ${r.processed} processed` +
+          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-disburse",
+        r.haltedByCoherenceCheck ? "error" : "ok",
+        r.haltedByCoherenceCheck
+          ? "Halted — platform credential mode mismatch"
+          : `Scanned ${r.scanned}, processed ${r.processed}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow disburse tick error:", err);
+      await heartbeat(
+        "escrow-disburse",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow Wise ambiguous-payout reconcile — every 30 min (U4, registration
+// owned by U7) ────────────────────────────────────────────────────────────
+// U4's AMBIGUOUS-outcome backstop for escrow Wise legs (lib/escrow/wise-
+// reconcile.ts, worker/escrow-wise-reconcile.ts) — mirrors the legacy Wise
+// batch's hourly track backstop being a separate tick from the batch send
+// job. Already catches + alerts internally (worker/escrow-wise-reconcile.ts
+// never throws), so the outer catch here is defense-in-depth only.
+if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
+  void safeWithCronLock("escrow-wise-reconcile", 15 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowWiseReconcileTick } = await import("@/worker/escrow-wise-reconcile");
+      const r = await runEscrowWiseReconcileTick();
+      console.log(
+        `[cron] escrow Wise reconcile: ${r.scanned} scanned, ${r.confirmed} confirmed, ` +
+          `${r.failed} failed, ${r.stillPending} still pending` +
+          `${r.skippedNotConfigured ? " (skipped — platform Wise not configured)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-wise-reconcile",
+        "ok",
+        r.skippedNotConfigured
+          ? "Skipped — platform Wise not configured"
+          : `Scanned ${r.scanned}, confirmed ${r.confirmed}, failed ${r.failed}, pending ${r.stillPending}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow Wise reconcile tick error:", err);
+      await heartbeat(
+        "escrow-wise-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Stripe Connect payout reconciliation — hourly settle/transfer sweep ────
 // The queue jobs do the actual work. This cron only enqueues idempotent ticks:
 //  - reconcile-funding waits for ACH charge balance transactions to become
@@ -2770,6 +2981,59 @@ if (roles.has("housekeeping")) cron.schedule("15 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_AUTO_PAY_CYCLES,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Maturity settlement sweep — runs daily at 05:20 UTC (pay stack 3) ──────
+// Cycle payout maturity window's settlement track. Finds every PENDING
+// PayCycleMaturitySettlement row whose windowEndsAt has passed, recomputes its
+// delta (lib/pay-cycle-service.ts's computeMaturitySettlementDelta), persists
+// the entriesJson/totalDeltaCents snapshot, and flips status to READY (there
+// is a positive top-up for the brand to confirm) or SKIPPED (nothing owed).
+// READ + PERSIST ONLY: like auto-pay-cycles just above, this NEVER reserves
+// escrow, NEVER creates a PayCycleMaturityPayment row, and NEVER moves money —
+// only the brand's own confirm click (settleCycleMaturity, via
+// app/api/brand/pay-cycles/[id]/maturity-settle) does that. Runs at 05:20,
+// right after auto-pay-cycles (05:15) purely to keep the daily pay-stack
+// crons clustered together; there's no ordering dependency between them (this
+// sweep only reads PayCycleMaturitySettlement/PayCycleEntry rows that
+// auto-pay-cycles never touches). No payday-view-refresh-style targeted
+// re-sync precedes this: maturity windows aren't pinned to "today", so there
+// is no single day's roster to pre-sync — computeMaturitySettlementDelta
+// simply reads whatever viewCount the regular sync cadence has already
+// landed.
+if (roles.has("housekeeping")) cron.schedule("20 5 * * *", () => {
+  void safeWithCronLock("maturity-settlement-sweep", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running maturity settlement sweep...");
+    const start = Date.now();
+    try {
+      const { sweepMaturitySettlements } = await import("@/lib/pay-cycle-service");
+      const r = await sweepMaturitySettlements();
+      console.log(
+        `[cron] maturity settlement sweep: ${r.scanned} scanned, ${r.readyCount} -> READY, ${r.skippedCount} -> SKIPPED`,
+      );
+      await heartbeat(
+        "maturity-settlement-sweep",
+        "ok",
+        `${r.scanned} scanned, ${r.readyCount} ready, ${r.skippedCount} skipped`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Maturity settlement sweep error:", err);
+      await heartbeat(
+        "maturity-settlement-sweep",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_MATURITY_SETTLEMENT,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

@@ -126,4 +126,62 @@ describe("PATCH /api/admin/inspiration/popular", () => {
     const body = await res.json();
     expect(body.creator.popularCampaignId).toBeNull();
   });
+
+  // Bug fixed here: setCreatorPopular's isPopular:true branch used to write
+  // `popularRank: input.popularRank ?? 0` unconditionally, so a campaign-assign
+  // PATCH followed by a manual-niche PATCH — neither of which ever sends
+  // popularRank — silently reset a curated nonzero rank back to 0. This
+  // exercises the real service + a `prisma.publicCreator.update` mock that
+  // mirrors Prisma's actual undefined-omits-the-field semantics (a naive
+  // `Object.assign` would instead stomp the field with the literal
+  // `undefined`, masking the bug).
+  it("campaign-assign then manual-niche PATCH preserves a curated popularRank end-to-end", async () => {
+    const dbRow = {
+      id: "c-1",
+      platform: "INSTAGRAM",
+      username: "creator1",
+      displayName: null as string | null,
+      followerCount: 1000,
+      isPopular: true,
+      popularNicheId: "niche-fitness" as string | null,
+      popularCampaignId: null as string | null,
+      popularRank: 5,
+      lastScrapedAt: null as string | null,
+      scrapeError: null as string | null,
+    };
+    updateCreatorMock.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => {
+        for (const [key, value] of Object.entries(data)) {
+          if (value !== undefined) {
+            (dbRow as Record<string, unknown>)[key] = value;
+          }
+        }
+        return { ...dbRow };
+      },
+    );
+
+    // 1) Assign to a campaign — no popularRank in the request.
+    findUniqueCampaignMock.mockResolvedValueOnce({
+      nicheId: "niche-beauty",
+      masterCampaignId: null,
+    });
+    const assignRes = await PATCH(
+      makeReq({ creatorId: "c-1", isPopular: true, campaignId: "camp-1" }),
+    );
+    expect(assignRes.status).toBe(200);
+    expect((await assignRes.json()).creator.popularRank).toBe(5);
+
+    // 2) Manual niche pick — again no popularRank in the request.
+    const manualRes = await PATCH(
+      makeReq({
+        creatorId: "c-1",
+        isPopular: true,
+        popularNicheId: "niche-fitness",
+      }),
+    );
+    expect(manualRes.status).toBe(200);
+    const manualBody = await manualRes.json();
+    expect(manualBody.creator.popularRank).toBe(5);
+    expect(dbRow.popularRank).toBe(5);
+  });
 });

@@ -15,6 +15,7 @@ const store = vi.hoisted(() => ({
     followerCount: number | null;
     isPopular: boolean;
     popularNicheId: string | null;
+    popularCampaignId: string | null;
     popularRank: number;
     lastScrapedAt: Date | null;
     scrapeError: string | null;
@@ -64,7 +65,18 @@ vi.mock("@/lib/prisma", () => {
           const existing = findByKey(where);
           let row: any;
           if (existing) {
-            Object.assign(existing, update);
+            // Mirror real Prisma semantics: a key present with value
+            // `undefined` is OMITTED from the update (column left
+            // unchanged), unlike `null` which explicitly nulls it. A plain
+            // Object.assign would instead stomp the field with the literal
+            // `undefined`, masking the `?? undefined` rank-preservation the
+            // service relies on (see popular-creators-campaign.test.ts for
+            // the same fix on the `update` mock).
+            for (const [key, value] of Object.entries(update)) {
+              if (value !== undefined) {
+                (existing as Record<string, unknown>)[key] = value;
+              }
+            }
             row = existing;
           } else {
             row = {
@@ -75,6 +87,7 @@ vi.mock("@/lib/prisma", () => {
               followerCount: null,
               isPopular: create.isPopular ?? false,
               popularNicheId: create.popularNicheId ?? null,
+              popularCampaignId: create.popularCampaignId ?? null,
               popularRank: create.popularRank ?? 0,
               lastScrapedAt: null,
               scrapeError: null,
@@ -155,6 +168,144 @@ describe("addPublicCreator", () => {
       popularNicheId: "fitness",
       popularRank: 3,
     });
+  });
+
+  it("re-adding an already-popular creator without an explicit rank preserves its curated rank", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    store.creators.set("pc-existing", {
+      id: "pc-existing",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: true,
+      popularNicheId: "fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+      lastScrapedAt: null,
+      scrapeError: null,
+      videos: 0,
+    });
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    expect(result.alreadyExisted).toBe(true);
+    expect(result.creator.popularRank).toBe(5);
+    expect(store.creators.get("pc-existing")!.popularRank).toBe(5);
+  });
+
+  it("re-adding an already-popular creator with an explicit rank overwrites the curated rank", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    store.creators.set("pc-existing", {
+      id: "pc-existing",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: true,
+      popularNicheId: "fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+      lastScrapedAt: null,
+      scrapeError: null,
+      videos: 0,
+    });
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+      popularRank: 9,
+    });
+
+    expect(result.creator.popularRank).toBe(9);
+    expect(store.creators.get("pc-existing")!.popularRank).toBe(9);
+  });
+
+  it("re-adding with a manual niche clears stale campaign provenance (reload truth)", async () => {
+    // The creator was previously popularized via "Assign to campaign…", so it
+    // carries campaign provenance. Re-adding it through the Add-creator flow
+    // with a manual niche has no campaign backing it — after the write, a
+    // reload must see popularCampaignId gone, or the admin dropdown re-binds
+    // to a campaign that no longer derives the niche.
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    store.creators.set("pc-existing", {
+      id: "pc-existing",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: true,
+      popularNicheId: "cooking",
+      popularCampaignId: "camp-1",
+      popularRank: 5,
+      lastScrapedAt: null,
+      scrapeError: null,
+      videos: 0,
+    });
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    expect(result.alreadyExisted).toBe(true);
+    const row = store.creators.get("pc-existing")!;
+    expect(row.popularNicheId).toBe("fitness");
+    expect(row.popularCampaignId).toBeNull();
+    // The curated rank still survives the provenance clear.
+    expect(row.popularRank).toBe(5);
+  });
+
+  it("re-adding WITHOUT markPopular leaves existing popular state (incl. campaign provenance) untouched", async () => {
+    store.creators.set("pc-existing", {
+      id: "pc-existing",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: true,
+      popularNicheId: "cooking",
+      popularCampaignId: "camp-1",
+      popularRank: 5,
+      lastScrapedAt: null,
+      scrapeError: "old error",
+      videos: 0,
+    });
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+    });
+
+    expect(result.alreadyExisted).toBe(true);
+    const row = store.creators.get("pc-existing")!;
+    expect(row.isPopular).toBe(true);
+    expect(row.popularNicheId).toBe("cooking");
+    expect(row.popularCampaignId).toBe("camp-1");
+    expect(row.popularRank).toBe(5);
+    expect(row.scrapeError).toBeNull();
+  });
+
+  it("a brand-new creator added popular with no rank lands on 0 (nothing to preserve)", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    const result = await addPublicCreator({
+      handle: "newcreator",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    expect(result.alreadyExisted).toBe(false);
+    expect(result.creator.popularRank).toBe(0);
   });
 
   it("throws 'Niche not found' for an invalid niche id", async () => {

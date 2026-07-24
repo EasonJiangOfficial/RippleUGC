@@ -11,7 +11,7 @@ vi.mock("@/lib/site-settings", () => ({
   // Per-creator rails: resolveRailFacts consults the launch gate (real
   // launch-gate.ts reads this). Empty allowlist = every brand allowed.
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 
@@ -29,6 +29,13 @@ const mockPrisma = vi.hoisted(() => ({
   payCycle: {
     findUnique: vi.fn(),
     update: vi.fn(),
+  },
+  // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+  // maturityWindowDays override under the boundary lock. null/null here
+  // inherits the site default (CYCLE_ONLY, mocked above) — every existing
+  // test in this file stays byte-identical (no settlement row created).
+  campaign: {
+    findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
   },
   payCycleEntry: {
     findMany: vi.fn(),
@@ -49,6 +56,12 @@ const mockPrisma = vi.hoisted(() => ({
   payCycleFunding: {
     findUnique: vi.fn(),
     create: vi.fn(),
+  },
+  // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+  // exclusion check. No test in this file sets escrowEnabled on the `user`
+  // mock, so the escrow branch stays fully inert regardless of this value.
+  escrowReservation: {
+    findUnique: vi.fn(async () => null),
   },
   // F1: closePayCycle now routes to Connect only when the brand has a usable
   // ACTIVE funding source (brandHasUsableConnectFundingSource reads this).

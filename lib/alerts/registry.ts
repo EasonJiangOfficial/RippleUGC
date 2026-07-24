@@ -70,6 +70,24 @@ export const ALERT_SOURCES = {
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
   CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
+  // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
+  // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
+  // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
+  // mutates ledger state.
+  CRON_ESCROW_RECONCILE: "cron/escrow-reconcile",
+  // Cycle payout maturity window — nightly sweep (worker/index.ts) that
+  // recomputes the delta for PENDING PayCycleMaturitySettlement rows whose
+  // windowEndsAt has passed and flips them to READY/SKIPPED. Read + persist
+  // only — never moves money.
+  CRON_MATURITY_SETTLEMENT: "cron/maturity-settlement",
+  // Cycle payout maturity window — the brand-confirm settle action itself
+  // (lib/pay-cycle-service.ts's settleCycleMaturity, called from
+  // app/api/brand/pay-cycles/[id]/maturity-settle). Mirrors ESCROW_CYCLE_CLOSE's
+  // role for closePayCycle: files the MATURITY_SETTLEMENT_HELD warning when the
+  // escrow gate can't cover the recomputed top-up. Distinct from the CRON_*
+  // source above because this fires from a synchronous, brand-triggered action,
+  // never from the nightly sweep.
+  PAY_CYCLE_MATURITY_SETTLE: "pay-cycle/maturity-settle",
   // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
@@ -91,6 +109,27 @@ export const ALERT_SOURCES = {
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
   API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
+  // Escrow epic (U6) — the admin break-glass manual ledger adjustment tool
+  // (POST /api/admin/escrow/[brandId]/adjust). Every successful adjustment
+  // files an alert here (not just failures) — spec §4.4 requires "every
+  // adjustment alerts + is logged", since this is the one path that can move
+  // an escrow balance without a Stripe/Wise/PayPal event behind it.
+  API_ADMIN_ESCROW_ADJUST: "api/admin/escrow/[brandId]/adjust",
+  // U6 fast-follow (H12) — the second-approver workflow. An APPROVED
+  // proposal alerts through the SAME code as a direct adjustment
+  // (ESCROW_MANUAL_ADJUSTMENT, below) since it results in the exact same
+  // kind of ledger write; this source distinguishes "came from a proposal"
+  // in the alert feed's source column.
+  API_ADMIN_ESCROW_PROPOSAL_APPROVE: "api/admin/escrow/proposals/[proposalId]/approve",
+  // Freeze/unfreeze admin actions (drill-in page).
+  API_ADMIN_ESCROW_FREEZE: "api/admin/escrow/[brandId]/freeze",
+  API_ADMIN_ESCROW_UNFREEZE: "api/admin/escrow/[brandId]/unfreeze",
+  // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
+  // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
+  // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
+  // source/codes that don't exist yet. Added here as a minimal, additive
+  // deviation — flagged in the U2 build report.
+  API_BRAND_ESCROW_DEPOSIT: "api/brand/escrow/deposit",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
   PROVIDER_GROQ: "provider/groq",
@@ -99,6 +138,11 @@ export const ALERT_SOURCES = {
   INTERNAL_NOTIFICATIONS: "internal/notifications",
   INTERNAL_ALERTS: "internal/alerts",
   INTERNAL_PLAN_SYNC: "internal/plan-sync",
+  // Escrow epic (U3, spec §3.3/§4.5) — fired directly from closePayCycle's
+  // escrow branch (lib/pay-cycle-service.ts), mirroring how STRIPE_CONNECT_PAYOUTS
+  // / WISE_BATCH_PAYOUTS above are reused from the SAME call site rather than a
+  // worker file. Only ever fires for an escrow-enabled brand (User.escrowEnabled).
+  ESCROW_CYCLE_CLOSE: "escrow/cycle-close",
   // Anti-trial-recycle enforcement (lib/connected-account/trial-fingerprint.ts).
   // Platform-agnostic (called from every OAuth callback), so it gets its own
   // subsystem source rather than borrowing a per-platform OAuth source.
@@ -113,6 +157,10 @@ export const ALERT_SOURCES = {
   // boundaries (app/error.tsx, app/global-error.tsx).
   CLIENT_RUNTIME: "client/runtime",
   CLIENT_RENDER: "client/render",
+  // Escrow epic (U4) — the disbursement router (lib/escrow/disburse.ts +
+  // worker/escrow-disburse.ts) that pays creators out of Ripple-held
+  // balances for escrow-enabled brands.
+  ESCROW_DISBURSEMENT: "escrow/disbursement",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -254,6 +302,27 @@ export const ALERT_CODES = {
   // once the switch is turned back on). Alert-only so an operator knows a queued
   // batch was intentionally halted. Entity-scoped per cycle.
   WISE_BATCH_KILLED_BY_SWITCH: "WISE_BATCH_KILLED_BY_SWITCH",
+  // Escrow epic (U3, spec §3.3/§4.5) — an escrow-enabled brand's pay cycle close
+  // recomputed a positive owed total that EscrowAccount.availableCents can't
+  // cover (or the account is FROZEN / has never received a deposit). The cycle
+  // is set to PayCycleStatus.HELD instead of CLOSED — no Payment rows minted,
+  // no money moves. `context` carries { payCycleId, brandId, owedCents,
+  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN (not an
+  // operator failure — the fix is the brand funding their balance); entity-
+  // scoped per cycle so a repeated still-short retry dedupes to one row that
+  // just bumps occurrenceCount, and a later sufficient retry lets the NEXT
+  // distinct incident (a different cycle) file its own row.
+  ESCROW_CYCLE_HELD: "ESCROW_CYCLE_HELD",
+  // Cycle payout maturity window — settleCycleMaturity's escrow gate
+  // (evaluateMaturitySettlementGate) found a positive owedCents that the
+  // brand's EscrowAccount can't cover (or the account is FROZEN / missing).
+  // The settlement stays in its pre-settle status (no PayCycleMaturityPayment
+  // rows minted, no money moves) so the brand can retry after funding.
+  // `context` carries { payCycleId, settlementId, brandId, owedCents,
+  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN, same
+  // dedupe/occurrenceCount shape as ESCROW_CYCLE_HELD, entity-scoped per
+  // settlement.
+  MATURITY_SETTLEMENT_HELD: "MATURITY_SETTLEMENT_HELD",
   // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
   // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
   // errorCode transfer.insufficient_funds). No money moved; the Payment is marked
@@ -465,6 +534,74 @@ export const ALERT_CODES = {
   ANOMALY_INFLUX: "ANOMALY_INFLUX",
   ANOMALY_SPIKE: "ANOMALY_SPIKE",
   ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
+  // Escrow epic (U7) — daily reconciliation (spec §7 / §4.5). Money-adjacent:
+  // every one of these is alert-only, NEVER an auto-correction.
+  // (a) internal invariant sweep: an EscrowAccount's cached availableCents/
+  // reservedCents diverged from the replayed-from-ledger truth
+  // (lib/escrow/ledger.ts assertEscrowInvariant). CRITICAL — never auto-fixed.
+  ESCROW_LEDGER_DRIFT: "ESCROW_LEDGER_DRIFT",
+  // Treasury shortfall — INTENTIONALLY SHARED across two granularities (noted
+  // cross-unit, not a naming defect): (b) U7's daily reconciliation cron:
+  // Σ(brands' ledger obligation) drifted from Ripple's own physical
+  // Stripe+Wise balances beyond tolerance, `context` carries the aggregate
+  // per-rail breakdown, no entity scope (one row per day). AND U4's
+  // disbursement router: a SPECIFIC leg's RIPPLE-OWNED physical balance is
+  // SHORT of what that leg needs to pay right now, even though the escrow
+  // LEDGER says it's funded — the whole leg is held (no partial sends),
+  // `context` carries { rail, requiredCents, availableCents, reason },
+  // entity-scoped per (payCycleId, rail) so repeated ticks dedupe. Both are
+  // CRITICAL, owner-facing, and describe the same underlying failure mode
+  // (Ripple's real cash is short of the ledger's promise) at different
+  // points in time — U7 catches it on a daily sweep, U4 catches it live at
+  // the moment of send.
+  ESCROW_TREASURY_SHORT: "ESCROW_TREASURY_SHORT",
+  // (b) U7's treasury check could NOT be evaluated this run — a required
+  // rail's balance fetch failed (Stripe/Wise API error), so drift was
+  // deliberately NOT asserted either way (never silently green, never
+  // falsely CRITICAL).
+  ESCROW_TREASURY_CHECK_FAILED: "ESCROW_TREASURY_CHECK_FAILED",
+  // (c) reservation hygiene: an EscrowReservation has sat OPEN well past the
+  // same-day reserve-at-close/disburse window — a stuck/abandoned disbursement
+  // (kill switch left off, crashed job, or the cycle's campaign was deleted
+  // mid-flight — schema.prisma cascades the reservation row away in that case,
+  // so a still-existing OPEN row past the threshold is the observable signal).
+  // WARN — informational, no money moved.
+  ESCROW_RESERVATION_STALE: "ESCROW_RESERVATION_STALE",
+  // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
+  // because Ripple's platform credentials for that rail are not configured
+  // (missing env vars) — a clean, alerted HELD state, never a crash. Also
+  // covers PayPal's documented balance-unverifiable gap (see
+  // lib/escrow/treasury.ts). ERROR (operator-actionable, not yet a proven
+  // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
+  // { rail, reason }. Entity-scoped per (payCycleId, rail).
+  ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
+  // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
+  // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
+  // Always recorded (WARN — audited-but-expected, not a failure) so every
+  // out-of-band balance change is visible in the alert feed with its actor,
+  // amount, and reason. `context` carries { adminUserId, brandId,
+  // amountCents, reason, ledgerEntryId }.
+  ESCROW_MANUAL_ADJUSTMENT: "ESCROW_MANUAL_ADJUSTMENT",
+  // U6 fast-follow (H12) — an account's FROZEN/ACTIVE status flipped via the
+  // admin drill-in. `context` carries { adminUserId, brandId, reason }.
+  ESCROW_ACCOUNT_FREEZE_TOGGLED: "ESCROW_ACCOUNT_FREEZE_TOGGLED",
+  // Escrow epic U2 (deposit lifecycle) — see the ALERT_SOURCES.API_BRAND_ESCROW_DEPOSIT
+  // comment above for why these are added outside the spec's nominal U6 ownership
+  // of this file. Names match spec §4.5 exactly.
+  //
+  // A brand deposit (CARD dispute or ACH R01/late-return) failed pre-settlement,
+  // or reversed AFTER settlement. `context` carries the depositId + method +
+  // reversal kind so an operator can see exactly which top-up failed/reversed.
+  ESCROW_DEPOSIT_FAILED: "ESCROW_DEPOSIT_FAILED",
+  // A ledger bucket write was refused because it would have gone negative — the
+  // account was FROZEN instead (never let a bucket go negative). CRITICAL:
+  // needs an operator ADJUSTMENT + manual reconciliation.
+  ESCROW_NEGATIVE_GUARD: "ESCROW_NEGATIVE_GUARD",
+  // Scope addition (coordinator, U7 round 2): the hourly escrow-deposit-release
+  // cron's call to U2's releaseDueEscrowDeposits() threw. ERROR (not CRITICAL —
+  // self-healing: un-released deposits stay SETTLED_HELD and are retried next
+  // tick; already-committed releases before the failure are not lost).
+  ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

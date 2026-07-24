@@ -69,10 +69,16 @@ describe("Staff org parity — editor/VA auth is not plan-gated", () => {
     }
   });
 
-  it("pricing decide page separates Ultra managed from org staff seats", () => {
+  it("pricing decide page has no user-facing Ultra tier content at all (2026-07-23 purge)", () => {
+    // The former "Ultra managed" callout ("Not included — Ultra managed" +
+    // "Editor & VA team seats are org features…") and the whole "Ripple
+    // Ultra — managed / done-for-you" apply band were removed entirely
+    // (owner directive: no user-facing Ultra tier mentions), not merely
+    // reworded to separate them from org staff seats. A STRONGER form of
+    // this file's invariant now holds trivially: there is no Ultra copy
+    // left on this page to ever conflate with Editor/VA org seats.
     const src = readRepo("app/pricing/decide/page.tsx");
-    expect(src).toContain("Ultra managed");
-    expect(src).toContain("Editor &amp; VA team seats are org features");
+    expect(src).not.toMatch(/ultra/i);
     expect(src).not.toContain("Auto editing");
     expect(src).not.toContain("Auto scripting");
     expect(src).not.toMatch(/Auto warm-up[\s\S]*Ultra only/);

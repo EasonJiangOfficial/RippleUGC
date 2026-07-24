@@ -29,7 +29,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const {
   prismaMock,
   igScrapeMock,
-  igWebScrapeMock,
   tiktokScrapeMock,
   dailySyncQueueMock,
   enrichQueueMock,
@@ -53,7 +52,6 @@ const {
     },
   },
   igScrapeMock: vi.fn(),
-  igWebScrapeMock: vi.fn(),
   tiktokScrapeMock: vi.fn(),
   dailySyncQueueMock: {
     getRepeatableJobs: vi.fn(async () => []),
@@ -88,7 +86,6 @@ vi.mock("@/lib/redis-connection", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),

@@ -37,7 +37,7 @@ vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
   getWisePayoutsEnabled: vi.fn(async () => false),
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 
@@ -276,6 +276,15 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     creatorPayoutInfo: {
+      findUnique: vi.fn(async () => null),
+    },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by closePayCycle's
+    // era-mutual-exclusion check. This store never sets escrowEnabled on any
+    // user, so the escrow branch stays fully inert.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
       findUnique: vi.fn(async () => null),
     },
     progressLogEntry: {

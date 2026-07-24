@@ -45,7 +45,6 @@ vi.mock("@/lib/queue", () => ({
 }));
 vi.mock("@/lib/inspiration/ask", () => ({
   retrieveAskContext: retrieveAskContextMock,
-  ASK_NO_RESULTS_ANSWER: "no data answer",
 }));
 vi.mock("@/lib/inspiration/search", () => ({ MissingOpenAIKeyError }));
 // Audit P0-6: the route now applies a per-user rate limit. Stub it to always
@@ -203,27 +202,115 @@ describe("POST /api/inspiration/ask", () => {
     expect(jobData.askQueryId).toBe("q1");
     expect(jobData.question).toBe("What hooks work best?");
     expect(jobData.context.videoBlocks).toHaveLength(1);
+    // No links in this question — undefined, not an empty array, so the
+    // BullMQ payload stays byte-identical to before this feature.
+    expect(jobData.videoUrls).toBeUndefined();
+    expect(jobData.excessVideoLinkCount).toBeUndefined();
   });
 
-  it("resolves the row immediately with no job when retrieval finds nothing", async () => {
+  it("still enqueues the job — flagged corpusEmpty: true — when retrieval finds nothing and no link was pasted (2026-07-24 security-fix follow-up, verifier M1: no canned refusal)", async () => {
     requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
-    trendAskQueryCreateMock.mockResolvedValue({ id: "q2", status: "done" });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q2", status: "pending" });
 
     const res = await POST(makeReq({ question: "What hooks work best?" }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.status).toBe("done");
+    // Never a synchronous "done" — the agent answers via the normal worker
+    // job path, from trained knowledge + web research instead of a static
+    // refusal (owner's standing directive).
+    expect(body.status).toBe("pending");
     expect(body.citations).toEqual([]);
-    // No worker job — the "no data" answer is written synchronously.
-    expect(askQueueAddMock).not.toHaveBeenCalled();
     expect(trendAskQueryCreateMock).toHaveBeenCalledWith({
       data: {
         userId: "u1",
         question: "What hooks work best?",
-        answer: "no data answer",
-        status: "done",
+        status: "pending",
+        citations: [],
       },
+    });
+    expect(askQueueAddMock).toHaveBeenCalledTimes(1);
+    const [, jobData] = askQueueAddMock.mock.calls[0];
+    expect(jobData.askQueryId).toBe("q2");
+    // corpusEmpty tells the worker to thread ASK_EMPTY_CORPUS_NOTE into the
+    // prompt and force the generative (web-capable) tier.
+    expect(jobData.corpusEmpty).toBe(true);
+  });
+
+  it("does not set corpusEmpty on the happy path (corpus hits present)", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    retrieveAskContextMock.mockResolvedValue({
+      citations: [citation],
+      videoBlocks: ["[1] ..."],
+    });
+    trendAskQueryCreateMock.mockResolvedValue({ id: "q1", status: "pending" });
+
+    await POST(makeReq({ question: "What hooks work best?" }));
+
+    const [, jobData] = askQueueAddMock.mock.calls[0];
+    // undefined, not false — keeps the BullMQ payload byte-identical to
+    // before this feature in the non-empty-corpus case.
+    expect(jobData.corpusEmpty).toBeUndefined();
+  });
+
+  describe("user-provided video links (owner: not limited to the corpus)", () => {
+    it("still enqueues a job when a video link is pasted, even with zero corpus hits", async () => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q3", status: "pending" });
+
+      const question =
+        "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?";
+      const res = await POST(makeReq({ question }));
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.status).toBe("pending");
+      // No corpus hits, so no citations — but the job was still enqueued.
+      expect(askQueueAddMock).toHaveBeenCalledTimes(1);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toEqual([
+        "https://www.tiktok.com/@user/video/7123456789012345678",
+      ]);
+      expect(jobData.excessVideoLinkCount).toBeUndefined();
+    });
+
+    it("caps at 5 links and reports the rest as excessVideoLinkCount", async () => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q4", status: "pending" });
+
+      const urls = Array.from(
+        { length: 7 },
+        (_, i) => `https://www.tiktok.com/@user/video/${1000 + i}`,
+      );
+      const res = await POST(makeReq({ question: `Compare these: ${urls.join(" ")}` }));
+
+      expect(res.status).toBe(200);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toHaveLength(5);
+      expect(jobData.excessVideoLinkCount).toBe(2);
+    });
+
+    it("a video link with no corpus hits still creates a citable row (not a synchronous done/answer row) and does not flag corpusEmpty", async () => {
+      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q5", status: "pending" });
+
+      await POST(
+        makeReq({ question: "https://youtu.be/dQw4w9WgXcQ what's the hook?" }),
+      );
+
+      // Row is created pending, with no synchronous `answer` field — the
+      // worker job path runs instead, exactly the fix for the owner's
+      // "shouldn't be limited to the corpus" complaint. A pasted link means
+      // the corpus isn't the only source, so corpusEmpty must NOT be set
+      // even though there were zero corpus hits.
+      const createCall = trendAskQueryCreateMock.mock.calls[0][0];
+      expect(createCall.data.status).toBe("pending");
+      expect(createCall.data.answer).toBeUndefined();
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.corpusEmpty).toBeUndefined();
     });
   });
 

@@ -43,10 +43,18 @@ export interface PayNowPaymentRecord {
   } | null;
 }
 
+/** Which payout rail this modal drives. A PAYMENT posts to the per-Payment
+ * payout routes; a MATURITY_PAYMENT posts to the dedicated maturity-window
+ * payout routes (app/api/brand/maturity-payments/[id]/payout/*). The load flow
+ * (creator payout-info + integrations) is identical for both. */
+export type PayNowKind = "PAYMENT" | "MATURITY_PAYMENT";
+
 interface PayNowModalProps {
   payment: PayNowPaymentRecord | null;
   onClose: () => void;
   onPaid: () => void;
+  /** Defaults to PAYMENT for existing callers. */
+  kind?: PayNowKind;
 }
 
 interface CreatorPayoutInfo {
@@ -128,7 +136,7 @@ function recipientDetails(info: CreatorPayoutInfo): string {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
+export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayNowModalProps) => {
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
@@ -234,10 +242,12 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
     const payoutInfo = state.kind === "ready" ? state.payoutInfo : state.payoutInfo;
     setState({ kind: "sending", method });
     try {
-      const path =
-        method === "PAYPAL"
-          ? `/api/brand/payments/${payment.id}/payout/paypal`
-          : `/api/brand/payments/${payment.id}/payout/wise`;
+      // Route to the per-Payment or the dedicated maturity-window payout routes.
+      const base =
+        kind === "MATURITY_PAYMENT"
+          ? `/api/brand/maturity-payments/${payment.id}/payout`
+          : `/api/brand/payments/${payment.id}/payout`;
+      const path = method === "PAYPAL" ? `${base}/paypal` : `${base}/wise`;
       const res = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -301,6 +311,7 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
           <ModalBody
             payment={payment}
             state={state}
+            kind={kind}
             remindLoading={remindLoading}
             onClose={handleClose}
             onSend={handleSend}
@@ -318,6 +329,7 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
 interface ModalBodyProps {
   payment: PayNowPaymentRecord;
   state: ModalState;
+  kind: PayNowKind;
   remindLoading: boolean;
   onClose: () => void;
   onSend: () => void;
@@ -328,6 +340,7 @@ interface ModalBodyProps {
 function ModalBody({
   payment,
   state,
+  kind,
   remindLoading,
   onClose,
   onSend,
@@ -398,6 +411,7 @@ function ModalBody({
       {state.kind === "ready" && (
         <ReadyBody
           method={state.method}
+          kind={kind}
           payoutInfo={state.payoutInfo}
           amount={payment.amount}
           currency={payment.currency}
@@ -409,6 +423,7 @@ function ModalBody({
       {state.kind === "sending" && (
         <ReadyBody
           method={state.method}
+          kind={kind}
           payoutInfo={null}
           amount={payment.amount}
           currency={payment.currency}
@@ -425,6 +440,7 @@ function ModalBody({
           </div>
           <ReadyBody
             method={state.method}
+            kind={kind}
             payoutInfo={state.payoutInfo}
             amount={payment.amount}
             currency={payment.currency}
@@ -565,6 +581,7 @@ function MissingIntegrationBody({
 
 function ReadyBody({
   method,
+  kind,
   payoutInfo,
   amount,
   currency,
@@ -574,6 +591,7 @@ function ReadyBody({
   retryLabel,
 }: {
   method: "PAYPAL" | "WISE";
+  kind: PayNowKind;
   payoutInfo: CreatorPayoutInfo | null;
   amount: number;
   currency: string;
@@ -607,8 +625,9 @@ function ReadyBody({
       </div>
 
       <p className="mb-4 text-xs text-themed-dim leading-relaxed">
-        Funds come from your {methodLabel(method)} account. Ripple never
-        holds funds.
+        {kind === "MATURITY_PAYMENT"
+          ? `Maturity-window top-up for a closed pay cycle, paid via ${methodLabel(method)}. Escrow-backed cycles are funded from Ripple's treasury; otherwise funds come from your ${methodLabel(method)} account.`
+          : `Funds come from your ${methodLabel(method)} account. Ripple never holds funds.`}
       </p>
 
       <div className="flex items-center justify-end gap-2">

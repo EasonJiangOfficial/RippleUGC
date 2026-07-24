@@ -417,3 +417,97 @@ describe("PATCH /api/brand/campaign — stack 2: counting rules + retainer", () 
     expect("retainerAmount" in data).toBe(false);
   });
 });
+
+describe("PATCH /api/brand/campaign — stack 3: cycle payout maturity window", () => {
+  it("accepts cyclePayoutMode MATURITY_WINDOW + maturityWindowDays 21, persists both, and PROPAGATES them to replicas", async () => {
+    const res = await PATCH(
+      patchReq({ cyclePayoutMode: "MATURITY_WINDOW", maturityWindowDays: 21 }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          cyclePayoutMode: "MATURITY_WINDOW",
+          maturityWindowDays: 21,
+        }),
+      }),
+    );
+    // Replica propagation: the pay-cycle engine resolves these from the
+    // brand's master campaign, but a stale replica would misinform any
+    // future creator-side surface (same rationale as viewFreezeDays above).
+    expect(mocks.prisma.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          cyclePayoutMode: "MATURITY_WINDOW",
+          maturityWindowDays: 21,
+        }),
+      }),
+    );
+  });
+
+  it("accepts cyclePayoutMode CYCLE_ONLY (brand turns the maturity window off, tracking window is only the cycle)", async () => {
+    const res = await PATCH(patchReq({ cyclePayoutMode: "CYCLE_ONLY" }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ cyclePayoutMode: "CYCLE_ONLY" }),
+      }),
+    );
+  });
+
+  it("accepts null for both fields (inherit the platform default) and persists null, not omission", async () => {
+    const res = await PATCH(
+      patchReq({ cyclePayoutMode: null, maturityWindowDays: null }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.campaign.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          cyclePayoutMode: null,
+          maturityWindowDays: null,
+        }),
+      }),
+    );
+  });
+
+  it("rejects an unrecognized cyclePayoutMode value with 400", async () => {
+    const res = await PATCH(patchReq({ cyclePayoutMode: "SOMETHING_ELSE" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [0, "below the 1-day floor"],
+    [366, "above the 365-day admin bound"],
+    [14.5, "non-integer"],
+  ])("rejects maturityWindowDays %s (%s) with 400", async (days) => {
+    const res = await PATCH(patchReq({ maturityWindowDays: days }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("a save touching stack-3 fields fires the pay-change creator notification (PAY_KEYS membership)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      { userId: "creator-1", user: { emailOnCampaignUpdates: true } },
+    ]);
+    mocks.prisma.campaign.updateMany.mockResolvedValue({ count: 1 });
+    const res = await PATCH(patchReq({ maturityWindowDays: 30 }));
+    expect(res.status).toBe(200);
+    // findMany is called twice when a pay-key changes: once for propagation
+    // (no name change → updateMany path) and once for the notify-recipients
+    // lookup — both reads use the same brandId/replica-scoped where clause.
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ brandId: BRAND_ID }),
+      }),
+    );
+  });
+
+  it("a save NOT touching stack-3 fields never writes them (regression pin)", async () => {
+    const res = await PATCH(patchReq({ paymentPerVideo: 30 }));
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect("cyclePayoutMode" in data).toBe(false);
+    expect("maturityWindowDays" in data).toBe(false);
+  });
+});

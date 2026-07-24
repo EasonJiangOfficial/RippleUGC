@@ -101,6 +101,19 @@ export interface PopularCreator {
   popularNicheId: string | null;
   popularRank: number;
   videoCount: number;
+  /**
+   * True when the creator has ZERO videos posted within the recency window
+   * (POPULAR_VIDEO_RECENCY_DAYS) but DOES have older videos — `videoCount`
+   * and `topVideos` were backfilled from the creator's all-time top-viewed
+   * videos instead of the (empty) recent set, so the card never renders as a
+   * broken-looking empty shell. Recency doesn't matter on this card (owner
+   * ruling 2026-07-24 — a Creator Card is for inspiration, not freshness), so
+   * the UI surfaces this only as neutral hover metadata, never a visible
+   * warning. False both for creators with ≥1 recent video (no fallback
+   * needed) AND for creators with zero videos ever (there is nothing to fall
+   * back to, so it's a genuine empty state, not staleness).
+   */
+  recencyFallback: boolean;
   topVideos: Array<{
     id: string;
     thumbnailUrl: string | null;
@@ -109,6 +122,9 @@ export interface PopularCreator {
     likeCount: number;
   }>;
 }
+
+/** Trimmed video shape shared by the recency-window and all-time paths. */
+type PopularVideoPreview = PopularCreator["topVideos"][number];
 
 // ─── Read ───────────────────────────────────────────────────────────────────
 
@@ -131,6 +147,15 @@ export interface PopularCreator {
  * (most commonly two rows both sitting at maxVideoViews = 0, e.g. freshly
  * reconciled auto rows not yet scraped) — this preserves today's admin-rank
  * behavior for that case instead of falling back to arbitrary DB order.
+ *
+ * Cards must never render as an empty shell just because a creator's recent
+ * catalog is thin: when the recency window yields zero videos for a creator
+ * but they DO have an all-time back catalog, we fall back to their all-time
+ * top 3 (by viewCount) + all-time count instead — see `recencyFallback` on
+ * {@link PopularCreator}. The fallback data for every empty-window creator is
+ * fetched in a SINGLE batched query (see `fetchAllTimeTopVideos`), never one
+ * query per creator, so a page full of dormant creators doesn't turn into an
+ * N+1.
  */
 export async function listPopularCreators(
   nicheId?: string,
@@ -148,7 +173,8 @@ export async function listPopularCreators(
     ],
     include: {
       // Count only videos within the recency window so the card's video count
-      // matches the previews shown below it.
+      // matches the previews shown below it — UNLESS the window is empty, in
+      // which case we backfill from the all-time query below.
       _count: { select: { videos: { where: recentOnly } } },
       videos: {
         where: recentOnly,
@@ -165,21 +191,88 @@ export async function listPopularCreators(
     },
   });
 
-  return creators.map((c) => ({
-    id: c.id,
-    // Safe narrow: PublicCreator rows are created only by the inspiration
-    // scrape pipeline (RapidAPI / yt-dlp), which supports IG/TikTok/YouTube
-    // exclusively — FACEBOOK exists only on ConnectedAccount.
-    platform: c.platform as PopularCreator["platform"],
-    username: c.username,
-    displayName: c.displayName,
-    profilePicUrl: c.profilePicUrl,
-    followerCount: c.followerCount,
-    popularNicheId: c.popularNicheId,
-    popularRank: c.popularRank,
-    videoCount: c._count.videos,
-    topVideos: c.videos,
-  }));
+  const emptyWindowIds = creators
+    .filter((c) => c._count.videos === 0)
+    .map((c) => c.id);
+  const allTimeByCreator = emptyWindowIds.length
+    ? await fetchAllTimeTopVideos(emptyWindowIds)
+    : new Map<string, { count: number; topVideos: PopularVideoPreview[] }>();
+
+  return creators.map((c) => {
+    const allTime = c._count.videos === 0 ? allTimeByCreator.get(c.id) : undefined;
+    // Only treat it as a fallback when the all-time catalog actually has
+    // something to show — a creator with truly zero videos ever stays a
+    // plain (non-flagged) zero, not a "stale" state.
+    const useFallback = !!allTime && allTime.count > 0;
+
+    return {
+      id: c.id,
+      // Safe narrow: PublicCreator rows are created only by the inspiration
+      // scrape pipeline (RapidAPI / yt-dlp), which supports IG/TikTok/YouTube
+      // exclusively — FACEBOOK exists only on ConnectedAccount.
+      platform: c.platform as PopularCreator["platform"],
+      username: c.username,
+      displayName: c.displayName,
+      profilePicUrl: c.profilePicUrl,
+      followerCount: c.followerCount,
+      popularNicheId: c.popularNicheId,
+      popularRank: c.popularRank,
+      videoCount: useFallback ? allTime!.count : c._count.videos,
+      recencyFallback: useFallback,
+      topVideos: useFallback ? allTime!.topVideos : c.videos,
+    };
+  });
+}
+
+/**
+ * Batched all-time (no recency filter) top-3-by-viewCount + total count per
+ * creator, for exactly the creators whose recency window came back empty.
+ *
+ * ONE `findMany` for the whole batch — ordered by viewCount desc so grouping
+ * by creatorId in JS preserves each creator's videos in rank order, which
+ * lets us derive BOTH the top-3 slice and the all-time count from a single
+ * pass without a second query. This scales with the number of empty-window
+ * creators, never with the total popular-creator list, so it stays a fixed
+ * ~1 extra query regardless of how many cards need the fallback.
+ */
+async function fetchAllTimeTopVideos(
+  creatorIds: string[],
+): Promise<Map<string, { count: number; topVideos: PopularVideoPreview[] }>> {
+  const videos = await prisma.publicCreatorVideo.findMany({
+    where: { creatorId: { in: creatorIds } },
+    orderBy: { viewCount: "desc" },
+    select: {
+      id: true,
+      creatorId: true,
+      thumbnailUrl: true,
+      postUrl: true,
+      viewCount: true,
+      likeCount: true,
+    },
+  });
+
+  const byCreator = new Map<
+    string,
+    { count: number; topVideos: PopularVideoPreview[] }
+  >();
+  for (const v of videos) {
+    let entry = byCreator.get(v.creatorId);
+    if (!entry) {
+      entry = { count: 0, topVideos: [] };
+      byCreator.set(v.creatorId, entry);
+    }
+    entry.count += 1;
+    if (entry.topVideos.length < 3) {
+      entry.topVideos.push({
+        id: v.id,
+        thumbnailUrl: v.thumbnailUrl,
+        postUrl: v.postUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+      });
+    }
+  }
+  return byCreator;
 }
 
 /**
@@ -316,7 +409,17 @@ export async function setCreatorPopular(input: SetPopularInput) {
           isPopular: true,
           popularNicheId: nicheId,
           popularCampaignId: campaignId,
-          popularRank: input.popularRank ?? 0,
+          // `?? undefined` (not `?? 0`): neither UI path that reaches here —
+          // the manual niche pick nor the "Assign to campaign…" shortcut —
+          // ever sends popularRank, so defaulting to 0 would silently reset a
+          // curated rank on every niche/campaign edit. `undefined` tells
+          // Prisma to omit the column from the UPDATE entirely, leaving
+          // whatever rank was already there untouched. A caller that DOES
+          // pass popularRank explicitly still wins, same as before. Fresh
+          // popularizations still land on 0 — the column's own schema
+          // default (see prisma/schema.prisma) — since this is only ever an
+          // UPDATE on an existing row (never a create).
+          popularRank: input.popularRank ?? undefined,
           excludedByAdmin: false,
         }
       : {
@@ -477,12 +580,37 @@ export async function addPublicCreator(
     select: { id: true },
   });
 
-  const popularPatch = input.markPopular
+  const popularPatchBase = input.markPopular
     ? {
         isPopular: true as const,
         popularNicheId: input.popularNicheId ?? null,
-        popularRank: input.popularRank ?? 0,
+        // The Add-creator flow is always a direct/manual niche pick — no
+        // campaign backs it — so it clears campaign provenance, the same
+        // invariant as setCreatorPopular's manual path. Without this, re-
+        // adding a creator that was previously "Assign to campaign…"-ed
+        // keeps a stale popularCampaignId whose campaign no longer derives
+        // the niche, and the admin dropdown re-binds to the wrong campaign
+        // after reload. (On the create branch this is the column's default
+        // anyway — a fresh row has no provenance to clear.)
+        popularCampaignId: null,
       }
+    : {};
+
+  // popularRank needs different fallbacks for CREATE vs UPDATE, same
+  // invariant fixed in setCreatorPopular (see its matching comment): a
+  // brand-new row has no
+  // curated rank to protect, so an omitted rank lands on an effective 0
+  // (also the column's own schema default). Re-adding an EXISTING creator
+  // through this URL/handle "Add creator" flow, though, must not clobber a
+  // curated nonzero rank just because the admin didn't type one in — so the
+  // update branch uses `?? undefined`, which Prisma omits from the UPDATE
+  // entirely, leaving whatever rank was already on the row untouched. An
+  // explicit popularRank in the input still wins in both branches.
+  const createPopularPatch = input.markPopular
+    ? { ...popularPatchBase, popularRank: input.popularRank ?? 0 }
+    : {};
+  const updatePopularPatch = input.markPopular
+    ? { ...popularPatchBase, popularRank: input.popularRank ?? undefined }
     : {};
 
   const creator = await prisma.publicCreator.upsert({
@@ -495,13 +623,13 @@ export async function addPublicCreator(
     create: {
       platform: parsed.platform,
       username: parsed.handle,
-      ...popularPatch,
+      ...createPopularPatch,
     },
     update: {
       // Clear stale errors so the row doesn't keep displaying a failed status
       // when an admin re-adds it; the next scrape will populate fresh values.
       scrapeError: null,
-      ...popularPatch,
+      ...updatePopularPatch,
     },
     select: {
       id: true,

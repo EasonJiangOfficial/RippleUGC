@@ -1,9 +1,14 @@
 /**
  * Continuous niche ingestion — layer 1 of the LightReel-style pipeline.
  *
- * `ingestNiche` discovers trending TikTok + Instagram videos for one Niche
- * (by hashtag), upserts each into `TrendVideo`, and appends a
- * `TrendVideoMetric` timeseries sample so velocity can be computed later.
+ * `ingestNiche` discovers trending TikTok videos for one Niche (by hashtag),
+ * upserts each into `TrendVideo`, and appends a `TrendVideoMetric` timeseries
+ * sample so velocity can be computed later.
+ *
+ * Instagram hashtag discovery (discoverInstagramByHashtag) was removed along
+ * with the IPRoyal residential proxy it depended on to get past IG's bot
+ * detection — see lib/scrape/hashtag-discovery.ts's module doc. Niche
+ * ingestion is TikTok-only until a proxy-free IG discovery provider exists.
  *
  * Upsert keying is `[platform, platformVideoId]` — a video re-discovered on a
  * later refresh updates its engagement counts and gets a fresh metric row,
@@ -14,7 +19,6 @@ import type { Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   discoverTikTokByHashtag,
-  discoverInstagramByHashtag,
   hashtagsForNiche,
   type DiscoveredVideo,
 } from "@/lib/scrape/hashtag-discovery";
@@ -83,14 +87,12 @@ export async function ingestNiche(
     const remaining = maxVideos - discovered.length;
     const perTag = Math.min(PER_HASHTAG_LIMIT, remaining);
 
-    const [tiktok, instagram] = await Promise.allSettled([
+    const [tiktok] = await Promise.allSettled([
       discoverTikTokByHashtag(tag, perTag),
-      discoverInstagramByHashtag(tag, perTag),
     ]);
 
     for (const [platform, settled] of [
       ["TIKTOK", tiktok],
-      ["INSTAGRAM", instagram],
     ] as const) {
       if (settled.status === "rejected") {
         result.errors.push(

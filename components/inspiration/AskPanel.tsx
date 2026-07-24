@@ -1,6 +1,16 @@
 "use client";
 
-import { useState, useRef, useEffect, Fragment, useCallback } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  Fragment,
+  useCallback,
+  Children,
+  isValidElement,
+  cloneElement,
+} from "react";
+import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
@@ -12,22 +22,32 @@ import {
   Trash2,
   X,
   ChevronDown,
+  Copy,
+  Check,
 } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import type { Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 import { CitationCard } from "./CitationCard";
+import { AskPanelFullPage } from "./AskPanelFullPage";
 import type { AskCitation } from "@/lib/inspiration/ask";
 // Imported from the leaf module (not "@/lib/inspiration/ask", which pulls in
 // "@/lib/prisma") so this client component doesn't ship Prisma to the
 // browser. See lib/inspiration/ask-citations.ts.
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 
-interface ChatTurn {
+// Exported so AskPanelFullPage (the ChatGPT/Claude-style takeover rendered
+// when the console expands) can share these shapes and constants verbatim
+// instead of redeclaring or forking them.
+export interface ChatTurn {
   role: "user" | "assistant";
   text: string;
   citations?: AskCitation[];
 }
 
 /** A single past ask as returned by GET /api/inspiration/ask. */
-interface HistoryItem {
+export interface HistoryItem {
   id: string;
   question: string;
   answer: string | null;
@@ -40,7 +60,7 @@ interface HistoryListResponse {
   nextCursor: string | null;
 }
 
-const SUGGESTIONS = [
+export const SUGGESTIONS = [
   "What hooks are working best right now?",
   "Show me trending product unboxing videos",
   "What formats are rising this week?",
@@ -78,7 +98,7 @@ interface AskEntryResponse extends AskPollResponse {
 }
 
 /** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
-function relativeTime(iso: string): string {
+export function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const seconds = Math.floor(diff / 1000);
   if (seconds < 60) return "just now";
@@ -125,6 +145,14 @@ export function AskPanel() {
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
+  // Full-page chat takeover — focusing the composer expands the console into
+  // a ChatGPT/Claude-style full-page experience (see AskPanelFullPage).
+  // `activeThreadId` highlights the loaded thread in the full-page sidebar;
+  // it tracks the same turns/history state the inline console already owns,
+  // so collapsing back to inline restores everything exactly as it was.
+  const [expanded, setExpanded] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -137,6 +165,24 @@ export function AskPanel() {
     setHistoryOpen(true);
     if (historyItems.length > 0) return; // already loaded
     await loadHistoryPage();
+  }
+
+  /** Reset to a blank conversation — shared by the inline "New question"
+   *  button and the full-page sidebar's "New chat" button. */
+  function startNewChat() {
+    setTurns([]);
+    setError(null);
+    setActiveThreadId(null);
+  }
+
+  /** Focusing the composer expands into full-page mode. Lazily loads the
+   *  first page of history (same guard as `openHistory`) so the sidebar
+   *  isn't empty on first expand. */
+  function expandToFullPage() {
+    setExpanded(true);
+    if (historyItems.length === 0 && !historyLoading) {
+      loadHistoryPage();
+    }
   }
 
   async function loadHistoryPage(cursor?: string) {
@@ -182,6 +228,7 @@ export function AskPanel() {
   async function loadHistoryEntry(item: HistoryItem) {
     setHistoryOpen(false);
     setError(null);
+    setActiveThreadId(item.id);
     const assistantText = item.answer ?? "";
     setTurns([
       { role: "user", text: item.question },
@@ -250,6 +297,7 @@ export function AskPanel() {
       if (!startRes.ok) {
         throw new Error(start?.error ?? "The assistant could not respond.");
       }
+      setActiveThreadId(start.id);
 
       // 2. Poll for the grounded answer (unless it resolved synchronously).
       const result =
@@ -301,6 +349,13 @@ export function AskPanel() {
 
   return (
     <section aria-labelledby="ask-heading">
+      {/* Inline console — hidden (not unmounted-from-DOM via early return,
+          just not rendered) while the full-page takeover is open, so there
+          is exactly one composer/history UI live at a time. Collapsing
+          re-renders this exact tree from the same shared state, which is
+          how "restores inline state exactly as it was" falls out for free. */}
+      {!expanded && (
+        <>
       {/* Hero console — accent-edged surface that sets it apart from the
           standard content sections below. */}
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
@@ -364,10 +419,7 @@ export function AskPanel() {
               {turns.length > 0 && !loading && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setTurns([]);
-                    setError(null);
-                  }}
+                  onClick={startNewChat}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -562,6 +614,7 @@ export function AskPanel() {
                 id="ask-input"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onFocus={expandToFullPage}
                 placeholder="Ask about hooks, formats, creators, or what's trending…"
                 disabled={loading}
                 className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
@@ -605,16 +658,43 @@ export function AskPanel() {
           </form>
         </div>
       </div>
+        </>
+      )}
+
+      <AskPanelFullPage
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        turns={turns}
+        loading={loading}
+        error={error}
+        input={input}
+        onInputChange={setInput}
+        onSubmit={submit}
+        onNewChat={startNewChat}
+        historyItems={historyItems}
+        historyLoading={historyLoading}
+        historyError={historyError}
+        historyNextCursor={historyNextCursor}
+        activeThreadId={activeThreadId}
+        onSelectHistoryItem={loadHistoryEntry}
+        onDeleteHistoryItem={deleteHistoryItem}
+        onLoadMoreHistory={() => loadHistoryPage(historyNextCursor ?? undefined)}
+      />
     </section>
   );
 }
 
 /**
- * Renders the assistant answer text with inline [N] markers converted to
- * clickable mini-anchors that scroll the matching citation card into view,
- * followed by a horizontal rail of citation cards.
+ * Renders the assistant answer as markdown (headings, bold/italic, lists,
+ * code, tables, etc — react-markdown, no rehype-raw so raw HTML never passes
+ * through) with inline [N] markers converted to clickable mini-anchors that
+ * scroll the matching citation card into view, followed by a horizontal rail
+ * of citation cards.
+ *
+ * Exported so AskPanelFullPage reuses this verbatim for the full-page thread
+ * — the exact same answer + Sources carousel rendering, not a fork of it.
  */
-function AnswerWithCitations({
+export function AnswerWithCitations({
   text,
   citations,
 }: {
@@ -637,15 +717,24 @@ function AnswerWithCitations({
 
   return (
     <>
-      <div className="whitespace-pre-line rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed">
-        {renderInlineCitations(text, indexSet, scrollToCitation)}
+      <div className="askpanel-markdown rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkBreaks]}
+          components={citationComponents(indexSet, scrollToCitation)}
+        >
+          {text}
+        </ReactMarkdown>
       </div>
       {citations.length > 0 && (
         <div>
           <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
             Sources
           </p>
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          {/* items-start: cards size to their own content instead of the
+              flex row's default stretch, which used to force a short
+              format/creator card to match a tall video-thumbnail card's
+              height — leaving dead space below its content. */}
+          <div className="flex items-start gap-2 overflow-x-auto pb-1">
             {citations.map((c) => (
               <CitationCard
                 key={`${c.kind}-${c.index}`}
@@ -661,16 +750,18 @@ function AnswerWithCitations({
 }
 
 /**
- * Walk `text`, replacing every `[N]` that maps to a known citation with a
- * clickable mini-anchor button. Unknown indexes pass through as plain text so
- * the agent can still write `[1] [2]` literals without breaking anything.
+ * Split a plain-text string, replacing every `[N]` that maps to a known
+ * citation with a clickable mini-anchor button. Unknown indexes pass through
+ * as plain text so the agent can still write `[1] [2]` literals without
+ * breaking anything.
  */
-function renderInlineCitations(
+function splitCitations(
   text: string,
   indexSet: Set<number>,
   onClick: (index: number) => void,
-): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
+  keyPrefix: string,
+): ReactNode[] {
+  const out: ReactNode[] = [];
   const regex = /\[(\d+)\]/g;
   let lastEnd = 0;
   let key = 0;
@@ -679,13 +770,13 @@ function renderInlineCitations(
     const idx = Number(m[1]);
     if (m.index > lastEnd) {
       out.push(
-        <Fragment key={`t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
+        <Fragment key={`${keyPrefix}-t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
       );
     }
     if (indexSet.has(idx)) {
       out.push(
         <button
-          key={`c-${key++}`}
+          key={`${keyPrefix}-c-${key++}`}
           type="button"
           onClick={() => onClick(idx)}
           className="mx-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-semibold text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
@@ -696,12 +787,273 @@ function renderInlineCitations(
       );
     } else {
       // Unknown index — render as-is so the agent's literal text is preserved.
-      out.push(<Fragment key={`u-${key++}`}>{m[0]}</Fragment>);
+      out.push(<Fragment key={`${keyPrefix}-u-${key++}`}>{m[0]}</Fragment>);
     }
     lastEnd = regex.lastIndex;
   }
   if (lastEnd < text.length) {
-    out.push(<Fragment key={`t-${key++}`}>{text.slice(lastEnd)}</Fragment>);
+    out.push(<Fragment key={`${keyPrefix}-t-${key++}`}>{text.slice(lastEnd)}</Fragment>);
   }
   return out;
+}
+
+/**
+ * Recursively walk a React children tree — as produced by react-markdown's
+ * per-tag component overrides below — applying `splitCitations` to every
+ * plain-string child found at any depth, so a `[3]` still resolves to a
+ * clickable anchor even nested inside **bold**, a list item, or a table
+ * cell. Non-string children (nested elements) are cloned with their own
+ * children recursively processed; anything else (numbers, null, etc)
+ * passes through untouched.
+ *
+ * Not applied to `code`/`pre` (see citationComponents) — a citation marker
+ * inside a code block is source text, not prose, and converting it would be
+ * semantically wrong.
+ */
+function withCitations(
+  children: ReactNode,
+  indexSet: Set<number>,
+  onClick: (index: number) => void,
+  keyPrefix: string,
+): ReactNode {
+  return Children.map(children, (child, i) => {
+    if (typeof child === "string") {
+      return splitCitations(child, indexSet, onClick, `${keyPrefix}-${i}`);
+    }
+    if (isValidElement<{ children?: ReactNode }>(child)) {
+      if (child.props.children === undefined) return child;
+      return cloneElement(child, {
+        children: withCitations(child.props.children, indexSet, onClick, `${keyPrefix}-${i}`),
+      });
+    }
+    return child;
+  });
+}
+
+/**
+ * Recursively collect the literal text of a hast node tree — used to pull a
+ * fenced code block's raw text out for the copy bubble. Reads straight from
+ * the node react-markdown hands the `pre` component (passNode is on by
+ * default — see react-markdown/lib/index.js), not the rendered React output,
+ * so it works whether or not the fence carries a `language-*` tag and is
+ * robust to any future rehype plugin splitting the text into multiple nodes
+ * (e.g. syntax highlighting): it just concatenates every text leaf found.
+ */
+function hastText(node: unknown): string {
+  if (node == null || typeof node !== "object") return "";
+  const n = node as { type?: string; value?: unknown; children?: unknown[] };
+  if (n.type === "text" && typeof n.value === "string") return n.value;
+  if (Array.isArray(n.children)) return n.children.map(hastText).join("");
+  return "";
+}
+
+/**
+ * Copy `text` to the clipboard. Prefers the async Clipboard API; falls back
+ * to the classic hidden-textarea + `execCommand("copy")` trick for browsers
+ * or contexts (e.g. non-HTTPS, permission-denied) where `navigator.clipboard`
+ * is unavailable or rejects. Returns whether the copy actually succeeded so
+ * the caller can decide whether to show "Copied".
+ */
+async function copyPlainText(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to the legacy fallback below.
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** How long the "Copied" state shows before reverting to "Copy". */
+const COPY_RESET_MS = 2000;
+
+/**
+ * Floating "Copy" pill rendered top-right of every fenced code block (see
+ * the `pre` override in `citationComponents`) — one click copies the whole
+ * block's raw text, flips to "Copied" for `COPY_RESET_MS`, then reverts.
+ * Absolutely positioned inside the block's `relative` wrapper; the `pre`
+ * element reserves matching right-padding so the pill never overlaps a
+ * short one-line script.
+ */
+function CodeBlockCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const resetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimeoutRef.current) clearTimeout(resetTimeoutRef.current);
+    };
+  }, []);
+
+  async function handleClick() {
+    const ok = await copyPlainText(text);
+    if (!ok) return;
+    setCopied(true);
+    if (resetTimeoutRef.current) clearTimeout(resetTimeoutRef.current);
+    resetTimeoutRef.current = setTimeout(() => setCopied(false), COPY_RESET_MS);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted shadow-sm transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3" aria-hidden />
+          Copied
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3" aria-hidden />
+          Copy
+        </>
+      )}
+    </button>
+  );
+}
+
+/**
+ * react-markdown `components` overrides: styles every markdown construct to
+ * match the existing answer-bubble type scale (no @tailwindcss/typography
+ * plugin in this repo, so each tag gets its own Tailwind utility classes),
+ * and routes every tag's children through `withCitations` so [N] anchors
+ * keep working inside markdown — except `code`/`pre`, whose contents render
+ * verbatim.
+ */
+function citationComponents(
+  indexSet: Set<number>,
+  onClick: (index: number) => void,
+): Components {
+  const wrap = (children: ReactNode, keyPrefix: string) =>
+    withCitations(children, indexSet, onClick, keyPrefix);
+
+  return {
+    p: ({ children }) => <p className="mb-2 leading-relaxed last:mb-0">{wrap(children, "p")}</p>,
+    ul: ({ children }) => (
+      <ul className="mb-2 ml-4 list-disc space-y-0.5 last:mb-0">{children}</ul>
+    ),
+    ol: ({ children }) => (
+      <ol className="mb-2 ml-4 list-decimal space-y-0.5 last:mb-0">{children}</ol>
+    ),
+    li: ({ children }) => <li className="leading-relaxed">{wrap(children, "li")}</li>,
+    h1: ({ children }) => (
+      <h1 className="mb-1.5 mt-2 text-base font-semibold text-themed first:mt-0">
+        {wrap(children, "h1")}
+      </h1>
+    ),
+    h2: ({ children }) => (
+      <h2 className="mb-1.5 mt-2 text-[15px] font-semibold text-themed first:mt-0">
+        {wrap(children, "h2")}
+      </h2>
+    ),
+    h3: ({ children }) => (
+      <h3 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h3")}
+      </h3>
+    ),
+    h4: ({ children }) => (
+      <h4 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h4")}
+      </h4>
+    ),
+    h5: ({ children }) => (
+      <h5 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h5")}
+      </h5>
+    ),
+    h6: ({ children }) => (
+      <h6 className="mb-1 mt-2 text-sm font-semibold text-themed first:mt-0">
+        {wrap(children, "h6")}
+      </h6>
+    ),
+    strong: ({ children }) => (
+      <strong className="font-semibold text-themed">{wrap(children, "strong")}</strong>
+    ),
+    em: ({ children }) => <em className="italic">{wrap(children, "em")}</em>,
+    blockquote: ({ children }) => (
+      <blockquote className="mb-2 border-l-2 border-blue-500/40 pl-2.5 italic text-themed-muted last:mb-0 dark:border-blue-400/40">
+        {wrap(children, "bq")}
+      </blockquote>
+    ),
+    a: ({ children, href }) => (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-blue-600 underline underline-offset-2 hover:text-blue-500 dark:text-blue-400"
+      >
+        {children}
+      </a>
+    ),
+    code: ({ className, children, ...props }) => {
+      const match = /language-(\w+)/.exec(className || "");
+      if (!match) {
+        return (
+          <code
+            className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[0.85em] text-themed dark:bg-white/[0.08]"
+            {...props}
+          >
+            {children}
+          </code>
+        );
+      }
+      return (
+        <code className={`font-mono text-[0.85em] ${className || ""}`} {...props}>
+          {children}
+        </code>
+      );
+    },
+    pre: ({ children, node }) => {
+      // Raw block text for the copy bubble, read from the untouched hast
+      // node (not the rendered `children`) — see `hastText`'s docstring for
+      // why. mdast-util-to-hast always appends exactly one trailing "\n" to
+      // a code block's text value (its `handlers/code.js` — a rendering
+      // convention, not part of what the model actually wrote), so strip
+      // one to copy the script's real raw text, not text+"\n". Reserving
+      // `pr-14` on the <pre> itself (not just the button's own position) is
+      // what keeps the pill from overlapping a short, single-line script:
+      // the block's own right padding leaves it room.
+      const codeText = hastText(node).replace(/\n$/, "");
+      return (
+        <div className="relative mb-2 last:mb-0">
+          <pre className="overflow-x-auto rounded-lg surface-card border border-themed px-3 py-2 pr-14">
+            {children}
+          </pre>
+          {codeText.length > 0 && <CodeBlockCopyButton text={codeText} />}
+        </div>
+      );
+    },
+    table: ({ children }) => (
+      <div className="mb-2 overflow-x-auto last:mb-0">
+        <table className="w-full border-collapse text-left text-sm">{children}</table>
+      </div>
+    ),
+    th: ({ children }) => (
+      <th className="border-b border-themed px-2 py-1 font-semibold">{wrap(children, "th")}</th>
+    ),
+    td: ({ children }) => (
+      <td className="border-b border-themed px-2 py-1">{wrap(children, "td")}</td>
+    ),
+    hr: () => <hr className="my-2 border-themed" />,
+  };
 }

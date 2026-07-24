@@ -207,7 +207,11 @@ interface ChartCardProps {
   accent?: string;
   /** Optional right-aligned slot (e.g. a metric toggle). */
   action?: ReactNode;
-  /** Chart body height. Default 240px. `"auto"` lets content size itself. */
+  /**
+   * Chart body height. Default 240px. `"auto"` lets content size itself.
+   * A number is a MINIMUM, not a hard cap — see the body-wrapper comment
+   * below for why.
+   */
   height?: number | "auto";
   delay?: number;
   className?: string;
@@ -238,8 +242,8 @@ export function ChartCard({
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
       className={className}
     >
-      <div className="chart-card h-full p-5 sm:p-6">
-        <div className="mb-5 flex items-center gap-3">
+      <div className="chart-card h-full flex flex-col p-5 sm:p-6">
+        <div className="mb-5 flex items-center gap-3 shrink-0">
           <span
             aria-hidden
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
@@ -262,11 +266,50 @@ export function ChartCard({
           </div>
           {action && <div className="ml-auto shrink-0">{action}</div>}
         </div>
-        {height === "auto" ? (
-          <div>{children}</div>
-        ) : (
-          <div style={{ height }}>{children}</div>
-        )}
+        {/* ONE code path for both height modes — never a branch that changes
+            the wrapper depth. Callers may switch `height` between a number
+            and "auto" at runtime (CadenceCard's Calendar↔Bars toggle), and a
+            branch with different nesting would unmount/remount `children` on
+            every toggle, destroying child state (the calendar's opened
+            month — pinned by TrendsSection.test "toggling Calendar→Bars→
+            Calendar PRESERVES the opened month"). */}
+        {
+          // `flex-1` + `minHeight` (NOT a fixed `height`): when this card
+          // sits in a grid row next to a taller sibling (e.g. the Trends
+          // band's Cadence card, whose Calendar view is naturally much
+          // taller), CSS Grid's default stretch grows THIS card's outer
+          // shell to match the row — but a hard-pixel body used to stay
+          // frozen at its old size, leaving dead space below the chart
+          // inside the now-taller card (owner: "the earnings card ends
+          // early leaving a large dead gap"). `flex-1` on a `flex-col`
+          // parent lets the body claim exactly the extra height the grid
+          // gives it. `minHeight` keeps the pre-stretch size as a floor.
+          //
+          // The inner `absolute inset-0` wrapper is load-bearing: children
+          // here are recharts `ResponsiveContainer height="100%"` trees, and
+          // CSS resolves a child's percentage height against the parent's
+          // `height` PROPERTY — which on this body is `auto` (min-height
+          // doesn't participate). Percentage → auto → the chart measures 0
+          // and renders nothing, even though the box itself is 240px tall
+          // (owner: "why are these all empty?"). An absolutely-positioned
+          // box sized by `inset-0` has a definite used height no matter how
+          // the body got its size, so the percentage chain resolves both
+          // when the grid stretches the card and when minHeight is the floor.
+          //
+          // In `height === "auto"` mode both divs are plain blocks (no
+          // positioning) so the body grows with its content — only the
+          // class/style props differ between modes, never the tree shape.
+          <div
+            className={
+              height === "auto" ? undefined : "relative min-h-0 flex-1"
+            }
+            style={height === "auto" ? undefined : { minHeight: height }}
+          >
+            <div className={height === "auto" ? undefined : "absolute inset-0"}>
+              {children}
+            </div>
+          </div>
+        }
       </div>
     </motion.div>
   );

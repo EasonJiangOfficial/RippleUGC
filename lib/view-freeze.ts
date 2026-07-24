@@ -7,7 +7,7 @@
  * `viewsFrozen` flag stops the sync paths from rewriting `viewCount`).
  *
  * Resolution order (owner ruling): campaign override → caller-supplied site
- * value → the 30-day default. null campaign value = inherit (byte-identical
+ * value → the 14-day default. null campaign value = inherit (byte-identical
  * for every pre-existing campaign). New brand campaigns are created with 14
  * (lib/brand-campaign.ts). Bounds clamp to the admin's 1-365.
  *
@@ -19,11 +19,13 @@
  */
 import { prisma } from "@/lib/prisma";
 
-/** Mirror of the SiteSettings.viewFreezeDays schema default. */
-export const DEFAULT_VIEW_FREEZE_DAYS = 30;
+/** Mirror of the SiteSettings.viewFreezeDays schema default. Owner ruling
+ * (pay stack 3): bumped 30 -> 14 so the counting window matches the new
+ * default cycle-payout maturity window out of the box. */
+export const DEFAULT_VIEW_FREEZE_DAYS = 14;
 
 /**
- * Pure resolution: campaign override (1-365) → site setting → 30. Invalid or
+ * Pure resolution: campaign override (1-365) → site setting → 14. Invalid or
  * out-of-low-bound campaign values (null, undefined, <1, NaN) inherit; values
  * above 365 clamp to 365 (the admin bound).
  */
@@ -43,7 +45,10 @@ export function resolveViewFreezeDays(
     Number.isFinite(siteDays) &&
     siteDays >= 1
   ) {
-    return Math.floor(siteDays);
+    // Clamp the site value to the admin's 1-365 bound too — a SiteSettings row
+    // carrying an out-of-range value (e.g. a stale write predating the bound)
+    // must not leak an unclamped window here where the campaign branch clamps.
+    return Math.min(365, Math.floor(siteDays));
   }
   return DEFAULT_VIEW_FREEZE_DAYS;
 }

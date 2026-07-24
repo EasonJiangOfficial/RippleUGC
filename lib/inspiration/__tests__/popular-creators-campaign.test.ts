@@ -41,7 +41,16 @@ vi.mock("@/lib/prisma", () => ({
       ),
       update: vi.fn(async ({ where, data }: any) => {
         const row = store.creators.get(where.id)!;
-        Object.assign(row, data);
+        // Mirror real Prisma semantics: a key present with value `undefined`
+        // is OMITTED from the update (column left unchanged), unlike `null`
+        // which explicitly nulls it. A plain Object.assign would instead
+        // stomp the field with the literal `undefined`, which would make the
+        // popularRank-preservation tests below pass for the wrong reason (or
+        // fail outright) — this loop is what actually exercises the
+        // `?? undefined` omission the service relies on.
+        for (const [key, value] of Object.entries(data)) {
+          if (value !== undefined) (row as Record<string, unknown>)[key] = value;
+        }
         return row;
       }),
     },
@@ -164,6 +173,125 @@ describe("setCreatorPopular — popularCampaignId persistence", () => {
     // even though its niche was resolved via the master.
     expect(result.popularCampaignId).toBe("replica-1");
     expect(result.popularNicheId).toBe("niche-fitness");
+  });
+});
+
+describe("setCreatorPopular — popularRank preservation", () => {
+  // Bug fixed here: the isPopular:true branch used to write
+  // `popularRank: input.popularRank ?? 0` unconditionally, so ANY PATCH that
+  // didn't explicitly send a rank (which is every PATCH the admin UI actually
+  // sends — the manual niche pick and the "Assign to campaign…" shortcut both
+  // omit popularRank) silently reset a curated nonzero rank back to 0.
+
+  it("niche-only PATCH (manual niche pick) on an already-popular creator with a curated rank leaves the rank untouched", async () => {
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+    });
+
+    expect(result.popularRank).toBe(5);
+  });
+
+  it("campaign-assign PATCH on an already-popular creator with a curated rank leaves the rank untouched", async () => {
+    store.campaigns.set("camp-1", {
+      id: "camp-1",
+      nicheId: "niche-fitness",
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-1",
+    });
+
+    expect(result.popularRank).toBe(5);
+  });
+
+  it("an explicit popularRank in the input still wins over the existing rank", async () => {
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularRank: 9,
+    });
+
+    expect(result.popularRank).toBe(9);
+  });
+
+  it("un-popularizing still zeroes the rank (isPopular:false always wins, no preservation)", async () => {
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: false,
+    });
+
+    expect(result.popularRank).toBe(0);
+  });
+
+  it("re-popularizing without a rank after an un-popularize does not resurrect the old curated rank (fresh popularization gets 0, not 5)", async () => {
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: null,
+      popularRank: 5,
+    });
+
+    // Un-popularize — the isPopular:false branch unconditionally zeroes the
+    // rank (unaffected by this fix), so nothing stale survives to preserve.
+    await setCreatorPopular({ creatorId: "creator-1", isPopular: false });
+    expect(store.creators.get("creator-1")!.popularRank).toBe(0);
+
+    // Re-popularize with a manual niche pick, still no rank in the input.
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+    });
+
+    expect(result.popularRank).toBe(0);
   });
 });
 

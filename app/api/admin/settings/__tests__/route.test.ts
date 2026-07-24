@@ -369,6 +369,88 @@ describe("PATCH /api/admin/settings — wiseAllSendsEnabled emergency stop + pay
   });
 });
 
+// Pay stack 3 (cycle payout maturity window): the "View tracking" settings group
+// gained a platform-default toggle (cyclePayoutMode) + days input (maturityWindowDays)
+// a campaign inherits when it has no override of its own (lib/pay-cycle-maturity.ts).
+describe("PATCH /api/admin/settings — cyclePayoutMode + maturityWindowDays (pay stack 3 platform default)", () => {
+  it("admin sets cyclePayoutMode to MATURITY_WINDOW → persisted, cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ cyclePayoutMode: "MATURITY_WINDOW" }),
+      undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.cyclePayoutMode).toBe(
+      "MATURITY_WINDOW",
+    );
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+  });
+
+  it("admin sets cyclePayoutMode back to CYCLE_ONLY (turning the maturity window off platform-wide)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ cyclePayoutMode: "CYCLE_ONLY" }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.cyclePayoutMode).toBe("CYCLE_ONLY");
+  });
+
+  it("rejects an unrecognized cyclePayoutMode value → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ cyclePayoutMode: "SOMETHING_ELSE" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("non-admin can NOT change cyclePayoutMode → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(patchReq({ cyclePayoutMode: "MATURITY_WINDOW" }), undefined);
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("admin sets maturityWindowDays to the owner-requested 14-day default explicitly", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maturityWindowDays: 14 }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.maturityWindowDays).toBe(14);
+  });
+
+  it("rejects maturityWindowDays below 1 → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maturityWindowDays: 0 }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects maturityWindowDays above the 365 admin bound → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maturityWindowDays: 366 }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a fractional maturityWindowDays → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maturityWindowDays: 14.5 }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("non-admin can NOT change maturityWindowDays → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(patchReq({ maturityWindowDays: 21 }), undefined);
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves both fields untouched when omitted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 2 }), undefined);
+    expect(res.status).toBe(200);
+    expect("cyclePayoutMode" in upsert.mock.calls[0][0].update).toBe(false);
+    expect("maturityWindowDays" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // REGRESSION (P0): the admin panel's "Save settings" button PATCHes the ENTIRE
 // settings form (app/admin/page.tsx → JSON.stringify(settingsForm)), and that form
@@ -398,6 +480,9 @@ describe("PATCH /api/admin/settings — full settings-form save (the real 'Save 
       maxProRefreshes: 3,
       maxMaxRefreshes: 5,
       viewFreezeDays: 30,
+      // Pay stack 3 (cycle payout maturity window) fields the GET now also emits.
+      cyclePayoutMode: "CYCLE_ONLY",
+      maturityWindowDays: 14,
       maintenanceMode: false,
       stripeConnectEnabled: true,
       wiseAutoBatchEnabled: false,

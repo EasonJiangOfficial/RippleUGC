@@ -80,8 +80,8 @@ import {
   ChartCard,
   ChartEmpty,
   Donut,
-  PLATFORM_COLORS,
   PLATFORM_LABELS,
+  PLATFORM_ORDER,
   axisTick,
   chartTooltipStyle,
   chartTooltipItemStyle,
@@ -135,7 +135,10 @@ function AnalyticsBandsError({
 
 /**
  * Shared fetch+retry logic. Each caller gets its OWN request/state — see the
- * file header for why that's the intentional trade-off here.
+ * file header for why that's the intentional trade-off here. Exported so
+ * `EngagementCard` (the Engagement-tile sparklines, `app/dashboard/
+ * EngagementCard.tsx`) can be a THIRD independent mount of the same
+ * endpoint, rather than a 4th ad-hoc fetch implementation.
  *
  * `range`/`pending` are `app/dashboard/page.tsx`'s own `win`/`customPending`
  * — forwarded verbatim (not re-derived). `range` present → `?from=&to=` (the
@@ -145,10 +148,13 @@ function AnalyticsBandsError({
  * wired up. `pending` true (a custom pick still missing a bound) → skip the
  * fetch entirely and keep whatever data is already on screen, mirroring the
  * page's own `customPending` skip for /api/dashboard/views-by-campaign.
+ * Both params default to the old unwired behavior (null/false) so a caller
+ * that omits them — `EngagementCard`, which doesn't (yet) thread the page's
+ * range selector through — still gets the byte-identical `window=30d` fetch.
  */
-function useAnalyticsBandsData(
-  range: AnalyticsRangeWindow | null,
-  pending: boolean,
+export function useAnalyticsBandsData(
+  range: AnalyticsRangeWindow | null = null,
+  pending: boolean = false,
 ) {
   const [data, setData] = useState<CreatorAnalyticsBandsData | null>(null);
   const [error, setError] = useState("");
@@ -339,13 +345,25 @@ export function CreatorAnalyticsBands({
     (s, p) => s + p.views,
     0,
   );
+  // Donut slice color: the brand-per-platform `PLATFORM_COLORS` (pink IG /
+  // teal TikTok / red YouTube / blue Facebook) is deliberately kept on the
+  // brand/community dashboards — those need platform brand-recognition at a
+  // glance. The CREATOR dashboard's own analytics (owner directive) instead
+  // stay on-palette: every slice is a shade from the SAME brand-blue ramp
+  // (`seqColor`/`--chart-N`, already used for the view-distribution bars
+  // below), keyed off `PLATFORM_ORDER` so a given platform gets the same
+  // blue tint in both donuts. Only this file's color choice changes —
+  // `PLATFORM_LABELS`/`PLATFORM_COLORS` and every other consumer of
+  // chart-kit's platform palette are untouched.
+  const platformBlue = (platform: (typeof PLATFORM_ORDER)[number]) =>
+    seqColor(PLATFORM_ORDER.indexOf(platform));
   const viewSlices: DonutSlice[] = content.platformViews
     .filter((p) => p.views > 0)
     .map((p) => ({
       id: p.platform,
       label: PLATFORM_LABELS[p.platform],
       value: p.views,
-      color: PLATFORM_COLORS[p.platform],
+      color: platformBlue(p.platform),
     }));
   const videoSlices: DonutSlice[] = (content.platformVideos ?? [])
     .filter((p) => p.videos > 0)
@@ -353,7 +371,7 @@ export function CreatorAnalyticsBands({
       id: p.platform,
       label: PLATFORM_LABELS[p.platform],
       value: p.videos,
-      color: PLATFORM_COLORS[p.platform],
+      color: platformBlue(p.platform),
     }));
   const histData = content.viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = content.viewDistribution.every((b) => b.count === 0);

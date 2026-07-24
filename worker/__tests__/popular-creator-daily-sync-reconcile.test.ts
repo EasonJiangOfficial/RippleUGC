@@ -60,7 +60,6 @@ vi.mock("@/lib/redis-connection", () => ({ getWorkerConnection: () => ({}) }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: vi.fn(async () => []),
-  scrapeInstagramViaWebApi: vi.fn(async () => []),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: vi.fn(async () => []),
