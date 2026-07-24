@@ -2792,6 +2792,17 @@ enum PayCycleStatus {
   OPEN
   CLOSED
   PAID
+  // Escrow epic (U3, spec §3.3): additive terminal-ish state a cycle enters at
+  // close time INSTEAD of CLOSED when the brand's EscrowAccount.availableCents
+  // can't cover the recomputed owed total. Only ever reached for an
+  // escrow-enabled brand (User.escrowEnabled) — legacy brands never see this
+  // value. No Payment rows are minted, no money moves; PayCycleEntry rows still
+  // persist (estimates keep accruing) and the entry set is freely recomputed
+  // on every retry. A HELD cycle is retried exactly like an OPEN one — the
+  // SAME closePayCycle call, gated on `status IN (OPEN, HELD)` — so a brand
+  // top-up followed by a retried close is what un-holds it (idempotent: still
+  // short → stays/re-enters HELD, now sufficient → proceeds to CLOSED).
+  HELD
 }
 
 // Fix-round I (I-3): the DURABLE payout route a cycle was CLOSED as. Persisted so no
