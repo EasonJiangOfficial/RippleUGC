@@ -37,7 +37,7 @@ vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
   getWisePayoutsEnabled: vi.fn(async () => false),
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 

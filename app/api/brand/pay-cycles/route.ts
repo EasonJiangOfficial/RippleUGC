@@ -212,6 +212,11 @@ export async function GET(req: NextRequest) {
           totalOwed: true,
         },
       },
+      // Pay stack 3 — only ever present on a CLOSED cycle whose campaign was
+      // on MATURITY_WINDOW mode at close time (closePayCycle). Surfaced so
+      // the payments page can show a "Confirm maturity top-up" prompt once
+      // it's READY (or a retry prompt if HELD).
+      maturitySettlement: true,
     },
     orderBy: { periodEnd: "desc" },
   });

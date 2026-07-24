@@ -150,6 +150,20 @@ interface PayCycleData {
     totalViews: number;
     totalOwed: number;
   } | null;
+  /**
+   * Pay stack 3 — only present on a CLOSED cycle whose campaign was on
+   * MATURITY_WINDOW mode at close time. PENDING = window still open (nothing
+   * to do yet); READY = the nightly sweep found a positive top-up, ready to
+   * confirm; HELD = a confirm attempt found insufficient escrow, retry after
+   * funding; SETTLED = already paid out; SKIPPED = the sweep found nothing
+   * owed (terminal, no action).
+   */
+  maturitySettlement: {
+    id: string;
+    status: "PENDING" | "READY" | "HELD" | "SETTLED" | "SKIPPED";
+    windowEndsAt: string;
+    totalDeltaCents: number | null;
+  } | null;
 }
 
 interface CampaignOption {
@@ -195,6 +209,8 @@ type TierEvaluationMode = "PER_VIDEO" | "COMBINED_BRACKETED" | "COMBINED_FLAT";
 type BonusType = "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH";
 // Stack 2: how a cross-platform video group's views feed pay math.
 type ViewAggregationMode = "HIGHEST" | "COMBINED";
+// Pay stack 3: cycle payout maturity window mode.
+type CyclePayoutMode = "CYCLE_ONLY" | "MATURITY_WINDOW";
 
 interface PaymentSettings {
   paymentPerVideo: number | null;
@@ -236,6 +252,10 @@ interface PaymentSettings {
   // every active roster member (zero-post creators included; no proration).
   retainerEnabled: boolean;
   retainerAmount: number | null;
+  // Pay stack 3: cycle payout maturity window. null = inherit the platform
+  // default (currently MATURITY_WINDOW/14, admin-configurable).
+  cyclePayoutMode: CyclePayoutMode | null;
+  maturityWindowDays: number | null;
 }
 
 type ActiveTab = "cycles" | "payments";
@@ -752,6 +772,9 @@ export default function BrandCreatorPaymentsPage() {
     viewFreezeDays: null,
     retainerEnabled: false,
     retainerAmount: null,
+    // Pay stack 3: null = inherit the platform default until the GET below loads.
+    cyclePayoutMode: null,
+    maturityWindowDays: null,
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -845,6 +868,17 @@ export default function BrandCreatorPaymentsPage() {
         retainerEnabled: data.retainerEnabled === true,
         retainerAmount:
           data.retainerAmount == null ? null : Number(data.retainerAmount),
+        // Pay stack 3: null (no per-campaign override) inherits the platform
+        // default — never guess a non-null value here.
+        cyclePayoutMode:
+          data.cyclePayoutMode === "MATURITY_WINDOW" ||
+          data.cyclePayoutMode === "CYCLE_ONLY"
+            ? (data.cyclePayoutMode as CyclePayoutMode)
+            : null,
+        maturityWindowDays:
+          typeof data.maturityWindowDays === "number"
+            ? data.maturityWindowDays
+            : null,
       });
       // Seed the bonus-type choice from what's actually active.
       const bonusesActive = loadedBonuses.length > 0;
@@ -1019,6 +1053,15 @@ export default function BrandCreatorPaymentsPage() {
         retainerAmount: paymentSettings.retainerEnabled
           ? (paymentSettings.retainerAmount ?? null)
           : null,
+        // Pay stack 3: cyclePayoutMode null = inherit the platform default.
+        // maturityWindowDays only matters when MATURITY_WINDOW is explicitly
+        // selected — clear it otherwise so a stale figure can't silently
+        // reactivate later (same convention as retainerAmount above).
+        cyclePayoutMode: paymentSettings.cyclePayoutMode,
+        maturityWindowDays:
+          paymentSettings.cyclePayoutMode === "MATURITY_WINDOW"
+            ? (paymentSettings.maturityWindowDays ?? null)
+            : null,
       };
       const res = await fetch("/api/brand/campaign", {
         method: "PATCH",
@@ -1367,6 +1410,44 @@ export default function BrandCreatorPaymentsPage() {
       handleSnapshotViews(target.id, wantsCaptureThrough(target));
     } else {
       setConfirmCloseCycle(target);
+    }
+  };
+
+  // Pay stack 3 — brand confirms (or retries) a cycle payout maturity window
+  // top-up. Only reachable when `cycle.maturitySettlement.status` is READY
+  // (the nightly sweep found a positive delta) or HELD (a prior confirm found
+  // insufficient escrow). POSTs the same route either way — settleCycleMaturity
+  // re-evaluates the gate itself, so a retry after funding just works.
+  const [settlingId, setSettlingId] = useState<string | null>(null);
+
+  const handleSettleMaturity = async (cycle: PayCycleData) => {
+    setSettlingId(cycle.id);
+    try {
+      const res = await fetch(
+        `/api/brand/pay-cycles/${cycle.id}/maturity-settle`,
+        { method: "POST" },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error ?? "Failed to settle maturity top-up");
+        return;
+      }
+      if (data.held) {
+        toast.error(
+          "Not enough escrow to cover the top-up yet — fund your balance and retry.",
+        );
+      } else {
+        toast.success(
+          data.totalDeltaCents > 0
+            ? `Maturity top-up settled: ${fmtMoneyShort(data.totalDeltaCents / 100)}`
+            : "Maturity window closed — nothing additional owed",
+        );
+      }
+      fetchPayCycles();
+    } catch {
+      toast.error("Failed to settle maturity top-up");
+    } finally {
+      setSettlingId(null);
     }
   };
 
@@ -1794,6 +1875,99 @@ export default function BrandCreatorPaymentsPage() {
                         );
                       }}
                     />
+                  </div>
+
+                  {/* Pay stack 3: cycle payout maturity window. Owner ruling:
+                      "the brand can also turn this off so the tracking
+                      window is only in the cycle... or set a maturity
+                      window ... 14 days or however many days after the
+                      cycle closes, the creator can still earn money on that
+                      post if it hits bonuses or CPM pay". null = follow the
+                      admin-wide default (currently maturity window / 14
+                      days, admin-configurable). */}
+                  <div className="mt-4">
+                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
+                      Cycle Payout Maturity Window
+                    </label>
+                    <p className="text-xs text-themed-dim mb-2">
+                      When a pay cycle closes, choose whether a post keeps
+                      earning bonus/CPM pay for a further window, or stops
+                      cold the moment the cycle closes.
+                    </p>
+                    <div
+                      className="flex flex-wrap gap-2"
+                      role="group"
+                      aria-label="Cycle payout maturity window"
+                    >
+                      {(
+                        [
+                          [
+                            null,
+                            "Platform default",
+                            "Follow the admin-wide setting.",
+                          ],
+                          [
+                            "CYCLE_ONLY",
+                            "Cycle only",
+                            "Earnings stop the moment the cycle closes.",
+                          ],
+                          [
+                            "MATURITY_WINDOW",
+                            "Maturity window",
+                            "Keep earning bonuses/CPM for a window after close.",
+                          ],
+                        ] as const
+                      ).map(([value, label, help]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() =>
+                            updateSettingsField("cyclePayoutMode", value)
+                          }
+                          aria-pressed={paymentSettings.cyclePayoutMode === value}
+                          className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
+                            paymentSettings.cyclePayoutMode === value
+                              ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300"
+                              : "border-themed text-themed-muted hover:text-themed"
+                          }`}
+                        >
+                          <span className="font-medium">{label}</span>
+                          <span className="block text-themed-dim mt-0.5">
+                            {help}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {paymentSettings.cyclePayoutMode === "MATURITY_WINDOW" && (
+                      <div className="mt-3 max-w-[220px]">
+                        <label className="block text-xs text-themed-muted mb-1.5">
+                          Maturity window (days after close)
+                        </label>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={paymentSettings.maturityWindowDays ?? ""}
+                          placeholder="Platform default"
+                          aria-label="Maturity window in days after close"
+                          onChange={(e) => {
+                            if (e.target.value === "") {
+                              updateSettingsField("maturityWindowDays", null);
+                              return;
+                            }
+                            const n = parseInt(e.target.value, 10);
+                            updateSettingsField(
+                              "maturityWindowDays",
+                              isNaN(n) ? null : Math.min(365, Math.max(1, n)),
+                            );
+                          }}
+                        />
+                        <p className="text-xs text-themed-dim mt-1.5">
+                          Leave blank to use the platform default (14 days
+                          unless an admin changed it).
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2431,6 +2605,105 @@ export default function BrandCreatorPaymentsPage() {
                         className="overflow-hidden border-t border-themed"
                       >
                         <PaymentsCreatorRoster cycle={cycle} />
+
+                        {/* Pay stack 3 — cycle payout maturity window. Only present
+                            on a CLOSED cycle whose campaign was on MATURITY_WINDOW
+                            mode at close time. PENDING is informational (window still
+                            open); READY/HELD get an actionable confirm/retry button;
+                            SETTLED/SKIPPED are terminal, shown for the record only. */}
+                        {cycle.maturitySettlement && (
+                          <div
+                            className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed ${
+                              cycle.maturitySettlement.status === "HELD"
+                                ? "bg-red-500/5"
+                                : cycle.maturitySettlement.status === "READY"
+                                  ? "bg-emerald-500/5"
+                                  : ""
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 text-[11px]">
+                              {cycle.maturitySettlement.status === "PENDING" && (
+                                <>
+                                  <Clock className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+                                  <span className="text-themed-dim">
+                                    Maturity window open until{" "}
+                                    <span className="font-medium text-themed-muted">
+                                      {format(
+                                        new Date(cycle.maturitySettlement.windowEndsAt),
+                                        "MMM d, yyyy",
+                                      )}
+                                    </span>{" "}
+                                    — this post can still earn bonuses/CPM until then.
+                                  </span>
+                                </>
+                              )}
+                              {cycle.maturitySettlement.status === "READY" && (
+                                <>
+                                  <DollarSign className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <span className="text-themed-muted">
+                                    Maturity top-up ready:{" "}
+                                    <span className="font-semibold text-themed">
+                                      {fmtMoneyShort(
+                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
+                                      )}
+                                    </span>{" "}
+                                    earned since this cycle closed.
+                                  </span>
+                                </>
+                              )}
+                              {cycle.maturitySettlement.status === "HELD" && (
+                                <>
+                                  <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                  <span className="text-themed-muted">
+                                    Maturity top-up of{" "}
+                                    <span className="font-semibold text-themed">
+                                      {fmtMoneyShort(
+                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
+                                      )}
+                                    </span>{" "}
+                                    HELD — not enough escrow to cover it. Fund your balance and retry.
+                                  </span>
+                                </>
+                              )}
+                              {cycle.maturitySettlement.status === "SETTLED" && (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <span className="text-themed-dim">
+                                    Maturity top-up settled:{" "}
+                                    <span className="font-medium text-themed-muted">
+                                      {fmtMoneyShort(
+                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
+                                      )}
+                                    </span>
+                                  </span>
+                                </>
+                              )}
+                              {cycle.maturitySettlement.status === "SKIPPED" && (
+                                <span className="text-themed-dim">
+                                  Maturity window closed — nothing additional earned.
+                                </span>
+                              )}
+                            </div>
+                            {(cycle.maturitySettlement.status === "READY" ||
+                              cycle.maturitySettlement.status === "HELD") && (
+                              <Button
+                                size="sm"
+                                variant={
+                                  cycle.maturitySettlement.status === "HELD"
+                                    ? "secondary"
+                                    : "primary"
+                                }
+                                onClick={() => handleSettleMaturity(cycle)}
+                                isLoading={settlingId === cycle.id}
+                              >
+                                <DollarSign className="w-3.5 h-3.5 mr-1.5" />
+                                {cycle.maturitySettlement.status === "HELD"
+                                  ? "Retry top-up"
+                                  : "Confirm top-up"}
+                              </Button>
+                            )}
+                          </div>
+                        )}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed">
                           {/* Proof-of-count: when the brand last froze the views

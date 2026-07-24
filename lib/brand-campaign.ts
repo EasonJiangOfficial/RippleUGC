@@ -56,6 +56,15 @@ export async function getOrCreateBrandCampaign(brandId: string) {
       // APP-LEVEL default, not a schema default — existing campaigns keep
       // NULL (= inherit the admin site setting, byte-identical behavior).
       viewFreezeDays: 14,
+      // Stack 3 owner ruling: NEW brand programs opt into a 14-day
+      // post-close maturity window out of the box (brand-adjustable in
+      // Payment Structure, or switchable back to CYCLE_ONLY). Same
+      // app-level-default-not-schema-default reasoning as viewFreezeDays
+      // above — existing campaigns keep NULL (= inherit the platform
+      // default, which stays CYCLE_ONLY so no existing brand's money
+      // behavior silently changes).
+      cyclePayoutMode: "MATURITY_WINDOW",
+      maturityWindowDays: 14,
     },
   });
 }

@@ -25,7 +25,7 @@ vi.mock("@/lib/site-settings", () => ({
   getWisePayoutsEnabled: vi.fn(async () => true),
   // Per-creator rails: resolveRailFacts consults the launch gate (empty = all).
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 
@@ -57,6 +57,14 @@ vi.mock("@/lib/prisma", () => {
     // railAtClose stamp updateMany added to every close.
     brandMembership: {
       findMany: vi.fn(async () => []),
+    },
+    // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+    // maturityWindowDays override directly (separate from payCycle.findUnique's
+    // own nested `campaign` shape used by computePayCycleEntryValues below).
+    // null/null here inherits the site default (CYCLE_ONLY, mocked above) — no
+    // settlement row is created, so every stress assertion stays byte-identical.
+    campaign: {
+      findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
     },
     payCycle: {
       findUnique: vi.fn(async ({ where, include }: any) => {

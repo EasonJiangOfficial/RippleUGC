@@ -87,6 +87,10 @@ const patchSchema = z.object({
   maxProRefreshes: z.number().int().min(0).max(100).optional(),
   maxMaxRefreshes: z.number().int().min(0).max(100).optional(),
   viewFreezeDays: z.number().int().min(1).max(365).optional(),
+  // Pay stack 3 (cycle payout maturity window) — platform default a campaign
+  // inherits when it has no override of its own (lib/pay-cycle-maturity.ts).
+  cyclePayoutMode: z.enum(["CYCLE_ONLY", "MATURITY_WINDOW"]).optional(),
+  maturityWindowDays: z.number().int().min(1).max(365).optional(),
   maintenanceMode: z.boolean().optional(),
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: z.boolean().optional(),
