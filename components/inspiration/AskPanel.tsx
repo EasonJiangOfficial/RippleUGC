@@ -707,7 +707,11 @@ export function AnswerWithCitations({
           <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
             Sources
           </p>
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          {/* items-start: cards size to their own content instead of the
+              flex row's default stretch, which used to force a short
+              format/creator card to match a tall video-thumbnail card's
+              height — leaving dead space below its content. */}
+          <div className="flex items-start gap-2 overflow-x-auto pb-1">
             {citations.map((c) => (
               <CitationCard
                 key={`${c.kind}-${c.index}`}
