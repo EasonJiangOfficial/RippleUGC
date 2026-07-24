@@ -216,8 +216,26 @@ export async function aggregateContent(
    * everywhere else → the query is byte-identical to before it existed.
    */
   accountWhere?: Prisma.ConnectedAccountWhereInput,
+  /**
+   * Optional `postedAt` window — the CREATOR dashboard's page-level range
+   * selector (1d/1w/2w/1m/custom). `aggregateContent` has never been date-
+   * windowed before (the platform-mix donuts + histogram were always
+   * all-time by design); this is an ADDITIVE, backward-compatible filter —
+   * omitted everywhere else, the query is byte-identical to before this
+   * param existed. Mirrors {@link resolveRangeWindow}'s `{gte, lte}` shape.
+   */
+  dateWindow?: { gte?: Date; lte?: Date },
 ): Promise<ContentData> {
   const identityByCreator = toIdentityMap(members);
+  const postedAtFilter =
+    dateWindow && (dateWindow.gte || dateWindow.lte)
+      ? {
+          postedAt: {
+            ...(dateWindow.gte ? { gte: dateWindow.gte } : {}),
+            ...(dateWindow.lte ? { lte: dateWindow.lte } : {}),
+          },
+        }
+      : {};
 
   const rows: ContentPostRow[] =
     memberIds.length === 0
@@ -238,6 +256,7 @@ export async function aggregateContent(
               // brand's top-videos/donut/histogram. Community (no-scope)
               // readers deliberately keep it.
               ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
+              ...postedAtFilter,
             },
             select: TOP_VIDEOS_SELECT,
             // SAME deterministic order as `aggregateTopVideos` so the INITIAL

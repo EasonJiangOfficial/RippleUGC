@@ -6,7 +6,6 @@ import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Spinner } from "@/components/ui/Spinner";
-import { Badge } from "@/components/ui/Badge";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
@@ -201,8 +200,14 @@ interface Campaign {
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
-  /** Brand-only PLANNING number — optional $ cap on this cycle's spend. Never a hard stop. */
-  budgetCap: number | null;
+  // NOTE: no `budgetCap` field here (owner 2026-07-23: "budget cap is a
+  // brand campaign type thing... budget cap is for brands"). It's an
+  // ORG-only planning number, and the API now omits it from every response
+  // this creator-facing page can ever receive — this page renders no
+  // ownership case that would legitimately have it (see the ownership gate
+  // in app/api/campaigns/[id]/route.ts). Never re-add it to this type
+  // without also re-adding a render path, or a stale/cached payload that
+  // somehow still carried a value would silently start rendering it again.
   /** Brand-set required platforms (owner request 2026-07-22). Absent on
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
@@ -461,13 +466,14 @@ export default function CampaignDetailPage() {
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
-  // "Budget & Target" card — merges the posting-target control with the new
-  // budget-cap planning number (owner request: redesign into one intentional
-  // card). One shared edit/save lifecycle for both fields.
+  // "Posting Target" card — the per-day posting-target control. Formerly
+  // "Budget & Target" (merged with a budget-cap planning number); the
+  // budget-cap half was removed entirely for creator-side surfaces (owner
+  // 2026-07-23: "budget cap is for brands... shouldn't appear on ... campaigns
+  // you create yourself") — see app/api/campaigns/[id]/route.ts for the
+  // server-side ownership gate this mirrors.
   const [editingBudgetTarget, setEditingBudgetTarget] = useState(false);
   const [draftDailyVideos, setDraftDailyVideos] = useState<number | string>(1);
-  // "" = no cap (clearable) while editing; saved as null.
-  const [draftBudgetCap, setDraftBudgetCap] = useState<number | string>("");
   const [savingBudgetTarget, setSavingBudgetTarget] = useState(false);
   // hashtagsToast removed — using global toast instead
 
@@ -1192,7 +1198,6 @@ export default function CampaignDetailPage() {
         setDraftBonusType(deriveBonusType(data));
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
-        setDraftBudgetCap(typeof data.budgetCap === "number" ? data.budgetCap : "");
       } else {
         router.push("/campaigns");
       }
@@ -1386,29 +1391,29 @@ export default function CampaignDetailPage() {
   const handleSaveBudgetTarget = async () => {
     setSavingBudgetTarget(true);
     try {
-      // "" (cleared while editing) saves as null — clearable, per spec.
-      const budgetCapValue =
-        draftBudgetCap === "" ? null : Number(draftBudgetCap);
+      // No budgetCap in the payload — this page never exposes a budget-cap
+      // control (owner 2026-07-23 widening #981: creator-side surfaces never
+      // show or set it). The server strips a stray budgetCap key anyway for
+      // every creator-owned row, but there's no reason to send one.
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           dailyVideos: Number(draftDailyVideos) || 1,
-          budgetCap: budgetCapValue,
         }),
       });
       const data = await res.json();
       if (res.ok) {
         setCampaign((prev) =>
-          prev ? { ...prev, dailyVideos: data.dailyVideos, budgetCap: data.budgetCap } : prev,
+          prev ? { ...prev, dailyVideos: data.dailyVideos } : prev,
         );
         setEditingBudgetTarget(false);
-        toast.success("Budget & target saved");
+        toast.success("Posting target saved");
       } else {
-        toast.error(data.error || "Failed to save budget & target");
+        toast.error(data.error || "Failed to save posting target");
       }
     } catch {
-      toast.error("Failed to save budget & target");
+      toast.error("Failed to save posting target");
     } finally {
       setSavingBudgetTarget(false);
     }
@@ -1640,15 +1645,9 @@ export default function CampaignDetailPage() {
     () => totalForCutoff(monthCutoff),
     [totalForCutoff, monthCutoff],
   );
-  // Budget & Target card's inline cap-usage indicator — reuses the SAME
-  // this-month earnings total the "Total Earnings" stat already computes
-  // (composeCampaignTotal over revenueByVideo), read-only. Mirrors the
-  // 80%/100% thresholds lib/alerts/budget-cap/evaluate.ts fires alerts on,
-  // purely as a display preview; this never fires an alert itself.
-  const budgetCapPct =
-    typeof campaign?.budgetCap === "number" && campaign.budgetCap > 0
-      ? (grandTotalThisMonth / campaign.budgetCap) * 100
-      : null;
+  // NOTE: no cap-usage indicator here — the budget-cap sub-section (value +
+  // usage bar + explainer) was removed entirely from this creator-facing
+  // page (owner 2026-07-23: budget cap is an org-side-only planning number).
   const grandTotalToday = useMemo(
     () => totalForCutoff(dayCutoff),
     [totalForCutoff, dayCutoff],
@@ -1942,16 +1941,12 @@ export default function CampaignDetailPage() {
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
-      {/* Default Hashtags + Budget & Target — same row (owner request:
-          "put these in the same row on the campaign page", extended by the
-          budget-cap redesign — owner: "set a budget cap and also target
-          videos a week... redesign the UI so it's more intentional"). The
-          former "Daily Video Target" card is now "Budget & Target": one
-          compact card housing the optional $ budget cap (a brand-only
-          PLANNING number — never a hard stop) alongside the existing
-          per-day posting-target control, aligned labels + tight rhythm
-          instead of two disconnected fields. 1 column on mobile, 2 on md+,
-          matching #864's connect grid / #847's admin same-row cards.
+      {/* Default Hashtags + Posting Target — same row (owner request: "put
+          these in the same row on the campaign page"). Formerly "Budget &
+          Target" — the budget-cap half was removed entirely for creator-side
+          surfaces (owner 2026-07-23: "budget cap is for brands"), leaving the
+          per-day posting-target control on its own. 1 column on mobile, 2 on
+          md+, matching #864's connect grid / #847's admin same-row cards.
           items-stretch + h-full on each Card keeps both equal height so a
           long hashtag list doesn't leave the neighbor floating short. */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
@@ -2011,25 +2006,36 @@ export default function CampaignDetailPage() {
           )}
         </Card>
 
-        {/* Budget & Target — redesigned (owner: "set a budget cap and also
-            target videos a week... redesign the UI so it's more
-            intentional"). One card, two aligned rows + one explainer line —
-            replaces the old standalone "Daily Video Target" card. Budget cap
-            is a brand-only PLANNING number: optional, clearable, currency-
-            formatted, and NEVER a hard stop (see the explainer copy below
-            and lib/alerts/budget-cap/evaluate.ts, which is the only thing
-            that reads it — to fire 80%/100% spend alerts, nothing else). */}
+        {/* Posting Target — the per-day posting-target control. Formerly
+            "Budget & Target" (#958), merged with an ORG-only $ budget-cap
+            planning number. Owner 2026-07-23 (widening #981's brand-only
+            fix): "budget cap is a brand campaign type thing it shouldn't
+            appear on open campaigns or campaigns you create yourself...
+            budget cap is for brands" — the ENTIRE budget-cap sub-section
+            (value, usage bar, explainer, and its Edit affordance) is removed
+            from this creator-facing page outright, for every ownership case
+            (self-created, community replica, brand replica alike), not
+            merely hidden for brand-controlled campaigns as #981 first shipped
+            it. It lives only on ORG-side surfaces (brand/community org
+            campaign management) — never here. The API mirrors this: GET/PATCH
+            in app/api/campaigns/[id]/route.ts omit `budgetCap` from every
+            response this route can ever hand a creator-owned row, so even a
+            stale/cached client payload that somehow carried a value can't
+            leak it (this card no longer reads `campaign.budgetCap` at all).
+            Posting target itself stays visible read-only for a
+            brand-controlled campaign — informational for doing the work,
+            same as hashtags — with the Edit button gated off below exactly
+            as before. */}
         <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <DollarSign className="w-4 h-4 text-blue-500" />
-              <span className="text-sm font-medium text-themed-muted">Budget & Target</span>
+              <VideoIcon className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
             </div>
             {!editingBudgetTarget && !brandControlled && (
               <button
                 onClick={() => {
                   setDraftDailyVideos(campaign.dailyVideos ?? 1);
-                  setDraftBudgetCap(typeof campaign.budgetCap === "number" ? campaign.budgetCap : "");
                   setEditingBudgetTarget(true);
                 }}
                 className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
@@ -2041,36 +2047,6 @@ export default function CampaignDetailPage() {
           </div>
           {editingBudgetTarget ? (
             <div className="mt-3 space-y-3">
-              <div>
-                <label htmlFor="budget-cap-input" className="text-xs text-themed-dim">
-                  Budget cap
-                </label>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <span className="text-sm text-themed-dim">$</span>
-                  <input
-                    id="budget-cap-input"
-                    type="number"
-                    min={0}
-                    step="1"
-                    inputMode="decimal"
-                    placeholder="No cap"
-                    value={draftBudgetCap}
-                    onChange={(e) =>
-                      setDraftBudgetCap(e.target.value === "" ? "" : Number(e.target.value))
-                    }
-                    className="w-28 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  {draftBudgetCap !== "" && (
-                    <button
-                      type="button"
-                      onClick={() => setDraftBudgetCap("")}
-                      className="text-xs text-themed-dim hover:text-themed-muted px-1.5 py-1 transition-colors"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </div>
               <div>
                 <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
                   Posting target
@@ -2106,49 +2082,11 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="mt-3 space-y-2.5">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs text-themed-dim">Budget cap</span>
-                <span className="text-sm text-themed font-medium">
-                  {typeof campaign.budgetCap === "number" ? `$${fmt(campaign.budgetCap)}` : "No cap set"}
-                </span>
-              </div>
-              {budgetCapPct !== null && (
-                <div>
-                  <div className="h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        budgetCapPct >= 100
-                          ? "bg-red-500"
-                          : budgetCapPct >= 80
-                            ? "bg-amber-500"
-                            : "bg-blue-500"
-                      }`}
-                      style={{ width: `${Math.min(100, budgetCapPct)}%` }}
-                    />
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-themed-dim">
-                      ${fmt(grandTotalThisMonth)} spent this cycle
-                    </span>
-                    {budgetCapPct >= 80 && (
-                      <Badge
-                        variant={budgetCapPct >= 100 ? "error" : "warning"}
-                        className="px-1.5 py-0 text-[10px] leading-4"
-                      >
-                        {Math.round(budgetCapPct)}%
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              )}
-              <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-themed/60">
                 <span className="text-xs text-themed-dim">Posting target</span>
                 <span className="text-sm text-themed font-medium">
                   {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
                 </span>
               </div>
-              <p className="text-[11px] leading-snug text-themed-dim/80">
-                Planning numbers — the cap drives 80%/100% spend alerts; neither hard-stops posting.
-              </p>
             </div>
           )}
         </Card>

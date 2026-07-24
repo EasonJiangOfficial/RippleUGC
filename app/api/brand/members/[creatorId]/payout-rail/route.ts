@@ -1,22 +1,27 @@
 /**
  * PATCH /api/brand/members/[creatorId]/payout-rail
  *
- * Per-creator payout prefs on the brand↔creator membership
- * (BrandMembership.payoutRailOverride / autoPayoutOverride):
- *   rail:       "STRIPE_CONNECT" | "WISE" | null  (null = inherit the brand default)
- *   autoPayout: true | false | null               (null = inherit the brand default;
+ * Auto-payout override on the brand↔creator membership
+ * (BrandMembership.autoPayoutOverride):
+ *   autoPayout: true | false | null  (null = inherit the brand default;
  *               false = calculate only — this creator's payments land in the
  *               manual bucket at close, BEFORE any rail prerequisite gating)
- * At least one field is required; omitted fields are left unchanged.
+ *
+ * Owner directive (2026-07-23): "The creator on their end should be able to
+ * set up their payment method. On the brand side it shouldn't be set. It
+ * should be set on the creator side." This endpoint used to ALSO write
+ * `payoutRailOverride` (which provider); that write path is REMOVED —
+ * a `rail` key in the body is rejected 403, even null, even from an OWNER.
+ * The creator-scoped replacement is PATCH /api/creator/payout-rail/[brandId]
+ * (components/creator/PayoutInfoCard.tsx). `autoPayout` (whether the brand
+ * automatically DISPATCHES money at all, independent of which provider) is
+ * still a brand risk-control decision and stays here.
  *
  * Guards (money-config seam — mirrors PATCH /api/brand/payout-method exactly):
  *  - requireBrandSession — the write targets the SESSION's brandId only;
  *  - OWNER-only — a VA seat must not redirect where a creator's money flows;
  *  - guardAdminImpersonation — act-as must not change payout routing;
  *  - blockIfCommunityOrg — community orgs are metrics-only, no payouts;
- *  - launch gate + Wise prerequisite — overriding a creator to WISE requires the
- *    brand to pass the Wise launch gate AND have a CONNECTED Wise integration
- *    (same server-side enforcement as selecting WISE brand-wide);
  *  - membership existence — 404 when this creator is not in the brand's roster
  *    (no probing foreign creator ids).
  */
@@ -25,20 +30,11 @@ import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { blockIfCommunityOrg } from "@/lib/community";
-import {
-  assertPayoutLaunchAllowed,
-  PayoutLaunchBlockedError,
-} from "@/lib/payout/launch-gate";
 import { prisma } from "@/lib/prisma";
 
-const bodySchema = z
-  .object({
-    rail: z.enum(["STRIPE_CONNECT", "WISE"]).nullable().optional(),
-    autoPayout: z.boolean().nullable().optional(),
-  })
-  .refine((b) => b.rail !== undefined || b.autoPayout !== undefined, {
-    message: "rail or autoPayout is required",
-  });
+const bodySchema = z.object({
+  autoPayout: z.boolean().nullable(),
+});
 
 type Params = { params: Promise<{ creatorId: string }> };
 
@@ -68,43 +64,25 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
+
+  // Reject a `rail` key outright — even null, even from an OWNER. Payout
+  // method is set by the creator now (PATCH /api/creator/payout-rail/[brandId]);
+  // the brand has no server-side write path to it anymore, full stop.
+  if (json && typeof json === "object" && "rail" in (json as object)) {
+    return NextResponse.json(
+      { error: "Payout method is set by the creator, not the brand" },
+      { status: 403 },
+    );
+  }
+
   const parsed = bodySchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json(
-      {
-        error:
-          "rail must be STRIPE_CONNECT, WISE, or null; autoPayout must be a boolean or null",
-      },
+      { error: "autoPayout is required and must be a boolean or null" },
       { status: 400 },
     );
   }
-  const { rail, autoPayout } = parsed.data;
-
-  // Overriding a creator ONTO the Wise rail is a Wise rail selection — same
-  // launch gate + CONNECTED-integration prerequisite as the brand-wide PATCH.
-  if (rail === "WISE") {
-    try {
-      await assertPayoutLaunchAllowed(brandId!, "WISE");
-    } catch (err) {
-      if (err instanceof PayoutLaunchBlockedError) {
-        return NextResponse.json(
-          { error: err.message, reason: err.reason },
-          { status: 403 },
-        );
-      }
-      throw err;
-    }
-    const integration = await prisma.paymentIntegration.findFirst({
-      where: { brandId: brandId!, provider: "WISE", status: "CONNECTED" },
-      select: { id: true },
-    });
-    if (!integration) {
-      return NextResponse.json(
-        { error: "Connect Wise before assigning it to a creator" },
-        { status: 400 },
-      );
-    }
-  }
+  const { autoPayout } = parsed.data;
 
   // The override lives on the membership row — 404 when the creator is not in
   // this brand's roster (same "not found" shape for foreign/unknown ids).
@@ -118,16 +96,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const updated = await prisma.brandMembership.update({
     where: { id: membership.id },
-    data: {
-      ...(rail !== undefined ? { payoutRailOverride: rail } : {}),
-      ...(autoPayout !== undefined ? { autoPayoutOverride: autoPayout } : {}),
-    },
-    select: { payoutRailOverride: true, autoPayoutOverride: true },
+    data: { autoPayoutOverride: autoPayout },
+    select: { autoPayoutOverride: true },
   });
 
   return NextResponse.json({
     ok: true,
-    rail: updated.payoutRailOverride,
     autoPayout: updated.autoPayoutOverride,
   });
 }

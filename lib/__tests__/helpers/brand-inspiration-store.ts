@@ -60,6 +60,11 @@ export interface StorePublicCreator {
   id: string;
   platform: TestPlatform;
   username: string;
+  /** Denormalized MAX(video.viewCount) — mirrors PublicCreator.maxVideoViews. */
+  maxVideoViews: number;
+  scrapeError: string | null;
+  /** Count of PublicCreatorVideo rows — mirrors the `_count.videos` select. */
+  videoCount: number;
 }
 
 /**
@@ -250,13 +255,30 @@ export function addPostTarget(
   store.postTargets.push({ accountId, campaignId });
 }
 
+/**
+ * `idOrOpts` accepts either a bare id string (existing call sites) or an
+ * options object carrying the view-signal fields (maxVideoViews,
+ * scrapeError, videoCount) used by the most-viral-account-per-creator
+ * selection tests — kept as a union so no existing call site needed to
+ * change.
+ */
 export function addPublicCreator(
   store: InspoStore,
   platform: TestPlatform,
   username: string,
-  id?: string,
+  idOrOpts?:
+    | string
+    | { id?: string; maxVideoViews?: number; scrapeError?: string | null; videoCount?: number },
 ): StorePublicCreator {
-  const row: StorePublicCreator = { id: id ?? `pc-${++store.seq}`, platform, username };
+  const opts = typeof idOrOpts === "string" ? { id: idOrOpts } : (idOrOpts ?? {});
+  const row: StorePublicCreator = {
+    id: opts.id ?? `pc-${++store.seq}`,
+    platform,
+    username,
+    maxVideoViews: opts.maxVideoViews ?? 0,
+    scrapeError: opts.scrapeError ?? null,
+    videoCount: opts.videoCount ?? 0,
+  };
   store.publicCreators.set(`${platform}:${username}`, row);
   return row;
 }
@@ -493,6 +515,9 @@ export function createPrismaMock(store: InspoStore) {
           id: `pc-${++store.seq}`,
           platform: create.platform,
           username: create.username,
+          maxVideoViews: 0,
+          scrapeError: null,
+          videoCount: 0,
         };
         store.publicCreators.set(key, rec);
         return rec;
@@ -508,7 +533,18 @@ export function createPrismaMock(store: InspoStore) {
             ),
           );
         }
-        return list.map((pc) => project(pc as any, select));
+        if (where?.id !== undefined) {
+          list = list.filter((pc) => matchScalarOrOps(pc.id, where.id));
+        }
+        return list.map((pc) => {
+          const out = project(pc as any, select);
+          // `_count: { select: { videos: true } }` — mirrors the real
+          // Prisma relation-count select the view-signal lookup uses.
+          if (select?._count?.select?.videos) {
+            out._count = { videos: pc.videoCount };
+          }
+          return out;
+        });
       },
       // Case-insensitive identity adopt (fix a): a target-less mixed-case row
       // must be ADOPTED rather than forked into a parallel lowercase row.
