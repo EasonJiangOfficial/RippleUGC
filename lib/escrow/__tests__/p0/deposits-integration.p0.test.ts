@@ -26,9 +26,10 @@ vi.mock("@/lib/prisma", () => ({
 const mockRecordAlert = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
 
-const mockRecordBrandDebt = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/escrow/debt", () => ({ recordBrandDebt: (...a: unknown[]) => mockRecordBrandDebt(...a) }));
-
+// H4 is now wired (U2 round 2, bbb3abf2+): reverseSettledEscrowDeposit calls
+// the REAL lib/escrow/debt.ts recordBrandDebt against the SAME fake store
+// (createDepositsFakePrisma composes U1's fake-prisma.ts, which already has
+// an escrowBrandDebt delegate) — no mock needed, exercise it for real.
 import {
   handleEscrowDepositChargeRefunded,
   handleEscrowDepositChargeDisputeCreated,
@@ -42,13 +43,12 @@ beforeEach(() => {
   fp = createDepositsFakePrisma();
   fake.current = fp.client;
   mockRecordAlert.mockClear();
-  mockRecordBrandDebt.mockClear();
 });
 
 // ─── P0 #16 (C1, H4): ACH return after settlement+payout — freeze + record loss ──
-describe("P0 #16 (C1, H4): a post-payout clawback freezes the account, but the shortfall is NOT recorded as debt", () => {
+describe("P0 #16 (C1, H4): a post-payout clawback freezes the account AND records the shortfall as EscrowBrandDebt", () => {
   it("account FROZEN + ESCROW_NEGATIVE_GUARD CRITICAL fires when the clawback cannot be fully absorbed", async () => {
-      const account = fp.seedAccount({ brandId: "brand_c1", availableCents: 0 });
+      const account = await fp.seedAccount({ brandId: "brand_c1", availableCents: 0 });
       // Simulate "settled, then fully paid out downstream" — the deposit's
       // full netCreditedCents already left availableCents via U3/U4's
       // reservation+PAYOUT machinery (out of this file's scope to rebuild;
@@ -84,43 +84,48 @@ describe("P0 #16 (C1, H4): a post-payout clawback freezes the account, but the s
     },
   );
 
-  // BLOCKED-BY: H4 — lib/escrow/deposits.ts's reverseSettledEscrowDeposit
-  // catches InsufficientEscrowError and calls ONLY a local, private
-  // freezeEscrowAccount() (a raw ACTIVE->FROZEN updateMany) + recordAlert —
-  // it never imports or calls lib/escrow/debt.ts's recordBrandDebt, so the
-  // clawback shortfall is recorded NOWHERE queryable (no EscrowBrandDebt
-  // row, no outstandingDebtCents bump). debt.ts (H4's primitive) exists and
-  // is fully tested in isolation (lib/escrow/__tests__/debt.test.ts) but is
-  // NOT wired into the one consumer this triage finding (C1/H4) is actually
-  // about. `it.fails`: the assertion below is the CORRECT/desired behavior
-  // per the test matrix's acceptance criteria ("the shortfall persisted
-  // somewhere queryable"); it fails today by design.
-  it.fails(
-    "the uncovered clawback shortfall is recorded via recordBrandDebt (H4 — currently unwired)",
-    async () => {
-      const account = fp.seedAccount({ brandId: "brand_c1_debt", availableCents: 0 });
-      await fp.client.escrowDeposit.create({
-        data: {
-          escrowAccountId: account.id,
-          brandId: "brand_c1_debt",
-          method: "ACH_DEBIT",
-          grossCents: 500_000,
-          feeCents: 0,
-          netCreditedCents: 500_000,
-          status: "SUCCEEDED",
-          stripePaymentIntentId: "pi_c1_debt",
-          idempotencyKey: "dep:c1_debt",
-        },
-      });
-      await handleEscrowDepositChargeRefunded({ id: "ch_c1_debt", payment_intent: "pi_c1_debt" } as never);
-      expect(mockRecordBrandDebt).toHaveBeenCalledWith(
-        expect.objectContaining({ escrowAccountId: account.id, totalOwedCents: 500_000 }),
-      );
-    },
-  );
+  // FIXED (H4, U2 round 2 bbb3abf2+): lib/escrow/deposits.ts's
+  // reverseSettledEscrowDeposit now routes the FULL clawback through U1's
+  // real `recordBrandDebt` (lib/escrow/debt.ts) instead of a local
+  // freeze-only helper — the uncovered shortfall is persisted as a
+  // queryable EscrowBrandDebt row (and EscrowAccount.outstandingDebtCents is
+  // bumped), not merely implied by an alert's free-text context.
+  it("the uncovered clawback shortfall is recorded as a queryable EscrowBrandDebt row (H4 — now wired)", async () => {
+    const account = await fp.seedAccount({ brandId: "brand_c1_debt", availableCents: 0 });
+    await fp.client.escrowDeposit.create({
+      data: {
+        escrowAccountId: account.id,
+        brandId: "brand_c1_debt",
+        method: "ACH_DEBIT",
+        grossCents: 500_000,
+        feeCents: 0,
+        netCreditedCents: 500_000,
+        status: "SUCCEEDED",
+        stripePaymentIntentId: "pi_c1_debt",
+        idempotencyKey: "dep:c1_debt",
+      },
+    });
+    await handleEscrowDepositChargeRefunded({ id: "ch_c1_debt", payment_intent: "pi_c1_debt" } as never);
+
+    const debts = [...fp.brandDebts.values()].filter((d) => d.escrowAccountId === account.id);
+    expect(debts).toHaveLength(1);
+    expect(debts[0].amountCents).toBe(500_000);
+    expect(debts[0].status).toBe("OPEN");
+    expect(debts[0].refType).toBe("DEPOSIT");
+
+    const finalAccount = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
+    expect(finalAccount!.status).toBe("FROZEN");
+    expect(finalAccount!.outstandingDebtCents).toBe(500_000);
+
+    // The deposit's own failureReason now names the EscrowBrandDebt id too.
+    const finalDeposit = await fp.client.escrowDeposit.findUnique({
+      where: { stripePaymentIntentId: "pi_c1_debt" },
+    });
+    expect(finalDeposit!.failureReason).toContain(debts[0].id);
+  });
 
   it("characterization: a clawback the account CAN fully absorb posts a normal REFUND_TO_BRAND, no freeze", async () => {
-    const account = fp.seedAccount({ brandId: "brand_c1b", availableCents: 500_000 });
+    const account = await fp.seedAccount({ brandId: "brand_c1b", availableCents: 500_000 });
     const deposit = await fp.client.escrowDeposit.create({
       data: {
         escrowAccountId: account.id,
@@ -148,7 +153,7 @@ describe("P0 #16 (C1, H4): a post-payout clawback freezes the account, but the s
 // ─── P0 #17 (M11, H11 partial): ACH processing/succeeded idempotency + ordering ──
 describe("P0 #17 (M11): duplicate + out-of-order PaymentIntent webhook delivery never double-credits pendingCents", () => {
   it("duplicate payment_intent.processing delivery credits pendingCents exactly once", async () => {
-    const account = fp.seedAccount({ brandId: "brand_m11", availableCents: 0, pendingCents: 0 });
+    const account = await fp.seedAccount({ brandId: "brand_m11", availableCents: 0, pendingCents: 0 });
     await fp.client.escrowDeposit.create({
       data: {
         escrowAccountId: account.id,
@@ -177,7 +182,7 @@ describe("P0 #17 (M11): duplicate + out-of-order PaymentIntent webhook delivery 
     "succeeded (-> SETTLED_HELD, C1's hold) THEN a LATE redelivered `processing` after settlement is a pure no-op — " +
       "pendingCents unaffected, status stays SETTLED_HELD (never regresses)",
     async () => {
-      const account = fp.seedAccount({ brandId: "brand_m11b", availableCents: 0, pendingCents: 0 });
+      const account = await fp.seedAccount({ brandId: "brand_m11b", availableCents: 0, pendingCents: 0 });
       await fp.client.escrowDeposit.create({
         data: {
           escrowAccountId: account.id,
@@ -210,7 +215,7 @@ describe("P0 #17 (M11): duplicate + out-of-order PaymentIntent webhook delivery 
   );
 
   it("duplicate payment_intent.succeeded delivery is a terminal-for-this-event no-op (SETTLED_HELD is idempotent)", async () => {
-    const account = fp.seedAccount({ brandId: "brand_m11c", availableCents: 0, pendingCents: 0 });
+    const account = await fp.seedAccount({ brandId: "brand_m11c", availableCents: 0, pendingCents: 0 });
     await fp.client.escrowDeposit.create({
       data: {
         escrowAccountId: account.id,
@@ -237,7 +242,7 @@ describe("P0 #17 (M11): duplicate + out-of-order PaymentIntent webhook delivery 
 // ─── P0 #18a (M10, handler level) ──────────────────────────────────────────
 describe("P0 #18a (M10): a card dispute on a SUCCEEDED escrow deposit reaches the escrow REVERSE+FREEZE path", () => {
   it("handleEscrowDepositChargeDisputeCreated matches, REVERSES the deposit, and (insufficient funds) FREEZEs the account", async () => {
-    const account = fp.seedAccount({ brandId: "brand_m10", availableCents: 0 });
+    const account = await fp.seedAccount({ brandId: "brand_m10", availableCents: 0 });
     await fp.client.escrowDeposit.create({
       data: {
         escrowAccountId: account.id,

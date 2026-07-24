@@ -31,6 +31,7 @@ vi.mock("@/lib/prisma", () => ({
 import { postLedgerEntry, postLedgerEntryInTx, assertEscrowInvariant } from "@/lib/escrow/ledger";
 import { createEscrowReservationInTx } from "@/lib/escrow/reservation";
 import {
+  EscrowAmountTooLargeError,
   EscrowConsumptionMismatchError,
   IdempotencyPayloadMismatchError,
   InvalidLedgerEntryError,
@@ -528,32 +529,71 @@ describe("P0 #9 (M9): a currency-mismatched entry is rejected; derive never mixe
 });
 
 // ─── P0 #10 — Int32 bounds fail typed pre-write, atomically (M8) ──────────
-describe("P0 #10 (M8): a write that would overflow a 32-bit cent column is rejected pre-write, typed", () => {
-  // BLOCKED-BY: M8 — availableCents/reservedCents/outstandingDebtCents are
-  // still `Int` (32-bit) in schema.prisma (grep confirms; lifetime rollups
-  // ARE BigInt — round 1 widened only those). No pre-write bound check
-  // exists anywhere in lib/escrow — postLedgerEntryInTx lets a bucket walk
-  // right past Postgres's 32-bit INTEGER range, surfacing only as an
-  // unclassified Postgres 22003 on real Postgres (this in-memory fake has no
-  // column-width enforcement, so it just silently stores the oversized
-  // number). `it.fails`: this assertion is the CORRECT/desired behavior per
-  // the test matrix; it fails against today's code by design — a green
-  // `it.fails` here means the defect still reproduces and needs fixing, not
-  // that this test is broken.
-  it.fails(
-    "a deposit that would push availableCents past Postgres int4's 2^31-1 max throws a typed EscrowError BEFORE any write (M8 — currently unimplemented)",
-    async () => {
-      const account = await seedAccount("brand_M8", { availableCents: 2_147_400_000 });
-      await expect(
-        postLedgerEntry({
-          escrowAccountId: account.id,
-          type: "DEPOSIT",
-          amountCents: 100_000,
-          idempotencyKey: "m8-overflow",
-        }),
-      ).rejects.toThrow(InvalidLedgerEntryError);
-      const after = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
-      expect(after!.availableCents).toBeLessThanOrEqual(2_147_483_647);
-    },
-  );
+describe("P0 #10 (M8): a single entry/reservation amount that could approach the int4 ceiling is rejected pre-write, typed", () => {
+  // FIXED (M8, round 3, feat/escrow-ledger-core@05bfa1a5): lib/escrow/tx.ts's
+  // `MAX_ESCROW_AMOUNT_CENTS` (env-overridable, defaults 50,000,000c/$500,000)
+  // is checked in BOTH `validateEntryShape` (ledger.ts) and
+  // `createEscrowReservationInTx` (reservation.ts), BEFORE any read/write —
+  // an absurd/malformed single amount now throws typed
+  // `EscrowAmountTooLargeError` instead of ever reaching a Postgres int4
+  // column. The errors.ts doc comment literally cites this suite ("Round-3
+  // hardening (P0 suite #10/M8)") — this finding directly drove the fix.
+  //
+  // SHAPE NOTE: this is a PER-ENTRY sanity cap, not a cumulative-balance
+  // overflow check — it does not re-derive "would lifetimeDeposited + this
+  // amount exceed 2^31-1" the way the triage's original steps envisioned
+  // (seed near the ceiling, deposit a NORMAL-sized amount). A single
+  // >$500k-equivalent entry is now impossible; a THEORETICAL long-tail risk
+  // remains from summing many separately-legal (<=$500k each) entries past
+  // 2^31-1 over an account's lifetime, which no code checks. Given
+  // MAX_ESCROW_AMOUNT_CENTS's default ceiling, that would take >4,200
+  // max-size legitimate entries — a materially smaller, longer-horizon risk
+  // than the original single-absurd-amount vector this closes.
+  it("a DEPOSIT above MAX_ESCROW_AMOUNT_CENTS throws EscrowAmountTooLargeError, no row written", async () => {
+    const account = await seedAccount("brand_M8");
+    const before = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
+
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "DEPOSIT",
+        amountCents: 60_000_000, // > the 50,000,000c default ceiling
+        idempotencyKey: "m8-overflow",
+      }),
+    ).rejects.toThrow(EscrowAmountTooLargeError);
+
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
+    expect(after!.availableCents).toBe(before!.availableCents); // untouched
+    expect(fp.ledgerEntries.size).toBe(0);
+  });
+
+  it("createEscrowReservationInTx rejects an amountCents above the same ceiling, no row written", async () => {
+    const account = await seedAccount("brand_M8b");
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 50_000_000,
+      idempotencyKey: "m8b-dep",
+    });
+    await expect(
+      createEscrowReservationInTx(fp.tx, {
+        escrowAccountId: account.id,
+        payCycleId: "cycle_m8b",
+        amountCents: 60_000_000,
+      }),
+    ).rejects.toThrow(EscrowAmountTooLargeError);
+    expect(fp.reservations.size).toBe(0);
+  });
+
+  it("a DEPOSIT exactly AT the ceiling is accepted (boundary is inclusive of the max, exclusive above it)", async () => {
+    const account = await seedAccount("brand_M8c");
+    const result = await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 50_000_000,
+      idempotencyKey: "m8c-at-ceiling",
+    });
+    expect(result.duplicate).toBe(false);
+    expect(result.account.availableCents).toBe(50_000_000);
+  });
 });

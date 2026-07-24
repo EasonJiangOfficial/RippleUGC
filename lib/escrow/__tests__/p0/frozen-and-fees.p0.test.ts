@@ -3,6 +3,8 @@
  * reservation sizing (H3). See ledger-core.p0.test.ts's header for the
  * triage-vs-hardened-branch drift note.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakePrisma } from "../fake-prisma";
 
@@ -192,23 +194,40 @@ describe("P0 #7 (H3): a gross-only reservation cannot absorb PAYOUT_FEE legs —
     ).rejects.toThrow(ReservationOverdrawError);
   });
 
-  // BLOCKED-BY: H3 — computeOwedCents (lib/escrow/cycle-close.ts) sums Σ
-  // gross ONLY; the coordinator's companion fix (close-time reserve = Σ
-  // gross + Σ payoutFee + crossBorder + FX estimate, reusing
-  // connect-payouts-worker's fee helpers) is NOT implemented anywhere in
-  // this merge. `it.fails`: the assertion below IS the desired/correct
-  // behavior; it fails today by design.
-  it.fails(
-    "close-time reserve headroom includes an estimated fee component, not gross alone (H3 — currently unimplemented)",
-    () => {
-      const grossOnly = computeOwedCents([{ totalPay: new Prisma.Decimal("600.00") }]);
-      // The companion fix's contract: the reservation amountCents actually
-      // passed to createEscrowReservation must exceed the raw gross sum by
-      // some nonzero fee-estimate headroom. computeOwedCents is the ONLY
-      // function in cycle-close.ts that computes this figure — today it
-      // returns exactly the gross sum, so this equality (which SHOULD be a
-      // strict `>`, not `===`) documents the gap by failing.
-      expect(grossOnly).toBeGreaterThan(60_000);
-    },
-  );
+  // FIXED for the CONNECT lane (H3, U3 round 2, 1d84055f): computeOwedCents
+  // itself stays gross-only BY DESIGN (it's the raw "owed" figure shown to
+  // the brand — spec §3.3 step 4's estimate). The fee-inclusive RESERVE
+  // headroom is added one call site up, in lib/pay-cycle-service.ts's
+  // escrow branch: `owedCents = grossOwedCents + connectFeeEstimateCents`,
+  // where `connectFeeEstimateCents` is
+  // `connectFeeBreakdown.payoutFeesCents + .crossBorderFeesCents +
+  // .fxEstimateCents` — the SAME `computeFundingPlan` fee breakdown the
+  // legacy Connect funding path already used, reused verbatim (not
+  // re-derived) — ONLY when the Connect lane is active for this close
+  // (`connectLaneActive`). This is a source-presence check (not a full
+  // closePayCycle+Connect-lane integration run, which would need a much
+  // larger harness than this file's) — it directly verifies the fix
+  // landed at its actual call site with the correct arithmetic shape.
+  it("lib/pay-cycle-service.ts sizes the Connect-lane escrow reservation to gross + payoutFee + crossBorder + FX estimate, not gross alone", () => {
+    const source = readFileSync(
+      join(__dirname, "../../../pay-cycle-service.ts"),
+      "utf8",
+    );
+    expect(source).toMatch(
+      /connectFeeEstimateCents\s*=\s*connectFeeBreakdown\s*\?\s*connectFeeBreakdown\.payoutFeesCents\s*\+\s*connectFeeBreakdown\.crossBorderFeesCents\s*\+\s*connectFeeBreakdown\.fxEstimateCents/,
+    );
+    expect(source).toMatch(/owedCents\s*=\s*grossOwedCents\s*\+\s*connectFeeEstimateCents/);
+  });
+
+  // RESIDUAL GAP (documented, not this suite's to fix): the Wise/manual
+  // lanes have no codified rail-fee estimator (unlike Connect's
+  // computeFundingPlan breakdown), so a Wise-routed escrow close still
+  // reserves gross-only — the SAME overdraw this describe block's first
+  // test proves at the ledger level remains reachable for a Wise-lane
+  // cycle. U3's own comment names U7's actuals true-up as the documented
+  // backstop, not a fix at reservation time.
+  it("computeOwedCents itself (the brand-visible ESTIMATE) is intentionally gross-only — the fee headroom lives at the call site, not here", () => {
+    const grossOnly = computeOwedCents([{ totalPay: new Prisma.Decimal("600.00") }]);
+    expect(grossOnly).toBe(60_000);
+  });
 });

@@ -2,9 +2,17 @@
  * Escrow P0 verification suite — P0 #15 (C2): escrowEnabled flip cannot
  * re-close a legacy-funded cycle under the escrow branch.
  *
- * Harness mirrors lib/__tests__/pay-cycle-escrow-close.test.ts (U3's own
- * suite) — a fully-mocked prisma, no DB — extended with the era-flip
- * scenario the triage's C2 finding describes.
+ * UPDATED for U3's round-2 tip (1d84055f): the mutual exclusion is now an
+ * EXPLICIT pair of guards in lib/pay-cycle-service.ts (not merely an
+ * emergent property of the OPEN/HELD-only status guard, as it was against
+ * the branch's earlier tip):
+ *   - Guard A: an existing PayCycleFunding row (ANY status) for this
+ *     payCycleId keeps the cycle on the LEGACY path even if escrowEnabled is
+ *     now true (`escrowActiveForThisCycle = escrowEnabled && !existingFunding`).
+ *   - Guard B: an existing NON-RELEASED EscrowReservation for this
+ *     payCycleId throws `EscrowEraMismatchError` if escrowEnabled has since
+ *     flipped OFF — never silently falls through to the legacy rails.
+ * Both are read ONCE under the SAME boundary lock as everything else.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
@@ -26,6 +34,7 @@ function applyUpdateData(row: Record<string, unknown>, data: Record<string, unkn
 const mockPrisma = vi.hoisted(() => {
   const escrowAccounts: Array<Record<string, unknown>> = [];
   const escrowReservations: Array<Record<string, unknown>> = [];
+  const payCycleFundings: Array<Record<string, unknown>> = [];
   const cycleStatus = { current: "OPEN" as string };
 
   const mp: any = {
@@ -54,7 +63,8 @@ const mockPrisma = vi.hoisted(() => {
     },
     scheduledPost: { findMany: vi.fn(async () => []) },
     platformPost: { findMany: vi.fn(async () => []) },
-    creatorPayoutInfo: { findUnique: vi.fn(async () => null) },
+    creatorPayoutInfo: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+    connectedPayoutAccount: { findMany: vi.fn(async () => []) },
     payment: {
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
@@ -64,6 +74,13 @@ const mockPrisma = vi.hoisted(() => {
     },
     brandMembership: { findMany: vi.fn(async () => []) },
     payoutDispatch: { create: vi.fn(async () => ({})) },
+    // Guard A's dependency — U3 round 2. Absent from the branch's earlier
+    // tip's test harness entirely.
+    payCycleFunding: {
+      findUnique: vi.fn(async ({ where }: { where: { payCycleId: string } }) => {
+        return payCycleFundings.find((f) => f.payCycleId === where.payCycleId) ?? null;
+      }),
+    },
     escrowAccount: {
       findUnique: vi.fn(async ({ where }: { where: { id?: string; brandId?: string } }) => {
         if (where.id) return escrowAccounts.find((a) => a.id === where.id) ?? null;
@@ -117,6 +134,7 @@ const mockPrisma = vi.hoisted(() => {
   mp.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mp));
   mp.__escrowAccounts = escrowAccounts;
   mp.__escrowReservations = escrowReservations;
+  mp.__payCycleFundings = payCycleFundings;
   mp.__cycleStatus = cycleStatus;
   return mp;
 });
@@ -135,11 +153,13 @@ vi.mock("@/lib/site-settings", () => ({
 }));
 
 import { closePayCycle } from "@/lib/pay-cycle-service";
+import { EscrowEraMismatchError } from "@/lib/escrow/cycle-close";
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.__escrowAccounts.length = 0;
   mockPrisma.__escrowReservations.length = 0;
+  mockPrisma.__payCycleFundings.length = 0;
   mockPrisma.__cycleStatus.current = "OPEN";
   mockPrisma.payCycle.update.mockImplementation(
     async ({ data }: { data: Record<string, unknown> }) => {
@@ -149,53 +169,94 @@ beforeEach(() => {
   );
 });
 
-describe("P0 #15 (C2): era mutual-exclusion — escrowEnabled flip cannot re-close a legacy-funded cycle", () => {
-  it("close #1 under escrowEnabled=false materializes Payment rows (legacy branch) and lands CLOSED", async () => {
+describe("P0 #15 (C2): era mutual-exclusion — explicit Guard A + Guard B (U3 round 2)", () => {
+  it("Guard A: an existing PayCycleFunding row keeps the cycle on the LEGACY path even after escrowEnabled flips true — no reservation, no double-pay", async () => {
+    // This cycle already has legacy funding committed (any status — Guard A
+    // checks existence, not status).
+    mockPrisma.__payCycleFundings.push({ id: "fund-1", payCycleId: "pc-c2-1", achFeeCents: 0 });
+    mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: true });
+
+    await closePayCycle("pc-c2-1");
+
+    // escrowActiveForThisCycle was false (existingFunding present) — the
+    // escrow branch never ran.
+    expect(mockPrisma.escrowReservation.create).not.toHaveBeenCalled();
+    expect(mockPrisma.__escrowReservations).toHaveLength(0);
+    expect(mockPrisma.payment.create).toHaveBeenCalledTimes(1); // legacy materialisation proceeded
+    expect(mockPrisma.__cycleStatus.current).toBe("CLOSED");
+  });
+
+  it("Guard B: an existing OPEN EscrowReservation throws EscrowEraMismatchError if escrowEnabled has since flipped OFF — never silently legacy-closes", async () => {
+    mockPrisma.__escrowReservations.push({
+      id: "resv-existing",
+      escrowAccountId: "acct-x",
+      brandId: "brand-c2",
+      payCycleId: "pc-c2-1",
+      amountCents: 10_000,
+      consumedCents: 0,
+      releasedCents: 0,
+      status: "OPEN",
+      resolvedAt: null,
+      createdAt: new Date(),
+    });
+    mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: false });
+
+    await expect(closePayCycle("pc-c2-1")).rejects.toThrow(EscrowEraMismatchError);
+
+    // Nothing committed: no Payment rows, cycle status untouched.
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    expect(mockPrisma.__cycleStatus.current).toBe("OPEN");
+  });
+
+  it("Guard B allows a RELEASED reservation to legacy-close normally (era is truly closed out, not live)", async () => {
+    mockPrisma.__escrowReservations.push({
+      id: "resv-released",
+      escrowAccountId: "acct-x",
+      brandId: "brand-c2",
+      payCycleId: "pc-c2-1",
+      amountCents: 10_000,
+      consumedCents: 0,
+      releasedCents: 10_000,
+      status: "RELEASED",
+      resolvedAt: new Date(),
+      createdAt: new Date(),
+    });
     mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: false });
 
     await closePayCycle("pc-c2-1");
 
     expect(mockPrisma.payment.create).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.escrowAccount.findUnique).not.toHaveBeenCalled();
     expect(mockPrisma.__cycleStatus.current).toBe("CLOSED");
   });
 
-  it(
-    "close #2, AFTER flipping escrowEnabled=true, on the SAME already-CLOSED payCycleId: " +
-      "rejected by the OPEN/HELD-only status guard — zero new EscrowReservation, zero new Payment, no double-pay",
-    async () => {
-      // Round 1: legacy close, escrowEnabled=false.
-      mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: false });
-      await closePayCycle("pc-c2-1");
-      expect(mockPrisma.__cycleStatus.current).toBe("CLOSED");
-      const paymentCreateCallsAfterFirstClose = mockPrisma.payment.create.mock.calls.length;
+  it("baseline (no prior era commitment either way): escrow ON with sufficient balance reserves + closes normally", async () => {
+    mockPrisma.__escrowAccounts.push({
+      id: "acct-c2",
+      brandId: "brand-c2",
+      currency: "USD",
+      availableCents: 100_000,
+      pendingCents: 0,
+      reservedCents: 0,
+      lifetimeDepositedCents: 0,
+      lifetimePaidOutCents: 0,
+      status: "ACTIVE",
+      version: 0,
+    });
+    mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: true });
 
-      // Flip the brand to escrow AFTER the legacy close committed.
-      mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: true });
+    await closePayCycle("pc-c2-1");
 
-      // Attempt to re-close the SAME cycle (the "HELD-retry/re-close path"
-      // the triage's C2 finding names) — this is just closePayCycle again,
-      // since no OTHER re-close entrypoint exists in this codebase.
-      await expect(closePayCycle("pc-c2-1")).rejects.toThrow("Pay cycle is not open");
+    expect(mockPrisma.escrowReservation.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.__cycleStatus.current).toBe("CLOSED");
+  });
 
-      // Mutual exclusion holds: no reservation was created for the
-      // already-legacy-funded cycle, and no second round of Payment rows was
-      // minted (double-pay would show up as a SECOND payment.create batch).
-      expect(mockPrisma.escrowReservation.create).not.toHaveBeenCalled();
-      expect(mockPrisma.__escrowReservations).toHaveLength(0);
-      expect(mockPrisma.payment.create.mock.calls.length).toBe(paymentCreateCallsAfterFirstClose);
-    },
-  );
+  it("double-close: a legacy-CLOSED cycle (no funding row mocked, but status advanced) still can't be re-closed — status guard as defense-in-depth alongside Guard A", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: false });
+    await closePayCycle("pc-c2-1");
+    expect(mockPrisma.__cycleStatus.current).toBe("CLOSED");
 
-  it(
-    "NOTE (not a defect, a scope observation): the mutual-exclusion guarantee above is an " +
-      "EMERGENT property of the pre-existing OPEN/HELD-only status guard, not an explicit " +
-      "'does this payCycleId already have a PayCycleFunding' check — U3 never added one. " +
-      "A hypothetical future admin 'reopen this cycle' tool that resets status back to OPEN " +
-      "on an already-legacy-funded cycle would bypass this protection entirely; flagged for " +
-      "the coordinator as residual risk, not exercised here (no such tool exists today).",
-    () => {
-      expect(true).toBe(true);
-    },
-  );
+    mockPrisma.user.findUnique.mockResolvedValue({ brandPayoutMethod: "STRIPE_CONNECT", escrowEnabled: true });
+    await expect(closePayCycle("pc-c2-1")).rejects.toThrow("Pay cycle is not open");
+    expect(mockPrisma.escrowReservation.create).not.toHaveBeenCalled();
+  });
 });

@@ -1,20 +1,11 @@
 /**
- * Escrow P0 verification suite — payment-mode coherence (H11) + treasury
- * credential-leak hardening (generic P0 security row).
- *
- * SCOPE NOTE (read before touching either `describe` below): the triage's
- * test_matrix was written against the FULL escrow epic (U1-U9). This stage's
- * worktree merges only feat/escrow-ledger-core (U1) + feat/escrow-deposits
- * (U2) + feat/escrow-cycle-gating (U3), per the build brief. The platform
- * treasury credential surface (PLATFORM_WISE_* / PLATFORM_PAYPAL_*,
- * GET /api/admin/payout-treasury, `assertPaymentModeCoherence`) lives ENTIRELY
- * on feat/platform-treasury-credentials — NOT one of the three branches this
- * stage merges. `grep -rln "PLATFORM_WISE_API_TOKEN|payout-treasury"` over
- * this worktree returns zero hits. Both tests below are scoped accordingly:
- * P0 #11 tests the ONE payment-mode-coherence surface that DOES exist in this
- * merge (the Stripe webhook route's livemode gate, which every escrow deposit
- * event flows through); P0 #12 is marked BLOCKED-BY-SCOPE and skipped rather
- * than faked against nonexistent code.
+ * Escrow P0 verification suite — payment-mode coherence (H11), Stripe
+ * webhook livemode gate only. P0 #11's OTHER half (platform Wise/PayPal
+ * effective-mode disclosure) and P0 #12 (treasury credential-leak
+ * hardening) now live in treasury-credentials.p0.test.ts —
+ * feat/platform-treasury-credentials (e72b68fc) has been merged in per the
+ * coordinator's follow-up, so both are exercised for real rather than
+ * scope-blocked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -130,32 +121,11 @@ describe("P0 #11 (H11): payment-mode coherence guard fails loud — Stripe webho
   });
 
   it(
-    "BLOCKED-BY-SCOPE: the FULL cross-provider assertPaymentModeCoherence() " +
-      "(Stripe key prefix x PAYMENT_MODE x PLATFORM_PAYPAL_MODE x Wise base URL, per H11's full matrix) " +
-      "does not exist anywhere in this merge — it lives on feat/platform-treasury-credentials, not merged here",
+    "NOTE: the FULL cross-provider mode-coherence disclosure (Wise/PayPal effective-mode " +
+      "vs requested-mode) is exercised in treasury-credentials.p0.test.ts, now that " +
+      "feat/platform-treasury-credentials is merged in",
     () => {
-      // This is a scope-gap marker, not a code assertion: `grep -rln
-      // "assertPaymentModeCoherence" lib/ app/` over this worktree returns
-      // zero hits. The webhook-route livemode gate tested above is the ONLY
-      // payment-mode-coherence surface reachable from ledger-core + deposits
-      // + cycle-gating. A full H11 pass requires re-running this suite once
-      // feat/platform-treasury-credentials is also merged (out of this
-      // stage's brief).
       expect(true).toBe(true);
-    },
-  );
-});
-
-describe("P0 #12: treasury routes never leak credential material — BLOCKED-BY-SCOPE", () => {
-  it.skip(
-    "BLOCKED-BY-SCOPE: GET /api/admin/payout-treasury and /verify do not exist in this merge. " +
-      "feat/platform-treasury-credentials (the branch that owns them) is NOT one of the three " +
-      "branches this stage merges (ledger-core + deposits + cycle-gating) — confirmed via " +
-      "`find app/api/admin/payout-treasury` (no such directory) and " +
-      "`grep -rln PLATFORM_WISE_API_TOKEN` (zero hits) in this worktree. Re-run this test once " +
-      "feat/platform-treasury-credentials is merged into the integration branch.",
-    () => {
-      // Intentionally left unimplemented — see the skip reason above.
     },
   );
 });

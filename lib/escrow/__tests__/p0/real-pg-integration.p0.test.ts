@@ -122,20 +122,15 @@ describe("P0 #14 (C3, H6): a User/Campaign/PayCycle delete must never vaporize t
   });
 
   it(
-    "FINDING: EscrowDeposit.account (-> EscrowAccount) is CASCADE, inconsistent with every other escrow table's RESTRICT convention",
+    "FIXED: EscrowDeposit.account (-> EscrowAccount) is now RESTRICT, aligned with every other escrow table's convention",
     () => {
-      // U2's own EscrowDeposit table (added as a documented deviation from
-      // owned-path discipline — see the model's schema doc comment) uses
-      // `onDelete: Cascade` for its EscrowAccount relation, the ONLY escrow
-      // table that does. Every sibling table (EscrowLedgerEntry,
-      // EscrowReservation, EscrowReservationReleaseEvent, EscrowBrandDebt)
-      // uses RESTRICT specifically so an EscrowAccount delete can never
-      // silently destroy financial history (C3/H6). If an EscrowAccount
-      // delete path is EVER added, the deposit history — including any
-      // REVERSED/disputed rows relevant to a brand-debt investigation —
-      // would vanish while every other table blocks the same delete. Assert
-      // this AS-IS (documents today's actual schema) rather than asserting
-      // the fixed shape and failing — this is a genuine, currently-live gap.
+      // Re-checked against U2's current tip (bbb3abf2+) per the coordinator's
+      // request: EscrowDeposit's schema doc comment now reads "Aligned with
+      // U1 round-2 hardening (C3/H6): RESTRICT, not CASCADE" — the
+      // inconsistency flagged in this suite's first pass has been fixed. All
+      // 5 escrow tables (EscrowLedgerEntry, EscrowReservation,
+      // EscrowReservationReleaseEvent, EscrowBrandDebt, EscrowDeposit) now
+      // uniformly RESTRICT on their EscrowAccount relation.
       const depositModelStart = schema.indexOf("model EscrowDeposit");
       const nextModelStart = schema.indexOf("\nmodel ", depositModelStart + 1);
       const depositBlock = schema.slice(
@@ -143,8 +138,9 @@ describe("P0 #14 (C3, H6): a User/Campaign/PayCycle delete must never vaporize t
         nextModelStart === -1 ? undefined : nextModelStart,
       );
       expect(depositBlock).toMatch(
-        /account EscrowAccount @relation\(fields: \[escrowAccountId\][^)]*onDelete:\s*Cascade/,
+        /account EscrowAccount @relation\(fields: \[escrowAccountId\][^)]*onDelete:\s*Restrict/,
       );
+      expect(depositBlock).not.toMatch(/onDelete:\s*Cascade/);
     },
   );
 });
