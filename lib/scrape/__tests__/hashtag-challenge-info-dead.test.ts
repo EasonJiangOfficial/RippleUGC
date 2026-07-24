@@ -20,7 +20,6 @@ const { redisMock, sendDigestMock } = vi.hoisted(() => ({
 }));
 
 const mockAxiosGet = vi.fn();
-const mockExecFile = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -30,10 +29,6 @@ vi.mock("axios", async () => {
     isAxiosError: actual.isAxiosError,
   };
 });
-vi.mock("child_process", () => ({
-  execFile: (...args: unknown[]) => mockExecFile(...args),
-}));
-vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
 vi.mock("@/lib/redis-pubsub", () => ({ getPublisher: () => redisMock }));
 vi.mock("@/lib/email/admin-alerts", () => ({
   sendHealthAlertDigest: sendDigestMock,
@@ -42,29 +37,14 @@ vi.mock("@/lib/email/admin-alerts", () => ({
 
 import { discoverTikTokByHashtag } from "@/lib/scrape/hashtag-discovery";
 
-/** Force yt-dlp (Strategy 1) to fail so the RapidAPI leg is exercised. */
-function ytDlpFails(): void {
-  mockExecFile.mockImplementation(
-    (_cmd: string, _args: string[], _opts: unknown, cb: unknown) => {
-      (cb as (e: Error | null, out: string, err: string) => void)(
-        new Error("yt-dlp boom"),
-        "",
-        "boom",
-      );
-    },
-  );
-}
-
 beforeEach(() => {
   mockAxiosGet.mockReset();
-  mockExecFile.mockReset();
   redisMock.get.mockReset().mockResolvedValue(null);
   redisMock.set.mockReset().mockResolvedValue("OK");
   redisMock.incrby.mockReset().mockResolvedValue(1);
   redisMock.expire.mockReset().mockResolvedValue(1);
   sendDigestMock.mockReset().mockResolvedValue([]);
   process.env.RAPIDAPI_KEY = "test-key";
-  ytDlpFails();
 });
 
 afterEach(() => {
@@ -106,10 +86,8 @@ describe("discoverTikTokByHashtag — challenge/info empty-204 degrade", () => {
     mockAxiosGet
       .mockResolvedValueOnce({ status: 204, data: "", headers: {} })
       .mockResolvedValueOnce({ status: 204, data: "", headers: {} });
-    ytDlpFails();
 
     await discoverTikTokByHashtag("fyp");
-    ytDlpFails();
     await discoverTikTokByHashtag("study");
 
     await new Promise((r) => setTimeout(r, 0));

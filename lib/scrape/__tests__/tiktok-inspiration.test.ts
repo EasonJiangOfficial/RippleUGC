@@ -1,17 +1,16 @@
 /**
- * scrapeTikTokInspiration — strategy order, junk-username guard, and the
- * compact per-strategy scrapeError summary (2026-07 IPRoyal-proxy-402 fix).
+ * scrapeTikTokInspiration — junk-username guard and the compact scrapeError
+ * summary (2026-07 IPRoyal-proxy-402 fix, then the proxy removal PR).
  *
  * See the module doc in lib/scrape/tiktok-inspiration.ts: tiktok-api23
- * (RapidAPI) is now Strategy 1 — it does NOT use SCRAPE_PROXY_URL, unlike
- * the 3 fallback strategies (yt-dlp, profile-page, web-API), which are all
- * proxied and 402 while the IPRoyal proxy is out of credit.
+ * (RapidAPI) is the SOLE strategy — the 3 proxied fallbacks (yt-dlp,
+ * profile-page, web-API) were removed along with the IPRoyal proxy they
+ * depended on, so a failed/empty api23 attempt is now terminal.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { mockAxiosGet, mockExecFile, redisMock } = vi.hoisted(() => ({
+const { mockAxiosGet, redisMock } = vi.hoisted(() => ({
   mockAxiosGet: vi.fn(),
-  mockExecFile: vi.fn(),
   redisMock: {
     get: vi.fn(),
     set: vi.fn(),
@@ -29,40 +28,9 @@ vi.mock("axios", async () => {
   };
 });
 
-vi.mock("child_process", () => ({
-  execFile: (...args: unknown[]) => mockExecFile(...args),
-}));
-
-vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
 vi.mock("@/lib/redis-pubsub", () => ({ getPublisher: () => redisMock }));
 
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
-
-/** yt-dlp succeeds with one valid video — used to prove a strategy DID run. */
-function ytDlpSucceeds(): void {
-  mockExecFile.mockImplementation(
-    (_cmd: string, _args: string[], _opts: unknown, cb: unknown) => {
-      (cb as (e: Error | null, out: string, err: string) => void)(
-        null,
-        JSON.stringify({ id: "yt1", title: "t", view_count: 1 }),
-        "",
-      );
-    },
-  );
-}
-
-/** yt-dlp always fails — forces fall-through past Strategy 2. */
-function ytDlpFails(msg = "yt-dlp boom"): void {
-  mockExecFile.mockImplementation(
-    (_cmd: string, _args: string[], _opts: unknown, cb: unknown) => {
-      (cb as (e: Error | null, out: string, err: string) => void)(
-        new Error(msg),
-        "",
-        "boom",
-      );
-    },
-  );
-}
 
 function api23UserInfo(secUid = "SEC1") {
   return { data: { userInfo: { user: { secUid } } }, headers: {} };
@@ -74,7 +42,6 @@ function api23Posts(items: Array<Record<string, unknown>>) {
 
 beforeEach(() => {
   mockAxiosGet.mockReset();
-  mockExecFile.mockReset();
   redisMock.get.mockReset().mockResolvedValue(null);
   redisMock.set.mockReset().mockResolvedValue("OK");
   redisMock.incrby.mockReset().mockResolvedValue(1);
@@ -90,66 +57,44 @@ afterEach(() => {
   delete process.env.RAPIDAPI_TIKTOK_API23_DAILY_LIMIT;
 });
 
-describe("strategy order — api23 (RapidAPI) is attempted FIRST", () => {
-  it("returns api23's videos WITHOUT ever invoking yt-dlp (mutation check: reordering back would call execFile)", async () => {
+describe("api23 is the sole strategy", () => {
+  it("returns api23's videos, hitting the tiktok-api23 host first and only", async () => {
     mockAxiosGet
       .mockResolvedValueOnce(api23UserInfo())
       .mockResolvedValueOnce(
         api23Posts([{ id: "v1", stats: { playCount: 10 }, createTime: 1700000000 }]),
       );
-    // If a regression puts yt-dlp back in front, this throws and fails the test.
-    mockExecFile.mockImplementation(() => {
-      throw new Error("yt-dlp should NOT have been called — api23 must run first");
-    });
 
     const videos = await scrapeTikTokInspiration("creator");
 
     expect(videos.map((v) => v.platformVideoId)).toEqual(["v1"]);
-    expect(mockExecFile).not.toHaveBeenCalled();
-    // First axios call must be the tiktok-api23 host, not a TikTok page URL.
-    expect(String(mockAxiosGet.mock.calls[0][0])).toContain("tiktok-api23");
+    // Every axios call must be the tiktok-api23 host — no TikTok page URLs
+    // (the proxied profile-page/web-API strategies are gone).
+    for (const call of mockAxiosGet.mock.calls) {
+      expect(String(call[0])).toContain("tiktok-api23");
+    }
   });
 
-  it("falls through to yt-dlp (Strategy 2) only when api23 returns 0 videos", async () => {
+  it("an api23 success with 0 videos is terminal — throws the all-strategies-failed error", async () => {
     mockAxiosGet
       .mockResolvedValueOnce(api23UserInfo())
       .mockResolvedValueOnce(api23Posts([])); // api23 succeeds but empty
-    ytDlpSucceeds();
 
-    const videos = await scrapeTikTokInspiration("creator");
+    const err: Error = await scrapeTikTokInspiration("creator").catch((e) => e);
 
-    expect(videos.map((v) => v.platformVideoId)).toEqual(["yt1"]);
-    expect(mockExecFile).toHaveBeenCalledTimes(1);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("Could not scrape @creator.");
+    expect(err.message).toContain("api23: 0 videos");
   });
 
-  it("skips api23 (no key) and goes straight to yt-dlp, preserving the fallback", async () => {
+  it("a missing RAPIDAPI_KEY is terminal and named in the summary", async () => {
     delete process.env.RAPIDAPI_KEY;
-    ytDlpSucceeds();
 
-    const videos = await scrapeTikTokInspiration("creator");
+    const err: Error = await scrapeTikTokInspiration("creator").catch((e) => e);
 
-    expect(videos.map((v) => v.platformVideoId)).toEqual(["yt1"]);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("api23: skipped (no RAPIDAPI_KEY)");
     expect(mockAxiosGet).not.toHaveBeenCalled();
-  });
-
-  it("the 3 proxied fallbacks (yt-dlp, profile-page, web-API) still run in their original relative order when api23 fails", async () => {
-    mockAxiosGet.mockRejectedValueOnce(new Error("api23 down")); // Strategy 1 fails
-    ytDlpFails(); // Strategy 2 fails
-    // Strategy 3 (profile page) — no data.
-    mockAxiosGet.mockResolvedValueOnce({
-      data: "<html><head><title>nope</title></head><body></body></html>",
-    });
-    // Strategy 4 (web API) — profile fetch (secUid) then item_list.
-    mockAxiosGet.mockResolvedValueOnce({
-      data: '<html><body><script>"secUid":"SEC9"</script></body></html>',
-    });
-    mockAxiosGet.mockResolvedValueOnce({
-      data: { itemList: [{ id: "w1", stats: { playCount: 3 } }] },
-    });
-
-    const videos = await scrapeTikTokInspiration("creator");
-
-    expect(videos.map((v) => v.platformVideoId)).toEqual(["w1"]);
   });
 });
 
@@ -159,7 +104,6 @@ describe("junk-username guard", () => {
       "invalid TikTok username — needs correction",
     );
     expect(mockAxiosGet).not.toHaveBeenCalled();
-    expect(mockExecFile).not.toHaveBeenCalled();
   });
 
   it("rejects a ref: placeholder username WITHOUT calling any strategy", async () => {
@@ -167,10 +111,9 @@ describe("junk-username guard", () => {
       scrapeTikTokInspiration("ref:tiktok:1234567890"),
     ).rejects.toThrow("invalid TikTok username — needs correction");
     expect(mockAxiosGet).not.toHaveBeenCalled();
-    expect(mockExecFile).not.toHaveBeenCalled();
   });
 
-  it("accepts a leading @ and a valid handle, and attempts the strategies", async () => {
+  it("accepts a leading @ and a valid handle, and attempts the scrape", async () => {
     mockAxiosGet
       .mockResolvedValueOnce(api23UserInfo())
       .mockResolvedValueOnce(api23Posts([{ id: "v2", stats: {}, createTime: 0 }]));
@@ -181,37 +124,22 @@ describe("junk-username guard", () => {
 });
 
 describe("all-strategies-failed scrapeError summary", () => {
-  it("includes a compact per-strategy breakdown instead of the old generic message", async () => {
+  it("includes the compact api23 breakdown instead of the old generic message", async () => {
     mockAxiosGet.mockRejectedValueOnce(
       Object.assign(new Error("Request failed with status code 402"), {
         isAxiosError: true,
       }),
-    ); // api23
-    ytDlpFails("proxy returned 402");
-    mockAxiosGet.mockRejectedValueOnce(
-      Object.assign(new Error("Request failed with status code 402"), {
-        isAxiosError: true,
-      }),
-    ); // profile page
-    mockAxiosGet.mockRejectedValueOnce(
-      Object.assign(new Error("Request failed with status code 402"), {
-        isAxiosError: true,
-      }),
-    ); // web API (profile fetch leg)
+    );
 
     const err: Error = await scrapeTikTokInspiration("creator").catch((e) => e);
 
     expect(err.message).toContain("Could not scrape @creator.");
     expect(err.message).toContain("All strategies failed:");
     expect(err.message).toMatch(/api23:.*402/);
-    expect(err.message).toMatch(/ytdlp:.*402/);
-    expect(err.message).toMatch(/profile:.*402/);
-    expect(err.message).toMatch(/webapi:.*402/);
   });
 
   it("still matches the isPermanentScrapeError substrings backfill-mediaurls.ts relies on", async () => {
     mockAxiosGet.mockRejectedValue(new Error("network down"));
-    ytDlpFails();
 
     const err: Error = await scrapeTikTokInspiration("creator").catch((e) => e);
 
