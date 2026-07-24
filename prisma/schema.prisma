@@ -5615,6 +5615,10 @@ model EscrowAccount {
   brand        User                @relation(fields: [brandId], references: [id], onDelete: Cascade)
   entries      EscrowLedgerEntry[]
   reservations EscrowReservation[]
+  // U2 addition (see EscrowDeposit below): back-relation required by Prisma's
+  // relation validator. Purely a schema-graph field — no DB column, no
+  // migration impact on THIS table.
+  deposits     EscrowDeposit[]
 
   @@index([status])
 }
@@ -5706,4 +5710,105 @@ model EscrowReservation {
 
   @@index([escrowAccountId, status])
   @@index([brandId])
+}
+
+// ─── U2 addition (deposit lifecycle) ──────────────────────────────────────
+// Spec §2.4 designs EscrowDeposit as part of the same schema section U1 owns
+// (`prisma/schema.prisma` new-models-only), but U1's merged migration
+// (20260723060000_escrow_ledger_core) shipped only EscrowAccount /
+// EscrowLedgerEntry / EscrowReservation — the brand-deposit-lifecycle model
+// §2.4 describes was not included. U2 (deposit lifecycle) cannot function at
+// all without it — the deposit state machine, ACH pending→settled tracking,
+// stripePaymentIntentId dedup, and the poll-by-id route all need a durable
+// row. Added here, verbatim to spec §2.4, as a DEVIATION from strict
+// owned-path discipline (schema.prisma is nominally U1-only) — flagged
+// prominently in the U2 PR description / build report for the integrator/
+// verifier. ADDITIVE ONLY: one new table + two new enums, zero changes to
+// any existing column.
+enum EscrowDepositMethod {
+  CARD
+  ACH_DEBIT
+  MANUAL_BANK
+}
+
+enum EscrowDepositStatus {
+  CREATED
+  PROCESSING
+  PENDING_SETTLEMENT
+  // Coordinator campaign blocker C1: Stripe has reported the ACH debit
+  // `succeeded` (true settlement per spec D7), but the amount is STILL not
+  // reservable — it sits in a fraud-return hold window (env
+  // ESCROW_ACH_HOLD_DAYS, default 5 business days) before the extended
+  // unauthorized-return codes (R05/R07/R10, up to 60 days) can no longer
+  // silently claw it back post-facto. Money stays in EscrowAccount.pendingCents
+  // (never availableCents) through this state — see lib/escrow/deposits.ts's
+  // `releaseDueEscrowDeposits`. CARD deposits skip this state entirely (instant
+  // PROCESSING -> SUCCEEDED); card dispute/chargeback risk is a brand-debt
+  // concern (U1).
+  SETTLED_HELD
+  SUCCEEDED
+  FAILED
+  REVERSED
+}
+
+/// One row per brand top-up attempt (spec §2.4) — the generalized, persistent
+/// analog of `PayCycleFunding` (same PaymentIntent + idempotency-key +
+/// status-machine shape, not tied to a single pay cycle). `lib/escrow/deposits.ts`
+/// (U2) owns every read/write path against this table.
+model EscrowDeposit {
+  id              String @id @default(cuid())
+  escrowAccountId String
+  brandId         String
+
+  method EscrowDepositMethod
+
+  // What the brand is charged (card) / debited (ACH). MANUAL_BANK (phase-2,
+  // not built by U2) would carry the amount the owner marks received.
+  grossCents Int
+  // Provider fee, pass-through per spec D1 (ACH: 0.8% capped $5, reused
+  // verbatim from lib/stripe/connect-payouts-worker.ts's stripeAchFeeCents;
+  // CARD: no verbatim spec number — lib/escrow/deposits.ts documents the
+  // assumed rate as a flagged deviation).
+  feeCents Int @default(0)
+  // What lands in EscrowAccount.availableCents once SUCCEEDED — grossCents −
+  // feeCents. Posted as TWO ledger lines (DEPOSIT +grossCents, DEPOSIT_FEE
+  // −feeCents) so the audit trail shows the fee separately; they net to this.
+  netCreditedCents Int @default(0)
+
+  currency String              @default("USD")
+  status   EscrowDepositStatus @default(CREATED)
+
+  stripePaymentIntentId String? @unique
+  // Caller-supplied (route-level) idempotency key — a retried create request
+  // returns the SAME row instead of a duplicate PaymentIntent/deposit.
+  idempotencyKey         String  @unique
+
+  // ACH settles days after CREATED and can fail AFTER appearing to succeed
+  // (R01 / late return). This is when pendingCents -> availableCents (spec D7),
+  // GATED by the hold window below (coordinator blocker C1) — availableAt is
+  // set only once `releaseDueEscrowDeposits` actually performs that move, NOT
+  // at the moment Stripe reports `succeeded`.
+  availableAt    DateTime?
+  failureReason  String?   @db.Text
+  // Coordinator blocker C1: set (ACH only) when this deposit enters
+  // SETTLED_HELD — `now() + ESCROW_ACH_HOLD_DAYS` business days. NULL for
+  // CARD (no hold) and for every ACH row that hasn't reached SETTLED_HELD yet.
+  // `releaseDueEscrowDeposits` sweeps SETTLED_HELD rows with holdUntil <= now.
+  holdUntil      DateTime?
+  // Coordinator blocker H11: Stripe test-mode vs live-mode, stamped at create
+  // time from the same key-prefix check the webhook route's livemode guard
+  // uses (`sk_live_` vs test). Record-keeping only — the webhook's existing
+  // top-level livemode mismatch check (before dispatch) already prevents a
+  // wrong-mode EVENT from ever reaching this deposit's handlers; this column
+  // is what lets a balance/reconciliation view exclude test-mode rows.
+  livemode       Boolean   @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Cascade)
+
+  @@index([escrowAccountId, status])
+  @@index([status])
+  @@index([brandId, createdAt])
 }
