@@ -2053,15 +2053,16 @@ export interface MaturitySettlementDelta {
 
 /**
  * PURE per-creator reduction shared by {@link computeMaturitySettlementDelta}
- * (the INCREMENTAL wave delta) and {@link computeMaturitySettlementOwedCents}
- * (the settlement's TOTAL owed relative to its close baseline). ONE formula,
- * two callers — passing an EMPTY `paidByCreator` makes `paidSoFar` 0 for every
- * creator, so the result collapses to Σ_creator max(0, current − persisted):
- * the whole owed. Passing the real non-FAILED-payments map nets those out for
- * the incremental delta. Extracted (round 1, M1) so the PATCH re-arm guard's
- * "owed" can NEVER fork from the engine's — same ROUND_HALF_UP cents rounding,
- * same per-creator floor-at-0, same persisted∪current∪paid creator-union
- * fencepost, by construction.
+ * (the INCREMENTAL wave delta) and
+ * {@link computeMaturitySettlementOwedCentsForCreator} (ONE creator's owed
+ * relative to the close baseline). ONE formula, two callers — passing an EMPTY
+ * `paidByCreator` makes `paidSoFar` 0 for every creator, so each entry
+ * collapses to max(0, current − persisted): that creator's whole owed. Passing
+ * the real non-FAILED-payments map nets those out for the incremental delta.
+ * Extracted (round 1, M1) so the PATCH re-arm guard's "owed" can NEVER fork
+ * from the engine's — same ROUND_HALF_UP cents rounding, same per-creator
+ * floor-at-0, same persisted∪current∪paid creator-union fencepost, by
+ * construction.
  */
 function reduceMaturityDeltaEntries(
   persistedByCreator: Map<string, Prisma.Decimal>,
@@ -2218,37 +2219,57 @@ export async function computeMaturitySettlementDelta(
 }
 
 /**
- * Round 1 (M1) — the settlement's TOTAL owed relative to its close baseline:
- * Σ_creator max(0, currentTotal − persistedTotal), in whole cents, computed
- * from the SAME two reads ({@link loadMaturitySettlementBaselines}) and the
- * SAME per-creator formula ({@link reduceMaturityDeltaEntries} with an EMPTY
- * paidByCreator) as {@link computeMaturitySettlementDelta} — so it can never
- * fork from the engine's math. Unlike the incremental wave delta, this does
- * NOT net out prior payments: it is the fixed CEILING the PATCH re-arm route
- * (app/api/brand/maturity-payments/[id]) checks the settlement's LIVE
+ * Round 2 — ONE creator's owed relative to the settlement's close baseline:
+ * max(0, currentTotal − persistedTotal) for `creatorId`, in whole cents,
+ * computed from the SAME two reads ({@link loadMaturitySettlementBaselines})
+ * and the SAME per-creator formula ({@link reduceMaturityDeltaEntries} with an
+ * EMPTY paidByCreator) as {@link computeMaturitySettlementDelta} — so it can
+ * never fork from the engine's math. Unlike the incremental wave delta, this
+ * does NOT net out prior payments: it is the fixed CEILING the PATCH re-arm
+ * route (app/api/brand/maturity-payments/[id]) checks that creator's LIVE
  * (non-FAILED) payment total against, enforcing the single-owner invariant
  *
- *   Σ(amountCents of non-FAILED payments for this settlement, INCLUDING the
- *     row being re-armed) ≤ owed
+ *   Σ(amountCents of non-FAILED payments for this settlement AND this creator,
+ *     INCLUDING the row being re-armed) ≤ that creator's owed
  *
  * so a FAILED top-up whose amount a later settlement wave has already re-minted
  * as a fresh PENDING row cannot ALSO be re-armed into a second live row for the
- * same owed cents (the latent double-pay M1 flags). PURE — reads only; pass a
- * `tx` to read inside the guard's boundary-locked transaction.
+ * same owed cents (the latent double-pay M1 flags).
+ *
+ * PER-CREATOR, not aggregate (round 2): the engine's delta is per creator with
+ * a floor at 0, so a settlement's aggregate owed can carry headroom that
+ * belongs entirely to creator B while creator A is owed nothing. Comparing in
+ * aggregate let A's stale FAILED row consume B's headroom and pay A money A is
+ * not owed. Scoping BOTH halves of the comparison to one creator is what makes
+ * the guard's ceiling mean the same thing the engine's own floor-at-0 means.
+ *
+ * Returns 0 for a NULL `creatorId` (the column is nullable — ON DELETE SET NULL
+ * preserves the financial record when a creator is deleted). Such a row appears
+ * in NO per-creator map the engine builds — `persistedByCreator` drops null-
+ * creator entries, `computePayCycleEntryValues` keys on a live `userId`, and
+ * the delta skips null-creator payments — so the engine would never mint for
+ * it, and 0 is that same answer rather than a special case. PURE — reads only;
+ * pass a `tx` to read inside the guard's boundary-locked transaction.
  */
-export async function computeMaturitySettlementOwedCents(
+export async function computeMaturitySettlementOwedCentsForCreator(
   payCycleId: string,
+  creatorId: string | null,
   db: Prisma.TransactionClient = prisma,
 ): Promise<number> {
+  if (!creatorId) return 0;
   const { persistedByCreator, current } = await loadMaturitySettlementBaselines(
     payCycleId,
     db,
   );
-  return reduceMaturityDeltaEntries(
+  const { entries } = reduceMaturityDeltaEntries(
     persistedByCreator,
     current,
     new Map<string, Prisma.Decimal>(),
-  ).totalDeltaCents;
+  );
+  // `entries` OMITS every creator whose delta floored to 0 — the exact same
+  // omission that makes a wave mint nothing for them — so `?? 0` is not a
+  // fallback, it IS the engine's answer for a creator who is owed nothing.
+  return entries.find((e) => e.creatorId === creatorId)?.deltaCents ?? 0;
 }
 
 export class MaturitySettlementNotFoundError extends Error {

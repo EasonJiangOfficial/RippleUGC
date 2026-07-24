@@ -22,18 +22,34 @@
  *      changed — so a failed payout cannot be re-armed toward a destination that
  *      was edited while the row sat FAILED. The fingerprint itself is LEFT frozen
  *      (never cleared), so the subsequent dispatch also verifies (not refreezes).
- *   3. RE-ARM OVER-COMMIT GUARD (round 1, M1 — single-owner rule): the settlement
- *      WAVES own re-attempts of a failed top-up. A FAILED row is excluded from the
- *      engine's baseline (`computeMaturitySettlementDelta`) BY DESIGN, so the next
- *      wave RE-MINTS its amount as a fresh PENDING row. Re-arming the FAILED row on
- *      top of that re-mint would leave TWO live rows for the same owed cents →
- *      double-pay once dispatch is wired (and could grow the escrow reservation
- *      twice). So this route FAILS CLOSED: before flipping FAILED→PENDING it checks
- *      that after the re-arm the settlement's live (non-FAILED) payment total would
- *      not exceed what the settlement is owed (`computeMaturitySettlementOwedCents`,
- *      the engine's OWN math — same reads, same per-creator formula, so the ceiling
- *      can never fork from the delta). If it would over-commit → 409; the row stays
- *      FAILED and the waves alone re-cover the amount.
+ *   3. RE-ARM OVER-COMMIT GUARD (round 1 M1, tightened to PER-CREATOR in round 2 —
+ *      single-owner rule): the settlement WAVES own re-attempts of a failed top-up.
+ *      A FAILED row is excluded from the engine's baseline
+ *      (`computeMaturitySettlementDelta`) BY DESIGN, so the next wave RE-MINTS its
+ *      amount as a fresh PENDING row. Re-arming the FAILED row on top of that
+ *      re-mint would leave TWO live rows for the same owed cents → double-pay once
+ *      dispatch is wired (and could grow the escrow reservation twice). So this
+ *      route FAILS CLOSED: before flipping FAILED→PENDING it checks that after the
+ *      re-arm, THIS ROW'S CREATOR's live (non-FAILED) payment total on this
+ *      settlement would not exceed what THAT CREATOR is owed
+ *      (`computeMaturitySettlementOwedCentsForCreator`, the engine's OWN math —
+ *      same reads, same per-creator formula, so the ceiling can never fork from the
+ *      delta). If it would over-commit → 409; the row stays FAILED and the waves
+ *      alone re-cover the amount.
+ *
+ *      WHY PER-CREATOR, NOT AGGREGATE (round 2): the invariant has to mean the same
+ *      thing the ENGINE means, and the engine's delta is per creator with a floor at
+ *      0 — a creator whose current total regressed to (or below) their close
+ *      baseline is owed exactly nothing, and no other creator's growth changes that.
+ *      An AGGREGATE ceiling (the round-1 form) let headroom belonging to creator B
+ *      be consumed by a stale FAILED row of creator A: baseline A=100/B=100, A grows
+ *      to 130 → a wave mints A:$30 → that payment FAILS; A then regresses to 100 (A
+ *      owed 0) while B grows to 200 (B owed $100) with a wave having minted B:$60.
+ *      Aggregate owed 100 vs live total 60 leaves $40 of headroom, so re-arming A's
+ *      stale $30 passed (90 ≤ 100) and paid A money A is not owed. Scoping BOTH
+ *      halves to `locked.creatorId` closes that: A's owed is 0, A's live rows sum to
+ *      0, so 30 > 0 → 409. This deliberately refuses some re-arms the aggregate form
+ *      allowed — those are exactly the over-paying ones.
  *
  *      RACE-SAFETY: every mint of a PayCycleMaturityPayment goes through exactly ONE
  *      writer — `settleCycleMaturity` (reached from `settleMaturityOnClose` on the
@@ -47,13 +63,10 @@
  *      serialised: whichever takes the lock first defines the state the other reads,
  *      and the loser can never over-commit.
  *
- *      ACCEPTED RESIDUAL (coordinator-specified shape): the ceiling is compared in
- *      AGGREGATE across the settlement, not per creator. If one creator's current
- *      total REGRESSES to at/below its close baseline after a wave already minted for
- *      them, their stale FAILED row can still be re-armed against headroom that
- *      belongs to a DIFFERENT creator who is genuinely still owed. Tightening this
- *      means scoping both halves to `locked.creatorId` (the engine's per-creator delta
- *      entry vs that creator's live rows) — a policy change beyond this round's brief.
+ *      A row whose creator was deleted (`creatorId` is nullable — ON DELETE SET NULL
+ *      keeps the financial record) is owed 0 by that same math and therefore can no
+ *      longer be re-armed: fail-closed, and consistent with the fingerprint branch
+ *      below, which already refuses a retry once the creator account is gone.
  *
  * Escrow reservation state is intentionally untouched here: a definitive
  * escrow-backed failure already reopened the reservation (via the reversal
@@ -71,7 +84,7 @@ import { decrypt } from "@/lib/encrypt";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
-import { computeMaturitySettlementOwedCents } from "@/lib/pay-cycle-service";
+import { computeMaturitySettlementOwedCentsForCreator } from "@/lib/pay-cycle-service";
 
 const patchSchema = z.object({
   // Recovery-only: PENDING is the sole legal target on this route.
@@ -133,8 +146,8 @@ export async function PATCH(
       status: true,
       recipientFingerprint: true,
       // Round 1 (M1): the origin pay cycle + campaign the over-commit guard needs
-      // — payCycleId to recompute the settlement's owed ceiling, campaignId to
-      // take the SAME boundary lock the settlement waves mint under.
+      // — payCycleId to recompute the owed ceiling for this row's creator,
+      // campaignId to take the SAME boundary lock the settlement waves mint under.
       settlement: {
         select: {
           payCycleId: true,
@@ -210,12 +223,14 @@ export async function PATCH(
     }
   }
 
-  // ── RE-ARM OVER-COMMIT GUARD + FORWARD-ONLY recovery CAS (round 1, M1) ──────
+  // ── RE-ARM OVER-COMMIT GUARD + FORWARD-ONLY recovery CAS (round 1 M1;
+  //    per-creator since round 2) ───────────────────────────────────────────
   // Single-owner rule (see invariant 3 in the module doc): the settlement waves
   // own re-attempts of a failed top-up, so re-arming a FAILED row is legal ONLY
-  // while it would not push the settlement's live (non-FAILED) payment total
-  // over what the settlement is owed. The owed recompute, the live-total sum and
-  // the FAILED→PENDING flip all run inside ONE transaction under the SAME
+  // while it would not push THIS ROW'S CREATOR's live (non-FAILED) payment total
+  // over what THAT CREATOR is owed — per creator, matching the engine's own
+  // per-creator floor-at-0 delta (round 2). The owed recompute, the live-total
+  // sum and the FAILED→PENDING flip all run inside ONE transaction under the SAME
   // per-campaign boundary advisory lock the waves take
   // (`acquirePayCycleBoundaryLock`) — so a concurrent wave mint is serialised
   // against this guard: whichever grabs the lock first defines the state the
@@ -232,20 +247,34 @@ export async function PATCH(
       // the pre-lock reads above.
       const locked = await tx.payCycleMaturityPayment.findFirst({
         where: { id, brandId: brandId! },
-        select: { status: true, settlementId: true, amount: true },
+        select: { status: true, settlementId: true, amount: true, creatorId: true },
       });
       if (!locked) return { kind: "notfound" as const };
       if (locked.status !== "FAILED") return { kind: "not_failed" as const };
 
-      const owedCents = await computeMaturitySettlementOwedCents(payCycleId, tx);
+      // BOTH halves of the comparison are scoped to the locked row's creator:
+      // that creator's owed (the engine's per-creator delta entry, floored at 0)
+      // vs that creator's live rows. `creatorId: null` is a legitimate scope of
+      // its own here — Prisma renders it as IS NULL, so a deleted-creator row is
+      // summed against other deleted-creator rows and against an owed of 0.
+      const owedCents = await computeMaturitySettlementOwedCentsForCreator(
+        payCycleId,
+        locked.creatorId,
+        tx,
+      );
       const liveRows = await tx.payCycleMaturityPayment.findMany({
-        where: { settlementId: locked.settlementId, status: { not: "FAILED" } },
+        where: {
+          settlementId: locked.settlementId,
+          creatorId: locked.creatorId,
+          status: { not: "FAILED" },
+        },
         select: { amount: true },
       });
-      // Σ non-FAILED amounts, INCLUDING this row as if it were re-armed. Stay in
-      // Decimal to the last step (money columns are Decimal(12,2)); only the
-      // whole-cent projection collapses to a number for the ≤ owed compare,
-      // rounded the SAME way the engine rounds its per-creator delta.
+      // Σ this creator's non-FAILED amounts, INCLUDING this row as if it were
+      // re-armed. Stay in Decimal to the last step (money columns are
+      // Decimal(12,2)); only the whole-cent projection collapses to a number for
+      // the ≤ owed compare, rounded the SAME way the engine rounds its
+      // per-creator delta.
       let projected = new Prisma.Decimal(locked.amount);
       for (const row of liveRows) projected = projected.plus(row.amount);
       const projectedCents = projected
@@ -275,10 +304,13 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          "This maturity payment cannot be re-armed — its amount was already re-covered " +
-          "by a later settlement wave, so re-arming it would over-commit the settlement " +
+          "This maturity payment cannot be re-armed — this creator's amount was already " +
+          "re-covered by a later settlement wave (or this creator is no longer owed anything " +
+          "on this settlement), so re-arming it would over-commit what this creator is owed " +
           "and pay the same top-up twice. The settlement waves own re-attempts of a failed " +
           "top-up; there is nothing left for this row to pay.",
+        // Same keys as round 1; the NUMBERS are now scoped to this row's creator
+        // (that creator's owed, and that creator's live total incl. this row).
         owedCents: outcome.owedCents,
         liveTotalCents: outcome.projectedCents,
       },

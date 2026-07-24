@@ -8,7 +8,7 @@
  * the REAL `PATCH` route against ONE stateful in-memory prisma — so a wave
  * genuinely re-mints, and the guard genuinely reads the engine's own owed math.
  *
- * Two flows, mirror images of the single-owner rule:
+ * Three flows, mirror images of the single-owner rule:
  *   A. A FAILED top-up whose amount a LATER settlement wave has already
  *      re-minted as a fresh PENDING row → PATCH re-arm returns 409 and the
  *      FAILED row stays FAILED (no second live row for the same owed cents).
@@ -16,6 +16,11 @@
  *      SUBSEQUENT wave's delta now treats the re-armed PENDING row as baseline
  *      (non-FAILED paid), so it mints NOTHING — the wave and the route never
  *      both pay the same top-up.
+ *   C. (round 2) CROSS-CREATOR headroom: creator A regressed to their close
+ *      baseline (owed 0) while creator B is still growing. The settlement's
+ *      AGGREGATE owed therefore carries headroom that belongs entirely to B —
+ *      and the round-1 aggregate guard let A's stale FAILED row spend it. The
+ *      per-creator guard 409s it, because A is owed nothing.
  *
  * The engine fixtures (persisted-at-close PayCycleEntry + a live ScheduledPost
  * whose views crossed a bonus tier) are the SAME proven shapes the settlement
@@ -108,15 +113,22 @@ const mockPrisma = vi.hoisted(() => {
           };
         },
       ),
+      // `creatorId` is absent on the ENGINE's read (it wants every creator's
+      // prior payments) and PRESENT on the round-2 guard's read (which sums only
+      // the locked row's creator) — so an undefined filter must match all rows.
       findMany: vi.fn(
         async ({
           where,
         }: {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          where: { settlementId: string; status?: any };
+          where: { settlementId: string; creatorId?: string | null; status?: any };
         }) =>
           payments.filter(
-            (p) => p.settlementId === where.settlementId && matchStatus(p.status as string, where.status),
+            (p) =>
+              p.settlementId === where.settlementId &&
+              (where.creatorId === undefined ||
+                (p.creatorId ?? null) === where.creatorId) &&
+              matchStatus(p.status as string, where.status),
           ),
       ),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -316,5 +328,192 @@ describe("PATCH re-arm ↔ settlement wave overlap (real engine)", () => {
     const live = mockPrisma.__payments.filter((p: { status: string }) => p.status !== "FAILED");
     expect(live).toHaveLength(1);
     expect(live[0].id).toBe("mp-failed");
+  });
+});
+
+// ── Round 2: the per-creator tightening ────────────────────────────────────
+// The invariant is aggregate-shaped only if the ENGINE is, and it isn't: its
+// delta is per creator with a floor at 0. These fixtures use TWO creators whose
+// owed totals move in opposite directions so the difference is observable.
+
+const CREATOR_A = "creator-a";
+const CREATOR_B = "creator-b";
+
+/** Base $100/video plus STACKing view-bonus tiers picked so ONE post's views
+ *  map to an exact dollar total: <13k → $100, 13k → $130, 16k → $160,
+ *  20k → $200. (The bonus lane takes the single highest matched tier.) */
+function makeTieredCampaign() {
+  return {
+    paymentPerVideo: 100,
+    basePayMinViews: 0,
+    viewBonuses: [
+      { views: 13_000, bonus: 30 },
+      { views: 16_000, bonus: 60 },
+      { views: 20_000, bonus: 100 },
+    ],
+    viewBonusMode: "ADD",
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    cpmTiers: null,
+    cpmMode: "ADD",
+    cpmMinViews: null,
+    tierEvaluationMode: "PER_VIDEO",
+    viewAggregationMode: "HIGHEST",
+    retainerEnabled: false,
+    retainerAmount: null,
+  };
+}
+
+/** Both creators closed at $100.00 persisted; the window is still open so waves
+ *  stay PARTIAL and successive waves can run. */
+function seedTwoCreatorWorld() {
+  mockPrisma.payCycle.findUnique.mockResolvedValue({
+    id: PAY_CYCLE_ID,
+    campaignId: CAMPAIGN_ID,
+    brandId: BRAND_ID,
+    status: "OPEN",
+    periodStart: new Date("2026-01-01T00:00:00Z"),
+    periodEnd: new Date("2026-01-08T00:00:00Z"),
+    campaign: makeTieredCampaign(),
+  });
+  mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+    { creatorId: CREATOR_A, totalPay: dec("100.00") },
+    { creatorId: CREATOR_B, totalPay: dec("100.00") },
+  ]);
+  mockPrisma.__settlements.push({
+    id: SETTLEMENT_ID,
+    payCycleId: PAY_CYCLE_ID,
+    campaignId: CAMPAIGN_ID,
+    windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    status: "PARTIAL",
+    settledAt: null,
+    entriesJson: null,
+    totalDeltaCents: null,
+    createdAt: new Date(),
+  });
+}
+
+/** Move the LIVE metrics — this is what makes a later wave owe something new
+ *  (or, for a regressing creator, nothing at all). */
+function setLiveViews(aViews: number, bViews: number) {
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    { id: "sp-a", userId: CREATOR_A, targets: [{ viewCount: aViews, platformPostId: null, connectedAccountId: "ca-a" }] },
+    { id: "sp-b", userId: CREATOR_B, targets: [{ viewCount: bViews, platformPostId: null, connectedAccountId: "ca-b" }] },
+  ]);
+}
+
+describe("PATCH re-arm ↔ cross-creator headroom (real engine, round 2)", () => {
+  it("C: creator A regressed to owed $0 while B still grows → A's stale FAILED $30 re-arm is 409, NOT paid out of B's headroom", async () => {
+    seedTwoCreatorWorld();
+
+    // ── A grows to $130 (B flat at $100). Wave 1 mints A a $30 top-up. ────────
+    setLiveViews(13_000, 10_000);
+    const wave1 = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(wave1.payments).toHaveLength(1);
+    expect(wave1.payments[0].creatorId).toBe(CREATOR_A);
+    expect(String(wave1.payments[0].amount)).toBe("30");
+    const failedId = wave1.payments[0].id;
+
+    // ── That top-up's dispatch fails definitively (reversed, row FAILED). ─────
+    const failedRow = mockPrisma.__payments.find((p: { id: string }) => p.id === failedId);
+    failedRow.status = "FAILED";
+    failedRow.failureReason = "provider declined";
+
+    // ── A's metrics REGRESS to their close baseline ($100 → A is now owed $0);
+    //    B grows to $160. Wave 2 mints B $60 and nothing for A. ───────────────
+    setLiveViews(10_000, 16_000);
+    const wave2 = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(wave2.payments).toHaveLength(1);
+    expect(wave2.payments[0].creatorId).toBe(CREATOR_B);
+    expect(String(wave2.payments[0].amount)).toBe("60");
+
+    // ── B keeps growing to $200 (owed $100) with no wave yet. This is the
+    //    state that opens AGGREGATE headroom belonging entirely to B. ─────────
+    setLiveViews(10_000, 20_000);
+
+    // The exact hole the round-1 aggregate form left, made explicit:
+    //   aggregate owed  = A max(0, 100−100)=0  +  B (200−100)=100  → 10000c
+    //   live non-FAILED = B's $60                                  →  6000c
+    //   6000 + A's stale 3000 = 9000 ≤ 10000  → the AGGREGATE guard ALLOWED it,
+    //   paying creator A $30 that creator A is not owed.
+    const aggregateLiveCents = mockPrisma.__payments
+      .filter((p: { status: string }) => p.status !== "FAILED")
+      .reduce((sum: number, p: { amount: Prisma.Decimal }) => sum + p.amount.mul(100).toNumber(), 0);
+    expect(aggregateLiveCents).toBe(6_000);
+
+    // Per-creator, the same re-arm has nowhere to hide: A is owed 0 and has no
+    // live rows, so the projected 3000c exceeds A's ceiling of 0.
+    const res = await patchReArm(failedId);
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error).toMatch(/over-commit/i);
+    expect(body).toMatchObject({ owedCents: 0, liveTotalCents: 3_000 });
+
+    // No money moved: A's row is still FAILED, no row was created, and B's
+    // legitimate $60 top-up is untouched.
+    const stillFailed = mockPrisma.__payments.find((p: { id: string }) => p.id === failedId);
+    expect(stillFailed.status).toBe("FAILED");
+    expect(stillFailed.failureReason).toBe("provider declined");
+    expect(mockPrisma.__payments).toHaveLength(2);
+    const liveForA = mockPrisma.__payments.filter(
+      (p: { creatorId: string; status: string }) => p.creatorId === CREATOR_A && p.status !== "FAILED",
+    );
+    expect(liveForA).toHaveLength(0);
+    const liveForB = mockPrisma.__payments.filter(
+      (p: { creatorId: string; status: string }) => p.creatorId === CREATOR_B && p.status !== "FAILED",
+    );
+    expect(liveForB).toHaveLength(1);
+    expect(String(liveForB[0].amount)).toBe("60");
+  });
+
+  it("C-boundary: the SAME shape but A is still owed exactly their failed amount → 200, and one cent more → 409", async () => {
+    seedTwoCreatorWorld();
+
+    // A at $130 (owed $30), B at $160 (owed $60). Wave 1 mints BOTH.
+    setLiveViews(13_000, 16_000);
+    const wave1 = await settleCycleMaturity(PAY_CYCLE_ID);
+    expect(wave1.payments).toHaveLength(2);
+    const aPayment = wave1.payments.find((p) => p.creatorId === CREATOR_A)!;
+    expect(String(aPayment.amount)).toBe("30");
+
+    // A's $30 fails. A's owed is STILL exactly $30 (their metrics held), and A
+    // now has no live rows → re-arming lands exactly AT the ceiling (≤ passes),
+    // even though B's separate headroom is irrelevant to the decision.
+    const failedRow = mockPrisma.__payments.find((p: { id: string }) => p.id === aPayment.id);
+    failedRow.status = "FAILED";
+
+    const ok = await patchReArm(aPayment.id);
+    expect(ok.status).toBe(200);
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === aPayment.id).status,
+    ).toBe("PENDING");
+
+    // Now the one-cent-over side of the same boundary: fail the row again and
+    // give A a second LIVE $0.01 row, so A's projected total is $30.01 against
+    // an unchanged $30.00 ceiling (owed never nets out payments).
+    failedRow.status = "FAILED";
+    mockPrisma.__payments.push({
+      id: "mpay-a-cent",
+      settlementId: SETTLEMENT_ID,
+      originPayCycleId: PAY_CYCLE_ID,
+      brandId: BRAND_ID,
+      creatorId: CREATOR_A,
+      amount: dec("0.01"),
+      currency: "USD",
+      method: "PAYPAL",
+      status: "PENDING",
+      recipientFingerprint: null,
+      escrowBacked: false,
+    });
+
+    const over = await patchReArm(aPayment.id);
+    const overBody = await over.json();
+    expect(over.status).toBe(409);
+    expect(overBody).toMatchObject({ owedCents: 3_000, liveTotalCents: 3_001 });
+    expect(
+      mockPrisma.__payments.find((p: { id: string }) => p.id === aPayment.id).status,
+    ).toBe("FAILED");
   });
 });
