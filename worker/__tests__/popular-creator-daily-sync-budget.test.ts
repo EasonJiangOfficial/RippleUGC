@@ -35,6 +35,7 @@ const {
       findMany: vi.fn(),
       upsert: vi.fn(),
       updateMany: vi.fn(),
+      aggregate: vi.fn(),
     },
     scheduledPost: {
       findMany: vi.fn(),
@@ -137,6 +138,9 @@ beforeEach(() => {
   // Subsequent sync (already-ingested) so the budget tests stay on the normal
   // 7-day path. Age-out queries default to inert (no stale rows, no retire).
   prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
@@ -180,6 +184,10 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       retiredVideos: 0,
       errors: 0, // budget deferral is NOT a creator error
       deferred: 2, // c2 (blocked) + c3 (never attempted)
+      // Reconcile is best-effort against this test's prisma mock (no
+      // `connectedAccount` surface) — it throws internally, is caught, and
+      // contributes 0 either way.
+      reconciledCreated: 0,
     });
 
     // The loop stopped: c3's syncCreator never ran.
@@ -235,6 +243,7 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       retiredVideos: 0,
       errors: 0,
       deferred: 2,
+      reconciledCreated: 0,
     });
     expect(enrichQueueMock.add).not.toHaveBeenCalled();
     expect(upsertBatchMock).not.toHaveBeenCalled();

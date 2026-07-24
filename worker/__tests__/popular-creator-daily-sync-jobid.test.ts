@@ -26,6 +26,7 @@ const {
       findMany: vi.fn(),
       upsert: vi.fn(),
       updateMany: vi.fn(),
+      aggregate: vi.fn(),
     },
     scheduledPost: {
       findMany: vi.fn(),
@@ -113,6 +114,9 @@ beforeEach(() => {
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
   prismaMock.publicCreatorVideo.count.mockResolvedValue(0);
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);

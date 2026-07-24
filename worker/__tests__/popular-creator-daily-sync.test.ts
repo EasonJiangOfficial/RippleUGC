@@ -54,6 +54,11 @@ const prismaMock = vi.hoisted(() => ({
     findMany: vi.fn(),
     upsert: vi.fn(),
     updateMany: vi.fn(),
+    // recomputeAutoPopularity's MAX(viewCount) aggregate, run after every
+    // successful sync. Default 0 — tests that care about the view-threshold
+    // auto-promotion override this per-case (see popular-creator-sync
+    // promotion tests).
+    aggregate: vi.fn(),
   },
   scheduledPost: {
     findMany: vi.fn(),
@@ -187,6 +192,9 @@ beforeEach(() => {
   // stale / nothing referenced" so they're inert unless a test drives them.
   prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   // Default `findMany` → [] so calls a test didn't explicitly queue (e.g. the
   // age-out's stale-row lookup, which runs AFTER the new-vs-existing classifier

@@ -40,6 +40,9 @@ const videoUpsertMock = vi.hoisted(() =>
   vi.fn(async () => ({ id: "row-1" })),
 );
 const videoUpdateManyMock = vi.hoisted(() => vi.fn(async () => ({ count: 0 })));
+const videoAggregateMock = vi.hoisted(() =>
+  vi.fn(async () => ({ _max: { viewCount: 0 } })),
+);
 const scheduledPostFindManyMock = vi.hoisted(() =>
   vi.fn(async () => [] as unknown[]),
 );
@@ -54,6 +57,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: videoFindManyMock,
       upsert: videoUpsertMock,
       updateMany: videoUpdateManyMock,
+      aggregate: videoAggregateMock,
     },
     scheduledPost: {
       findMany: scheduledPostFindManyMock,

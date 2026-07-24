@@ -1,10 +1,12 @@
 /**
  * Fetch public TikTok profile videos.
  *
- * Sole strategy: RapidAPI TikTok Scraper (tiktok-api23) — reliable, paid.
+ * Sole strategy: RapidAPI TikTok Scraper (tiktok-api23) — reliable, paid,
+ * never used SCRAPE_PROXY_URL.
  *
  * Three other strategies (yt-dlp, HTML profile-page scraping, TikTok's
- * internal web API) previously ran ahead of/behind this one, but all three
+ * internal web API) previously ran behind this one as fallbacks (tiktok-api23
+ * was promoted to Strategy 1 in the 2026-07 proxy-402 fix), but all three
  * depended on the IPRoyal residential proxy to have any chance of getting
  * past TikTok's bot detection from a datacenter IP. IPRoyal is out of
  * credit and won't be topped up (owner decision), so those strategies were
@@ -21,6 +23,7 @@ import {
   TikTokApi23BudgetExhaustedError,
   type TikTokApi23Tier,
 } from "./tiktok-api23-budget";
+import { isValidTikTokUsername, INVALID_TIKTOK_USERNAME_ERROR } from "./tiktok-username";
 
 /** Canonical RapidAPI host for the tiktok-api23 integration. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
@@ -53,8 +56,28 @@ export async function scrapeTikTokInspiration(
   tier: TikTokApi23Tier = "interactive",
 ): Promise<InspirationVideoData[]> {
   const cleanUsername = username.replace(/^@/, "");
+
+  // Junk-username guard: reject before spending ANY scrape attempt. Real
+  // production PublicCreator rows occasionally end up with a display name
+  // ("Ryan Vee") or a `ref:tiktok:<id>` placeholder in the username column
+  // — neither can ever resolve to a real profile, so the scrape below would
+  // always fail. Fail fast with a specific, actionable error instead of
+  // burning doomed HTTP calls per creator.
+  if (!isValidTikTokUsername(cleanUsername)) {
+    console.warn(
+      `[TikTok Inspiration] Rejecting @${cleanUsername} — ${INVALID_TIKTOK_USERNAME_ERROR}`,
+    );
+    throw new Error(INVALID_TIKTOK_USERNAME_ERROR);
+  }
+
   console.log(`[TikTok Inspiration] Scraping @${cleanUsername}`);
 
+  // Per-strategy outcome, collected for the final "all strategies failed"
+  // error so operators get a compact breakdown (e.g. "api23: 0 videos")
+  // instead of a generic message that gives no signal about WHY it failed.
+  const attempts: string[] = [];
+
+  // Sole strategy: RapidAPI tiktok-api23 (paid; never proxied — module doc).
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (rapidApiKey) {
     try {
@@ -66,23 +89,49 @@ export async function scrapeTikTokInspiration(
       await ensureTikTokApi23Budget(tier);
       const videos = await scrapeFromRapidApi(cleanUsername, rapidApiKey, limit);
       if (videos.length > 0) return videos;
+      attempts.push("api23: 0 videos");
     } catch (err: unknown) {
       if (err instanceof TikTokApi23BudgetExhaustedError) {
         console.warn(
           `[TikTok Inspiration] RapidAPI skipped — ${err.message}`,
         );
+        attempts.push("api23: budget exhausted");
       } else {
-        console.warn(
-          `[TikTok Inspiration] RapidAPI scrape failed: ${err instanceof Error ? err.message : String(err)}`
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[TikTok Inspiration] RapidAPI scrape failed: ${msg}`);
+        attempts.push(`api23: ${summarizeStrategyError(msg)}`);
       }
     }
+  } else {
+    attempts.push("api23: skipped (no RAPIDAPI_KEY)");
   }
 
-  console.log(`[TikTok Inspiration] All strategies failed for @${cleanUsername}`);
+  const summary = attempts.join("; ");
+  console.log(`[TikTok Inspiration] All strategies failed for @${cleanUsername}: ${summary}`);
+  // Keep the "Could not scrape @<user>." / "All strategies failed" phrasing
+  // intact — lib/inspiration/backfill-mediaurls.ts's isPermanentScrapeError
+  // pattern-matches on exactly those two substrings to classify this as a
+  // permanent (vs. transient) failure. The summary is appended, not
+  // substituted, so that classifier keeps working unchanged.
   throw new Error(
-    `Could not scrape @${cleanUsername}. All strategies failed.`
+    `Could not scrape @${cleanUsername}. All strategies failed: ${summary}`
   );
+}
+
+/**
+ * Compact a raw strategy error message down to a short, operator-scannable
+ * tag for the combined scrapeError summary. tiktok-api23 (the sole
+ * remaining strategy) never touched SCRAPE_PROXY_URL, so a 402 here is a
+ * provider "payment required", never the old proxy-out-of-credit signature
+ * the removed proxied strategies used to hit. Anything else is truncated
+ * rather than dropped, so a genuinely new failure mode is still visible.
+ */
+function summarizeStrategyError(msg: string): string {
+  if (/\b402\b/.test(msg)) return "HTTP 402 (payment required)";
+  if (/\b407\b/.test(msg)) return "HTTP 407 (auth failed)";
+  if (/\b429\b/.test(msg)) return "rate limited (429)";
+  const oneLine = msg.replace(/\s+/g, " ").trim();
+  return oneLine.length > 100 ? `${oneLine.slice(0, 97)}...` : oneLine;
 }
 
 /**
