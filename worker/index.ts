@@ -2605,13 +2605,14 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
       // daily reconciliation cron in this file.
       console.log(
         `[cron] escrow reconciliation: ${r.accountsChecked} account(s) checked, ` +
-          `${r.invariantViolations} invariant violation(s), ` +
+          `${r.invariantViolations} invariant violation(s), ${r.pendingMismatches} pendingCents mismatch(es), ` +
           `treasury ${r.treasurySkipped ? "SKIPPED" : r.treasuryOk ? "OK" : "DRIFT"}` +
           `${r.treasuryDriftCents !== null ? ` (drift ${r.treasuryDriftCents}c)` : ""}, ` +
           `${r.staleReservations} stale reservation(s)`,
       );
       const allClean =
         r.invariantViolations === 0 &&
+        r.pendingMismatches === 0 &&
         r.invariantCheckErrors === 0 &&
         r.treasuryOk &&
         !r.treasurySkipped &&
@@ -2628,6 +2629,54 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
       console.error("[cron] Escrow reconciliation error:", err);
       await heartbeat(
         "escrow-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow deposit release — hourly, minute 15 (scope addition, U7 round 2) ─
+// U2's releaseDueEscrowDeposits() (lib/escrow/deposits.ts) moves ACH deposits
+// from SETTLED_HELD to available once their fraud-return holdUntil elapses,
+// but U2 owns no worker/cron path — U7 owns worker cron registration, so this
+// tick lives here. Separate registration from the daily 03:00 reconciliation
+// cron above (different cadence, different failure domain — a deposit-release
+// hiccup must not affect the invariant/treasury sweep's own lock or vice
+// versa). See worker/escrow-reconcile.ts `runEscrowDepositReleaseTick` for the
+// isolation contract (tick-level, not per-deposit — flagged as a cross-unit
+// concern for U2 in the PR notes).
+if (roles.has("housekeeping")) cron.schedule("15 * * * *", () => {
+  void safeWithCronLock("escrow-deposit-release", 10 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowDepositReleaseTick } = await import("@/worker/escrow-reconcile");
+      const r = await runEscrowDepositReleaseTick();
+      console.log(
+        `[cron] escrow deposit release: ${r.released} deposit(s) released${r.failed ? " (tick FAILED — see alert)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-deposit-release",
+        r.failed ? "error" : "ok",
+        r.failed ? "Release tick failed — see ESCROW_DEPOSIT_RELEASE_FAILED alert" : `Released ${r.released} deposit(s)`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      // runEscrowDepositReleaseTick already catches + alerts internally; this
+      // outer catch only guards against a failure in the import/dispatch
+      // itself (should be unreachable in practice, kept for defense in depth
+      // matching every other cron in this file).
+      console.error("[cron] Escrow deposit release dispatch error:", err);
+      await heartbeat(
+        "escrow-deposit-release",
         "error",
         err instanceof Error ? err.message : "Unknown error",
         Date.now() - start,

@@ -508,6 +508,11 @@ export const ALERT_CODES = {
   // account was FROZEN instead (never let a bucket go negative). CRITICAL:
   // needs an operator ADJUSTMENT + manual reconciliation.
   ESCROW_NEGATIVE_GUARD: "ESCROW_NEGATIVE_GUARD",
+  // Scope addition (coordinator, U7 round 2): the hourly escrow-deposit-release
+  // cron's call to U2's releaseDueEscrowDeposits() threw. ERROR (not CRITICAL —
+  // self-healing: un-released deposits stay SETTLED_HELD and are retried next
+  // tick; already-committed releases before the failure are not lost).
+  ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

@@ -72,6 +72,11 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { assertEscrowInvariant } from "@/lib/escrow/ledger";
 import { EscrowInvariantViolationError } from "@/lib/escrow/errors";
+import { acquireEscrowAccountLock } from "@/lib/escrow/tx";
+import {
+  deriveEscrowPendingCentsFromDeposits,
+  releaseDueEscrowDeposits,
+} from "@/lib/escrow/deposits";
 import {
   getPlatformWiseCredentials,
   getPlatformPayPalCredentials,
@@ -124,6 +129,64 @@ const OPERATING_FLOAT_CENTS = (() => {
   return Number.isFinite(raw) ? raw : 0;
 })();
 
+/**
+ * (Round 2, M17) Modeled fee/FX residue tolerance, in basis points of total
+ * PAYOUT_FEE volume ever posted.
+ *
+ * PAYOUT_FEE ledger debits are posted at an ESTIMATED amount — cross-border
+ * Wise/PayPal fee + FX variance isn't known with certainty until a transfer
+ * actually settles. The escrow LEDGER stays perfectly self-consistent
+ * regardless of estimate-vs-actual variance (checks (a)/(c) above replay
+ * exactly what was posted — internally correct by construction), but the
+ * TREASURY check compares the ledger's obligation against Ripple's REAL
+ * physical balances, where a persistent few-cents-per-payout estimate/actual
+ * gap would otherwise accumulate, cycle over cycle, into a permanently
+ * growing drift that eventually trips a false CRITICAL ESCROW_TREASURY_SHORT
+ * even though nothing is actually wrong.
+ *
+ * This job is READ-ONLY by design (file header) — it deliberately does NOT
+ * post a compensating ledger entry to true the estimate up to actual; that is
+ * an audited admin ADJUSTMENT action (a human/admin-triggered write), not
+ * something an unattended nightly cron should do on its own initiative. So
+ * rather than a write-based "true-up," this models a BOUNDED tolerance band:
+ * up to FEE_RESIDUE_MODEL_BPS of the total PAYOUT_FEE volume ever posted is
+ * treated as expected estimation noise and folded into the effective drift
+ * tolerance (see computeModeledFeeResidueCents / checkEscrowTreasury) — so
+ * ordinary FX/fee-estimate variance never accumulates into a false alarm,
+ * while a genuine error (a missing or duplicated ledger line, which is off by
+ * orders of magnitude versus total fee volume, not a fraction of it) still
+ * trips CRITICAL.
+ *
+ * Coordinates with U3's fee-inclusive reservations / U4's disbursement router
+ * (spec §5) — neither is built yet, so there is no real
+ * Σ(estimated − actual) figure to consume today; this evaluates to $0 because
+ * nothing posts a PAYOUT_FEE ledger entry yet. Architected as a single,
+ * swappable query (computeModeledFeeResidueCents) so it can be replaced with
+ * a real per-payout estimate/actual delta once those units land, without
+ * changing checkEscrowTreasury's shape.
+ */
+const FEE_RESIDUE_MODEL_BPS = (() => {
+  const raw = Number(process.env.ESCROW_FEE_RESIDUE_MODEL_BPS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 200; // 2%
+})();
+
+/**
+ * Σ|PAYOUT_FEE ledger debits| across every EscrowAccount, scaled by
+ * FEE_RESIDUE_MODEL_BPS — see the constant's doc comment above for the full
+ * rationale. Returns 0 when no PAYOUT_FEE has ever been posted (true today —
+ * U4 doesn't exist yet), so this is a strict no-op until real fee volume
+ * exists.
+ */
+async function computeModeledFeeResidueCents(): Promise<number> {
+  const agg = await prisma.escrowLedgerEntry.aggregate({
+    where: { type: "PAYOUT_FEE" },
+    _sum: { amountCents: true },
+  });
+  // PAYOUT_FEE is stored as a negative debit — abs() for a plain cents total.
+  const totalFeeVolumeCents = Math.abs(agg._sum.amountCents ?? 0);
+  return Math.round((totalFeeVolumeCents * FEE_RESIDUE_MODEL_BPS) / 10_000);
+}
+
 // ─── (a) Internal invariant sweep ───────────────────────────────────────────
 
 export interface EscrowInvariantViolation {
@@ -133,12 +196,51 @@ export interface EscrowInvariantViolation {
   derived: { availableCents: number; reservedCents: number };
 }
 
+/**
+ * (Round 2, M11) pendingCents mismatch — the cached EscrowAccount.pendingCents
+ * disagrees with U2's `deriveEscrowPendingCentsFromDeposits` replay (the exact
+ * inverse of every EscrowDeposit write that touches pendingCents). Kept as its
+ * OWN violation shape (not folded into EscrowInvariantViolation) because it
+ * comes from a different source module and a different pair of numbers —
+ * unioning the two would force every consumer to branch on which fields are
+ * populated.
+ */
+export interface EscrowPendingMismatch {
+  escrowAccountId: string;
+  brandId: string;
+  cachedPendingCents: number;
+  derivedPendingCents: number;
+}
+
 export interface EscrowInvariantSweepResult {
   accountsChecked: number;
   violations: EscrowInvariantViolation[];
+  /** (Round 2, M11) pendingCents cache vs EscrowDeposit-replay mismatches. */
+  pendingMismatches: EscrowPendingMismatch[];
   /** Accounts whose check itself errored (DB blip, etc.) — distinct from a
    * genuine invariant violation; also alerted, at ERROR not CRITICAL. */
   checkErrors: number;
+}
+
+/**
+ * Internal control-flow signal for a pendingCents mismatch, thrown from inside
+ * the per-account lock-holding transaction (see sweepEscrowInvariants) so it
+ * is caught by the SAME try/catch that handles EscrowInvariantViolationError,
+ * keeping exactly one lock-acquire-then-check code path. Local to this module
+ * — not a shared lib/escrow/errors.ts type, since pendingCents reconciliation
+ * is U7's own cross-check, not something U1/U2's own write paths throw.
+ */
+class EscrowPendingMismatchSignal extends Error {
+  constructor(
+    public readonly escrowAccountId: string,
+    public readonly cachedPendingCents: number,
+    public readonly derivedPendingCents: number,
+  ) {
+    super(
+      `EscrowAccount ${escrowAccountId} pendingCents mismatch: cached=${cachedPendingCents}c derived=${derivedPendingCents}c`,
+    );
+    this.name = "EscrowPendingMismatchSignal";
+  }
 }
 
 export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResult> {
@@ -147,13 +249,80 @@ export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResul
   });
 
   const violations: EscrowInvariantViolation[] = [];
+  const pendingMismatches: EscrowPendingMismatch[] = [];
   let checkErrors = 0;
 
   for (const account of accounts) {
     try {
-      await assertEscrowInvariant(account.id);
+      // (Round 2, M6) Snapshot-consistent check: acquire the SAME per-account
+      // Postgres advisory lock every ledger/reservation writer takes as its
+      // FIRST statement (lib/escrow/tx.ts `acquireEscrowAccountLock`) before
+      // this read runs, inside our own transaction. Every mutating write path
+      // in lib/escrow/{ledger,reservation}.ts takes this exact lock before
+      // touching the account (postLedgerEntryInTx, createEscrowReservationInTx,
+      // consumeEscrowReservationInTx, releaseEscrowReservationInTx) — holding
+      // it here for the duration of the check blocks any concurrent commit
+      // from landing between assertEscrowInvariant's read of the cached
+      // bucket and its replay of the ledger/reservations. Without this, a
+      // commit racing between those two reads (a torn read) could fire a
+      // false-positive CRITICAL ESCROW_LEDGER_DRIFT on a perfectly healthy
+      // account. This transaction is read-only end to end — it takes the
+      // lock and reads, it never writes.
+      await prisma.$transaction(async (tx) => {
+        await acquireEscrowAccountLock(tx, account.id);
+        await assertEscrowInvariant(account.id, tx);
+
+        // (Round 2, M11) pendingCents replay: U2's
+        // deriveEscrowPendingCentsFromDeposits is the exact inverse of every
+        // EscrowDeposit write that touches pendingCents (adjustPendingCentsInTx),
+        // and EVERY one of those writers takes this same per-account lock
+        // before touching pendingCents — so calling it here, while we hold the
+        // lock, is race-safe even though the helper itself reads via the bare
+        // `prisma` client rather than this `tx` (no concurrent writer can land
+        // between the two reads below: they're all blocked on the lock we're
+        // holding for the lifetime of this transaction).
+        const freshAccount = await tx.escrowAccount.findUniqueOrThrow({
+          where: { id: account.id },
+          select: { pendingCents: true },
+        });
+        const derivedPendingCents = await deriveEscrowPendingCentsFromDeposits(account.id);
+        if (freshAccount.pendingCents !== derivedPendingCents) {
+          throw new EscrowPendingMismatchSignal(
+            account.id,
+            freshAccount.pendingCents,
+            derivedPendingCents,
+          );
+        }
+      });
     } catch (err) {
-      if (err instanceof EscrowInvariantViolationError) {
+      if (err instanceof EscrowPendingMismatchSignal) {
+        const deltaPendingCents = err.cachedPendingCents - err.derivedPendingCents;
+        pendingMismatches.push({
+          escrowAccountId: account.id,
+          brandId: account.brandId,
+          cachedPendingCents: err.cachedPendingCents,
+          derivedPendingCents: err.derivedPendingCents,
+        });
+        await recordAlert({
+          severity: "CRITICAL",
+          source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+          code: ALERT_CODES.ESCROW_LEDGER_DRIFT,
+          message:
+            `EscrowAccount ${account.id} (brand ${account.brandId}) cached pendingCents ` +
+            `diverges from the EscrowDeposit replay — cached=${err.cachedPendingCents}c, ` +
+            `derived (Σ PENDING_SETTLEMENT + SETTLED_HELD deposits)=${err.derivedPendingCents}c ` +
+            `(delta=${deltaPendingCents}c). Never auto-corrected — investigate the deposit ` +
+            `lifecycle for this account before any further write.`,
+          entityType: "EscrowAccount",
+          entityId: account.id,
+          context: {
+            brandId: account.brandId,
+            cachedPendingCents: err.cachedPendingCents,
+            derivedPendingCents: err.derivedPendingCents,
+            deltaPendingCents,
+          },
+        });
+      } else if (err instanceof EscrowInvariantViolationError) {
         const deltaAvailableCents = err.cached.availableCents - err.derived.availableCents;
         const deltaReservedCents = err.cached.reservedCents - err.derived.reservedCents;
         violations.push({
@@ -206,7 +375,7 @@ export async function sweepEscrowInvariants(): Promise<EscrowInvariantSweepResul
     }
   }
 
-  return { accountsChecked: accounts.length, violations, checkErrors };
+  return { accountsChecked: accounts.length, violations, pendingMismatches, checkErrors };
 }
 
 // ─── (b) Treasury check ──────────────────────────────────────────────────
@@ -226,6 +395,13 @@ export interface EscrowTreasuryCheckResult {
   /** null when PayPal platform creds aren't configured (nothing to verify). */
   paypalVerified: boolean | null;
   driftCents: number | null;
+  /** (Round 2, M17) Bounded fee/FX estimation-noise allowance folded into the
+   * effective tolerance — see FEE_RESIDUE_MODEL_BPS's doc comment. 0 today
+   * (no PAYOUT_FEE has ever been posted). */
+  modeledFeeResidueCents: number;
+  /** TREASURY_DRIFT_TOLERANCE_CENTS + modeledFeeResidueCents — the actual
+   * band `driftCents` was compared against. */
+  effectiveToleranceCents: number;
 }
 
 export async function checkEscrowTreasury(): Promise<EscrowTreasuryCheckResult> {
@@ -312,12 +488,24 @@ export async function checkEscrowTreasury(): Promise<EscrowTreasuryCheckResult> 
         `drift was NOT evaluated (neither asserted green nor CRITICAL).`,
       context: { ...baseResult, missingRequired },
     });
-    return { ...baseResult, ok: false, skipped: true, driftCents: null };
+    return {
+      ...baseResult,
+      ok: false,
+      skipped: true,
+      driftCents: null,
+      // Not computed this run — the check was skipped before drift math ran.
+      modeledFeeResidueCents: 0,
+      effectiveToleranceCents: TREASURY_DRIFT_TOLERANCE_CENTS,
+    };
   }
 
   const physicalTotalCents = (stripeAvailableCents ?? 0) + (wiseAvailableCents ?? 0);
   const driftCents = ledgerObligationCents - physicalTotalCents;
-  const ok = Math.abs(driftCents) <= TREASURY_DRIFT_TOLERANCE_CENTS;
+  // (Round 2, M17) Fold the modeled fee/FX estimation-noise allowance into the
+  // effective tolerance — see FEE_RESIDUE_MODEL_BPS's doc comment. 0 today.
+  const modeledFeeResidueCents = await computeModeledFeeResidueCents();
+  const effectiveToleranceCents = TREASURY_DRIFT_TOLERANCE_CENTS + modeledFeeResidueCents;
+  const ok = Math.abs(driftCents) <= effectiveToleranceCents;
 
   if (!ok) {
     await recordAlert({
@@ -329,12 +517,23 @@ export async function checkEscrowTreasury(): Promise<EscrowTreasuryCheckResult> 
         `Ripple physical balances $${(physicalTotalCents / 100).toFixed(2)} ` +
         `(Stripe $${((stripeAvailableCents ?? 0) / 100).toFixed(2)}, Wise $${((wiseAvailableCents ?? 0) / 100).toFixed(2)}, ` +
         `PayPal excluded — no balance-read primitive, connectivity ${paypalVerified === null ? "not configured" : paypalVerified ? "VERIFIED" : "FAILED"}) — ` +
-        `drift $${(driftCents / 100).toFixed(2)}, tolerance $${(TREASURY_DRIFT_TOLERANCE_CENTS / 100).toFixed(2)}.`,
-      context: { ...baseResult, physicalTotalCents, driftCents, toleranceCents: TREASURY_DRIFT_TOLERANCE_CENTS },
+        `drift $${(driftCents / 100).toFixed(2)}, tolerance $${(TREASURY_DRIFT_TOLERANCE_CENTS / 100).toFixed(2)}` +
+        (modeledFeeResidueCents > 0
+          ? ` + modeled fee/FX residue allowance $${(modeledFeeResidueCents / 100).toFixed(2)} = effective $${(effectiveToleranceCents / 100).toFixed(2)}`
+          : "") +
+        `.`,
+      context: {
+        ...baseResult,
+        physicalTotalCents,
+        driftCents,
+        toleranceCents: TREASURY_DRIFT_TOLERANCE_CENTS,
+        modeledFeeResidueCents,
+        effectiveToleranceCents,
+      },
     });
   }
 
-  return { ...baseResult, ok, skipped: false, driftCents };
+  return { ...baseResult, ok, skipped: false, driftCents, modeledFeeResidueCents, effectiveToleranceCents };
 }
 
 // ─── (c) Reservation hygiene ────────────────────────────────────────────────
@@ -385,6 +584,8 @@ export async function findStaleEscrowReservations(
 export interface EscrowReconciliationSummary {
   accountsChecked: number;
   invariantViolations: number;
+  /** (Round 2, M11) pendingCents cache vs EscrowDeposit-replay mismatches. */
+  pendingMismatches: number;
   invariantCheckErrors: number;
   treasuryOk: boolean;
   treasurySkipped: boolean;
@@ -424,10 +625,64 @@ export async function runEscrowReconciliation(
   return {
     accountsChecked: invariantResult.accountsChecked,
     invariantViolations: invariantResult.violations.length,
+    pendingMismatches: invariantResult.pendingMismatches.length,
     invariantCheckErrors: invariantResult.checkErrors,
     treasuryOk: treasury.ok,
     treasurySkipped: treasury.skipped,
     treasuryDriftCents: treasury.driftCents,
     staleReservations: staleReservations.length,
   };
+}
+
+// ─── Escrow deposit release tick (scope addition — U2's releaseDueEscrowDeposits
+// had no owned worker path to schedule it; U7 owns worker cron registration) ──
+
+export interface EscrowDepositReleaseTickResult {
+  /** true when releaseDueEscrowDeposits() itself threw — the tick is treated
+   * as a whole-batch failure (see the file-header / PR notes on the
+   * head-of-line-blocking concern flagged for U2: releaseDueEscrowDeposits
+   * has no PER-DEPOSIT isolation of its own — a single bad deposit's error
+   * propagates out of its `for` loop and aborts the rest of that tick's
+   * batch). This wrapper's isolation is at the TICK level: a failure here is
+   * caught, alerted, and reported cleanly rather than throwing further up
+   * into the cron scheduler (which would otherwise abort/alert via the
+   * generic WORKER_UNHANDLED_ERROR path and look identical to every other
+   * unrelated crash). Already-committed releases before the failure are NOT
+   * lost (each deposit's flip is its own committed transaction); un-released
+   * due deposits are retried on the next hourly tick — self-healing as long
+   * as the underlying error is transient. */
+  failed: boolean;
+  released: number;
+  depositIds: string[];
+}
+
+/**
+ * Tick wrapper around U2's `releaseDueEscrowDeposits` — see
+ * EscrowDepositReleaseTickResult's doc comment for the isolation contract.
+ * Read-only with respect to the escrow LEDGER core (U1) — it only calls U2's
+ * already-built, already-tested deposit-release primitive; it does not
+ * reimplement or duplicate that logic.
+ */
+export async function runEscrowDepositReleaseTick(
+  now: Date = new Date(),
+): Promise<EscrowDepositReleaseTickResult> {
+  try {
+    const result = await releaseDueEscrowDeposits(now);
+    return { failed: false, released: result.released, depositIds: result.depositIds };
+  } catch (err) {
+    console.error("[escrow-reconcile] deposit release tick failed:", err);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+      code: ALERT_CODES.ESCROW_DEPOSIT_RELEASE_FAILED,
+      message:
+        `Escrow deposit release tick failed: ${err instanceof Error ? err.message : String(err)} — ` +
+        `due deposits may be stranded in SETTLED_HELD until the next hourly tick retries. ` +
+        `If this repeats, one deposit may be head-of-line-blocking the rest of the batch ` +
+        `(releaseDueEscrowDeposits has no per-deposit isolation of its own — flagged as a ` +
+        `cross-unit concern for U2, not fixed here since lib/escrow/deposits.ts is outside U7's owned paths).`,
+      error: err,
+    });
+    return { failed: true, released: 0, depositIds: [] };
+  }
 }

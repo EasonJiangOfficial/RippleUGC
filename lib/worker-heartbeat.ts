@@ -38,7 +38,8 @@ export type ServiceName =
   | "stripe-connect-payouts"
   | "wise-batch-payouts"
   | "referral-withdrawal-reconcile"
-  | "escrow-reconcile";
+  | "escrow-reconcile"
+  | "escrow-deposit-release";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -122,6 +123,8 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // Escrow epic (U7) — daily reconciliation (worker/escrow-reconcile.ts),
   // runs at 03:00 UTC. Stale threshold mirrors the other once-daily crons.
   "escrow-reconcile": 25 * 60 * 60 * 1000,
+  // Escrow deposit release (scope addition, U7 round 2) — hourly, minute 15.
+  "escrow-deposit-release": 2 * 60 * 60 * 1000,
 };
 
 /**

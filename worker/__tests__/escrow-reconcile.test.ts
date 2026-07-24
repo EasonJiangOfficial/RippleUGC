@@ -9,14 +9,37 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EscrowInvariantViolationError } from "@/lib/escrow/errors";
 
+// Distinct sentinel object standing in for the interactive-transaction client
+// ($transaction's callback argument) — distinct identity from `mockPrisma`
+// itself so tests can prove the invariant check runs INSIDE the transaction
+// (M6: snapshot-consistent read) rather than against the bare client.
+const mockTx = vi.hoisted(
+  () =>
+    ({
+      __isTx: true,
+      escrowAccount: { findUniqueOrThrow: vi.fn() },
+    }) as unknown as Record<string, unknown> & {
+      escrowAccount: { findUniqueOrThrow: ReturnType<typeof vi.fn> };
+    },
+);
+
 const mockPrisma = vi.hoisted(() => ({
   escrowAccount: { findMany: vi.fn(), aggregate: vi.fn() },
   escrowReservation: { findMany: vi.fn() },
+  escrowLedgerEntry: { aggregate: vi.fn() },
+  $transaction: vi.fn(),
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 
 const mockAssertEscrowInvariant = vi.hoisted(() => vi.fn());
+
+const mockAcquireEscrowAccountLock = vi.hoisted(() => vi.fn());
+
+const mockDeposits = vi.hoisted(() => ({
+  deriveEscrowPendingCentsFromDeposits: vi.fn(),
+  releaseDueEscrowDeposits: vi.fn(),
+}));
 
 const mockStripe = vi.hoisted(() => ({
   balance: { retrieve: vi.fn() },
@@ -38,6 +61,10 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: mockRecordAlert }));
 vi.mock("@/lib/escrow/ledger", () => ({
   assertEscrowInvariant: mockAssertEscrowInvariant,
 }));
+vi.mock("@/lib/escrow/tx", () => ({
+  acquireEscrowAccountLock: mockAcquireEscrowAccountLock,
+}));
+vi.mock("@/lib/escrow/deposits", () => mockDeposits);
 vi.mock("@/lib/stripe", () => ({ getStripe: () => mockStripe }));
 vi.mock("@/lib/payout/platform-credentials", () => mockPlatformCredentials);
 vi.mock("@/lib/payout/wise-client", () => mockWiseClient);
@@ -47,6 +74,7 @@ import {
   checkEscrowTreasury,
   findStaleEscrowReservations,
   runEscrowReconciliation,
+  runEscrowDepositReleaseTick,
 } from "@/worker/escrow-reconcile";
 
 beforeEach(() => {
@@ -57,6 +85,18 @@ beforeEach(() => {
     _sum: { availableCents: 0, reservedCents: 0 },
   });
   mockPrisma.escrowReservation.findMany.mockResolvedValue([]);
+  // No PAYOUT_FEE volume by default — modeled fee residue is 0 (matches
+  // production reality today: U4/disbursement router doesn't exist yet).
+  mockPrisma.escrowLedgerEntry.aggregate.mockResolvedValue({
+    _sum: { amountCents: null },
+  });
+  mockPrisma.$transaction.mockImplementation(
+    async (fn: (tx: Record<string, unknown>) => unknown) => fn(mockTx),
+  );
+  // Default: cached pendingCents (0) matches the derived replay (0) — no
+  // mismatch unless a test overrides one side.
+  mockTx.escrowAccount.findUniqueOrThrow.mockResolvedValue({ pendingCents: 0 });
+  mockDeposits.deriveEscrowPendingCentsFromDeposits.mockResolvedValue(0);
   mockStripe.balance.retrieve.mockResolvedValue({ available: [{ amount: 0, currency: "usd" }] });
 });
 
@@ -66,7 +106,12 @@ describe("sweepEscrowInvariants", () => {
 
     const result = await sweepEscrowInvariants();
 
-    expect(result).toEqual({ accountsChecked: 0, violations: [], checkErrors: 0 });
+    expect(result).toEqual({
+      accountsChecked: 0,
+      violations: [],
+      pendingMismatches: [],
+      checkErrors: 0,
+    });
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 
@@ -82,6 +127,47 @@ describe("sweepEscrowInvariants", () => {
     expect(result.violations).toEqual([]);
     expect(result.checkErrors).toBe(0);
     expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("(M6) runs the check inside a transaction, taking the per-account advisory lock BEFORE reading, and passes the transaction client (not bare prisma) to assertEscrowInvariant", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      { id: "acct_1", brandId: "brand_1" },
+    ]);
+    const callOrder: string[] = [];
+    mockAcquireEscrowAccountLock.mockImplementation(async () => {
+      callOrder.push("lock");
+    });
+    mockAssertEscrowInvariant.mockImplementation(async () => {
+      callOrder.push("read");
+      return { availableCents: 0, reservedCents: 0 };
+    });
+
+    await sweepEscrowInvariants();
+
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockAcquireEscrowAccountLock).toHaveBeenCalledWith(mockTx, "acct_1");
+    // assertEscrowInvariant must read through the SAME lock-holding tx, not
+    // the bare `prisma` client — otherwise the lock buys nothing.
+    expect(mockAssertEscrowInvariant).toHaveBeenCalledWith("acct_1", mockTx);
+    // The lock must be acquired before the read it protects.
+    expect(callOrder).toEqual(["lock", "read"]);
+  });
+
+  it("(M6) a lock/transaction failure is treated as a check error, not a false invariant violation", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      { id: "acct_1", brandId: "brand_1" },
+    ]);
+    mockPrisma.$transaction.mockRejectedValue(new Error("could not acquire lock: deadlock detected"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const result = await sweepEscrowInvariants();
+
+    expect(result.violations).toEqual([]);
+    expect(result.checkErrors).toBe(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "ERROR", code: "WORKER_UNHANDLED_ERROR" }),
+    );
+    errorSpy.mockRestore();
   });
 
   it("records a CRITICAL ESCROW_LEDGER_DRIFT alert on an invariant violation, and never auto-corrects", async () => {
@@ -147,6 +233,74 @@ describe("sweepEscrowInvariants", () => {
     );
     errorSpy.mockRestore();
   });
+
+  it("(M11) records no alert when cached pendingCents matches the EscrowDeposit replay", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      { id: "acct_1", brandId: "brand_1" },
+    ]);
+    mockAssertEscrowInvariant.mockResolvedValue({ availableCents: 0, reservedCents: 0 });
+    mockTx.escrowAccount.findUniqueOrThrow.mockResolvedValue({ pendingCents: 4200 });
+    mockDeposits.deriveEscrowPendingCentsFromDeposits.mockResolvedValue(4200);
+
+    const result = await sweepEscrowInvariants();
+
+    expect(mockDeposits.deriveEscrowPendingCentsFromDeposits).toHaveBeenCalledWith("acct_1");
+    expect(result.pendingMismatches).toEqual([]);
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("(M11) records a CRITICAL ESCROW_LEDGER_DRIFT alert when cached pendingCents diverges from the EscrowDeposit replay", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      { id: "acct_1", brandId: "brand_1" },
+    ]);
+    mockAssertEscrowInvariant.mockResolvedValue({ availableCents: 0, reservedCents: 0 });
+    mockTx.escrowAccount.findUniqueOrThrow.mockResolvedValue({ pendingCents: 5000 });
+    mockDeposits.deriveEscrowPendingCentsFromDeposits.mockResolvedValue(3000);
+
+    const result = await sweepEscrowInvariants();
+
+    expect(result.pendingMismatches).toEqual([
+      {
+        escrowAccountId: "acct_1",
+        brandId: "brand_1",
+        cachedPendingCents: 5000,
+        derivedPendingCents: 3000,
+      },
+    ]);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "CRITICAL",
+        code: "ESCROW_LEDGER_DRIFT",
+        entityType: "EscrowAccount",
+        entityId: "acct_1",
+        context: expect.objectContaining({
+          brandId: "brand_1",
+          cachedPendingCents: 5000,
+          derivedPendingCents: 3000,
+          deltaPendingCents: 2000,
+        }),
+      }),
+    );
+  });
+
+  it("(M11) a pendingCents mismatch is checked under the SAME lock-holding transaction as the bucket check", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([
+      { id: "acct_1", brandId: "brand_1" },
+    ]);
+    mockAssertEscrowInvariant.mockResolvedValue({ availableCents: 0, reservedCents: 0 });
+    mockDeposits.deriveEscrowPendingCentsFromDeposits.mockResolvedValue(0);
+
+    await sweepEscrowInvariants();
+
+    // Only ONE transaction (and ONE lock acquire) per account — the pendingCents
+    // check reuses the bucket check's lock rather than opening a second one.
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockAcquireEscrowAccountLock).toHaveBeenCalledTimes(1);
+    expect(mockTx.escrowAccount.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: "acct_1" },
+      select: { pendingCents: true },
+    });
+  });
 });
 
 describe("checkEscrowTreasury", () => {
@@ -170,6 +324,8 @@ describe("checkEscrowTreasury", () => {
       paypalConfigured: false,
       paypalVerified: null,
       driftCents: 0,
+      modeledFeeResidueCents: 0,
+      effectiveToleranceCents: 100,
     });
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
@@ -219,6 +375,60 @@ describe("checkEscrowTreasury", () => {
           stripeAvailableCents: 50000,
           driftCents: 50000,
         }),
+      }),
+    );
+  });
+
+  it("(M17) folds a modeled fee/FX residue allowance into the effective tolerance so estimate-vs-actual noise doesn't false-positive", async () => {
+    mockPrisma.escrowAccount.aggregate.mockResolvedValue({
+      _sum: { availableCents: 100000, reservedCents: 0 },
+    });
+    // Ledger obligation $1000.00, Stripe physical $998.50 — a $1.50 drift that
+    // would trip CRITICAL under the flat $1.00 base tolerance alone.
+    mockStripe.balance.retrieve.mockResolvedValue({
+      available: [{ amount: 99850, currency: "usd" }],
+    });
+    // $100.00 of PAYOUT_FEE volume ever posted -> 2% default model = $2.00
+    // residue allowance, comfortably covering the $1.50 drift.
+    mockPrisma.escrowLedgerEntry.aggregate.mockResolvedValue({
+      _sum: { amountCents: -10000 },
+    });
+
+    const result = await checkEscrowTreasury();
+
+    expect(mockPrisma.escrowLedgerEntry.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { type: "PAYOUT_FEE" } }),
+    );
+    expect(result.modeledFeeResidueCents).toBe(200);
+    expect(result.effectiveToleranceCents).toBe(300); // 100 base + 200 modeled
+    expect(result.driftCents).toBe(150);
+    expect(result.ok).toBe(true);
+    expect(mockRecordAlert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ code: "ESCROW_TREASURY_SHORT" }),
+    );
+  });
+
+  it("(M17) a genuine drift far larger than fee volume still trips CRITICAL despite the modeled allowance", async () => {
+    mockPrisma.escrowAccount.aggregate.mockResolvedValue({
+      _sum: { availableCents: 100000, reservedCents: 0 },
+    });
+    mockStripe.balance.retrieve.mockResolvedValue({
+      available: [{ amount: 50000, currency: "usd" }],
+    });
+    // Only $1.00 of fee volume ever posted -> 2 cents of modeled allowance —
+    // nowhere near enough to absorb a $500 drift.
+    mockPrisma.escrowLedgerEntry.aggregate.mockResolvedValue({
+      _sum: { amountCents: -100 },
+    });
+
+    const result = await checkEscrowTreasury();
+
+    expect(result.modeledFeeResidueCents).toBe(2);
+    expect(result.ok).toBe(false);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "ESCROW_TREASURY_SHORT",
+        context: expect.objectContaining({ modeledFeeResidueCents: 2, effectiveToleranceCents: 102 }),
       }),
     );
   });
@@ -346,6 +556,7 @@ describe("runEscrowReconciliation", () => {
     expect(summary).toEqual({
       accountsChecked: 0,
       invariantViolations: 0,
+      pendingMismatches: 0,
       invariantCheckErrors: 0,
       treasuryOk: true,
       treasurySkipped: false,
@@ -408,5 +619,50 @@ describe("runEscrowReconciliation", () => {
     expect(summary.treasuryDriftCents).toBe(100000);
     expect(mockRecordAlert).toHaveBeenCalledWith(expect.objectContaining({ code: "ESCROW_LEDGER_DRIFT" }));
     expect(mockRecordAlert).toHaveBeenCalledWith(expect.objectContaining({ code: "ESCROW_TREASURY_SHORT" }));
+  });
+});
+
+describe("runEscrowDepositReleaseTick", () => {
+  it("releases due deposits and returns the count/ids from releaseDueEscrowDeposits", async () => {
+    mockDeposits.releaseDueEscrowDeposits.mockResolvedValue({
+      released: 3,
+      depositIds: ["dep_1", "dep_2", "dep_3"],
+    });
+
+    const result = await runEscrowDepositReleaseTick(new Date("2026-07-23T00:00:00Z"));
+
+    expect(mockDeposits.releaseDueEscrowDeposits).toHaveBeenCalledWith(
+      new Date("2026-07-23T00:00:00Z"),
+    );
+    expect(result).toEqual({ failed: false, released: 3, depositIds: ["dep_1", "dep_2", "dep_3"] });
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("skips (releases nothing) when no deposits are due — not undue deposits, releaseDueEscrowDeposits' own query filters those", async () => {
+    mockDeposits.releaseDueEscrowDeposits.mockResolvedValue({ released: 0, depositIds: [] });
+
+    const result = await runEscrowDepositReleaseTick();
+
+    expect(result).toEqual({ failed: false, released: 0, depositIds: [] });
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("isolates a release-tick failure: catches it, fires an ERROR ESCROW_DEPOSIT_RELEASE_FAILED alert, and returns a clean failed result instead of throwing into the cron scheduler", async () => {
+    mockDeposits.releaseDueEscrowDeposits.mockRejectedValue(
+      new Error("EscrowAccount acct_1 pendingCents would go negative"),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const result = await runEscrowDepositReleaseTick();
+
+    expect(result).toEqual({ failed: true, released: 0, depositIds: [] });
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "ERROR",
+        code: "ESCROW_DEPOSIT_RELEASE_FAILED",
+        message: expect.stringContaining("pendingCents would go negative"),
+      }),
+    );
+    errorSpy.mockRestore();
   });
 });
