@@ -103,8 +103,10 @@ describe("GET /api/brand/escrow", () => {
       currency: "USD",
       status: "ACTIVE",
       // BigInt lifetime fields (U1 round-2) — must serialize as plain numbers.
-      lifetimeDepositedCents: 2500000n,
-      lifetimePaidOutCents: 1820000n,
+      // BigInt() constructor, not literals: tsconfig targets ES2017 and
+      // BigInt literals are TS2737 below ES2020 (repo-wide convention).
+      lifetimeDepositedCents: BigInt(2500000),
+      lifetimePaidOutCents: BigInt(1820000),
       outstandingDebtCents: 0,
     });
     mockDerivePending.mockResolvedValue(0);
@@ -143,8 +145,8 @@ describe("GET /api/brand/escrow", () => {
       reservedCents: 0,
       currency: "USD",
       status: "ACTIVE",
-      lifetimeDepositedCents: 9007199254740n,
-      lifetimePaidOutCents: 0n,
+      lifetimeDepositedCents: BigInt(9007199254740),
+      lifetimePaidOutCents: BigInt(0),
       outstandingDebtCents: 0,
     });
     await expect(GET(req())).resolves.toBeDefined();
