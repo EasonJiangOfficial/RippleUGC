@@ -22,32 +22,38 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
-  configure,
-  render,
-  screen,
-  fireEvent,
-  waitFor,
-} from "@testing-library/react";
+import { configure, render, screen, fireEvent } from "@testing-library/react";
 
-// Every test here mounts the full formats grid (GlassCard × up to 5, each with
-// its own example-video tiles) plus, on Prev/Next/tab clicks, a re-render of
-// that whole tree — real commit + effect work on top of whatever else is
-// running. Under full-suite parallel CPU contention the default 1000ms
-// asyncUtilTimeout on findBy*/waitFor can starve before that settles even
-// though nothing is actually broken: reproduced locally by looping this file
-// under two concurrent full-suite vitest runs (~30 forked worker processes
-// competing for 15 cores) — a DIFFERENT findBy*/waitFor in this file times
-// out each time (not the same test twice; observed at the Next-click →
-// findByText step, the Prev step, and the recency-tab reset step in separate
-// runs), the signature of scheduler starvation on a plain synchronous
-// re-render rather than a logic bug in one code path — there's no fetch or
-// timer on the Prev/Next/tab path to race, just contention for a CPU
-// timeslice. The same flake class already has a fix precedent in this repo
-// (MessagingIntegrationCard.test.tsx, AlertsPageClient.test.tsx) at 5000ms;
-// that alone still starved once under this file's doubled-up repro load, so
-// this file uses more headroom. Still well inside vitest's own 30s
-// testTimeout, which stays the hard ceiling if something is genuinely stuck.
+// Two root causes were found for this file's CI flakes (2026-07-24), both
+// fixed rather than papered over with a bigger timeout:
+//
+// 1. COMPONENT BUG (TrendingFormatsSection.tsx): the page-reset-to-1 logic
+//    used to live in a `useEffect(() => setPageIndex(0), [formats,
+//    recencyWindow])`. An effect fires in a SEPARATE commit, one render tick
+//    after the new list/filter lands — so for one intervening commit the DOM
+//    rendered the NEW list sliced at the STALE page index (e.g. switching
+//    niche while on page 2 of a 12-item list briefly rendered items 6-8 of
+//    the new 8-item list instead of 1-5). That extra effect-scheduling round
+//    trip is what let CI's full-suite CPU contention stretch real-clock
+//    findBy*/waitFor calls (waiting on the SECOND commit) past even a 10s
+//    timeout. Fixed by resetting pageIndex DURING render (React's documented
+//    "adjust state when a prop changes" pattern) so the reset lands in the
+//    SAME commit as the triggering formats/recencyWindow change — no
+//    stale-page flash, no extra commit for a slow scheduler to delay.
+//
+// 2. TEST DISCIPLINE: plain Prev/Next/tab clicks involve no fetch and no
+//    timer — the resulting state update is 100% synchronous, flushed by the
+//    time `fireEvent.click(...)` returns. Asserting on that result via
+//    `await findByText`/`waitFor` was needlessly making a synchronous update
+//    depend on a real-clock polling timeout, which — reproduced locally by
+//    looping this file with `--sequence.shuffle` under artificial CPU load
+//    (20 busy-loop processes fighting 15 cores), see PR description — can
+//    still be exceeded even at 10s under enough contention (the same
+//    scheduler-starvation signature CI hit). Those assertions now use plain
+//    synchronous `getByText`/`getByLabelText` right after the click: nothing
+//    to poll, nothing to time out. `findByText`/`waitFor` stay in place only
+//    for assertions genuinely waiting on a fetch (initial mount, niche
+//    change), where `asyncUtilTimeout` below is still real headroom.
 configure({ asyncUtilTimeout: 10_000 });
 
 // Cached per-tag passthrough — GlassCard/EmptyState use framer-motion, and an
@@ -191,7 +197,12 @@ describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)",
 
     fireEvent.click(screen.getByText("Next"));
 
-    expect(await screen.findByText("Format f5")).toBeInTheDocument();
+    // Purely synchronous: the click's setPageIndex is flushed by the time
+    // fireEvent.click returns (no fetch, no timer on this path), so a plain
+    // getBy* is both correct AND immune to any real-clock timeout — unlike
+    // findByText/waitFor, it can never fail from CPU contention alone (see
+    // file-header comment).
+    expect(screen.getByText("Format f5")).toBeInTheDocument();
     expect(screen.getByText("Format f9")).toBeInTheDocument();
     expect(screen.queryByText("Format f0")).toBeNull();
     expect(screen.queryByText("Format f10")).toBeNull();
@@ -209,10 +220,11 @@ describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)",
 
     await screen.findByText("Format f0");
     fireEvent.click(screen.getByText("Next"));
-    await screen.findByText("Format f5");
+    // Synchronous click result — see comment above.
+    screen.getByText("Format f5");
     fireEvent.click(screen.getByText("Next"));
 
-    expect(await screen.findByText("Format f10")).toBeInTheDocument();
+    expect(screen.getByText("Format f10")).toBeInTheDocument();
     expect(screen.getByText("Format f11")).toBeInTheDocument();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
       "11–12 of 12",
@@ -228,10 +240,11 @@ describe("TrendingFormatsSection · Prev/Next paging (client-side, no refetch)",
 
     await screen.findByText("Format f0");
     fireEvent.click(screen.getByText("Next"));
-    await screen.findByText("Format f5");
+    // Synchronous click result — see comment above.
+    screen.getByText("Format f5");
 
     fireEvent.click(screen.getByText("Prev"));
-    expect(await screen.findByText("Format f0")).toBeInTheDocument();
+    expect(screen.getByText("Format f0")).toBeInTheDocument();
     expect(screen.queryByText("Format f5")).toBeNull();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
       "1–5 of 12",
@@ -251,17 +264,19 @@ describe("TrendingFormatsSection · paging resets", () => {
 
     await screen.findByText("Format f0");
     fireEvent.click(screen.getByText("Next"));
-    await screen.findByText("Format f5");
+    // Synchronous click result — see file-header comment.
+    screen.getByText("Format f5");
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
       "6–10 of 12",
     );
 
-    // Switch the recency tab — back to page 1 of the (still 12-item) filtered list.
+    // Switch the recency tab — back to page 1 of the (still 12-item) filtered
+    // list. The pageIndex reset now happens DURING render (component fix),
+    // in the SAME commit as the recencyWindow change, so this click is also
+    // synchronous — no waitFor needed, nothing to time out.
     fireEvent.click(screen.getByRole("tab", { name: "Week" }));
-    await waitFor(() =>
-      expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
-        "1–5 of 12",
-      ),
+    expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
+      "1–5 of 12",
     );
     expect(screen.getByText("Format f0")).toBeInTheDocument();
   });
@@ -281,7 +296,8 @@ describe("TrendingFormatsSection · paging resets", () => {
     const { rerender } = render(<TrendingFormatsSection {...defaultProps} />);
     await screen.findByText("Format a0");
     fireEvent.click(screen.getByText("Next"));
-    await screen.findByText("Format a5");
+    // Synchronous click result — see file-header comment.
+    screen.getByText("Format a5");
 
     rerender(
       <TrendingFormatsSection
@@ -291,6 +307,11 @@ describe("TrendingFormatsSection · paging resets", () => {
       />,
     );
 
+    // Genuinely async: this rerender kicks off a real fetch for niche-b.
+    // Thanks to the component fix, the pageIndex reset lands in the SAME
+    // commit as the new formats list (no separate effect round trip), so as
+    // soon as "Format b0" is visible the pager text is guaranteed consistent
+    // with it — no stale-page flash to race.
     expect(await screen.findByText("Format b0")).toBeInTheDocument();
     expect(screen.getByLabelText("Trending formats page")).toHaveTextContent(
       "1–5 of 8",
