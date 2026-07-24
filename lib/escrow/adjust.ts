@@ -94,7 +94,6 @@ export async function postManualEscrowAdjustment(
     const account = await getOrCreateEscrowAccountInTx(tx, input.brandId);
     return postLedgerEntryInTx(tx, {
       escrowAccountId: account.id,
-      brandId: input.brandId,
       type: "ADJUSTMENT",
       amountCents: input.amountCents,
       refType: "MANUAL_ADJUSTMENT",

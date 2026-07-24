@@ -11,10 +11,16 @@
  * (brand, signed dollar amount, reason, "this cannot be undone" warning);
  * only the review state's "Confirm & post" button calls the API. "Back" from
  * review returns to editing without discarding the entered values.
+ *
+ * U6 fast-follow (H12) — the route is now a ROUTER: an amount over the
+ * configured cap, or ANY positive credit on a FROZEN account, comes back as
+ * 202 (routed to the second-approver proposal queue, not posted) instead of
+ * 201 (posted immediately). This panel shows a distinct confirmation for
+ * each so an admin never mistakes "submitted for approval" for "done".
  */
 import { useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2, Clock } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd } from "./format";
 
@@ -40,6 +46,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [lastResult, setLastResult] = useState<"posted" | "routed_to_proposal" | null>(null);
 
   const reset = () => {
     setStep("closed");
@@ -87,8 +94,10 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ amountCents, reason: reason.trim() }),
       });
+      const routedToProposal = res.status === 202;
       await readAdminApiResponse(res);
       reset();
+      setLastResult(routedToProposal ? "routed_to_proposal" : "posted");
       onPosted();
     } catch (err) {
       setSubmitError(describeAdminApiError(err));
@@ -99,13 +108,26 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
 
   if (step === "closed") {
     return (
-      <button
-        type="button"
-        onClick={() => setStep("editing")}
-        className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)]"
-      >
-        New manual adjustment
-      </button>
+      <div className="flex flex-col items-start gap-2">
+        {lastResult === "routed_to_proposal" && (
+          <p className="flex items-center gap-1.5 rounded-lg bg-[var(--color-warning)]/10 px-3 py-2 text-sm text-[var(--color-warning)]">
+            <Clock className="h-4 w-4 shrink-0" />
+            This adjustment exceeds the direct-post limit (or the account is frozen) — submitted
+            to the proposal queue below for a second admin&apos;s approval. Nothing was posted
+            yet.
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setLastResult(null);
+            setStep("editing");
+          }}
+          className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)]"
+        >
+          New manual adjustment
+        </button>
+      </div>
     );
   }
 
@@ -205,9 +227,11 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
             </p>
             <p className="mt-2 text-themed-muted">Reason: &ldquo;{reason.trim()}&rdquo;</p>
             <p className="mt-2 text-xs text-themed-dim">
-              This will be recorded immediately as an immutable ledger entry attributed to{" "}
-              {actorLabel} and cannot be edited or deleted — only reversed by posting another
-              adjustment. It will also file an ops alert.
+              If this is within the direct-post limit (and, for a credit, the account isn&apos;t
+              frozen), it posts immediately as an immutable ledger entry attributed to{" "}
+              {actorLabel} — never edited or deleted, only reversed by posting another
+              adjustment — and files an ops alert. Otherwise it's submitted to the proposal
+              queue for a DIFFERENT admin to approve before anything is posted.
             </p>
           </div>
           {submitError && <p className="text-sm text-[var(--color-danger)]">{submitError}</p>}

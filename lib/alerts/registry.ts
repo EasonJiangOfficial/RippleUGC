@@ -97,6 +97,15 @@ export const ALERT_SOURCES = {
   // adjustment alerts + is logged", since this is the one path that can move
   // an escrow balance without a Stripe/Wise/PayPal event behind it.
   API_ADMIN_ESCROW_ADJUST: "api/admin/escrow/[brandId]/adjust",
+  // U6 fast-follow (H12) — the second-approver workflow. An APPROVED
+  // proposal alerts through the SAME code as a direct adjustment
+  // (ESCROW_MANUAL_ADJUSTMENT, below) since it results in the exact same
+  // kind of ledger write; this source distinguishes "came from a proposal"
+  // in the alert feed's source column.
+  API_ADMIN_ESCROW_PROPOSAL_APPROVE: "api/admin/escrow/proposals/[proposalId]/approve",
+  // Freeze/unfreeze admin actions (drill-in page).
+  API_ADMIN_ESCROW_FREEZE: "api/admin/escrow/[brandId]/freeze",
+  API_ADMIN_ESCROW_UNFREEZE: "api/admin/escrow/[brandId]/unfreeze",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
   PROVIDER_GROQ: "provider/groq",
@@ -478,6 +487,9 @@ export const ALERT_CODES = {
   // amount, and reason. `context` carries { adminUserId, brandId,
   // amountCents, reason, ledgerEntryId }.
   ESCROW_MANUAL_ADJUSTMENT: "ESCROW_MANUAL_ADJUSTMENT",
+  // U6 fast-follow (H12) — an account's FROZEN/ACTIVE status flipped via the
+  // admin drill-in. `context` carries { adminUserId, brandId, reason }.
+  ESCROW_ACCOUNT_FREEZE_TOGGLED: "ESCROW_ACCOUNT_FREEZE_TOGGLED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

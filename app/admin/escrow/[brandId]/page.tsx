@@ -11,6 +11,9 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd, formatDateTime, EntryTypeBadge, StatusBadge } from "../components/format";
 import { AdjustmentPanel } from "../components/AdjustmentPanel";
+import { FreezeControls } from "../components/FreezeControls";
+import { DebtPanel, type OpenDebtRow } from "../components/DebtPanel";
+import { ProposalQueue, type ProposalRow } from "../components/ProposalQueue";
 
 interface EscrowAccountDetail {
   id: string;
@@ -20,6 +23,7 @@ interface EscrowAccountDetail {
   reservedCents: number;
   lifetimeDepositedCents: number;
   lifetimePaidOutCents: number;
+  outstandingDebtCents: number;
   status: "ACTIVE" | "FROZEN";
   version: number;
   createdAt: string;
@@ -48,6 +52,8 @@ interface BrandDetailResponse {
   };
   account: EscrowAccountDetail | null;
   ledger: { rows: LedgerEntry[]; total: number; limit: number; offset: number };
+  proposals: ProposalRow[];
+  openDebts: OpenDebtRow[];
 }
 
 const PAGE_SIZE = 50;
@@ -123,15 +129,25 @@ export default function AdminEscrowBrandDetailPage() {
           <h1 className="text-2xl font-bold text-themed">{brand.brandName}</h1>
           <p className="mt-1 text-sm text-themed-muted">{brand.email}</p>
         </div>
-        <div className="text-right">
-          <p className="text-xs uppercase tracking-wide text-themed-dim">Escrow rollout</p>
-          <p
-            className={`text-sm font-semibold ${
-              brand.escrowEnabled ? "text-[var(--color-success)]" : "text-themed-muted"
-            }`}
-          >
-            {brand.escrowEnabled ? "Enabled" : "Not enabled"}
-          </p>
+        <div className="flex items-start gap-4">
+          <div className="text-right">
+            <p className="text-xs uppercase tracking-wide text-themed-dim">Escrow rollout</p>
+            <p
+              className={`text-sm font-semibold ${
+                brand.escrowEnabled ? "text-[var(--color-success)]" : "text-themed-muted"
+              }`}
+            >
+              {brand.escrowEnabled ? "Enabled" : "Not enabled"}
+            </p>
+          </div>
+          {account && (
+            <FreezeControls
+              brandId={brandId}
+              status={account.status}
+              outstandingDebtCents={account.outstandingDebtCents}
+              onChanged={() => void load(offset)}
+            />
+          )}
         </div>
       </div>
 
@@ -169,6 +185,16 @@ export default function AdminEscrowBrandDetailPage() {
         </div>
       )}
 
+      {/* ── Outstanding brand debt (H12) ─────────────────────────────── */}
+      <DebtPanel
+        brandId={brandId}
+        debts={data.openDebts}
+        onRepaid={() => {
+          setOffset(0);
+          void load(0);
+        }}
+      />
+
       {/* ── Manual adjustment (break-glass) ───────────────────────────── */}
       <section className="mb-8">
         <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
@@ -183,6 +209,23 @@ export default function AdminEscrowBrandDetailPage() {
           }}
         />
       </section>
+
+      {/* ── Pending proposals for this brand (H12) ──────────────────── */}
+      {data.proposals.length > 0 && (
+        <section className="mb-8">
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+            Pending proposals ({data.proposals.length})
+          </h2>
+          <ProposalQueue
+            proposals={data.proposals}
+            showBrand={false}
+            onResolved={() => {
+              setOffset(0);
+              void load(0);
+            }}
+          />
+        </section>
+      )}
 
       {/* ── Ledger ─────────────────────────────────────────────────────── */}
       <section>

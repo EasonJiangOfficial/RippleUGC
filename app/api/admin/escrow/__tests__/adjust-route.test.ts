@@ -14,10 +14,14 @@ vi.mock("@/lib/admin-auth", () => ({
 }));
 
 const userFindUniqueMock = vi.hoisted(() => vi.fn());
+const escrowAccountFindUniqueMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => userFindUniqueMock(...args),
+    },
+    escrowAccount: {
+      findUnique: (...args: unknown[]) => escrowAccountFindUniqueMock(...args),
     },
   },
 }));
@@ -31,6 +35,17 @@ vi.mock("@/lib/escrow/adjust", async () => {
     ...actual,
     postManualEscrowAdjustment: (...args: unknown[]) =>
       postManualEscrowAdjustmentMock(...args),
+  };
+});
+
+const createAdjustmentProposalMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/escrow/proposal", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/escrow/proposal")>(
+    "@/lib/escrow/proposal",
+  );
+  return {
+    ...actual,
+    createAdjustmentProposal: (...args: unknown[]) => createAdjustmentProposalMock(...args),
   };
 });
 
@@ -54,10 +69,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   requireAdminMock.mockResolvedValue({ userId: "admin_1", error: null });
   userFindUniqueMock.mockResolvedValue({ id: "brand_1", role: "BRAND" });
+  // Default: no EscrowAccount exists yet for this brand — the routing
+  // decision (over-cap / positive-on-frozen) treats that as a fresh,
+  // non-frozen account, exactly like `getOrCreateEscrowAccountInTx` would.
+  escrowAccountFindUniqueMock.mockResolvedValue(null);
   postManualEscrowAdjustmentMock.mockResolvedValue({
     entry: { id: "entry_1", amountCents: 500, createdById: "admin_1" },
-    account: { id: "acct_1", availableCents: 500 },
+    account: {
+      id: "acct_1",
+      availableCents: 500,
+      lifetimeDepositedCents: 0,
+      lifetimePaidOutCents: 0,
+    },
     duplicate: false,
+  });
+  createAdjustmentProposalMock.mockResolvedValue({
+    id: "prop_1",
+    status: "PENDING",
+    action: "ADJUSTMENT",
   });
 });
 
@@ -107,54 +136,98 @@ describe("POST .../adjust — validation (400s before calling the ledger)", () =
     expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
   });
 
-  it("rejects an amount over the sanity cap", async () => {
+  it("rejects an amount beyond the ledger's Int32 storage range", async () => {
     const res = await POST(
-      makeReq({ amountCents: 200_000_000, reason: "way too big" }),
+      makeReq({ amountCents: 2_147_483_648, reason: "exceeds Int32" }),
       ctx,
     );
     expect(res.status).toBe(400);
     expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
+    expect(createAdjustmentProposalMock).not.toHaveBeenCalled();
   });
 });
 
-// Coordinator finding H12 — cap single-adjustment magnitude, default $5,000,
-// configurable via ESCROW_MAX_ADJUSTMENT_CENTS.
-describe("POST .../adjust — magnitude cap (H12)", () => {
+// Coordinator finding H12 (second half) — over the cap no longer rejects
+// outright: it routes to the second-approver proposal queue (202) instead.
+describe("POST .../adjust — magnitude cap (H12) routes to a proposal instead of rejecting", () => {
   const ORIGINAL_ENV = process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
   afterEach(() => {
     if (ORIGINAL_ENV === undefined) delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
     else process.env.ESCROW_MAX_ADJUSTMENT_CENTS = ORIGINAL_ENV;
   });
 
-  it("default cap is $5,000 (500,000c) — exactly at the cap succeeds", async () => {
+  it("default cap is $5,000 (500,000c) — exactly at the cap posts directly (201)", async () => {
     delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
     const res = await POST(makeReq({ amountCents: 500_000, reason: "at cap" }), ctx);
     expect(res.status).toBe(201);
+    expect(postManualEscrowAdjustmentMock).toHaveBeenCalledTimes(1);
+    expect(createAdjustmentProposalMock).not.toHaveBeenCalled();
   });
 
-  it("default cap is $5,000 (500,000c) — one cent over rejects", async () => {
+  it("default cap is $5,000 (500,000c) — one cent over routes to a proposal (202), never calls the direct post", async () => {
     delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
     const res = await POST(makeReq({ amountCents: 500_001, reason: "over cap" }), ctx);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(202);
+    expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
+    expect(createAdjustmentProposalMock).toHaveBeenCalledWith({
+      brandId: "brand_1",
+      amountCents: 500_001,
+      reason: "over cap",
+      proposedByUserId: "admin_1",
+    });
+    const body = (await res.json()) as { routedToProposal: boolean; routingReason: string };
+    expect(body.routedToProposal).toBe(true);
+    expect(body.routingReason).toBe("over_cap");
+  });
+
+  it("also routes an over-cap-magnitude negative (debit) adjustment to a proposal", async () => {
+    delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
+    const res = await POST(makeReq({ amountCents: -500_001, reason: "over cap debit" }), ctx);
+    expect(res.status).toBe(202);
     expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
   });
 
-  it("also caps the magnitude of a negative (debit) adjustment", async () => {
-    delete process.env.ESCROW_MAX_ADJUSTMENT_CENTS;
-    const res = await POST(makeReq({ amountCents: -500_001, reason: "over cap debit" }), ctx);
-    expect(res.status).toBe(400);
-  });
-
-  it("honors ESCROW_MAX_ADJUSTMENT_CENTS override", async () => {
+  it("honors ESCROW_MAX_ADJUSTMENT_CENTS override — posts directly under the raised cap", async () => {
     process.env.ESCROW_MAX_ADJUSTMENT_CENTS = "1000000"; // $10,000
     const res = await POST(makeReq({ amountCents: 900_000, reason: "under raised cap" }), ctx);
     expect(res.status).toBe(201);
   });
 
-  it("falls back to the default when the env var is not a positive integer", async () => {
+  it("falls back to the default cap when the env var is not a positive integer — still routes over-cap to a proposal", async () => {
     process.env.ESCROW_MAX_ADJUSTMENT_CENTS = "not-a-number";
-    const res = await POST(makeReq({ amountCents: 500_001, reason: "should still be capped" }), ctx);
-    expect(res.status).toBe(400);
+    const res = await POST(
+      makeReq({ amountCents: 500_001, reason: "should still be capped" }),
+      ctx,
+    );
+    expect(res.status).toBe(202);
+  });
+});
+
+// Coordinator finding H12 (second half) — a POSITIVE credit on a FROZEN
+// account always routes to a proposal, regardless of magnitude; a negative
+// debit on a FROZEN account still posts directly (the ledger core already
+// allows ADJUSTMENT on FROZEN — see lib/escrow/ledger.ts).
+describe("POST .../adjust — frozen-account routing (H12)", () => {
+  it("routes ANY positive amount on a FROZEN account to a proposal, even $1 under the cap", async () => {
+    escrowAccountFindUniqueMock.mockResolvedValueOnce({ id: "acct_1", status: "FROZEN" });
+    const res = await POST(makeReq({ amountCents: 100, reason: "tiny credit, frozen" }), ctx);
+    expect(res.status).toBe(202);
+    expect(postManualEscrowAdjustmentMock).not.toHaveBeenCalled();
+    const body = (await res.json()) as { routingReason: string };
+    expect(body.routingReason).toBe("positive_adjustment_on_frozen_account");
+  });
+
+  it("still posts a negative (debit) adjustment directly on a FROZEN account", async () => {
+    escrowAccountFindUniqueMock.mockResolvedValueOnce({ id: "acct_1", status: "FROZEN" });
+    const res = await POST(makeReq({ amountCents: -100, reason: "debit, frozen" }), ctx);
+    expect(res.status).toBe(201);
+    expect(createAdjustmentProposalMock).not.toHaveBeenCalled();
+  });
+
+  it("posts a positive amount directly on an ACTIVE account", async () => {
+    escrowAccountFindUniqueMock.mockResolvedValueOnce({ id: "acct_1", status: "ACTIVE" });
+    const res = await POST(makeReq({ amountCents: 100, reason: "credit, active" }), ctx);
+    expect(res.status).toBe(201);
   });
 });
 

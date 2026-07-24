@@ -22,12 +22,22 @@
  * The shape is wired now so the admin page's "Held cycles" section renders
  * correctly the moment U3 lands and starts writing HELD cycles; until then
  * it is honestly empty rather than faked.
+ *
+ * `proposals` (U6 fast-follow, H12) — every PENDING EscrowAdjustmentProposal
+ * across ALL brands (oldest first, so the stalest/most-urgent surfaces at
+ * the top of the queue), each carrying a lazily-computed `expired` flag —
+ * per lib/escrow/proposal.ts, expiry itself is only ever ACTUALLY applied
+ * (PENDING -> EXPIRED) at resolution time (no cron), but the queue should
+ * still visibly grey out an aged-out row rather than let an admin discover
+ * "expired" only after clicking Approve.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { serializeEscrowAccountForJsonOrNull } from "@/lib/escrow/serialize";
+import { isProposalExpired } from "@/lib/escrow/proposal";
 
 const RECENT_ACTIVITY_LIMIT = 30;
 
@@ -35,7 +45,7 @@ async function getHandler(_req: NextRequest): Promise<NextResponse> {
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
 
-  const [brands, recentActivity] = await Promise.all([
+  const [brands, recentActivity, pendingProposals] = await Promise.all([
     prisma.user.findMany({
       where: { role: "BRAND", orgType: { not: COMMUNITY_ORG_TYPE } },
       select: {
@@ -53,6 +63,7 @@ async function getHandler(_req: NextRequest): Promise<NextResponse> {
             reservedCents: true,
             lifetimeDepositedCents: true,
             lifetimePaidOutCents: true,
+            outstandingDebtCents: true,
             status: true,
             updatedAt: true,
           },
@@ -78,22 +89,28 @@ async function getHandler(_req: NextRequest): Promise<NextResponse> {
         createdAt: true,
       },
     }),
+    prisma.escrowAdjustmentProposal.findMany({
+      where: { status: "PENDING" },
+      orderBy: { createdAt: "asc" },
+    }),
   ]);
 
-  // Resolve brand names for the recent-activity feed in one extra query
-  // rather than N+1ing — the feed is cross-brand so it can't reuse the
-  // `brands` select above (a brand with escrowEnabled=false could still have
-  // historical ledger rows from before an admin flipped the flag back off).
-  const activityBrandIds = [...new Set(recentActivity.map((e) => e.brandId))];
-  const activityBrands = activityBrandIds.length
+  // Resolve brand names for the recent-activity feed + proposal queue in one
+  // extra query rather than N+1ing — both are cross-brand feeds that can't
+  // reuse the `brands` select above (a brand with escrowEnabled=false could
+  // still have historical ledger rows / a proposal from before an admin
+  // flipped the flag back off).
+  const proposerIds = pendingProposals.map((p) => p.proposedByUserId);
+  const relatedUserIds = [
+    ...new Set([...recentActivity.map((e) => e.brandId), ...pendingProposals.map((p) => p.brandId), ...proposerIds]),
+  ];
+  const relatedUsers = relatedUserIds.length
     ? await prisma.user.findMany({
-        where: { id: { in: activityBrandIds } },
+        where: { id: { in: relatedUserIds } },
         select: { id: true, brandName: true, email: true },
       })
     : [];
-  const brandNameById = new Map(
-    activityBrands.map((b) => [b.id, b.brandName ?? b.email]),
-  );
+  const nameById = new Map(relatedUsers.map((u) => [u.id, u.brandName ?? u.email]));
 
   return NextResponse.json({
     brands: brands.map((b) => ({
@@ -102,11 +119,17 @@ async function getHandler(_req: NextRequest): Promise<NextResponse> {
       brandName: b.brandName ?? b.email,
       escrowEnabled: b.escrowEnabled,
       createdAt: b.createdAt,
-      account: b.escrowAccount,
+      account: serializeEscrowAccountForJsonOrNull(b.escrowAccount),
     })),
     recentActivity: recentActivity.map((e) => ({
       ...e,
-      brandName: brandNameById.get(e.brandId) ?? e.brandId,
+      brandName: nameById.get(e.brandId) ?? e.brandId,
+    })),
+    proposals: pendingProposals.map((p) => ({
+      ...p,
+      brandName: nameById.get(p.brandId) ?? p.brandId,
+      proposedByName: nameById.get(p.proposedByUserId) ?? p.proposedByUserId,
+      expired: isProposalExpired(p),
     })),
     // See file-header note — populated once U3 (cycle-gating HOLD state) lands.
     heldCycles: [],

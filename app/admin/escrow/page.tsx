@@ -16,6 +16,7 @@ import Link from "next/link";
 import { Loader2, RefreshCw, ChevronRight, Lock } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd, formatDateTime, EntryTypeBadge, StatusBadge } from "./components/format";
+import { ProposalQueue, type ProposalRow } from "./components/ProposalQueue";
 
 interface EscrowAccountSummary {
   id: string;
@@ -55,6 +56,7 @@ interface ActivityRow {
 interface OverviewResponse {
   brands: BrandRow[];
   recentActivity: ActivityRow[];
+  proposals: ProposalRow[];
   heldCycles: unknown[];
 }
 
@@ -228,6 +230,18 @@ export default function AdminEscrowOverviewPage() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          {/* ── Proposal queue (H12) ────────────────────────────────── */}
+          <section>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-themed-dim">
+              Pending proposals ({data.proposals.length})
+            </h2>
+            <ProposalQueue
+              proposals={data.proposals}
+              onResolved={() => void load()}
+              emptyLabel="No adjustments or unfreezes are waiting on a second admin."
+            />
           </section>
 
           {/* ── Held cycles ──────────────────────────────────────────── */}

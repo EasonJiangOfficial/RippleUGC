@@ -1,6 +1,10 @@
 /**
  * GET   /api/admin/escrow/[brandId] — per-brand drill-in: account tri-bucket
- *       + a paginated ledger for that brand (spec §4.4).
+ *       + a paginated ledger for that brand (spec §4.4), plus (U6
+ *       fast-follow, H12) this brand's own PENDING adjustment/unfreeze
+ *       proposals and any OPEN brand-debt rows, so the drill-in doesn't need
+ *       a second round trip to explain "why is Unfreeze disabled" or "what
+ *       happened to my adjustment".
  * PATCH /api/admin/escrow/[brandId] — flip `User.escrowEnabled` (spec §6/D3
  *       — the rollout lever). Never touches balances; a pure boolean flag
  *       write, entirely separate from the ledger.
@@ -12,6 +16,8 @@ import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { serializeEscrowAccountForJsonOrNull } from "@/lib/escrow/serialize";
+import { isProposalExpired } from "@/lib/escrow/proposal";
 
 const MAX_LEDGER_LIMIT = 200;
 const DEFAULT_LEDGER_LIMIT = 50;
@@ -56,8 +62,10 @@ async function getHandler(req: NextRequest, { params }: Params): Promise<NextRes
 
   let ledgerRows: Awaited<ReturnType<typeof prisma.escrowLedgerEntry.findMany>> = [];
   let ledgerTotal = 0;
+  let proposals: Awaited<ReturnType<typeof prisma.escrowAdjustmentProposal.findMany>> = [];
+  let openDebts: Awaited<ReturnType<typeof prisma.escrowBrandDebt.findMany>> = [];
   if (account) {
-    [ledgerRows, ledgerTotal] = await Promise.all([
+    [ledgerRows, ledgerTotal, proposals, openDebts] = await Promise.all([
       prisma.escrowLedgerEntry.findMany({
         where: { escrowAccountId: account.id },
         orderBy: { createdAt: "desc" },
@@ -65,8 +73,27 @@ async function getHandler(req: NextRequest, { params }: Params): Promise<NextRes
         skip: offset,
       }),
       prisma.escrowLedgerEntry.count({ where: { escrowAccountId: account.id } }),
+      prisma.escrowAdjustmentProposal.findMany({
+        where: { escrowAccountId: account.id, status: "PENDING" },
+        orderBy: { createdAt: "asc" },
+      }),
+      prisma.escrowBrandDebt.findMany({
+        where: { escrowAccountId: account.id, status: "OPEN" },
+        orderBy: { createdAt: "asc" },
+      }),
     ]);
   }
+
+  // Resolve proposer display names in one extra query (admin users, not
+  // brand rows — brandName will be null for them, `?? email` covers it).
+  const proposerIds = [...new Set(proposals.map((p) => p.proposedByUserId))];
+  const proposers = proposerIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: proposerIds } },
+        select: { id: true, brandName: true, email: true },
+      })
+    : [];
+  const proposerNameById = new Map(proposers.map((u) => [u.id, u.brandName ?? u.email]));
 
   return NextResponse.json({
     brand: {
@@ -76,8 +103,14 @@ async function getHandler(req: NextRequest, { params }: Params): Promise<NextRes
       escrowEnabled: brand.escrowEnabled,
       createdAt: brand.createdAt,
     },
-    account,
+    account: serializeEscrowAccountForJsonOrNull(account),
     ledger: { rows: ledgerRows, total: ledgerTotal, limit, offset },
+    proposals: proposals.map((p) => ({
+      ...p,
+      proposedByName: proposerNameById.get(p.proposedByUserId) ?? p.proposedByUserId,
+      expired: isProposalExpired(p),
+    })),
+    openDebts,
   });
 }
 

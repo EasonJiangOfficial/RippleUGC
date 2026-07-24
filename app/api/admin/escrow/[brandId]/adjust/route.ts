@@ -1,10 +1,24 @@
 /**
  * POST /api/admin/escrow/[brandId]/adjust — the AUDITED manual adjustment
- * tool (spec §4.4). `{ amountCents (signed, non-zero), reason (required) }`
- * → appends an ADJUSTMENT ledger entry with `createdById` set to the acting
- * admin. Never a raw balance edit — always through `lib/escrow/adjust.ts`
- * (U1's `postLedgerEntry` underneath).
+ * tool (spec §4.4). `{ amountCents (signed, non-zero), reason (required) }`.
  *
+ * U6 fast-follow (H12, second half) — this is now a ROUTER, not a single
+ * path:
+ *   - |amountCents| <= ESCROW_MAX_ADJUSTMENT_CENTS AND (amountCents < 0 OR
+ *     the account isn't FROZEN) -> posts DIRECTLY (201), exactly as before,
+ *     through `lib/escrow/adjust.ts`'s audited `postManualEscrowAdjustment`
+ *     (U1's `postLedgerEntry` underneath).
+ *   - otherwise (over the cap, OR a positive credit on a FROZEN account of
+ *     ANY size) -> refuses to post and creates an
+ *     `EscrowAdjustmentProposal` instead (202) via `lib/escrow/proposal.ts` —
+ *     a DIFFERENT admin must approve it via
+ *     POST /api/admin/escrow/proposals/[proposalId]/approve before the
+ *     ledger entry is ever written. See lib/escrow/proposal.ts's file header
+ *     for the full rationale (this is the "propose→approve" two-step the
+ *     original H12 note in this file deferred pending U1's freeze/reopen
+ *     primitives, which have since landed on feat/escrow-ledger-core).
+ *
+ * Never a raw balance edit either way — always through the ledger core.
  * Admin-only (break-glass — no bulk mode, no batch body shape by design).
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -18,10 +32,17 @@ import {
   ManualAdjustmentReasonRequiredError,
 } from "@/lib/escrow/adjust";
 import {
+  createAdjustmentProposal,
+  ProposalAmountInvalidError,
+  ProposalReasonRequiredError,
+} from "@/lib/escrow/proposal";
+import { getEscrowAccountByBrandId } from "@/lib/escrow/account";
+import {
   EscrowAccountFrozenError,
   InsufficientEscrowError,
   StaleEscrowVersionError,
 } from "@/lib/escrow/errors";
+import { serializeEscrowAccountForJson } from "@/lib/escrow/serialize";
 
 type Params = { params: Promise<{ brandId: string }> };
 
@@ -30,13 +51,8 @@ type Params = { params: Promise<{ brandId: string }> };
 // entire balance" territory. Configurable (ops can raise it for a
 // known-large one-off correction) but fails closed to a conservative
 // default — $5,000.00 — so a fat-fingered admin can't post a five/six-figure
-// adjustment through a single confirm click. A correction above the cap
-// needs a distinct-second-admin approval step (H12's "propose→approve"
-// two-step) — NOT YET BUILT here: it depends on primitives (freeze/reopen,
-// a persisted pending-approval concept) from U1's round-2 hardening pass,
-// which per the coordinator was still landing on feat/escrow-ledger-core at
-// the time this unit shipped. Tracked as a fast-follow once that lands
-// rather than improvised blind in this PR (see PR description).
+// adjustment through a single confirm click without a second admin's
+// sign-off (see the file-header note — that second step is now built).
 const DEFAULT_MAX_ADJUSTMENT_ABS_CENTS = 500_000; // $5,000.00
 
 /** Read fresh per-request (not cached at module load) so an env change takes
@@ -54,19 +70,25 @@ function resolveMaxAdjustmentAbsCents(): number {
   return parsed;
 }
 
-function buildAdjustSchema(maxAbsCents: number) {
-  return z.object({
-    amountCents: z
-      .number()
-      .int()
-      .refine((n) => n !== 0, "amountCents must be non-zero")
-      .refine(
-        (n) => Math.abs(n) <= maxAbsCents,
-        `amountCents magnitude must be <= ${maxAbsCents}`,
-      ),
-    reason: z.string().trim().min(1, "reason is required").max(2000),
-  });
-}
+// Hard technical ceiling, NOT the business cap above: EscrowLedgerEntry /
+// EscrowAccount cent columns are Postgres 4-byte `Int`s. This bound exists
+// purely so a fat-fingered extra digit (or a client bug) can never even
+// reach the proposal queue with a value the ledger schema can't store —
+// every value under it, however large relative to the business cap, is
+// still routed to a second-admin proposal rather than rejected outright.
+const INT32_ABS_CEILING = 2_147_483_647;
+
+const adjustSchema = z.object({
+  amountCents: z
+    .number()
+    .int()
+    .refine((n) => n !== 0, "amountCents must be non-zero")
+    .refine(
+      (n) => Math.abs(n) <= INT32_ABS_CEILING,
+      "amountCents exceeds the ledger's storage range",
+    ),
+  reason: z.string().trim().min(1, "reason is required").max(2000),
+});
 
 async function postHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
   const guard = await requireAdmin();
@@ -84,22 +106,63 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
   }
 
   const body = await parseJsonBody(req);
-  const parsed = buildAdjustSchema(resolveMaxAdjustmentAbsCents()).safeParse(body);
+  const parsed = adjustSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Invalid request body." },
       { status: 400 },
     );
   }
+  const { amountCents, reason } = parsed.data;
+
+  // Routing decision (H12, second half). Read-only lookup — never creates
+  // the account (a not-yet-existing account behaves as a fresh ACTIVE one
+  // for this decision, matching `getOrCreateEscrowAccountInTx`'s own default).
+  const existingAccount = await getEscrowAccountByBrandId(brandId);
+  const isFrozen = existingAccount?.status === "FROZEN";
+  const overCap = Math.abs(amountCents) > resolveMaxAdjustmentAbsCents();
+  const needsProposal = overCap || (amountCents > 0 && isFrozen);
+
+  if (needsProposal) {
+    try {
+      const proposal = await createAdjustmentProposal({
+        brandId,
+        amountCents,
+        reason,
+        proposedByUserId: adminUserId,
+      });
+      return NextResponse.json(
+        {
+          proposal,
+          routedToProposal: true,
+          routingReason: overCap
+            ? "over_cap"
+            : "positive_adjustment_on_frozen_account",
+        },
+        { status: 202 },
+      );
+    } catch (err) {
+      if (
+        err instanceof ProposalReasonRequiredError ||
+        err instanceof ProposalAmountInvalidError
+      ) {
+        return NextResponse.json({ error: err.message }, { status: 400 });
+      }
+      throw err;
+    }
+  }
 
   try {
     const { entry, account } = await postManualEscrowAdjustment({
       brandId,
-      amountCents: parsed.data.amountCents,
-      reason: parsed.data.reason,
+      amountCents,
+      reason,
       adminUserId,
     });
-    return NextResponse.json({ entry, account }, { status: 201 });
+    return NextResponse.json(
+      { entry, account: serializeEscrowAccountForJson(account), routedToProposal: false },
+      { status: 201 },
+    );
   } catch (err) {
     if (
       err instanceof ManualAdjustmentReasonRequiredError ||
@@ -118,7 +181,9 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
     if (err instanceof EscrowAccountFrozenError) {
       // Note: ADJUSTMENT entries are actually the ONE type allowed on a
       // FROZEN account (lib/escrow/ledger.ts) — this branch is defense in
-      // depth in case that contract ever changes underneath this route.
+      // depth in case that contract ever changes underneath this route
+      // (the routing decision above should already have diverted every
+      // positive-adjustment-on-FROZEN case to a proposal before this point).
       return NextResponse.json(
         { error: "This brand's escrow account is frozen." },
         { status: 409 },
