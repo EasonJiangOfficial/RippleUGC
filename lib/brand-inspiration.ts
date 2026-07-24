@@ -39,7 +39,10 @@ import {
   isSyncableInspirationUsername,
   normalizeInspirationUsername,
   peerCampaignIdsFor,
+  pickMostViralAccountPerCreator,
+  NO_ACCOUNT_VIEW_SIGNAL,
   SYNCABLE_INSPIRATION_PLATFORMS,
+  type AccountViewSignal,
   type CampaignGroupInfo,
 } from "@/lib/inspiration/campaign-scope";
 import type { Platform } from "@prisma/client";
@@ -257,6 +260,28 @@ async function syncCampaignSetInspiration(
 
   const { resolved: publicCreatorMap, failed: resolutionFailures } =
     await resolvePublicCreators(dedupeAccounts(allExpected));
+
+  // Most-viral-account-per-creator selection (owner ruling 2026-07-23): when
+  // one real creator contributes more than one qualifying account to the
+  // SAME campaign's expected set (e.g. an active IG + a private/empty
+  // TikTok), keep only the most viral one instead of syncing every account —
+  // see lib/inspiration/campaign-scope.ts's AccountViewSignal /
+  // pickMostViralAccountPerCreator doc comments for the ranking + the
+  // maxVideoViews choice. Runs AFTER resolution (needs each candidate's real
+  // scrape stats) but only narrows `expectedByCampaign` — every raw
+  // candidate was already resolved/created above, so this does not change
+  // resolutionFailures or the delete-blocking guard below.
+  const viewSignals = await fetchAccountViewSignals(
+    [...publicCreatorMap.values()].map((pc) => pc.id),
+  );
+  for (const c of receivingCampaigns) {
+    const raw = expectedByCampaign.get(c.id) ?? [];
+    const selected = pickMostViralAccountPerCreator(raw, (acc) => {
+      const pc = publicCreatorMap.get(accountKey(acc.platform, acc.username));
+      return pc ? (viewSignals.get(pc.id) ?? NO_ACCOUNT_VIEW_SIGNAL) : NO_ACCOUNT_VIEW_SIGNAL;
+    });
+    expectedByCampaign.set(c.id, selected);
+  }
 
   // DELETE-BLOCKING guard (fix for the mass-delete bug): if ANY expected
   // account failed to resolve to a PublicCreator, the keep-set built below
@@ -720,6 +745,38 @@ async function resolvePublicCreators(
     }
   }
   return { resolved, failed };
+}
+
+/**
+ * View-signal lookup for the given PublicCreator ids (see AccountViewSignal
+ * in lib/inspiration/campaign-scope.ts). One indexed IN query regardless of
+ * candidate-set size — `maxVideoViews` and `scrapeError` are plain scalars
+ * already maintained by the popular-creator sync, and `_count.videos` is a
+ * single indexed count per row (no per-video rows are fetched).
+ */
+async function fetchAccountViewSignals(
+  publicCreatorIds: readonly string[],
+): Promise<Map<string, AccountViewSignal>> {
+  const map = new Map<string, AccountViewSignal>();
+  const ids = [...new Set(publicCreatorIds)];
+  if (ids.length === 0) return map;
+  const rows = await prisma.publicCreator.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      maxVideoViews: true,
+      scrapeError: true,
+      _count: { select: { videos: true } },
+    },
+  });
+  for (const row of rows) {
+    map.set(row.id, {
+      hasVideos: row._count.videos > 0,
+      hasError: row.scrapeError !== null,
+      viewSignal: row.maxVideoViews,
+    });
+  }
+  return map;
 }
 
 async function upsertCampaignRefreshLink(
