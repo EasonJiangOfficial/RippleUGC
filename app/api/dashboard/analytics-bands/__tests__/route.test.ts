@@ -207,3 +207,79 @@ describe("GET /api/dashboard/analytics-bands · payload", () => {
     expect((await resGarbage.json()).trends.window).toBe("30d");
   });
 });
+
+describe("GET /api/dashboard/analytics-bands · page-level range (from/to)", () => {
+  it("REGRESSION PIN: no from/to (the page's default 'All time' state) is byte-identical to before range wiring — window=30d, unbounded content", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ id: "old", views: 999, postedAt: new Date("2020-01-01") }),
+    ]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.trends.window).toBe("30d");
+    // A post from 2020 has NO `postedAt` in-window for the trend series
+    // (outside the trailing 30d), but the content donut is UNFILTERED —
+    // exactly today's pre-range-wiring behavior (aggregateContent has never
+    // been date-windowed).
+    const byPlatform = Object.fromEntries(
+      body.content.platformViews.map((s: { platform: string }) => [
+        s.platform,
+        s,
+      ]),
+    );
+    expect(byPlatform.INSTAGRAM).toMatchObject({ views: 999, videos: 1 });
+
+    // No date filter reached the PlatformPost queries at all — the TRENDS
+    // read always carries a `gte` (its own trailing-window default), but
+    // never an `lte`; the CONTENT read carries no `postedAt` key whatsoever
+    // (aggregateContent has never been date-windowed by default).
+    for (const call of mockPrisma.platformPost.findMany.mock.calls) {
+      expect(call[0].where.postedAt?.lte).toBeUndefined();
+    }
+  });
+
+  it("valid from/to REPLACES the window-derived bounds for BOTH trends AND content (the reported bug: donuts must actually change with the range)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      makePost({ id: "in", views: 100, postedAt: new Date("2026-06-15") }),
+    ]);
+
+    const res = await GET(
+      req("?from=2026-06-01T00:00:00.000Z&to=2026-06-30T23:59:59.999Z"),
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+
+    // The trend series' day axis spans exactly the requested range, not a
+    // trailing-from-now window.
+    expect(body.trends.cadence[0].date).toBe("2026-06-01");
+    expect(body.trends.cadence.at(-1).date).toBe("2026-06-30");
+
+    // Every PlatformPost read — trends AND content — carries BOTH bounds.
+    // This is the actual bug fix: before, `aggregateContent`'s query had NO
+    // `postedAt` filter at all, so the donuts could never reflect a range
+    // change no matter how the client was wired.
+    expect(mockPrisma.platformPost.findMany.mock.calls.length).toBe(2);
+    for (const call of mockPrisma.platformPost.findMany.mock.calls) {
+      const postedAt = call[0].where.postedAt;
+      expect(postedAt.gte.toISOString()).toBe("2026-06-01T00:00:00.000Z");
+      expect(postedAt.lte.toISOString()).toBe("2026-06-30T23:59:59.999Z");
+    }
+  });
+
+  it("an inverted or partial from/to pair is ignored (falls back to the window default, no 500)", async () => {
+    const inverted = await GET(
+      req("?from=2026-06-30T00:00:00.000Z&to=2026-06-01T00:00:00.000Z"),
+    );
+    expect(inverted.status).toBe(200);
+    expect((await inverted.json()).trends.window).toBe("30d");
+
+    const fromOnly = await GET(req("?from=2026-06-01T00:00:00.000Z"));
+    expect(fromOnly.status).toBe(200);
+    expect((await fromOnly.json()).trends.window).toBe("30d");
+
+    const garbage = await GET(req("?from=not-a-date&to=also-not-a-date"));
+    expect(garbage.status).toBe(200);
+    expect((await garbage.json()).trends.window).toBe("30d");
+  });
+});

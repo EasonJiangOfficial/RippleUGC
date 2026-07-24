@@ -10,10 +10,12 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
+import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
+import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
 import dynamic from "next/dynamic";
-import { motion, useMotionValue, useSpring } from "framer-motion";
+import { motion } from "framer-motion";
 
 // Lazy-load the recharts chart so the dashboard shell and stat cards
 // paint immediately without blocking on the heavy recharts bundle.
@@ -111,6 +113,7 @@ import {
   DASHBOARD_RANGE_TABS,
   type DashboardRangeKey,
   type DashboardRangeState,
+  earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
   resolveDashboardWindow,
@@ -141,41 +144,6 @@ interface DashboardData {
   plan?: string;
   recentPosts: any[];
   campaigns: any[];
-}
-
-// Compact format ("1.8M", "126K") keeps stat tiles readable when numbers
-// grow. Below 10k we stay precise; at scale the precision noise hurts more
-// than it helps for an at-a-glance card.
-function formatCompactNumber(n: number): string {
-  if (!Number.isFinite(n)) return "0";
-  if (Math.abs(n) < 10_000) return n.toLocaleString();
-  return new Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(n);
-}
-
-function AnimatedNumber({
-  value,
-  compact = false,
-}: {
-  value: number;
-  compact?: boolean;
-}) {
-  const motionVal = useMotionValue(0);
-  const spring = useSpring(motionVal, { stiffness: 100, damping: 20, mass: 0.5 });
-  const [display, setDisplay] = useState(0);
-
-  useEffect(() => {
-    motionVal.set(value);
-  }, [value, motionVal]);
-
-  useEffect(() => {
-    const unsub = spring.on("change", (v) => setDisplay(Math.round(v)));
-    return unsub;
-  }, [spring]);
-
-  return <>{compact ? formatCompactNumber(display) : display.toLocaleString()}</>;
 }
 
 function getGreeting(): string {
@@ -841,7 +809,11 @@ export default function DashboardPage() {
           Earnings kept on the current-palette primary (blue) tint, not the
           old amber/yellow highlight the owner named as a redesign kill
           (plan §5.2) — every tile now reads as one coherent row instead of
-          the Earnings cell visually shouting over the rest. */}
+          the Earnings cell visually shouting over the rest. "Posted" was the
+          one outlier left on green (owner, blue-hue pass: "too many colors
+          going on... different shades of blue") — it's a plain count, same
+          non-semantic category as Scheduled/Videos/Earnings beside it, not
+          a pass/fail signal like "Failed" (kept red, conditional on >0). */}
       <Card
         data-tutorial="stat-cards"
         // Subtle range-refetch loading state (aria-busy + dimmed, the same
@@ -853,7 +825,7 @@ export default function DashboardPage() {
       >
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
           {[
-            { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-emerald-500" },
+            { label: "Posted", value: data.totalPosted, icon: CheckCircle2, color: "text-blue-800 dark:text-blue-200" },
             { label: "Scheduled", value: data.scheduledCount, icon: CalendarClock, color: "text-blue-500" },
             // publishedThisWeek counts posts published THROUGH Ripple (a
             // scheduling stat), while "Posted" covers the full account
@@ -960,87 +932,49 @@ export default function DashboardPage() {
         <ConsistencyHeatmap />
       </motion.div>
 
-      {/* ── Engagement & earnings — two comparable-height "totals so far"
-          cards, side by side. Engagement already shows an Earnings tile
-          itself, so pairing the number with its own trend line is the
-          natural read; unlike the platform-mix charts (fixed 280px body),
-          neither card here is forced to match a much taller sibling. ── */}
+      {/* ── Engagement & earnings — two "totals so far" cards, side by side.
+          Engagement already shows an Earnings tile itself, so pairing the
+          number with its own trend line is the natural read. `items-start`
+          previously left them at their own natural heights — the visual-
+          polish pass (owner: "weird spacing gap" around this section)
+          found that assumption was stale: EarningsOverTimeCard's ChartCard
+          shell (icon-chip header + fixed 220px body) runs ~60px taller than
+          the plain stat-tile Engagement card, so `items-start` visibly
+          misaligned their bottom edges. Default grid stretch (no
+          `items-start`) + `h-full` on the Engagement card matches them;
+          `content-center` on its tile grid centers the tiles in the extra
+          height instead of leaving dead space under them. ── */}
       <div className="space-y-5">
         <SectionHeading eyebrow="Performance" title="Engagement & earnings" />
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.05 }}
-          >
-            <Card className="p-5">
-              <h2 className="text-sm font-semibold text-themed mb-4">
-                Engagement
-              </h2>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="surface-secondary p-3 rounded-lg min-w-0">
-                  <div className="flex items-center gap-1.5 mb-1">
-                    <Eye className="h-3.5 w-3.5 text-themed-dim shrink-0" />
-                    <span className="text-xs text-themed-dim">Views</span>
-                  </div>
-                  <p
-                    className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
-                    title={data.totalViews.toLocaleString()}
-                  >
-                    <AnimatedNumber value={data.totalViews} compact />
-                  </p>
-                </div>
-                <div className="surface-secondary p-3 rounded-lg min-w-0">
-                  <div className="flex items-center gap-1.5 mb-1">
-                    <Heart className="h-3.5 w-3.5 text-themed-dim shrink-0" />
-                    <span className="text-xs text-themed-dim">Likes</span>
-                  </div>
-                  <p
-                    className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
-                    title={data.totalLikes.toLocaleString()}
-                  >
-                    <AnimatedNumber value={data.totalLikes} compact />
-                  </p>
-                </div>
-                <div className="surface-secondary p-3 rounded-lg min-w-0">
-                  <div className="flex items-center gap-1.5 mb-1">
-                    <MessageCircle className="h-3.5 w-3.5 text-themed-dim shrink-0" />
-                    <span className="text-xs text-themed-dim">Comments</span>
-                  </div>
-                  <p
-                    className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
-                    title={data.totalComments.toLocaleString()}
-                  >
-                    <AnimatedNumber value={data.totalComments} compact />
-                  </p>
-                </div>
-                {data.totalEarnings > 0 && (
-                  <div className="surface-secondary p-3 rounded-lg border border-blue-500/20 min-w-0">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <DollarSign className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                      <span className="text-xs text-blue-600 dark:text-blue-400">
-                        Earnings
-                      </span>
-                    </div>
-                    <p
-                      className="text-lg sm:text-xl font-semibold text-blue-600 dark:text-blue-400 tabular-nums truncate"
-                      title={`$${data.totalEarnings.toLocaleString()}`}
-                    >
-                      ${formatCompactNumber(data.totalEarnings)}
-                    </p>
-                  </div>
-                )}
-              </div>
-            </Card>
-          </motion.div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Engagement — 4 graphical stat tiles (sparkline + delta on
+              Views/Earnings; Likes/Comments degrade to value-only, no
+              per-day series exists for either — see EngagementCard.tsx's
+              header). Self-contained (owns its own motion.div/Card/delay),
+              matching EarningsOverTimeCard's pattern below. */}
+          <EngagementCard
+            totalViews={data.totalViews}
+            totalLikes={data.totalLikes}
+            totalComments={data.totalComments}
+            totalEarnings={data.totalEarnings}
+            delay={0.05}
+          />
 
           {/* Earnings over time — self-fetching, lazy-loaded; keyed by
               refreshNonce like CreatorAnalyticsBands so a manual Refresh
-              re-pulls it too. See CreatorAnalyticsBands.tsx for the shared
+              re-pulls it too. `range`/`rangePending`/`earningsSpan` are the
+              SAME `win`/`customPending`/`rangeKey` every other windowed
+              fetch on this page uses (owner: "the pie chart components…
+              are not really changing when the time range is changing" —
+              this card used to hardcode window=30d + "last 30 days"
+              regardless). See CreatorAnalyticsBands.tsx for the shared
               fetch hook. */}
           <EarningsOverTimeCard
             key={`earnings-over-time-${refreshNonce}`}
             delay={0.1}
+            range={win}
+            rangePending={customPending}
+            earningsSpan={earningsSpanLabel(rangeKey)}
           />
         </div>
       </div>
@@ -1053,9 +987,17 @@ export default function DashboardPage() {
           component, same height, same grid) — see CreatorAnalyticsBands.tsx.
           NO Earnings card here (moved above, next to Engagement). NO
           Posting-cadence card (owner 2026-07-23: it duplicated the
-          ConsistencyHeatmap posting-consistency widget above). Keyed by
-          refreshNonce so a manual Refresh re-pulls it. */}
-      <CreatorAnalyticsBands key={`bands-${refreshNonce}`} />
+          ConsistencyHeatmap posting-consistency widget above). `range`/
+          `rangePending` are the SAME `win`/`customPending` every other
+          windowed fetch on this page uses (owner: "the pie chart
+          components… are not really changing when the time range is
+          changing" — this trio used to hardcode window=30d regardless).
+          Keyed by refreshNonce so a manual Refresh re-pulls it. */}
+      <CreatorAnalyticsBands
+        key={`bands-${refreshNonce}`}
+        range={win}
+        rangePending={customPending}
+      />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
           The SHARED brand/community sections — NOT creator-custom modules —
