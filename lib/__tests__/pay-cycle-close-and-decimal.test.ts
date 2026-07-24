@@ -24,6 +24,16 @@ const mockPrisma = vi.hoisted(() => {
     paymentIntegration: {
       findFirst: vi.fn(async () => null),
     },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+    // exclusion check. Defaults (no legacy funding, no reservation) combined
+    // with `escrowEnabled` never being set on the `user` mock above keep the
+    // escrow branch fully inert — byte-identical to pre-round-2 behaviour.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
+      findUnique: vi.fn(async () => null),
+    },
     payCycle: {
       findUnique: vi.fn(),
       update: vi.fn(),

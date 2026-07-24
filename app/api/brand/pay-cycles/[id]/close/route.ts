@@ -111,7 +111,12 @@ export async function POST(
     return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
-  if (payCycle.status !== "OPEN") {
+  // Escrow epic (U3 round 2, M13/M20/L3): HELD is a valid close target on
+  // equal footing with OPEN — closePayCycle itself already accepts both (a
+  // brand's deposit top-up followed by a retried close is what un-holds a
+  // HELD cycle). This 400 previously blocked that retry before closePayCycle
+  // ever ran; widened here to complete the HELD retry path end-to-end.
+  if (payCycle.status !== "OPEN" && payCycle.status !== "HELD") {
     return NextResponse.json({ error: "Pay cycle is not open" }, { status: 400 });
   }
 
