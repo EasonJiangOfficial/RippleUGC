@@ -96,6 +96,9 @@ const mockPrisma = vi.hoisted(() => ({
   },
   // Phase D (G11): read era-pin for the in-tx CONNECT plan freeze.
   payCycleFunding: { findUnique: vi.fn() },
+  // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+  // exclusion check; inert here (no test sets escrowEnabled on `user`).
+  escrowReservation: { findUnique: vi.fn(async () => null) },
   // Per-creator rails: loadRailOverrides reads the membership overrides in-tx.
   brandMembership: { findMany: vi.fn() },
   // Phase D (spec 3.2 / G6): the transactional-outbox row written in-tx + claimed

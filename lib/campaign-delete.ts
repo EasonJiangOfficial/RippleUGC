@@ -169,6 +169,26 @@ export async function dissolveCampaign(
       );
     }
 
+    // 6b. Escrow epic (U3 round 2, M13/M20/L3) — the campaign's PayCycles
+    //     cascade on the delete below, which would cascade away any OPEN
+    //     EscrowReservation with it (schema.prisma). A reservation is a real
+    //     hold against the brand's escrow availableCents; silently deleting
+    //     it here would strand that money in `reservedCents` forever with no
+    //     compensating release. Block the same way step 6 blocks an
+    //     in-flight publish (CampaignDeleteBlockedError → 409) — the owner
+    //     must resolve/release the reservation (close/pay or cancel the
+    //     cycle) before the campaign can be dissolved. Aligns with U1's FK
+    //     on EscrowReservation.payCycle, the DB-level backstop for the same
+    //     invariant.
+    const openReservations = await tx.escrowReservation.count({
+      where: { status: "OPEN", payCycle: { campaignId } },
+    });
+    if (openReservations > 0) {
+      throw new CampaignDeleteBlockedError(
+        `Cannot dissolve campaign ${campaignId}: ${openReservations} pay cycle(s) have an OPEN escrow reservation. Resolve (close/pay or cancel) those cycles first.`,
+      );
+    }
+
     // 7. Delete the campaign itself. Its remaining children (ScheduledPosts,
     //    PayCycles, Payments, InspirationSources, documents, …) cascade or
     //    SetNull per the schema's onDelete rules.

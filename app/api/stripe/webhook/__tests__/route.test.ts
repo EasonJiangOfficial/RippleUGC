@@ -87,6 +87,18 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   rearmIneligibleTransfersOnAccountReady: vi.fn(),
 }));
 
+// Escrow epic U2: the webhook dispatch now ALSO calls these escrow-deposit
+// handlers alongside the funding ones above (a safe no-op for every event in
+// this file's test fixtures — none of them are escrow deposits). Stubbed here
+// so this file's plain prisma mock (no `escrowDeposit` delegate) is never hit.
+vi.mock("@/lib/escrow/deposits", () => ({
+  handleEscrowDepositPaymentIntentProcessing: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositPaymentIntentSucceeded: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositPaymentIntentFailed: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositChargeRefunded: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositChargeDisputeCreated: vi.fn(async () => ({ matched: false })),
+}));
+
 // ── Mock downstream side-effects ───────────────────────────────────────────
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));

@@ -110,6 +110,16 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
   rearmIneligibleTransfersOnAccountReady: vi.fn(),
 }));
 
+// Escrow epic U2: no-op stub — none of this file's fixtures are escrow
+// deposits, and its plain prisma mock has no `escrowDeposit` delegate.
+vi.mock("@/lib/escrow/deposits", () => ({
+  handleEscrowDepositPaymentIntentProcessing: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositPaymentIntentSucceeded: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositPaymentIntentFailed: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositChargeRefunded: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositChargeDisputeCreated: vi.fn(async () => ({ matched: false })),
+}));
+
 vi.mock("@/lib/portfolio/lifecycle", () => ({
   markPaid: vi.fn(),
   markPortfolioPaidFree: vi.fn(),
