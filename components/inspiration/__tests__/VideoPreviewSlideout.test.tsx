@@ -4,9 +4,14 @@
  * by PopularCreatorCard and TrendingFormatCard tiles. Owner directive
  * (verbatim): "the video should be playable on RippleUGC ... you shouldn't
  * have to go to Instagram or TikTok to watch a video. There shouldn't be a
- * button to do that." Pins: renders the inline player (never a link out),
- * closes on Escape and on backdrop/X click, and stays null when `item` is
- * null.
+ * button to do that." Pins: renders the inline player with NO link alongside
+ * a working player, closes on Escape and on backdrop/X click, and stays null
+ * when `item` is null.
+ *
+ * Also pins the owner's follow-up ruling: a playback FAILURE for an
+ * INSTAGRAM item must not be a dead end — the degraded state offers an
+ * "Open on Instagram" fallback built from `item.postUrl`, and ONLY then
+ * (never alongside a working player, never for a non-INSTAGRAM item).
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -47,9 +52,10 @@ const ITEM: VideoPreviewItem = {
   thumbnailUrl: "https://scontent.cdninstagram.com/v/t.jpg?sig=a",
   title: null,
   subtitle: "@creator",
+  postUrl: "https://www.instagram.com/p/v1/",
 };
 
-describe("VideoPreviewSlideout — playable on RippleUGC, never a link out", () => {
+describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working path", () => {
   it("renders nothing when item is null", () => {
     render(<VideoPreviewSlideout item={null} onClose={() => {}} />);
     expect(screen.queryByTestId("inline-video-player")).not.toBeInTheDocument();
@@ -91,15 +97,31 @@ describe("VideoPreviewSlideout — playable on RippleUGC, never a link out", () 
     expect(await screen.findByText("Example — Hook")).toBeInTheDocument();
   });
 
-  it("never renders an external link anywhere in the panel, even in the degraded (playback-failed) state", async () => {
+  it("renders no link while the player is actually working (success state)", async () => {
+    render(<VideoPreviewSlideout item={ITEM} onClose={() => {}} />);
+    await screen.findByTestId("inline-video-player");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("offers an 'Open on Instagram' fallback link in the degraded (playback-failed) state for an INSTAGRAM item", async () => {
     render(<VideoPreviewSlideout item={ITEM} onClose={() => {}} />);
     const video = await screen.findByTestId("inline-video-player");
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-
     fireEvent.error(video);
-    expect(
-      await screen.findByTestId("inline-video-player-unavailable"),
-    ).toBeInTheDocument();
+    await screen.findByTestId("inline-video-player-unavailable");
+
+    const link = await screen.findByRole("link", { name: /open on instagram/i });
+    expect(link).toHaveAttribute("href", ITEM.postUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("renders NO fallback link in the degraded state for a non-INSTAGRAM item, even though postUrl is present", async () => {
+    const tiktokItem: VideoPreviewItem = { ...ITEM, platform: "TIKTOK" };
+    render(<VideoPreviewSlideout item={tiktokItem} onClose={() => {}} />);
+    const video = await screen.findByTestId("inline-video-player");
+    fireEvent.error(video);
+    await screen.findByTestId("inline-video-player-unavailable");
+
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
@@ -150,6 +172,7 @@ describe("VideoPreviewSlideout — playable on RippleUGC, never a link out", () 
       thumbnailUrl: null,
       title: "caption 2",
       subtitle: "Example — Other format",
+      postUrl: "https://www.tiktok.com/@creator/video/2",
     };
     rerender(<VideoPreviewSlideout item={OTHER} onClose={() => {}} />);
     const second = await screen.findByTestId("inline-video-player");

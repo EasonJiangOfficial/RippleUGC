@@ -162,7 +162,7 @@ describe("PopularCreatorCard thumbnails", () => {
   });
 });
 
-describe("PopularCreatorCard video tiles play on RippleUGC (owner: never link out to Instagram/TikTok)", () => {
+describe("PopularCreatorCard video tiles play on RippleUGC for INSTAGRAM creators (owner: never link out for a platform that can play here)", () => {
   it("opens the on-RippleUGC video preview via onOpenVideo when a top-video tile is clicked, instead of linking out", () => {
     const onOpenVideo = vi.fn();
     const creator = makeCreator();
@@ -182,10 +182,11 @@ describe("PopularCreatorCard video tiles play on RippleUGC (owner: never link ou
       thumbnailUrl: "https://scontent.cdninstagram.com/v/t1.jpg?sig=a",
       title: null,
       subtitle: "@creator",
+      postUrl: "https://www.instagram.com/p/v1/",
     });
   });
 
-  it("renders the video tile as a <button>, not an <a> — no external navigation affordance on the tile itself", () => {
+  it("renders the video tile as a <button>, not an <a>, for an INSTAGRAM creator — TIKTOK/YOUTUBE fixtures restore the <a> instead (see the P0 describe below)", () => {
     const { container } = render(
       <PopularCreatorCard creator={makeCreator()} onOpenVideo={vi.fn()} />,
     );

@@ -54,10 +54,12 @@ interface TrendingFormatCardProps {
   /** Live trend signal from the ingested corpus — shown as a badge if present. */
   trendSignal?: FormatTrendSignal;
   /**
-   * Example-video tile click → open the on-RippleUGC video preview slide-out
-   * (owner: videos must play on RippleUGC, never link out to Instagram/
-   * TikTok). Optional so this component still renders standalone in tests/
-   * callers that don't need the interaction wired up.
+   * INSTAGRAM example-video tile click → open the on-RippleUGC video preview
+   * slide-out (owner: videos must play on RippleUGC, never link out for a
+   * platform that can play here). TIKTOK/YOUTUBE tiles link out instead —
+   * see ExampleVideoThumb's doc comment below for why. Optional so this
+   * component still renders standalone in tests/callers that don't need the
+   * interaction wired up.
    */
   onOpenVideo?: (item: VideoPreviewItem) => void;
 }
@@ -241,6 +243,7 @@ function ExampleVideoThumb({
           thumbnailUrl: video.thumbnailUrl,
           title: video.caption,
           subtitle: `Example — ${formatName}`,
+          postUrl: video.postUrl,
         })
       }
       className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
@@ -253,7 +256,7 @@ function ExampleVideoThumb({
       href={video.postUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
       aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
     >
       {thumbBody}

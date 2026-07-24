@@ -144,7 +144,7 @@ describe("TrendingFormatCard example-video thumbnails", () => {
   });
 });
 
-describe("TrendingFormatCard example videos play on RippleUGC (owner: never link out to Instagram/TikTok)", () => {
+describe("TrendingFormatCard example videos play on RippleUGC for INSTAGRAM examples (owner: never link out for a platform that can play here)", () => {
   it("opens the on-RippleUGC video preview via onOpenVideo when an example-video tile is clicked, instead of linking out", () => {
     const onOpenVideo = vi.fn();
     const { container } = render(
@@ -169,10 +169,11 @@ describe("TrendingFormatCard example videos play on RippleUGC (owner: never link
       thumbnailUrl: "https://scontent.cdninstagram.com/v/t.jpg?sig=x",
       title: "caption",
       subtitle: "Example — Talking head hook",
+      postUrl: "https://www.instagram.com/p/ev1/",
     });
   });
 
-  it("renders the example-video tile as a <button>, never an <a> — no external navigation affordance anywhere on the card", () => {
+  it("renders the example-video tile as a <button>, never an <a>, for INSTAGRAM examples — TIKTOK/YOUTUBE fixtures restore the <a> instead (see the P0 describe below)", () => {
     const { container } = render(
       <TrendingFormatCard
         format={makeFormat([
@@ -183,8 +184,9 @@ describe("TrendingFormatCard example videos play on RippleUGC (owner: never link
         onOpenVideo={vi.fn()}
       />,
     );
-    // No <a> tags anywhere on this card — unlike PopularCreatorCard, there is
-    // no profile link here at all.
+    // No <a> tags on this card for these INSTAGRAM fixtures — unlike
+    // PopularCreatorCard, there is no profile link here at all. (A TIKTOK/
+    // YOUTUBE fixture DOES render an <a> — see the P0 describe below.)
     expect(container.querySelectorAll("a")).toHaveLength(0);
     const tileButtons = container.querySelectorAll(
       'button[aria-label^="Play example video with"]',

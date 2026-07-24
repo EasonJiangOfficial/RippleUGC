@@ -8,7 +8,15 @@ import { X } from "lucide-react";
 interface SlideoutPanelProps {
   open: boolean;
   onClose: () => void;
-  title?: string;
+  /**
+   * REQUIRED (not optional) — this is the panel's only accessible name
+   * (`aria-label={title}` on the `role="dialog"` element below). An optional
+   * title on a shared, five-consumer API is a foot-gun: it's easy for a new
+   * call site to omit it and ship an unnamed dialog with no type error. All
+   * five current consumers already pass a string, so requiring it costs
+   * nothing today and closes off that failure mode for the next one.
+   */
+  title: string;
   width?: string;
   children: React.ReactNode;
   /**
@@ -45,8 +53,17 @@ export const SLIDEOUT_LAYER_BASE: SlideoutLayer = {
 // scroll while B is still open. Counting open instances instead means the
 // body only unlocks when the LAST open panel closes.
 let openSlideoutCount = 0;
+// The overflow value in effect the instant the FIRST panel acquired the
+// lock — saved so release can restore it exactly, rather than clobbering
+// whatever an external lock (or inline style) had set before we touched it.
+// Same save/restore idiom as components/finances/PaymentControlModal.tsx's
+// body-scroll-lock effect, layered under this file's ref-counting so the
+// save only happens on the 0→1 transition and the restore only on the
+// transition back to 0.
+let previousBodyOverflow = "";
 function acquireBodyScrollLock() {
   if (openSlideoutCount === 0) {
+    previousBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
   }
   openSlideoutCount++;
@@ -54,7 +71,7 @@ function acquireBodyScrollLock() {
 function releaseBodyScrollLock() {
   openSlideoutCount = Math.max(0, openSlideoutCount - 1);
   if (openSlideoutCount === 0) {
-    document.body.style.overflow = "";
+    document.body.style.overflow = previousBodyOverflow;
   }
 }
 
@@ -114,9 +131,24 @@ export function SlideoutPanel({
           />
 
           {/* Panel */}
+          {/*
+            NOTE on `role="dialog"` without `aria-modal="true"`: `aria-modal`
+            tells assistive tech to hide (from its accessibility tree) every
+            node outside this one — that's only honest if focus is actually
+            moved inside and trapped there. This component does neither: on
+            open, focus stays on whatever trigger opened it, and Tab walks the
+            underlying page's tabbable elements right along with the panel's,
+            landing on controls behind the backdrop. Shipping `aria-modal`
+            here previously told AT users a subset of nodes don't exist while
+            leaving focus parked on exactly those nodes. `role="dialog"` +
+            `aria-label` are kept — a real, strict improvement (the panel is
+            at least named and identifiable as a dialog) — but a focus trap +
+            initial-focus move + Escape handling is separate, larger work and
+            intentionally out of scope here; add `aria-modal="true"` back
+            ONLY alongside that.
+          */}
           <motion.div
             role="dialog"
-            aria-modal="true"
             aria-label={title}
             className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
@@ -132,6 +164,7 @@ export function SlideoutPanel({
               <button
                 type="button"
                 onClick={onClose}
+                aria-label="Close"
                 className="ml-auto p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
               >
                 <X className="w-5 h-5" />

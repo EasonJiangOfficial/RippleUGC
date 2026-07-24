@@ -41,8 +41,21 @@
  *   2. A fresh single-post RapidAPI re-scrape (Instagram only), persisted back
  *      so a later open within its lifetime can skip straight to step 1.
  *   3. `unsupported` (any non-Instagram platform) or `unavailable` (Instagram
- *      re-scrape failed / budget-exhausted / post gone) — the caller degrades
- *      to a poster + retry state. NEVER a link out.
+ *      re-scrape failed / budget-exhausted / post gone) — the caller (the
+ *      play route below, and transitively InlineVideoPlayer) degrades to a
+ *      poster + retry state. For an INSTAGRAM caller that supplied a
+ *      `postUrl` (VideoPreviewSlideout does), that degraded state ALSO
+ *      offers an "Open on Instagram" fallback link — an `unavailable`
+ *      Instagram result must not be a dead end now that the originating tile
+ *      no longer links out on the working path (owner's ruling). This is
+ *      NOT a general "the app never links out" guarantee: the browse-only
+ *      Popular Creators / Trending Formats tiles gate on platform BEFORE
+ *      ever reaching this function — only an INSTAGRAM tile calls this
+ *      route at all, TIKTOK/YOUTUBE tiles link out directly from the tile
+ *      instead (see PopularCreatorCard.tsx / TrendingFormatCard.tsx's
+ *      VideoThumb docs) — so `unsupported` is reached in practice only via
+ *      AddToPlannerSlideout's separate any-platform flow, which doesn't pass
+ *      `postUrl` and keeps its plain poster+retry degrade unchanged.
  */
 import {
   recoverFreshMediaUrl,

@@ -2,10 +2,20 @@
  * GET /api/inspiration/video/[id]/play?source=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE>
  *
  * Server-side resolve+redirect for inline playback of a trending/popular
- * inspiration video inside the "Add to Auto Poster" slide-out
- * (components/inspiration/AddToPlannerSlideout.tsx via InlineVideoPlayer). The
- * owner's ask is that these videos play ON RippleUGC — never a "View on
- * Instagram/TikTok" link out.
+ * inspiration video, reached from two surfaces via InlineVideoPlayer: the
+ * "Add to Auto Poster" slide-out (components/inspiration/
+ * AddToPlannerSlideout.tsx, any platform) and the browse-only Popular
+ * Creators / Trending Formats video preview slide-out (VideoPreviewSlideout,
+ * INSTAGRAM tiles only — TIKTOK/YOUTUBE tiles link out directly from the
+ * tile instead and never reach this route; see PopularCreatorCard.tsx /
+ * TrendingFormatCard.tsx's VideoThumb docs). The owner's ask is that videos
+ * play ON RippleUGC wherever that's possible — this route resolves a
+ * playable URL when it can and otherwise answers a non-2xx status that the
+ * caller (InlineVideoPlayer) degrades to a poster + retry state. For an
+ * INSTAGRAM video opened via VideoPreviewSlideout, that degraded state also
+ * offers an "Open on Instagram" fallback link (owner's follow-up ruling: a
+ * playback failure must not be a dead end) — see InlineVideoPlayer.tsx's doc
+ * comment. AddToPlannerSlideout's call site doesn't opt into that fallback.
  *
  * A raw stored `mediaUrl` can't be handed to a <video> tag directly: Instagram
  * CDN URLs are signed and expire within hours, and TikTok never has a playable

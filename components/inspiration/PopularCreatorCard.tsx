@@ -48,10 +48,12 @@ export function PopularCreatorCard({
 }: {
   creator: PopularCreatorCardData;
   /**
-   * Tile click → open the on-RippleUGC video preview slide-out (owner:
-   * videos must play on RippleUGC, never link out to Instagram/TikTok).
-   * Optional so this component still renders standalone in tests/callers
-   * that don't need the interaction wired up.
+   * INSTAGRAM tile click → open the on-RippleUGC video preview slide-out
+   * (owner: videos must play on RippleUGC, never link out for a platform
+   * that can play here). TIKTOK/YOUTUBE tiles link out instead — see
+   * VideoThumb's doc comment below for why. Optional so this component
+   * still renders standalone in tests/callers that don't need the
+   * interaction wired up.
    */
   onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
@@ -250,6 +252,7 @@ function VideoThumb({
               thumbnailUrl: video.thumbnailUrl,
               title: null,
               subtitle: `@${creator.username}`,
+              postUrl: video.postUrl,
             })
           }
           className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
@@ -262,7 +265,7 @@ function VideoThumb({
           href={video.postUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="block h-full w-full overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          className="block h-full w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
           aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
         >
           {thumbBody}

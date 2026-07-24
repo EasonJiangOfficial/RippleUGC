@@ -6,8 +6,22 @@
  * tiles used to be a bare `<a href={postUrl} target="_blank">` straight to
  * Instagram/TikTok. Owner's explicit ask: "the video should be playable on
  * RippleUGC ... you shouldn't have to go to Instagram or TikTok to watch a
- * video. There shouldn't be a button to do that." — no external link, ever,
- * from any tile in any state.
+ * video. There shouldn't be a button to do that." Honored for INSTAGRAM
+ * tiles, which open THIS slide-out and play inline with NO link alongside a
+ * working player. TIKTOK/YOUTUBE tiles link out directly instead of opening
+ * this slide-out at all (see the VideoThumb / ExampleVideoThumb doc comments
+ * in PopularCreatorCard.tsx / TrendingFormatCard.tsx): neither platform has a
+ * playable media path anywhere in this codebase (see
+ * lib/inspiration/media-proxy.ts), so routing them here would open a panel
+ * that can never play anything.
+ *
+ * Playback CAN still fail for an INSTAGRAM video (RapidAPI budget/quota
+ * exhausted, post deleted, etc.) — owner's follow-up ruling once that
+ * happened in practice: a failure must not be a dead end, since the tile
+ * itself no longer offers its own escape hatch. So InlineVideoPlayer's
+ * failed state renders an "Open on Instagram" fallback link built from
+ * `item.postUrl`, ONLY in that failed state, ONLY for INSTAGRAM — see
+ * InlineVideoPlayer.tsx's doc comment for the mechanics.
  *
  * Deliberately NOT a reuse of AddToPlannerSlideout (transcribe + campaign
  * picker + "Add to Auto Poster"): that flow is scoped to Trending Now's "pick
@@ -44,6 +58,16 @@ export interface VideoPreviewItem {
   readonly title: string | null;
   /** Optional subtitle line (e.g. "@creator" or a format name). */
   readonly subtitle: string | null;
+  /**
+   * Original platform post URL. Required (not optional) — both current
+   * construction sites (PopularCreatorCard's VideoThumb, TrendingFormatCard's
+   * ExampleVideoThumb) always have it. Used ONLY as the "Open on Instagram"
+   * fallback link InlineVideoPlayer renders in its failed/unavailable state
+   * (INSTAGRAM only, never alongside a working player) — owner's ruling: a
+   * playback failure (e.g. RapidAPI quota exhaustion) must not be a dead end
+   * now that the tile itself no longer links out on the working path.
+   */
+  readonly postUrl: string;
 }
 
 export interface VideoPreviewSlideoutProps {
@@ -83,7 +107,10 @@ export function VideoPreviewSlideout({
         // Keyed by video id so switching videos resets InlineVideoPlayer's
         // internal retry/error state even if the panel never fully closed.
         <div key={renderedItem.id} className="space-y-4">
-          {/* Plays ON RippleUGC; never a "View on <platform>" link out. */}
+          {/* Plays ON RippleUGC; no link alongside a working player. On a
+              playback FAILURE, InlineVideoPlayer offers an "Open on
+              Instagram" fallback (INSTAGRAM only) built from postUrl below,
+              so a failure isn't a dead end — see its doc comment. */}
           <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
             <InlineVideoPlayer
               id={renderedItem.id}
@@ -94,6 +121,7 @@ export function VideoPreviewSlideout({
                 renderedItem.thumbnailUrl,
               )}
               platform={renderedItem.platform}
+              postUrl={renderedItem.postUrl}
             />
           </div>
           {(renderedItem.title || renderedItem.subtitle) && (
