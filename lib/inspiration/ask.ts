@@ -184,9 +184,14 @@ const LOOKUP_ASK_PATTERNS: readonly RegExp[] = [
  */
 export function classifyAskModelTier(
   question: string,
-  options: { hasVideoLinks?: boolean } = {},
+  options: { hasVideoLinks?: boolean; emptyCorpus?: boolean } = {},
 ): AskModelTier {
-  if (options.hasVideoLinks) return "generative";
+  // A user-provided video link OR an empty retrieval (no corpus hits, no
+  // pasted links — see ASK_EMPTY_CORPUS_NOTE) both force the generative tier:
+  // the former needs real reasoning over a fresh transcript, the latter needs
+  // the WEB TOOLS only the generative tier gets (the lookup tier stays
+  // tool-less), since there's nothing in the corpus to ground a lookup on.
+  if (options.hasVideoLinks || options.emptyCorpus) return "generative";
   if (GENERATIVE_ASK_PATTERNS.some((re) => re.test(question))) return "generative";
   if (LOOKUP_ASK_PATTERNS.some((re) => re.test(question))) return "lookup";
   return "generative";
@@ -882,18 +887,24 @@ export function buildAskSystemPrompt(tier: AskModelTier = "lookup"): string {
  *
  * `userVideoBlocks` (lib/inspiration/ask-links.ts#formatUserVideoBlock) is
  * optional and additive — every existing caller that passes only 2 args
- * keeps its exact prior prompt shape.
+ * keeps its exact prior prompt shape. `contextNote` (also optional/additive)
+ * threads in {@link ASK_EMPTY_CORPUS_NOTE} when the route found nothing to
+ * retrieve — see that constant's doc.
  */
 export function buildAskUserPrompt(
   question: string,
   videoBlocks: string[],
   userVideoBlocks: string[] = [],
+  contextNote?: string,
 ): string {
   const context =
     videoBlocks.length > 0
       ? videoBlocks.join("\n\n")
       : "(no items were retrieved for this question)";
   const sections = [`Retrieved items:\n\n${context}`];
+  if (contextNote) {
+    sections.push(contextNote);
+  }
   if (userVideoBlocks.length > 0) {
     sections.push(
       `User-provided videos (from links pasted in the question):\n\n${userVideoBlocks.join("\n\n")}`,
@@ -903,7 +914,31 @@ export function buildAskUserPrompt(
   return sections.join("\n\n");
 }
 
-/** The grounded "no corpus hits" answer — returned without invoking the CLI. */
+/**
+ * The grounded "no corpus hits" answer. No longer wired into
+ * POST /api/inspiration/ask (2026-07-24 security-fix follow-up, verifier
+ * finding M1) — a static refusal contradicted the owner's standing directive
+ * that the agent must think/use the web instead of refusing just because the
+ * internal index came back empty. Kept exported in case a future caller wants
+ * a purely-synchronous "nothing retrieved" string; the live path now instead
+ * enqueues the job with `corpusEmpty: true` (lib/queue.ts#InspirationAskJobData)
+ * so the generative tier answers from trained knowledge + web research — see
+ * `ASK_EMPTY_CORPUS_NOTE` below.
+ */
 export const ASK_NO_RESULTS_ANSWER =
   "I couldn't find any trending videos, creators, or formats in the corpus that match your question yet. " +
   "The trend index may still be filling in for this niche. Try again later or broaden your question.";
+
+/**
+ * Context note threaded into the GENERATIVE-tier prompt (via
+ * `buildAskUserPrompt`'s `contextNote` param) when the route's retrieval
+ * found nothing AND no video link was pasted (`corpusEmpty` on the job — see
+ * lib/queue.ts#InspirationAskJobData). Tells the agent explicitly not to
+ * treat the empty corpus as "no answer possible" and not to fabricate a [N]
+ * citation for an item that was never retrieved; `classifyAskModelTier`'s
+ * `emptyCorpus` option forces this case into the generative tier so the
+ * WebSearch/WebFetch tools are actually available to back the answer.
+ */
+export const ASK_EMPTY_CORPUS_NOTE =
+  "The internal trend corpus returned no matches for this question/scope — " +
+  "answer from trained knowledge and web research; do not cite corpus items.";

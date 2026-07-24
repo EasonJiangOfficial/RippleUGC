@@ -31,6 +31,7 @@ import {
   searchFormats,
   RETRIEVAL_K,
   ASK_NO_RESULTS_ANSWER,
+  ASK_EMPTY_CORPUS_NOTE,
   type AskCreatorCitation,
   type AskFormatCitation,
 } from "@/lib/inspiration/ask";
@@ -347,6 +348,43 @@ describe("buildAskUserPrompt", () => {
     expect(prompt).toContain("no items were retrieved");
     expect(prompt).toContain("[Provided video 1] a pasted link with a transcript");
   });
+
+  describe("contextNote (2026-07-24 security-fix follow-up, verifier M1)", () => {
+    it("omits the context note section when none is passed (existing 2-3 arg callers unaffected)", () => {
+      const prompt = buildAskUserPrompt("Anything?", ["[1] foo"], []);
+      expect(prompt).not.toContain(ASK_EMPTY_CORPUS_NOTE);
+    });
+
+    it("threads a 4th contextNote argument into the prompt, between the retrieved items and any user videos", () => {
+      const prompt = buildAskUserPrompt(
+        "What's trending?",
+        [],
+        [],
+        ASK_EMPTY_CORPUS_NOTE,
+      );
+      expect(prompt).toContain(ASK_EMPTY_CORPUS_NOTE);
+      expect(prompt).toContain("no items were retrieved");
+      expect(prompt).toContain("Question: What's trending?");
+      const retrievedIdx = prompt.indexOf("Retrieved items:");
+      const noteIdx = prompt.indexOf(ASK_EMPTY_CORPUS_NOTE);
+      const questionIdx = prompt.indexOf("Question:");
+      expect(retrievedIdx).toBeLessThan(noteIdx);
+      expect(noteIdx).toBeLessThan(questionIdx);
+    });
+
+    it("orders the context note before the user-provided-videos section when both are present", () => {
+      const prompt = buildAskUserPrompt(
+        "What do you think of this video?",
+        [],
+        ["[Provided video 1] a pasted link with a transcript"],
+        ASK_EMPTY_CORPUS_NOTE,
+      );
+      const noteIdx = prompt.indexOf(ASK_EMPTY_CORPUS_NOTE);
+      const userIdx = prompt.indexOf("[Provided video 1]");
+      expect(noteIdx).toBeGreaterThan(-1);
+      expect(noteIdx).toBeLessThan(userIdx);
+    });
+  });
 });
 
 describe("classifyAskModelTier (2026-07-23 — model routing)", () => {
@@ -398,6 +436,16 @@ describe("classifyAskModelTier (2026-07-23 — model routing)", () => {
     expect(
       classifyAskModelTier("What's trending here?", { hasVideoLinks: true }),
     ).toBe("generative");
+  });
+
+  it("always routes generative when emptyCorpus is set (2026-07-24 security-fix follow-up, verifier M1) — the lookup tier has no web tools to answer from otherwise", () => {
+    expect(
+      classifyAskModelTier("What's trending here?", { emptyCorpus: true }),
+    ).toBe("generative");
+    // Even a plain lookup-phrased question, with neither option set, still
+    // routes lookup — proves emptyCorpus (not just the question text) is
+    // what forces the override above.
+    expect(classifyAskModelTier("What's trending here?")).toBe("lookup");
   });
 });
 
@@ -786,8 +834,17 @@ describe("retrieveAskContext", () => {
   });
 });
 
-describe("ASK_NO_RESULTS_ANSWER", () => {
-  it("is a non-empty grounded fallback string", () => {
+describe("ASK_NO_RESULTS_ANSWER (2026-07-24: kept exported, no longer wired into the live route)", () => {
+  it("is a non-empty grounded fallback string, mentioning the missing corpus", () => {
     expect(ASK_NO_RESULTS_ANSWER.length).toBeGreaterThan(20);
+    expect(ASK_NO_RESULTS_ANSWER).toMatch(/couldn't find/i);
+  });
+});
+
+describe("ASK_EMPTY_CORPUS_NOTE (2026-07-24 security-fix follow-up, verifier M1)", () => {
+  it("tells the agent to answer from trained knowledge + web research and not cite corpus items", () => {
+    expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/trained knowledge/i);
+    expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/web research/i);
+    expect(ASK_EMPTY_CORPUS_NOTE).toMatch(/do not cite corpus items/i);
   });
 });

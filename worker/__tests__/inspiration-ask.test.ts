@@ -16,7 +16,9 @@
  * to connect to anything, and capture the processor function passed to
  * `new Worker(...)` so it can be invoked directly in the test.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { existsSync } from "fs";
+import { tmpdir } from "os";
 
 // The disable flag now lives in lib/feature-flags.ts (shared with
 // app/api/inspiration/ask/route.ts, which must NOT import worker code — see
@@ -83,10 +85,14 @@ const buildAskSystemPromptMock = vi.hoisted(() =>
 const classifyAskModelTierMock = vi.hoisted(() =>
   vi.fn(() => "generative" as "generative" | "lookup"),
 );
+const askEmptyCorpusNoteMock = vi.hoisted(() => ({
+  value: "MOCK_EMPTY_CORPUS_NOTE",
+}));
 vi.mock("@/lib/inspiration/ask", () => ({
   buildAskSystemPrompt: buildAskSystemPromptMock,
   buildAskUserPrompt: buildAskUserPromptMock,
   classifyAskModelTier: classifyAskModelTierMock,
+  ASK_EMPTY_CORPUS_NOTE: askEmptyCorpusNoteMock.value,
 }));
 
 interface FakeUserVideoItem {
@@ -274,6 +280,102 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     expect(Object.keys(updateCall.data)).not.toContain("citations");
   });
 
+  describe("ensureClaudeCli — pinned install version (2026-07-24 security fix)", () => {
+    afterEach(() => {
+      // vi.clearAllMocks() (outer beforeEach) does NOT reset a custom
+      // mockImplementation — only calls/results. Reset explicitly so a
+      // throwing "which claude" stub from one test never bleeds into the
+      // next test in this suite.
+      execSyncMock.mockReset();
+    });
+
+    it("does not install when the CLI is already found on PATH", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      execSyncMock.mockImplementation(() => "");
+      await import("@/worker/inspiration-ask");
+
+      expect(execSyncMock).toHaveBeenCalledWith("which claude", {
+        stdio: "ignore",
+      });
+      expect(execSyncMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("installs the exact pinned version (@2.1.218 — NOT unpinned/latest) when the CLI is missing", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      execSyncMock.mockImplementation((cmd: string) => {
+        if (cmd === "which claude") {
+          throw new Error("not found");
+        }
+        return "";
+      });
+      await import("@/worker/inspiration-ask");
+
+      expect(execSyncMock).toHaveBeenCalledWith(
+        "npm install -g @anthropic-ai/claude-code@2.1.218",
+        { stdio: "inherit" },
+      );
+    });
+  });
+
+  describe("corpusEmpty routing — answers from the agent instead of a canned refusal (2026-07-24, verifier M1)", () => {
+    async function runWithCorpusEmpty(corpusEmpty: boolean | undefined) {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-empty",
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnSyncMock.mockReturnValue({
+        stdout: "Answer.",
+        stderr: "",
+        status: 0,
+        error: undefined,
+      });
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: "job-empty",
+        data: {
+          askQueryId: "ask-empty",
+          question: "What's trending in this niche?",
+          context: { videoBlocks: [] },
+          ...(corpusEmpty === undefined ? {} : { corpusEmpty }),
+        },
+      });
+    }
+
+    it("forces the generative tier by passing emptyCorpus: true to classifyAskModelTier", async () => {
+      await runWithCorpusEmpty(true);
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "What's trending in this niche?",
+        { hasVideoLinks: false, emptyCorpus: true },
+      );
+    });
+
+    it("threads ASK_EMPTY_CORPUS_NOTE into buildAskUserPrompt's 4th argument when corpusEmpty is set", async () => {
+      await runWithCorpusEmpty(true);
+      expect(buildAskUserPromptMock).toHaveBeenCalledWith(
+        "What's trending in this niche?",
+        [],
+        [],
+        askEmptyCorpusNoteMock.value,
+      );
+    });
+
+    it("passes emptyCorpus: false and no context note when corpusEmpty is absent from the job", async () => {
+      await runWithCorpusEmpty(undefined);
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "What's trending in this niche?",
+        { hasVideoLinks: false, emptyCorpus: false },
+      );
+      expect(buildAskUserPromptMock).toHaveBeenCalledWith(
+        "What's trending in this niche?",
+        [],
+        [],
+        undefined,
+      );
+    });
+  });
+
   describe("model pin + routing (2026-07-23 owner directive)", () => {
     async function runOnce(
       question: string,
@@ -363,7 +465,7 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
 
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending?",
-        { hasVideoLinks: true },
+        { hasVideoLinks: true, emptyCorpus: false },
       );
     });
   });
@@ -372,7 +474,10 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     async function runTier(
       tier: "generative" | "lookup",
       askQueryId: string,
-    ): Promise<{ args: string[]; opts: { timeout: number } }> {
+    ): Promise<{
+      args: string[];
+      opts: { timeout: number; cwd?: string };
+    }> {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       classifyAskModelTierMock.mockReturnValueOnce(tier);
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
@@ -399,18 +504,45 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       return { args: call[1], opts: call[2] };
     }
 
-    it("generative runs get --allowedTools WebSearch,WebFetch", async () => {
+    // 2026-07-24 security fix (verified blocker): `--allowedTools` is only an
+    // AUTO-APPROVE list — it never restricted what the CLI could reach.
+    // `--tools` is the actual built-in-tool availability allowlist; these
+    // tests pin the NEW exact flag sets per tier, empirically verified
+    // against the locally installed CLI (see worker/inspiration-ask.ts's
+    // CLAUDE_CLI_VERSION / runClaude docs).
+
+    it("generative runs get --tools WebSearch,WebFetch (restricts availability) AND --allowedTools WebSearch,WebFetch (auto-approves so the headless run doesn't stall)", async () => {
       const { args } = await runTier("generative", "ask-web-1");
-      const flagIdx = args.indexOf("--allowedTools");
-      expect(flagIdx).toBeGreaterThan(-1);
-      expect(args[flagIdx + 1]).toBe("WebSearch,WebFetch");
+      const toolsIdx = args.indexOf("--tools");
+      expect(toolsIdx).toBeGreaterThan(-1);
+      expect(args[toolsIdx + 1]).toBe("WebSearch,WebFetch");
+      const allowedIdx = args.indexOf("--allowedTools");
+      expect(allowedIdx).toBeGreaterThan(-1);
+      expect(args[allowedIdx + 1]).toBe("WebSearch,WebFetch");
     });
 
-    it("lookup runs stay tool-less — no tool flags at all", async () => {
+    it('lookup runs get --tools "" (zero built-in tools available) — no --allowedTools, no web tool names anywhere', async () => {
       const { args } = await runTier("lookup", "ask-web-2");
+      const toolsIdx = args.indexOf("--tools");
+      expect(toolsIdx).toBeGreaterThan(-1);
+      expect(args[toolsIdx + 1]).toBe("");
       expect(args).not.toContain("--allowedTools");
-      expect(args).not.toContain("--tools");
       expect(args.join(" ")).not.toMatch(/WebSearch|WebFetch/);
+    });
+
+    it("both tiers pass --strict-mcp-config (excludes any globally-configured MCP tools) and --permission-mode dontAsk (defense in depth)", async () => {
+      const { args: genArgs } = await runTier("generative", "ask-web-mcp-1");
+      expect(genArgs).toContain("--strict-mcp-config");
+      const genModeIdx = genArgs.indexOf("--permission-mode");
+      expect(genModeIdx).toBeGreaterThan(-1);
+      expect(genArgs[genModeIdx + 1]).toBe("dontAsk");
+
+      vi.clearAllMocks();
+      const { args: lookupArgs } = await runTier("lookup", "ask-web-mcp-2");
+      expect(lookupArgs).toContain("--strict-mcp-config");
+      const lookupModeIdx = lookupArgs.indexOf("--permission-mode");
+      expect(lookupModeIdx).toBeGreaterThan(-1);
+      expect(lookupArgs[lookupModeIdx + 1]).toBe("dontAsk");
     });
 
     it("generative runs get the longer bounded web timeout; lookup keeps the short one", async () => {
@@ -420,6 +552,17 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       vi.clearAllMocks();
       const { opts: lookupOpts } = await runTier("lookup", "ask-web-4");
       expect(lookupOpts.timeout).toBe(3 * 60 * 1000);
+    });
+
+    it("spawns the CLI in a dedicated scratch directory — never the worker's own cwd — and cleans it up afterward", async () => {
+      const { opts } = await runTier("lookup", "ask-scratch-1");
+      expect(typeof opts.cwd).toBe("string");
+      expect(opts.cwd).not.toBe(process.cwd());
+      expect(opts.cwd).toContain(tmpdir());
+      // Removed synchronously in a `finally` right after the (mocked) spawn
+      // returns — a permission-engine regression would only ever expose this
+      // now-deleted empty directory, never the real app source tree.
+      expect(existsSync(opts.cwd!)).toBe(false);
     });
   });
 
@@ -522,6 +665,7 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
         "What do you make of https://www.tiktok.com/@a/video/1 ?",
         [],
         ["[Provided video 1] https://www.tiktok.com/@a/video/1"],
+        undefined, // no corpusEmpty flag on this job — no context note threaded in
       );
       expect(askLinksMock.buildLinkNote).toHaveBeenCalledWith(
         [{ url: "https://youtu.be/bad", reason: "private video" }],
