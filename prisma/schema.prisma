@@ -185,6 +185,12 @@ model User {
   /// existing brand keeps auto-paying exactly as before). Resolved BEFORE any
   /// rail prerequisite gating. Meaningless for non-brand rows.
   brandAutoPayoutEnabled Boolean @default(true)
+  /// Escrow epic (U1, additive/inert): per-brand master switch for the fund-first
+  /// escrow payout path (spec §2.5/§6). Defaults false — every existing brand is
+  /// byte-identical to today until BOTH this flag AND the escrow allowlist admit
+  /// it (U3's closePayCycle branch reads this; U1 wires no behavior). Meaningless
+  /// for non-brand rows. NOT wired to any code path in this unit.
+  escrowEnabled Boolean @default(false)
   /// Org-level (role=BRAND, orgType BRAND|COMMUNITY) MASTER feature toggle:
   /// when false, Roadmap is gone from the org's nav AND not in effect —
   /// leader roadmap routes/pages 403/404, creators lose access to the
@@ -414,6 +420,7 @@ model User {
   brandFundingSource     BrandFundingSource?      @relation("BrandFundingSource")
   payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
   payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")
+  escrowAccount          EscrowAccount?
 
   creatorReferralCode    CreatorReferralCode?
   referralsGiven         ReferralAttribution[]    @relation("ReferralsGiven")
@@ -2920,6 +2927,10 @@ model PayCycle {
   funding         PayCycleFunding?
   payoutTransfers PayoutTransfer[]
   viewSnapshots   PayCycleViewSnapshot[]
+  // Escrow epic (U1, additive/inert): at most one reservation per cycle (U3
+  // creates it at close for escrow-enabled brands only; NULL for every
+  // legacy-path cycle). Not read/written by any code in this unit.
+  escrowReservation EscrowReservation?
 
   @@unique([campaignId, periodStart])
   @@index([campaignId])
@@ -5522,4 +5533,177 @@ model UsageMonthly {
   @@unique([attributionKey, month, provider, operation, model, unit])
   @@index([month])
   @@index([userId, month])
+}
+
+// ─── Escrow epic — U1: ledger schema + core (inert infrastructure) ─────────
+// See /Users/easonjiangabc/Desktop/RIPPLE-ESCROW-PAYMENTS-SPEC.md §2 for the
+// full design. ADDITIVE ONLY — no existing column is altered, and nothing
+// outside lib/escrow/* reads or writes these models yet (User.escrowEnabled
+// defaults false and is not read by any close/payout path in this unit).
+//
+// Bucket-ownership design (a concrete choice this unit makes, not spelled out
+// verbatim by the spec's §2.1/§2.2 prose — documented here + in the PR):
+//   - availableCents moves ONLY via EscrowLedgerEntry of type DEPOSIT,
+//     DEPOSIT_FEE, REFUND_TO_BRAND, ADJUSTMENT, and via EscrowReservation
+//     create (-) / release (+). It is the "free to reserve" bucket.
+//   - reservedCents moves ONLY via EscrowReservation create (+), and via
+//     EscrowLedgerEntry of type PAYOUT / PAYOUT_FEE (-, REQUIRES a
+//     reservationId) or EscrowReservation release (-). A payout is money
+//     leaving a bucket that was already carved out of available at reserve
+//     time, so it must never double-touch available.
+// This makes spec §2.1's invariant formula
+//   availableCents == Σ(DEPOSIT+ADJUSTMENT credits) − Σ(PAYOUT+PAYOUT_FEE+
+//   DEPOSIT_FEE+REFUND_TO_BRAND debits) − reservedCents
+// fall out algebraically once reservedCents is defined as (gross ever
+// reserved − ever released − ever consumed) — see lib/escrow/ledger.ts
+// `deriveEscrowBalances` for the worked derivation.
+
+enum EscrowAccountStatus {
+  ACTIVE
+  FROZEN
+}
+
+enum EscrowEntryType {
+  DEPOSIT // brand top-up settled -> escrow credited (available)
+  DEPOSIT_FEE // provider fee on the deposit (debit; available)
+  PAYOUT // creator paid out of escrow (debit; reserved — requires reservationId)
+  PAYOUT_FEE // rail fee on a payout (debit; reserved — requires reservationId)
+  REFUND_TO_BRAND // escrow returned to brand (debit; available)
+  ADJUSTMENT // audited manual correction (signed; available; createdById required)
+}
+
+enum EscrowReservationStatus {
+  OPEN
+  CONSUMED
+  RELEASED
+}
+
+/// One per brand — the persistent, brand-scoped Ripple-held balance (spec
+/// §2.1). The three cent buckets are CACHES, always re-derivable by replaying
+/// EscrowLedgerEntry + EscrowReservation rows (lib/escrow/ledger.ts
+/// `deriveEscrowBalances`). `version` is an optimistic-concurrency guard
+/// bumped on every bucket-mutating write (postLedgerEntry / reservation
+/// create/consume/release) via a `WHERE id = ? AND version = ?` CAS update, so
+/// two concurrent writers reading the same pre-image can never both commit —
+/// the loser's update matches 0 rows and throws StaleEscrowVersionError.
+model EscrowAccount {
+  id      String @id @default(cuid())
+  brandId String @unique
+
+  currency String @default("USD") // USD-only v1 (spec D10)
+
+  // Free-to-reserve balance. The ONLY bucket a cycle close may reserve
+  // against. Never negative (guarded by every writer in lib/escrow/ledger.ts).
+  availableCents Int @default(0)
+  // Credited-but-not-settled ACH deposits (spec §3.1/D7). NEVER reservable.
+  // No code in this unit writes this field (U2 owns the deposit lifecycle).
+  pendingCents Int @default(0)
+  // Sum of OPEN reservations' outstanding (unconsumed, unreleased) holds.
+  // Never negative.
+  reservedCents Int @default(0)
+
+  // Lifetime rollups (cache; derivable) for the balance page + reconciliation.
+  lifetimeDepositedCents Int @default(0)
+  lifetimePaidOutCents   Int @default(0)
+
+  status  EscrowAccountStatus @default(ACTIVE)
+  version Int                 @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  brand        User                @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  entries      EscrowLedgerEntry[]
+  reservations EscrowReservation[]
+
+  @@index([status])
+}
+
+/// Immutable, append-only, double-entry ledger line (spec §2.2). NEVER
+/// updated or deleted after insert — a correction is always a NEW
+/// compensating entry (typically ADJUSTMENT). `idempotencyKey` is the sole
+/// re-post guard: a retried webhook/job re-derives the SAME key and the
+/// duplicate insert is a no-op ack (lib/escrow/ledger.ts `postLedgerEntry`
+/// returns the pre-existing row, never double-applies the bucket delta).
+model EscrowLedgerEntry {
+  id              String @id @default(cuid())
+  escrowAccountId String
+  // Denormalized for fast per-brand queries + audit survival independent of
+  // the account row (mirrors PayCycleFunding.brandId).
+  brandId String
+  type    EscrowEntryType
+
+  // SIGNED cents: credits > 0 (DEPOSIT, positive ADJUSTMENT), debits < 0
+  // (DEPOSIT_FEE, PAYOUT, PAYOUT_FEE, REFUND_TO_BRAND, negative ADJUSTMENT).
+  // Never 0 — a no-op entry is never appended.
+  amountCents Int
+  currency    String @default("USD")
+
+  // Running cache: the AFFECTED bucket's value immediately after this entry
+  // committed (availableCents for DEPOSIT/DEPOSIT_FEE/REFUND_TO_BRAND/
+  // ADJUSTMENT; reservedCents for PAYOUT/PAYOUT_FEE — see the file-header
+  // bucket-ownership note). Lets reconciliation replay + verify without
+  // summing the whole table, and is the first thing that diverges the
+  // instant a cache corrupts.
+  balanceAfterCents Int
+
+  // Polymorphic provenance — what caused this line. Both nullable (a manual
+  // ADJUSTMENT has no upstream ref beyond createdById).
+  refType String? // "DEPOSIT" | "RESERVATION" | "PAYOUT_TRANSFER" | "PAYCYCLE" | "MANUAL_ADJUSTMENT"
+  refId   String?
+
+  idempotencyKey String   @unique
+  memo           String?  @db.Text
+  // Admin user id for ADJUSTMENT (audited); null for every system-posted entry.
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Cascade)
+
+  // NO updatedAt, NO update/delete paths anywhere in lib/escrow — enforced by
+  // convention (postLedgerEntry only ever calls .create), not a DB trigger.
+  @@index([escrowAccountId, createdAt])
+  @@index([brandId, createdAt])
+  @@index([refType, refId])
+  @@index([type])
+}
+
+/// A mutable hold against EscrowAccount.availableCents, created once per pay
+/// cycle at close (spec §2.3/§3.3 — U3 owns the close-time write path; this
+/// unit owns only the table + the create/consume/release primitives). Kept as
+/// a SEPARATE table from EscrowLedgerEntry (not a ledger entry type) because a
+/// reservation is mutable and resolves over time — the ledger stays strictly
+/// append-only/immutable.
+model EscrowReservation {
+  id              String @id @default(cuid())
+  escrowAccountId String
+  brandId         String
+  payCycleId      String @unique // one reservation per cycle
+
+  // Reserved out of availableCents at creation time; immutable once set — the
+  // historical "what did this cycle need at close" record.
+  amountCents Int
+  // Deviation from spec §2.3's literal field list (documented in the PR):
+  // ONE reservation covers a WHOLE cycle, but the disbursement router (U4)
+  // resolves it leg-by-leg (per creator) — some legs consume, others release
+  // (ineligible/unfundable), against the SAME still-OPEN reservation. These
+  // two running totals make partial consume/release race-free (guarded by
+  // EscrowAccount.version) without re-deriving from the ledger on every call.
+  // remainingCents (derived, not stored) = amountCents - consumedCents -
+  // releasedCents; status flips OPEN -> CONSUMED (remaining hit 0 via
+  // consumes only) or OPEN -> RELEASED (remaining hit 0 with at least one
+  // release) — see lib/escrow/reservation.ts.
+  consumedCents Int @default(0)
+  releasedCents Int @default(0)
+
+  status EscrowReservationStatus @default(OPEN)
+
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  account  EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Cascade)
+  payCycle PayCycle      @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+
+  @@index([escrowAccountId, status])
+  @@index([brandId])
 }
