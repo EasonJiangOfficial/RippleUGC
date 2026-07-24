@@ -91,6 +91,12 @@ export const ALERT_SOURCES = {
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
   API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
+  // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
+  // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
+  // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
+  // source/codes that don't exist yet. Added here as a minimal, additive
+  // deviation — flagged in the U2 build report.
+  API_BRAND_ESCROW_DEPOSIT: "api/brand/escrow/deposit",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
   PROVIDER_GROQ: "provider/groq",
@@ -465,6 +471,18 @@ export const ALERT_CODES = {
   ANOMALY_INFLUX: "ANOMALY_INFLUX",
   ANOMALY_SPIKE: "ANOMALY_SPIKE",
   ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
+  // Escrow epic U2 (deposit lifecycle) — see the ALERT_SOURCES.API_BRAND_ESCROW_DEPOSIT
+  // comment above for why these are added outside the spec's nominal U6 ownership
+  // of this file. Names match spec §4.5 exactly.
+  //
+  // A brand deposit (CARD dispute or ACH R01/late-return) failed pre-settlement,
+  // or reversed AFTER settlement. `context` carries the depositId + method +
+  // reversal kind so an operator can see exactly which top-up failed/reversed.
+  ESCROW_DEPOSIT_FAILED: "ESCROW_DEPOSIT_FAILED",
+  // A ledger bucket write was refused because it would have gone negative — the
+  // account was FROZEN instead (never let a bucket go negative). CRITICAL:
+  // needs an operator ADJUSTMENT + manual reconciliation.
+  ESCROW_NEGATIVE_GUARD: "ESCROW_NEGATIVE_GUARD",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

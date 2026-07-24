@@ -109,6 +109,18 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// Escrow epic U2: the webhook dispatch also calls these escrow-deposit
+// handlers alongside the (unmocked, real) Connect funding ones this file
+// exercises. None of this file's fixtures are escrow deposits, and its
+// prisma mock above has no `escrowDeposit` delegate — stub the whole module.
+vi.mock("@/lib/escrow/deposits", () => ({
+  handleEscrowDepositPaymentIntentProcessing: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositPaymentIntentSucceeded: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositPaymentIntentFailed: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositChargeRefunded: vi.fn(async () => ({ matched: false })),
+  handleEscrowDepositChargeDisputeCreated: vi.fn(async () => ({ matched: false })),
+}));
+
 vi.mock("@/lib/portfolio/lifecycle", () => ({
   markPaid: vi.fn(),
   markPortfolioPaidFree: vi.fn(),
