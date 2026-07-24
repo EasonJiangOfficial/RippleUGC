@@ -112,6 +112,10 @@ export interface SiteSettingsData {
   maxProRefreshes: number;
   maxMaxRefreshes: number;
   viewFreezeDays: number;
+  // Pay stack 3 (cycle payout maturity window) — platform default a campaign
+  // inherits when it has no per-campaign override.
+  cyclePayoutMode: string;
+  maturityWindowDays: number;
   maintenanceMode: boolean;
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: boolean;

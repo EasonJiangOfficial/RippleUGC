@@ -42,6 +42,8 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     maxProRefreshes: 10,
     maxMaxRefreshes: 20,
     viewFreezeDays: 30,
+    cyclePayoutMode: "CYCLE_ONLY",
+    maturityWindowDays: 14,
     maintenanceMode: false,
     stripeConnectEnabled: true,
     wiseAutoBatchEnabled: true,
