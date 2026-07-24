@@ -55,6 +55,13 @@ const mockPrisma = vi.hoisted(() => {
         return { id: "pc-c2-1", entries: [] };
       }),
     },
+    // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+    // maturityWindowDays override under the boundary lock. null/null here
+    // inherits the site default (CYCLE_ONLY, mocked above) — every existing
+    // test in this file stays byte-identical (no settlement row created).
+    campaign: {
+      findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
+    },
     payCycleEntry: {
       findMany: vi.fn(async () => [{ creatorId: "creator-1", totalPay: dec("100.00") }]),
       upsert: vi.fn(async () => ({})),
@@ -148,7 +155,7 @@ vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
   getWisePayoutsEnabled: vi.fn(async () => false),
   getPayoutLaunchAllowlist: vi.fn(async () => []),
-  getSiteSettings: vi.fn(),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 

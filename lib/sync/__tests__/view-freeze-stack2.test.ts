@@ -83,9 +83,10 @@ describe("resolveViewFreezeDays — campaign-over-site inheritance", () => {
   it("campaign null inherits site 30", () => {
     expect(resolveViewFreezeDays(null, 30)).toBe(30);
   });
-  it("campaign null + no site value falls back to the 30-day default", () => {
-    expect(resolveViewFreezeDays(null, undefined)).toBe(30);
-    expect(resolveViewFreezeDays(undefined, null)).toBe(30);
+  it("campaign null + no site value falls back to the 14-day default", () => {
+    // Pay stack 3: DEFAULT_VIEW_FREEZE_DAYS was bumped 30 → 14.
+    expect(resolveViewFreezeDays(null, undefined)).toBe(14);
+    expect(resolveViewFreezeDays(undefined, null)).toBe(14);
   });
   it("out-of-bounds campaign values clamp to the 1-365 admin bounds", () => {
     expect(resolveViewFreezeDays(0, 30)).toBe(30); // <1 = invalid → inherit

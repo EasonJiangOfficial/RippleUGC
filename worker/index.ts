@@ -2989,6 +2989,59 @@ if (roles.has("housekeeping")) cron.schedule("15 5 * * *", () => {
   });
 });
 
+// ─── Maturity settlement sweep — runs daily at 05:20 UTC (pay stack 3) ──────
+// Cycle payout maturity window's settlement track. Finds every PENDING
+// PayCycleMaturitySettlement row whose windowEndsAt has passed, recomputes its
+// delta (lib/pay-cycle-service.ts's computeMaturitySettlementDelta), persists
+// the entriesJson/totalDeltaCents snapshot, and flips status to READY (there
+// is a positive top-up for the brand to confirm) or SKIPPED (nothing owed).
+// READ + PERSIST ONLY: like auto-pay-cycles just above, this NEVER reserves
+// escrow, NEVER creates a PayCycleMaturityPayment row, and NEVER moves money —
+// only the brand's own confirm click (settleCycleMaturity, via
+// app/api/brand/pay-cycles/[id]/maturity-settle) does that. Runs at 05:20,
+// right after auto-pay-cycles (05:15) purely to keep the daily pay-stack
+// crons clustered together; there's no ordering dependency between them (this
+// sweep only reads PayCycleMaturitySettlement/PayCycleEntry rows that
+// auto-pay-cycles never touches). No payday-view-refresh-style targeted
+// re-sync precedes this: maturity windows aren't pinned to "today", so there
+// is no single day's roster to pre-sync — computeMaturitySettlementDelta
+// simply reads whatever viewCount the regular sync cadence has already
+// landed.
+if (roles.has("housekeeping")) cron.schedule("20 5 * * *", () => {
+  void safeWithCronLock("maturity-settlement-sweep", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running maturity settlement sweep...");
+    const start = Date.now();
+    try {
+      const { sweepMaturitySettlements } = await import("@/lib/pay-cycle-service");
+      const r = await sweepMaturitySettlements();
+      console.log(
+        `[cron] maturity settlement sweep: ${r.scanned} scanned, ${r.readyCount} -> READY, ${r.skippedCount} -> SKIPPED`,
+      );
+      await heartbeat(
+        "maturity-settlement-sweep",
+        "ok",
+        `${r.scanned} scanned, ${r.readyCount} ready, ${r.skippedCount} skipped`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Maturity settlement sweep error:", err);
+      await heartbeat(
+        "maturity-settlement-sweep",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_MATURITY_SETTLEMENT,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Payday-morning view refresh — runs daily at 07:00 UTC ──────────────────
 // Re-syncs creator analytics for every brand whose pay cycle pays TODAY (an
 // OPEN cycle with periodEnd on today's UTC day), so payouts close on fresh

@@ -35,12 +35,18 @@ function defaultSiteSettings(): SiteSettings {
     maxFreeRefreshes: 1,
     maxProRefreshes: 3,
     maxMaxRefreshes: 5,
-    viewFreezeDays: 30,
+    viewFreezeDays: 14,
     maintenanceMode: false,
     stripeConnectEnabled: true,
     wiseAutoBatchEnabled: false,
     wiseAllSendsEnabled: false,
     payoutLaunchAllowlist: [],
+    // Platform default for cycle payout maturity (pay stack 3) — CYCLE_ONLY
+    // is the byte-identical-to-today behavior; new brand campaigns opt in
+    // individually via lib/brand-campaign.ts, never through this platform
+    // default (a money-behavior seam must never change silently).
+    cyclePayoutMode: "CYCLE_ONLY",
+    maturityWindowDays: 14,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 3,
     inspirationMaxScrapePerRun: 150,
