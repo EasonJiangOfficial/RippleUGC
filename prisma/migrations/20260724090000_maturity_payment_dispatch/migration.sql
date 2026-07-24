@@ -37,7 +37,7 @@ CREATE TABLE "PayCycleMaturityPaymentTransaction" (
 CREATE UNIQUE INDEX "PayCycleMaturityPaymentTransaction_maturityPaymentId_key" ON "PayCycleMaturityPaymentTransaction"("maturityPaymentId");
 
 -- CreateIndex
-CREATE INDEX "PayCycleMaturityPaymentTransaction_provider_providerPayoutId_idx" ON "PayCycleMaturityPaymentTransaction"("provider", "providerPayoutId");
+CREATE INDEX "PayCycleMaturityPaymentTransaction_provider_providerPayoutI_idx" ON "PayCycleMaturityPaymentTransaction"("provider", "providerPayoutId");
 
 -- AddForeignKey
 ALTER TABLE "PayCycleMaturityPaymentTransaction" ADD CONSTRAINT "PayCycleMaturityPaymentTransaction_maturityPaymentId_fkey" FOREIGN KEY ("maturityPaymentId") REFERENCES "PayCycleMaturityPayment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
