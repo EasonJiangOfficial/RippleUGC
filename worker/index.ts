@@ -2571,6 +2571,78 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
   });
 });
 
+// ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
+// Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
+// ledger drift check (Stripe + Wise platform balances), and stale-OPEN-
+// reservation hygiene. ALERTS only — never mutates EscrowAccount /
+// EscrowLedgerEntry / EscrowReservation. See worker/escrow-reconcile.ts for
+// the full design + documented deviations (PayPal has no balance-read
+// primitive; the treasury tolerance is a placeholder until U2/U4 exist).
+if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
+  void safeWithCronLock("escrow-reconcile", 15 * 60 * 1000, async () => {
+    // Mirrors the stripe-reconciliation guard above: not every worker
+    // replica carries STRIPE_SECRET_KEY. Skip quietly (not an ERROR) rather
+    // than firing a daily alert from a replica that was never meant to hold
+    // this secret.
+    if (!process.env.STRIPE_SECRET_KEY) {
+      console.warn(
+        "[cron] Escrow reconciliation skipped — STRIPE_SECRET_KEY not set in this worker env.",
+      );
+      await heartbeat(
+        "escrow-reconcile",
+        "ok",
+        "Skipped — STRIPE_SECRET_KEY not set in this worker",
+        0,
+      );
+      return;
+    }
+    console.log("[cron] Running escrow reconciliation...");
+    const start = Date.now();
+    try {
+      const { runEscrowReconciliation } = await import("@/worker/escrow-reconcile");
+      const r = await runEscrowReconciliation();
+      // Digest line even when green (proof-of-run) — mirrors every other
+      // daily reconciliation cron in this file.
+      console.log(
+        `[cron] escrow reconciliation: ${r.accountsChecked} account(s) checked, ` +
+          `${r.invariantViolations} invariant violation(s), ` +
+          `treasury ${r.treasurySkipped ? "SKIPPED" : r.treasuryOk ? "OK" : "DRIFT"}` +
+          `${r.treasuryDriftCents !== null ? ` (drift ${r.treasuryDriftCents}c)` : ""}, ` +
+          `${r.staleReservations} stale reservation(s)`,
+      );
+      const allClean =
+        r.invariantViolations === 0 &&
+        r.invariantCheckErrors === 0 &&
+        r.treasuryOk &&
+        !r.treasurySkipped &&
+        r.staleReservations === 0;
+      await heartbeat(
+        "escrow-reconcile",
+        "ok",
+        allClean
+          ? `Clean — ${r.accountsChecked} account(s), treasury OK`
+          : `${r.invariantViolations} violation(s), treasury ${r.treasurySkipped ? "skipped" : r.treasuryOk ? "ok" : "DRIFT"}, ${r.staleReservations} stale reservation(s)`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow reconciliation error:", err);
+      await heartbeat(
+        "escrow-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Stripe Connect payout reconciliation — hourly settle/transfer sweep ────
 // The queue jobs do the actual work. This cron only enqueues idempotent ticks:
 //  - reconcile-funding waits for ACH charge balance transactions to become

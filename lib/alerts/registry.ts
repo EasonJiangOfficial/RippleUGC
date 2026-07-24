@@ -70,6 +70,11 @@ export const ALERT_SOURCES = {
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
   CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
+  // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
+  // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
+  // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
+  // mutates ledger state.
+  CRON_ESCROW_RECONCILE: "cron/escrow-reconcile",
   // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
@@ -465,6 +470,26 @@ export const ALERT_CODES = {
   ANOMALY_INFLUX: "ANOMALY_INFLUX",
   ANOMALY_SPIKE: "ANOMALY_SPIKE",
   ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
+  // Escrow epic (U7) — daily reconciliation (spec §7 / §4.5). Money-adjacent:
+  // every one of these is alert-only, NEVER an auto-correction.
+  // (a) internal invariant sweep: an EscrowAccount's cached availableCents/
+  // reservedCents diverged from the replayed-from-ledger truth
+  // (lib/escrow/ledger.ts assertEscrowInvariant). CRITICAL — never auto-fixed.
+  ESCROW_LEDGER_DRIFT: "ESCROW_LEDGER_DRIFT",
+  // (b) treasury check: Σ(brands' ledger obligation) drifted from Ripple's
+  // own physical Stripe+Wise balances beyond tolerance. CRITICAL.
+  ESCROW_TREASURY_SHORT: "ESCROW_TREASURY_SHORT",
+  // (b) treasury check could NOT be evaluated this run — a required rail's
+  // balance fetch failed (Stripe/Wise API error), so drift was deliberately
+  // NOT asserted either way (never silently green, never falsely CRITICAL).
+  ESCROW_TREASURY_CHECK_FAILED: "ESCROW_TREASURY_CHECK_FAILED",
+  // (c) reservation hygiene: an EscrowReservation has sat OPEN well past the
+  // same-day reserve-at-close/disburse window — a stuck/abandoned disbursement
+  // (kill switch left off, crashed job, or the cycle's campaign was deleted
+  // mid-flight — schema.prisma cascades the reservation row away in that case,
+  // so a still-existing OPEN row past the threshold is the observable signal).
+  // WARN — informational, no money moved.
+  ESCROW_RESERVATION_STALE: "ESCROW_RESERVATION_STALE",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
