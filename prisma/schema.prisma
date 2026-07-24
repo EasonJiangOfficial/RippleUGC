@@ -291,6 +291,18 @@ model User {
   /// personal cards) on just this creator's own /dashboard. Defaults OFF.
   hideDashboardTodos Boolean @default(false)
 
+  /// Permanent, cross-device dismissal of the sidebar "Join Discord" promo
+  /// card (components/layout/JoinDiscordCard.tsx) — set the first time the
+  /// user hits the card's X, or follows the CTA into Discord itself. Mirrors
+  /// the hideDashboardRoadmap/Todos self-hide pattern above (own User row,
+  /// no org scoping — the invite is role/org-agnostic). The client also
+  /// caches this in localStorage (`ripple:joinDiscordDismissed`) for an
+  /// instant same-device re-hide with no fetch round trip; this column is
+  /// the source of truth that makes the dismissal follow the user to a new
+  /// device/browser. Defaults OFF (current behavior preserved — every user
+  /// sees the card until they act on it once).
+  joinDiscordDismissed Boolean @default(false)
+
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded
   /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
