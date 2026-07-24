@@ -1,0 +1,236 @@
+/**
+ * Route tests for GET /api/inspiration/video/[id]/play — auth/rate-limit
+ * gating, dual-table row loading, and translating
+ * lib/inspiration/media-proxy.ts's PlaybackResolution into the right HTTP
+ * response (302 redirect on playable, 501/503 on the two failure classes,
+ * 404/400 on bad input). The resolver itself is mocked here — its own
+ * decision matrix is covered by lib/inspiration/__tests__/media-proxy.test.ts.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const {
+  requireSessionMock,
+  checkRateLimitMock,
+  resolvePlayableVideoUrlMock,
+  trendVideoFindUniqueMock,
+  trendVideoUpdateMock,
+  publicCreatorVideoFindUniqueMock,
+  publicCreatorVideoUpdateMock,
+} = vi.hoisted(() => ({
+  requireSessionMock: vi.fn(),
+  checkRateLimitMock: vi.fn(),
+  resolvePlayableVideoUrlMock: vi.fn(),
+  trendVideoFindUniqueMock: vi.fn(),
+  trendVideoUpdateMock: vi.fn(),
+  publicCreatorVideoFindUniqueMock: vi.fn(),
+  publicCreatorVideoUpdateMock: vi.fn(),
+}));
+
+vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
+vi.mock("@/lib/inspiration/media-proxy", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/media-proxy")
+  >("@/lib/inspiration/media-proxy");
+  return { ...actual, resolvePlayableVideoUrl: resolvePlayableVideoUrlMock };
+});
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    trendVideo: { findUnique: trendVideoFindUniqueMock, update: trendVideoUpdateMock },
+    publicCreatorVideo: {
+      findUnique: publicCreatorVideoFindUniqueMock,
+      update: publicCreatorVideoUpdateMock,
+    },
+  },
+}));
+
+import { GET } from "@/app/api/inspiration/video/[id]/play/route";
+
+function makeReq(id: string, qs: string): NextRequest {
+  return new NextRequest(
+    `http://localhost/api/inspiration/video/${id}/play?${qs}`,
+  );
+}
+function ctx(id: string) {
+  return { params: Promise.resolve({ id }) };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+  checkRateLimitMock.mockResolvedValue({ allowed: true });
+});
+
+describe("GET /api/inspiration/video/[id]/play — auth + input gating", () => {
+  it("returns the session error unmodified when not authed", async () => {
+    const NextResponse = (await import("next/server")).NextResponse;
+    const authError = NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    requireSessionMock.mockResolvedValue({ userId: null, error: authError });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(401);
+    expect(trendVideoFindUniqueMock).not.toHaveBeenCalled();
+  });
+
+  it("429s when rate-limited", async () => {
+    checkRateLimitMock.mockResolvedValue({ allowed: false });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(429);
+  });
+
+  it("400s on a missing source", async () => {
+    const res = await GET(makeReq("v1", ""), ctx("v1"));
+    expect(res.status).toBe(400);
+  });
+
+  it("400s on an invalid source", async () => {
+    const res = await GET(makeReq("v1", "source=BOGUS"), ctx("v1"));
+    expect(res.status).toBe(400);
+  });
+
+  it("404s when the row doesn't exist", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(null);
+    const res = await GET(makeReq("missing", "source=TREND_VIDEO"), ctx("missing"));
+    expect(res.status).toBe(404);
+    expect(resolvePlayableVideoUrlMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/inspiration/video/[id]/play — dual-table row loading", () => {
+  it("loads a TREND_VIDEO row directly (platform column on the row itself)", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "tv1",
+      platform: "INSTAGRAM",
+      postUrl: "https://instagram.com/p/x",
+      mediaUrl: "https://cdninstagram.com/v.mp4",
+      platformVideoId: "pv1",
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "playable",
+      url: "https://cdninstagram.com/fresh.mp4",
+      origin: "stored",
+    });
+
+    const res = await GET(makeReq("tv1", "source=TREND_VIDEO"), ctx("tv1"));
+    expect(res.status).toBe(302);
+    expect(publicCreatorVideoFindUniqueMock).not.toHaveBeenCalled();
+    expect(resolvePlayableVideoUrlMock).toHaveBeenCalledWith(
+      {
+        id: "tv1",
+        platform: "INSTAGRAM",
+        postUrl: "https://instagram.com/p/x",
+        mediaUrl: "https://cdninstagram.com/v.mp4",
+        platformVideoId: "pv1",
+      },
+      expect.objectContaining({ persistMediaUrl: expect.any(Function) }),
+    );
+  });
+
+  it("loads a PUBLIC_CREATOR_VIDEO row and joins platform from creator", async () => {
+    publicCreatorVideoFindUniqueMock.mockResolvedValue({
+      id: "pcv1",
+      postUrl: "https://instagram.com/p/y",
+      mediaUrl: null,
+      platformVideoId: "pv2",
+      creator: { platform: "INSTAGRAM" },
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "unavailable",
+      reason: "dead",
+    });
+
+    const res = await GET(
+      makeReq("pcv1", "source=PUBLIC_CREATOR_VIDEO"),
+      ctx("pcv1"),
+    );
+    expect(res.status).toBe(503);
+    expect(trendVideoFindUniqueMock).not.toHaveBeenCalled();
+    expect(resolvePlayableVideoUrlMock).toHaveBeenCalledWith(
+      {
+        id: "pcv1",
+        platform: "INSTAGRAM",
+        postUrl: "https://instagram.com/p/y",
+        mediaUrl: null,
+        platformVideoId: "pv2",
+      },
+      expect.any(Object),
+    );
+  });
+});
+
+describe("GET /api/inspiration/video/[id]/play — resolution -> HTTP response", () => {
+  beforeEach(() => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "INSTAGRAM",
+      postUrl: "https://instagram.com/p/x",
+      mediaUrl: "https://cdninstagram.com/v.mp4",
+      platformVideoId: "pv1",
+    });
+  });
+
+  it("302-redirects to the resolved url on `playable`, with no-store caching", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "playable",
+      url: "https://cdninstagram.com/fresh.mp4",
+      origin: "refreshed",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("https://cdninstagram.com/fresh.mp4");
+    expect(res.headers.get("cache-control")).toMatch(/no-store/);
+  });
+
+  it("501s on `unsupported`", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "unsupported",
+      reason: "no-playable-media-for-TIKTOK",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(501);
+    const body = await res.json();
+    expect(body.reason).toBe("no-playable-media-for-TIKTOK");
+  });
+
+  it("503s on `unavailable`", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "unavailable",
+      reason: "dead",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(503);
+  });
+
+  it("wires persistMediaUrl to the TrendVideo table for a TREND_VIDEO source", async () => {
+    resolvePlayableVideoUrlMock.mockImplementation(async (_row, deps) => {
+      await deps.persistMediaUrl("v1", "https://cdninstagram.com/fresh.mp4");
+      return { status: "playable", url: "https://cdninstagram.com/fresh.mp4", origin: "refreshed" };
+    });
+    await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(trendVideoUpdateMock).toHaveBeenCalledWith({
+      where: { id: "v1" },
+      data: { mediaUrl: "https://cdninstagram.com/fresh.mp4" },
+    });
+    expect(publicCreatorVideoUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("wires persistMediaUrl to the PublicCreatorVideo table for a PUBLIC_CREATOR_VIDEO source", async () => {
+    publicCreatorVideoFindUniqueMock.mockResolvedValue({
+      id: "pcv1",
+      postUrl: "https://instagram.com/p/y",
+      mediaUrl: null,
+      platformVideoId: "pv2",
+      creator: { platform: "INSTAGRAM" },
+    });
+    resolvePlayableVideoUrlMock.mockImplementation(async (_row, deps) => {
+      await deps.persistMediaUrl("pcv1", "https://cdninstagram.com/fresh2.mp4");
+      return { status: "playable", url: "https://cdninstagram.com/fresh2.mp4", origin: "refreshed" };
+    });
+    await GET(makeReq("pcv1", "source=PUBLIC_CREATOR_VIDEO"), ctx("pcv1"));
+    expect(publicCreatorVideoUpdateMock).toHaveBeenCalledWith({
+      where: { id: "pcv1" },
+      data: { mediaUrl: "https://cdninstagram.com/fresh2.mp4" },
+    });
+    expect(trendVideoUpdateMock).not.toHaveBeenCalled();
+  });
+});
