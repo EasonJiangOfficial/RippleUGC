@@ -21,8 +21,10 @@ import {
   releaseEscrowReservationInTx,
 } from "@/lib/escrow/reservation";
 import { postLedgerEntry } from "@/lib/escrow/ledger";
+import { MAX_ESCROW_AMOUNT_CENTS } from "@/lib/escrow/tx";
 import {
   EscrowAccountFrozenError,
+  EscrowAmountTooLargeError,
   InsufficientEscrowError,
   InvalidLedgerEntryError,
   ReservationAmountMismatchError,
@@ -193,6 +195,32 @@ describe("createEscrowReservation — create at close", () => {
     const after = await fp.client.escrowAccount.findUnique({ where: { id: account!.id } });
     expect(after!.reservedCents).toBe(1_000); // only the racer's reservation landed
     expect(fp.reservations.size).toBe(1);
+  });
+});
+
+describe("createEscrowReservation — MAX_ESCROW_AMOUNT_CENTS ceiling (round 3, P0 #10/M8)", () => {
+  it("accepts a reservation of exactly the ceiling, given sufficient available", async () => {
+    const account = await seedFundedAccount(MAX_ESCROW_AMOUNT_CENTS);
+    const reservation = await createEscrowReservation({
+      escrowAccountId: account!.id,
+      payCycleId: "cycle_1",
+      amountCents: MAX_ESCROW_AMOUNT_CENTS,
+    });
+    expect(reservation.amountCents).toBe(MAX_ESCROW_AMOUNT_CENTS);
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account!.id } });
+    expect(after!.reservedCents).toBe(MAX_ESCROW_AMOUNT_CENTS);
+    expect(after!.availableCents).toBe(0);
+  });
+
+  it("rejects a reservation one cent above the ceiling — checked BEFORE any read/write, even with no funded account", async () => {
+    await expect(
+      createEscrowReservationInTx(fp.tx, {
+        escrowAccountId: "does-not-exist",
+        payCycleId: "cycle_1",
+        amountCents: MAX_ESCROW_AMOUNT_CENTS + 1,
+      }),
+    ).rejects.toThrow(EscrowAmountTooLargeError);
+    expect(fp.reservations.size).toBe(0);
   });
 });
 
