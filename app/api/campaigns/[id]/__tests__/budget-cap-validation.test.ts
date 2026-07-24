@@ -151,4 +151,54 @@ describe("PATCH /api/campaigns/[id] — budgetCap validation", () => {
     const call = mocks.prisma.campaign.update.mock.calls[0][0];
     expect(call.data.budgetCap).toBeUndefined();
   });
+
+  // Owner: "Why do I see the budget cap on the creator side?... The creator
+  // shouldn't have access or should not be able to view that." Stripping the
+  // WRITE (above) is necessary but not sufficient — the PATCH response body
+  // for a brand campaign must also OMIT budgetCap, otherwise a creator's
+  // Network tab still shows the org's planning number on every save (e.g.
+  // saving `notes`, the one field a joiner may set) even though the write
+  // itself was a no-op. Mirrors the GET omission in
+  // get-budget-cap-visibility.test.ts.
+  it("BRAND campaign: the PATCH response OMITS budgetCap entirely, even when the underlying row carries a value and the request touched an unrelated field", async () => {
+    const BRAND_ROW_WITH_CAP = {
+      ...CREATOR_OWN_CAMPAIGN,
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+      budgetCap: new Prisma.Decimal(10_500),
+      notes: null,
+    };
+    mocks.prisma.campaign.findFirst.mockResolvedValue(BRAND_ROW_WITH_CAP);
+    mocks.prisma.campaign.update.mockResolvedValue({
+      ...BRAND_ROW_WITH_CAP,
+      notes: "hi",
+      connectedAccounts: [],
+    });
+
+    const res = await PATCH(patchReq({ notes: "hi" }), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).not.toHaveProperty("budgetCap");
+    expect(body.notes).toBe("hi");
+  });
+
+  it("COMMUNITY-org replica: the PATCH response KEEPS budgetCap present (creator-owned, not org data)", async () => {
+    const COMMUNITY_ROW_WITH_CAP = {
+      ...CREATOR_OWN_CAMPAIGN,
+      brandId: "brand-1",
+      brand: { orgType: "COMMUNITY" },
+      budgetCap: new Prisma.Decimal(500),
+    };
+    mocks.prisma.campaign.findFirst.mockResolvedValue(COMMUNITY_ROW_WITH_CAP);
+    mocks.prisma.campaign.update.mockResolvedValue({
+      ...COMMUNITY_ROW_WITH_CAP,
+      budgetCap: new Prisma.Decimal(750),
+      connectedAccounts: [],
+    });
+
+    const res = await PATCH(patchReq({ budgetCap: 750 }), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.budgetCap).toBe(750);
+  });
 });

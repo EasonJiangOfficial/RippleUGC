@@ -113,6 +113,7 @@ import {
   DASHBOARD_RANGE_TABS,
   type DashboardRangeKey,
   type DashboardRangeState,
+  earningsSpanLabel,
   encodeDashboardRangeParams,
   parseDashboardRangeParams,
   resolveDashboardWindow,
@@ -961,11 +962,19 @@ export default function DashboardPage() {
 
           {/* Earnings over time — self-fetching, lazy-loaded; keyed by
               refreshNonce like CreatorAnalyticsBands so a manual Refresh
-              re-pulls it too. See CreatorAnalyticsBands.tsx for the shared
+              re-pulls it too. `range`/`rangePending`/`earningsSpan` are the
+              SAME `win`/`customPending`/`rangeKey` every other windowed
+              fetch on this page uses (owner: "the pie chart components…
+              are not really changing when the time range is changing" —
+              this card used to hardcode window=30d + "last 30 days"
+              regardless). See CreatorAnalyticsBands.tsx for the shared
               fetch hook. */}
           <EarningsOverTimeCard
             key={`earnings-over-time-${refreshNonce}`}
             delay={0.1}
+            range={win}
+            rangePending={customPending}
+            earningsSpan={earningsSpanLabel(rangeKey)}
           />
         </div>
       </div>
@@ -978,9 +987,17 @@ export default function DashboardPage() {
           component, same height, same grid) — see CreatorAnalyticsBands.tsx.
           NO Earnings card here (moved above, next to Engagement). NO
           Posting-cadence card (owner 2026-07-23: it duplicated the
-          ConsistencyHeatmap posting-consistency widget above). Keyed by
-          refreshNonce so a manual Refresh re-pulls it. */}
-      <CreatorAnalyticsBands key={`bands-${refreshNonce}`} />
+          ConsistencyHeatmap posting-consistency widget above). `range`/
+          `rangePending` are the SAME `win`/`customPending` every other
+          windowed fetch on this page uses (owner: "the pie chart
+          components… are not really changing when the time range is
+          changing" — this trio used to hardcode window=30d regardless).
+          Keyed by refreshNonce so a manual Refresh re-pulls it. */}
+      <CreatorAnalyticsBands
+        key={`bands-${refreshNonce}`}
+        range={win}
+        rangePending={customPending}
+      />
 
       {/* ── Top Videos + Latest Posts (owner correction 2026-07-20) ──
           The SHARED brand/community sections — NOT creator-custom modules —

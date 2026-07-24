@@ -61,6 +61,7 @@ const store = vi.hoisted(() => ({
     platformVideoId: string;
     creatorHandle: string;
     caption: string | null;
+    thumbnailUrl: string | null;
   }>(),
   seq: 0,
 }));
@@ -124,6 +125,7 @@ vi.mock("@/lib/prisma", () => ({
             platformVideoId: string;
             creatorHandle: string;
             caption: string | null;
+            thumbnailUrl: string | null;
           };
           update: { nicheId: string };
         }) => {
@@ -140,6 +142,7 @@ vi.mock("@/lib/prisma", () => ({
             platformVideoId: create.platformVideoId,
             creatorHandle: create.creatorHandle,
             caption: create.caption,
+            thumbnailUrl: create.thumbnailUrl,
           };
           store.trendVideos.set(key, row);
           return row;
@@ -148,6 +151,18 @@ vi.mock("@/lib/prisma", () => ({
     },
   },
 }));
+
+// ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
+// The route imports the BATCH helper `mirrorThumbnails`; mock it but keep
+// `isDurableThumbnailUrl` real so the idempotency guard (already-durable
+// urls skip mirroring with zero network) is exercised end-to-end.
+const mirrorThumbnailsMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return { ...actual, mirrorThumbnails: mirrorThumbnailsMock };
+});
 
 // Import AFTER mocks.
 import { POST } from "@/app/api/admin/inspiration/seed-trend-from-creators/route";
@@ -168,6 +183,15 @@ beforeEach(() => {
   requireAdminMock.mockResolvedValue({ userId: "u-admin", error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   trendEnrichAddMock.mockResolvedValue({ id: "job-1" });
+  // Default: mirror succeeds, returning a durable media.rippleugc.com url.
+  mirrorThumbnailsMock.mockImplementation(
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map((it) =>
+        it.url
+          ? `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`
+          : it.url,
+      ),
+  );
 });
 
 function seedCreator(nicheId: string | null, count: number, prefix = "vid") {
@@ -269,6 +293,41 @@ describe("POST /api/admin/inspiration/seed-trend-from-creators", () => {
     expect((await res2.json()).seeded).toBe(4);
     // Still 4 — upserts hit the existing rows.
     expect(store.trendVideos.size).toBe(4);
+  });
+
+  it("mirrors each source thumbnail to durable storage BEFORE the upsert — the TrendVideo row is born durable", async () => {
+    store.niches.set("fitness-niche", { id: "fitness-niche", name: "Fitness" });
+    seedCreator("fitness-niche", 2);
+
+    const res = await POST(makeReq("?nicheId=fitness-niche"));
+    expect(res.status).toBe(200);
+
+    expect(mirrorThumbnailsMock).toHaveBeenCalledTimes(1);
+    const items = mirrorThumbnailsMock.mock.calls[0][0];
+    expect(items).toEqual([
+      { key: "trend-TIKTOK-vid-0", url: "https://thumb/0" },
+      { key: "trend-TIKTOK-vid-1", url: "https://thumb/1" },
+    ]);
+
+    for (const row of store.trendVideos.values()) {
+      expect(row.thumbnailUrl).toMatch(/^https:\/\/media\.rippleugc\.com\//);
+    }
+  });
+
+  it("does NOT throw and falls back to the original (still-ephemeral) url when mirroring fails (fail-open)", async () => {
+    mirrorThumbnailsMock.mockImplementation(
+      async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+        items.map((it) => it.url),
+    );
+    store.niches.set("fitness-niche", { id: "fitness-niche", name: "Fitness" });
+    seedCreator("fitness-niche", 1);
+
+    const res = await POST(makeReq("?nicheId=fitness-niche"));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).seeded).toBe(1);
+    const [row] = [...store.trendVideos.values()];
+    expect(row.thumbnailUrl).toBe("https://thumb/0");
   });
 
   it("does NOT nudge the enrich queue when nothing seeded", async () => {

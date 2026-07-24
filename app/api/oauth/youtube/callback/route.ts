@@ -31,6 +31,7 @@ import {
 } from "@/lib/brand-inspiration";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
@@ -249,6 +250,19 @@ async function youtubeCallbackHandler(req: NextRequest) {
       where: { userId: userId!, platform: "YOUTUBE", platformUserId: channelId },
     });
     if (savedAccount) {
+      // Fire-and-forget: popular-creators corpus reconciliation (owner
+      // ruling 2026-07-23) — the "immediate hook" so this channel joins the
+      // corpus right away instead of waiting for the next daily-sync tick.
+      // See lib/inspiration/connected-account-popular-sync.ts.
+      reconcileConnectedAccountsIntoPopularCreators({
+        connectedAccountId: savedAccount.id,
+      }).catch((err) =>
+        console.error(
+          "[youtube/callback] reconcileConnectedAccountsIntoPopularCreators failed:",
+          err instanceof Error ? err.message : String(err),
+        ),
+      );
+
       after(async () => {
         try {
           await syncYouTubePosts(savedAccount.id, channelId, accessToken);
