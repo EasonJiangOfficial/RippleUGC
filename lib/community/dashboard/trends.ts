@@ -89,6 +89,27 @@ export function dayKeysInWindow(start: Date): string[] {
   return keys;
 }
 
+/**
+ * Bounded counterpart to {@link dayKeysInWindow} for a caller-supplied CUSTOM
+ * date range (`aggregateTrends`'s `dateRange` param) — every UTC day key from
+ * `start` through `end` inclusive, rather than a trailing window ending at
+ * "now". Used to zero-seed the creator-dashboard analytics bands' trend
+ * series for a page-level range-selector window (1d/1w/2w/1m/custom), which
+ * doesn't fit the shared "30d"/"90d" trailing-window vocabulary.
+ */
+export function dayKeysInRange(start: Date, end: Date): string[] {
+  const keys: string[] = [];
+  const cursor = new Date(start);
+  cursor.setUTCHours(0, 0, 0, 0);
+  const endDay = new Date(end);
+  endDay.setUTCHours(0, 0, 0, 0);
+  while (cursor <= endDay) {
+    keys.push(toDateKey(cursor));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return keys;
+}
+
 // ───────────────────────── current-rate pay calc ─────────────────────────
 // Mirrors aggregate.ts::aggregateMemberEarnings so a leader sees the same
 // accrued earnings here as in the per-member rollup: the CURRENT campaign rate
@@ -361,6 +382,14 @@ async function fetchWindowPosts(
   start: Date,
   scopeBrandId?: string,
   accountWhere?: Prisma.ConnectedAccountWhereInput,
+  /**
+   * Optional inclusive upper bound — the CREATOR dashboard's page-level
+   * custom/preset range selector (`aggregateTrends`'s `dateRange` param)
+   * needs a real end bound, not just a trailing-from-now window. Omitted
+   * everywhere else → the query is byte-identical to before this param
+   * existed (open-ended through "now").
+   */
+  end?: Date,
 ): Promise<PlatformPostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
@@ -374,7 +403,7 @@ async function fetchWindowPosts(
         // see aggregateTrends' `accountWhere`). Omitted everywhere else.
         ...(accountWhere ?? {}),
       },
-      postedAt: { gte: start },
+      postedAt: { gte: start, ...(end ? { lte: end } : {}) },
       // BRAND lens only: marked-irrelevant posts vanish from every brand
       // trend (views/cadence/earnings). The community (no-scope) read keeps
       // them for reach/cadence; its earnings lanes skip them via the
@@ -688,13 +717,27 @@ export async function aggregateTrends(
    * never looked up.
    */
   accountWhere?: Prisma.ConnectedAccountWhereInput,
+  /**
+   * Optional CUSTOM date range that overrides the `window`-derived trailing
+   * bounds entirely — the CREATOR dashboard's page-level range selector
+   * (1d/1w/2w/1m/custom start+end) doesn't fit the shared "30d"/"90d"
+   * trailing-window vocabulary every other `aggregateTrends` caller uses.
+   * When set, `start`/`dayKeys` come from these exact bounds instead of
+   * `startOfWindow(windowDays(window))`; `window` is still echoed on the
+   * response (informational only — unused for the actual query in this
+   * path). Omitted everywhere else → byte-identical to before this param
+   * existed.
+   */
+  dateRange?: { start: Date; end: Date },
 ): Promise<TrendsData> {
   const days = windowDays(window);
-  const start = startOfWindow(days);
-  const dayKeys = dayKeysInWindow(start);
+  const start = dateRange ? dateRange.start : startOfWindow(days);
+  const dayKeys = dateRange
+    ? dayKeysInRange(dateRange.start, dateRange.end)
+    : dayKeysInWindow(start);
 
   const [posts, accountToCampaign, newMembers] = await Promise.all([
-    fetchWindowPosts(memberIds, start, scopeBrandId, accountWhere),
+    fetchWindowPosts(memberIds, start, scopeBrandId, accountWhere, dateRange?.end),
     buildAccountToCampaign(memberIds, scopeBrandId),
     buildNewMembers(communityId, start, dayKeys),
   ]);

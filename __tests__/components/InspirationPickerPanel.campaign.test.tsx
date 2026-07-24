@@ -266,6 +266,42 @@ describe("InspirationPickerPanel — campaign tab", () => {
     expect(onPicked).not.toHaveBeenCalled();
   });
 
+  it("renders a multi-sentence campaign video transcript one sentence per line", async () => {
+    campaignSourcesResponse = {
+      sources: [
+        {
+          ...SOURCES[0],
+          videos: [
+            video({
+              id: "vid-lines",
+              caption: "Multi-sentence clip",
+              transcript: "Hello world. This is a test.",
+            }),
+          ],
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    render(
+      withToast(
+        <InspirationPickerPanel
+          postId="post-1"
+          open
+          campaignId={CAMPAIGN_ID}
+          onClose={() => {}}
+          onPicked={() => {}}
+        />,
+      ),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /preview multi-sentence clip/i }),
+    );
+    // Removing the normalizeScriptSentences() call at the render site would
+    // collapse this back to a single space-joined sentence and fail here.
+    const el = screen.getByTestId("transcript-text");
+    expect(el.textContent).toBe("Hello world.\nThis is a test.");
+  });
+
   it("the add-source form POSTs { username, platform } to the campaign route", async () => {
     const user = userEvent.setup();
     render(

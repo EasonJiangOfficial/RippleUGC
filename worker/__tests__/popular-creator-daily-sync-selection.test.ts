@@ -46,6 +46,7 @@ const {
       findMany: vi.fn(),
       upsert: vi.fn(),
       updateMany: vi.fn(),
+      aggregate: vi.fn(),
     },
     scheduledPost: {
       findMany: vi.fn(),
@@ -118,6 +119,12 @@ const EXPECTED_SELECTION_WHERE = {
         },
       },
     },
+    // Connected-account auto-sourcing (owner ruling 2026-07-23) — a
+    // PLATFORM-sourced, still-active row must be scraped even while
+    // isPopular is still false, or it could never accumulate the views
+    // needed to auto-promote. See AUTO_SOURCED_ACTIVE_WHERE in
+    // lib/popular-creator-sync.ts.
+    { source: "PLATFORM", autoActive: true },
   ],
 };
 
@@ -148,6 +155,9 @@ beforeEach(() => {
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
   prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);

@@ -53,7 +53,7 @@ const PANELS: readonly TourPanel[] = [
   },
   {
     icon: CalendarDays,
-    title: "The post planner",
+    title: "The Auto Poster",
     body: "Your daily posting schedule. The planner builds a slot for each video in your daily limit — attach a video, pick a time, and Ripple posts it to your connected accounts automatically.",
   },
   {
