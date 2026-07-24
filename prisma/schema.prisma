@@ -415,6 +415,8 @@ model User {
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]          @relation("CreatorPayCycleEntries")
   paymentOverrides       CreatorPaymentOverride[] @relation("CreatorPaymentOverrides")
+  brandMaturityPayments   PayCycleMaturityPayment[] @relation("BrandMaturityPayments")
+  creatorMaturityPayments PayCycleMaturityPayment[] @relation("CreatorMaturityPayments")
   postComments           PostComment[]            @relation("PostComments")
   notifications          Notification[]           @relation("UserNotifications")
   brandTeam              BrandTeamMember[]        @relation("BrandTeam")
@@ -781,6 +783,28 @@ model Campaign {
   // Active only when retainerEnabled AND retainerAmount > 0.
   retainerEnabled Boolean  @default(false)
   retainerAmount  Decimal? @db.Decimal(12, 2)
+
+  // ─── Cycle payout maturity window (pay stack 3) ───────────────────────────
+  // After a pay cycle CLOSES, does a post keep earning toward bonuses/CPM for
+  // a further window before the brand tops up? (lib/pay-cycle-maturity.ts
+  // resolveCyclePayoutMode/resolveMaturityWindowDays; settlement track in
+  // lib/pay-cycle-service.ts computeMaturitySettlementDelta/
+  // settleCycleMaturity.)
+  //   CYCLE_ONLY (platform default) — today's behavior, pay stops at close.
+  //   MATURITY_WINDOW — a PayCycleMaturitySettlement is opened at close and
+  //     the creator can still earn a (floored-at-0, never-negative) top-up
+  //     for maturityWindowDays more days, bounded by the video's OWN
+  //     viewFreezeDays ceiling (a frozen post's count is never revived).
+  // null = inherit SiteSettings.cyclePayoutMode (byte-identical for existing
+  // campaigns). NEW brand campaigns are stamped with MATURITY_WINDOW/14 at
+  // CREATE time in lib/brand-campaign.ts (app-level default, never a schema
+  // default that would rewrite existing rows).
+  cyclePayoutMode String?
+  // Days after cycle close the maturity window stays open. null = inherit
+  // SiteSettings.maturityWindowDays. Bounds 1-365, matching viewFreezeDays.
+  // Retroactive changes only affect FUTURE cycles — windowEndsAt is frozen
+  // on the settlement row at close time.
+  maturityWindowDays Int?
 
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
@@ -1401,8 +1425,16 @@ model SiteSettings {
   maxFreeRefreshes  Int     @default(1)
   maxProRefreshes   Int     @default(3)
   maxMaxRefreshes   Int     @default(5)
-  viewFreezeDays    Int     @default(30)
+  viewFreezeDays    Int     @default(14)
   maintenanceMode   Boolean @default(false)
+
+  // Platform default for Campaign.cyclePayoutMode/maturityWindowDays
+  // resolution (lib/pay-cycle-maturity.ts). Stays CYCLE_ONLY — this is a
+  // money-behavior seam and existing brands must see NO silent change;
+  // new brand campaigns opt in at MATURITY_WINDOW/14 individually via
+  // lib/brand-campaign.ts, not through this platform-wide default.
+  cyclePayoutMode    String @default("CYCLE_ONLY")
+  maturityWindowDays Int    @default(14)
 
   // Master switch for automatic Stripe Connect creator payouts. Default ON —
   // when on, closing a pay cycle routes Connect-eligible creators through the
@@ -3034,6 +3066,11 @@ model PayCycle {
   // creates it at close for escrow-enabled brands only; NULL for every
   // legacy-path cycle). Not read/written by any code in this unit.
   escrowReservation EscrowReservation?
+  // Pay stack 3: at most one maturity settlement per cycle, created inside
+  // closePayCycle's own transaction ONLY when the resolved cyclePayoutMode
+  // is MATURITY_WINDOW (NULL for CYCLE_ONLY cycles and every legacy cycle).
+  // See lib/pay-cycle-service.ts closePayCycle / computeMaturitySettlementDelta.
+  maturitySettlement PayCycleMaturitySettlement?
 
   @@unique([campaignId, periodStart])
   @@index([campaignId])
@@ -3106,6 +3143,96 @@ model PayCycleEntry {
 
   @@unique([payCycleId, creatorId])
   @@index([creatorId])
+}
+
+/**
+ * Pay stack 3 — cycle payout maturity window (net-new track; NEVER mutates
+ * close-time PayCycleEntry/Payment rows). Opened inside closePayCycle's own
+ * transaction, status PENDING, ONLY when the resolved cyclePayoutMode is
+ * MATURITY_WINDOW. `windowEndsAt` (= closedAt + resolved maturityWindowDays)
+ * is FROZEN at creation — a retroactive brand setting change only affects
+ * FUTURE cycles, never this one.
+ *
+ * Status machine:
+ *   PENDING  — window still open; nightly cron (worker) only WATCHES the
+ *              clock, never moves money.
+ *   READY    — windowEndsAt has passed and the cron computed+persisted the
+ *              delta snapshot below; waiting on the brand's confirm action.
+ *   SETTLED  — settleCycleMaturity ran: escrow gate passed (or the delta was
+ *              zero), PayCycleMaturityPayment rows exist, settledAt is set.
+ *   HELD     — settleCycleMaturity ran but the escrow gate found insufficient
+ *              availableCents: no reservation, no payment rows, retryable.
+ *   SKIPPED  — reserved for a future manual/administrative short-circuit;
+ *              not produced by any code path in this unit.
+ *
+ * `entriesJson`/`totalDeltaCents` are an IMMUTABLE audit snapshot the moment
+ * the delta was computed (mirrors PayCycleViewSnapshot.entries/totalOwed) —
+ * per-creator deltas are FLOORED at 0 (never negative; no clawback of
+ * close-time pay).
+ */
+model PayCycleMaturitySettlement {
+  id              String    @id @default(cuid())
+  payCycleId      String    @unique
+  windowEndsAt    DateTime
+  status          String    @default("PENDING")
+  settledAt       DateTime?
+  entriesJson     Json?
+  totalDeltaCents Int?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  payCycle          PayCycle                 @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  payments          PayCycleMaturityPayment[]
+  escrowReservation EscrowMaturityReservation?
+
+  @@index([status, windowEndsAt])
+}
+
+/**
+ * Pay stack 3 — the maturity-window equivalent of Payment, mirroring its
+ * shape (money columns, method/provider/status/referenceId, deleted-party
+ * identity snapshots). `originPayCycleId` is a PLAIN (non-unique) reference
+ * to the pay cycle this top-up belongs to — deliberately NOT
+ * `Payment.payCycleId`, whose partial unique index on (payCycleId,
+ * creatorId) would collide with the cycle's own close-time Payment row for
+ * the same creator.
+ */
+model PayCycleMaturityPayment {
+  id            String @id @default(cuid())
+  settlementId  String
+  // Plain FK, never unique — see the model doc comment.
+  originPayCycleId String
+  // Nullable + ON DELETE SET NULL, mirroring Payment's delete-preserves-payments
+  // convention: this is a financial record and must survive brand/creator delete.
+  brandId   String?
+  creatorId String?
+  amount    Decimal       @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
+  currency  String        @default("USD")
+  method    String? // PAYPAL | WISE | GUSTO | WIRE
+  provider  String? // PAYPAL | WISE | MANUAL
+  providerPayoutId String?
+  status    PaymentStatus @default(PENDING)
+  referenceId String?
+  failureReason String? @db.Text
+  approvedAt  DateTime?
+  sentAt      DateTime?
+  confirmedAt DateTime?
+  note        String? @db.Text
+  deletedBrandEmail   String?
+  deletedBrandName    String?
+  deletedCreatorEmail String?
+  deletedCreatorName  String?
+  createdAt DateTime @default(now())
+
+  settlement PayCycleMaturitySettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  brand      User?                      @relation("BrandMaturityPayments", fields: [brandId], references: [id], onDelete: SetNull)
+  creator    User?                      @relation("CreatorMaturityPayments", fields: [creatorId], references: [id], onDelete: SetNull)
+
+  @@index([settlementId])
+  @@index([originPayCycleId])
+  @@index([brandId])
+  @@index([creatorId])
+  @@index([status, createdAt])
 }
 
 model ConnectedPayoutAccount {
@@ -5681,6 +5808,20 @@ enum EscrowEntryType {
   PAYOUT_REVERSAL
   REFUND_TO_BRAND // escrow returned to brand (debit; available)
   ADJUSTMENT // audited manual correction (signed; available; createdById required)
+  // Pay stack 3 (cycle payout maturity window): the maturity-settlement
+  // counterparts of PAYOUT/PAYOUT_FEE/PAYOUT_REVERSAL above — SAME
+  // reserved-bucket semantics (debit/credit reservedCents), but drawn
+  // against an EscrowMaturityReservation (keyed by settlementId) instead of
+  // an EscrowReservation (keyed by payCycleId). Split into distinct enum
+  // values (rather than reusing PAYOUT/PAYOUT_FEE/PAYOUT_REVERSAL) so a
+  // ledger row's `type` alone tells you which reservation table it drew
+  // from — required for lib/escrow/ledger.ts's computeDerivedBalances to
+  // correctly fold BOTH reservation kinds into the SAME cached
+  // reservedCents/availableCents columns on EscrowAccount (they share the
+  // same real escrowed money pool) without conflating the two audit trails.
+  MATURITY_PAYOUT // maturity top-up paid to a creator (debit; reserved — requires an EscrowMaturityReservation)
+  MATURITY_PAYOUT_FEE // rail fee on a maturity payout (debit; reserved) — reserved for a future rail-fee estimator; unused by this unit
+  MATURITY_PAYOUT_REVERSAL // reverses a bounced MATURITY_PAYOUT/MATURITY_PAYOUT_FEE (credit; reserved) — reserved for a future unit; unused by this unit
 }
 
 enum EscrowReservationStatus {
@@ -5772,6 +5913,9 @@ model EscrowAccount {
   deposits     EscrowDeposit[]
   debts        EscrowBrandDebt[]
   proposals    EscrowAdjustmentProposal[]
+  // Pay stack 3: back-relation required by Prisma's relation validator —
+  // see EscrowMaturityReservation below.
+  maturityReservations EscrowMaturityReservation[]
 
   @@index([status])
 }
@@ -5916,6 +6060,43 @@ model EscrowReservationReleaseEvent {
   reservation EscrowReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
 
   @@index([reservationId])
+}
+
+/**
+ * Pay stack 3 — the maturity-settlement equivalent of EscrowReservation,
+ * PARALLEL to it (never sharing its table or unique constraint): a hold
+ * against EscrowAccount.availableCents for one PayCycleMaturitySettlement's
+ * computed top-up delta. Keyed by `settlementId` (NOT `payCycleId` — a cycle
+ * can have both a close-time EscrowReservation and, independently, a later
+ * EscrowMaturityReservation once its maturity window resolves).
+ *
+ * Reserve-then-settle is a SINGLE synchronous action here (the brand's
+ * maturity-settle confirm POST), unlike the multi-day/multi-tick main
+ * disbursement router — so this does not need EscrowReservation's own
+ * release-event idempotency table; a settlement only ever transitions
+ * PENDING/READY -> SETTLED once (settleCycleMaturity is itself idempotent on
+ * settlement.status). See lib/escrow/maturity-reservation.ts.
+ */
+model EscrowMaturityReservation {
+  id              String @id @default(cuid())
+  escrowAccountId String
+  brandId         String
+  settlementId    String @unique
+
+  amountCents   Int
+  consumedCents Int @default(0)
+  releasedCents Int @default(0)
+
+  status EscrowReservationStatus @default(OPEN)
+
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  account    EscrowAccount              @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
+  settlement PayCycleMaturitySettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+
+  @@index([escrowAccountId, status])
+  @@index([brandId])
 }
 
 /// Round-2 hardening (H4): a brand's outstanding receivable to Ripple — see

@@ -505,6 +505,18 @@ export function createFakePrisma() {
     },
   };
 
+  // Pay stack 3: computeDerivedBalances (lib/escrow/ledger.ts) unconditionally
+  // reads escrowMaturityReservation.findMany to fold maturity-settlement
+  // reservations into the SAME reservedCents replay as escrowReservation. No
+  // test in THIS suite exercises pay stack 3, so an always-empty result is
+  // exactly correct (a brand who has never touched a maturity settlement) —
+  // this exists purely so that read doesn't throw against the fake.
+  const escrowMaturityReservation = {
+    async findMany({ where: _where }: { where?: { escrowAccountId?: string } } = {}) {
+      return [] as { amountCents: number; consumedCents: number; releasedCents: number }[];
+    },
+  };
+
   // Named separately (rather than `typeof client` inline below) to avoid the
   // classic circular-self-reference TS error for an object literal whose own
   // method signature refers to the literal's own type.
@@ -515,6 +527,7 @@ export function createFakePrisma() {
     escrowReservationReleaseEvent: typeof escrowReservationReleaseEvent;
     escrowBrandDebt: typeof escrowBrandDebt;
     escrowAdjustmentProposal: typeof escrowAdjustmentProposal;
+    escrowMaturityReservation: typeof escrowMaturityReservation;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -526,6 +539,7 @@ export function createFakePrisma() {
     escrowReservationReleaseEvent,
     escrowBrandDebt,
     escrowAdjustmentProposal,
+    escrowMaturityReservation,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // The `options` (maxWait/timeout/isolationLevel — round 2, M6/M7) arg
       // is accepted and ignored: the fake is single-process/in-memory, so

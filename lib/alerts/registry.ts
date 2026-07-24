@@ -75,6 +75,19 @@ export const ALERT_SOURCES = {
   // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
   // mutates ledger state.
   CRON_ESCROW_RECONCILE: "cron/escrow-reconcile",
+  // Cycle payout maturity window — nightly sweep (worker/index.ts) that
+  // recomputes the delta for PENDING PayCycleMaturitySettlement rows whose
+  // windowEndsAt has passed and flips them to READY/SKIPPED. Read + persist
+  // only — never moves money.
+  CRON_MATURITY_SETTLEMENT: "cron/maturity-settlement",
+  // Cycle payout maturity window — the brand-confirm settle action itself
+  // (lib/pay-cycle-service.ts's settleCycleMaturity, called from
+  // app/api/brand/pay-cycles/[id]/maturity-settle). Mirrors ESCROW_CYCLE_CLOSE's
+  // role for closePayCycle: files the MATURITY_SETTLEMENT_HELD warning when the
+  // escrow gate can't cover the recomputed top-up. Distinct from the CRON_*
+  // source above because this fires from a synchronous, brand-triggered action,
+  // never from the nightly sweep.
+  PAY_CYCLE_MATURITY_SETTLE: "pay-cycle/maturity-settle",
   // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
@@ -300,6 +313,16 @@ export const ALERT_CODES = {
   // just bumps occurrenceCount, and a later sufficient retry lets the NEXT
   // distinct incident (a different cycle) file its own row.
   ESCROW_CYCLE_HELD: "ESCROW_CYCLE_HELD",
+  // Cycle payout maturity window — settleCycleMaturity's escrow gate
+  // (evaluateMaturitySettlementGate) found a positive owedCents that the
+  // brand's EscrowAccount can't cover (or the account is FROZEN / missing).
+  // The settlement stays in its pre-settle status (no PayCycleMaturityPayment
+  // rows minted, no money moves) so the brand can retry after funding.
+  // `context` carries { payCycleId, settlementId, brandId, owedCents,
+  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN, same
+  // dedupe/occurrenceCount shape as ESCROW_CYCLE_HELD, entity-scoped per
+  // settlement.
+  MATURITY_SETTLEMENT_HELD: "MATURITY_SETTLEMENT_HELD",
   // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
   // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
   // errorCode transfer.insufficient_funds). No money moved; the Payment is marked

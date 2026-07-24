@@ -106,9 +106,15 @@ describe("K-5: PURE READ — never a write-capable upsert/create", () => {
     expect(settings.payoutLaunchAllowlist).toEqual([]);
     // The NON-money fields keep their schema default surface for every other caller.
     expect(settings.maxFreeRefreshes).toBe(1);
-    expect(settings.viewFreezeDays).toBe(30);
+    // Pay stack 3: DEFAULT_VIEW_FREEZE_DAYS was bumped 30 → 14.
+    expect(settings.viewFreezeDays).toBe(14);
     expect(String(settings.brandSeatPriceUsd)).toBe("49");
     expect(settings.maintenanceMode).toBe(false);
+    // Pay stack 3: a missing row's cycle-payout-maturity fields fall back to
+    // the platform default (tracking window ends at cycle close; 14-day
+    // maturity window is only consulted when a campaign opts in).
+    expect(settings.cyclePayoutMode).toBe("CYCLE_ONLY");
+    expect(settings.maturityWindowDays).toBe(14);
     // CRITICAL: the absent row was NOT lazily written.
     expect(upsert).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();

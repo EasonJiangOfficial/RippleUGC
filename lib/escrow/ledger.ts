@@ -135,6 +135,22 @@ const RESERVED_BUCKET_TYPES: readonly EscrowEntryType[] = [
   "PAYOUT_FEE",
   "PAYOUT_REVERSAL",
 ];
+// Pay stack 3: the maturity-settlement counterparts of the 3 types above —
+// SAME reservedCents bucket (an EscrowMaturityReservation holds against the
+// same real escrowed money pool an EscrowReservation does), drawn against a
+// DIFFERENT reservation table (EscrowMaturityReservation, keyed by
+// settlementId). postLedgerEntryInTx below does NOT post these (they're
+// written by lib/escrow/maturity-reservation.ts's own parallel posting
+// function, mirroring the reservation-CREATE split for the same reason:
+// EscrowLedgerEntry carries no reservationId FK column to dispatch on
+// polymorphically) — but computeDerivedBalances MUST still replay them
+// here, since they mutate the SAME EscrowAccount.reservedCents/
+// availableCents cached columns this function reconstructs.
+const MATURITY_RESERVED_BUCKET_TYPES: readonly EscrowEntryType[] = [
+  "MATURITY_PAYOUT",
+  "MATURITY_PAYOUT_FEE",
+  "MATURITY_PAYOUT_REVERSAL",
+];
 
 export interface PostLedgerEntryInput {
   escrowAccountId: string;
@@ -491,7 +507,7 @@ async function computeDerivedBalances(
   escrowAccountId: string,
   currency: string,
 ): Promise<DerivedEscrowBalances> {
-  const [availableAgg, payoutAgg, reservations] = await Promise.all([
+  const [availableAgg, payoutAgg, reservations, maturityReservations] = await Promise.all([
     client.escrowLedgerEntry.aggregate({
       where: {
         escrowAccountId,
@@ -500,11 +516,16 @@ async function computeDerivedBalances(
       },
       _sum: { amountCents: true },
     }),
+    // Pay stack 3: fold the maturity-payout ledger types into the SAME
+    // aggregate as PAYOUT/PAYOUT_FEE/PAYOUT_REVERSAL — both kinds debit/
+    // credit the ONE shared reservedCents bucket on EscrowAccount.
     client.escrowLedgerEntry.aggregate({
       where: {
         escrowAccountId,
         currency,
-        type: { in: RESERVED_BUCKET_TYPES as EscrowEntryType[] },
+        type: {
+          in: [...RESERVED_BUCKET_TYPES, ...MATURITY_RESERVED_BUCKET_TYPES] as EscrowEntryType[],
+        },
       },
       _sum: { amountCents: true },
     }),
@@ -512,12 +533,23 @@ async function computeDerivedBalances(
       where: { escrowAccountId },
       select: { amountCents: true, consumedCents: true, releasedCents: true },
     }),
+    // Pay stack 3: EscrowMaturityReservation holds against the SAME real
+    // escrowed money pool (parallel table, keyed by settlementId instead of
+    // payCycleId) — its gross/consumed/released must replay into the
+    // IDENTICAL accumulators below, or every brand with an active maturity
+    // reservation would false-alarm the nightly reconciliation sweep
+    // (worker/escrow-reconcile.ts) the moment one exists.
+    client.escrowMaturityReservation.findMany({
+      where: { escrowAccountId },
+      select: { amountCents: true, consumedCents: true, releasedCents: true },
+    }),
   ]);
 
   const availableLedgerSum = availableAgg._sum.amountCents ?? 0;
-  // PAYOUT/PAYOUT_FEE are negative debits, PAYOUT_REVERSAL is a positive
-  // credit — the SIGNED sum is already net; negate for a plain "money that
-  // net left the reserved bucket via the ledger" total.
+  // PAYOUT/PAYOUT_FEE (and their maturity counterparts) are negative debits,
+  // PAYOUT_REVERSAL (and MATURITY_PAYOUT_REVERSAL) is a positive credit —
+  // the SIGNED sum is already net; negate for a plain "money that net left
+  // the reserved bucket via the ledger" total.
   const netPayoutSigned = payoutAgg._sum.amountCents ?? 0;
   const ledgerPayoutDebitCents = -netPayoutSigned;
 
@@ -525,6 +557,11 @@ async function computeDerivedBalances(
   let releasedSum = 0;
   let consumedSum = 0;
   for (const r of reservations) {
+    grossReserved += r.amountCents;
+    releasedSum += r.releasedCents;
+    consumedSum += r.consumedCents;
+  }
+  for (const r of maturityReservations) {
     grossReserved += r.amountCents;
     releasedSum += r.releasedCents;
     consumedSum += r.consumedCents;
