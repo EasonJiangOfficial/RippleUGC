@@ -15,9 +15,11 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 // ─── Hashtag discovery mock ─────────────────────────────────────────────────
-const { discoverTikTokMock, discoverInstagramMock } = vi.hoisted(() => ({
+// Instagram hashtag discovery (discoverInstagramByHashtag) was removed along
+// with the IPRoyal proxy it depended on — see lib/scrape/hashtag-discovery.ts's
+// module doc. ingestNiche is TikTok-only now.
+const { discoverTikTokMock } = vi.hoisted(() => ({
   discoverTikTokMock: vi.fn(),
-  discoverInstagramMock: vi.fn(),
 }));
 vi.mock("@/lib/scrape/hashtag-discovery", async () => {
   const actual = await vi.importActual<
@@ -26,7 +28,6 @@ vi.mock("@/lib/scrape/hashtag-discovery", async () => {
   return {
     ...actual,
     discoverTikTokByHashtag: discoverTikTokMock,
-    discoverInstagramByHashtag: discoverInstagramMock,
   };
 });
 
@@ -77,8 +78,7 @@ const sampleVideo = (id: string) => ({
 
 describe("ingestNiche", () => {
   it("creates new TrendVideos and appends metric samples", async () => {
-    discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
-    discoverInstagramMock.mockResolvedValue([sampleVideo("i1")]);
+    discoverTikTokMock.mockResolvedValue([sampleVideo("t1"), sampleVideo("t2")]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
@@ -92,7 +92,6 @@ describe("ingestNiche", () => {
 
   it("updates an existing TrendVideo and appends a fresh metric row", async () => {
     discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue({
       id: "existing",
       caption: "old",
@@ -112,7 +111,6 @@ describe("ingestNiche", () => {
   it("dedupes the same platform video discovered under multiple hashtags", async () => {
     // Same id returned every call → only ingested once.
     discoverTikTokMock.mockResolvedValue([sampleVideo("dup")]);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
@@ -121,14 +119,16 @@ describe("ingestNiche", () => {
     expect(result.created).toBe(1);
   });
 
-  it("records an error when a platform discovery fails but still ingests the other", async () => {
+  it("records an error and ingests nothing when TikTok discovery fails (TikTok is the only platform left)", async () => {
+    // Instagram hashtag discovery was removed along with the IPRoyal proxy
+    // it depended on, so TikTok is the sole discovery source — a TikTok
+    // failure now means the whole hashtag has nothing to ingest.
     discoverTikTokMock.mockRejectedValue(new Error("tiktok blocked"));
-    discoverInstagramMock.mockResolvedValue([sampleVideo("i1")]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
     const result = await ingestNiche("n1");
-    expect(result.created).toBe(1);
+    expect(result.created).toBe(0);
     expect(result.errors.some((e) => e.includes("TIKTOK"))).toBe(true);
   });
 
@@ -142,7 +142,6 @@ describe("ingestNiche", () => {
   it("respects the maxVideos cap", async () => {
     const many = Array.from({ length: 30 }, (_, i) => sampleVideo(`t${i}`));
     discoverTikTokMock.mockResolvedValue(many);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
@@ -153,7 +152,6 @@ describe("ingestNiche", () => {
   // ─── Thumbnail mirroring (Bug A) ──────────────────────────────────────────
   it("stores the DURABLE mirrored thumbnail url on a newly-created TrendVideo", async () => {
     discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
@@ -171,7 +169,6 @@ describe("ingestNiche", () => {
 
   it("stores the durable mirrored thumbnail url when updating an existing TrendVideo", async () => {
     discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue({
       id: "existing",
       caption: "old",
@@ -196,7 +193,6 @@ describe("ingestNiche", () => {
         "https://media.rippleugc.com/inspiration/example-videos/trend-TIKTOK-t1.jpg",
     };
     discoverTikTokMock.mockResolvedValue([durable]);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
@@ -214,7 +210,6 @@ describe("ingestNiche", () => {
     // failure (never throws). Simulate that contract here.
     mirrorThumbnailMock.mockImplementation(async (_key: string, url: string) => url);
     discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
-    discoverInstagramMock.mockResolvedValue([]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 

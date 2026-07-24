@@ -15,6 +15,15 @@
  * this card can actually connect this launch (PayPal payouts are blocked by
  * the same gate every launch — see launch-gate.ts — so the whole card's
  * on/off state tracks `gate.wiseAllowed`).
+ *
+ * Escrow epic (U5 follow-on): a brand whose escrow balance is enabled never
+ * needs to connect a payout provider at all — Ripple pays creators out of
+ * their funded balance. This card probes `GET /api/brand/escrow` (the SAME
+ * gate `app/brand/balance/page.tsx` checks: a 200 means enabled, a 404/403/
+ * error fails CLOSED to "not enabled") and, when enabled, swaps its ENTIRE
+ * body for `EscrowPointerCard` — a compact link to `/brand/balance` — before
+ * ever consulting `gate.wiseAllowed`. A legacy (non-escrow) brand's render
+ * path is completely untouched by this probe.
  */
 
 import {
@@ -50,6 +59,7 @@ import {
   presentationFor as stripeStatusPresentation,
   type FundingSourceResponse,
 } from "@/components/brand/ConnectBankCard";
+import { EscrowPointerCard } from "@/components/brand/EscrowPointerCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -140,6 +150,12 @@ export function PaymentIntegrationsCard({
   const [stripeSource, setStripeSource] = useState<FundingSourceResponse | null>(
     null,
   );
+  // Escrow gate: null = still checking, true = brand is escrow-enabled
+  // (render the pointer card instead), false = not enabled (legacy render
+  // path, unchanged). Fetched unconditionally — independent of
+  // `gate.wiseAllowed` — since escrow is a distinct per-brand flag from the
+  // Wise launch gate (see the file-header comment).
+  const [escrowEnabled, setEscrowEnabled] = useState<boolean | null>(null);
 
   // Kicks off the PayPal Partner Referral flow. On success the server returns
   // an `actionUrl` — we redirect the whole window so PayPal can host its
@@ -191,6 +207,27 @@ export function PaymentIntegrationsCard({
     loadIntegrations().finally(() => setIsLoading(false));
   }, [loadIntegrations]);
 
+  // Escrow gate probe — fires unconditionally on mount (not gated behind
+  // `gateOn`/isLoading), same "200 = enabled, 404/403/error = not enabled"
+  // contract `app/brand/balance/page.tsx`'s `fetchSummary` uses for the same
+  // `GET /api/brand/escrow` endpoint, so this card and the Balance page can
+  // never disagree about whether escrow is on for this brand.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/brand/escrow");
+        if (cancelled) return;
+        setEscrowEnabled(res.ok);
+      } catch {
+        if (!cancelled) setEscrowEnabled(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Fail-closed: an unresolved/missing/malformed gate never renders the
   // connect UI (and never throws — a stale caller/mock that predates the
   // `gate` field on this response must degrade to "not enabled", not crash
@@ -203,8 +240,11 @@ export function PaymentIntegrationsCard({
   // confirmed on, mirroring the existing Wise fetch's "no network call while
   // gated off" contract — same GET ConnectBankCard itself calls, so this
   // card never disagrees with it about connected/verifying/active/failed.
+  // Also waits for escrow to be confirmed OFF (`false`, not just falsy/null)
+  // — an escrow-enabled brand never renders this row at all (the pointer
+  // card replaces the whole body), so there is no point probing for it.
   useEffect(() => {
-    if (!gateOn) return;
+    if (!gateOn || escrowEnabled !== false) return;
     let cancelled = false;
     (async () => {
       try {
@@ -227,7 +267,7 @@ export function PaymentIntegrationsCard({
     return () => {
       cancelled = true;
     };
-  }, [gateOn]);
+  }, [gateOn, escrowEnabled]);
 
   // Default Connect/Manage handler for the Stripe row: scroll to the
   // page-level funding-source anchor if present. A parent that wires
@@ -316,7 +356,12 @@ export function PaymentIntegrationsCard({
     [toast],
   );
 
-  if (isLoading) {
+  // Waits on BOTH probes — the pre-existing integrations load AND the new
+  // escrow check — before committing to a final render, so an escrow-enabled
+  // brand never flashes the legacy connect UI while the escrow probe is
+  // still in flight. The spinner markup itself is UNCHANGED from before this
+  // probe existed.
+  if (isLoading || escrowEnabled === null) {
     return (
       <GlassCard>
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
@@ -330,6 +375,15 @@ export function PaymentIntegrationsCard({
         </div>
       </GlassCard>
     );
+  }
+
+  // Escrow-enabled: replace the ENTIRE card body with the compact pointer to
+  // the Balance page — takes priority over `gateOn` (a brand can be
+  // escrow-enabled independent of the Wise launch gate). Checked BEFORE
+  // `!gateOn` below so an escrow-enabled-but-not-Wise-allowlisted brand still
+  // gets the pointer, never the "automated payouts aren't enabled" copy.
+  if (escrowEnabled) {
+    return <EscrowPointerCard />;
   }
 
   if (!gateOn) {

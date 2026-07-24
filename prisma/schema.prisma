@@ -5766,11 +5766,11 @@ model EscrowAccount {
   brand        User                     @relation(fields: [brandId], references: [id], onDelete: Restrict)
   entries      EscrowLedgerEntry[]
   reservations EscrowReservation[]
-  debts        EscrowBrandDebt[]
   // U2 addition (see EscrowDeposit below): back-relation required by Prisma's
   // relation validator. Purely a schema-graph field — no DB column, no
   // migration impact on THIS table.
   deposits     EscrowDeposit[]
+  debts        EscrowBrandDebt[]
 
   @@index([status])
 }
