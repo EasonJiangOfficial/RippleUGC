@@ -210,4 +210,8 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "stripe-connect-payouts": "housekeeping",
   "wise-batch-payouts": "housekeeping",
   "referral-withdrawal-reconcile": "housekeeping",
+  "escrow-reconcile": "housekeeping",
+  "escrow-deposit-release": "housekeeping",
+  "escrow-disburse": "housekeeping",
+  "escrow-wise-reconcile": "housekeeping",
 };

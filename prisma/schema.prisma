@@ -5771,6 +5771,7 @@ model EscrowAccount {
   // migration impact on THIS table.
   deposits     EscrowDeposit[]
   debts        EscrowBrandDebt[]
+  proposals    EscrowAdjustmentProposal[]
 
   @@index([status])
 }
@@ -6060,4 +6061,63 @@ model EscrowDeposit {
   @@index([escrowAccountId, status])
   @@index([status])
   @@index([brandId, createdAt])
+}
+
+/// U6 fast-follow (H12, second half): the second-approver workflow for a
+/// manual adjustment the break-glass path (lib/escrow/adjust.ts) refuses to
+/// post directly — see lib/escrow/proposal.ts's file header for the full
+/// contract. PENDING until a DIFFERENT admin approves/rejects it (never the
+/// proposer) or it ages out (EXPIRED, detected lazily at resolution time —
+/// no cron; ESCROW_ADJUSTMENT_PROPOSAL_EXPIRY_HOURS, default 72h).
+enum EscrowAdjustmentProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+/// Two kinds of action share this one queue (additive beyond the literal
+/// "amountCents signed" shape — see lib/escrow/proposal.ts's file header):
+/// ADJUSTMENT posts a real ledger entry on approval; UNFREEZE (used when an
+/// account has outstandingDebtCents > 0) just flips status back ACTIVE, no
+/// balance change — amountCents stays 0 for this action.
+enum EscrowAdjustmentProposalAction {
+  ADJUSTMENT
+  UNFREEZE
+}
+
+/// U6 fast-follow (H12): see lib/escrow/proposal.ts. `approvedByUserId`
+/// records whichever admin RESOLVED the proposal — approved OR rejected (a
+/// deliberate single-column reuse rather than adding a second
+/// `rejectedByUserId`; `status` disambiguates which action it was).
+model EscrowAdjustmentProposal {
+  id              String @id @default(cuid())
+  escrowAccountId String
+  // Server-derived from account.brandId (mirrors every other escrow row's
+  // brandId — never caller-supplied).
+  brandId String
+
+  action EscrowAdjustmentProposalAction @default(ADJUSTMENT)
+
+  // SIGNED cents for an ADJUSTMENT proposal (mirrors EscrowLedgerEntry's own
+  // ADJUSTMENT sign rule); always 0 for an UNFREEZE proposal (no balance
+  // change — see lib/escrow/proposal.ts).
+  amountCents Int      @default(0)
+  reason      String   @db.Text
+
+  proposedByUserId String
+  approvedByUserId String?
+
+  status EscrowAdjustmentProposalStatus @default(PENDING)
+
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  // RESTRICT (C3/H6 pattern) — a proposal is part of the audit trail and
+  // must survive an EscrowAccount delete (no delete path exists yet).
+  account EscrowAccount @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
+
+  @@index([escrowAccountId, status])
+  @@index([brandId])
+  @@index([status, createdAt])
 }
