@@ -23,7 +23,7 @@
  * history/citation-loading logic renders without animation timing.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AskPanel, AnswerWithCitations } from "@/components/inspiration/AskPanel";
 import type { AskCitation } from "@/lib/inspiration/ask";
@@ -342,5 +342,136 @@ describe("AnswerWithCitations — markdown rendering", () => {
     );
     expect(container.querySelector("script")).toBeNull();
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
+  });
+});
+
+/**
+ * Copy bubble on fenced code blocks (2026-07-24) — script ideas from the
+ * generative tier come back as one fenced code block per script (see the
+ * "Script ideas" deliverable in lib/inspiration/ask.ts's generative system
+ * prompt). Every such block gets a small floating "Copy" pill; inline code
+ * (single backtick) never does.
+ */
+describe("AnswerWithCitations — code block copy bubble", () => {
+  afterEach(() => {
+    // Undo the clipboard stub some of these tests install directly on the
+    // real navigator object (Object.defineProperty, not vi.stubGlobal). The
+    // cast makes `clipboard` optional on this local type, so `delete` here
+    // needs no suppression (unlike the `document.execCommand` cleanup below,
+    // which deletes a non-optional built-in property).
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  });
+
+  it("renders exactly one copy bubble per fenced code block, and none for inline code", () => {
+    const markdown = [
+      "Use `inline code` for a quick reference.",
+      "",
+      "Here's a script idea:",
+      "",
+      "```",
+      "Hook: wait for it...",
+      "Beat: reveal",
+      "```",
+    ].join("\n");
+
+    render(<AnswerWithCitations text={markdown} citations={[]} />);
+
+    expect(screen.getAllByRole("button", { name: "Copy" })).toHaveLength(1);
+    expect(screen.getByText("inline code").tagName).toBe("CODE");
+  });
+
+  it("renders one bubble per script when multiple fenced blocks are present", () => {
+    const markdown = [
+      "```",
+      "Script one hook",
+      "```",
+      "",
+      "Some rationale in between.",
+      "",
+      "```",
+      "Script two hook",
+      "```",
+    ].join("\n");
+
+    render(<AnswerWithCitations text={markdown} citations={[]} />);
+    expect(screen.getAllByRole("button", { name: "Copy" })).toHaveLength(2);
+  });
+
+  it("copies the fenced block's exact raw text to the clipboard on click", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const script = "Hook: wait for it...\nBeat: reveal\nCTA: follow for more";
+    const markdown = ["Here's a script idea:", "", "```", script, "```"].join("\n");
+    render(<AnswerWithCitations text={markdown} citations={[]} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(script));
+  });
+
+  it("shows Copied after a click, then reverts to Copy after the reset delay", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    vi.useFakeTimers();
+    try {
+      render(
+        <AnswerWithCitations
+          text={["```", "one line hook", "```"].join("\n")}
+          citations={[]}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to the hidden-textarea copy path when navigator.clipboard is unavailable", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    // jsdom doesn't implement execCommand at all (unlike a real browser) —
+    // define it as a mock rather than vi.spyOn, which requires the property
+    // to already exist as a function.
+    const execCommandMock = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", {
+      value: execCommandMock,
+      writable: true,
+      configurable: true,
+    });
+
+    const script = "Fallback path hook";
+    render(
+      <AnswerWithCitations
+        text={["```", script, "```"].join("\n")}
+        citations={[]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
+    );
+    expect(execCommandMock).toHaveBeenCalledWith("copy");
+    // @ts-expect-error -- test cleanup of a test-only stub
+    delete document.execCommand;
   });
 });

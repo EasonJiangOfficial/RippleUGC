@@ -22,6 +22,8 @@ import {
   Trash2,
   X,
   ChevronDown,
+  Copy,
+  Check,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -829,6 +831,108 @@ function withCitations(
 }
 
 /**
+ * Recursively collect the literal text of a hast node tree — used to pull a
+ * fenced code block's raw text out for the copy bubble. Reads straight from
+ * the node react-markdown hands the `pre` component (passNode is on by
+ * default — see react-markdown/lib/index.js), not the rendered React output,
+ * so it works whether or not the fence carries a `language-*` tag and is
+ * robust to any future rehype plugin splitting the text into multiple nodes
+ * (e.g. syntax highlighting): it just concatenates every text leaf found.
+ */
+function hastText(node: unknown): string {
+  if (node == null || typeof node !== "object") return "";
+  const n = node as { type?: string; value?: unknown; children?: unknown[] };
+  if (n.type === "text" && typeof n.value === "string") return n.value;
+  if (Array.isArray(n.children)) return n.children.map(hastText).join("");
+  return "";
+}
+
+/**
+ * Copy `text` to the clipboard. Prefers the async Clipboard API; falls back
+ * to the classic hidden-textarea + `execCommand("copy")` trick for browsers
+ * or contexts (e.g. non-HTTPS, permission-denied) where `navigator.clipboard`
+ * is unavailable or rejects. Returns whether the copy actually succeeded so
+ * the caller can decide whether to show "Copied".
+ */
+async function copyPlainText(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to the legacy fallback below.
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** How long the "Copied" state shows before reverting to "Copy". */
+const COPY_RESET_MS = 2000;
+
+/**
+ * Floating "Copy" pill rendered top-right of every fenced code block (see
+ * the `pre` override in `citationComponents`) — one click copies the whole
+ * block's raw text, flips to "Copied" for `COPY_RESET_MS`, then reverts.
+ * Absolutely positioned inside the block's `relative` wrapper; the `pre`
+ * element reserves matching right-padding so the pill never overlaps a
+ * short one-line script.
+ */
+function CodeBlockCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const resetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimeoutRef.current) clearTimeout(resetTimeoutRef.current);
+    };
+  }, []);
+
+  async function handleClick() {
+    const ok = await copyPlainText(text);
+    if (!ok) return;
+    setCopied(true);
+    if (resetTimeoutRef.current) clearTimeout(resetTimeoutRef.current);
+    resetTimeoutRef.current = setTimeout(() => setCopied(false), COPY_RESET_MS);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-themed surface-card px-2 py-0.5 text-[10px] font-medium text-themed-muted shadow-sm transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3" aria-hidden />
+          Copied
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3" aria-hidden />
+          Copy
+        </>
+      )}
+    </button>
+  );
+}
+
+/**
  * react-markdown `components` overrides: styles every markdown construct to
  * match the existing answer-bubble type scale (no @tailwindcss/typography
  * plugin in this repo, so each tag gets its own Tailwind utility classes),
@@ -919,11 +1023,26 @@ function citationComponents(
         </code>
       );
     },
-    pre: ({ children }) => (
-      <pre className="mb-2 overflow-x-auto rounded-lg surface-card border border-themed px-3 py-2 last:mb-0">
-        {children}
-      </pre>
-    ),
+    pre: ({ children, node }) => {
+      // Raw block text for the copy bubble, read from the untouched hast
+      // node (not the rendered `children`) — see `hastText`'s docstring for
+      // why. mdast-util-to-hast always appends exactly one trailing "\n" to
+      // a code block's text value (its `handlers/code.js` — a rendering
+      // convention, not part of what the model actually wrote), so strip
+      // one to copy the script's real raw text, not text+"\n". Reserving
+      // `pr-14` on the <pre> itself (not just the button's own position) is
+      // what keeps the pill from overlapping a short, single-line script:
+      // the block's own right padding leaves it room.
+      const codeText = hastText(node).replace(/\n$/, "");
+      return (
+        <div className="relative mb-2 last:mb-0">
+          <pre className="overflow-x-auto rounded-lg surface-card border border-themed px-3 py-2 pr-14">
+            {children}
+          </pre>
+          {codeText.length > 0 && <CodeBlockCopyButton text={codeText} />}
+        </div>
+      );
+    },
     table: ({ children }) => (
       <div className="mb-2 overflow-x-auto last:mb-0">
         <table className="w-full border-collapse text-left text-sm">{children}</table>

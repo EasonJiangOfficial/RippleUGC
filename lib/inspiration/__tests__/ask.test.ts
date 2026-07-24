@@ -259,6 +259,32 @@ describe("buildAskSystemPrompt", () => {
       expect(prompt).toMatch(/always when video links were pasted/i);
     });
 
+    describe("script ideas — one complete script per fenced code block (2026-07-24 — copy bubble)", () => {
+      it("instructs putting each complete script in its own fenced code block", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/own fenced code block/i);
+        expect(prompt).toMatch(/triple backticks/i);
+      });
+
+      it("instructs script-only content inside the fence, no meta-commentary or citations", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/only the script content itself/i);
+        expect(prompt).toMatch(/no meta-commentary, beat labels, or citations/i);
+        expect(prompt).toMatch(/outside the fence/i);
+      });
+
+      it("instructs a separate fence per script when multiple ideas are given", () => {
+        const prompt = buildAskSystemPrompt("generative");
+        expect(prompt).toMatch(/own separate fenced block/i);
+        expect(prompt).toMatch(/never combine two scripts in one fence/i);
+      });
+
+      it("does not require fenced scripts on the lookup tier (no web/markdown deliverables there)", () => {
+        const prompt = buildAskSystemPrompt("lookup");
+        expect(prompt).not.toMatch(/own fenced code block/i);
+      });
+    });
+
     it("generative prompt allows markdown; the no-markdown rule is lookup-only", () => {
       const generative = buildAskSystemPrompt("generative");
       expect(generative).toMatch(/may use markdown/i);

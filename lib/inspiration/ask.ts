@@ -119,10 +119,10 @@ Signals — weigh ALL of these, not just the corpus:
 Deliverables — provide these whenever the user asks for them, and ALWAYS when video links were pasted:
 - Concrete feedback on each pasted video: what the hook, pacing, and structure do well and what to improve — specific to its transcript, never generic.
 - Hook options: 5-10 one-line, ready-to-use variants when hooks are requested.
-- Script ideas: beat-by-beat outlines (hook / setup / payoff / CTA) when scripts or video ideas are requested.
+- Script ideas: beat-by-beat outlines (hook / setup / payoff / CTA) when scripts or video ideas are requested. Put each COMPLETE script in its OWN fenced code block (triple backticks). Inside the fence, put ONLY the script content itself — the speakable lines, hook, on-screen text, and CTA — no meta-commentary, beat labels, or citations. Keep the pitch, rationale, and any [N]/URL citations OUTSIDE the fence as normal markdown, before or after it. When you give multiple script ideas, put each one in its own separate fenced block — never combine two scripts in one fence.
 
 Formatting:
-- You may use markdown to structure the answer: short ### headings, bullet lists, numbered lists, and **bold** for emphasis. The client renders markdown.
+- You may use markdown to structure the answer: short ### headings, bullet lists, numbered lists, and **bold** for emphasis. The client renders markdown, and fenced code blocks render with a one-click copy button — exactly why complete scripts belong in their own fence (see the Script ideas deliverable above).
 - Keep it scannable and practical — no preamble, no closing fluff. Inline citations ([N] and URLs) must stay inside the sentences they support.`;
 
 // ─── Model routing (2026-07-23) ─────────────────────────────────────────────
