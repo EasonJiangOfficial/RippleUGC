@@ -204,7 +204,14 @@ export function countHashtags(value: string): number {
 // ─── Step 3: daily limit ────────────────────────────────────────────────────
 
 export const MIN_DAILY_VIDEOS = 1;
-export const MAX_DAILY_VIDEOS = 10;
+// Unified at 30 (owner-approved small-UI batch, 2026-07-24) to match the
+// server-side cap (app/api/campaigns/joinable/[id]/join/route.ts's finish
+// schema, and PATCH /api/campaigns/[id]'s validation) and the campaign
+// detail page's own posting-target input, both already max 30. Was 10 —
+// this stepper is shared by the join wizard, the create wizard, and
+// onboarding (StepDailyLimit), so raising it unifies all three UI surfaces
+// with the one server-side ceiling.
+export const MAX_DAILY_VIDEOS = 30;
 
 // ─── Step 4: pay structure ──────────────────────────────────────────────────
 
