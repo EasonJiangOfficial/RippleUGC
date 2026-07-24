@@ -26,12 +26,16 @@ import {
   postLedgerEntry,
   postLedgerEntryInTx,
 } from "@/lib/escrow/ledger";
-import { createEscrowReservationInTx } from "@/lib/escrow/reservation";
+import { createEscrowReservationInTx, releaseEscrowReservationInTx } from "@/lib/escrow/reservation";
 import {
   EscrowAccountFrozenError,
+  EscrowConsumptionMismatchError,
   EscrowInvariantViolationError,
+  IdempotencyPayloadMismatchError,
   InsufficientEscrowError,
   InvalidLedgerEntryError,
+  ReservationAccountMismatchError,
+  ReservationReversalExceedsConsumedError,
   StaleEscrowVersionError,
 } from "@/lib/escrow/errors";
 
@@ -51,15 +55,17 @@ describe("postLedgerEntry — DEPOSIT / fees / available bucket", () => {
     const account = await seedAccount();
     const { entry, account: after, duplicate } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 10_000,
       idempotencyKey: "dep:1",
     });
     expect(duplicate).toBe(false);
     expect(entry.balanceAfterCents).toBe(10_000);
+    // brandId is server-derived (M4) — never caller-supplied.
+    expect(entry.brandId).toBe(account.brandId);
+    expect(entry.providerEnvironment).toBe("LIVE");
     expect(after.availableCents).toBe(10_000);
-    expect(after.lifetimeDepositedCents).toBe(10_000);
+    expect(after.lifetimeDepositedCents).toBe(BigInt(10_000));
     expect(after.version).toBe(1);
   });
 
@@ -67,21 +73,19 @@ describe("postLedgerEntry — DEPOSIT / fees / available bucket", () => {
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 10_000,
       idempotencyKey: "dep:1",
     });
     const { account: after } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT_FEE",
       amountCents: -80,
       idempotencyKey: "dep-fee:1",
     });
     expect(after.availableCents).toBe(9_920);
     // Fee entries never touch the lifetime-deposited rollup.
-    expect(after.lifetimeDepositedCents).toBe(10_000);
+    expect(after.lifetimeDepositedCents).toBe(BigInt(10_000));
   });
 
   it("rejects a DEPOSIT posted with a non-positive amount", async () => {
@@ -89,7 +93,6 @@ describe("postLedgerEntry — DEPOSIT / fees / available bucket", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "DEPOSIT",
         amountCents: -1,
         idempotencyKey: "bad:1",
@@ -102,7 +105,6 @@ describe("postLedgerEntry — DEPOSIT / fees / available bucket", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "DEPOSIT_FEE",
         amountCents: 5,
         idempotencyKey: "bad:2",
@@ -115,7 +117,6 @@ describe("postLedgerEntry — DEPOSIT / fees / available bucket", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "DEPOSIT",
         amountCents: 0,
         idempotencyKey: "bad:3",
@@ -124,12 +125,38 @@ describe("postLedgerEntry — DEPOSIT / fees / available bucket", () => {
   });
 });
 
+describe("postLedgerEntry — currency guard (round 2, M9)", () => {
+  it("rejects an entry whose currency diverges from the account's", async () => {
+    const account = await seedAccount();
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "DEPOSIT",
+        amountCents: 100,
+        currency: "EUR",
+        idempotencyKey: "bad-currency",
+      }),
+    ).rejects.toThrow(InvalidLedgerEntryError);
+    expect(fp.ledgerEntries.size).toBe(0);
+  });
+
+  it("defaults to the account's currency when omitted", async () => {
+    const account = await seedAccount();
+    const { entry } = await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 100,
+      idempotencyKey: "default-currency",
+    });
+    expect(entry.currency).toBe("USD");
+  });
+});
+
 describe("postLedgerEntry — idempotent double-post", () => {
   it("a retried DEPOSIT with the same idempotencyKey is a no-op ack (bucket unchanged)", async () => {
     const account = await seedAccount();
     const input = {
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT" as const,
       amountCents: 5_000,
       idempotencyKey: "dep:replay",
@@ -151,7 +178,6 @@ describe("postLedgerEntry — idempotent double-post", () => {
     const b = await seedAccount("brand_b");
     await postLedgerEntry({
       escrowAccountId: a.id,
-      brandId: a.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "shared-key",
@@ -159,12 +185,39 @@ describe("postLedgerEntry — idempotent double-post", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: b.id,
-        brandId: b.brandId,
         type: "DEPOSIT",
         amountCents: 1_000,
         idempotencyKey: "shared-key",
       }),
     ).rejects.toThrow(InvalidLedgerEntryError);
+  });
+
+  it("round 2 (M3): a replayed key with a DIFFERENT payload throws IdempotencyPayloadMismatchError, never a stale duplicate", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "reused-key",
+    });
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "DEPOSIT",
+        amountCents: 2_000, // different amount, same key
+        idempotencyKey: "reused-key",
+      }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "ADJUSTMENT", // different type, same key
+        amountCents: 1_000,
+        idempotencyKey: "reused-key",
+        createdById: "admin_1",
+      }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
   });
 });
 
@@ -174,7 +227,6 @@ describe("postLedgerEntry — concurrent posting (interactive tx semantics + ver
     const spy = vi.spyOn(fp.client, "$transaction");
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 100,
       idempotencyKey: "tx-check",
@@ -187,7 +239,6 @@ describe("postLedgerEntry — concurrent posting (interactive tx semantics + ver
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 10_000,
       idempotencyKey: "seed-deposit",
@@ -207,7 +258,6 @@ describe("postLedgerEntry — concurrent posting (interactive tx semantics + ver
         hooked = true;
         await postLedgerEntryInTx(fp.tx, {
           escrowAccountId: account.id,
-          brandId: account.brandId,
           type: "ADJUSTMENT",
           amountCents: 500,
           idempotencyKey: "racer-B",
@@ -220,7 +270,6 @@ describe("postLedgerEntry — concurrent posting (interactive tx semantics + ver
     await expect(
       postLedgerEntryInTx(fp.tx, {
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "ADJUSTMENT",
         amountCents: -200,
         idempotencyKey: "racer-A",
@@ -241,7 +290,6 @@ describe("postLedgerEntry — negative-balance rejection", () => {
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "seed",
@@ -249,7 +297,6 @@ describe("postLedgerEntry — negative-balance rejection", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "REFUND_TO_BRAND",
         amountCents: -1_001,
         idempotencyKey: "over-refund",
@@ -266,7 +313,6 @@ describe("postLedgerEntry — negative-balance rejection", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "ADJUSTMENT",
         amountCents: -1,
         idempotencyKey: "adj-over",
@@ -279,21 +325,18 @@ describe("postLedgerEntry — negative-balance rejection", () => {
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "seed",
     });
     const reservation = await createEscrowReservationInTx(fp.tx, {
       escrowAccountId: account.id,
-      brandId: account.brandId,
       payCycleId: "cycle_1",
       amountCents: 500,
     });
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "PAYOUT",
         amountCents: -501,
         idempotencyKey: "payout-over",
@@ -309,7 +352,6 @@ describe("postLedgerEntry — ADJUSTMENT signed both ways", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "ADJUSTMENT",
         amountCents: 250,
         idempotencyKey: "adj-no-actor",
@@ -318,7 +360,6 @@ describe("postLedgerEntry — ADJUSTMENT signed both ways", () => {
 
     const { account: after } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "ADJUSTMENT",
       amountCents: 250,
       idempotencyKey: "adj-credit",
@@ -332,14 +373,12 @@ describe("postLedgerEntry — ADJUSTMENT signed both ways", () => {
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "seed",
     });
     const { account: after } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "ADJUSTMENT",
       amountCents: -300,
       idempotencyKey: "adj-debit",
@@ -357,7 +396,6 @@ describe("postLedgerEntry — ADJUSTMENT signed both ways", () => {
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "DEPOSIT",
         amountCents: 100,
         idempotencyKey: "frozen-deposit",
@@ -366,7 +404,6 @@ describe("postLedgerEntry — ADJUSTMENT signed both ways", () => {
 
     const { account: after } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "ADJUSTMENT",
       amountCents: 100,
       idempotencyKey: "frozen-adjustment",
@@ -381,14 +418,12 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "seed",
     });
     const reservation = await createEscrowReservationInTx(fp.tx, {
       escrowAccountId: account.id,
-      brandId: account.brandId,
       payCycleId: "cycle_1",
       amountCents: 400,
     });
@@ -398,7 +433,6 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
 
     const { entry, account: afterPayout } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "PAYOUT",
       amountCents: -150,
       idempotencyKey: "payout:creator1",
@@ -410,7 +444,7 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
     expect(afterPayout.availableCents).toBe(600); // unchanged
     expect(afterPayout.reservedCents).toBe(250); // 400 - 150
     expect(entry.balanceAfterCents).toBe(250); // the AFFECTED bucket (reserved)
-    expect(afterPayout.lifetimePaidOutCents).toBe(150);
+    expect(afterPayout.lifetimePaidOutCents).toBe(BigInt(150));
 
     const updatedReservation = await fp.client.escrowReservation.findUnique({
       where: { id: reservation.id },
@@ -424,7 +458,6 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "PAYOUT",
         amountCents: -10,
         idempotencyKey: "payout-no-resv",
@@ -434,7 +467,6 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
     await expect(
       postLedgerEntry({
         escrowAccountId: account.id,
-        brandId: account.brandId,
         type: "DEPOSIT",
         amountCents: 10,
         idempotencyKey: "deposit-with-resv",
@@ -447,20 +479,17 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "seed",
     });
     const reservation = await createEscrowReservationInTx(fp.tx, {
       escrowAccountId: account.id,
-      brandId: account.brandId,
       payCycleId: "cycle_1",
       amountCents: 200,
     });
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "PAYOUT",
       amountCents: -190,
       idempotencyKey: "payout:1",
@@ -468,19 +497,235 @@ describe("postLedgerEntry — PAYOUT / PAYOUT_FEE draw from reservedCents, not a
     });
     const { account: after } = await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "PAYOUT_FEE",
       amountCents: -10,
       idempotencyKey: "payout-fee:1",
       reservationId: reservation.id,
     });
     expect(after.reservedCents).toBe(0);
-    expect(after.lifetimePaidOutCents).toBe(200);
+    expect(after.lifetimePaidOutCents).toBe(BigInt(200));
     const finalReservation = await fp.client.escrowReservation.findUnique({
       where: { id: reservation.id },
     });
     expect(finalReservation!.status).toBe("CONSUMED");
     expect(finalReservation!.resolvedAt).not.toBeNull();
+  });
+
+  it("round 1 (C2): rejects a PAYOUT whose reservation belongs to a DIFFERENT account", async () => {
+    const a = await seedAccount("brand_a");
+    const b = await seedAccount("brand_b");
+    await postLedgerEntry({
+      escrowAccountId: a.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "seed-a",
+    });
+    const reservationOnA = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: a.id,
+      payCycleId: "cycle_a",
+      amountCents: 500,
+    });
+    await postLedgerEntry({
+      escrowAccountId: b.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "seed-b",
+    });
+
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: b.id, // claims to be B...
+        type: "PAYOUT",
+        amountCents: -100,
+        idempotencyKey: "cross-account-payout",
+        reservationId: reservationOnA.id, // ...but the reservation is A's
+      }),
+    ).rejects.toThrow(ReservationAccountMismatchError);
+
+    // Neither account's reservedCents moved.
+    const freshA = await fp.client.escrowAccount.findUnique({ where: { id: a.id } });
+    const freshB = await fp.client.escrowAccount.findUnique({ where: { id: b.id } });
+    expect(freshA!.reservedCents).toBe(500);
+    expect(freshB!.reservedCents).toBe(0);
+  });
+});
+
+describe("postLedgerEntry — PAYOUT_REVERSAL (round 2, H1: reopen/un-consume)", () => {
+  it("reverses a fully CONSUMED reservation back to OPEN and credits reservedCents", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "seed",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 300,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -300,
+      idempotencyKey: "payout:1",
+      reservationId: reservation.id,
+    });
+    const consumed = await fp.client.escrowReservation.findUnique({ where: { id: reservation.id } });
+    expect(consumed!.status).toBe("CONSUMED");
+
+    const { entry, account: afterReversal } = await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT_REVERSAL",
+      amountCents: 300,
+      idempotencyKey: "reversal:payout:1",
+      reservationId: reservation.id,
+      refType: "PAYOUT_TRANSFER",
+      refId: "transfer_1",
+    });
+    expect(entry.amountCents).toBe(300);
+    expect(afterReversal.reservedCents).toBe(300);
+    expect(afterReversal.lifetimePaidOutCents).toBe(BigInt(0)); // net zero after full reversal
+
+    const reopened = await fp.client.escrowReservation.findUnique({ where: { id: reservation.id } });
+    expect(reopened!.status).toBe("OPEN");
+    expect(reopened!.consumedCents).toBe(0);
+    expect(reopened!.resolvedAt).toBeNull();
+
+    // The reopened reservation can be consumed again (a retry through the
+    // SAME reservation — the whole point of H1).
+    const retried = await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -300,
+      idempotencyKey: "payout:1-retry",
+      reservationId: reservation.id,
+    });
+    expect(retried.account.reservedCents).toBe(0);
+  });
+
+  it("supports a PARTIAL reversal, staying OPEN with the un-reversed portion still consumed", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "seed",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 500,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -500,
+      idempotencyKey: "payout:1",
+      reservationId: reservation.id,
+    });
+    const { account: after } = await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT_REVERSAL",
+      amountCents: 200,
+      idempotencyKey: "reversal:partial",
+      reservationId: reservation.id,
+    });
+    expect(after.reservedCents).toBe(200);
+    const reservationAfter = await fp.client.escrowReservation.findUnique({
+      where: { id: reservation.id },
+    });
+    expect(reservationAfter!.status).toBe("OPEN");
+    expect(reservationAfter!.consumedCents).toBe(300);
+  });
+
+  it("rejects reversing more than was ever consumed", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "seed",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 300,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -100,
+      idempotencyKey: "payout:1",
+      reservationId: reservation.id,
+    });
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "PAYOUT_REVERSAL",
+        amountCents: 101,
+        idempotencyKey: "reversal:too-much",
+        reservationId: reservation.id,
+      }),
+    ).rejects.toThrow(ReservationReversalExceedsConsumedError);
+  });
+
+  it("rejects a non-positive PAYOUT_REVERSAL amount", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 100,
+      idempotencyKey: "seed",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 100,
+    });
+    await expect(
+      postLedgerEntry({
+        escrowAccountId: account.id,
+        type: "PAYOUT_REVERSAL",
+        amountCents: -1,
+        idempotencyKey: "bad-reversal",
+        reservationId: reservation.id,
+      }),
+    ).rejects.toThrow(InvalidLedgerEntryError);
+  });
+
+  it("is idempotent — a redelivered reversal webhook with the same key is a no-op", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "seed",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 300,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -300,
+      idempotencyKey: "payout:1",
+      reservationId: reservation.id,
+    });
+    const input = {
+      escrowAccountId: account.id,
+      type: "PAYOUT_REVERSAL" as const,
+      amountCents: 300,
+      idempotencyKey: "reversal:1",
+      reservationId: reservation.id,
+    };
+    const first = await postLedgerEntry(input);
+    const second = await postLedgerEntry(input);
+    expect(first.duplicate).toBe(false);
+    expect(second.duplicate).toBe(true);
+    expect(second.account.reservedCents).toBe(300); // not double-credited
   });
 });
 
@@ -489,27 +734,23 @@ describe("deriveEscrowBalances / assertEscrowInvariant — derive-vs-cache", () 
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 10_000,
       idempotencyKey: "d1",
     });
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT_FEE",
       amountCents: -80,
       idempotencyKey: "f1",
     });
     const reservation = await createEscrowReservationInTx(fp.tx, {
       escrowAccountId: account.id,
-      brandId: account.brandId,
       payCycleId: "cycle_1",
       amountCents: 3_000,
     });
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "PAYOUT",
       amountCents: -2_000,
       idempotencyKey: "p1",
@@ -518,14 +759,14 @@ describe("deriveEscrowBalances / assertEscrowInvariant — derive-vs-cache", () 
 
     const derivedMidway = await deriveEscrowBalances(account.id, fp.tx);
     const cachedMidway = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
-    expect(derivedMidway).toEqual({
-      availableCents: cachedMidway!.availableCents,
-      reservedCents: cachedMidway!.reservedCents,
-    });
+    expect(derivedMidway.availableCents).toEqual(cachedMidway!.availableCents);
+    expect(derivedMidway.reservedCents).toEqual(cachedMidway!.reservedCents);
 
     // Release the remaining 1,000c of the reservation back to available.
-    const { releaseEscrowReservationInTx } = await import("@/lib/escrow/reservation");
-    await releaseEscrowReservationInTx(fp.tx, { reservationId: reservation.id });
+    await releaseEscrowReservationInTx(fp.tx, {
+      reservationId: reservation.id,
+      idempotencyKey: "release:1",
+    });
 
     const derivedFinal = await assertEscrowInvariant(account.id, fp.tx);
     const cachedFinal = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
@@ -535,11 +776,43 @@ describe("deriveEscrowBalances / assertEscrowInvariant — derive-vs-cache", () 
     expect(cachedFinal!.reservedCents).toBe(0);
   });
 
+  it("still holds after a PAYOUT_REVERSAL (round 2, H1)", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "d1",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 500,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -400,
+      idempotencyKey: "p1",
+      reservationId: reservation.id,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT_REVERSAL",
+      amountCents: 150,
+      idempotencyKey: "r1",
+      reservationId: reservation.id,
+    });
+    const derived = await assertEscrowInvariant(account.id, fp.tx);
+    const cached = await fp.client.escrowAccount.findUnique({ where: { id: account.id } });
+    expect(derived.availableCents).toBe(cached!.availableCents);
+    expect(derived.reservedCents).toBe(cached!.reservedCents);
+  });
+
   it("throws EscrowInvariantViolationError when the cache has drifted from history", async () => {
     const account = await seedAccount();
     await postLedgerEntry({
       escrowAccountId: account.id,
-      brandId: account.brandId,
       type: "DEPOSIT",
       amountCents: 1_000,
       idempotencyKey: "d1",
@@ -554,9 +827,68 @@ describe("deriveEscrowBalances / assertEscrowInvariant — derive-vs-cache", () 
     );
   });
 
+  it("round 2 (C1a): throws EscrowConsumptionMismatchError when a reservation's consumedCents diverges from the ledger's net payout total", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 1_000,
+      idempotencyKey: "d1",
+    });
+    const reservation = await createEscrowReservationInTx(fp.tx, {
+      escrowAccountId: account.id,
+      payCycleId: "cycle_1",
+      amountCents: 500,
+    });
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "PAYOUT",
+      amountCents: -300,
+      idempotencyKey: "p1",
+      reservationId: reservation.id,
+    });
+    // Directly corrupt consumedCents WITHOUT a matching ledger entry — the
+    // exact bypass class this cross-check exists to catch. Also move the
+    // account's cached reservedCents by the SAME delta so the plain
+    // available/reserved cache-vs-derived check STAYS green (both sides
+    // agree reservedCents is now 150) — isolating this to ONLY the
+    // consumption cross-check, which compares against the LEDGER (still
+    // only ever debited 300, never 350).
+    await fp.client.escrowReservation.updateMany({
+      where: { id: reservation.id, status: "OPEN" },
+      data: { consumedCents: 350 },
+    });
+    await fp.client.escrowAccount.updateMany({
+      where: { id: account.id },
+      data: { reservedCents: 150 }, // 500 - 0(released) - 350(consumed) = 150
+    });
+    await expect(assertEscrowInvariant(account.id, fp.tx)).rejects.toThrow(
+      EscrowConsumptionMismatchError,
+    );
+  });
+
   it("derives zero balances for a freshly created account with no history", async () => {
     const account = await seedAccount();
     const derived = await deriveEscrowBalances(account.id, fp.tx);
-    expect(derived).toEqual({ availableCents: 0, reservedCents: 0 });
+    expect(derived.availableCents).toBe(0);
+    expect(derived.reservedCents).toBe(0);
+  });
+
+  it("round 2 (M7): the stand-alone entrypoint (no explicit client) opens its own RepeatableRead transaction under the account's lock", async () => {
+    const account = await seedAccount();
+    await postLedgerEntry({
+      escrowAccountId: account.id,
+      type: "DEPOSIT",
+      amountCents: 500,
+      idempotencyKey: "d1",
+    });
+    const spy = vi.spyOn(fp.client, "$transaction");
+    const derived = await assertEscrowInvariant(account.id); // no second arg
+    expect(derived.availableCents).toBe(500);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [, options] = spy.mock.calls[0];
+    expect((options as { isolationLevel?: string } | undefined)?.isolationLevel).toBe(
+      "RepeatableRead",
+    );
   });
 });
