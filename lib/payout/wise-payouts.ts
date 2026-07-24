@@ -488,15 +488,31 @@ export interface SendWisePayoutOptions {
 }
 
 /**
- * Executes the full Wise payout flow for a given Payment.
- *
- * Never throws. Returns a structured result. On "quote expired" errors during
- * transfer creation, the quote is regenerated once and the transfer is retried.
+ * Escrow epic (U4) — the credential shape a caller supplies directly instead
+ * of the brand's own `PaymentIntegration` row. Used by the escrow
+ * disbursement router (lib/escrow/disburse.ts) to send from RIPPLE'S OWN
+ * Wise Business profile (lib/payout/platform-credentials.ts) rather than a
+ * brand's connected Wise account.
  */
-export async function sendWisePayout(
-  brandId: string,
+export interface WiseCredentials {
+  token: string;
+  profileId: number;
+  live: boolean;
+}
+
+/**
+ * Core payout flow, parameterized on ALREADY-RESOLVED credentials. Shared by
+ * both `sendWisePayout` (brand's own integration, looked up by brandId) and
+ * `sendWisePayoutWithCredentials` (escrow router, Ripple's own platform
+ * credentials) — the ONLY difference between a brand-scoped send and an
+ * escrow platform send is WHERE the token/profileId/live came from; every
+ * other step (recipient/quote/transfer/fund, quote-expiry retry, the
+ * onTransferCreated/beforeFund hooks) is identical.
+ */
+async function sendWisePayoutCore(
+  creds: WiseCredentials,
   input: WisePayoutInput,
-  opts: SendWisePayoutOptions = {},
+  opts: SendWisePayoutOptions,
 ): Promise<WisePayoutResult> {
   try {
     // Spec 6 (invariant 3, S3): USD-only. Reject a non-USD currency BEFORE any provider
@@ -510,10 +526,7 @@ export async function sendWisePayout(
       };
     }
 
-    const loaded = await loadWiseIntegration(brandId);
-    if (!loaded.ok) return { ok: false, error: loaded.error };
-
-    const { token, profileId, live } = loaded.value;
+    const { token, profileId, live } = creds;
     const base = getWiseBase(live);
     // Spec 3.5 (S4): the ACTUAL environment this send runs against — LIVE only when the
     // brand is live AND the app is live (getWiseBase's exact rule), else SANDBOX. Stamped
@@ -622,6 +635,46 @@ export async function sendWisePayout(
 }
 
 /**
+ * Executes the full Wise payout flow for a given Payment, using the BRAND's
+ * own connected Wise integration (looked up by brandId). Never throws.
+ * Returns a structured result. On "quote expired" errors during transfer
+ * creation, the quote is regenerated once and the transfer is retried.
+ */
+export async function sendWisePayout(
+  brandId: string,
+  input: WisePayoutInput,
+  opts: SendWisePayoutOptions = {},
+): Promise<WisePayoutResult> {
+  // Spec 6 (invariant 3, S3): reject a non-USD currency BEFORE any provider
+  // call OR DB lookup — checked here too (not just inside the shared core)
+  // so the guard stays the very first thing this entrypoint does, byte-
+  // identical to its pre-refactor behavior.
+  if ((input.currency as string) !== "USD") {
+    return {
+      ok: false,
+      error: `Unsupported Wise payout currency "${input.currency}" — only USD is supported`,
+    };
+  }
+  const loaded = await loadWiseIntegration(brandId);
+  if (!loaded.ok) return { ok: false, error: loaded.error };
+  return sendWisePayoutCore(loaded.value, input, opts);
+}
+
+/**
+ * Escrow epic (U4) — the SAME Wise payout flow, sent from RIPPLE'S OWN Wise
+ * Business profile instead of a brand's connected account. `credentials`
+ * comes from `lib/payout/platform-credentials.ts` (env-configured,
+ * `PLATFORM_WISE_API_TOKEN`/`PLATFORM_WISE_PROFILE_ID`). Never throws.
+ */
+export async function sendWisePayoutWithCredentials(
+  credentials: WiseCredentials,
+  input: WisePayoutInput,
+  opts: SendWisePayoutOptions = {},
+): Promise<WisePayoutResult> {
+  return sendWisePayoutCore(credentials, input, opts);
+}
+
+/**
  * Batch pre-flight: the brand's AVAILABLE Wise balance in the given currency.
  *
  * Reuses the SAME integration loader (token/profile/live) as the payout flow, then
@@ -650,30 +703,16 @@ export async function getWiseAvailableBalance(
   }
 }
 
-/**
- * Fetches the current state of a Wise transfer. Used for reconciliation.
- * Returns null on error so the caller can fall back gracefully.
- */
-export async function getWiseTransferStatus(
-  brandId: string,
+async function getWiseTransferStatusCore(
+  token: string,
+  live: boolean,
   transferId: number,
 ): Promise<{ status: string } | null> {
   try {
-    // Codex G7(F13): READ-ONLY — poll even a soft-disconnected (but credentialed)
-    // integration so the hourly reconciler + the 6h stuck alert survive a
-    // disconnect. This is the ONLY caller allowed to read a DISCONNECTED integration.
-    const loaded = await loadWiseIntegration(brandId, {
-      allowDisconnectedReadOnly: true,
-    });
-    if (!loaded.ok) return null;
-
-    const { token, live } = loaded.value;
     const base = getWiseBase(live);
-
     const { ok, body } = await wiseFetch(`${base}/v1/transfers/${transferId}`, token, {
       method: "GET",
     });
-
     if (!ok) return null;
     const transfer = body as WiseTransfer | null;
     if (!transfer || typeof transfer.status !== "string") return null;
@@ -681,4 +720,36 @@ export async function getWiseTransferStatus(
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetches the current state of a Wise transfer, using the BRAND's own
+ * connected integration. Used for reconciliation. Returns null on error so
+ * the caller can fall back gracefully.
+ */
+export async function getWiseTransferStatus(
+  brandId: string,
+  transferId: number,
+): Promise<{ status: string } | null> {
+  // Codex G7(F13): READ-ONLY — poll even a soft-disconnected (but credentialed)
+  // integration so the hourly reconciler + the 6h stuck alert survive a
+  // disconnect. This is the ONLY caller allowed to read a DISCONNECTED integration.
+  const loaded = await loadWiseIntegration(brandId, {
+    allowDisconnectedReadOnly: true,
+  });
+  if (!loaded.ok) return null;
+  return getWiseTransferStatusCore(loaded.value.token, loaded.value.live, transferId);
+}
+
+/**
+ * Escrow epic (U4, round 2 — H9) — the SAME transfer-status read, using
+ * RIPPLE'S OWN Wise Business profile instead of a brand's connected
+ * account. Backs the escrow Wise AMBIGUOUS-outcome reconciliation tick
+ * (lib/escrow/wise-reconcile.ts). Never throws; returns null on error.
+ */
+export async function getWiseTransferStatusWithCredentials(
+  credentials: WiseCredentials,
+  transferId: number,
+): Promise<{ status: string } | null> {
+  return getWiseTransferStatusCore(credentials.token, credentials.live, transferId);
 }

@@ -124,6 +124,10 @@ export const ALERT_SOURCES = {
   // boundaries (app/error.tsx, app/global-error.tsx).
   CLIENT_RUNTIME: "client/runtime",
   CLIENT_RENDER: "client/render",
+  // Escrow epic (U4) — the disbursement router (lib/escrow/disburse.ts +
+  // worker/escrow-disburse.ts) that pays creators out of Ripple-held
+  // balances for escrow-enabled brands.
+  ESCROW_DISBURSEMENT: "escrow/disbursement",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -482,12 +486,25 @@ export const ALERT_CODES = {
   // reservedCents diverged from the replayed-from-ledger truth
   // (lib/escrow/ledger.ts assertEscrowInvariant). CRITICAL — never auto-fixed.
   ESCROW_LEDGER_DRIFT: "ESCROW_LEDGER_DRIFT",
-  // (b) treasury check: Σ(brands' ledger obligation) drifted from Ripple's
-  // own physical Stripe+Wise balances beyond tolerance. CRITICAL.
+  // Treasury shortfall — INTENTIONALLY SHARED across two granularities (noted
+  // cross-unit, not a naming defect): (b) U7's daily reconciliation cron:
+  // Σ(brands' ledger obligation) drifted from Ripple's own physical
+  // Stripe+Wise balances beyond tolerance, `context` carries the aggregate
+  // per-rail breakdown, no entity scope (one row per day). AND U4's
+  // disbursement router: a SPECIFIC leg's RIPPLE-OWNED physical balance is
+  // SHORT of what that leg needs to pay right now, even though the escrow
+  // LEDGER says it's funded — the whole leg is held (no partial sends),
+  // `context` carries { rail, requiredCents, availableCents, reason },
+  // entity-scoped per (payCycleId, rail) so repeated ticks dedupe. Both are
+  // CRITICAL, owner-facing, and describe the same underlying failure mode
+  // (Ripple's real cash is short of the ledger's promise) at different
+  // points in time — U7 catches it on a daily sweep, U4 catches it live at
+  // the moment of send.
   ESCROW_TREASURY_SHORT: "ESCROW_TREASURY_SHORT",
-  // (b) treasury check could NOT be evaluated this run — a required rail's
-  // balance fetch failed (Stripe/Wise API error), so drift was deliberately
-  // NOT asserted either way (never silently green, never falsely CRITICAL).
+  // (b) U7's treasury check could NOT be evaluated this run — a required
+  // rail's balance fetch failed (Stripe/Wise API error), so drift was
+  // deliberately NOT asserted either way (never silently green, never
+  // falsely CRITICAL).
   ESCROW_TREASURY_CHECK_FAILED: "ESCROW_TREASURY_CHECK_FAILED",
   // (c) reservation hygiene: an EscrowReservation has sat OPEN well past the
   // same-day reserve-at-close/disburse window — a stuck/abandoned disbursement
@@ -513,6 +530,14 @@ export const ALERT_CODES = {
   // self-healing: un-released deposits stay SETTLED_HELD and are retried next
   // tick; already-committed releases before the failure are not lost).
   ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
+  // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
+  // because Ripple's platform credentials for that rail are not configured
+  // (missing env vars) — a clean, alerted HELD state, never a crash. Also
+  // covers PayPal's documented balance-unverifiable gap (see
+  // lib/escrow/treasury.ts). ERROR (operator-actionable, not yet a proven
+  // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
+  // { rail, reason }. Entity-scoped per (payCycleId, rail).
+  ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

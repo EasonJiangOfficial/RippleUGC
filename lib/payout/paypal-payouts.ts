@@ -214,69 +214,131 @@ export async function sendPayPalPayout(
       return { ok: false, error: "PayPal credentials could not be decrypted" };
     }
 
-    const live = integration.paypalLive;
-    const base = getPayPalBase(live);
-
-    let token: string;
-    try {
-      token = await getAccessToken(brandId, clientId, clientSecret, live);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "PayPal auth failed";
-      return { ok: false, error: message };
-    }
-
-    const senderBatchId = `ripple-${input.paymentId}`;
-    const requestBody = {
-      sender_batch_header: {
-        sender_batch_id: senderBatchId,
-        email_subject: input.emailSubject ?? "You got paid!",
-        email_message:
-          input.emailMessage ?? "You received a payout via RippleUGC.",
-      },
-      items: [
-        {
-          recipient_type: "EMAIL",
-          amount: {
-            value: input.amount.toFixed(2),
-            currency: input.currency,
-          },
-          receiver: input.recipientEmail,
-          note: input.note ?? "",
-          sender_item_id: input.paymentId,
-        },
-      ],
-    };
-
-    const result = await postPayoutWithRetry(base, token, requestBody);
-    if (!result.ok) {
-      return {
-        ok: false,
-        error: result.error,
-        requestPayload: redactRequestPayload(requestBody),
-        responsePayload: result.responsePayload,
-      };
-    }
-
-    const batchId = result.response?.batch_header?.payout_batch_id;
-    if (!batchId) {
-      return {
-        ok: false,
-        error: "PayPal did not return a payout batch ID",
-        requestPayload: redactRequestPayload(requestBody),
-        responsePayload: result.responsePayload,
-      };
-    }
-
-    return {
-      ok: true,
-      payoutBatchId: batchId,
-      requestPayload: redactRequestPayload(requestBody),
-      responsePayload: result.responsePayload,
-    };
+    return await sendPayPalPayoutCore(
+      { clientId, clientSecret, live: integration.paypalLive },
+      input,
+      brandId,
+    );
   } catch (err: unknown) {
     // Never log raw credentials — stringified errors from PayPal are already sanitized.
     console.error(
       "[paypal-payouts] Unhandled error in sendPayPalPayout:",
+      err instanceof Error ? err.message : "unknown",
+    );
+    return { ok: false, error: "Unexpected PayPal payout error" };
+  }
+}
+
+/**
+ * Escrow epic (U4) — the credential shape a caller supplies directly instead
+ * of a brand's own `PaymentIntegration` row. Used by the escrow
+ * disbursement router (lib/escrow/disburse.ts) to send from RIPPLE'S OWN
+ * PayPal app (lib/payout/platform-credentials.ts) rather than a brand's
+ * connected PayPal account.
+ */
+export interface PayPalCredentials {
+  clientId: string;
+  clientSecret: string;
+  live: boolean;
+}
+
+/**
+ * Core single-item payout call, parameterized on ALREADY-RESOLVED
+ * credentials. Shared by the brand-scoped manual flow above and
+ * `sendPayPalPayoutWithCredentials` (escrow router) — identical request
+ * shape/retry behavior, differing only in WHERE clientId/clientSecret/live
+ * came from. `tokenCacheKey` namespaces the in-memory access-token cache
+ * (brandId for the brand-scoped path; a fixed sentinel for the platform
+ * path, so a real brandId can never collide with it).
+ */
+async function sendPayPalPayoutCore(
+  creds: PayPalCredentials,
+  input: PayPalPayoutInput,
+  tokenCacheKey: string,
+): Promise<PayPalPayoutResult> {
+  const { clientId, clientSecret, live } = creds;
+  const base = getPayPalBase(live);
+
+  let token: string;
+  try {
+    token = await getAccessToken(tokenCacheKey, clientId, clientSecret, live);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "PayPal auth failed";
+    return { ok: false, error: message };
+  }
+
+  const senderBatchId = `ripple-${input.paymentId}`;
+  const requestBody = {
+    sender_batch_header: {
+      sender_batch_id: senderBatchId,
+      email_subject: input.emailSubject ?? "You got paid!",
+      email_message:
+        input.emailMessage ?? "You received a payout via RippleUGC.",
+    },
+    items: [
+      {
+        recipient_type: "EMAIL",
+        amount: {
+          value: input.amount.toFixed(2),
+          currency: input.currency,
+        },
+        receiver: input.recipientEmail,
+        note: input.note ?? "",
+        sender_item_id: input.paymentId,
+      },
+    ],
+  };
+
+  const result = await postPayoutWithRetry(base, token, requestBody);
+  if (!result.ok) {
+    return {
+      ok: false,
+      error: result.error,
+      requestPayload: redactRequestPayload(requestBody),
+      responsePayload: result.responsePayload,
+    };
+  }
+
+  const batchId = result.response?.batch_header?.payout_batch_id;
+  if (!batchId) {
+    return {
+      ok: false,
+      error: "PayPal did not return a payout batch ID",
+      requestPayload: redactRequestPayload(requestBody),
+      responsePayload: result.responsePayload,
+    };
+  }
+
+  return {
+    ok: true,
+    payoutBatchId: batchId,
+    requestPayload: redactRequestPayload(requestBody),
+    responsePayload: result.responsePayload,
+  };
+}
+
+const PLATFORM_TOKEN_CACHE_KEY = "__platform__";
+
+/**
+ * Escrow epic (U4) — sends a PayPal payout from RIPPLE'S OWN PayPal app
+ * instead of a brand's connected account. `credentials` comes from
+ * `lib/payout/platform-credentials.ts`
+ * (`PLATFORM_PAYPAL_CLIENT_ID`/`_SECRET`/`_MODE`). Never throws; same
+ * structured result shape as `sendPayPalPayout`.
+ */
+export async function sendPayPalPayoutWithCredentials(
+  credentials: PayPalCredentials,
+  input: PayPalPayoutInput,
+): Promise<PayPalPayoutResult> {
+  try {
+    return await sendPayPalPayoutCore(
+      credentials,
+      input,
+      PLATFORM_TOKEN_CACHE_KEY,
+    );
+  } catch (err: unknown) {
+    console.error(
+      "[paypal-payouts] Unhandled error in sendPayPalPayoutWithCredentials:",
       err instanceof Error ? err.message : "unknown",
     );
     return { ok: false, error: "Unexpected PayPal payout error" };

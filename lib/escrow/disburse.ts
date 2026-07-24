@@ -1,0 +1,1172 @@
+/**
+ * Escrow epic (U4) — the disbursement router.
+ *
+ * For an escrow-enabled brand's CLOSED pay cycle with an OPEN
+ * `EscrowReservation`, pays each positive-pay creator FROM RIPPLE-HELD
+ * balances, honoring the creator's existing rail selection:
+ *   - Connect: `createTransfer` (lib/stripe/connect.ts) — UNCHANGED. Connect
+ *     transfers have always drawn from Ripple's own Stripe platform balance
+ *     (spec §1.1/§1.2 — "Ripple in the middle" was already true for this
+ *     rail); only the physical-balance PRE-CHECK below is new.
+ *   - Wise: `sendWisePayoutWithCredentials` (lib/payout/wise-payouts.ts) —
+ *     the SAME send flow as the brand-scoped batch, repointed to RIPPLE'S
+ *     OWN Wise Business profile (lib/payout/platform-credentials.ts).
+ *   - PayPal: `sendPayPalPayoutWithCredentials` (lib/payout/paypal-payouts.ts)
+ *     — repointed the same way.
+ *
+ * Money-safety invariants this file enforces (adversarial-review target):
+ *   1. Per-rail PHYSICAL balance pre-check BEFORE any leg's first send. A
+ *      short/unverifiable/unconfigured rail HOLDS THE WHOLE LEG — no
+ *      partial sends — with a recordAlert naming the exact shortfall. Other
+ *      legs in the same cycle proceed independently.
+ *   2. A creator payment is atomically CLAIMED (PENDING/APPROVED -> SENT)
+ *      before any provider call, so two concurrent disbursement ticks can
+ *      never double-send the same Payment.
+ *   3. A PAYOUT ledger debit is posted ONLY after the provider confirms
+ *      money moved. A leg-level reservation-headroom pre-check (in addition
+ *      to the physical-balance check) means the common case never posts a
+ *      PAYOUT without room for its PAYOUT_FEE in the SAME atomic ledger
+ *      transaction; the rare-race fallback (below) still never leaves a
+ *      real payout with ZERO ledger trace.
+ *   4. Every failure path either (a) never claimed the row (nothing to
+ *      undo), or (b) reverts the claim to FAILED and leaves the reservation
+ *      COMPLETELY UNTOUCHED — still OPEN, still holding that creator's
+ *      cents reserved — so a future retry can still pay them from the SAME
+ *      reservation, or (c) for a WISE AMBIGUOUS outcome, leaves the row
+ *      SENT for reconciliation (money's fate is genuinely unknown — never
+ *      guessed). This router NEVER calls `releaseEscrowReservation` — a
+ *      release is TERMINAL (moves cents back to `availableCents`, spendable
+ *      by ANY future cycle, not just a retry of this one) and is out of
+ *      scope for this per-tick dispatcher; see the PR description.
+ *   5. Every consuming write to `EscrowAccount.reservedCents` happens
+ *      EXCLUSIVELY through `postLedgerEntry`'s PAYOUT/PAYOUT_FEE branch
+ *      (lib/escrow/ledger.ts, which internally delegates to
+ *      `consumeEscrowReservationInTx`) — this file never calls any
+ *      standalone reservation-consuming primitive directly.
+ *
+ * This router does NOT gate on `User.escrowEnabled` / the escrow allowlist
+ * itself — it only ever runs against a PayCycle that already has an OPEN
+ * `EscrowReservation`, which only exists because the close-time gate (U3)
+ * admitted it. A cycle with no reservation is a no-op here (see
+ * `disburseEscrowCycle`'s early return), so calling this on a legacy
+ * (non-escrow) brand's cycle is always inert.
+ */
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { toNum } from "@/lib/money";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { postLedgerEntry, postLedgerEntryInTx } from "@/lib/escrow/ledger";
+import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
+import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
+import {
+  sendWisePayoutWithCredentials,
+  type WiseCredentials,
+} from "@/lib/payout/wise-payouts";
+import {
+  sendPayPalPayoutWithCredentials,
+  type PayPalCredentials,
+} from "@/lib/payout/paypal-payouts";
+import {
+  getPlatformWiseCredentials,
+  getPlatformPayPalCredentials,
+} from "@/lib/payout/platform-credentials";
+import {
+  checkPlatformStripeBalance,
+  checkPlatformWiseBalance,
+  checkPlatformPayPalBalance,
+  checkPlatformCredentialModeCoherence,
+  type PhysicalBalanceCheck,
+} from "@/lib/escrow/treasury";
+import { createTransfer, transferIdempotencyKey } from "@/lib/stripe/connect";
+import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
+import { payoutFeeCents } from "@/lib/stripe/connect-payouts-worker";
+import { withTreasuryCheckLock } from "@/lib/escrow/disburse-lock";
+
+export type EscrowRail = "CONNECT" | "WISE" | "PAYPAL";
+
+interface CandidatePayment {
+  id: string;
+  brandId: string;
+  creatorId: string;
+  amountCents: number;
+  recipientName: string;
+}
+
+export interface LegHoldInfo {
+  rail: EscrowRail;
+  reason: "SHORT" | "NOT_CONFIGURED" | "UNVERIFIABLE" | "PROVIDER_ERROR" | "RESERVATION_HEADROOM";
+  requiredCents: number;
+  availableCents: number | null;
+  shortfallCents: number | null;
+}
+
+export interface LegDispatchResult {
+  rail: EscrowRail;
+  candidateCount: number;
+  candidateCents: number;
+  paidCount: number;
+  paidCents: number;
+  feeCents: number;
+  failedCount: number;
+  held: LegHoldInfo | null;
+}
+
+export interface DisburseEscrowCycleResult {
+  payCycleId: string;
+  reservationId: string | null;
+  skipped: boolean;
+  skipReason?: "NO_RESERVATION" | "RESERVATION_NOT_OPEN" | "NO_CANDIDATES";
+  legs: LegDispatchResult[];
+  unresolvedCount: number;
+}
+
+const IDEMPOTENCY_PREFIX = "escrow-payout";
+
+function paymentPayoutKey(paymentId: string): string {
+  return `${IDEMPOTENCY_PREFIX}:${paymentId}`;
+}
+function paymentPayoutFeeKey(paymentId: string): string {
+  return `${IDEMPOTENCY_PREFIX}-fee:${paymentId}`;
+}
+
+function amountToCents(amount: unknown): number {
+  return Math.round(toNum(amount as Parameters<typeof toNum>[0]) * 100);
+}
+
+/** Mirrors the inline parser in app/api/brand/payments/[id]/payout/paypal —
+ * no shared export exists for it (only Wise's parseWiseEmail is exported),
+ * so this is kept local and structurally identical. */
+function parsePaypalEmail(encryptedDetails: string): string | undefined {
+  try {
+    const parsed = JSON.parse(decrypt(encryptedDetails));
+    if (parsed && typeof parsed === "object") {
+      const email = (parsed as { paypalEmail?: unknown }).paypalEmail;
+      if (typeof email === "string" && email.trim().length > 0) {
+        return email.trim();
+      }
+    }
+  } catch {
+    /* corrupted / undecryptable details -> treat as no email */
+  }
+  return undefined;
+}
+
+interface PartitionedCandidates {
+  connect: CandidatePayment[];
+  wise: CandidatePayment[];
+  paypal: CandidatePayment[];
+  unresolvedCount: number;
+}
+
+/**
+ * Partition positive-pay creators by configured rail (spec §5 step 1):
+ * Connect via `ConnectedPayoutAccount`, Wise/PayPal via `CreatorPayoutInfo`.
+ * `CreatorPayoutInfo.method` takes priority when it names a rail with a
+ * USABLE destination (a valid email) — that's the creator's explicit
+ * choice (spec §1.5); a READY `ConnectedPayoutAccount` is the fallback. A
+ * creator matching neither is left PENDING (today's "manual lane" outcome
+ * for a creator with no payout method on file — unrelated to escrow).
+ */
+async function partitionByRail(
+  payments: Array<{
+    id: string;
+    brandId: string | null;
+    creatorId: string | null;
+    amount: unknown;
+    creator: { id: string; name: string | null; email: string } | null;
+  }>,
+  brandId: string,
+): Promise<PartitionedCandidates> {
+  const connect: CandidatePayment[] = [];
+  const wise: CandidatePayment[] = [];
+  const paypal: CandidatePayment[] = [];
+  let unresolvedCount = 0;
+
+  const eligible = payments.filter(
+    (p) =>
+      p.creatorId &&
+      p.creator &&
+      p.creatorId !== p.brandId &&
+      amountToCents(p.amount) > 0,
+  );
+  if (eligible.length === 0) {
+    return { connect, wise, paypal, unresolvedCount: 0 };
+  }
+
+  const creatorIds = eligible.map((p) => p.creatorId!) as string[];
+  const [payoutInfos, connectedAccounts] = await Promise.all([
+    prisma.creatorPayoutInfo.findMany({
+      where: { brandId, creatorId: { in: creatorIds } },
+    }),
+    prisma.connectedPayoutAccount.findMany({
+      where: { userId: { in: creatorIds }, status: "READY" },
+    }),
+  ]);
+  const infoByCreator = new Map(payoutInfos.map((i) => [i.creatorId, i]));
+  const readyConnectByCreator = new Set(connectedAccounts.map((a) => a.userId));
+
+  for (const p of eligible) {
+    const creatorId = p.creatorId!;
+    const candidate: CandidatePayment = {
+      id: p.id,
+      brandId,
+      creatorId,
+      amountCents: amountToCents(p.amount),
+      recipientName: p.creator!.name?.trim() || p.creator!.email || "Creator",
+    };
+
+    const info = infoByCreator.get(creatorId);
+    if (info?.method === "WISE") {
+      const wiseEmail = parseWiseEmail(info.details);
+      if (wiseEmail) {
+        wise.push({ ...candidate, recipientName: candidate.recipientName });
+        (wise[wise.length - 1] as CandidatePayment & { wiseEmail?: string }).wiseEmail = wiseEmail;
+        continue;
+      }
+    } else if (info?.method === "PAYPAL") {
+      const paypalEmail = parsePaypalEmail(info.details);
+      if (paypalEmail) {
+        paypal.push(candidate);
+        (paypal[paypal.length - 1] as CandidatePayment & { paypalEmail?: string }).paypalEmail =
+          paypalEmail;
+        continue;
+      }
+    }
+
+    if (readyConnectByCreator.has(creatorId)) {
+      connect.push(candidate);
+      continue;
+    }
+
+    unresolvedCount += 1;
+  }
+
+  return { connect, wise, paypal, unresolvedCount };
+}
+
+/** Sum of an EscrowReservation's remaining (unconsumed, unreleased) cents. */
+async function getReservationRemaining(reservationId: string): Promise<number> {
+  const r = await prisma.escrowReservation.findUniqueOrThrow({
+    where: { id: reservationId },
+  });
+  return r.amountCents - r.consumedCents - r.releasedCents;
+}
+
+async function alertLegHeld(
+  payCycleId: string,
+  rail: EscrowRail,
+  check: Extract<PhysicalBalanceCheck, { ok: false }>,
+  requiredCents: number,
+): Promise<LegHoldInfo> {
+  const shortfallCents =
+    check.reason === "SHORT" && check.availableCents !== null
+      ? requiredCents - check.availableCents
+      : null;
+  const isTreasuryShort = check.reason === "SHORT";
+  await recordAlert({
+    severity: isTreasuryShort ? "CRITICAL" : "ERROR",
+    source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+    code: isTreasuryShort ? ALERT_CODES.ESCROW_TREASURY_SHORT : ALERT_CODES.ESCROW_PAYOUT_HELD,
+    message: isTreasuryShort
+      ? `Escrow disbursement HELD for cycle ${payCycleId}, rail ${rail}: Ripple's physical balance ` +
+        `is short by ${shortfallCents}c (need ${requiredCents}c, have ${check.availableCents}c). ` +
+        `No creator in this leg was paid. Owner must rebalance Ripple treasury and retry.`
+      : `Escrow disbursement HELD for cycle ${payCycleId}, rail ${rail}: ${check.reason}` +
+        (check.error ? ` — ${check.error}` : "") +
+        `. No creator in this leg was paid.`,
+    entityType: "payCycle",
+    entityId: payCycleId,
+    context: {
+      payCycleId,
+      rail,
+      requiredCents,
+      availableCents: check.availableCents,
+      shortfallCents,
+      reason: check.reason,
+      error: check.error ?? null,
+    },
+  });
+  return {
+    rail,
+    reason: check.reason,
+    requiredCents,
+    availableCents: check.availableCents,
+    shortfallCents,
+  };
+}
+
+/**
+ * Posts PAYOUT (+PAYOUT_FEE when feeCents>0) against the reservation,
+ * atomically when possible. See the file-header invariant #3 note for why
+ * the fallback exists: the leg-level headroom pre-check makes this the rare
+ * path, not the common one.
+ */
+async function postPayoutLedgerEntries(params: {
+  payCycleId: string;
+  escrowAccountId: string;
+  brandId: string;
+  reservationId: string;
+  paymentId: string;
+  amountCents: number;
+  feeCents: number;
+  rail: EscrowRail;
+}): Promise<{ payoutPosted: boolean; feePosted: boolean }> {
+  const payoutInput = {
+    escrowAccountId: params.escrowAccountId,
+    brandId: params.brandId,
+    type: "PAYOUT" as const,
+    amountCents: -params.amountCents,
+    refType: "PAYOUT_TRANSFER",
+    refId: params.paymentId,
+    idempotencyKey: paymentPayoutKey(params.paymentId),
+    memo: `Escrow disbursement (${params.rail}) — pay cycle ${params.payCycleId}`,
+    reservationId: params.reservationId,
+  };
+  const feeInput =
+    params.feeCents > 0
+      ? {
+          escrowAccountId: params.escrowAccountId,
+          brandId: params.brandId,
+          type: "PAYOUT_FEE" as const,
+          amountCents: -params.feeCents,
+          refType: "PAYOUT_TRANSFER",
+          refId: params.paymentId,
+          idempotencyKey: paymentPayoutFeeKey(params.paymentId),
+          memo: `Escrow disbursement rail fee (${params.rail}) — pay cycle ${params.payCycleId}`,
+          reservationId: params.reservationId,
+        }
+      : null;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      await postLedgerEntryInTx(tx, payoutInput);
+      if (feeInput) await postLedgerEntryInTx(tx, feeInput);
+    });
+    return { payoutPosted: true, feePosted: feeInput !== null };
+  } catch (err: unknown) {
+    // Atomic PAYOUT+FEE failed — most likely a reservation overdraw from an
+    // unexpected concurrent drain despite the leg-level pre-check. Money
+    // already left the provider by this point; the ledger must never stay
+    // silent about a real payout even when the (smaller) fee line can't
+    // fit. Retry PAYOUT ALONE — reuses the same idempotencyKey, so if it
+    // was already posted by an earlier partial attempt this is a safe
+    // replay ack, not a double debit.
+    try {
+      await postLedgerEntry(payoutInput);
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message:
+          `Escrow PAYOUT_FEE entry failed to post for payment ${params.paymentId} ` +
+          `(cycle ${params.payCycleId}, rail ${params.rail}) after the money already left the ` +
+          `provider — the PAYOUT entry posted alone. Reconcile the missing fee line by hand: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        entityType: "payment",
+        entityId: params.paymentId,
+        context: { payCycleId: params.payCycleId, rail: params.rail, feeCents: params.feeCents },
+      });
+      return { payoutPosted: true, feePosted: false };
+    } catch (err2: unknown) {
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message:
+          `Escrow PAYOUT ledger entry failed to post for payment ${params.paymentId} ` +
+          `(cycle ${params.payCycleId}, rail ${params.rail}) even after the money already left ` +
+          `the provider. MUST reconcile by hand: ${
+            err2 instanceof Error ? err2.message : String(err2)
+          }`,
+        entityType: "payment",
+        entityId: params.paymentId,
+        context: { payCycleId: params.payCycleId, rail: params.rail },
+      });
+      return { payoutPosted: false, feePosted: false };
+    }
+  }
+}
+
+/** Claim: PENDING/APPROVED -> SENT, atomically, so two concurrent ticks can
+ * never both dispatch the same Payment. Returns false if already claimed. */
+async function claimPayment(paymentId: string, provider: string): Promise<boolean> {
+  const claim = await prisma.payment.updateMany({
+    where: { id: paymentId, status: { in: ["PENDING", "APPROVED"] } },
+    data: { status: "SENT", provider, sentAt: new Date() },
+  });
+  return claim.count === 1;
+}
+
+/**
+ * Revert a claim on a per-creator SEND failure. Money never left (no
+ * PAYOUT was ever posted), so the reservation is left COMPLETELY UNTOUCHED
+ * — still OPEN, still holding this creator's cents as reserved — so a
+ * FUTURE retry (a later disbursement tick, once the underlying problem is
+ * fixed) can still pay this exact creator out of the SAME reservation.
+ *
+ * Binding integration rule (U1 adversarial verification): a RELEASE is
+ * TERMINAL — it moves cents back to `availableCents`, making them
+ * spendable by ANY future cycle's reservation, not just a retry of this
+ * one. Releasing per-creator on a merely-retryable failure would let this
+ * cycle's money wander off to a different brand-cycle's reservation while
+ * this creator is still owed it. `releaseEscrowReservation` must only ever
+ * be called once every leg of a cycle has reached a TERMINAL outcome
+ * (succeeded or given up for good) — this router does not yet implement
+ * that end-of-cycle close-out step (see the PR description); it only ever
+ * marks a failed send FAILED and leaves the reservation exactly as it was.
+ */
+async function revertClaim(params: {
+  paymentId: string;
+  failureReason: string;
+}): Promise<void> {
+  await prisma.payment.updateMany({
+    where: { id: params.paymentId, status: "SENT" },
+    data: { status: "FAILED", failureReason: params.failureReason },
+  });
+}
+
+/**
+ * H13 — pay exactly the destination that was true the FIRST time this
+ * router committed to paying this creator; reject a changed destination.
+ *
+ * This router doesn't own close-time creation (U3 does), so it can't rely
+ * on a close-time freeze existing yet. Instead it freezes ON FIRST DISPATCH
+ * ATTEMPT (right after the atomic claim wins — see call sites): the first
+ * time a Payment is claimed for a WISE/PAYPAL send, its current
+ * `CreatorPayoutInfo`-derived destination is fingerprinted (reusing the
+ * SAME keyed HMAC as lib/payout/recipient-fingerprint.ts) and persisted to
+ * `Payment.recipientFingerprint`. Every SUBSEQUENT attempt (a retry after a
+ * transient failure) recomputes the CURRENT fingerprint and must match — a
+ * mismatch means the creator's Wise/PayPal email changed between the first
+ * commit and this retry, which is rejected outright rather than silently
+ * paying the new destination (protects against a compromised/attacker-
+ * edited payout destination redirecting an already-committed payment).
+ *
+ * If `Payment.recipientFingerprint` was ALREADY populated by a future U3
+ * close-time freeze, this still verifies against it — first-dispatch-freeze
+ * is a strict SUPERSET of a close-time freeze, never a replacement that
+ * loosens it.
+ */
+async function freezeOrVerifyRecipientFingerprint(params: {
+  paymentId: string;
+  method: "WISE" | "PAYPAL";
+  wiseEmail?: string;
+  paypalEmail?: string;
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let current: string;
+  try {
+    current = recipientFingerprint({
+      method: params.method,
+      wiseEmail: params.wiseEmail,
+      paypalEmail: params.paypalEmail,
+    });
+  } catch (err: unknown) {
+    // fingerprintKey() throws fail-closed on a missing/malformed
+    // ENCRYPTION_KEY — never silently skip the drift check.
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : "Unable to fingerprint recipient",
+    };
+  }
+
+  const existing = await prisma.payment.findUnique({
+    where: { id: params.paymentId },
+    select: { recipientFingerprint: true },
+  });
+  if (!existing) return { ok: false, reason: "Payment not found" };
+
+  if (!existing.recipientFingerprint) {
+    await prisma.payment.update({
+      where: { id: params.paymentId },
+      data: { recipientFingerprint: current },
+    });
+    return { ok: true };
+  }
+
+  if (existing.recipientFingerprint !== current) {
+    return {
+      ok: false,
+      reason:
+        "Payout destination changed since it was first committed for disbursement — refusing to send to the new destination",
+    };
+  }
+  return { ok: true };
+}
+
+async function upsertPaymentTransaction(params: {
+  paymentId: string;
+  provider: string;
+  providerPayoutId: string;
+  providerStatus: string;
+  responsePayload?: object;
+}): Promise<void> {
+  await prisma.paymentTransaction.upsert({
+    where: { paymentId: params.paymentId },
+    create: {
+      paymentId: params.paymentId,
+      provider: params.provider,
+      providerPayoutId: params.providerPayoutId,
+      providerStatus: params.providerStatus,
+      responsePayload: params.responsePayload as never,
+    },
+    update: {
+      providerPayoutId: params.providerPayoutId,
+      providerStatus: params.providerStatus,
+      responsePayload: params.responsePayload as never,
+    },
+  });
+}
+
+// ─── Leg dispatchers ─────────────────────────────────────────────────────
+
+/** Result of the locked balance+headroom decision, common to every rail. */
+type LegPreflightDecision =
+  | { proceed: true; assumedAvailableCents: number }
+  | { proceed: false; held: LegHoldInfo };
+
+async function dispatchConnectLeg(
+  payCycleId: string,
+  escrowAccountId: string,
+  reservationId: string,
+  candidates: CandidatePayment[],
+): Promise<LegDispatchResult> {
+  const required = candidates.reduce((s, c) => s + c.amountCents, 0);
+  const totalFeeCents = candidates.reduce((s, c) => s + payoutFeeCents(c.amountCents), 0);
+
+  // H10: the balance + reservation-headroom DECISION is taken under a
+  // per-rail advisory lock so two concurrent leg dispatches for CONNECT can
+  // never both observe the same physical-balance snapshot and both decide
+  // "sufficient" at the same instant. See lib/escrow/disburse-lock.ts for
+  // the documented residual gap (the lock does not span the send loop).
+  const decision: LegPreflightDecision = await withTreasuryCheckLock("CONNECT", async () => {
+    const balance = await checkPlatformStripeBalance(required);
+    if (!balance.ok) {
+      const held = await alertLegHeld(payCycleId, "CONNECT", balance, required);
+      return { proceed: false, held };
+    }
+    const remaining = await getReservationRemaining(reservationId);
+    if (remaining < required + totalFeeCents) {
+      const held: LegHoldInfo = {
+        rail: "CONNECT",
+        reason: "RESERVATION_HEADROOM",
+        requiredCents: required + totalFeeCents,
+        availableCents: remaining,
+        shortfallCents: required + totalFeeCents - remaining,
+      };
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_TREASURY_SHORT,
+        message:
+          `Escrow disbursement HELD for cycle ${payCycleId}, rail CONNECT: the reservation has ` +
+          `only ${remaining}c remaining but this leg needs ${required + totalFeeCents}c (gross + fees). ` +
+          `The reservation may be undersized (missing rail-fee headroom) — no creator was paid.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, ...held },
+      });
+      return { proceed: false, held };
+    }
+    return { proceed: true, assumedAvailableCents: balance.availableCents };
+  });
+
+  if (!decision.proceed) {
+    return {
+      rail: "CONNECT",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held: decision.held,
+    };
+  }
+
+  let paidCount = 0;
+  let paidCents = 0;
+  let feeCents = 0;
+  let failedCount = 0;
+  // H10 (within-leg mitigation): decrement the locked snapshot as each send
+  // succeeds so THIS leg run can never assume more of Ripple's balance than
+  // it originally observed, even though the lock itself only covered the
+  // initial decision (see disburse-lock.ts's documented residual gap).
+  let assumedRemainingCents = decision.assumedAvailableCents;
+
+  for (const c of candidates) {
+    const projectedFee = payoutFeeCents(c.amountCents);
+    if (assumedRemainingCents < c.amountCents + projectedFee) {
+      failedCount += 1;
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_TREASURY_SHORT,
+        message: `Escrow CONNECT disbursement for payment ${c.id} (cycle ${payCycleId}) HELD mid-leg: this leg's own running balance was exhausted by earlier sends in the same run. Not claimed; retryable.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId, assumedRemainingCents },
+      });
+      continue;
+    }
+
+    const claimed = await claimPayment(c.id, CONNECT_PAYMENT_PROVIDER);
+    if (!claimed) continue; // already handled by a concurrent run
+
+    const account = await prisma.connectedPayoutAccount.findUnique({
+      where: { userId: c.creatorId },
+      select: { stripeAccountId: true, status: true },
+    });
+    if (!account || account.status !== "READY") {
+      failedCount += 1;
+      await revertClaim({
+        paymentId: c.id,
+        failureReason: "Creator's Stripe Connect account is not READY",
+      });
+      continue;
+    }
+
+    try {
+      const transfer = await createTransfer({
+        amountCents: c.amountCents,
+        destinationAccountId: account.stripeAccountId,
+        idempotencyKey: transferIdempotencyKey(payCycleId, c.creatorId),
+        transferGroup: `escrow_${payCycleId}`,
+        metadata: { escrowPaymentId: c.id, payCycleId },
+      });
+
+      await upsertPaymentTransaction({
+        paymentId: c.id,
+        provider: CONNECT_PAYMENT_PROVIDER,
+        providerPayoutId: transfer.id,
+        providerStatus: "CREATED",
+      });
+
+      const fee = payoutFeeCents(c.amountCents);
+      const posted = await postPayoutLedgerEntries({
+        payCycleId,
+        escrowAccountId,
+        brandId: c.brandId,
+        reservationId,
+        paymentId: c.id,
+        amountCents: c.amountCents,
+        feeCents: fee,
+        rail: "CONNECT",
+      });
+      paidCount += 1;
+      paidCents += c.amountCents;
+      if (posted.feePosted) feeCents += fee;
+      assumedRemainingCents -= c.amountCents + projectedFee;
+    } catch (err: unknown) {
+      // Stripe transfer.create failure. `createTransfer` passes a
+      // DETERMINISTIC idempotencyKey, so a retry can never double-transfer
+      // — safe to revert the claim; the reservation stays OPEN/untouched
+      // so a future tick can retry this exact creator.
+      failedCount += 1;
+      await revertClaim({
+        paymentId: c.id,
+        failureReason: err instanceof Error ? err.message : "Unknown Stripe transfer error",
+      });
+    }
+  }
+
+  return {
+    rail: "CONNECT",
+    candidateCount: candidates.length,
+    candidateCents: required,
+    paidCount,
+    paidCents,
+    feeCents,
+    failedCount,
+    held: null,
+  };
+}
+
+async function dispatchWiseLeg(
+  payCycleId: string,
+  escrowAccountId: string,
+  reservationId: string,
+  candidates: Array<CandidatePayment & { wiseEmail?: string }>,
+): Promise<LegDispatchResult> {
+  const required = candidates.reduce((s, c) => s + c.amountCents, 0);
+
+  // H10: see dispatchConnectLeg's comment — same locked decision pattern.
+  const decision: LegPreflightDecision = await withTreasuryCheckLock("WISE", async () => {
+    const balance = await checkPlatformWiseBalance(required);
+    if (!balance.ok) {
+      const held = await alertLegHeld(payCycleId, "WISE", balance, required);
+      return { proceed: false, held };
+    }
+    const remaining = await getReservationRemaining(reservationId);
+    if (remaining < required) {
+      const held: LegHoldInfo = {
+        rail: "WISE",
+        reason: "RESERVATION_HEADROOM",
+        requiredCents: required,
+        availableCents: remaining,
+        shortfallCents: required - remaining,
+      };
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_TREASURY_SHORT,
+        message: `Escrow disbursement HELD for cycle ${payCycleId}, rail WISE: reservation has only ${remaining}c remaining, leg needs ${required}c. No creator was paid.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, ...held },
+      });
+      return { proceed: false, held };
+    }
+    return { proceed: true, assumedAvailableCents: balance.availableCents };
+  });
+
+  if (!decision.proceed) {
+    return {
+      rail: "WISE",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held: decision.held,
+    };
+  }
+
+  const platformCreds = getPlatformWiseCredentials();
+  // Balance check already returned ok=true, which requires configured
+  // credentials — this is a defense-in-depth guard, not a reachable branch.
+  if (!platformCreds.configured) {
+    const held: LegHoldInfo = {
+      rail: "WISE",
+      reason: "NOT_CONFIGURED",
+      requiredCents: required,
+      availableCents: null,
+      shortfallCents: null,
+    };
+    return {
+      rail: "WISE",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held,
+    };
+  }
+  const creds: WiseCredentials = {
+    token: platformCreds.value.apiToken,
+    profileId: platformCreds.value.profileId,
+    live: true,
+  };
+
+  let paidCount = 0;
+  let paidCents = 0;
+  let failedCount = 0;
+  // H10 (within-leg mitigation) — see dispatchConnectLeg's comment.
+  let assumedRemainingCents = decision.assumedAvailableCents;
+
+  for (const c of candidates) {
+    if (!c.wiseEmail) {
+      failedCount += 1;
+      continue;
+    }
+    if (assumedRemainingCents < c.amountCents) {
+      failedCount += 1;
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_TREASURY_SHORT,
+        message: `Escrow WISE disbursement for payment ${c.id} (cycle ${payCycleId}) HELD mid-leg: this leg's own running balance was exhausted by earlier sends in the same run. Not claimed; retryable.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId, assumedRemainingCents },
+      });
+      continue;
+    }
+    const claimed = await claimPayment(c.id, "WISE");
+    if (!claimed) continue;
+
+    // H13: pay exactly the destination frozen on first dispatch; reject a
+    // changed destination rather than silently sending to the new one.
+    const fingerprintCheck = await freezeOrVerifyRecipientFingerprint({
+      paymentId: c.id,
+      method: "WISE",
+      wiseEmail: c.wiseEmail,
+    });
+    if (!fingerprintCheck.ok) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: fingerprintCheck.reason });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${fingerprintCheck.reason}`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
+
+    const result = await sendWisePayoutWithCredentials(creds, {
+      paymentId: c.id,
+      recipientEmail: c.wiseEmail,
+      recipientName: c.recipientName,
+      amount: c.amountCents / 100,
+      currency: "USD",
+    });
+
+    if (result.ok) {
+      await upsertPaymentTransaction({
+        paymentId: c.id,
+        provider: "WISE",
+        providerPayoutId: String(result.transferId),
+        providerStatus: "CREATED",
+      });
+      await postPayoutLedgerEntries({
+        payCycleId,
+        escrowAccountId,
+        brandId: c.brandId,
+        reservationId,
+        paymentId: c.id,
+        amountCents: c.amountCents,
+        feeCents: 0,
+        rail: "WISE",
+      });
+      paidCount += 1;
+      paidCents += c.amountCents;
+      assumedRemainingCents -= c.amountCents;
+      continue;
+    }
+
+    // AMBIGUOUS (or a create-failure that still returns a transferId): the
+    // outcome is genuinely unknown or a transfer WAS created — leave the
+    // row SENT for reconciliation, mirroring the brand-scoped batch's own
+    // handling. Only a definitive REJECTED (or a pre-transfer failure with
+    // no transferId at all) is "money never left".
+    failedCount += 1;
+    if (result.fundingOutcome === "AMBIGUOUS" || result.transferId != null) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) has an INDETERMINATE outcome (${result.error ?? "unknown"}). Left SENT for reconciliation — no ledger entry posted yet.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId, transferId: result.transferId ?? null },
+      });
+      continue;
+    }
+    // Definitive REJECTED (or a pre-transfer failure with no transferId):
+    // money never left. Revert the claim; the reservation stays
+    // OPEN/untouched so a future tick can retry this exact creator.
+    await revertClaim({
+      paymentId: c.id,
+      failureReason: result.error ?? "Unknown Wise error",
+    });
+  }
+
+  return {
+    rail: "WISE",
+    candidateCount: candidates.length,
+    candidateCents: required,
+    paidCount,
+    paidCents,
+    feeCents: 0,
+    failedCount,
+    held: null,
+  };
+}
+
+async function dispatchPayPalLeg(
+  payCycleId: string,
+  escrowAccountId: string,
+  reservationId: string,
+  candidates: Array<CandidatePayment & { paypalEmail?: string }>,
+): Promise<LegDispatchResult> {
+  const required = candidates.reduce((s, c) => s + c.amountCents, 0);
+
+  // H10: same locked decision pattern as Connect/Wise — wraps the coherence
+  // check + balance check + headroom check.
+  const decision: LegPreflightDecision = await withTreasuryCheckLock("PAYPAL", async () => {
+    // H11/M16: refuse to dispatch on an incoherent live/sandbox config
+    // BEFORE even reading a (possibly wrong-mode) balance.
+    const coherence = checkPlatformCredentialModeCoherence();
+    if (!coherence.coherent) {
+      const held: LegHoldInfo = {
+        rail: "PAYPAL",
+        reason: "NOT_CONFIGURED",
+        requiredCents: required,
+        availableCents: null,
+        shortfallCents: null,
+      };
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message:
+          `Escrow disbursement HELD for cycle ${payCycleId}, rail PAYPAL: live/sandbox mode ` +
+          `MISMATCH — app PAYMENT_MODE is "${coherence.appMode}" but PLATFORM_PAYPAL_MODE ` +
+          `resolves "${coherence.platformMode}". Fix the env config; no creator was paid.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, ...coherence },
+      });
+      return { proceed: false, held };
+    }
+
+    const balance = await checkPlatformPayPalBalance(required);
+    if (!balance.ok) {
+      const held = await alertLegHeld(payCycleId, "PAYPAL", balance, required);
+      return { proceed: false, held };
+    }
+
+    // Unreachable in practice (checkPlatformPayPalBalance never returns
+    // ok:true — see its doc comment) — defense-in-depth only, so this file
+    // never silently sends if that policy ever changes without updating here.
+    const remaining = await getReservationRemaining(reservationId);
+    if (remaining < required) {
+      const held: LegHoldInfo = {
+        rail: "PAYPAL",
+        reason: "RESERVATION_HEADROOM",
+        requiredCents: required,
+        availableCents: remaining,
+        shortfallCents: required - remaining,
+      };
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_TREASURY_SHORT,
+        message: `Escrow disbursement HELD for cycle ${payCycleId}, rail PAYPAL: reservation has only ${remaining}c remaining, leg needs ${required}c. No creator was paid.`,
+        entityType: "payCycle",
+        entityId: payCycleId,
+        context: { payCycleId, ...held },
+      });
+      return { proceed: false, held };
+    }
+    return { proceed: true, assumedAvailableCents: balance.availableCents };
+  });
+
+  if (!decision.proceed) {
+    return {
+      rail: "PAYPAL",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held: decision.held,
+    };
+  }
+
+  const platformCreds = getPlatformPayPalCredentials();
+  if (!platformCreds.configured) {
+    const held: LegHoldInfo = {
+      rail: "PAYPAL",
+      reason: "NOT_CONFIGURED",
+      requiredCents: required,
+      availableCents: null,
+      shortfallCents: null,
+    };
+    return {
+      rail: "PAYPAL",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held,
+    };
+  }
+  const creds: PayPalCredentials = {
+    clientId: platformCreds.value.clientId,
+    clientSecret: platformCreds.value.clientSecret,
+    live: platformCreds.value.mode === "live",
+  };
+
+  let paidCount = 0;
+  let paidCents = 0;
+  let failedCount = 0;
+  // H10 (within-leg mitigation) — see dispatchConnectLeg's comment.
+  let assumedRemainingCents = decision.assumedAvailableCents;
+
+  for (const c of candidates) {
+    if (!c.paypalEmail) {
+      failedCount += 1;
+      continue;
+    }
+    if (assumedRemainingCents < c.amountCents) {
+      failedCount += 1;
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_TREASURY_SHORT,
+        message: `Escrow PAYPAL disbursement for payment ${c.id} (cycle ${payCycleId}) HELD mid-leg: this leg's own running balance was exhausted by earlier sends in the same run. Not claimed; retryable.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId, assumedRemainingCents },
+      });
+      continue;
+    }
+    const claimed = await claimPayment(c.id, "PAYPAL");
+    if (!claimed) continue;
+
+    // H13: pay exactly the destination frozen on first dispatch; reject a
+    // changed destination rather than silently sending to the new one.
+    const fingerprintCheck = await freezeOrVerifyRecipientFingerprint({
+      paymentId: c.id,
+      method: "PAYPAL",
+      paypalEmail: c.paypalEmail,
+    });
+    if (!fingerprintCheck.ok) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: fingerprintCheck.reason });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow PayPal payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${fingerprintCheck.reason}`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
+
+    const result = await sendPayPalPayoutWithCredentials(creds, {
+      paymentId: c.id,
+      recipientEmail: c.paypalEmail,
+      amount: c.amountCents / 100,
+      currency: "USD",
+    });
+
+    if (result.ok) {
+      await upsertPaymentTransaction({
+        paymentId: c.id,
+        provider: "PAYPAL",
+        providerPayoutId: result.payoutBatchId!,
+        providerStatus: "CREATED",
+        responsePayload: result.responsePayload,
+      });
+      await postPayoutLedgerEntries({
+        payCycleId,
+        escrowAccountId,
+        brandId: c.brandId,
+        reservationId,
+        paymentId: c.id,
+        amountCents: c.amountCents,
+        feeCents: 0,
+        rail: "PAYPAL",
+      });
+      paidCount += 1;
+      paidCents += c.amountCents;
+      assumedRemainingCents -= c.amountCents;
+      continue;
+    }
+
+    // PayPal's payout create call is synchronous with no ambiguous state
+    // exposed by this wrapper — any !ok means the batch was never accepted,
+    // so money never left. Revert the claim; the reservation stays
+    // OPEN/untouched so a future tick can retry this exact creator.
+    failedCount += 1;
+    await revertClaim({
+      paymentId: c.id,
+      failureReason: result.error ?? "Unknown PayPal error",
+    });
+  }
+
+  return {
+    rail: "PAYPAL",
+    candidateCount: candidates.length,
+    candidateCents: required,
+    paidCount,
+    paidCents,
+    feeCents: 0,
+    failedCount,
+    held: null,
+  };
+}
+
+// ─── Entry point ─────────────────────────────────────────────────────────
+
+/**
+ * Runs disbursement for one closed pay cycle. Safe to call repeatedly
+ * (idempotent) — a no-op when there's nothing left to do, and every
+ * already-paid/already-held creator is skipped via its Payment.status /
+ * the atomic claim.
+ */
+export async function disburseEscrowCycle(
+  payCycleId: string,
+): Promise<DisburseEscrowCycleResult> {
+  const reservation = await prisma.escrowReservation.findUnique({
+    where: { payCycleId },
+  });
+  if (!reservation) {
+    return { payCycleId, reservationId: null, skipped: true, skipReason: "NO_RESERVATION", legs: [], unresolvedCount: 0 };
+  }
+  if (reservation.status !== "OPEN") {
+    return {
+      payCycleId,
+      reservationId: reservation.id,
+      skipped: true,
+      skipReason: "RESERVATION_NOT_OPEN",
+      legs: [],
+      unresolvedCount: 0,
+    };
+  }
+
+  const payments = await prisma.payment.findMany({
+    where: { payCycleId, status: { in: ["PENDING", "APPROVED"] } },
+    include: { creator: { select: { id: true, name: true, email: true } } },
+  });
+
+  const { connect, wise, paypal, unresolvedCount } = await partitionByRail(
+    payments,
+    reservation.brandId,
+  );
+
+  if (connect.length === 0 && wise.length === 0 && paypal.length === 0) {
+    return {
+      payCycleId,
+      reservationId: reservation.id,
+      skipped: true,
+      skipReason: "NO_CANDIDATES",
+      legs: [],
+      unresolvedCount,
+    };
+  }
+
+  const legs: LegDispatchResult[] = [];
+  if (connect.length > 0) {
+    legs.push(
+      await dispatchConnectLeg(payCycleId, reservation.escrowAccountId, reservation.id, connect),
+    );
+  }
+  if (wise.length > 0) {
+    legs.push(
+      await dispatchWiseLeg(
+        payCycleId,
+        reservation.escrowAccountId,
+        reservation.id,
+        wise as Array<CandidatePayment & { wiseEmail?: string }>,
+      ),
+    );
+  }
+  if (paypal.length > 0) {
+    legs.push(
+      await dispatchPayPalLeg(
+        payCycleId,
+        reservation.escrowAccountId,
+        reservation.id,
+        paypal as Array<CandidatePayment & { paypalEmail?: string }>,
+      ),
+    );
+  }
+
+  return { payCycleId, reservationId: reservation.id, skipped: false, legs, unresolvedCount };
+}

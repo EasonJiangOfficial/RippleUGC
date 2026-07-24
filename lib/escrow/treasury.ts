@@ -1,0 +1,214 @@
+/**
+ * Escrow epic (U4) — RIPPLE'S OWN physical balance checks, one per rail.
+ *
+ * The disbursement router (lib/escrow/disburse.ts) must never send a leg's
+ * payouts unless RIPPLE'S OWN cash on that specific rail can actually cover
+ * the leg's total — the escrow LEDGER can say a brand is funded while the
+ * physical cash sits split (and possibly short) across Ripple's Stripe /
+ * Wise / PayPal accounts (spec §5, the "treasury mismatch" this unit
+ * exists to catch). Every check here is READ-ONLY, NEVER throws, and
+ * returns the same shaped `PhysicalBalanceCheck` so the router's
+ * HOLD + CRITICAL-alert logic is rail-agnostic.
+ *
+ * These check RIPPLE'S credentials (env-configured, lib/payout/
+ * platform-credentials.ts) — never a brand's own PaymentIntegration. That
+ * brand-scoped balance path (lib/payout/wise-payouts.ts
+ * `getWiseAvailableBalance`) is untouched and irrelevant here.
+ */
+import { getStripe } from "@/lib/stripe";
+import { wiseGetBalances, sumAvailableBalance } from "@/lib/payout/wise-client";
+import {
+  getPlatformWiseCredentials,
+  getPlatformPayPalCredentials,
+  getPlatformPayPalMode,
+} from "@/lib/payout/platform-credentials";
+
+export type PhysicalBalanceCheck =
+  | { ok: true; availableCents: number }
+  | {
+      ok: false;
+      /**
+       * NOT_CONFIGURED — the platform env credentials for this rail are
+       *   absent (spec: "Rail not configured → clean HELD state, never a
+       *   crash").
+       * SHORT — credentials are fine, the balance was read successfully,
+       *   and it is less than the leg's required total.
+       * UNVERIFIABLE — credentials are configured but no reliable way to
+       *   read the real-time balance exists (see the PayPal doc comment
+       *   below). Treated identically to SHORT by the router: fail closed,
+       *   never guess.
+       * PROVIDER_ERROR — credentials are configured but the live balance
+       *   call itself failed (network/auth/parse). Also fail closed.
+       */
+      reason: "NOT_CONFIGURED" | "SHORT" | "UNVERIFIABLE" | "PROVIDER_ERROR";
+      availableCents: number | null;
+      error?: string;
+    };
+
+/**
+ * Ripple's own Stripe platform balance (the SAME Stripe account
+ * `getStripe()` always talks to — there is no "brand's Stripe account"; the
+ * Connect rail has always transferred out of Ripple's platform balance, see
+ * spec §1.1/§1.2). No credential repoint is needed for Connect — only this
+ * balance pre-check is new.
+ */
+export async function checkPlatformStripeBalance(
+  requiredCents: number,
+): Promise<PhysicalBalanceCheck> {
+  if (!Number.isInteger(requiredCents) || requiredCents < 0) {
+    return {
+      ok: false,
+      reason: "PROVIDER_ERROR",
+      availableCents: null,
+      error: `Invalid requiredCents: ${requiredCents}`,
+    };
+  }
+  try {
+    const balance = await getStripe().balance.retrieve();
+    const usdRow = balance.available.find(
+      (b) => b.currency?.toLowerCase() === "usd",
+    );
+    const availableCents = usdRow?.amount ?? 0;
+    if (availableCents < requiredCents) {
+      return { ok: false, reason: "SHORT", availableCents };
+    }
+    return { ok: true, availableCents };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      reason: "PROVIDER_ERROR",
+      availableCents: null,
+      error: err instanceof Error ? err.message : "Unknown Stripe balance error",
+    };
+  }
+}
+
+/**
+ * Ripple's own Wise Business balance, read via the SAME provider-agnostic
+ * low-level client (`lib/payout/wise-client.ts`) the brand-scoped balance
+ * check uses — only the CREDENTIALS differ (platform env vars, not a
+ * brand's `PaymentIntegration` row).
+ */
+export async function checkPlatformWiseBalance(
+  requiredCents: number,
+): Promise<PhysicalBalanceCheck> {
+  if (!Number.isInteger(requiredCents) || requiredCents < 0) {
+    return {
+      ok: false,
+      reason: "PROVIDER_ERROR",
+      availableCents: null,
+      error: `Invalid requiredCents: ${requiredCents}`,
+    };
+  }
+  const creds = getPlatformWiseCredentials();
+  if (!creds.configured) {
+    return { ok: false, reason: "NOT_CONFIGURED", availableCents: null };
+  }
+  try {
+    const balances = await wiseGetBalances(
+      creds.value.apiToken,
+      true,
+      creds.value.profileId,
+    );
+    if (balances === null) {
+      return {
+        ok: false,
+        reason: "PROVIDER_ERROR",
+        availableCents: null,
+        error: "Unable to read Ripple's Wise balance",
+      };
+    }
+    const availableUsd = sumAvailableBalance(balances, "USD");
+    // Dollars -> cents. Round (not floor/ceil) to the nearest cent — a
+    // provider float should never land on a fraction of a cent in practice;
+    // rounding is the H11/M16-specified, non-biased conversion.
+    const availableCents = Math.round(availableUsd * 100);
+    if (availableCents < requiredCents) {
+      return { ok: false, reason: "SHORT", availableCents };
+    }
+    return { ok: true, availableCents };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      reason: "PROVIDER_ERROR",
+      availableCents: null,
+      error: err instanceof Error ? err.message : "Unknown Wise balance error",
+    };
+  }
+}
+
+/**
+ * PayPal — DELIBERATELY always UNVERIFIABLE when configured.
+ *
+ * No reusable "read our PayPal balance" call exists anywhere in this
+ * codebase (see lib/payout/platform-credentials.ts's file header: PayPal's
+ * Reporting API balance endpoint needs scopes/approval this app has never
+ * obtained). Inventing a new, never-exercised provider integration here —
+ * whose failure mode against a real PayPal account is unknown — is exactly
+ * the kind of unverified assumption a HIGH-RISK money router must not make.
+ *
+ * Router policy: UNVERIFIABLE is treated identically to a confirmed SHORT
+ * balance — the PayPal leg HOLDS with a CRITICAL alert rather than ever
+ * guessing "probably fine" and sending money. This is a documented, honest
+ * v1 scope gap (flagged in the PR description) for a follow-up unit to
+ * close once real balance-read scopes are granted to the platform PayPal
+ * app.
+ */
+export async function checkPlatformPayPalBalance(
+  requiredCents: number,
+): Promise<PhysicalBalanceCheck> {
+  if (!Number.isInteger(requiredCents) || requiredCents < 0) {
+    return {
+      ok: false,
+      reason: "PROVIDER_ERROR",
+      availableCents: null,
+      error: `Invalid requiredCents: ${requiredCents}`,
+    };
+  }
+  const creds = getPlatformPayPalCredentials();
+  if (!creds.configured) {
+    return { ok: false, reason: "NOT_CONFIGURED", availableCents: null };
+  }
+  return { ok: false, reason: "UNVERIFIABLE", availableCents: null };
+}
+
+// ─── Live-mode parity guard (H11/M16) ─────────────────────────────────────
+
+export type PlatformCredentialModeCoherence =
+  | { coherent: true }
+  | { coherent: false; rail: "PAYPAL"; appMode: "live" | "sandbox"; platformMode: "live" | "sandbox" };
+
+/**
+ * Refuses to let a rail dispatch when the app-wide `PAYMENT_MODE` and the
+ * platform credential's OWN mode disagree.
+ *
+ * Wise has no independent mode: `getWiseBaseUrl` always derives LIVE-vs-
+ * SANDBOX from `PAYMENT_MODE` alone (see lib/payout/platform-credentials.ts's
+ * `verifyPlatformWiseCredentials` doc comment — "There is no separate
+ * PLATFORM_WISE_MODE env"), so Wise can never diverge from the app switch by
+ * construction — nothing to assert.
+ *
+ * PayPal DOES have its own independent `PLATFORM_PAYPAL_MODE` env, and
+ * `getPayPalBase` in lib/payout/paypal-payouts.ts already double-gates
+ * (sandbox wins unless BOTH `PAYMENT_MODE=live` AND the passed `live` flag
+ * are true) — so a mismatch can never accidentally send LIVE money by
+ * itself. But an INCOHERENT config (e.g. `PAYMENT_MODE=live` in production
+ * with `PLATFORM_PAYPAL_MODE` left at its sandbox default) silently routes
+ * every real disbursement to PayPal's sandbox API, where it authenticates
+ * against Ripple's LIVE client id/secret and fails — creators never get
+ * paid, with a confusing auth error instead of a clear diagnostic. This
+ * guard makes that misconfiguration LOUD instead of a mystery.
+ */
+export function checkPlatformCredentialModeCoherence(): PlatformCredentialModeCoherence {
+  const appLive = process.env.PAYMENT_MODE === "live";
+  const platformPayPalLive = getPlatformPayPalMode() === "live";
+  if (appLive !== platformPayPalLive) {
+    return {
+      coherent: false,
+      rail: "PAYPAL",
+      appMode: appLive ? "live" : "sandbox",
+      platformMode: platformPayPalLive ? "live" : "sandbox",
+    };
+  }
+  return { coherent: true };
+}
