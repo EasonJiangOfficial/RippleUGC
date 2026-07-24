@@ -64,7 +64,18 @@ vi.mock("@/lib/prisma", () => {
           const existing = findByKey(where);
           let row: any;
           if (existing) {
-            Object.assign(existing, update);
+            // Mirror real Prisma semantics: a key present with value
+            // `undefined` is OMITTED from the update (column left
+            // unchanged), unlike `null` which explicitly nulls it. A plain
+            // Object.assign would instead stomp the field with the literal
+            // `undefined`, masking the `?? undefined` rank-preservation the
+            // service relies on (see popular-creators-campaign.test.ts for
+            // the same fix on the `update` mock).
+            for (const [key, value] of Object.entries(update)) {
+              if (value !== undefined) {
+                (existing as Record<string, unknown>)[key] = value;
+              }
+            }
             row = existing;
           } else {
             row = {
@@ -155,6 +166,75 @@ describe("addPublicCreator", () => {
       popularNicheId: "fitness",
       popularRank: 3,
     });
+  });
+
+  it("re-adding an already-popular creator without an explicit rank preserves its curated rank", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    store.creators.set("pc-existing", {
+      id: "pc-existing",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: true,
+      popularNicheId: "fitness",
+      popularRank: 5,
+      lastScrapedAt: null,
+      scrapeError: null,
+      videos: 0,
+    });
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    expect(result.alreadyExisted).toBe(true);
+    expect(result.creator.popularRank).toBe(5);
+    expect(store.creators.get("pc-existing")!.popularRank).toBe(5);
+  });
+
+  it("re-adding an already-popular creator with an explicit rank overwrites the curated rank", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    store.creators.set("pc-existing", {
+      id: "pc-existing",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: true,
+      popularNicheId: "fitness",
+      popularRank: 5,
+      lastScrapedAt: null,
+      scrapeError: null,
+      videos: 0,
+    });
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+      popularRank: 9,
+    });
+
+    expect(result.creator.popularRank).toBe(9);
+    expect(store.creators.get("pc-existing")!.popularRank).toBe(9);
+  });
+
+  it("a brand-new creator added popular with no rank lands on 0 (nothing to preserve)", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    const result = await addPublicCreator({
+      handle: "newcreator",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    expect(result.alreadyExisted).toBe(false);
+    expect(result.creator.popularRank).toBe(0);
   });
 
   it("throws 'Niche not found' for an invalid niche id", async () => {

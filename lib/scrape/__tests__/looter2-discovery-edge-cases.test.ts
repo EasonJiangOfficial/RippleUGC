@@ -10,8 +10,8 @@
  * upstream RapidAPI provider returns (flat vs. nested under `data`/`body`,
  * wrapped vs. unwrapped user/hashtag objects).
  *
- * No DB and no network: axios is mocked, proxy is stubbed, RAPIDAPI_KEY is
- * controlled per-test.
+ * No DB and no network: axios is mocked, RAPIDAPI_KEY is controlled
+ * per-test.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -24,8 +24,6 @@ vi.mock("axios", async () => {
     isAxiosError: actual.isAxiosError,
   };
 });
-
-vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
 
 // The looter2 daily-budget gate (lib/scrape/looter2-budget.ts) reads today's
 // spend from Redis before every request. Pin Redis to "no spend recorded" so

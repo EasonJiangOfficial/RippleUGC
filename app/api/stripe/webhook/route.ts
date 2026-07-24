@@ -58,6 +58,13 @@ import {
   handlePayoutTransferEvent,
   rearmIneligibleTransfersOnAccountReady,
 } from "@/lib/stripe/connect-payouts-worker";
+import {
+  handleEscrowDepositChargeDisputeCreated,
+  handleEscrowDepositChargeRefunded,
+  handleEscrowDepositPaymentIntentFailed,
+  handleEscrowDepositPaymentIntentProcessing,
+  handleEscrowDepositPaymentIntentSucceeded,
+} from "@/lib/escrow/deposits";
 
 /**
  * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
@@ -829,10 +836,29 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       break;
     }
 
+    // Escrow epic U2 (deposit lifecycle): ACH us_bank_account debits report
+    // "processing" while in flight, BEFORE settlement — this is the moment
+    // EscrowAccount.pendingCents is credited (spec D7; never availableCents).
+    // A no-op for every non-escrow PaymentIntent (no matching EscrowDeposit row).
+    case "payment_intent.processing": {
+      await handleEscrowDepositPaymentIntentProcessing(
+        event.data.object as Stripe.PaymentIntent,
+        event.account,
+      );
+      break;
+    }
+
     case "payment_intent.succeeded": {
       // Codex D2(a): pass event.account so a connected-account PI (never our platform
       // ACH funding) is ignored rather than driving a funding on colliding metadata.
       await handleFundingPaymentIntentSucceeded(
+        event.data.object as Stripe.PaymentIntent,
+        event.account,
+      );
+      // Escrow epic U2: a no-op for every non-escrow PaymentIntent (no
+      // matching EscrowDeposit row) — safe to call unconditionally alongside
+      // the funding handler above, exactly like it.
+      await handleEscrowDepositPaymentIntentSucceeded(
         event.data.object as Stripe.PaymentIntent,
         event.account,
       );
@@ -841,6 +867,11 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "payment_intent.payment_failed": {
       await handleFundingPaymentIntentFailed(
+        event.data.object as Stripe.PaymentIntent,
+        event.account,
+      );
+      // Escrow epic U2: no-op for every non-escrow PaymentIntent.
+      await handleEscrowDepositPaymentIntentFailed(
         event.data.object as Stripe.PaymentIntent,
         event.account,
       );
@@ -869,6 +900,12 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       // Portfolio charge → fall through to the platform reversal alert.
       const funding = await handleFundingChargeDisputeCreated(dispute);
       if (funding.count > 0) break;
+
+      // Escrow epic U2: a card dispute on a SUCCEEDED escrow deposit — the
+      // post-settlement reversal path (spec §3.1). No-op (matched: false) for
+      // every non-escrow dispute.
+      const escrowDispute = await handleEscrowDepositChargeDisputeCreated(dispute);
+      if (escrowDispute.matched) break;
 
       const chargeId = disputeChargeId(dispute);
       let charge: Stripe.Charge | null = null;
@@ -901,6 +938,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       // PLAN/Portfolio reversal alert. Mirrors the dispute-created dispatch above.
       const refundedFunding = await handleFundingChargeRefunded(refundedCharge);
       if (refundedFunding.count > 0) break;
+
+      // Escrow epic U2: the dangerous late-ACH-return / R01 case — a refund
+      // arriving AFTER a deposit already reached SUCCEEDED (spec §3.1). No-op
+      // (matched: false) for every non-escrow charge, and also a documented
+      // no-op for a PRE-settlement escrow deposit (payment_intent.payment_failed
+      // already handles that path) while still reporting matched:true so it
+      // doesn't fall through to the platform alert below.
+      const escrowRefund = await handleEscrowDepositChargeRefunded(refundedCharge);
+      if (escrowRefund.matched) break;
 
       await alertPlatformChargeReversal(refundedCharge, "refunded");
       break;

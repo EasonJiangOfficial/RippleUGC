@@ -4,7 +4,8 @@
  *
  *   - non-admin can NOT read status → 403, no credential lookup performed
  *   - configured/not-configured booleans per provider, independently
- *   - PayPal mode is echoed
+ *   - M19: requestedMode/effectiveMode/gated are echoed for BOTH providers
+ *     (the REAL environment a call would hit, not just the raw env var)
  *   - the response body NEVER contains anything resembling the raw secret
  *     (asserted against a sentinel value even though the status accessor
  *     itself never receives it — belt-and-suspenders on the route contract)
@@ -20,7 +21,8 @@ vi.mock("@/lib/admin-auth", () => ({
 const platformCredsMock = vi.hoisted(() => ({
   isPlatformWiseConfigured: vi.fn(),
   isPlatformPayPalConfigured: vi.fn(),
-  getPlatformPayPalMode: vi.fn(),
+  getPlatformWiseEffectiveMode: vi.fn(),
+  getPlatformPayPalEffectiveMode: vi.fn(),
 }));
 vi.mock("@/lib/payout/platform-credentials", () => platformCredsMock);
 
@@ -35,11 +37,15 @@ const asNonAdmin = () =>
     error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
   });
 
+const NOT_GATED_WISE = { requestedMode: "live", effectiveMode: "live", gated: false };
+const NOT_GATED_PAYPAL = { requestedMode: "sandbox", effectiveMode: "sandbox", gated: false };
+
 beforeEach(() => {
   adminAuthMock.requireAdmin.mockReset();
   platformCredsMock.isPlatformWiseConfigured.mockReset();
   platformCredsMock.isPlatformPayPalConfigured.mockReset();
-  platformCredsMock.getPlatformPayPalMode.mockReset();
+  platformCredsMock.getPlatformWiseEffectiveMode.mockReset().mockReturnValue(NOT_GATED_WISE);
+  platformCredsMock.getPlatformPayPalEffectiveMode.mockReset().mockReturnValue(NOT_GATED_PAYPAL);
 });
 
 describe("GET /api/admin/payout-treasury — auth", () => {
@@ -57,14 +63,13 @@ describe("GET /api/admin/payout-treasury — status", () => {
     asAdmin();
     platformCredsMock.isPlatformWiseConfigured.mockReturnValue(false);
     platformCredsMock.isPlatformPayPalConfigured.mockReturnValue(false);
-    platformCredsMock.getPlatformPayPalMode.mockReturnValue("sandbox");
 
     const res = await GET();
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json).toEqual({
-      wise: { configured: false },
-      paypal: { configured: false, mode: "sandbox" },
+      wise: { configured: false, ...NOT_GATED_WISE },
+      paypal: { configured: false, ...NOT_GATED_PAYPAL },
     });
   });
 
@@ -72,7 +77,6 @@ describe("GET /api/admin/payout-treasury — status", () => {
     asAdmin();
     platformCredsMock.isPlatformWiseConfigured.mockReturnValue(true);
     platformCredsMock.isPlatformPayPalConfigured.mockReturnValue(false);
-    platformCredsMock.getPlatformPayPalMode.mockReturnValue("sandbox");
 
     const res = await GET();
     const json = await res.json();
@@ -80,26 +84,54 @@ describe("GET /api/admin/payout-treasury — status", () => {
     expect(json.paypal.configured).toBe(false);
   });
 
-  it("echoes the live PayPal mode", async () => {
+  it("M19: echoes requestedMode/effectiveMode/gated for Wise", async () => {
     asAdmin();
     platformCredsMock.isPlatformWiseConfigured.mockReturnValue(true);
     platformCredsMock.isPlatformPayPalConfigured.mockReturnValue(true);
-    platformCredsMock.getPlatformPayPalMode.mockReturnValue("live");
+    platformCredsMock.getPlatformWiseEffectiveMode.mockReturnValue({
+      requestedMode: "live",
+      effectiveMode: "sandbox",
+      gated: true,
+    });
 
     const res = await GET();
     const json = await res.json();
-    expect(json.paypal.mode).toBe("live");
+    expect(json.wise).toEqual({
+      configured: true,
+      requestedMode: "live",
+      effectiveMode: "sandbox",
+      gated: true,
+    });
+  });
+
+  it("M19: echoes requestedMode/effectiveMode/gated for PayPal (the gated scenario)", async () => {
+    asAdmin();
+    platformCredsMock.isPlatformWiseConfigured.mockReturnValue(true);
+    platformCredsMock.isPlatformPayPalConfigured.mockReturnValue(true);
+    platformCredsMock.getPlatformPayPalEffectiveMode.mockReturnValue({
+      requestedMode: "live",
+      effectiveMode: "sandbox",
+      gated: true,
+    });
+
+    const res = await GET();
+    const json = await res.json();
+    expect(json.paypal).toEqual({
+      configured: true,
+      requestedMode: "live",
+      effectiveMode: "sandbox",
+      gated: true,
+    });
   });
 
   it("the response body never contains a raw-looking secret string", async () => {
     asAdmin();
     platformCredsMock.isPlatformWiseConfigured.mockReturnValue(true);
     platformCredsMock.isPlatformPayPalConfigured.mockReturnValue(true);
-    platformCredsMock.getPlatformPayPalMode.mockReturnValue("sandbox");
 
     const res = await GET();
     const text = await res.text();
-    // The route's ONLY inputs are booleans/mode string from the accessor —
+    // The route's ONLY inputs are booleans/mode fields from the accessor —
     // this pins that nothing else ever gets appended to the body.
     expect(Object.keys(JSON.parse(text)).sort()).toEqual(["paypal", "wise"]);
   });
