@@ -207,6 +207,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/brand/pay-cycles/[id]/cancel/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/pay-cycles/[id]/close/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/pay-cycles/[id]/funding-preview/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/brand/pay-cycles/[id]/maturity-settle/route.ts": "mutation-only (middleware-blocked)", // POST only (brand confirms/retries a cycle payout maturity-window top-up); no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/pay-cycles/[id]/refresh-views/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/pay-cycles/[id]/retry-wise-batch/route.ts": "mutation-only (middleware-blocked)", // POST only (retry a Wise payout batch); no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/pay-cycles/[id]/roster/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
