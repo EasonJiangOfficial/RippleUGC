@@ -81,12 +81,80 @@ export class ReservationNotOpenError extends EscrowError {
   }
 }
 
+/**
+ * C2 (verification round 1): a PAYOUT/PAYOUT_FEE ledger entry named
+ * `escrowAccountId` X but its `reservationId` actually belongs to a
+ * DIFFERENT account Y. Without this check, postLedgerEntryInTx would happily
+ * discover Y from the reservation row and debit Y's reservedCents while
+ * writing a ledger row that CLAIMS to be against X — a cross-account
+ * misattribution. Thrown before any bucket is touched.
+ */
+export class ReservationAccountMismatchError extends EscrowError {
+  constructor(reservationId: string, reservationAccountId: string, requestedAccountId: string) {
+    super(
+      `EscrowReservation ${reservationId} belongs to EscrowAccount ${reservationAccountId}, ` +
+        `not the requested ${requestedAccountId}`,
+    );
+  }
+}
+
 /** A consume/release amount exceeds the reservation's remaining (unconsumed,
  * unreleased) balance. */
 export class ReservationOverdrawError extends EscrowError {
   constructor(reservationId: string, remainingCents: number, requestedCents: number) {
     super(
       `EscrowReservation ${reservationId} has ${remainingCents}c remaining, requested ${requestedCents}c`,
+    );
+  }
+}
+
+/**
+ * Round-2 hardening (H1): a PAYOUT_REVERSAL tried to un-consume more than the
+ * reservation's CURRENT `consumedCents` — you cannot reverse money that was
+ * never marked consumed in the first place.
+ */
+export class ReservationReversalExceedsConsumedError extends EscrowError {
+  constructor(reservationId: string, consumedCents: number, requestedCents: number) {
+    super(
+      `EscrowReservation ${reservationId} has only ${consumedCents}c consumed, ` +
+        `cannot reverse ${requestedCents}c`,
+    );
+  }
+}
+
+/**
+ * Round-2 hardening (H14): `createEscrowReservationInTx` found an EXISTING
+ * row for this `payCycleId`, but it is either not OPEN (a terminal
+ * CONSUMED/RELEASED reservation from a prior, already-resolved close — a NEW
+ * reservation attempt for the same cycle after resolution is a bug, not a
+ * retry) or its `amountCents` differs from the request (the recomputed owed
+ * total changed since the last close attempt — silently returning the STALE
+ * amount would let a close proceed against a wrong reserved figure). Only an
+ * identical-amount OPEN row is a true idempotent replay.
+ */
+export class ReservationAmountMismatchError extends EscrowError {
+  constructor(payCycleId: string, existingAmountCents: number, requestedAmountCents: number) {
+    super(
+      `PayCycle ${payCycleId} already has a reservation for ${existingAmountCents}c, ` +
+        `requested ${requestedAmountCents}c — not an idempotent replay`,
+    );
+  }
+}
+
+/**
+ * Round-2 hardening (M3): an idempotencyKey hit an EXISTING ledger row whose
+ * (type, amountCents, refType, refId) diverges from the current request. A
+ * true retry re-derives an IDENTICAL payload from the same key — a mismatch
+ * means either a key collision bug (two different operations computed the
+ * same key) or a caller retrying with different data under the same key.
+ * Either way, silently returning the stale row as `{duplicate: true}` would
+ * hide a real operation that never happened; this throws instead.
+ */
+export class IdempotencyPayloadMismatchError extends EscrowError {
+  constructor(idempotencyKey: string, field: string, existing: unknown, requested: unknown) {
+    super(
+      `idempotencyKey ${idempotencyKey} already used with a different payload: ` +
+        `${field} was ${JSON.stringify(existing)}, requested ${JSON.stringify(requested)}`,
     );
   }
 }
@@ -102,6 +170,33 @@ export class EscrowInvariantViolationError extends EscrowError {
       `EscrowAccount ${escrowAccountId} cached/derived mismatch: ` +
         `cached available=${cached.availableCents} reserved=${cached.reservedCents}, ` +
         `derived available=${derived.availableCents} reserved=${derived.reservedCents}`,
+    );
+  }
+}
+
+/**
+ * C1(a) (verification round 1): Σ(EscrowReservation.consumedCents) across the
+ * account disagrees with the ledger's NET payout debits — Σ|PAYOUT +
+ * PAYOUT_FEE| minus Σ(PAYOUT_REVERSAL) (round 2, H1: a reversal un-consumes,
+ * so it must net out of this check too). In normal operation these are
+ * always equal — postLedgerEntryInTx's reserved-bucket branch is the ONLY
+ * path that ever moves either, and it moves both together in the SAME
+ * transaction. A mismatch here means some code path moved a reservation's
+ * consumedCents without a matching ledger entry (or vice versa) — the exact
+ * bypass class the reservedCents/availableCents cache check alone cannot
+ * detect, since a reservation-only mutation never touches a ledger row and
+ * can leave the plain cached-vs-derived bucket check green.
+ */
+export class EscrowConsumptionMismatchError extends EscrowError {
+  constructor(
+    public readonly escrowAccountId: string,
+    public readonly reservationConsumedCents: number,
+    public readonly ledgerPayoutDebitCents: number,
+  ) {
+    super(
+      `EscrowAccount ${escrowAccountId} consumption mismatch: ` +
+        `Σreservation.consumedCents=${reservationConsumedCents} != ` +
+        `net Σ|PAYOUT+PAYOUT_FEE| - ΣPAYOUT_REVERSAL ledger=${ledgerPayoutDebitCents}`,
     );
   }
 }
