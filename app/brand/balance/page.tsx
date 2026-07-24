@@ -13,11 +13,19 @@
  *
  * Route contracts this page builds against (U2's deposit API hadn't landed
  * at build time — see components/brand/EscrowTypes.ts for the full contract
- * this unit assumes):
+ * this unit assumes). GET /api/brand/escrow and GET /api/brand/escrow/ledger
+ * are now real on feat/escrow-deposits (U2's gap-fill); this branch still
+ * builds against the contract below pending integration:
  *   GET  /api/brand/escrow                      -> EscrowSummary
  *   GET  /api/brand/escrow/ledger?cursor=        -> EscrowLedgerPage
  *   POST /api/brand/escrow/deposit/preview       -> EscrowDepositPreview
- *   POST /api/brand/escrow/deposit                -> { status }
+ *   POST /api/brand/escrow/deposit                -> { deposit, clientSecret }
+ *                                                    REQUIRES idempotencyKey
+ *                                                    (string, >=8 chars) in
+ *                                                    the request body — see
+ *                                                    EscrowAddFundsModal's
+ *                                                    file header for the
+ *                                                    client-side key lifecycle.
  *   PUT  /api/brand/escrow/auto-topup             -> EscrowAutoTopupConfig
  *
  * "Retry close" on the HELD banner reuses the EXISTING, already-shipped
@@ -177,12 +185,17 @@ export default function BrandBalancePage() {
   const handleConfirmDeposit = async (
     method: EscrowDepositMethod,
     amountCents: number,
+    idempotencyKey: string,
   ): Promise<boolean> => {
     try {
       const res = await fetch("/api/brand/escrow/deposit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ method, amountCents }),
+        // idempotencyKey is REQUIRED by the route (min 8 chars) — a caller
+        // retrying with the SAME key gets back the SAME deposit instead of a
+        // duplicate PaymentIntent (see EscrowAddFundsModal's file header for
+        // the client-side key lifecycle).
+        body: JSON.stringify({ method, amountCents, idempotencyKey }),
       });
       if (!res.ok) {
         const data = await safeJson<{ error?: string }>(res);

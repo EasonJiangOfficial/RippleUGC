@@ -105,7 +105,7 @@ describe("EscrowAddFundsModal", () => {
     ).toBeEnabled();
   });
 
-  it("confirm forwards the exact method + amountCents and closes on success", async () => {
+  it("confirm forwards method + amountCents + a well-formed idempotencyKey and closes on success", async () => {
     const { onConfirm, onClose } = setup();
     fireEvent.change(screen.getByLabelText("Amount in dollars"), {
       target: { value: "2500" },
@@ -117,7 +117,13 @@ describe("EscrowAddFundsModal", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Confirm bank transfer/i }));
 
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith("ACH_DEBIT", 250000));
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        "ACH_DEBIT",
+        250000,
+        expect.stringMatching(/^.{8,}$/),
+      ),
+    );
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -136,6 +142,97 @@ describe("EscrowAddFundsModal", () => {
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalled());
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("idempotencyKey: reuses the SAME key across a retry after a failed submit (isOpen stays true)", async () => {
+    const onConfirm = vi.fn().mockResolvedValue(false);
+    setup({ onConfirm });
+    fireEvent.change(screen.getByLabelText("Amount in dollars"), {
+      target: { value: "2500" },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Confirm bank transfer/i }),
+      ).toBeEnabled(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm bank transfer/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm bank transfer/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
+
+    const key1 = onConfirm.mock.calls[0][2];
+    const key2 = onConfirm.mock.calls[1][2];
+    expect(key2).toBe(key1);
+  });
+
+  it("idempotencyKey: mints a NEW key after the modal closes (isOpen: true -> false -> true)", async () => {
+    const onConfirm = vi.fn().mockResolvedValue(true);
+    const { rerender } = render(
+      <EscrowAddFundsModal
+        isOpen
+        onClose={vi.fn()}
+        currency="USD"
+        onFetchPreview={vi.fn().mockResolvedValue({
+          grossCents: 250000,
+          feeCents: 500,
+          netCreditedCents: 249500,
+        })}
+        onConfirm={onConfirm}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Amount in dollars"), {
+      target: { value: "2500" },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Confirm bank transfer/i }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Confirm bank transfer/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    const key1 = onConfirm.mock.calls[0][2];
+
+    // Close (success), then reopen for a second, independent attempt.
+    rerender(
+      <EscrowAddFundsModal
+        isOpen={false}
+        onClose={vi.fn()}
+        currency="USD"
+        onFetchPreview={vi.fn().mockResolvedValue({
+          grossCents: 250000,
+          feeCents: 500,
+          netCreditedCents: 249500,
+        })}
+        onConfirm={onConfirm}
+      />,
+    );
+    rerender(
+      <EscrowAddFundsModal
+        isOpen
+        onClose={vi.fn()}
+        currency="USD"
+        onFetchPreview={vi.fn().mockResolvedValue({
+          grossCents: 250000,
+          feeCents: 500,
+          netCreditedCents: 249500,
+        })}
+        onConfirm={onConfirm}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Amount in dollars"), {
+      target: { value: "2500" },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Confirm bank transfer/i }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Confirm bank transfer/i }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
+    const key2 = onConfirm.mock.calls[1][2];
+
+    expect(key2).not.toBe(key1);
   });
 
   it("respects a higher minimum from the next-cycle estimate (spec D6)", () => {

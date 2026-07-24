@@ -11,6 +11,19 @@
  * The fee math itself is NEVER computed client-side — this modal only
  * displays whatever the server's preview endpoint returns, so it can never
  * drift from the real charged fee (spec: "fee preview matches charged fee").
+ *
+ * Idempotency (U2 contract, POST /api/brand/escrow/deposit requires a
+ * caller-supplied `idempotencyKey`, min 8 chars — see
+ * app/api/brand/escrow/deposit/route.ts's `createDepositSchema` /
+ * lib/escrow/deposits.ts's `createEscrowDeposit` on the deposits branch): a
+ * fresh UUID is minted per deposit ATTEMPT, not per confirm click. It's
+ * generated once (lazily) and again every time the modal fully closes (a
+ * confirmed success calls `onClose`, and an abandoned close resets the same
+ * way) — but NEVER regenerated while the modal stays open after a failed or
+ * ambiguous submit (`onConfirm` resolving `false` does not close it), so a
+ * double-click or a client-side network retry within one open session
+ * resubmits the SAME key and the server dedups it to the same deposit
+ * instead of creating a duplicate PaymentIntent.
  */
 
 import { useEffect, useState } from "react";
@@ -36,9 +49,15 @@ export interface EscrowAddFundsModalProps {
     method: EscrowDepositMethod,
     amountCents: number,
   ) => Promise<EscrowDepositPreview | null>;
+  /**
+   * `idempotencyKey` is stable across retries of the SAME attempt (see the
+   * file-header note) — the caller forwards it verbatim in the deposit
+   * create request body.
+   */
   onConfirm: (
     method: EscrowDepositMethod,
     amountCents: number,
+    idempotencyKey: string,
   ) => Promise<boolean>;
 }
 
@@ -79,6 +98,8 @@ export function EscrowAddFundsModal({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One idempotency key per deposit ATTEMPT — see the file-header note.
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const minCents = minimumDepositCents(nextCycleEstimateCents);
   const amountCents = Math.round((parseFloat(amountInput) || 0) * 100);
@@ -91,6 +112,12 @@ export function EscrowAddFundsModal({
       setPreview(null);
       setError(null);
       setConfirming(false);
+      // A confirmed success closes the modal (see handleConfirm) and an
+      // abandoned close resets the same way — either way the NEXT open
+      // starts a fresh attempt with a fresh key. A failed/ambiguous submit
+      // never reaches here (the modal stays open), so the retry path above
+      // keeps reusing the SAME key.
+      setIdempotencyKey(crypto.randomUUID());
     }
   }, [isOpen]);
 
@@ -126,7 +153,7 @@ export function EscrowAddFundsModal({
     setError(null);
     setConfirming(true);
     try {
-      const ok = await onConfirm(method, amountCents);
+      const ok = await onConfirm(method, amountCents, idempotencyKey);
       if (ok) onClose();
     } finally {
       setConfirming(false);
