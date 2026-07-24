@@ -58,6 +58,12 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   cpmCapViews: null,
   cpmTiers: null,
   cpmMinViews: null,
+  cpmMode: "ADD",
+  tierEvaluationMode: "PER_VIDEO",
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
   requiredPlatforms: [],
 };
 
@@ -131,8 +137,18 @@ describe("StepPay — saving", () => {
       // (non-empty tiers alone keep the engine's CPM lane active).
       cpmRate: null,
       cpmTiers: [],
+      // The lane-off clear now covers the cap/min gates and the advanced pair
+      // too — the shared form is the only editor for all of them (B1).
+      cpmCapViews: null,
+      cpmMinViews: null,
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
       viewBonuses: [{ views: 10_000, bonus: 50 }],
       viewBonusMode: "ADD",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 
@@ -145,8 +161,16 @@ describe("StepPay — saving", () => {
       basePayMinViews: 0,
       cpmRate: null,
       cpmTiers: [],
+      cpmCapViews: null,
+      cpmMinViews: null,
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
       viewBonuses: [],
       viewBonusMode: "ADD",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 
@@ -167,6 +191,16 @@ describe("StepPay — saving", () => {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmMinViews: null,
+      // cpmTiers + the advanced pair ride in every CPM-on body now: the shared
+      // form's "Advanced CPM" disclosure is their only editor (B1), so it is
+      // authoritative for them rather than letting the caller merge them in.
+      cpmTiers: [],
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 
@@ -188,6 +222,16 @@ describe("StepPay — saving", () => {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmMinViews: null,
+      // cpmTiers + the advanced pair ride in every CPM-on body now: the shared
+      // form's "Advanced CPM" disclosure is their only editor (B1), so it is
+      // authoritative for them rather than letting the caller merge them in.
+      cpmTiers: [],
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
+      viewAggregationMode: "HIGHEST",
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 

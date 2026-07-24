@@ -9,14 +9,24 @@
  *  - Stored-URL happy path: serves bytes; a non-durable stored URL is mirrored
  *    and the row repointed at the durable URL; an already-durable URL is NOT
  *    re-mirrored.
- *  - Recovery path (Instagram oEmbed): when the stored URL is expired, the
- *    FRESH oEmbed URL is persisted to the row EVEN WHEN the durable mirror
- *    fails — the row must never stay pointed at a known-dead URL just because
- *    storage hiccuped.
+ *  - Recovery path (Instagram → RapidAPI scraper, NOT oEmbed): when the
+ *    stored URL is expired, the FRESH scraper-recovered URL is persisted to
+ *    the row EVEN WHEN the durable mirror fails — the row must never stay
+ *    pointed at a known-dead URL just because storage hiccuped.
  *  - Total failure → transparent 1x1 pixel (200), never a broken image.
  *
- * The recovery path uses ONLY free IG oEmbed (graph.facebook.com) — these
- * tests pin that by asserting no other upstream is contacted.
+ * Instagram recovery goes straight to the RapidAPI scraper
+ * (`fetchInstagramPostViaRapidApi`) — there is deliberately NO IG oEmbed
+ * call. An earlier version of this route used
+ * `${INSTAGRAM_APP_ID}|${INSTAGRAM_APP_SECRET}` as a Facebook-Graph app
+ * access token against `graph.facebook.com/.../instagram_oembed`; a live
+ * read-only probe against production credentials (2026-07-24) confirmed
+ * that's a categorical mismatch (Instagram-Login app credentials, not a
+ * Facebook app identity) that returns HTTP 400 `OAuthException` 100% of the
+ * time — not an expired secret, so there was nothing to keep as a "try
+ * first" rung. See lib/inspiration/heal-thumbnail.ts's module docstring for
+ * the full evidence chain. These tests pin the NEW behavior by asserting
+ * `graph.facebook.com` is never contacted for Instagram recovery.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -57,6 +67,13 @@ vi.mock("@/lib/rate-limit", () => ({
 
 const axiosGet = vi.hoisted(() => vi.fn());
 vi.mock("axios", () => ({ default: { get: axiosGet } }));
+
+// Instagram recovery goes through the RapidAPI scraper, not oEmbed — mock
+// the scraper entry point directly rather than another axios call.
+const fetchInstagramPostViaRapidApiMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/instagram-inspiration", () => ({
+  fetchInstagramPostViaRapidApi: fetchInstagramPostViaRapidApiMock,
+}));
 
 // Keep isDurableThumbnailUrl REAL (pure string ops) so the route's
 // "already durable → skip mirror" guard is exercised; mock only the
@@ -203,22 +220,33 @@ describe("GET /api/thumbnail — self-healing mirror on stored-URL fetch", () =>
   });
 });
 
-describe("GET /api/thumbnail — Instagram oEmbed recovery", () => {
-  function expiredRowWithOEmbedRecovery() {
+describe("GET /api/thumbnail — Instagram RapidAPI scraper recovery", () => {
+  function expiredRowWithScraperRecovery() {
     pcvFindUnique.mockResolvedValue({
       thumbnailUrl: EPHEMERAL_URL,
       postUrl: "https://www.instagram.com/p/abc/",
       creator: { platform: "INSTAGRAM" },
     });
-    // 1st: stored URL → expired. 2nd: oEmbed → fresh URL. 3rd: fresh image.
+    // 1st (only) axios call: stored URL → expired. The scraper is a
+    // separate mock, not another axios.get — recovery makes exactly ONE
+    // more axios call, to fetch the bytes at the scraper-recovered URL.
     axiosGet
       .mockRejectedValueOnce(new Error("403 URL signature expired"))
-      .mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } })
       .mockResolvedValueOnce(imageResponse());
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce({
+      thumbnailUrl: FRESH_URL,
+      platformVideoId: "123",
+      caption: null,
+      mediaUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+    });
   }
 
-  it("persists the FRESH oEmbed URL even when the durable mirror fails", async () => {
-    expiredRowWithOEmbedRecovery();
+  it("persists the FRESH scraper URL even when the durable mirror fails", async () => {
+    expiredRowWithScraperRecovery();
     mirrorBytesMock.mockResolvedValue(null); // mirror upload fails
 
     const res = await GET(makeReq({ id: "v1", type: "PUBLIC_CREATOR_VIDEO" }));
@@ -233,14 +261,21 @@ describe("GET /api/thumbnail — Instagram oEmbed recovery", () => {
         data: { thumbnailUrl: FRESH_URL },
       }),
     );
-    // Recovery used the free oEmbed endpoint.
-    const oembedCall = axiosGet.mock.calls[1];
-    expect(String(oembedCall[0])).toContain("graph.facebook.com");
-    expect(String(oembedCall[0])).toContain("instagram_oembed");
+    // Recovery used the RapidAPI scraper, budget-tiered "bulk" (thumbnail
+    // heals are page-render-triggered fanout, not a single interactive
+    // action — see SCRAPER_HEAL_TIER's justification comment).
+    expect(fetchInstagramPostViaRapidApiMock).toHaveBeenCalledWith(
+      "https://www.instagram.com/p/abc/",
+      { tier: "bulk" },
+    );
+    // No oEmbed rung: Facebook's Graph API is never contacted for Instagram.
+    for (const call of axiosGet.mock.calls) {
+      expect(String(call[0])).not.toContain("graph.facebook.com");
+    }
   });
 
   it("upgrades the row to the durable mirror URL when the mirror succeeds", async () => {
-    expiredRowWithOEmbedRecovery();
+    expiredRowWithScraperRecovery();
     mirrorBytesMock.mockResolvedValue(DURABLE_URL);
 
     const res = await GET(makeReq({ id: "v1" }));
@@ -267,8 +302,17 @@ describe("GET /api/thumbnail — Instagram oEmbed recovery", () => {
     });
     axiosGet
       .mockRejectedValueOnce(new Error("expired"))
-      .mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } })
       .mockResolvedValueOnce(imageResponse());
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce({
+      thumbnailUrl: FRESH_URL,
+      platformVideoId: "123",
+      caption: null,
+      mediaUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+    });
     mirrorBytesMock.mockResolvedValue(null);
 
     const res = await GET(makeReq({ id: "tv1", type: "TREND_VIDEO" }));
@@ -277,6 +321,23 @@ describe("GET /api/thumbnail — Instagram oEmbed recovery", () => {
     expect(trendUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: { thumbnailUrl: FRESH_URL } }),
     );
+    expect(pcvUpdate).not.toHaveBeenCalled();
+  });
+
+  it("falls to the transparent pixel when the scraper also fails, without crashing or retrying", async () => {
+    pcvFindUnique.mockResolvedValue({
+      thumbnailUrl: EPHEMERAL_URL,
+      postUrl: "https://www.instagram.com/p/abc/",
+      creator: { platform: "INSTAGRAM" },
+    });
+    axiosGet.mockRejectedValueOnce(new Error("403 URL signature expired"));
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce(null);
+
+    const res = await GET(makeReq({ id: "v1" }));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/gif");
+    expect(fetchInstagramPostViaRapidApiMock).toHaveBeenCalledTimes(1);
     expect(pcvUpdate).not.toHaveBeenCalled();
   });
 
