@@ -5808,6 +5808,20 @@ enum EscrowEntryType {
   PAYOUT_REVERSAL
   REFUND_TO_BRAND // escrow returned to brand (debit; available)
   ADJUSTMENT // audited manual correction (signed; available; createdById required)
+  // Pay stack 3 (cycle payout maturity window): the maturity-settlement
+  // counterparts of PAYOUT/PAYOUT_FEE/PAYOUT_REVERSAL above — SAME
+  // reserved-bucket semantics (debit/credit reservedCents), but drawn
+  // against an EscrowMaturityReservation (keyed by settlementId) instead of
+  // an EscrowReservation (keyed by payCycleId). Split into distinct enum
+  // values (rather than reusing PAYOUT/PAYOUT_FEE/PAYOUT_REVERSAL) so a
+  // ledger row's `type` alone tells you which reservation table it drew
+  // from — required for lib/escrow/ledger.ts's computeDerivedBalances to
+  // correctly fold BOTH reservation kinds into the SAME cached
+  // reservedCents/availableCents columns on EscrowAccount (they share the
+  // same real escrowed money pool) without conflating the two audit trails.
+  MATURITY_PAYOUT // maturity top-up paid to a creator (debit; reserved — requires an EscrowMaturityReservation)
+  MATURITY_PAYOUT_FEE // rail fee on a maturity payout (debit; reserved) — reserved for a future rail-fee estimator; unused by this unit
+  MATURITY_PAYOUT_REVERSAL // reverses a bounced MATURITY_PAYOUT/MATURITY_PAYOUT_FEE (credit; reserved) — reserved for a future unit; unused by this unit
 }
 
 enum EscrowReservationStatus {

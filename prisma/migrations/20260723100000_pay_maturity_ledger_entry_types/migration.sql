@@ -1,0 +1,34 @@
+-- Pay stack 3 follow-up: EscrowEntryType gains 3 maturity-settlement values.
+-- Purely ADDITIVE (enum value additions only, no column/table changes).
+-- Timestamp sorts after 20260723090000_pay_maturity_window.
+-- DO NOT run against a DB — deploy is out-of-band.
+--
+-- Why this is a SEPARATE migration from 20260723090000: Postgres restricts
+-- using a newly-added enum value within the SAME transaction/migration that
+-- added it (ALTER TYPE ... ADD VALUE cannot run in the same transaction as
+-- a statement that reads/writes the new value). None of THIS migration's
+-- statements consume the new values — that only happens at application
+-- runtime (lib/escrow/maturity-reservation.ts's ledger-posting path) — but
+-- keeping the enum-extension isolated in its own migration file matches
+-- Prisma's own generated `-- AlterEnum` convention and avoids ever having to
+-- reason about same-transaction ordering against 20260723090000's table
+-- creates.
+--
+-- Discovered-during-implementation correctness fix (not in the original
+-- design doc's file list): EscrowMaturityReservation
+-- (20260723090000_pay_maturity_window) mutates the SAME
+-- EscrowAccount.availableCents/reservedCents cached columns as
+-- EscrowReservation — it holds against the same real escrowed money pool.
+-- lib/escrow/ledger.ts's computeDerivedBalances (replayed by
+-- worker/escrow-reconcile.ts's nightly sweepEscrowInvariants against EVERY
+-- EscrowAccount) must therefore also fold EscrowMaturityReservation rows
+-- into the SAME reservedCents/availableCents accumulators, and its ledger
+-- aggregate's reserved-bucket type filter must include these 3 new values —
+-- otherwise every brand with an active maturity reservation would trigger a
+-- false ESCROW_LEDGER_DRIFT / EscrowConsumptionMismatchError CRITICAL alert
+-- in production reconciliation the moment a maturity settlement's ledger
+-- entry posts. See lib/escrow/ledger.ts's computeDerivedBalances for the
+-- corresponding code fix.
+ALTER TYPE "EscrowEntryType" ADD VALUE 'MATURITY_PAYOUT';
+ALTER TYPE "EscrowEntryType" ADD VALUE 'MATURITY_PAYOUT_FEE';
+ALTER TYPE "EscrowEntryType" ADD VALUE 'MATURITY_PAYOUT_REVERSAL';
