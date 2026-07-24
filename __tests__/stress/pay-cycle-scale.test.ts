@@ -44,6 +44,15 @@ vi.mock("@/lib/prisma", () => {
     paymentIntegration: {
       findFirst: vi.fn(async () => null),
     },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by closePayCycle's
+    // era-mutual-exclusion check. This store never sets escrowEnabled on the
+    // `user` mock above, so the escrow branch stays fully inert.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
+      findUnique: vi.fn(async () => null),
+    },
     // Per-creator rails: overrides read in-tx (none in the stress store) + the
     // railAtClose stamp updateMany added to every close.
     brandMembership: {

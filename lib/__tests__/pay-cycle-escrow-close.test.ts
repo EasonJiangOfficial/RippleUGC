@@ -19,6 +19,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 
+// computePayoutDestinationDigest (H13) needs a real (dummy-is-fine)
+// ENCRYPTION_KEY whenever a test seeds real CreatorPayoutInfo details.
+process.env.ENCRYPTION_KEY ??=
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".slice(0, 64);
+
 function dec(value: number | string): Prisma.Decimal {
   return new Prisma.Decimal(value);
 }
@@ -46,6 +51,10 @@ const mockPrisma = vi.hoisted(() => {
     },
     paymentIntegration: { findFirst: vi.fn(async () => null) },
     payCycle: { findUnique: vi.fn(), update: vi.fn() },
+    // Round 2 (C2): read unconditionally by the era-mutual-exclusion check —
+    // default null (no legacy funding on this cycle) so every pre-existing
+    // (round-1) test's escrow branch is unaffected.
+    payCycleFunding: { findUnique: vi.fn(async () => null) },
     payCycleEntry: {
       findMany: vi.fn(),
       upsert: vi.fn(async () => ({})),
@@ -54,7 +63,14 @@ const mockPrisma = vi.hoisted(() => {
     },
     scheduledPost: { findMany: vi.fn(async () => []) },
     platformPost: { findMany: vi.fn(async () => []) },
-    creatorPayoutInfo: { findUnique: vi.fn(async () => null) },
+    creatorPayoutInfo: {
+      findUnique: vi.fn(async () => null),
+      // Round 2 (H13): read by computePayoutDestinationDigest for
+      // Wise/PayPal-lane creators.
+      findMany: vi.fn(async () => []),
+    },
+    // Round 2 (H13): Connect-lane destination lookup.
+    connectedPayoutAccount: { findMany: vi.fn(async () => []) },
     payment: {
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
@@ -69,6 +85,13 @@ const mockPrisma = vi.hoisted(() => {
         if (where.id) return escrowAccounts.find((a) => a.id === where.id) ?? null;
         if (where.brandId) return escrowAccounts.find((a) => a.brandId === where.brandId) ?? null;
         return null;
+      }),
+      findUniqueOrThrow: vi.fn(async (args: { where: { id?: string; brandId?: string } }) => {
+        const row =
+          (args.where.id && escrowAccounts.find((a) => a.id === args.where.id)) ||
+          (args.where.brandId && escrowAccounts.find((a) => a.brandId === args.where.brandId));
+        if (!row) throw new Error("fake escrowAccount.findUniqueOrThrow: not found");
+        return row;
       }),
       updateMany: vi.fn(
         async ({
@@ -96,6 +119,14 @@ const mockPrisma = vi.hoisted(() => {
         }
         return null;
       }),
+      findUniqueOrThrow: vi.fn(async (args: { where: { id?: string; payCycleId?: string } }) => {
+        const row =
+          (args.where.id && escrowReservations.find((r) => r.id === args.where.id)) ||
+          (args.where.payCycleId &&
+            escrowReservations.find((r) => r.payCycleId === args.where.payCycleId));
+        if (!row) throw new Error("fake escrowReservation.findUniqueOrThrow: not found");
+        return row;
+      }),
       create: vi.fn(
         async ({
           data,
@@ -119,6 +150,21 @@ const mockPrisma = vi.hoisted(() => {
           };
           escrowReservations.push(row);
           return row;
+        },
+      ),
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { id: string; status?: string };
+          data: Record<string, unknown>;
+        }) => {
+          const row = escrowReservations.find((r) => r.id === where.id);
+          if (!row) return { count: 0 };
+          if (where.status && row.status !== where.status) return { count: 0 };
+          applyUpdateData(row, data);
+          return { count: 1 };
         },
       ),
     },
@@ -203,6 +249,13 @@ beforeEach(() => {
   mockPrisma.__escrowAccounts.length = 0;
   mockPrisma.__escrowReservations.length = 0;
   mockPrisma.payCycle.update.mockResolvedValue({ id: "pc-escrow-1", entries: [] });
+  // vi.clearAllMocks() clears call history but NOT a prior test's
+  // .mockResolvedValue() override (that's mockReset(), not mockClear()) —
+  // explicitly reset every override-prone default here so no test's setup
+  // can leak into a LATER test via file order.
+  mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+  mockPrisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
+  mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([]);
 });
 
 describe("closePayCycle — escrow OFF (default): zero behavior change", () => {
@@ -447,5 +500,224 @@ describe("closePayCycle — HELD retry path (top-up un-holds)", () => {
 
     setupClose([{ creatorId: "creator-1", totalPay: dec("10.00") }], { status: "PAID" });
     await expect(closePayCycle("pc-escrow-1")).rejects.toThrow("Pay cycle is not open");
+  });
+});
+
+describe("closePayCycle — round 2, C2 (CRITICAL): era mutual exclusion", () => {
+  it("Guard A — a cycle with an existing PayCycleFunding row skips the escrow branch entirely, even though escrowEnabled is true", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    // This cycle already went through the LEGACY Connect funding flow.
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue({
+      id: "funding-1",
+      achFeeCents: 40,
+    });
+    seedAccount({ availableCents: 10_000 });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+
+    await closePayCycle("pc-escrow-1");
+
+    // No escrow reservation was ever attempted — the cycle stays on its
+    // legacy-funded era, exactly like a non-escrow brand.
+    expect(mockPrisma.escrowReservation.create).not.toHaveBeenCalled();
+    expect(mockPrisma.escrowAccount.updateMany).not.toHaveBeenCalled();
+    // The account balance is untouched.
+    expect(mockPrisma.__escrowAccounts[0].availableCents).toBe(10_000);
+    // Normal Payment materialisation still proceeds (this cycle closes on
+    // the legacy path exactly as it would have pre-escrow).
+    expect(mockPrisma.payment.create).toHaveBeenCalledTimes(1);
+    const closedUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CLOSED",
+    );
+    expect(closedUpdate).toBeDefined();
+  });
+
+  it("Guard B — an OPEN reservation with escrowEnabled now OFF refuses the legacy close path (EscrowEraMismatchError)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    mockPrisma.__escrowReservations.push({
+      id: "resv-1",
+      escrowAccountId: "acct-1",
+      brandId: "brand-escrow-1",
+      payCycleId: "pc-escrow-1",
+      amountCents: 4250,
+      status: "OPEN",
+      consumedCents: 0,
+      releasedCents: 0,
+    });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+
+    const { EscrowEraMismatchError } = await import("@/lib/escrow/cycle-close");
+    await expect(closePayCycle("pc-escrow-1")).rejects.toThrow(EscrowEraMismatchError);
+
+    // Zero side effects — the throw rolls the whole tx back.
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    expect(
+      mockPrisma.payCycle.update.mock.calls.some((c: any[]) => c[0].data?.status),
+    ).toBe(false);
+  });
+
+  it("Guard B does NOT fire for a RELEASED reservation (the era commitment was explicitly reversed) — legacy close proceeds", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    mockPrisma.__escrowReservations.push({
+      id: "resv-1",
+      escrowAccountId: "acct-1",
+      brandId: "brand-escrow-1",
+      payCycleId: "pc-escrow-1",
+      amountCents: 4250,
+      status: "RELEASED",
+      consumedCents: 0,
+      releasedCents: 4250,
+    });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+
+    await closePayCycle("pc-escrow-1");
+
+    expect(mockPrisma.payment.create).toHaveBeenCalledTimes(1);
+    const closedUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CLOSED",
+    );
+    expect(closedUpdate).toBeDefined();
+  });
+
+  it("an escrow-reserved close forced onto a normally-auto-dispatching route (CONNECT) still writes ZERO PayoutDispatch rows", async () => {
+    // Non-escrow CONNECT/WISE_BATCH closes writing exactly one PayoutDispatch
+    // row is already covered by pay-cycle-service-dispatch-outbox.test.ts —
+    // this test isolates the escrow-specific SUPPRESSION on top of that
+    // already-proven baseline: force a route that would otherwise dispatch,
+    // on an escrow-active cycle, and confirm nothing fires.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    seedAccount({ availableCents: 10_000 });
+    // computeFundingPlan (invoked because forcedRoute="CONNECT" makes the
+    // Connect lane "active") reads payCycle.entries directly when a
+    // forcedRoute is set (no entriesOverride) — include it on the mocked row.
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ entries: [{ creatorId: "creator-1", totalPay: dec("42.50") }] }),
+    );
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("42.50") },
+    ]);
+
+    const result = await closePayCycle("pc-escrow-1", { route: "CONNECT" });
+
+    expect(mockPrisma.payoutDispatch.create).not.toHaveBeenCalled();
+    expect(result.dispatchPending).toBe(false);
+    const closedUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CLOSED",
+    );
+    expect(closedUpdate).toBeDefined();
+  });
+});
+
+describe("closePayCycle — round 2, H13: frozen payout-destination digest", () => {
+  beforeEach(() => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+  });
+
+  it("persists a non-null escrowDestinationDigest on a successful (PROCEED) escrow close", async () => {
+    seedAccount({ availableCents: 10_000 });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+
+    await closePayCycle("pc-escrow-1");
+
+    const closedUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CLOSED",
+    );
+    expect(closedUpdate?.[0].data.escrowDestinationDigest).toEqual(
+      expect.any(String),
+    );
+  });
+
+  it("does NOT set escrowDestinationDigest for a legacy (non-escrow) close", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: false,
+    });
+    setupClose([{ creatorId: "creator-1", totalPay: dec("42.50") }]);
+
+    await closePayCycle("pc-escrow-1");
+
+    const closedUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CLOSED",
+    );
+    expect(closedUpdate?.[0].data.escrowDestinationDigest).toBeUndefined();
+  });
+});
+
+describe("cancelHeldPayCycle — round 2, M13/M20/L3", () => {
+  it("releases an OPEN reservation and moves the cycle to CANCELLED", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ status: "HELD" }),
+    );
+    seedAccount({ availableCents: 5750, reservedCents: 4250 });
+    mockPrisma.__escrowReservations.push({
+      id: "resv-1",
+      escrowAccountId: "acct-1",
+      brandId: "brand-escrow-1",
+      payCycleId: "pc-escrow-1",
+      amountCents: 4250,
+      status: "OPEN",
+      consumedCents: 0,
+      releasedCents: 0,
+    });
+    mockPrisma.payCycle.update.mockResolvedValue({
+      id: "pc-escrow-1",
+      status: "CANCELLED",
+    });
+
+    const { cancelHeldPayCycle } = await import("@/lib/pay-cycle-service");
+    const result = await cancelHeldPayCycle("pc-escrow-1");
+
+    expect(result.status).toBe("CANCELLED");
+    const account = mockPrisma.__escrowAccounts[0];
+    expect(account.availableCents).toBe(10_000);
+    expect(account.reservedCents).toBe(0);
+    expect(mockPrisma.__escrowReservations[0].status).toBe("RELEASED");
+    const cancelUpdate = mockPrisma.payCycle.update.mock.calls.find(
+      (c: any[]) => c[0].data?.status === "CANCELLED",
+    );
+    expect(cancelUpdate).toBeDefined();
+  });
+
+  it("is a safe no-op release when the HELD cycle has no reservation at all (the common case)", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ status: "HELD" }),
+    );
+    mockPrisma.payCycle.update.mockResolvedValue({
+      id: "pc-escrow-1",
+      status: "CANCELLED",
+    });
+
+    const { cancelHeldPayCycle } = await import("@/lib/pay-cycle-service");
+    const result = await cancelHeldPayCycle("pc-escrow-1");
+
+    expect(result.status).toBe("CANCELLED");
+  });
+
+  it("refuses (PayCycleNotHeldError) to cancel a cycle that is not HELD", async () => {
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({ status: "OPEN" }),
+    );
+
+    const { cancelHeldPayCycle, PayCycleNotHeldError } = await import(
+      "@/lib/pay-cycle-service"
+    );
+    await expect(cancelHeldPayCycle("pc-escrow-1")).rejects.toThrow(
+      PayCycleNotHeldError,
+    );
+    expect(mockPrisma.payCycle.update).not.toHaveBeenCalled();
   });
 });

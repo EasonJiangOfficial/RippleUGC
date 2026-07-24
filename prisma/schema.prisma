@@ -2803,6 +2803,15 @@ enum PayCycleStatus {
   // top-up followed by a retried close is what un-holds it (idempotent: still
   // short → stays/re-enters HELD, now sufficient → proceeds to CLOSED).
   HELD
+  // Escrow epic (U3 round 2, M13/M20/L3): terminal state a HELD cycle can be
+  // moved to explicitly by the brand ("give up waiting on funding, cancel
+  // this cycle") via `cancelHeldPayCycle`. Releases any reservation first
+  // (none normally exists for a HELD cycle in THIS unit's design — HELD is
+  // reached before a reservation is ever created — but the release call is
+  // unconditional/no-op-safe so this stays correct if a future unit's retry
+  // path ever leaves one behind). Only reachable from HELD; never set for a
+  // legacy (non-escrow) cycle.
+  CANCELLED
 }
 
 // Fix-round I (I-3): the DURABLE payout route a cycle was CLOSED as. Persisted so no
@@ -2930,6 +2939,14 @@ model PayCycle {
   // NULL for non-CONNECT cycles and any cycle closed before this field existed.
   connectPlanDigest String?
   connectPlanJson   Json?
+  // Escrow epic (U3 round 2, H13): a single digest over EVERY payable
+  // creator's payout DESTINATION (paypalEmail/wise recipient/Connect stripe
+  // account id), frozen at close time for escrow-reserved cycles only (NULL
+  // otherwise). Verify-by-recompute — U4 (a later unit) recomputes the SAME
+  // digest at actual send time and refuses a leg on mismatch, so a
+  // destination change between close and send can never silently redirect a
+  // payout. See lib/escrow/cycle-close.ts `computePayoutDestinationDigest`.
+  escrowDestinationDigest String?
 
   campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   brand           User             @relation("BrandPayCycles", fields: [brandId], references: [id])

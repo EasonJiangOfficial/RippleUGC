@@ -17,6 +17,7 @@
  * atomicity). No separate "undo" path is needed for a failed close attempt.
  */
 import { Prisma } from "@prisma/client";
+import { createHash } from "crypto";
 import {
   EscrowAccountFrozenError,
   EscrowAccountNotFoundError,
@@ -29,6 +30,67 @@ import {
   type CreateEscrowReservationInput,
 } from "@/lib/escrow/reservation";
 import type { PrismaTx } from "@/lib/escrow/tx";
+import { decrypt } from "@/lib/encrypt";
+import { fingerprintDestination } from "@/lib/payout/creator-payout-info-audit";
+
+/**
+ * Round-2 C2 (CRITICAL, era mutual exclusion) — thrown when a cycle's escrow
+ * commitment and the brand's CURRENT `escrowEnabled` flag disagree in the
+ * dangerous direction: an OPEN or CONSUMED EscrowReservation already exists
+ * for this payCycleId (money is or was held/paid via escrow) but the flag is
+ * now off. Falling through to the legacy close path here would pull REAL
+ * money from the brand's own Connect/Wise/PayPal accounts on top of the
+ * escrow hold that already exists for the SAME cycle — a double-pay. The
+ * mirror direction (a legacy-funded cycle, PayCycleFunding already exists,
+ * whose brand is NOW escrow-enabled) does NOT throw — spec §2.6 says that
+ * cycle must keep draining on the old path, so closePayCycle just skips the
+ * escrow branch for it silently (see `escrowActiveForThisCycle` in
+ * lib/pay-cycle-service.ts).
+ */
+export class EscrowEraMismatchError extends Error {
+  constructor(
+    public readonly payCycleId: string,
+    public readonly reservationStatus: string,
+  ) {
+    super(
+      `Pay cycle ${payCycleId} has a ${reservationStatus} EscrowReservation but the ` +
+        `brand's escrowEnabled flag is now off — refusing the legacy close path ` +
+        `(would double-pay). Re-enable escrow for this brand or resolve the ` +
+        `reservation first.`,
+    );
+    this.name = "EscrowEraMismatchError";
+  }
+}
+
+/**
+ * Round-2 (found while implementing C2) — U1's `createEscrowReservationInTx`
+ * idempotency check returns ANY existing row for `payCycleId`, regardless of
+ * status (lib/escrow/reservation.ts: `if (existing) { ...; return existing; }`).
+ * A RELEASED or CONSUMED row returned that way is NOT a valid "PROCEED"
+ * signal — the money it once held is gone (paid out) or back in
+ * availableCents (released), so treating it as an open hold would let
+ * closePayCycle mint Payment rows against a reservation that isn't actually
+ * reserving anything. Thrown by `evaluateEscrowCloseGate` when this happens;
+ * fails the WHOLE close closed (see the StaleEscrowVersionError note below)
+ * rather than silently mis-treating stale state as fresh. This is exactly
+ * the gap U1's round-2 "reopen" primitive is meant to close (re-open a
+ * RELEASED reservation with a freshly-recomputed amount instead of bailing);
+ * until that primitive lands, this is the safe fail-closed placeholder.
+ */
+export class StaleReservationStateError extends Error {
+  constructor(
+    public readonly payCycleId: string,
+    public readonly reservationStatus: string,
+  ) {
+    super(
+      `Pay cycle ${payCycleId} has a ${reservationStatus} EscrowReservation (not OPEN) ` +
+        `on a retried close — this needs U1's reopen primitive (not yet available) to ` +
+        `safely resume. Refusing to proceed rather than mis-treat stale state as a ` +
+        `fresh reserve.`,
+    );
+    this.name = "StaleReservationStateError";
+  }
+}
 
 /**
  * Sum a set of recomputed PayCycleEntry rows' `totalPay` (Decimal dollars,
@@ -113,6 +175,13 @@ export async function evaluateEscrowCloseGate(
 
   try {
     const reservation = await createEscrowReservationInTx(tx, reservationInput);
+    // See StaleReservationStateError's doc comment: the idempotency
+    // short-circuit inside createEscrowReservationInTx returns ANY existing
+    // row for this payCycleId, not just an OPEN one. Only OPEN is a valid
+    // PROCEED signal.
+    if (reservation.status !== "OPEN") {
+      throw new StaleReservationStateError(payCycleId, reservation.status);
+    }
     return { outcome: "PROCEED", owedCents, reservation };
   } catch (err) {
     if (err instanceof InsufficientEscrowError) {
@@ -197,4 +266,98 @@ export async function releasePayCycleReservation(
   });
   if (!reservation || reservation.status !== "OPEN") return null;
   return releaseEscrowReservationInTx(tx, { reservationId: reservation.id });
+}
+
+export interface PayoutDestinationDigestInput {
+  brandId: string;
+  creatorIds: readonly string[];
+  /** Creators resolved to the Connect lane THIS close — looked up via
+   * ConnectedPayoutAccount.stripeAccountId instead of CreatorPayoutInfo. */
+  connectLaneCreatorIds: ReadonlySet<string>;
+}
+
+/**
+ * Round-2 H13 — per-creator payout DESTINATION, frozen at close time into a
+ * single digest (persisted on `PayCycle.escrowDestinationDigest`) so U4 (the
+ * disbursement router, a later unit) can verify at ACTUAL send time that no
+ * creator's destination drifted between close and send: recompute this SAME
+ * digest from the CURRENT DB state and compare; a mismatch means at least
+ * one creator's destination changed post-close, and U4 must refuse the
+ * drifted leg(s) rather than pay a destination nobody verified at close.
+ *
+ * Verify-by-recompute (never store-a-copy of the raw destination): mirrors
+ * the EXISTING connectPlanDigest / wiseEligibleSetDigest pattern already in
+ * lib/pay-cycle-service.ts. Per-creator fingerprints for Wise/PayPal reuse
+ * the EXISTING keyed-HMAC primitive verbatim
+ * (lib/payout/creator-payout-info-audit.ts's `fingerprintDestination`, built
+ * on lib/payout/recipient-fingerprint.ts) — this function never touches
+ * either shared module, just calls them. Connect has no equivalent existing
+ * fingerprint (its "destination" is a plaintext `stripeAccountId` column, not
+ * an encrypted blob) — it gets a plain SHA-256 of the account id, opaque
+ * output either way, never a raw destination in the digest input.
+ *
+ * A creator with NO destination on file yet (no CreatorPayoutInfo /
+ * ConnectedPayoutAccount row) still gets a stable "NONE" fingerprint — so a
+ * creator who ADDS payout info between close and send is ALSO detected as
+ * drift (U4 must not silently start paying a destination that didn't exist
+ * at close either).
+ */
+export async function computePayoutDestinationDigest(
+  tx: PrismaTx,
+  input: PayoutDestinationDigestInput,
+): Promise<string> {
+  const { brandId, creatorIds, connectLaneCreatorIds } = input;
+  if (creatorIds.length === 0) {
+    return createHash("sha256").update("v1\nEMPTY").digest("hex");
+  }
+
+  const connectIds = creatorIds.filter((id) => connectLaneCreatorIds.has(id));
+  const otherIds = creatorIds.filter((id) => !connectLaneCreatorIds.has(id));
+
+  const [connectAccounts, payoutInfos] = await Promise.all([
+    connectIds.length > 0
+      ? tx.connectedPayoutAccount.findMany({
+          where: { userId: { in: connectIds } },
+          select: { userId: true, stripeAccountId: true },
+        })
+      : Promise.resolve([] as Array<{ userId: string; stripeAccountId: string }>),
+    otherIds.length > 0
+      ? tx.creatorPayoutInfo.findMany({
+          where: { creatorId: { in: otherIds }, brandId },
+          select: { creatorId: true, method: true, details: true },
+        })
+      : Promise.resolve(
+          [] as Array<{ creatorId: string; method: string; details: string }>,
+        ),
+  ]);
+
+  const connectByCreator = new Map(connectAccounts.map((a) => [a.userId, a.stripeAccountId]));
+  const infoByCreator = new Map(payoutInfos.map((p) => [p.creatorId, p]));
+
+  const lines: string[] = [];
+  for (const creatorId of connectIds) {
+    const stripeAccountId = connectByCreator.get(creatorId);
+    const fp = stripeAccountId
+      ? createHash("sha256").update(`CONNECT:${stripeAccountId}`).digest("hex")
+      : "NONE";
+    lines.push(`${creatorId}:CONNECT:${fp}`);
+  }
+  for (const creatorId of otherIds) {
+    const info = infoByCreator.get(creatorId);
+    let details: { paypalEmail?: string; wiseEmail?: string; wisePaymentLink?: string } | undefined;
+    if (info?.details) {
+      try {
+        details = JSON.parse(decrypt(info.details));
+      } catch {
+        // Corrupt/undecryptable → treated as "no destination" below, same as
+        // a missing CreatorPayoutInfo row.
+        details = undefined;
+      }
+    }
+    const fp = fingerprintDestination(info?.method ?? null, details) ?? "NONE";
+    lines.push(`${creatorId}:${info?.method ?? "NONE"}:${fp}`);
+  }
+
+  const canonical = ["v1", ...lines.sort()].join("|");
+  return createHash("sha256").update(canonical).digest("hex");
 }

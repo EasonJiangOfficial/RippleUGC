@@ -4,14 +4,22 @@
  * in-memory fake Prisma as U1's ledger/reservation/account suites — real
  * bucket-mutation semantics, no DB.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { createFakePrisma, type FakePrisma } from "@/lib/escrow/__tests__/fake-prisma";
 import {
   computeOwedCents,
   evaluateEscrowCloseGate,
   releasePayCycleReservation,
+  computePayoutDestinationDigest,
+  StaleReservationStateError,
 } from "@/lib/escrow/cycle-close";
+import { encrypt } from "@/lib/encrypt";
+
+// computePayoutDestinationDigest → fingerprintDestination → recipientFingerprint
+// requires a real (dummy-is-fine) ENCRYPTION_KEY.
+process.env.ENCRYPTION_KEY ??=
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".slice(0, 64);
 
 function dec(v: string): Prisma.Decimal {
   return new Prisma.Decimal(v);
@@ -268,5 +276,178 @@ describe("releasePayCycleReservation", () => {
     expect(first).not.toBeNull();
     const second = await releasePayCycleReservation(fake.tx, "cycle_double_release");
     expect(second).toBeNull();
+  });
+});
+
+describe("evaluateEscrowCloseGate — stale (non-OPEN) reservation guard (round 2)", () => {
+  it("throws StaleReservationStateError when a RETRY finds a RELEASED reservation for the SAME payCycleId", async () => {
+    const fake = createFakePrisma();
+    await fake.client.escrowAccount.create({ data: { brandId: "brand_stale", availableCents: 10_000 } });
+    // First reserve, then release it (e.g. a cancel) — the row still occupies
+    // the unique payCycleId slot, just RELEASED.
+    await evaluateEscrowCloseGate(fake.tx, {
+      brandId: "brand_stale",
+      payCycleId: "cycle_stale",
+      owedCents: 4000,
+    });
+    await releasePayCycleReservation(fake.tx, "cycle_stale");
+
+    // A later retry re-enters createEscrowReservationInTx's idempotency
+    // short-circuit, which returns the RELEASED row as-is (U1's documented
+    // behavior) — evaluateEscrowCloseGate must refuse to treat that as PROCEED.
+    await expect(
+      evaluateEscrowCloseGate(fake.tx, {
+        brandId: "brand_stale",
+        payCycleId: "cycle_stale",
+        owedCents: 4000,
+      }),
+    ).rejects.toThrow(StaleReservationStateError);
+  });
+});
+
+describe("computePayoutDestinationDigest (round 2, H13)", () => {
+  function mockTx(overrides: {
+    connectAccounts?: Array<{ userId: string; stripeAccountId: string }>;
+    payoutInfos?: Array<{ creatorId: string; method: string; details: string }>;
+  }) {
+    return {
+      connectedPayoutAccount: {
+        findMany: vi.fn(async () => overrides.connectAccounts ?? []),
+      },
+      creatorPayoutInfo: {
+        findMany: vi.fn(async () => overrides.payoutInfos ?? []),
+      },
+    } as any;
+  }
+
+  it("is deterministic: the SAME destinations produce the SAME digest", async () => {
+    const details = encrypt(JSON.stringify({ wiseEmail: "creator@example.com" }));
+    const tx = mockTx({
+      payoutInfos: [{ creatorId: "creator-1", method: "WISE", details }],
+    });
+    const digestA = await computePayoutDestinationDigest(tx, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    const digestB = await computePayoutDestinationDigest(tx, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    expect(digestA).toBe(digestB);
+  });
+
+  it("changes when a Wise/PayPal creator's destination changes", async () => {
+    const txBefore = mockTx({
+      payoutInfos: [
+        {
+          creatorId: "creator-1",
+          method: "WISE",
+          details: encrypt(JSON.stringify({ wiseEmail: "old@example.com" })),
+        },
+      ],
+    });
+    const txAfter = mockTx({
+      payoutInfos: [
+        {
+          creatorId: "creator-1",
+          method: "WISE",
+          details: encrypt(JSON.stringify({ wiseEmail: "new@example.com" })),
+        },
+      ],
+    });
+    const before = await computePayoutDestinationDigest(txBefore, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    const after = await computePayoutDestinationDigest(txAfter, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    expect(before).not.toBe(after);
+  });
+
+  it("changes when a Connect creator's stripeAccountId changes", async () => {
+    const txBefore = mockTx({
+      connectAccounts: [{ userId: "creator-1", stripeAccountId: "acct_old" }],
+    });
+    const txAfter = mockTx({
+      connectAccounts: [{ userId: "creator-1", stripeAccountId: "acct_new" }],
+    });
+    const before = await computePayoutDestinationDigest(txBefore, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(["creator-1"]),
+    });
+    const after = await computePayoutDestinationDigest(txAfter, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(["creator-1"]),
+    });
+    expect(before).not.toBe(after);
+  });
+
+  it("changes when a creator with NO destination on file later adds one (drift is caught both directions)", async () => {
+    const txNone = mockTx({ payoutInfos: [] });
+    const txWithInfo = mockTx({
+      payoutInfos: [
+        {
+          creatorId: "creator-1",
+          method: "PAYPAL",
+          details: encrypt(JSON.stringify({ paypalEmail: "new@example.com" })),
+        },
+      ],
+    });
+    const before = await computePayoutDestinationDigest(txNone, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    const after = await computePayoutDestinationDigest(txWithInfo, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    expect(before).not.toBe(after);
+  });
+
+  it("is order-independent across creators (canonical sort)", async () => {
+    const tx1 = mockTx({
+      payoutInfos: [
+        { creatorId: "creator-1", method: "WISE", details: encrypt(JSON.stringify({ wiseEmail: "a@example.com" })) },
+        { creatorId: "creator-2", method: "WISE", details: encrypt(JSON.stringify({ wiseEmail: "b@example.com" })) },
+      ],
+    });
+    const tx2 = mockTx({
+      payoutInfos: [
+        { creatorId: "creator-2", method: "WISE", details: encrypt(JSON.stringify({ wiseEmail: "b@example.com" })) },
+        { creatorId: "creator-1", method: "WISE", details: encrypt(JSON.stringify({ wiseEmail: "a@example.com" })) },
+      ],
+    });
+    const digest1 = await computePayoutDestinationDigest(tx1, {
+      brandId: "brand-1",
+      creatorIds: ["creator-1", "creator-2"],
+      connectLaneCreatorIds: new Set(),
+    });
+    const digest2 = await computePayoutDestinationDigest(tx2, {
+      brandId: "brand-1",
+      creatorIds: ["creator-2", "creator-1"],
+      connectLaneCreatorIds: new Set(),
+    });
+    expect(digest1).toBe(digest2);
+  });
+
+  it("returns a stable digest for an empty creator set", async () => {
+    const tx = mockTx({});
+    const digest = await computePayoutDestinationDigest(tx, {
+      brandId: "brand-1",
+      creatorIds: [],
+      connectLaneCreatorIds: new Set(),
+    });
+    expect(typeof digest).toBe("string");
+    expect(digest.length).toBeGreaterThan(0);
   });
 });

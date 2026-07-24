@@ -222,6 +222,41 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     expect(mockClosePayCycle).not.toHaveBeenCalled();
   });
 
+  // Escrow epic (U3 round 2, M13/M20/L3): HELD is a valid close target on
+  // equal footing with OPEN — a brand's deposit top-up followed by a retried
+  // close is what un-holds a HELD cycle, and closePayCycle itself already
+  // accepts HELD; this route must not 400 it away before ever calling in.
+  it("accepts a HELD cycle (calls closePayCycle, does NOT 400)", async () => {
+    mockPayCycleFindUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "HELD",
+    });
+    mockClosePayCycle.mockResolvedValue({
+      id: "pc-1",
+      status: "CLOSED",
+      dispatchPending: false,
+      totalAmount: 0,
+      entries: [],
+    });
+
+    const res = await POST(req(), params());
+
+    expect(res.status).not.toBe(400);
+    expect(mockClosePayCycle).toHaveBeenCalledTimes(1);
+  });
+
+  it("still 400s PAID (only OPEN/HELD are valid close targets)", async () => {
+    mockPayCycleFindUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "PAID",
+    });
+
+    const res = await POST(req(), params());
+
+    expect(res.status).toBe(400);
+    expect(mockClosePayCycle).not.toHaveBeenCalled();
+  });
+
   it("blocks COMMUNITY orgs from closing pay cycles", async () => {
     mockBlockIfCommunityOrg.mockResolvedValue(
       NextResponse.json({ error: "community orgs cannot close cycles" }, { status: 403 }),
