@@ -181,7 +181,7 @@ describe("InspirationPickerPanel — inline preview", () => {
     expect(transcribePost).toBeTruthy();
     expect(
       JSON.parse((transcribePost![1] as RequestInit).body as string),
-    ).toEqual({ videoId: "pcv-1" });
+    ).toEqual({ videoId: "pcv-1", referenceType: "PUBLIC_CREATOR_VIDEO" });
   });
 
   it("renders a multi-sentence transcript one sentence per line (display-only reflow)", async () => {

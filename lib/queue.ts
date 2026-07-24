@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
+import type { ReferenceVideoType } from "@prisma/client";
 import { getRedisConnection } from "@/lib/redis-connection";
 
 export const postQueue = new Queue("publish-post", {
@@ -320,16 +321,18 @@ export interface ScrapeJobData {
 }
 
 // ─── Transcribe queue (runs on the Railway scrape worker — has yt-dlp) ──────
-// On-demand Whisper transcription of a PublicCreatorVideo. The Next.js route
-// (POST /api/transcribe) handles the inline fast path (a working mediaUrl that
-// downloads on Vercel) and otherwise enqueues here so the heavy
-// resolve(yt-dlp) → download → Groq path runs on the worker that installs the
-// yt-dlp binary (worker/scrape.ts). The jobId is deterministic
-// (`transcribe-<videoId>`) so repeated polls from the client never pile up:
-// BullMQ treats add() with an existing jobId as a no-op. removeOnComplete is
-// kept small but non-zero so a just-finished job's row is briefly retained —
-// the client's NEXT poll reads the cached transcript from the DB (200), not
-// from BullMQ, so retention size doesn't gate re-enqueue correctness.
+// On-demand Whisper transcription of a reference video — PublicCreatorVideo
+// (per-creator scraped video) OR TrendVideo (niche-wide discovered corpus);
+// see ReferenceVideoType. The Next.js route (POST /api/transcribe) handles
+// the inline fast path (a working mediaUrl that downloads on Vercel) and
+// otherwise enqueues here so the heavy resolve(yt-dlp) → download → Groq path
+// runs on the worker that installs the yt-dlp binary (worker/scrape.ts). The
+// jobId is deterministic (`transcribe-<videoId>`, namespaced per type — see
+// transcribeJobId) so repeated polls from the client never pile up: BullMQ
+// treats add() with an existing jobId as a no-op. removeOnComplete is kept
+// small but non-zero so a just-finished job's row is briefly retained — the
+// client's NEXT poll reads the cached transcript from the DB (200), not from
+// BullMQ, so retention size doesn't gate re-enqueue correctness.
 
 export const transcribeQueue = new Queue("transcribe-video", {
   connection: getRedisConnection(),
@@ -343,25 +346,54 @@ export const transcribeQueue = new Queue("transcribe-video", {
 
 export interface TranscribeJobData {
   videoId: string;
+  /**
+   * Optional — absent on jobs enqueued by pre-deploy code (in-flight across
+   * this change landing) and on any caller that omits it. The worker treats a
+   * missing value as PUBLIC_CREATOR_VIDEO (transcribeFromMedia's own
+   * back-compat default in lib/transcription.ts), so an old in-flight job
+   * keeps transcribing correctly instead of throwing on an undefined type.
+   */
+  referenceType?: ReferenceVideoType;
 }
 
-/** Deterministic jobId so re-enqueues (client polling) dedup to one job. */
-export function transcribeJobId(videoId: string): string {
+/**
+ * Deterministic jobId so re-enqueues (client polling) dedup to one job.
+ *
+ * Emits the EXACT legacy `transcribe-<videoId>` shape when `referenceType` is
+ * PUBLIC_CREATOR_VIDEO or omitted — preserving that shape keeps de-dup
+ * working against jobs already sitting in Redis across this deploy. A
+ * TREND_VIDEO job instead gets a namespaced `transcribe-TREND_VIDEO-<videoId>`
+ * id: cuids aren't scoped per table, so an un-namespaced id could collide
+ * across a TrendVideo and a PublicCreatorVideo row that happen to share a
+ * cuid, pinning one table's video to the other's job.
+ */
+export function transcribeJobId(
+  videoId: string,
+  referenceType?: ReferenceVideoType,
+): string {
+  if (referenceType === "TREND_VIDEO") {
+    return `transcribe-TREND_VIDEO-${videoId}`;
+  }
   return `transcribe-${videoId}`;
 }
 
 /**
- * Enqueue an idempotent transcription job for a PublicCreatorVideo.
+ * Enqueue an idempotent transcription job for a reference video
+ * (PublicCreatorVideo when `referenceType` is omitted/PUBLIC_CREATOR_VIDEO,
+ * TrendVideo when it's TREND_VIDEO — see TranscribeJobData).
  *
  * The deterministic jobId means a client polling POST /api/transcribe every
  * 5s re-enqueues the SAME job id on each call — BullMQ no-ops the duplicate,
  * so the job runs exactly once until it completes/fails out of retention.
  */
-export async function enqueueTranscription(videoId: string): Promise<void> {
+export async function enqueueTranscription(
+  videoId: string,
+  referenceType?: ReferenceVideoType,
+): Promise<void> {
   await transcribeQueue.add(
     "transcribe-video",
-    { videoId } satisfies TranscribeJobData,
-    { jobId: transcribeJobId(videoId) },
+    { videoId, referenceType } satisfies TranscribeJobData,
+    { jobId: transcribeJobId(videoId, referenceType) },
   );
 }
 

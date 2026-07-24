@@ -36,7 +36,8 @@ const ITEM: TrendingItem = {
   trendScore: 90,
   direction: "rising",
   // PUBLIC_CREATOR maps (via trendingThumbType) to referenceType
-  // "PUBLIC_CREATOR_VIDEO" — the only type transcripts are supported for.
+  // "PUBLIC_CREATOR_VIDEO". Transcription is on-demand for both reference
+  // types now; this fixture just picks one deterministically.
   source: "PUBLIC_CREATOR",
 };
 
