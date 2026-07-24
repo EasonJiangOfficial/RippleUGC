@@ -85,7 +85,7 @@
     "ioredis": "^5.10.1",
     "lucide-react": "^0.577.0",
     "next": "^16.1.6",
-    "next-auth": "^4.24.13",
+    "next-auth": "^4.24.15",
     "node-cron": "^4.2.1",
     "patchright": "^1.59.4",
     "pdf-lib": "^1.17.1",
@@ -134,5 +134,11 @@
     "tsx": "^4.23.1",
     "typescript": "^5",
     "vitest": "^4.1.2"
+  },
+  "overrides": {
+    "@auth/core": "0.41.3",
+    "next": {
+      "postcss": "8.5.18"
+    }
   }
 }

@@ -35,10 +35,18 @@ describe("landing page has no Ultra tier content at all (2026-07-23 purge)", () 
 
   it("the timeline no longer claims Editing/Warming-up are automated with an Ultra caveat", () => {
     expect(source).not.toContain("On the Ultra plan");
-    // The two steps that used to carry that caveat are now plain
-    // non-automated steps, matching "Filming" — not silently promoted to
-    // unconditional automation now that the caveat is gone.
-    expect(source).toContain('{ step: "Editing", icon: LayoutGrid, automated: false }');
-    expect(source).toContain('{ step: "Warming Up Account", icon: Zap, automated: false }');
+    // As of the 2026-07-23 Ultra purge these two steps were plain
+    // non-automated steps (matching "Filming"), just with the Ultra caveat
+    // text removed. One day later, the 2026-07-24 owner-approved small-UI
+    // batch deliberately promoted BOTH to `automated: true` with a
+    // `comingSoon: true` flag (see landing-workflow-strip-coming-soon.test.ts)
+    // — a real chip/label change, not an Ultra-tier resurgence. This guard
+    // only needs to keep confirming the Ultra caveat text itself is gone.
+    expect(source).toContain(
+      '{ step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true }',
+    );
+    expect(source).toContain(
+      '{ step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true }',
+    );
   });
 });

@@ -29,6 +29,10 @@ import {
   releaseEscrowReservationInTx,
   type CreateEscrowReservationInput,
 } from "@/lib/escrow/reservation";
+import {
+  createEscrowMaturityReservationInTx,
+  type CreateEscrowMaturityReservationInput,
+} from "@/lib/escrow/maturity-reservation";
 import type { PrismaTx } from "@/lib/escrow/tx";
 import { decrypt } from "@/lib/encrypt";
 import { fingerprintDestination } from "@/lib/payout/creator-payout-info-audit";
@@ -205,6 +209,114 @@ export async function evaluateEscrowCloseGate(
     // directly against the lock-less unit-test fake). The caller (the pay-
     // cycles close route) surfaces any of these as a plain 500 — safe to
     // retry, since nothing committed.
+    throw err;
+  }
+}
+
+export type MaturitySettlementGateResult =
+  | {
+      /** Nothing to reserve (owedCents <= 0) or the reservation was created
+       * successfully — the caller proceeds to settle normally. */
+      outcome: "PROCEED";
+      owedCents: number;
+      reservation: Awaited<ReturnType<typeof createEscrowMaturityReservationInTx>> | null;
+    }
+  | {
+      /** Mirrors EscrowCloseGateResult's HELD branch exactly, for the SAME 3
+       * reasons — a maturity settlement can be HELD independently of the
+       * cycle's own close-time reservation (which was released/consumed long
+       * ago): the brand's escrow balance at settle time is what matters, not
+       * what it was at close. */
+      outcome: "HELD";
+      owedCents: number;
+      availableCents: number;
+      shortfallCents: number;
+      reason: "NO_ACCOUNT" | "FROZEN" | "INSUFFICIENT";
+    };
+
+/**
+ * Pay stack 3 (cycle payout maturity window) — the settlement-track mirror
+ * of {@link evaluateEscrowCloseGate}, called from INSIDE
+ * settleCycleMaturity's boundary-lock tx once a PayCycleMaturitySettlement's
+ * computed totalDeltaCents is known. Idempotent on `settlementId` (delegated
+ * to createEscrowMaturityReservationInTx): a retried settle for a settlement
+ * that already has an OPEN maturity reservation for the SAME amount returns
+ * that same row rather than double-reserving.
+ *
+ * No clawback (owner ruling, brief §edge-cases): a HELD outcome here never
+ * reduces owedCents — the caller (settleCycleMaturity) must flip the
+ * settlement to HELD and leave it for a retry once the brand's escrow
+ * balance recovers, exactly like a HELD pay-cycle close leaves the cycle
+ * OPEN for a retried close. It never pays a partial amount either.
+ */
+export async function evaluateMaturitySettlementGate(
+  tx: PrismaTx,
+  input: {
+    brandId: string;
+    settlementId: string;
+    owedCents: number;
+  },
+): Promise<MaturitySettlementGateResult> {
+  const { brandId, settlementId, owedCents } = input;
+
+  if (owedCents <= 0) {
+    return { outcome: "PROCEED", owedCents, reservation: null };
+  }
+
+  const account = await getEscrowAccountByBrandId(brandId, tx);
+  if (!account) {
+    return {
+      outcome: "HELD",
+      owedCents,
+      availableCents: 0,
+      shortfallCents: owedCents,
+      reason: "NO_ACCOUNT",
+    };
+  }
+
+  const reservationInput: CreateEscrowMaturityReservationInput = {
+    escrowAccountId: account.id,
+    settlementId,
+    amountCents: owedCents,
+  };
+
+  try {
+    const reservation = await createEscrowMaturityReservationInTx(tx, reservationInput);
+    return { outcome: "PROCEED", owedCents, reservation };
+  } catch (err) {
+    if (err instanceof InsufficientEscrowError) {
+      return {
+        outcome: "HELD",
+        owedCents,
+        availableCents: err.haveCents,
+        shortfallCents: err.requestedCents - err.haveCents,
+        reason: "INSUFFICIENT",
+      };
+    }
+    if (err instanceof EscrowAccountFrozenError) {
+      return {
+        outcome: "HELD",
+        owedCents,
+        availableCents: account.availableCents,
+        shortfallCents: owedCents,
+        reason: "FROZEN",
+      };
+    }
+    if (err instanceof EscrowAccountNotFoundError) {
+      // Unreachable in practice (we just read `account` above under this same
+      // tx) — same defensive fallback as evaluateEscrowCloseGate.
+      return {
+        outcome: "HELD",
+        owedCents,
+        availableCents: 0,
+        shortfallCents: owedCents,
+        reason: "NO_ACCOUNT",
+      };
+    }
+    // Everything else (StaleEscrowVersionError,
+    // MaturityReservationNotOpenError, MaturityReservationAmountMismatchError,
+    // etc.) propagates and rolls the settle tx back — same "fails closed"
+    // posture evaluateEscrowCloseGate documents above.
     throw err;
   }
 }

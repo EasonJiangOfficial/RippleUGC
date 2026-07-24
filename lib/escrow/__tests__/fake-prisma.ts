@@ -126,6 +126,56 @@ export interface FakeEscrowAdjustmentProposalRow {
   resolvedAt: Date | null;
 }
 
+/** Pay stack 3 — the settlement-keyed reservation (parallel to
+ * FakeEscrowReservationRow but keyed by settlementId instead of payCycleId).
+ * Backs lib/escrow/maturity-reservation.ts's consume/reverse primitives and is
+ * folded into computeDerivedBalances's reservedCents replay. */
+export interface FakeEscrowMaturityReservationRow {
+  id: string;
+  escrowAccountId: string;
+  brandId: string;
+  settlementId: string;
+  amountCents: number;
+  consumedCents: number;
+  releasedCents: number;
+  status: "OPEN" | "CONSUMED" | "RELEASED";
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
+/** Pay stack 3 — a maturity-window payout row (the maturity equivalent of a
+ * Payment). Only the columns lib/escrow/maturity-dispatch.ts reads/writes are
+ * modeled; `amount` is stored as a plain number (toNum passes it through). */
+export interface FakeMaturityPaymentRow {
+  id: string;
+  settlementId: string;
+  brandId: string | null;
+  creatorId: string | null;
+  amount: number;
+  currency: string;
+  method: string | null;
+  provider: string | null;
+  providerPayoutId: string | null;
+  status: "PENDING" | "APPROVED" | "SENT" | "CONFIRMED" | "FAILED";
+  recipientFingerprint: string | null;
+  failureReason: string | null;
+  sentAt: Date | null;
+  createdAt: Date;
+}
+
+/** Pay stack 3 — the provider-call audit row (parallel to PaymentTransaction),
+ * keyed 1:1 by maturityPaymentId. */
+export interface FakeMaturityPaymentTransactionRow {
+  id: string;
+  maturityPaymentId: string;
+  provider: string;
+  providerPayoutId: string;
+  providerStatus: string;
+  responsePayload: object | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
     code: "P2002",
@@ -135,11 +185,18 @@ function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
 
 /** Generic CAS predicate check: every key in `where` (besides `id`) must
  * strictly equal the CURRENT row's value. Supports any combination of guard
- * fields (version, status, consumedCents, releasedCents, ...) uniformly. */
+ * fields (version, status, consumedCents, releasedCents, ...) uniformly, plus a
+ * Prisma `{ in: [...] }` membership predicate (pay stack 3's
+ * claimMaturityPayment CASes on `status: { in: ["PENDING","APPROVED"] }`). */
 function matchesWhere(row: object, where: Record<string, unknown>): boolean {
   const target = row as Record<string, unknown>;
   for (const [key, value] of Object.entries(where)) {
     if (key === "id" || value === undefined) continue;
+    if (value !== null && typeof value === "object" && "in" in (value as object)) {
+      const members = (value as { in: unknown[] }).in;
+      if (!members.includes(target[key])) return false;
+      continue;
+    }
     if (target[key] !== value) return false;
   }
   return true;
@@ -181,6 +238,12 @@ export function createFakePrisma() {
   const brandDebts = new Map<string, FakeEscrowBrandDebtRow>();
   const brandDebtsBySourceKey = new Map<string, string>();
   const adjustmentProposals = new Map<string, FakeEscrowAdjustmentProposalRow>();
+  // Pay stack 3 stores.
+  const maturityReservations = new Map<string, FakeEscrowMaturityReservationRow>();
+  const maturityReservationsBySettlement = new Map<string, string>();
+  const maturityPayments = new Map<string, FakeMaturityPaymentRow>();
+  const maturityPaymentTransactions = new Map<string, FakeMaturityPaymentTransactionRow>();
+  const maturityPaymentTransactionsByPayment = new Map<string, string>();
 
   const escrowAccount = {
     async findUnique({ where }: { where: { id?: string; brandId?: string } }) {
@@ -505,6 +568,179 @@ export function createFakePrisma() {
     },
   };
 
+  // Pay stack 3: a real settlement-keyed reservation store (parallel to
+  // escrowReservation, keyed by settlementId). computeDerivedBalances
+  // (lib/escrow/ledger.ts) folds findMany's rows into the SAME reservedCents
+  // replay as escrowReservation; the maturity consume/reverse primitives in
+  // lib/escrow/maturity-reservation.ts create/CAS them. An empty store still
+  // returns [] from findMany (a brand who never touched a maturity settlement),
+  // so suites that don't exercise pay stack 3 see identical behavior to before.
+  const escrowMaturityReservation = {
+    async findUnique({ where }: { where: { id?: string; settlementId?: string } }) {
+      if (where.id) {
+        const row = maturityReservations.get(where.id);
+        return row ? { ...row } : null;
+      }
+      if (where.settlementId) {
+        const id = maturityReservationsBySettlement.get(where.settlementId);
+        return id ? { ...maturityReservations.get(id)! } : null;
+      }
+      throw new Error("fake escrowMaturityReservation.findUnique: unsupported where");
+    },
+    async findUniqueOrThrow(args: { where: { id?: string; settlementId?: string } }) {
+      const row = await escrowMaturityReservation.findUnique(args);
+      if (!row) throw new Error("fake escrowMaturityReservation.findUniqueOrThrow: not found");
+      return row;
+    },
+    async findMany({ where }: { where?: { escrowAccountId?: string } } = {}) {
+      const out: FakeEscrowMaturityReservationRow[] = [];
+      for (const r of maturityReservations.values()) {
+        if (where?.escrowAccountId && r.escrowAccountId !== where.escrowAccountId) continue;
+        out.push({ ...r });
+      }
+      return out;
+    },
+    async create({
+      data,
+    }: {
+      data: { escrowAccountId: string; brandId: string; settlementId: string; amountCents: number };
+    }): Promise<FakeEscrowMaturityReservationRow> {
+      if (maturityReservationsBySettlement.has(data.settlementId)) throw uniqueConstraintError();
+      const now = new Date();
+      const row: FakeEscrowMaturityReservationRow = {
+        id: nextId("mresv"),
+        escrowAccountId: data.escrowAccountId,
+        brandId: data.brandId,
+        settlementId: data.settlementId,
+        amountCents: data.amountCents,
+        consumedCents: 0,
+        releasedCents: 0,
+        status: "OPEN",
+        createdAt: now,
+        resolvedAt: null,
+      };
+      maturityReservations.set(row.id, row);
+      maturityReservationsBySettlement.set(row.settlementId, row.id);
+      return { ...row };
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where: { id: string } & Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) {
+      const row = maturityReservations.get(where.id);
+      if (!row) return { count: 0 };
+      if (!matchesWhere(row, where)) return { count: 0 };
+      applyUpdateData(row, data);
+      return { count: 1 };
+    },
+  };
+
+  // Pay stack 3: a maturity-payment store — the maturity-window payout rows the
+  // dispatch primitives (lib/escrow/maturity-dispatch.ts) claim/revert/
+  // fingerprint. Only the delegate methods those helpers call are modeled.
+  const payCycleMaturityPayment = {
+    async findUnique({ where }: { where: { id: string }; select?: unknown }) {
+      const row = maturityPayments.get(where.id);
+      return row ? { ...row } : null;
+    },
+    async findFirst({ where }: { where: { id?: string; brandId?: string }; include?: unknown }) {
+      for (const r of maturityPayments.values()) {
+        if (where.id && r.id !== where.id) continue;
+        if (where.brandId && r.brandId !== where.brandId) continue;
+        return { ...r };
+      }
+      return null;
+    },
+    async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
+      const row = maturityPayments.get(where.id);
+      if (!row) throw new Error("fake payCycleMaturityPayment.update: not found");
+      applyUpdateData(row, data);
+      return { ...row };
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where: { id: string } & Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) {
+      const row = maturityPayments.get(where.id);
+      if (!row) return { count: 0 };
+      if (!matchesWhere(row, where)) return { count: 0 };
+      applyUpdateData(row, data);
+      return { count: 1 };
+    },
+    // Test-only seed helper (never called by production code — the real table
+    // is populated by settleCycleMaturity, out of scope for these suites).
+    async create({ data }: { data: Partial<FakeMaturityPaymentRow> & { id: string; settlementId: string } }) {
+      const now = new Date();
+      const row: FakeMaturityPaymentRow = {
+        id: data.id,
+        settlementId: data.settlementId,
+        brandId: data.brandId ?? null,
+        creatorId: data.creatorId ?? null,
+        amount: data.amount ?? 0,
+        currency: data.currency ?? "USD",
+        method: data.method ?? null,
+        provider: data.provider ?? null,
+        providerPayoutId: data.providerPayoutId ?? null,
+        status: data.status ?? "PENDING",
+        recipientFingerprint: data.recipientFingerprint ?? null,
+        failureReason: data.failureReason ?? null,
+        sentAt: data.sentAt ?? null,
+        createdAt: now,
+      };
+      maturityPayments.set(row.id, row);
+      return { ...row };
+    },
+  };
+
+  const payCycleMaturityPaymentTransaction = {
+    async findUnique({ where }: { where: { maturityPaymentId: string } }) {
+      const id = maturityPaymentTransactionsByPayment.get(where.maturityPaymentId);
+      return id ? { ...maturityPaymentTransactions.get(id)! } : null;
+    },
+    async upsert({
+      where,
+      create,
+      update,
+    }: {
+      where: { maturityPaymentId: string };
+      create: Partial<FakeMaturityPaymentTransactionRow> & {
+        maturityPaymentId: string;
+        provider: string;
+        providerPayoutId: string;
+        providerStatus: string;
+      };
+      update: Partial<FakeMaturityPaymentTransactionRow>;
+    }) {
+      const existingId = maturityPaymentTransactionsByPayment.get(where.maturityPaymentId);
+      if (existingId) {
+        const row = maturityPaymentTransactions.get(existingId)!;
+        applyUpdateData(row, update as Record<string, unknown>);
+        row.updatedAt = new Date();
+        return { ...row };
+      }
+      const now = new Date();
+      const row: FakeMaturityPaymentTransactionRow = {
+        id: nextId("mtx"),
+        maturityPaymentId: create.maturityPaymentId,
+        provider: create.provider,
+        providerPayoutId: create.providerPayoutId,
+        providerStatus: create.providerStatus,
+        responsePayload: create.responsePayload ?? null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      maturityPaymentTransactions.set(row.id, row);
+      maturityPaymentTransactionsByPayment.set(row.maturityPaymentId, row.id);
+      return { ...row };
+    },
+  };
+
   // Named separately (rather than `typeof client` inline below) to avoid the
   // classic circular-self-reference TS error for an object literal whose own
   // method signature refers to the literal's own type.
@@ -515,6 +751,9 @@ export function createFakePrisma() {
     escrowReservationReleaseEvent: typeof escrowReservationReleaseEvent;
     escrowBrandDebt: typeof escrowBrandDebt;
     escrowAdjustmentProposal: typeof escrowAdjustmentProposal;
+    escrowMaturityReservation: typeof escrowMaturityReservation;
+    payCycleMaturityPayment: typeof payCycleMaturityPayment;
+    payCycleMaturityPaymentTransaction: typeof payCycleMaturityPaymentTransaction;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -526,6 +765,9 @@ export function createFakePrisma() {
     escrowReservationReleaseEvent,
     escrowBrandDebt,
     escrowAdjustmentProposal,
+    escrowMaturityReservation,
+    payCycleMaturityPayment,
+    payCycleMaturityPaymentTransaction,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // The `options` (maxWait/timeout/isolationLevel — round 2, M6/M7) arg
       // is accepted and ignored: the fake is single-process/in-memory, so
@@ -562,6 +804,9 @@ export function createFakePrisma() {
     releaseEvents,
     brandDebts,
     adjustmentProposals,
+    maturityReservations,
+    maturityPayments,
+    maturityPaymentTransactions,
     /** Clears every internal Map in place — keeps the SAME `client` object
      * identity so a `vi.mock("@/lib/prisma", () => ({ prisma: fake.client }))`
      * captured once at module load still points at a freshly-empty store when
@@ -577,6 +822,11 @@ export function createFakePrisma() {
       releaseEventsByIdemKey.clear();
       brandDebts.clear();
       brandDebtsBySourceKey.clear();
+      maturityReservations.clear();
+      maturityReservationsBySettlement.clear();
+      maturityPayments.clear();
+      maturityPaymentTransactions.clear();
+      maturityPaymentTransactionsByPayment.clear();
       idCounter = 0;
     },
   };

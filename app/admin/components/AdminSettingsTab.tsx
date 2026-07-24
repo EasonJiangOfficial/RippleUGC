@@ -525,6 +525,42 @@ export default function AdminSettingsTab({
                   onSetSettingsForm({ ...settingsForm, viewFreezeDays: v })
                 }
               />
+              {/* Pay stack 3 (cycle payout maturity window) — owner ruling:
+                  "the brand can also turn this off so the tracking window is
+                  only in the cycle... or set a maturity window ... 14 days or
+                  however many days after the cycle closes, the creator can
+                  still earn money on that post". This is the PLATFORM
+                  default a campaign inherits absent its own override
+                  (lib/pay-cycle-maturity.ts's resolveCyclePayoutMode /
+                  resolveMaturityWindowDays); brands can override per-campaign
+                  on the payments page. */}
+              <div className="mt-4 border-t border-themed pt-4">
+                <AdminToggle
+                  checked={settingsForm.cyclePayoutMode === "MATURITY_WINDOW"}
+                  onChange={(next) =>
+                    onSetSettingsForm({
+                      ...settingsForm,
+                      cyclePayoutMode: next ? "MATURITY_WINDOW" : "CYCLE_ONLY",
+                    })
+                  }
+                  label="Cycle payout maturity window (default)"
+                  description="When on, a post keeps earning bonuses/CPM for a window after its pay cycle closes. When off, earnings stop the moment the cycle closes."
+                />
+                {settingsForm.cyclePayoutMode === "MATURITY_WINDOW" && (
+                  <div className="mt-3 max-w-xs">
+                    <SettingField
+                      label="Maturity window (days after close)"
+                      value={settingsForm.maturityWindowDays}
+                      onChange={(v) =>
+                        onSetSettingsForm({
+                          ...settingsForm,
+                          maturityWindowDays: v,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
             </SettingsGroup>
 
             <SettingsGroup

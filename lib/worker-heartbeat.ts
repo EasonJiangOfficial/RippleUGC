@@ -33,6 +33,7 @@ export type ServiceName =
   | "creator-performance-emails"
   | "post-milestone-emails"
   | "auto-pay-cycles"
+  | "maturity-settlement-sweep"
   | "payday-view-refresh"
   | "sapient-poll-sweep"
   | "stripe-connect-payouts"
@@ -113,6 +114,9 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "post-milestone-emails": 25 * 60 * 60 * 1000,
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
+  // Cycle payout maturity window settlement sweep (pay stack 3) — runs daily
+  // at 05:20 UTC. Stale threshold mirrors the other once-daily crons.
+  "maturity-settlement-sweep": 25 * 60 * 60 * 1000,
   // Payday-morning view refresh — runs daily at 07:00 UTC.
   "payday-view-refresh":   25 * 60 * 60 * 1000,
   // Sapient scan poll-sweep — every 10 min; allow 25 min before stale.

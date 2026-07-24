@@ -40,6 +40,10 @@ const PAY_KEYS = [
   "viewFreezeDays",
   "retainerEnabled",
   "retainerAmount",
+  // Pay stack 3: cycle payout maturity window — post-close top-up eligibility
+  // is a pay term same as the freeze/aggregation settings above.
+  "cyclePayoutMode",
+  "maturityWindowDays",
 ] as const;
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
@@ -128,6 +132,10 @@ const patchSchema = z.object({
   // REQUIRED_PLATFORM_OPTIONS this campaign requires a creator to post to.
   // Empty array clears the requirement. Unknown values 400 via the enum.
   requiredPlatforms: z.array(z.enum(REQUIRED_PLATFORM_OPTIONS)).max(4).optional(),
+  // Pay stack 3 (cycle payout maturity window): null = inherit the admin
+  // site setting (mirrors viewFreezeDays' inherit convention above).
+  cyclePayoutMode: z.enum(["CYCLE_ONLY", "MATURITY_WINDOW"]).nullable().optional(),
+  maturityWindowDays: z.number().int().min(1).max(365).nullable().optional(),
 });
 
 /**
@@ -267,6 +275,11 @@ export async function PATCH(req: NextRequest) {
     updateData.retainerEnabled = data.retainerEnabled;
   if (data.retainerAmount !== undefined)
     updateData.retainerAmount = data.retainerAmount;
+  // Pay stack 3: cycle payout maturity window.
+  if (data.cyclePayoutMode !== undefined)
+    updateData.cyclePayoutMode = data.cyclePayoutMode;
+  if (data.maturityWindowDays !== undefined)
+    updateData.maturityWindowDays = data.maturityWindowDays;
 
   // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
   // both, or neither may be active on top of base pay. The former view
@@ -419,6 +432,11 @@ export async function PATCH(req: NextRequest) {
     "viewFreezeDays",
     "retainerEnabled",
     "retainerAmount",
+    // Pay stack 3: same rationale as viewFreezeDays above — the pay-cycle
+    // engine reads this from the brand's master campaign, but a stale
+    // replica copy would misinform any future creator-side surface.
+    "cyclePayoutMode",
+    "maturityWindowDays",
     // Required platforms (owner request 2026-07-22) — brand-controlled, same
     // propagation rule as Auto Feedback: every creator replica reflects the
     // brand's set, read-only on the creator side.
