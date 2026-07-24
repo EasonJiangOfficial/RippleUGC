@@ -15,11 +15,14 @@
  * supports TREND_VIDEO/PUBLIC_CREATOR_VIDEO (see
  * lib/planner/reference-video.ts's `ReferenceVideoType`). Trending Formats'
  * example videos are backed by a THIRD, distinct Prisma model
- * (TrendingFormatExampleVideo) that has no reference-video support and no
- * `mediaUrl` column at all — wiring "Add to Auto Poster" onto it would need a
- * schema/route change outside this fix's scope, and the owner never asked for
- * an add-to-planner affordance on these curated, browse-only cards to begin
- * with (only: play inline, never link out). This component reuses the exact
+ * (TrendingFormatExampleVideo) that has no reference-video support at all —
+ * wiring "Add to Auto Poster" onto it would need a schema/route change
+ * outside this fix's scope, and the owner never asked for an add-to-planner
+ * affordance on these curated, browse-only cards to begin with (only: play
+ * inline, never link out). (It DOES have a cached `mediaUrl` column for
+ * inline playback — see app/api/inspiration/video/[id]/play/route.ts — that
+ * caching is unrelated to the planner's reference-video attach path.) This
+ * component reuses the exact
  * same InlineVideoPlayer + SlideoutPanel building blocks AddToPlannerSlideout
  * is built on, so both surfaces share the identical "plays on RippleUGC"
  * experience — just without the planner-specific actions that don't apply to

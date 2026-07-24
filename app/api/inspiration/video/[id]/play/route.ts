@@ -51,22 +51,21 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
     return row;
   }
   if (source === "TRENDING_FORMAT_EXAMPLE") {
-    // TrendingFormatExampleVideo has NO mediaUrl column at all (unlike its two
-    // siblings) — there is nothing to try as a stored fast path, so every open
-    // goes straight to resolvePlayableVideoUrl's re-scrape recovery branch.
-    // Accepted follow-up, not attempted here (schema/migrations are outside
-    // this fix's scope): add a mediaUrl column so this source gets the same
-    // free stored-url path and persisted cache the other two sources have.
+    // TrendingFormatExampleVideo.mediaUrl is a cached fast path (added
+    // alongside this route's INSTAGRAM-gated slide-out reachability — see
+    // prisma/migrations/20260724100000_trending_format_example_media_url):
+    // same free stored-url-then-probe path the other two sources get via
+    // resolvePlayableVideoUrl.
     const row = await prisma.trendingFormatExampleVideo.findUnique({
       where: { id },
-      select: { id: true, platform: true, postUrl: true, platformVideoId: true },
+      select: { id: true, platform: true, postUrl: true, platformVideoId: true, mediaUrl: true },
     });
     if (!row) return null;
     return {
       id: row.id,
       platform: row.platform,
       postUrl: row.postUrl,
-      mediaUrl: null,
+      mediaUrl: row.mediaUrl,
       platformVideoId: row.platformVideoId,
     };
   }
@@ -96,8 +95,7 @@ async function persistMediaUrl(source: VideoSource, id: string, mediaUrl: string
     return;
   }
   if (source === "TRENDING_FORMAT_EXAMPLE") {
-    // No mediaUrl column to cache to on this model — see loadRow's comment.
-    // A no-op here only costs a future re-resolve, never today's playback.
+    await prisma.trendingFormatExampleVideo.update({ where: { id }, data: { mediaUrl } });
     return;
   }
   await prisma.publicCreatorVideo.update({ where: { id }, data: { mediaUrl } });

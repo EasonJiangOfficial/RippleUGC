@@ -35,6 +35,29 @@ export const SLIDEOUT_LAYER_BASE: SlideoutLayer = {
   panel: "z-[101]",
 };
 
+// ─── Body scroll-lock (ref-counted) ──────────────────────────────────────────
+// Module-scope counter, shared by EVERY SlideoutPanel instance in the app
+// (including nested/elevated ones — see SLIDEOUT_LAYER_ELEVATED above, and
+// e.g. /inspiration mounting three panels at once). A naive per-instance
+// `overflow = "hidden" on open / "" on close` (the pattern components/ui/
+// Modal.tsx uses) would be WRONG here: if panel A opens, then panel B opens
+// on top, then A closes first, a non-counted implementation would unlock
+// scroll while B is still open. Counting open instances instead means the
+// body only unlocks when the LAST open panel closes.
+let openSlideoutCount = 0;
+function acquireBodyScrollLock() {
+  if (openSlideoutCount === 0) {
+    document.body.style.overflow = "hidden";
+  }
+  openSlideoutCount++;
+}
+function releaseBodyScrollLock() {
+  openSlideoutCount = Math.max(0, openSlideoutCount - 1);
+  if (openSlideoutCount === 0) {
+    document.body.style.overflow = "";
+  }
+}
+
 /**
  * Elevated layer for a slideout opened on top of another slideout. Both
  * classes sit strictly above the base layer's panel (`z-[101]`) so the child
@@ -68,6 +91,14 @@ export function SlideoutPanel({
     setPortalTarget(document.body);
   }, []);
 
+  // Body scroll-lock while open — ref-counted (see acquireBodyScrollLock
+  // above) so nested/simultaneous panels don't unlock each other early.
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => releaseBodyScrollLock();
+  }, [open]);
+
   const content = (
     <AnimatePresence>
       {open && (
@@ -84,6 +115,9 @@ export function SlideoutPanel({
 
           {/* Panel */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
             className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}

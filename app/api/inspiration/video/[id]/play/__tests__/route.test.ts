@@ -18,6 +18,7 @@ const {
   publicCreatorVideoFindUniqueMock,
   publicCreatorVideoUpdateMock,
   trendingFormatExampleVideoFindUniqueMock,
+  trendingFormatExampleVideoUpdateMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
@@ -27,6 +28,7 @@ const {
   publicCreatorVideoFindUniqueMock: vi.fn(),
   publicCreatorVideoUpdateMock: vi.fn(),
   trendingFormatExampleVideoFindUniqueMock: vi.fn(),
+  trendingFormatExampleVideoUpdateMock: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
@@ -46,6 +48,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     trendingFormatExampleVideo: {
       findUnique: trendingFormatExampleVideoFindUniqueMock,
+      update: trendingFormatExampleVideoUpdateMock,
     },
   },
 }));
@@ -162,12 +165,13 @@ describe("GET /api/inspiration/video/[id]/play — dual-table row loading", () =
     );
   });
 
-  it("loads a TRENDING_FORMAT_EXAMPLE row with mediaUrl forced null (no such column on this model)", async () => {
+  it("loads a TRENDING_FORMAT_EXAMPLE row's own cached mediaUrl (unsupported platform in this fixture)", async () => {
     trendingFormatExampleVideoFindUniqueMock.mockResolvedValue({
       id: "fx1",
       platform: "TIKTOK",
       postUrl: "https://www.tiktok.com/@x/video/1",
       platformVideoId: "pv3",
+      mediaUrl: null,
     });
     resolvePlayableVideoUrlMock.mockResolvedValue({
       status: "unsupported",
@@ -188,6 +192,37 @@ describe("GET /api/inspiration/video/[id]/play — dual-table row loading", () =
         postUrl: "https://www.tiktok.com/@x/video/1",
         mediaUrl: null,
         platformVideoId: "pv3",
+      },
+      expect.any(Object),
+    );
+  });
+
+  it("passes a TRENDING_FORMAT_EXAMPLE row's non-null cached mediaUrl through instead of forcing it null", async () => {
+    trendingFormatExampleVideoFindUniqueMock.mockResolvedValue({
+      id: "fx2",
+      platform: "INSTAGRAM",
+      postUrl: "https://www.instagram.com/reel/x/",
+      platformVideoId: "pv4",
+      mediaUrl: "https://scontent.cdninstagram.com/v/cached.mp4",
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "playable",
+      url: "https://scontent.cdninstagram.com/v/cached.mp4",
+      origin: "stored",
+    });
+
+    const res = await GET(
+      makeReq("fx2", "source=TRENDING_FORMAT_EXAMPLE"),
+      ctx("fx2"),
+    );
+    expect(res.status).toBe(302);
+    expect(resolvePlayableVideoUrlMock).toHaveBeenCalledWith(
+      {
+        id: "fx2",
+        platform: "INSTAGRAM",
+        postUrl: "https://www.instagram.com/reel/x/",
+        mediaUrl: "https://scontent.cdninstagram.com/v/cached.mp4",
+        platformVideoId: "pv4",
       },
       expect.any(Object),
     );
@@ -280,12 +315,13 @@ describe("GET /api/inspiration/video/[id]/play — resolution -> HTTP response",
     expect(trendVideoUpdateMock).not.toHaveBeenCalled();
   });
 
-  it("persistMediaUrl is a safe no-op for a TRENDING_FORMAT_EXAMPLE source (no mediaUrl column to write to)", async () => {
+  it("wires persistMediaUrl to the TrendingFormatExampleVideo table for a TRENDING_FORMAT_EXAMPLE source", async () => {
     trendingFormatExampleVideoFindUniqueMock.mockResolvedValue({
       id: "fx1",
       platform: "INSTAGRAM",
       postUrl: "https://instagram.com/p/z",
       platformVideoId: "pv3",
+      mediaUrl: null,
     });
     resolvePlayableVideoUrlMock.mockImplementation(async (_row, deps) => {
       await deps.persistMediaUrl("fx1", "https://cdninstagram.com/fresh3.mp4");
@@ -296,6 +332,10 @@ describe("GET /api/inspiration/video/[id]/play — resolution -> HTTP response",
       ctx("fx1"),
     );
     expect(res.status).toBe(302);
+    expect(trendingFormatExampleVideoUpdateMock).toHaveBeenCalledWith({
+      where: { id: "fx1" },
+      data: { mediaUrl: "https://cdninstagram.com/fresh3.mp4" },
+    });
     expect(trendVideoUpdateMock).not.toHaveBeenCalled();
     expect(publicCreatorVideoUpdateMock).not.toHaveBeenCalled();
   });

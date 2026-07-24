@@ -218,6 +218,116 @@ describe("PopularCreatorCard video tiles play on RippleUGC (owner: never link ou
   });
 });
 
+describe("PopularCreatorCard P0: TikTok/YouTube tiles fall back to the external link, never a dead slide-out", () => {
+  // No scraper in this codebase ever populates a playable mediaUrl for TIKTOK
+  // or YOUTUBE PublicCreatorVideo rows (lib/scrape/tiktok-inspiration.ts
+  // declares `mediaUrl` but never assigns it; there is no per-account YouTube
+  // scraper at all), and the single-post recovery fallback
+  // (lib/inspiration/transcript-recovery.ts) only supports INSTAGRAM. Routing
+  // these platforms into the on-RippleUGC slide-out would open a panel that
+  // can never play anything — these tiles must keep the original external
+  // link instead.
+  it("renders an INSTAGRAM tile as a <button> that opens the slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ platform: "INSTAGRAM" })}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector('[aria-label^="Play video with"]');
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("BUTTON");
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a TIKTOK tile as an <a> to postUrl and opens NO slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const creator = makeCreator({
+      platform: "TIKTOK",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: "https://p16-sign.tiktokcdn.com/t1.jpg?sig=a",
+          postUrl: "https://www.tiktok.com/@creator/video/123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(
+      <PopularCreatorCard creator={creator} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector('[aria-label^="Open video with"]');
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("A");
+    expect(tile!.getAttribute("href")).toBe(
+      "https://www.tiktok.com/@creator/video/123",
+    );
+    expect(tile!.getAttribute("target")).toBe("_blank");
+    expect(tile!.getAttribute("rel")).toBe("noopener noreferrer");
+    fireEvent.click(tile!);
+    expect(onOpenVideo).not.toHaveBeenCalled();
+    // No "Play video with" button exists for this platform's tile.
+    expect(
+      container.querySelector('button[aria-label^="Play video with"]'),
+    ).toBeNull();
+  });
+
+  it("renders a YOUTUBE tile as an <a> to postUrl and opens NO slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const creator = makeCreator({
+      platform: "YOUTUBE",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: "https://i.ytimg.com/vi/abc/default.jpg",
+          postUrl: "https://www.youtube.com/shorts/abc123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(
+      <PopularCreatorCard creator={creator} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector('[aria-label^="Open video with"]');
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("A");
+    expect(tile!.getAttribute("href")).toBe(
+      "https://www.youtube.com/shorts/abc123",
+    );
+    fireEvent.click(tile!);
+    expect(onOpenVideo).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('button[aria-label^="Play video with"]'),
+    ).toBeNull();
+  });
+
+  it("keeps the CopyLinkButton overlay working as a sibling of the restored <a> tile (no invalid nesting)", () => {
+    const creator = makeCreator({
+      platform: "TIKTOK",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: null,
+          postUrl: "https://www.tiktok.com/@creator/video/123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(<PopularCreatorCard creator={creator} />);
+    const copyButton = container.querySelector('button[aria-label="Copy TikTok link"]');
+    expect(copyButton).toBeTruthy();
+    const tileAnchor = container.querySelector('a[aria-label^="Open video with"]');
+    expect(tileAnchor).toBeTruthy();
+    // The copy button is NOT a descendant of the tile anchor (sibling overlay).
+    expect(tileAnchor!.contains(copyButton)).toBe(false);
+  });
+});
+
 describe("PopularCreatorCard recency is a non-issue on the card (owner ruling 2026-07-24)", () => {
   it("shows no recency copy or warning styling for a normal (window-hit) creator", () => {
     const { getByText, queryByText, container } = render(
