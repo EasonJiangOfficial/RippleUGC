@@ -201,8 +201,15 @@ interface Campaign {
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
-  /** Brand-only PLANNING number — optional $ cap on this cycle's spend. Never a hard stop. */
-  budgetCap: number | null;
+  /**
+   * Org-only PLANNING number — optional $ cap on this cycle's spend. Never a
+   * hard stop. Absent entirely (not merely null) on a brand-sponsored
+   * campaign's payload — the API omits the key so a creator viewing a brand
+   * campaign can never see the org's own financial planning data, on the
+   * network response OR the rendered page. Present (number | null) for a
+   * creator's own campaign or a COMMUNITY-org replica, both creator-owned.
+   */
+  budgetCap?: number | null;
   /** Brand-set required platforms (owner request 2026-07-22). Absent on
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
@@ -2015,15 +2022,36 @@ export default function CampaignDetailPage() {
             target videos a week... redesign the UI so it's more
             intentional"). One card, two aligned rows + one explainer line —
             replaces the old standalone "Daily Video Target" card. Budget cap
-            is a brand-only PLANNING number: optional, clearable, currency-
+            is an ORG-only PLANNING number: optional, clearable, currency-
             formatted, and NEVER a hard stop (see the explainer copy below
             and lib/alerts/budget-cap/evaluate.ts, which is the only thing
-            that reads it — to fire 80%/100% spend alerts, nothing else). */}
+            that reads it — to fire 80%/100% spend alerts, nothing else).
+            ---
+            CREATOR-ON-A-BRAND-CAMPAIGN SPLIT (owner: "Why do I see the budget
+            cap on the creator side?... It's the brand's budget cap. The
+            creator shouldn't have access or should not be able to view
+            that."): when `brandControlled`, the entire budget-cap sub-section
+            (value, usage bar, explainer line) is omitted — not shown
+            read-only, not shown at all. The API already omits `budgetCap`
+            from the payload for these campaigns (GET/PATCH in
+            app/api/campaigns/[id]/route.ts), so this is belt-and-suspenders:
+            even a stale/cached client payload that somehow carried a value
+            still can't render it. Posting target stays visible read-only —
+            it's informational for doing the work, same as hashtags — with
+            the Edit button already gated off above. The card's own title
+            reflects what it actually shows: "Posting Target" (no dollar
+            content) for a brand-controlled view, "Budget & Target" otherwise. */}
         <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <DollarSign className="w-4 h-4 text-blue-500" />
-              <span className="text-sm font-medium text-themed-muted">Budget & Target</span>
+              {brandControlled ? (
+                <VideoIcon className="w-4 h-4 text-blue-500" />
+              ) : (
+                <DollarSign className="w-4 h-4 text-blue-500" />
+              )}
+              <span className="text-sm font-medium text-themed-muted">
+                {brandControlled ? "Posting Target" : "Budget & Target"}
+              </span>
             </div>
             {!editingBudgetTarget && !brandControlled && (
               <button
@@ -2105,50 +2133,66 @@ export default function CampaignDetailPage() {
             </div>
           ) : (
             <div className="mt-3 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs text-themed-dim">Budget cap</span>
-                <span className="text-sm text-themed font-medium">
-                  {typeof campaign.budgetCap === "number" ? `$${fmt(campaign.budgetCap)}` : "No cap set"}
-                </span>
-              </div>
-              {budgetCapPct !== null && (
-                <div>
-                  <div className="h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        budgetCapPct >= 100
-                          ? "bg-red-500"
-                          : budgetCapPct >= 80
-                            ? "bg-amber-500"
-                            : "bg-blue-500"
-                      }`}
-                      style={{ width: `${Math.min(100, budgetCapPct)}%` }}
-                    />
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-themed-dim">
-                      ${fmt(grandTotalThisMonth)} spent this cycle
+              {/* Budget cap — the org's own financial-planning number. Never
+                  rendered for a brand-controlled view: not read-only, absent
+                  entirely (owner: "The creator shouldn't have access or
+                  should not be able to view that."). */}
+              {!brandControlled && (
+                <>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs text-themed-dim">Budget cap</span>
+                    <span className="text-sm text-themed font-medium">
+                      {typeof campaign.budgetCap === "number" ? `$${fmt(campaign.budgetCap)}` : "No cap set"}
                     </span>
-                    {budgetCapPct >= 80 && (
-                      <Badge
-                        variant={budgetCapPct >= 100 ? "error" : "warning"}
-                        className="px-1.5 py-0 text-[10px] leading-4"
-                      >
-                        {Math.round(budgetCapPct)}%
-                      </Badge>
-                    )}
                   </div>
-                </div>
+                  {budgetCapPct !== null && (
+                    <div>
+                      <div className="h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            budgetCapPct >= 100
+                              ? "bg-red-500"
+                              : budgetCapPct >= 80
+                                ? "bg-amber-500"
+                                : "bg-blue-500"
+                          }`}
+                          style={{ width: `${Math.min(100, budgetCapPct)}%` }}
+                        />
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-themed-dim">
+                          ${fmt(grandTotalThisMonth)} spent this cycle
+                        </span>
+                        {budgetCapPct >= 80 && (
+                          <Badge
+                            variant={budgetCapPct >= 100 ? "error" : "warning"}
+                            className="px-1.5 py-0 text-[10px] leading-4"
+                          >
+                            {Math.round(budgetCapPct)}%
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
-              <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-themed/60">
+              <div
+                className={`flex items-baseline justify-between gap-2 ${
+                  brandControlled ? "" : "pt-2 border-t border-themed/60"
+                }`}
+              >
                 <span className="text-xs text-themed-dim">Posting target</span>
                 <span className="text-sm text-themed font-medium">
                   {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
                 </span>
               </div>
-              <p className="text-[11px] leading-snug text-themed-dim/80">
-                Planning numbers — the cap drives 80%/100% spend alerts; neither hard-stops posting.
-              </p>
+              {/* Explainer is about the cap specifically — only makes sense
+                  alongside it. */}
+              {!brandControlled && (
+                <p className="text-[11px] leading-snug text-themed-dim/80">
+                  Planning numbers — the cap drives 80%/100% spend alerts; neither hard-stops posting.
+                </p>
+              )}
             </div>
           )}
         </Card>

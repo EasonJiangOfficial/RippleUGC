@@ -170,3 +170,31 @@ export function viaRippleLabel(range: DashboardRangeKey): string {
   if (range === "custom") return "Via Ripple (custom)";
   return `Via Ripple (${range})`;
 }
+
+/**
+ * Human span text for the ported analytics bands' "Earnings over time" card
+ * (`CreatorAnalyticsBands.tsx`), which used to hardcode "last 30 days"
+ * regardless of the selected range. Mirrors `resolveDashboardWindow`'s own
+ * preset semantics (trailing windows ending at now) — "all" is deliberately
+ * NOT "all time": that selection sends no window param at all (the analytics-
+ * bands endpoint's existing 30d default), so the label stays "last 30 days"
+ * too, keeping the all-time/default view byte-identical to before this range
+ * was wired up.
+ */
+export function earningsSpanLabel(range: DashboardRangeKey): string {
+  switch (range) {
+    case "1d":
+      return "last 24 hours";
+    case "1w":
+      return "last 7 days";
+    case "2w":
+      return "last 14 days";
+    case "1m":
+      return "last 30 days";
+    case "custom":
+      return "custom range";
+    case "all":
+    default:
+      return "last 30 days";
+  }
+}

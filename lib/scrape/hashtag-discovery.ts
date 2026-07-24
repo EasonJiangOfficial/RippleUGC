@@ -21,6 +21,8 @@ import {
   ensureTikTokApi23Budget,
   TikTokApi23BudgetExhaustedError,
 } from "./tiktok-api23-budget";
+import { getPublisher } from "@/lib/redis-pubsub";
+import type { HealthAlertRow } from "@/lib/email/admin-alerts";
 
 /** Canonical RapidAPI host for the tiktok-api23 integration. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
@@ -191,7 +193,26 @@ async function tiktokHashtagViaRapidApi(
   captureRapidApiHeaders(TIKTOK_API23_HOST, infoRes.headers);
   const challengeId: string | undefined =
     infoRes.data?.challengeInfo?.challenge?.id;
-  if (!challengeId) throw new Error(`No challenge id for #${tag}`);
+  if (!challengeId) {
+    // LIVE-VERIFIED 2026-07: tiktok-api23's /api/challenge/info now returns
+    // HTTP 204 (empty body) for every hashtag tested, including top-traffic
+    // tags like #fyp — not a per-hashtag "no such challenge" miss, a
+    // provider-side contract break on this specific endpoint (other
+    // tiktok-api23 endpoints, e.g. /api/user/info and /api/challenge/posts,
+    // still return normal JSON). No working replacement endpoint was found
+    // (/api/challenge/search and /api/hashtag/info both 404). Degrade this
+    // ONE leg gracefully: a distinct, specific reason logged every call
+    // (cheap), but the admin alert is deduped to once/day so a chatty cron
+    // doesn't spam inboxes — see alertChallengeInfoDead.
+    if (infoRes.status === 204) {
+      void alertChallengeInfoDead(tag).catch(() => {});
+      throw new Error(
+        `tiktok-api23 challenge/info returned empty 204 for #${tag} — ` +
+          `endpoint appears provider-broken, not a per-hashtag miss`,
+      );
+    }
+    throw new Error(`No challenge id for #${tag}`);
+  }
 
   meterRapidApiRequest("rapidapi:tiktok-api23");
   const postsRes = await axios.get(
@@ -227,6 +248,59 @@ async function tiktokHashtagViaRapidApi(
       postedAt: new Date(Number(item.createTime ?? 0) * 1000 || Date.now()),
     };
   });
+}
+
+/**
+ * Sent once per UTC day (Redis SET NX EX dedupe — mirrors
+ * tiktok-api23-budget.ts's alertBudgetExhausted exactly) the first time the
+ * tiktok-api23 challenge/info endpoint is observed returning its broken
+ * empty-204 response. WARN severity, digest-batched: this degrades TikTok
+ * hashtag discovery to yt-dlp only, it does not break any user-facing
+ * request, so a CRITICAL immediate email would over-alert. Best-effort —
+ * every failure here is logged and swallowed, never blocks discovery.
+ */
+async function alertChallengeInfoDead(sampleTag: string): Promise<void> {
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    const redis = getPublisher();
+    const claimed = await redis.set(
+      `tiktok-hashtag:challenge-info-dead:${day}`,
+      "1",
+      "EX",
+      48 * 60 * 60,
+      "NX",
+    );
+    if (claimed !== "OK") return; // someone already alerted today
+
+    // Lazy import keeps the email/outbox (and its Prisma surface) out of the
+    // discovery hot path's import graph — it only loads on the first dead
+    // response of a day. Mirrors tiktok-api23-budget.ts's identical lazy
+    // import for the same reason.
+    const { sendHealthAlertDigest } = await import("@/lib/email/admin-alerts");
+
+    const row: HealthAlertRow = {
+      id: `tiktok-hashtag-challenge-info-dead-${day}`,
+      severity: "WARN",
+      source: "hashtag-discovery",
+      code: "tiktok-challenge-info-empty-204",
+      message:
+        `tiktok-api23's /api/challenge/info endpoint is returning HTTP 204 ` +
+        `(empty body) for real hashtags (e.g. #${sampleTag}) instead of the ` +
+        `expected {challengeInfo.challenge.id} JSON — a provider-side ` +
+        `contract break, not a per-hashtag miss (verified: other tiktok-api23 ` +
+        `endpoints, e.g. /api/user/info, still return normal JSON). TikTok ` +
+        `hashtag discovery is degraded to the yt-dlp leg only until the ` +
+        `provider fixes the endpoint or a replacement is identified.`,
+      occurrenceCount: 1,
+      lastSeenAt: new Date(),
+    };
+    await sendHealthAlertDigest([row], `tiktok-hashtag-challenge-info-dead:${day}`);
+  } catch (err) {
+    console.warn(
+      `[hashtag-discovery] failed to send challenge-info-dead alert:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 // ─── Instagram hashtag discovery ────────────────────────────────────────────

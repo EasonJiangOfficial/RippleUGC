@@ -22,7 +22,33 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  configure,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
+
+// Every test here mounts the full formats grid (GlassCard × up to 5, each with
+// its own example-video tiles) plus, on Prev/Next/tab clicks, a re-render of
+// that whole tree — real commit + effect work on top of whatever else is
+// running. Under full-suite parallel CPU contention the default 1000ms
+// asyncUtilTimeout on findBy*/waitFor can starve before that settles even
+// though nothing is actually broken: reproduced locally by looping this file
+// under two concurrent full-suite vitest runs (~30 forked worker processes
+// competing for 15 cores) — a DIFFERENT findBy*/waitFor in this file times
+// out each time (not the same test twice; observed at the Next-click →
+// findByText step, the Prev step, and the recency-tab reset step in separate
+// runs), the signature of scheduler starvation on a plain synchronous
+// re-render rather than a logic bug in one code path — there's no fetch or
+// timer on the Prev/Next/tab path to race, just contention for a CPU
+// timeslice. The same flake class already has a fix precedent in this repo
+// (MessagingIntegrationCard.test.tsx, AlertsPageClient.test.tsx) at 5000ms;
+// that alone still starved once under this file's doubled-up repro load, so
+// this file uses more headroom. Still well inside vitest's own 30s
+// testTimeout, which stays the hard ceiling if something is genuinely stuck.
+configure({ asyncUtilTimeout: 10_000 });
 
 // Cached per-tag passthrough — GlassCard/EmptyState use framer-motion, and an
 // uncached Proxy mock would hand out a NEW component identity every render,

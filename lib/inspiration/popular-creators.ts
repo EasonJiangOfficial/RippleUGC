@@ -127,8 +127,24 @@ type PopularVideoPreview = PopularCreator["topVideos"][number];
 // ─── Read ───────────────────────────────────────────────────────────────────
 
 /**
- * List admin-curated popular creators, optionally filtered by niche.
- * Each creator carries its top 3 videos (by view count) for the card preview.
+ * List popular creators (admin-curated AND connected-account auto-sourced —
+ * see lib/inspiration/connected-account-popular-sync.ts), optionally
+ * filtered by niche. Each creator carries its top 3 videos (by view count)
+ * for the card preview.
+ *
+ * ORDERING (owner ruling 2026-07-23): "sort by most viral, like people that
+ * have gotten the most views on their videos" — descending by
+ * `maxVideoViews`, the denormalized MAX(PublicCreatorVideo.viewCount)
+ * maintained at sync time (lib/popular-creator-sync.ts::syncCreator). This
+ * is a single query-level orderBy (not an in-memory sort) so it's cheap and
+ * applies identically everywhere this function is called — today that's the
+ * one shared endpoint (app/api/inspiration/popular-creators/route.ts) that
+ * backs the creator, brand, AND community inspiration pages, so there is no
+ * per-surface sort to keep in sync. `popularRank` (admin manual ordering)
+ * and `followerCount` remain as tiebreakers for creators tied on views
+ * (most commonly two rows both sitting at maxVideoViews = 0, e.g. freshly
+ * reconciled auto rows not yet scraped) — this preserves today's admin-rank
+ * behavior for that case instead of falling back to arbitrary DB order.
  *
  * Cards must never render as an empty shell just because a creator's recent
  * catalog is thin: when the recency window yields zero videos for a creator
@@ -148,7 +164,11 @@ export async function listPopularCreators(
       isPopular: true,
       ...(nicheId ? { popularNicheId: nicheId } : {}),
     },
-    orderBy: [{ popularRank: "asc" }, { followerCount: "desc" }],
+    orderBy: [
+      { maxVideoViews: "desc" },
+      { popularRank: "asc" },
+      { followerCount: "desc" },
+    ],
     include: {
       // Count only videos within the recency window so the card's video count
       // matches the previews shown below it — UNLESS the window is empty, in
@@ -287,6 +307,11 @@ export async function listCreatorsForAdmin(search?: string) {
       popularRank: true,
       lastScrapedAt: true,
       scrapeError: true,
+      // Provenance — see lib/inspiration/connected-account-popular-sync.ts.
+      // The admin panel uses these to render an "Auto" chip and never let
+      // the reconciler's own writes look like unexplained admin edits.
+      source: true,
+      excludedByAdmin: true,
       _count: { select: { videos: true } },
     },
   });
@@ -319,6 +344,8 @@ export async function listCreatorsForAdmin(search?: string) {
     videoCount: c._count.videos,
     lastScrapedAt: c.lastScrapedAt,
     scrapeError: c.scrapeError,
+    source: c.source,
+    excludedByAdmin: c.excludedByAdmin,
   }));
 }
 
@@ -327,11 +354,19 @@ export async function listCreatorsForAdmin(search?: string) {
 /**
  * Set the popular-creator state for a creator. When `isPopular` is false the
  * niche/rank fields are cleared.
+ *
+ * Connected-account auto-sourcing (owner ruling 2026-07-23): mirrors
+ * removeCreatorFromInspiration's `excludedByAdmin` stamp on the
+ * `isPopular: false` branch (this route is a secondary "turn off popular"
+ * path — see that function's doc comment for the primary one). The
+ * `isPopular: true` branch does the inverse: an explicit admin re-include
+ * clears any prior exclusion, since the admin is now explicitly opting the
+ * row back in (the override is admin-owned, not one-directional).
  */
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: input.creatorId },
-    select: { id: true },
+    select: { id: true, source: true },
   });
   if (!creator) throw new Error("Creator not found");
 
@@ -373,12 +408,14 @@ export async function setCreatorPopular(input: SetPopularInput) {
           popularNicheId: nicheId,
           popularCampaignId: campaignId,
           popularRank: input.popularRank ?? 0,
+          excludedByAdmin: false,
         }
       : {
           isPopular: false,
           popularNicheId: null,
           popularCampaignId: null,
           popularRank: 0,
+          ...(creator.source === "PLATFORM" ? { excludedByAdmin: true } : {}),
         },
   });
 }
@@ -440,13 +477,23 @@ export interface RemoveFromInspirationResult {
  *
  * Throws `Error("Creator not found")` when the id doesn't exist so the route
  * handler can map it to a 404.
+ *
+ * Connected-account auto-sourcing (owner ruling 2026-07-23): when the target
+ * row is PLATFORM-sourced (auto-joined from a creator's own connected
+ * account — lib/inspiration/connected-account-popular-sync.ts), this ALSO
+ * stamps `excludedByAdmin: true`. Both the reconciler and the view-threshold
+ * auto-promotion check that flag and never flip `isPopular` back to true for
+ * this row again — an admin's removal is a PERMANENT override, not just a
+ * one-tick clear that the next sync (or the creator crossing 10k views)
+ * would silently undo. No-op for ADMIN rows (the flag is unused there; admin
+ * curation is already fully manual).
  */
 export async function removeCreatorFromInspiration(
   input: RemoveFromInspirationInput,
 ): Promise<RemoveFromInspirationResult> {
   const existing = await prisma.publicCreator.findUnique({
     where: { id: input.creatorId },
-    select: { id: true },
+    select: { id: true, source: true },
   });
   if (!existing) throw new Error("Creator not found");
 
@@ -463,6 +510,7 @@ export async function removeCreatorFromInspiration(
       // a stale campaign from before this removal.
       popularCampaignId: null,
       popularRank: 0,
+      ...(existing.source === "PLATFORM" ? { excludedByAdmin: true } : {}),
     },
     select: { id: true, username: true, platform: true, isPopular: true },
   });

@@ -38,6 +38,7 @@ import {
   syncBrandInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -381,6 +382,19 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
     syncProfileForAccount(account.id).catch((err) =>
       console.error(
         "[ig-oauth/callback] syncProfileForAccount failed:",
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
+
+    // Fire-and-forget: popular-creators corpus reconciliation (owner ruling
+    // 2026-07-23) — the "immediate hook" so this account's handle joins the
+    // corpus right away instead of waiting for the next daily-sync tick. See
+    // lib/inspiration/connected-account-popular-sync.ts.
+    reconcileConnectedAccountsIntoPopularCreators({
+      connectedAccountId: account.id,
+    }).catch((err) =>
+      console.error(
+        "[ig-oauth/callback] reconcileConnectedAccountsIntoPopularCreators failed:",
         err instanceof Error ? err.message : String(err),
       ),
     );
