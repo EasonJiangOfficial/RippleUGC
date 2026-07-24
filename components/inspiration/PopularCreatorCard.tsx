@@ -110,23 +110,24 @@ export function PopularCreatorCard({
             followers
           </span>
         )}
+        {/* Recency is irrelevant on this card (owner ruling 2026-07-24) — a
+            creator with nothing posted in the last 30 days still shows their
+            all-time top videos above with no visual difference from any
+            other card. `recencyFallback` stays wired through as neutral,
+            hover-only metadata (not a visible warning) rather than being
+            dropped outright, so it's still there if a future surface wants
+            it. */}
         <span
           className="flex items-center gap-1.5"
           title={
             creator.recencyFallback
-              ? "No videos posted in the last 30 days — showing this creator's all-time top videos instead"
+              ? "Showing this creator's all-time top videos"
               : undefined
           }
         >
           <Play className="h-3.5 w-3.5 text-themed-dim" />
           <span>
             <span className="tabular-nums">{creator.videoCount}</span> videos
-            {creator.recencyFallback && (
-              <span className="text-amber-600 dark:text-amber-300">
-                {" "}
-                · none in last 30 days
-              </span>
-            )}
           </span>
         </span>
       </div>

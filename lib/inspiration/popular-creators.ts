@@ -106,10 +106,12 @@ export interface PopularCreator {
    * (POPULAR_VIDEO_RECENCY_DAYS) but DOES have older videos — `videoCount`
    * and `topVideos` were backfilled from the creator's all-time top-viewed
    * videos instead of the (empty) recent set, so the card never renders as a
-   * broken-looking empty shell. The UI uses this to add a small staleness
-   * signal ("none in last 30 days"). False both for creators with ≥1 recent
-   * video (no fallback needed) AND for creators with zero videos ever (there
-   * is nothing to fall back to, so it's a genuine empty state, not staleness).
+   * broken-looking empty shell. Recency doesn't matter on this card (owner
+   * ruling 2026-07-24 — a Creator Card is for inspiration, not freshness), so
+   * the UI surfaces this only as neutral hover metadata, never a visible
+   * warning. False both for creators with ≥1 recent video (no fallback
+   * needed) AND for creators with zero videos ever (there is nothing to fall
+   * back to, so it's a genuine empty state, not staleness).
    */
   recencyFallback: boolean;
   topVideos: Array<{
