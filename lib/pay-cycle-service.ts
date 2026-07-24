@@ -32,6 +32,7 @@ import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding
 import {
   computeFundingPlan,
   CONNECT_PAYMENT_PROVIDER,
+  type FundingBreakdown,
 } from "@/lib/stripe/connect-payouts-worker";
 import {
   previewWiseEligibilitySplit,
@@ -54,6 +55,13 @@ import {
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  evaluateEscrowCloseGate,
+  computeOwedCents,
+  computePayoutDestinationDigest,
+  releasePayCycleReservation,
+  EscrowEraMismatchError,
+} from "@/lib/escrow/cycle-close";
 
 export const payCycleEarningsCampaignSelect = {
   id: true,
@@ -1181,7 +1189,14 @@ export async function closePayCycle(
   });
 
   if (!payCycle) throw new Error("Pay cycle not found");
-  if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
+  // Escrow epic (U3, spec §3.3): HELD is an additive alternate-terminal state
+  // a PREVIOUS close attempt on THIS cycle can have left behind (insufficient
+  // escrow balance) — retrying close on it is exactly how a brand's top-up
+  // "un-holds" the cycle, so HELD is accepted here on equal footing with OPEN.
+  // Never reachable for a non-escrow-enabled brand (nothing ever sets HELD).
+  if (payCycle.status !== "OPEN" && payCycle.status !== "HELD") {
+    throw new Error("Pay cycle is not open");
+  }
 
   // F2: the route the assert binds against MUST be the one the close acts on — resolve
   // it ONCE. The route handler already resolved it (to gate act-as etc.) and threads it
@@ -1225,7 +1240,12 @@ export async function closePayCycle(
         select: { status: true },
       });
       if (!current) throw new Error("Pay cycle not found");
-      if (current.status !== "OPEN") throw new Error("Pay cycle is not open");
+      // Same OPEN-or-HELD acceptance as the fast-fail read above, re-checked
+      // under the lock (a concurrent close could have moved it either way
+      // since the fast-fail read).
+      if (current.status !== "OPEN" && current.status !== "HELD") {
+        throw new Error("Pay cycle is not open");
+      }
 
       // Recompute the materialised entries IN THIS TX (calculatePayCycleEntries
       // is tx-aware since round 1) so they can't drift from the locked window.
@@ -1248,6 +1268,51 @@ export async function closePayCycle(
           e.totalPay.gt(0),
       );
       const payableCreatorIds = payableEntries.map((e) => e.creatorId);
+
+      // Escrow epic (U3 round 2, C2 CRITICAL — era mutual exclusion): read the
+      // brand's CURRENT flag + this cycle's committed era ONCE, under THIS
+      // SAME boundary lock, before deciding anything below. `existingFunding`
+      // is ALSO reused by the CONNECT plan's era-pin below (no duplicate
+      // query).
+      const [brandEscrow, existingFunding, existingReservation] = await Promise.all([
+        tx.user.findUnique({
+          where: { id: payCycle.brandId },
+          select: { escrowEnabled: true },
+        }),
+        tx.payCycleFunding.findUnique({
+          where: { payCycleId },
+          select: { id: true, achFeeCents: true },
+        }),
+        tx.escrowReservation.findUnique({
+          where: { payCycleId },
+          select: { id: true, status: true },
+        }),
+      ]);
+
+      // Guard B: a cycle whose escrow era is still LIVE (an OPEN or CONSUMED
+      // reservation — i.e. NOT released) must never legacy-close, regardless
+      // of the brand's CURRENT escrowEnabled flag. Flipping the flag off
+      // mid-cycle must never let a still-escrow-committed cycle fall through
+      // to the legacy rails (which pull real money from the BRAND's own
+      // Connect/Wise/PayPal accounts on top of what's already reserved from
+      // escrow — a double-pay).
+      if (
+        existingReservation &&
+        existingReservation.status !== "RELEASED" &&
+        !brandEscrow?.escrowEnabled
+      ) {
+        throw new EscrowEraMismatchError(payCycleId, existingReservation.status);
+      }
+
+      // Guard A: a cycle already committed to the LEGACY charge-at-close era
+      // (an existing PayCycleFunding row, ANY status) must keep draining on
+      // that path (spec §2.6) — never ALSO reserve from escrow, even if the
+      // brand's escrowEnabled flag is now on. Mirrors Guard B: an
+      // escrowEnabled flip must never re-close an already-legacy-funded
+      // cycle under escrow. A non-escrow-enabled brand (the default) is
+      // byte-identical to pre-U3 behaviour either way.
+      const escrowActiveForThisCycle =
+        Boolean(brandEscrow?.escrowEnabled) && !existingFunding;
 
       // Per-creator rail partition (each creator's OWN setting only,
       // auto-payout-off/unset creators forced manual BEFORE any rail gating),
@@ -1320,13 +1385,19 @@ export async function closePayCycle(
         | null = null;
       let connectPlanDigest: string | null = null;
       let connectTotalDebitCents: number | null = null;
+      // Escrow epic (U3 round 2, H3): the CONNECT-lane fee breakdown
+      // (payoutFeesCents/crossBorderFeesCents/fxEstimateCents), captured here
+      // so the escrow gate below can size the reservation to gross + these
+      // estimated rail fees instead of gross-only. achFeeCents is NOT part of
+      // this — that's the LEGACY ACH-deposit-fee-grossed-up-into-the-brand's-
+      // debit, irrelevant to escrow (the brand already funded escrow via a
+      // deposit; no fresh ACH debit fires for an escrow-active close, see
+      // `escrowActiveForThisCycle` below).
+      let connectFeeBreakdown: FundingBreakdown | null = null;
       if (connectLaneActive) {
         // Era-pin the plan exactly as prep/preview do (a re-close of an OLD-era funding
-        // must not phantom NEW-era fee lines).
-        const existingFunding = await tx.payCycleFunding.findUnique({
-          where: { payCycleId },
-          select: { achFeeCents: true },
-        });
+        // must not phantom NEW-era fee lines). Reuses the `existingFunding` read
+        // from the C2 era-mutual-exclusion block above (no duplicate query).
         const applyFees = existingFunding
           ? existingFunding.achFeeCents !== null
           : true;
@@ -1353,6 +1424,77 @@ export async function closePayCycle(
         // fires (null ⇒ "no money moves" for the assert).
         connectTotalDebitCents =
           plan.fundableCount > 0 ? plan.totalFundingAmountCents : null;
+        connectFeeBreakdown = plan.breakdown;
+      }
+
+      // Escrow epic (U3 round 2, H3 + H13): the reservation gate, moved HERE
+      // (after the rail partition + CONNECT plan are known) so it can (H3)
+      // size the reservation to gross + the CONNECT lane's estimated rail
+      // fees — DESIGN DECISION: PAYOUT_FEE debits consume the SAME
+      // `reservedCents` bucket a PAYOUT debit does (lib/escrow/ledger.ts's
+      // bucket-ownership rule), so a gross-only reservation would wedge the
+      // LAST leg's fee debit once the disbursement router (U4) starts
+      // consuming it leg-by-leg. Wise/manual-lane creators have no codified
+      // rail-fee estimator yet (unlike Connect's payoutFeeCents/
+      // crossBorderFeeCents/fxEstimateCents, reused verbatim via
+      // computeFundingPlan above) — they're sized at gross only; U7's
+      // actuals true-up is the documented backstop for that gap, and a
+      // future unit building a Wise/PayPal fee estimator can extend this the
+      // same way. (H13) freeze every payable creator's payout DESTINATION
+      // into a single digest once the rail partition tells us who's
+      // Connect-lane (ConnectedPayoutAccount) vs Wise/PayPal-lane
+      // (CreatorPayoutInfo).
+      let escrowDestinationDigest: string | null = null;
+      if (escrowActiveForThisCycle) {
+        const grossOwedCents = computeOwedCents(payableEntries);
+        const connectFeeEstimateCents = connectFeeBreakdown
+          ? connectFeeBreakdown.payoutFeesCents +
+            connectFeeBreakdown.crossBorderFeesCents +
+            connectFeeBreakdown.fxEstimateCents
+          : 0;
+        const owedCents = grossOwedCents + connectFeeEstimateCents;
+
+        const gate = await evaluateEscrowCloseGate(tx, {
+          brandId: payCycle.brandId,
+          payCycleId,
+          owedCents,
+        });
+        if (gate.outcome === "HELD") {
+          // Do NOT materialise Payment rows, do NOT touch rails, do NOT write
+          // a dispatch-outbox row — the PayCycleEntry rows recomputed above
+          // stay as the brand-visible ESTIMATE (spec §3.3 step 4) and NO
+          // money moves. closedAt/payoutRoute are left untouched (null on a
+          // first-time HELD; a re-HELD retry has nothing to change either).
+          const heldCycle = await tx.payCycle.update({
+            where: { id: payCycleId },
+            data: { status: "HELD" },
+            include: {
+              entries: { include: { creator: { select: { name: true, image: true } } } },
+            },
+          });
+          return {
+            closedCycle: heldCycle,
+            route: null,
+            dispatchRoutes: [] as PayoutDispatchRoute[],
+            escrowHeld: {
+              owedCents: gate.owedCents,
+              availableCents: gate.availableCents,
+              shortfallCents: gate.shortfallCents,
+              reason: gate.reason,
+            },
+          };
+        }
+        // outcome === "PROCEED": either owedCents was 0 (nothing to reserve)
+        // or createEscrowReservationInTx succeeded (idempotent on payCycleId
+        // — a retried close of an already-reserved cycle returns the SAME
+        // reservation row rather than double-reserving). The reservation
+        // itself is consumed leg-by-leg later by the disbursement router (a
+        // later unit), not here.
+        escrowDestinationDigest = await computePayoutDestinationDigest(tx, {
+          brandId: payCycle.brandId,
+          creatorIds: payableCreatorIds,
+          connectLaneCreatorIds: connectLaneSet,
+        });
       }
 
       // F1/F2: HARD-BIND the debit that is about to fire to the confirm-modal echo,
@@ -1605,6 +1747,9 @@ export async function closePayCycle(
                 connectPlanDigest,
               }
             : {}),
+          // H13: persist the frozen per-creator destination digest for an
+          // escrow-reserved close only (NULL for every legacy cycle).
+          ...(escrowActiveForThisCycle ? { escrowDestinationDigest } : {}),
         },
         include: { entries: { include: { creator: { select: { name: true, image: true } } } } },
       });
@@ -1618,8 +1763,19 @@ export async function closePayCycle(
       // dispatched independently so one lane's failure isolates to its payments.
       // LEGACY_MANUAL gets NO row (nothing auto-dispatches). If a write throws, the
       // whole close rolls back — a close with no way to dispatch never commits.
-      const dispatchRoutes: PayoutDispatchRoute[] =
-        route === "MIXED"
+      //
+      // Escrow epic (U3 round 2, C2 CRITICAL): an escrow-reserved close writes
+      // NO dispatch row at all, regardless of `route` — the legacy Connect
+      // fund job / Wise batch pull REAL money from the brand's OWN bank/Wise
+      // balance, on top of the money THIS close already reserved from
+      // escrow. That machinery isn't repointed to pay from Ripple-held
+      // balances yet (U4, a later unit); firing it here would double-charge
+      // the brand. Payment rows are still materialised + rail-stamped below
+      // (ready for U4 to pick up once it exists) — they just don't
+      // auto-dispatch today.
+      const dispatchRoutes: PayoutDispatchRoute[] = escrowActiveForThisCycle
+        ? []
+        : route === "MIXED"
           ? ["CONNECT", "WISE_BATCH"]
           : route === "CONNECT" || route === "WISE_BATCH"
             ? [route]
@@ -1639,6 +1795,37 @@ export async function closePayCycle(
     // to acquire a pooled connection (HARDENING 4).
     { timeout: 30_000, maxWait: 5_000 },
   );
+
+  // Escrow epic (U3, spec §3.3 step 4 / §4.5): the tx committed the cycle as
+  // HELD (not CLOSED) — no dispatch outbox row exists (dispatchRoutes is []),
+  // so skip the dispatch section below entirely and alert now, OUTSIDE the tx
+  // (recordAlert opens its own connection via the top-level `prisma` client,
+  // same reason the CONNECT/WISE dispatch-failure alerts below are also
+  // fired post-commit). WARN, not ERROR — this is an expected, brand-fixable
+  // state, not an operator failure.
+  if (closed.escrowHeld) {
+    const { owedCents, availableCents, shortfallCents, reason } = closed.escrowHeld;
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.ESCROW_CYCLE_CLOSE,
+      code: ALERT_CODES.ESCROW_CYCLE_HELD,
+      message:
+        reason === "FROZEN"
+          ? `Pay cycle ${payCycleId} HELD — brand ${payCycle.brandId}'s escrow account is FROZEN and cannot fund $${(owedCents / 100).toFixed(2)} owed. Requires owner unfreeze, not a top-up.`
+          : `Pay cycle ${payCycleId} HELD — brand ${payCycle.brandId}'s escrow balance ($${(availableCents / 100).toFixed(2)} available) is short by $${(shortfallCents / 100).toFixed(2)} of the $${(owedCents / 100).toFixed(2)} owed this cycle. Fund your balance to release payouts.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: {
+        payCycleId,
+        brandId: payCycle.brandId,
+        owedCents,
+        availableCents,
+        shortfallCents,
+        reason,
+      },
+    });
+    return { ...closed.closedCycle, dispatchPending: false };
+  }
 
   // Phase D (spec 3.2 / §5 row 1 / G6): TRANSACTIONAL-OUTBOX DISPATCH. The close tx has
   // COMMITTED and (for CONNECT / WISE_BATCH) wrote a durable PayoutDispatch intent row.
@@ -1702,6 +1889,59 @@ export async function closePayCycle(
   }
 
   return { ...closed.closedCycle, dispatchPending };
+}
+
+export class PayCycleNotHeldError extends Error {
+  constructor(payCycleId: string, actualStatus: string) {
+    super(
+      `Pay cycle ${payCycleId} is ${actualStatus}, not HELD — only a HELD cycle can be cancelled.`,
+    );
+    this.name = "PayCycleNotHeldError";
+  }
+}
+
+/**
+ * Escrow epic (U3 round 2, M13/M20/L3) — completes the HELD lifecycle's
+ * "give up waiting on funding" branch: a brand who does not intend to top up
+ * (or wants the cycle off the books) can CANCEL a HELD cycle instead of
+ * retrying `closePayCycle` forever. Releases any OPEN reservation back to
+ * `availableCents` (no-op-safe — none normally exists for a HELD cycle in
+ * this unit's design, since HELD is reached BEFORE a reservation is ever
+ * created; the release call stays correct even if a future unit's retry
+ * path ever leaves one behind) and moves the cycle to the terminal
+ * `CANCELLED` status. Runs under the SAME boundary lock as close, so it
+ * can't race a concurrent close/cancel of the same cycle.
+ *
+ * Only a HELD cycle is cancellable via this path — an OPEN cycle should keep
+ * accruing normally (cancelling a still-accruing cycle is a different,
+ * out-of-scope action), and CLOSED/PAID/CANCELLED are terminal.
+ */
+export async function cancelHeldPayCycle(payCycleId: string): Promise<PayCycle> {
+  const payCycle = await prisma.payCycle.findUnique({ where: { id: payCycleId } });
+  if (!payCycle) throw new Error("Pay cycle not found");
+  if (payCycle.status !== "HELD") {
+    throw new PayCycleNotHeldError(payCycleId, payCycle.status);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await acquirePayCycleBoundaryLock(tx, payCycle.campaignId);
+
+    const current = await tx.payCycle.findUnique({
+      where: { id: payCycleId },
+      select: { status: true },
+    });
+    if (!current) throw new Error("Pay cycle not found");
+    if (current.status !== "HELD") {
+      throw new PayCycleNotHeldError(payCycleId, current.status);
+    }
+
+    await releasePayCycleReservation(tx, payCycleId);
+
+    return tx.payCycle.update({
+      where: { id: payCycleId },
+      data: { status: "CANCELLED" },
+    });
+  });
 }
 
 /**

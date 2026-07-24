@@ -105,6 +105,11 @@ export const ALERT_SOURCES = {
   INTERNAL_NOTIFICATIONS: "internal/notifications",
   INTERNAL_ALERTS: "internal/alerts",
   INTERNAL_PLAN_SYNC: "internal/plan-sync",
+  // Escrow epic (U3, spec §3.3/§4.5) — fired directly from closePayCycle's
+  // escrow branch (lib/pay-cycle-service.ts), mirroring how STRIPE_CONNECT_PAYOUTS
+  // / WISE_BATCH_PAYOUTS above are reused from the SAME call site rather than a
+  // worker file. Only ever fires for an escrow-enabled brand (User.escrowEnabled).
+  ESCROW_CYCLE_CLOSE: "escrow/cycle-close",
   // Anti-trial-recycle enforcement (lib/connected-account/trial-fingerprint.ts).
   // Platform-agnostic (called from every OAuth callback), so it gets its own
   // subsystem source rather than borrowing a per-platform OAuth source.
@@ -260,6 +265,17 @@ export const ALERT_CODES = {
   // once the switch is turned back on). Alert-only so an operator knows a queued
   // batch was intentionally halted. Entity-scoped per cycle.
   WISE_BATCH_KILLED_BY_SWITCH: "WISE_BATCH_KILLED_BY_SWITCH",
+  // Escrow epic (U3, spec §3.3/§4.5) — an escrow-enabled brand's pay cycle close
+  // recomputed a positive owed total that EscrowAccount.availableCents can't
+  // cover (or the account is FROZEN / has never received a deposit). The cycle
+  // is set to PayCycleStatus.HELD instead of CLOSED — no Payment rows minted,
+  // no money moves. `context` carries { payCycleId, brandId, owedCents,
+  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN (not an
+  // operator failure — the fix is the brand funding their balance); entity-
+  // scoped per cycle so a repeated still-short retry dedupes to one row that
+  // just bumps occurrenceCount, and a later sufficient retry lets the NEXT
+  // distinct incident (a different cycle) file its own row.
+  ESCROW_CYCLE_HELD: "ESCROW_CYCLE_HELD",
   // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
   // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
   // errorCode transfer.insufficient_funds). No money moved; the Payment is marked
