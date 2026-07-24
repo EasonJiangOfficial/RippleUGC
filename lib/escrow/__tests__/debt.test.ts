@@ -204,3 +204,106 @@ describe("repayBrandDebt — round 2 (H4)", () => {
     expect(acctAfter.status).toBe("FROZEN"); // repayment alone doesn't unfreeze
   });
 });
+
+// Round 3 (opus re-verifier) — regressions adapted from the verifier's
+// probe.test.ts. Each of these reproduced a real blocker before the fix
+// below; they now assert the CORRECT idempotent outcome.
+describe("round 3 regressions — recordBrandDebt / repayBrandDebt idempotency", () => {
+  it("B2/A1: a replayed recordBrandDebt when availableCents was already 0 does NOT double-record debt", async () => {
+    const account = await seedFundedAccount(0);
+    const input = {
+      escrowAccountId: account!.id,
+      totalOwedCents: 500,
+      idempotencyKey: "cb:1",
+      createdById: "admin",
+    };
+    await recordBrandDebtInTx(fp.tx, input);
+    await recordBrandDebtInTx(fp.tx, input); // replay, same key
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account!.id } });
+    expect(fp.brandDebts.size).toBe(1);
+    expect(after!.outstandingDebtCents).toBe(500);
+  });
+
+  it("B2/A2: a replayed recordBrandDebt after a PARTIAL cover does NOT double-record the remainder", async () => {
+    const account = await seedFundedAccount(200);
+    const input = {
+      escrowAccountId: account!.id,
+      totalOwedCents: 500,
+      idempotencyKey: "cb:1",
+      createdById: "admin",
+    };
+    await recordBrandDebtInTx(fp.tx, input);
+    await recordBrandDebtInTx(fp.tx, input); // replay, same key
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account!.id } });
+    expect(fp.brandDebts.size).toBe(1);
+    expect(after!.outstandingDebtCents).toBe(300); // 500 - 200, not doubled
+    // The plain ledger idempotency check alone would have missed this class
+    // entirely (outstandingDebtCents isn't part of the invariant) — assert
+    // the invariant is ALSO still green as a sanity check, not as the guard.
+    const { assertEscrowInvariant } = await import("@/lib/escrow/ledger");
+    await expect(assertEscrowInvariant(account!.id, fp.tx)).resolves.toBeDefined();
+  });
+
+  it("B2: a replayed recordBrandDebt that was FULLY covered (no debt) does not fabricate a shortfall from the now-lower available balance", async () => {
+    const account = await seedFundedAccount(1_000);
+    const input = {
+      escrowAccountId: account!.id,
+      totalOwedCents: 600,
+      idempotencyKey: "cb:1",
+      createdById: "admin",
+    };
+    const first = await recordBrandDebtInTx(fp.tx, input);
+    expect(first.debt).toBeNull();
+    const second = await recordBrandDebtInTx(fp.tx, input); // replay
+    expect(second.debt).toBeNull();
+    expect(second.ledgerEntry!.id).toBe(first.ledgerEntry!.id);
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account!.id } });
+    expect(after!.availableCents).toBe(400); // debited exactly once
+    expect(after!.outstandingDebtCents).toBe(0);
+    expect(fp.brandDebts.size).toBe(0);
+  });
+
+  it("B1: a replayed PARTIAL repayment does not over-apply to the debt (would resolve it without the matching money)", async () => {
+    const account = await seedFundedAccount(0);
+    const { debt } = await recordBrandDebtInTx(fp.tx, {
+      escrowAccountId: account!.id,
+      totalOwedCents: 100,
+      idempotencyKey: "cb:1",
+      createdById: "admin",
+    });
+    const repayInput = {
+      debtId: debt!.id,
+      amountCents: 60,
+      idempotencyKey: "r:1",
+      createdById: "admin",
+    };
+    await repayBrandDebtInTx(fp.tx, repayInput);
+    await repayBrandDebtInTx(fp.tx, repayInput); // replay, same key
+    const d = await fp.client.escrowBrandDebt.findUnique({ where: { id: debt!.id } });
+    const after = await fp.client.escrowAccount.findUnique({ where: { id: account!.id } });
+    // Correct idempotent behavior: 40 still outstanding, 60 repaid, 60 credited.
+    expect({ outstanding: d!.amountCents, repaid: d!.repaidCents, available: after!.availableCents }).toEqual(
+      { outstanding: 40, repaid: 60, available: 60 },
+    );
+    expect(d!.status).toBe("OPEN"); // NOT resolved — only 60 of 100 was ever repaid
+  });
+
+  it("round 3: a debt idempotencyKey reused for a DIFFERENT account is rejected", async () => {
+    const a = await seedFundedAccount(0, "brand_a");
+    const b = await seedFundedAccount(0, "brand_b");
+    await recordBrandDebtInTx(fp.tx, {
+      escrowAccountId: a!.id,
+      totalOwedCents: 100,
+      idempotencyKey: "shared-key",
+      createdById: "admin",
+    });
+    await expect(
+      recordBrandDebtInTx(fp.tx, {
+        escrowAccountId: b!.id,
+        totalOwedCents: 100,
+        idempotencyKey: "shared-key",
+        createdById: "admin",
+      }),
+    ).rejects.toThrow(InvalidLedgerEntryError);
+  });
+});

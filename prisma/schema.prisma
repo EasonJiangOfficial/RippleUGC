@@ -5821,6 +5821,16 @@ model EscrowBrandDebt {
   // Round-2 hardening (M4): server-derived from account.brandId.
   brandId String
 
+  // Round-3 hardening (B2): the SAME idempotencyKey the caller passed to
+  // `recordBrandDebt` for this clawback event. Required + unique so a
+  // replayed call (webhook redelivery, retried job) can be detected and
+  // short-circuited BEFORE creating a second debt row — the debit-to-zero
+  // ADJUSTMENT's own ledger idempotencyKey only protected the ledger half;
+  // when availableCents was already 0 (or only partially covered the
+  // clawback), nothing gated debt creation itself, so a replay silently
+  // doubled the shortfall. See lib/escrow/debt.ts.
+  sourceIdempotencyKey String @unique
+
   amountCents Int      @default(0) // outstanding
   repaidCents Int      @default(0) // lifetime repaid against this debt
   status      EscrowBrandDebtStatus @default(OPEN)
