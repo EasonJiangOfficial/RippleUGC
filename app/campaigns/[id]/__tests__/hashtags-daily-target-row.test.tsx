@@ -20,6 +20,11 @@
  * Posting target itself stays visible, and stays editable exactly where it
  * was before (`!brandControlled`), read-only on a brand-controlled campaign.
  *
+ * Placement (owner-approved small-UI batch, 2026-07-24): the row moved from
+ * above the Stats grid to directly under the accounts-connection section
+ * (`data-tutorial="campaign-accounts"`), for every campaign — see the DOM
+ * order test below.
+ *
  * Same stubbing approach as connect-accounts-grid.test.tsx — the REAL page
  * component runs with heavy children stubbed and fetch routed per-URL.
  */
@@ -338,5 +343,21 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
     expect(within(card).queryByText("No cap set")).not.toBeInTheDocument();
     expect(within(card).queryByText(/hard-stops posting/i)).not.toBeInTheDocument();
     expect(wrapper.className).toContain("md:grid-cols-2");
+  });
+
+  it("[happy] placement: the row renders directly under the accounts-connection section (data-tutorial=\"campaign-accounts\"), for every campaign", async () => {
+    mockFetchWithCampaign(campaignFixture());
+    await renderPage();
+
+    const accountsSection = document.querySelector('[data-tutorial="campaign-accounts"]');
+    const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]');
+    expect(accountsSection).toBeTruthy();
+    expect(wrapper).toBeTruthy();
+
+    // DOCUMENT_POSITION_FOLLOWING (4) means `wrapper` comes AFTER
+    // `accountsSection` in document order — i.e. directly under it, not
+    // above the Stats grid like before.
+    const position = accountsSection!.compareDocumentPosition(wrapper!);
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

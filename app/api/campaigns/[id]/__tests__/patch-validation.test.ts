@@ -539,11 +539,13 @@ describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)"
 });
 
 // Server-side dailyVideos cap (DoS hardening): the wizard clamps client-side
-// (MAX_DAILY_VIDEOS = 10) and the campaign detail page clamps to 30, but this
-// route previously accepted ANY int >= 1 — a hostile dailyVideos:1e9 reaches
-// lib/drive/custom-times.ts's `for (let i = 0; i < dailyVideos; i++)`, which
-// allocates a ~1e9-element array (OOM). 30 mirrors the most permissive
-// existing UI clamp so no legitimate current behavior changes.
+// (MAX_DAILY_VIDEOS, components/onboarding/wizard-core.ts — unified at 30 as
+// of the 2026-07-24 small-UI batch, was 10) and the campaign detail page
+// clamps to 30, but this route previously accepted ANY int >= 1 — a hostile
+// dailyVideos:1e9 reaches lib/drive/custom-times.ts's
+// `for (let i = 0; i < dailyVideos; i++)`, which allocates a ~1e9-element
+// array (OOM). 30 mirrors the (now unified) UI clamp so no legitimate
+// current behavior changes.
 describe("PATCH /api/campaigns/[id] — dailyVideos server-side cap", () => {
   it("rejects dailyVideos: 1_000_000_000 with 400, no write", async () => {
     const res = await PATCH(

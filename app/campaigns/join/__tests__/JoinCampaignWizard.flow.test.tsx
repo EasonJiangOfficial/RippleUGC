@@ -608,6 +608,31 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     expect(posts[0].url).toContain("master-c");
     expect(posts[0].body?.dailyVideos).toBe(3);
   });
+
+  it("daily limit stepper cap is unified at 30 (raised from 10) — + stops incrementing past 30", async () => {
+    setMaster("master-c");
+    installFetch(communityPreview(), FINISH_OK("replica-3"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /name & color/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Prefilled to the master's 2 — click + 28 times to reach the cap (30).
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("2 videos per day")).toBeInTheDocument();
+    const inc = screen.getByRole("button", { name: /increase daily videos/i });
+    for (let i = 0; i < 28; i++) {
+      await user.click(inc);
+    }
+    expect(screen.getByText("30 videos per day")).toBeInTheDocument();
+
+    // One more click must NOT push past 30 (regression guard for the old
+    // MAX_DAILY_VIDEOS = 10 cap) — the button disables at the ceiling.
+    expect(inc).toBeDisabled();
+  });
 });
 
 describe("JoinCampaignWizard · inline connect (step 5) round-trip + auto-attach", () => {

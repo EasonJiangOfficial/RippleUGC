@@ -1974,157 +1974,6 @@ export default function CampaignDetailPage() {
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
-      {/* Default Hashtags + Posting Target — same row (owner request: "put
-          these in the same row on the campaign page"). Formerly "Budget &
-          Target" — the budget-cap half was removed entirely for creator-side
-          surfaces (owner 2026-07-23: "budget cap is for brands"), leaving the
-          per-day posting-target control on its own. 1 column on mobile, 2 on
-          md+, matching #864's connect grid / #847's admin same-row cards.
-          items-stretch + h-full on each Card keeps both equal height so a
-          long hashtag list doesn't leave the neighbor floating short. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
-        {/* Default Hashtags */}
-        <Card className="p-4 h-full min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-blue-500" />
-              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
-            </div>
-            {!editingHashtags && !brandControlled && (
-              <button
-                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingHashtags ? (
-            <div className="mt-3 space-y-2">
-              <textarea
-                value={draftHashtags}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const count = (val.match(/#\S+/g) ?? []).length;
-                  if (count <= 5) setDraftHashtags(val);
-                }}
-                placeholder="#brand #marketing #ugc"
-                rows={2}
-                className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
-              />
-              <div className="flex items-center justify-between">
-                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
-                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
-                </span>
-                <div className="flex gap-2">
-                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSaveHashtags}
-                    disabled={savingHashtags}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                  >
-                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                    Save
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-1 text-sm text-themed-dim break-words">
-              {campaign.defaultHashtags || "No default hashtags set"}
-            </p>
-          )}
-        </Card>
-
-        {/* Posting Target — the per-day posting-target control. Formerly
-            "Budget & Target" (#958), merged with an ORG-only $ budget-cap
-            planning number. Owner 2026-07-23 (widening #981's brand-only
-            fix): "budget cap is a brand campaign type thing it shouldn't
-            appear on open campaigns or campaigns you create yourself...
-            budget cap is for brands" — the ENTIRE budget-cap sub-section
-            (value, usage bar, explainer, and its Edit affordance) is removed
-            from this creator-facing page outright, for every ownership case
-            (self-created, community replica, brand replica alike), not
-            merely hidden for brand-controlled campaigns as #981 first shipped
-            it. It lives only on ORG-side surfaces (brand/community org
-            campaign management) — never here. The API mirrors this: GET/PATCH
-            in app/api/campaigns/[id]/route.ts omit `budgetCap` from every
-            response this route can ever hand a creator-owned row, so even a
-            stale/cached client payload that somehow carried a value can't
-            leak it (this card no longer reads `campaign.budgetCap` at all).
-            Posting target itself stays visible read-only for a
-            brand-controlled campaign — informational for doing the work,
-            same as hashtags — with the Edit button gated off below exactly
-            as before. */}
-        <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <VideoIcon className="w-4 h-4 text-blue-500" />
-              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
-            </div>
-            {!editingBudgetTarget && !brandControlled && (
-              <button
-                onClick={() => {
-                  setDraftDailyVideos(campaign.dailyVideos ?? 1);
-                  setEditingBudgetTarget(true);
-                }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingBudgetTarget ? (
-            <div className="mt-3 space-y-3">
-              <div>
-                <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
-                  Posting target
-                </label>
-                <div className="mt-1 flex items-center gap-3">
-                  <input
-                    id="daily-target-input"
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={draftDailyVideos}
-                    onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
-                    onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                    className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  <span className="text-xs text-themed-dim">videos per day</span>
-                </div>
-              </div>
-              <div className="flex gap-2 justify-end">
-                <button onClick={() => setEditingBudgetTarget(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSaveBudgetTarget}
-                  disabled={savingBudgetTarget}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                >
-                  {savingBudgetTarget ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                  Save
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs text-themed-dim">Posting target</span>
-                <span className="text-sm text-themed font-medium">
-                  {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
-                </span>
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
-
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
         {[
@@ -2522,6 +2371,163 @@ export default function CampaignDetailPage() {
               maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
             })}
           />
+        </Card>
+      </div>
+
+      {/* Default Hashtags + Posting Target — same row (owner request: "put
+          these in the same row on the campaign page"). Formerly "Budget &
+          Target" — the budget-cap half was removed entirely for creator-side
+          surfaces (owner 2026-07-23: "budget cap is for brands"), leaving the
+          per-day posting-target control on its own. 1 column on mobile, 2 on
+          md+, matching #864's connect grid / #847's admin same-row cards.
+          items-stretch + h-full on each Card keeps both equal height so a
+          long hashtag list doesn't leave the neighbor floating short.
+
+          Relocated (owner-approved small-UI batch, 2026-07-24): moved from
+          above the Stats grid to directly under the accounts-connection
+          section (data-tutorial="campaign-accounts") — for every campaign,
+          not just a subset — so hashtags/posting-target sit right next to
+          the accounts they configure. */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
+        {/* Default Hashtags */}
+        <Card className="p-4 h-full min-w-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Hash className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
+            </div>
+            {!editingHashtags && !brandControlled && (
+              <button
+                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
+                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            )}
+          </div>
+          {editingHashtags ? (
+            <div className="mt-3 space-y-2">
+              <textarea
+                value={draftHashtags}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const count = (val.match(/#\S+/g) ?? []).length;
+                  if (count <= 5) setDraftHashtags(val);
+                }}
+                placeholder="#brand #marketing #ugc"
+                rows={2}
+                className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
+              />
+              <div className="flex items-center justify-between">
+                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
+                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
+                </span>
+                <div className="flex gap-2">
+                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSaveHashtags}
+                    disabled={savingHashtags}
+                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    Save
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm text-themed-dim break-words">
+              {campaign.defaultHashtags || "No default hashtags set"}
+            </p>
+          )}
+        </Card>
+
+        {/* Posting Target — the per-day posting-target control. Formerly
+            "Budget & Target" (#958), merged with an ORG-only $ budget-cap
+            planning number. Owner 2026-07-23 (widening #981's brand-only
+            fix): "budget cap is a brand campaign type thing it shouldn't
+            appear on open campaigns or campaigns you create yourself...
+            budget cap is for brands" — the ENTIRE budget-cap sub-section
+            (value, usage bar, explainer, and its Edit affordance) is removed
+            from this creator-facing page outright, for every ownership case
+            (self-created, community replica, brand replica alike), not
+            merely hidden for brand-controlled campaigns as #981 first shipped
+            it. It lives only on ORG-side surfaces (brand/community org
+            campaign management) — never here. The API mirrors this: GET/PATCH
+            in app/api/campaigns/[id]/route.ts omit `budgetCap` from every
+            response this route can ever hand a creator-owned row, so even a
+            stale/cached client payload that somehow carried a value can't
+            leak it (this card no longer reads `campaign.budgetCap` at all).
+            Posting target itself stays visible read-only for a
+            brand-controlled campaign — informational for doing the work,
+            same as hashtags — with the Edit button gated off below exactly
+            as before. */}
+        <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <VideoIcon className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
+            </div>
+            {!editingBudgetTarget && !brandControlled && (
+              <button
+                onClick={() => {
+                  setDraftDailyVideos(campaign.dailyVideos ?? 1);
+                  setEditingBudgetTarget(true);
+                }}
+                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            )}
+          </div>
+          {editingBudgetTarget ? (
+            <div className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
+                  Posting target
+                </label>
+                <div className="mt-1 flex items-center gap-3">
+                  <input
+                    id="daily-target-input"
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={draftDailyVideos}
+                    onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
+                    onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
+                    className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="text-xs text-themed-dim">videos per day</span>
+                </div>
+              </div>
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setEditingBudgetTarget(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveBudgetTarget}
+                  disabled={savingBudgetTarget}
+                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                >
+                  {savingBudgetTarget ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  Save
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs text-themed-dim">Posting target</span>
+                <span className="text-sm text-themed font-medium">
+                  {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
+                </span>
+              </div>
+            </div>
+          )}
         </Card>
       </div>
 
