@@ -15,6 +15,7 @@ import {
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
@@ -138,6 +139,27 @@ export async function syncTikTokPosts(
     options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
   );
 
+  // Mirror each video's TikTok-hosted cover to durable storage BEFORE the
+  // upsert loop — same bounded-concurrency batch pattern as
+  // lib/popular-creator-sync.ts / lib/inspiration/ingest.ts. `cover_image_url`
+  // is a SIGNED CDN url that expires within hours; once expired the stored
+  // PlatformPost.mediaUrl renders blank on Top Videos / Latest Posts grids
+  // until a viewer's page load happens to trigger heal-on-serve
+  // (/api/thumbnail). Mirroring here — while the url is still fresh, straight
+  // off the TikTok API response — removes that window for good. Idempotent +
+  // best-effort: mirrorThumbnails skips already-durable urls with no network
+  // call, and falls back to the original url on any failure, so a storage
+  // hiccup can never block the sync.
+  const mirroredThumbnails = await mirrorThumbnails(
+    videos.map((video) => ({
+      key: `platformpost-tiktok-${video.id}`,
+      url: video.cover_image_url ?? null,
+    })),
+  );
+  const mirroredThumbnailById = new Map<string, string | null>(
+    videos.map((video, i) => [video.id, mirroredThumbnails[i]]),
+  );
+
   let synced = 0;
   let errors = 0;
 
@@ -163,7 +185,7 @@ export async function syncTikTokPosts(
           platformPostId: video.id,
           platform: "TIKTOK",
           caption: video.title ?? null,
-          mediaUrl: video.cover_image_url ?? null,
+          mediaUrl: mirroredThumbnailById.get(video.id) ?? null,
           mediaType: "VIDEO",
           viewCount: video.view_count ?? 0,
           likeCount: video.like_count ?? 0,
@@ -188,7 +210,7 @@ export async function syncTikTokPosts(
         },
         update: {
           caption: video.title ?? null,
-          mediaUrl: video.cover_image_url ?? null,
+          mediaUrl: mirroredThumbnailById.get(video.id) ?? null,
           likeCount: video.like_count ?? 0,
           commentCount: video.comment_count ?? 0,
           // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;
