@@ -77,11 +77,14 @@ vi.mock("@/lib/queue", () => ({
 }));
 
 const buildAskUserPromptMock = vi.hoisted(() => vi.fn(() => "user prompt"));
+const buildAskSystemPromptMock = vi.hoisted(() =>
+  vi.fn(() => "system prompt"),
+);
 const classifyAskModelTierMock = vi.hoisted(() =>
   vi.fn(() => "generative" as "generative" | "lookup"),
 );
 vi.mock("@/lib/inspiration/ask", () => ({
-  buildAskSystemPrompt: vi.fn(() => "system prompt"),
+  buildAskSystemPrompt: buildAskSystemPromptMock,
   buildAskUserPrompt: buildAskUserPromptMock,
   classifyAskModelTier: classifyAskModelTierMock,
 }));
@@ -324,6 +327,15 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       );
     });
 
+    it("builds the system prompt for the classified tier (per-tier prompts)", async () => {
+      await runOnce("What's trending this week?", "lookup");
+      expect(buildAskSystemPromptMock).toHaveBeenCalledWith("lookup");
+
+      vi.clearAllMocks();
+      await runOnce("Write me 5 hooks", "generative", "ask-4b");
+      expect(buildAskSystemPromptMock).toHaveBeenCalledWith("generative");
+    });
+
     it("classifies with hasVideoLinks derived from the job's videoUrls", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
@@ -353,6 +365,61 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
         "What's trending?",
         { hasVideoLinks: true },
       );
+    });
+  });
+
+  describe("web access — generative tier only (owner: outside information)", () => {
+    async function runTier(
+      tier: "generative" | "lookup",
+      askQueryId: string,
+    ): Promise<{ args: string[]; opts: { timeout: number } }> {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      classifyAskModelTierMock.mockReturnValueOnce(tier);
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: askQueryId,
+        status: "pending",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      spawnSyncMock.mockReturnValue({
+        stdout: "Answer.",
+        stderr: "",
+        status: 0,
+        error: undefined,
+      });
+      await import("@/worker/inspiration-ask");
+      await capturedWorkerArgs.processor!({
+        id: `job-${askQueryId}`,
+        data: {
+          askQueryId,
+          question: "irrelevant — tier is forced by the mock",
+          context: { videoBlocks: [] },
+        },
+      });
+      const call = spawnSyncMock.mock.calls[0];
+      return { args: call[1], opts: call[2] };
+    }
+
+    it("generative runs get --allowedTools WebSearch,WebFetch", async () => {
+      const { args } = await runTier("generative", "ask-web-1");
+      const flagIdx = args.indexOf("--allowedTools");
+      expect(flagIdx).toBeGreaterThan(-1);
+      expect(args[flagIdx + 1]).toBe("WebSearch,WebFetch");
+    });
+
+    it("lookup runs stay tool-less — no tool flags at all", async () => {
+      const { args } = await runTier("lookup", "ask-web-2");
+      expect(args).not.toContain("--allowedTools");
+      expect(args).not.toContain("--tools");
+      expect(args.join(" ")).not.toMatch(/WebSearch|WebFetch/);
+    });
+
+    it("generative runs get the longer bounded web timeout; lookup keeps the short one", async () => {
+      const { opts: genOpts } = await runTier("generative", "ask-web-3");
+      expect(genOpts.timeout).toBe(5 * 60 * 1000);
+
+      vi.clearAllMocks();
+      const { opts: lookupOpts } = await runTier("lookup", "ask-web-4");
+      expect(lookupOpts.timeout).toBe(3 * 60 * 1000);
     });
   });
 

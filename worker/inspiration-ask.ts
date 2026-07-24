@@ -51,8 +51,23 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 
 
-/** Hard timeout for one Claude CLI run — a grounded RAG answer is quick. */
+/** Hard timeout for one LOOKUP-tier Claude CLI run — a grounded RAG answer is quick. */
 const CLI_TIMEOUT_MS = 3 * 60 * 1000;
+/**
+ * Hard timeout for one GENERATIVE-tier run — longer than lookup because this
+ * tier may make WebSearch/WebFetch round-trips before answering, but still
+ * hard-bounded so a wedged CLI can never hold the queue.
+ */
+const CLI_TIMEOUT_WEB_MS = 5 * 60 * 1000;
+/**
+ * Web tools granted to the GENERATIVE tier only (owner: "you should have
+ * access to outside information"). Passed as one comma-separated
+ * `--allowedTools` value — the CLI accepts comma- or space-separated tool
+ * names; a single argv entry keeps the spawn args unambiguous. The lookup
+ * tier gets NO tool flags: headless default-deny leaves it tool-less, and
+ * its strictly-grounded system prompt never mentions the web.
+ */
+const ASK_WEB_ALLOWED_TOOLS = "WebSearch,WebFetch";
 /** Friendly message persisted when the answer cannot be produced. */
 const FAILED_ANSWER =
   "The research assistant ran into a problem answering this question. Please try again.";
@@ -122,11 +137,19 @@ function isRateLimited(output: string): boolean {
 /**
  * Run the Claude Code CLI headlessly to answer the RAG prompt with the given
  * `model` id pinned explicitly (see `resolveAskModel` for the generative/
- * lookup routing that picks it). Returns the trimmed answer text.
+ * lookup routing that picks it). The GENERATIVE tier additionally gets the
+ * web tools (`--allowedTools ${ASK_WEB_ALLOWED_TOOLS}`) and the longer
+ * `CLI_TIMEOUT_WEB_MS` budget; the lookup tier stays tool-less on
+ * `CLI_TIMEOUT_MS`. Returns the trimmed answer text.
  *
  * @throws on a non-zero exit, an empty answer, or a rate-limit signal.
  */
-function runClaude(systemPrompt: string, userPrompt: string, model: string): string {
+function runClaude(
+  systemPrompt: string,
+  userPrompt: string,
+  model: string,
+  tier: ReturnType<typeof classifyAskModelTier>,
+): string {
   // Auth: RESEARCH_AGENT_ANTHROPIC_API_KEY, when configured, moves ONLY this
   // invocation to metered API billing (isolated per-call env — process.env
   // itself is never touched, so portfolio generation and every other spawned
@@ -136,23 +159,28 @@ function runClaude(systemPrompt: string, userPrompt: string, model: string): str
   // worded `"Resolved credential object is not valid"` AWS SDK error is
   // unrelated and originates in lib/storage.ts when AWS_* env vars are
   // missing.)
-  const cli = spawnSync(
-    "claude",
-    [
-      "-p",
-      userPrompt,
-      "--append-system-prompt",
-      systemPrompt,
-      "--model",
-      model,
-    ],
-    {
-      timeout: CLI_TIMEOUT_MS,
-      encoding: "utf8",
-      env: buildInspirationAskChildEnv(process.env),
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
+  const args = [
+    "-p",
+    userPrompt,
+    "--append-system-prompt",
+    systemPrompt,
+    "--model",
+    model,
+  ];
+  if (tier === "generative") {
+    // Web access for the generative tier only (owner: "you should have
+    // access to outside information"). `--allowedTools` pre-authorizes the
+    // CLI's built-in WebSearch/WebFetch for this headless run — without it,
+    // print mode's default-deny blocks every tool call. The lookup tier
+    // passes no tool flags and stays tool-less.
+    args.push("--allowedTools", ASK_WEB_ALLOWED_TOOLS);
+  }
+  const cli = spawnSync("claude", args, {
+    timeout: tier === "generative" ? CLI_TIMEOUT_WEB_MS : CLI_TIMEOUT_MS,
+    encoding: "utf8",
+    env: buildInspirationAskChildEnv(process.env),
+    maxBuffer: 16 * 1024 * 1024,
+  });
 
   const stdout = (cli.stdout ?? "").trim();
   const combined = `${cli.stdout ?? ""}\n${cli.stderr ?? ""}`;
@@ -232,17 +260,12 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       formatUserVideoBlock(item, i + 1),
     );
 
-    const systemPrompt = buildAskSystemPrompt();
-    const userPrompt = buildAskUserPrompt(
-      question,
-      context.videoBlocks,
-      userVideoBlocks,
-    );
-
     // Model routing (owner: "I want thinking capabilities like adapting
     // formats to different niches, writing hooks and adapting scripts") —
     // cheap heuristic classification, no extra LLM call. See
-    // lib/inspiration/ask.ts#classifyAskModelTier.
+    // lib/inspiration/ask.ts#classifyAskModelTier. Classified BEFORE the
+    // system prompt is built: each tier has its own prompt (the generative
+    // one adds web-access + markdown + deliverable rules).
     const modelTier = classifyAskModelTier(question, {
       hasVideoLinks: linkUrls.length > 0,
     });
@@ -251,7 +274,14 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${model})`,
     );
 
-    let answer = runClaude(systemPrompt, userPrompt, model);
+    const systemPrompt = buildAskSystemPrompt(modelTier);
+    const userPrompt = buildAskUserPrompt(
+      question,
+      context.videoBlocks,
+      userVideoBlocks,
+    );
+
+    let answer = runClaude(systemPrompt, userPrompt, model, modelTier);
 
     const linkNote = buildLinkNote(
       videoResolution.failures,

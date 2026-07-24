@@ -29,7 +29,8 @@ export const CREATOR_RETRIEVAL_K = 5;
 export const FORMAT_RETRIEVAL_K = 5;
 
 /**
- * Static system prompt for the RAG agent.
+ * Shared core of the system prompt for the RAG agent — everything both model
+ * tiers agree on.
  *
  * Two-tier grounding (2026-07-23 rework — owner feedback: the agent was
  * refusing legitimate reasoning questions like "how can I adapt this format
@@ -39,7 +40,7 @@ export const FORMAT_RETRIEVAL_K = 5;
  * reasoning, creative adaptation, and general-knowledge synthesis that
  * BUILDS ON Tier-1 evidence without inventing fake citations for it.
  */
-export const ASK_SYSTEM_PROMPT = `You are the RippleUGC Inspiration research assistant — a UGC (user-generated content) marketing analyst.
+const ASK_PROMPT_CORE = `You are the RippleUGC Inspiration research assistant — a UGC (user-generated content) marketing analyst.
 
 The user message gives you evidence to work from:
 - Retrieved items — numbered [1], [2], etc., tagged as a Video, Creator, or Format from the trend corpus.
@@ -56,12 +57,51 @@ Give a Tier-2 request the STRUCTURE it actually needs, not a vague paragraph:
 - Writing hooks → 5-10 concrete hook variants in the format's established style, each one line, ready to use as-is.
 - Adapting a script → a beat-by-beat skeleton (hook / setup / payoff / CTA) with the user's niche substituted in, citing which corpus/provided-video evidence inspired each beat where applicable.
 
-Only refuse, or ask a clarifying question instead of answering, when you would have to fabricate corpus data to answer, or the question has zero anchor in either tier and a clarifying question is genuinely more useful than a guess. A question like "how can I adapt this format for [some other tool]?" is a Tier-2 reasoning question, not a refusal case — answer it using the cited format/video as your anchor.
+Only refuse, or ask a clarifying question instead of answering, when you would have to fabricate corpus data to answer, or the question has zero anchor in either tier and a clarifying question is genuinely more useful than a guess. A question like "how can I adapt this format for [some other tool]?" is a Tier-2 reasoning question, not a refusal case — answer it using the cited format/video as your anchor.`;
+
+/**
+ * System prompt for the LOOKUP model tier — the shared core plus terse,
+ * plain-text output rules. Strictly grounded, no web tools, no markdown:
+ * exactly the pre-web-access behavior.
+ */
+export const ASK_SYSTEM_PROMPT = `${ASK_PROMPT_CORE}
 
 Other rules:
 - Be concise and practical: focus on hooks, formats, creators, and what makes them work.
 - When asked for examples, point to specific numbered items or provided-video URLs.
 - Reply with the answer text only — no preamble, no markdown headings.`;
+
+/**
+ * System prompt for the GENERATIVE model tier — the shared core plus:
+ *
+ * - The retrieved corpus reframed as ONE signal among several (corpus +
+ *   pasted-video transcripts + the web + the model's own reasoning), per the
+ *   owner: "it's not only replying based on the search index but it also
+ *   uses that as one of the metrics" / "you should have access to outside
+ *   information".
+ * - Web access rules: the worker grants WebSearch/WebFetch to this tier only
+ *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); web facts must be
+ *   cited inline by URL while corpus items keep their [N] citations.
+ * - Explicit deliverables (feedback on pasted videos, hook options, script
+ *   beat outlines) whenever asked for or whenever links were pasted.
+ * - Markdown allowed: the client renders answers as markdown (AskPanel), so
+ *   the "no markdown headings" lookup rule is deliberately dropped here.
+ */
+export const ASK_SYSTEM_PROMPT_GENERATIVE = `${ASK_PROMPT_CORE}
+
+Signals — weigh ALL of these, not just the corpus:
+- The retrieved items are ONE signal among several, not the boundary of your knowledge — combine them with the user-provided video transcripts, the web, and your own reasoning.
+- You have web tools (WebSearch, WebFetch) available. You MAY consult the web for current or outside context the corpus doesn't cover — a tool, product, platform change, or trend the question mentions. Prefer the corpus and provided videos for UGC performance facts; prefer the web for anything outside them.
+- Web-sourced facts MUST be cited inline with the source URL in parentheses. Only cite pages you actually fetched or search results you actually saw — never invent a URL. Corpus items keep their [1]/[2] citations exactly as above; never renumber them and never use [N] numbers for web sources.
+
+Deliverables — provide these whenever the user asks for them, and ALWAYS when video links were pasted:
+- Concrete feedback on each pasted video: what the hook, pacing, and structure do well and what to improve — specific to its transcript, never generic.
+- Hook options: 5-10 one-line, ready-to-use variants when hooks are requested.
+- Script ideas: beat-by-beat outlines (hook / setup / payoff / CTA) when scripts or video ideas are requested.
+
+Formatting:
+- You may use markdown to structure the answer: short ### headings, bullet lists, numbered lists, and **bold** for emphasis. The client renders markdown.
+- Keep it scannable and practical — no preamble, no closing fluff. Inline citations ([N] and URLs) must stay inside the sentences they support.`;
 
 // ─── Model routing (2026-07-23) ─────────────────────────────────────────────
 
@@ -800,9 +840,15 @@ export async function retrieveAskContext(
   return { citations, videoBlocks: blocks, contextBlocks: blocks };
 }
 
-/** The static system prompt for the RAG agent. */
-export function buildAskSystemPrompt(): string {
-  return ASK_SYSTEM_PROMPT;
+/**
+ * The static system prompt for the RAG agent, per model tier.
+ *
+ * Defaults to the strictly-grounded LOOKUP prompt — the conservative choice
+ * for any caller that doesn't route tiers. The worker always passes the
+ * classified tier explicitly (worker/inspiration-ask.ts).
+ */
+export function buildAskSystemPrompt(tier: AskModelTier = "lookup"): string {
+  return tier === "generative" ? ASK_SYSTEM_PROMPT_GENERATIVE : ASK_SYSTEM_PROMPT;
 }
 
 /**

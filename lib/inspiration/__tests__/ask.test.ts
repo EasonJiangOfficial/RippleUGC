@@ -170,6 +170,55 @@ describe("buildAskSystemPrompt", () => {
       expect(prompt).toMatch(/url/i);
     });
   });
+
+  describe("per-tier prompts (2026-07-23 — web access + markdown for generative)", () => {
+    it("defaults to the strictly-grounded lookup prompt (no web, no markdown)", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toBe(buildAskSystemPrompt("lookup"));
+      expect(prompt).toMatch(/no markdown headings/i);
+      expect(prompt).not.toMatch(/websearch/i);
+      expect(prompt).not.toMatch(/webfetch/i);
+    });
+
+    it("generative prompt frames the corpus as one signal among several", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/one signal among several/i);
+      expect(prompt).toMatch(/not the boundary of your knowledge/i);
+    });
+
+    it("generative prompt permits the web and requires URL citations for web facts", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/WebSearch/);
+      expect(prompt).toMatch(/WebFetch/);
+      expect(prompt).toMatch(/cited inline with the source URL/i);
+      expect(prompt).toMatch(/never invent a URL/i);
+      // Corpus [N] citations must survive alongside web URLs, un-renumbered.
+      expect(prompt).toMatch(/never renumber/i);
+    });
+
+    it("generative prompt names the concrete deliverables (feedback, hooks, scripts)", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/feedback on each pasted video/i);
+      expect(prompt).toMatch(/hook options/i);
+      expect(prompt).toMatch(/script ideas/i);
+      expect(prompt).toMatch(/always when video links were pasted/i);
+    });
+
+    it("generative prompt allows markdown; the no-markdown rule is lookup-only", () => {
+      const generative = buildAskSystemPrompt("generative");
+      expect(generative).toMatch(/may use markdown/i);
+      expect(generative).not.toMatch(/no markdown headings/i);
+    });
+
+    it("both tiers share the two-tier grounding core", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toMatch(/tier 1/i);
+        expect(prompt).toMatch(/tier 2/i);
+        expect(prompt).toMatch(/not a refusal case/i);
+      }
+    });
+  });
 });
 
 describe("buildAskUserPrompt", () => {
