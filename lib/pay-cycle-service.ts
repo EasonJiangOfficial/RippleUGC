@@ -54,6 +54,10 @@ import {
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  evaluateEscrowCloseGate,
+  computeOwedCents,
+} from "@/lib/escrow/cycle-close";
 
 export const payCycleEarningsCampaignSelect = {
   id: true,
@@ -1181,7 +1185,14 @@ export async function closePayCycle(
   });
 
   if (!payCycle) throw new Error("Pay cycle not found");
-  if (payCycle.status !== "OPEN") throw new Error("Pay cycle is not open");
+  // Escrow epic (U3, spec §3.3): HELD is an additive alternate-terminal state
+  // a PREVIOUS close attempt on THIS cycle can have left behind (insufficient
+  // escrow balance) — retrying close on it is exactly how a brand's top-up
+  // "un-holds" the cycle, so HELD is accepted here on equal footing with OPEN.
+  // Never reachable for a non-escrow-enabled brand (nothing ever sets HELD).
+  if (payCycle.status !== "OPEN" && payCycle.status !== "HELD") {
+    throw new Error("Pay cycle is not open");
+  }
 
   // F2: the route the assert binds against MUST be the one the close acts on — resolve
   // it ONCE. The route handler already resolved it (to gate act-as etc.) and threads it
@@ -1225,7 +1236,12 @@ export async function closePayCycle(
         select: { status: true },
       });
       if (!current) throw new Error("Pay cycle not found");
-      if (current.status !== "OPEN") throw new Error("Pay cycle is not open");
+      // Same OPEN-or-HELD acceptance as the fast-fail read above, re-checked
+      // under the lock (a concurrent close could have moved it either way
+      // since the fast-fail read).
+      if (current.status !== "OPEN" && current.status !== "HELD") {
+        throw new Error("Pay cycle is not open");
+      }
 
       // Recompute the materialised entries IN THIS TX (calculatePayCycleEntries
       // is tx-aware since round 1) so they can't drift from the locked window.
@@ -1248,6 +1264,58 @@ export async function closePayCycle(
           e.totalPay.gt(0),
       );
       const payableCreatorIds = payableEntries.map((e) => e.creatorId);
+
+      // Escrow epic (U3, spec §3.3): for an escrow-enabled brand, gate the
+      // close on the RECOMPUTED owed total against EscrowAccount.availableCents
+      // — read fresh, under THIS SAME boundary lock, from the entries just
+      // recomputed above (never a pre-tx/stale owed figure). Checked BEFORE
+      // any rail partition / Payment-materialising work below so a HELD
+      // outcome does none of it. A non-escrow-enabled brand (the default)
+      // never reads any escrow table — byte-identical to pre-U3 behaviour.
+      const brandEscrow = await tx.user.findUnique({
+        where: { id: payCycle.brandId },
+        select: { escrowEnabled: true },
+      });
+      if (brandEscrow?.escrowEnabled) {
+        const owedCents = computeOwedCents(payableEntries);
+        const gate = await evaluateEscrowCloseGate(tx, {
+          brandId: payCycle.brandId,
+          payCycleId,
+          owedCents,
+        });
+        if (gate.outcome === "HELD") {
+          // Do NOT materialise Payment rows, do NOT touch rails, do NOT write
+          // a dispatch-outbox row — the PayCycleEntry rows recomputed above
+          // stay as the brand-visible ESTIMATE (spec §3.3 step 4) and NO
+          // money moves. closedAt/payoutRoute are left untouched (null on a
+          // first-time HELD; a re-HELD retry has nothing to change either).
+          const heldCycle = await tx.payCycle.update({
+            where: { id: payCycleId },
+            data: { status: "HELD" },
+            include: {
+              entries: { include: { creator: { select: { name: true, image: true } } } },
+            },
+          });
+          return {
+            closedCycle: heldCycle,
+            route: null,
+            dispatchRoutes: [] as PayoutDispatchRoute[],
+            escrowHeld: {
+              owedCents: gate.owedCents,
+              availableCents: gate.availableCents,
+              shortfallCents: gate.shortfallCents,
+              reason: gate.reason,
+            },
+          };
+        }
+        // outcome === "PROCEED": either owedCents was 0 (nothing to reserve)
+        // or createEscrowReservationInTx succeeded (idempotent on payCycleId
+        // — a retried close of an already-reserved cycle returns the SAME
+        // reservation row rather than double-reserving). Fall through to the
+        // existing close flow unchanged; the reservation itself is consumed
+        // leg-by-leg later by the disbursement router (a later unit), not
+        // here.
+      }
 
       // Per-creator rail partition (each creator's OWN setting only,
       // auto-payout-off/unset creators forced manual BEFORE any rail gating),
@@ -1639,6 +1707,37 @@ export async function closePayCycle(
     // to acquire a pooled connection (HARDENING 4).
     { timeout: 30_000, maxWait: 5_000 },
   );
+
+  // Escrow epic (U3, spec §3.3 step 4 / §4.5): the tx committed the cycle as
+  // HELD (not CLOSED) — no dispatch outbox row exists (dispatchRoutes is []),
+  // so skip the dispatch section below entirely and alert now, OUTSIDE the tx
+  // (recordAlert opens its own connection via the top-level `prisma` client,
+  // same reason the CONNECT/WISE dispatch-failure alerts below are also
+  // fired post-commit). WARN, not ERROR — this is an expected, brand-fixable
+  // state, not an operator failure.
+  if (closed.escrowHeld) {
+    const { owedCents, availableCents, shortfallCents, reason } = closed.escrowHeld;
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.ESCROW_CYCLE_CLOSE,
+      code: ALERT_CODES.ESCROW_CYCLE_HELD,
+      message:
+        reason === "FROZEN"
+          ? `Pay cycle ${payCycleId} HELD — brand ${payCycle.brandId}'s escrow account is FROZEN and cannot fund $${(owedCents / 100).toFixed(2)} owed. Requires owner unfreeze, not a top-up.`
+          : `Pay cycle ${payCycleId} HELD — brand ${payCycle.brandId}'s escrow balance ($${(availableCents / 100).toFixed(2)} available) is short by $${(shortfallCents / 100).toFixed(2)} of the $${(owedCents / 100).toFixed(2)} owed this cycle. Fund your balance to release payouts.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: {
+        payCycleId,
+        brandId: payCycle.brandId,
+        owedCents,
+        availableCents,
+        shortfallCents,
+        reason,
+      },
+    });
+    return { ...closed.closedCycle, dispatchPending: false };
+  }
 
   // Phase D (spec 3.2 / §5 row 1 / G6): TRANSACTIONAL-OUTBOX DISPATCH. The close tx has
   // COMMITTED and (for CONNECT / WISE_BATCH) wrote a durable PayoutDispatch intent row.
