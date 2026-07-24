@@ -140,6 +140,16 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
     vi.resetModules();
     vi.clearAllMocks();
     featureFlags.INSPIRATION_ASK_DISABLED = true;
+    // Sane default for every test that doesn't care about ensureClaudeCli's
+    // own branching: CLI found, version matches the pin, so ensureClaudeCli
+    // is a silent no-op (no install, no warnings) and doesn't pollute
+    // unrelated tests. The dedicated "ensureClaudeCli — pinned install
+    // version" describe below overrides this per-test with its own
+    // mockImplementation to exercise the other branches.
+    execSyncMock.mockImplementation((cmd: string) => {
+      if (cmd === "claude --version") return "2.1.218\n";
+      return "";
+    });
   });
 
   it("registers the BullMQ worker (queue hygiene preserved)", async () => {
@@ -289,18 +299,77 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       execSyncMock.mockReset();
     });
 
-    it("does not install when the CLI is already found on PATH", async () => {
+    const PINNED_INSTALL_CMD = "npm install -g @anthropic-ai/claude-code@2.1.218";
+    const PINNED_INSTALL_OPTS = { stdio: "inherit" };
+
+    function expectNoInstall() {
+      expect(execSyncMock).not.toHaveBeenCalledWith(
+        PINNED_INSTALL_CMD,
+        expect.anything(),
+      );
+    }
+    function expectPinnedInstall() {
+      expect(execSyncMock).toHaveBeenCalledWith(
+        PINNED_INSTALL_CMD,
+        PINNED_INSTALL_OPTS,
+      );
+    }
+
+    it("(a) found + matching version → no install command executed", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      execSyncMock.mockImplementation(() => "");
+      execSyncMock.mockImplementation((cmd: string) => {
+        if (cmd === "which claude") return "";
+        if (cmd === "claude --version") return "2.1.218\n";
+        return "";
+      });
       await import("@/worker/inspiration-ask");
 
       expect(execSyncMock).toHaveBeenCalledWith("which claude", {
         stdio: "ignore",
       });
-      expect(execSyncMock).toHaveBeenCalledTimes(1);
+      expect(execSyncMock).toHaveBeenCalledWith("claude --version", {
+        encoding: "utf8",
+      });
+      expectNoInstall();
     });
 
-    it("installs the exact pinned version (@2.1.218 — NOT unpinned/latest) when the CLI is missing", async () => {
+    it("(b) found + mismatched version → pinned install executed (fail toward the pin)", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      execSyncMock.mockImplementation((cmd: string) => {
+        if (cmd === "which claude") return "";
+        if (cmd === "claude --version") return "1.0.0\n";
+        return "";
+      });
+      await import("@/worker/inspiration-ask");
+
+      expectPinnedInstall();
+    });
+
+    it("(c) found + garbage/unparseable --version output → pinned install executed", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      execSyncMock.mockImplementation((cmd: string) => {
+        if (cmd === "which claude") return "";
+        if (cmd === "claude --version") return "not a version string at all";
+        return "";
+      });
+      await import("@/worker/inspiration-ask");
+
+      expectPinnedInstall();
+    });
+
+    it("(c') the version-check command itself throwing → pinned install executed (fail toward the pin)", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      execSyncMock.mockImplementation((cmd: string) => {
+        if (cmd === "which claude") return "";
+        if (cmd === "claude --version") throw new Error("ENOENT");
+        return "";
+      });
+      await import("@/worker/inspiration-ask");
+
+      expectPinnedInstall();
+    });
+
+    it("(d) missing CLI → pinned install executed (existing behavior)", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       execSyncMock.mockImplementation((cmd: string) => {
         if (cmd === "which claude") {
@@ -310,9 +379,11 @@ describe("worker/inspiration-ask — disabled by owner (Claude CLI quota)", () =
       });
       await import("@/worker/inspiration-ask");
 
-      expect(execSyncMock).toHaveBeenCalledWith(
-        "npm install -g @anthropic-ai/claude-code@2.1.218",
-        { stdio: "inherit" },
+      expectPinnedInstall();
+      // The missing-CLI branch never runs a version check at all.
+      expect(execSyncMock).not.toHaveBeenCalledWith(
+        "claude --version",
+        expect.anything(),
       );
     });
   });
