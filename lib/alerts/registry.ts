@@ -139,6 +139,10 @@ export const ALERT_SOURCES = {
   // boundaries (app/error.tsx, app/global-error.tsx).
   CLIENT_RUNTIME: "client/runtime",
   CLIENT_RENDER: "client/render",
+  // Escrow epic (U4) — the disbursement router (lib/escrow/disburse.ts +
+  // worker/escrow-disburse.ts) that pays creators out of Ripple-held
+  // balances for escrow-enabled brands.
+  ESCROW_DISBURSEMENT: "escrow/disbursement",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -502,6 +506,24 @@ export const ALERT_CODES = {
   ANOMALY_INFLUX: "ANOMALY_INFLUX",
   ANOMALY_SPIKE: "ANOMALY_SPIKE",
   ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
+  // Escrow epic (U4, spec §4.5/§5) — a disbursement leg's RIPPLE-OWNED
+  // physical balance (Stripe platform balance / Ripple's Wise Business
+  // profile / Ripple's PayPal account) is SHORT of what that leg needs to
+  // pay, even though the brand's escrow LEDGER says it's funded — a
+  // treasury mismatch. The WHOLE leg is held (no partial sends); other legs
+  // in the same cycle proceed independently. CRITICAL, owner-facing.
+  // `context` carries { rail, requiredCents, availableCents, reason }.
+  // Entity-scoped per (payCycleId, rail) so repeated ticks dedupe into one
+  // row until the owner rebalances Ripple's treasury and it clears.
+  ESCROW_TREASURY_SHORT: "ESCROW_TREASURY_SHORT",
+  // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
+  // because Ripple's platform credentials for that rail are not configured
+  // (missing env vars) — a clean, alerted HELD state, never a crash. Also
+  // covers PayPal's documented balance-unverifiable gap (see
+  // lib/escrow/treasury.ts). ERROR (operator-actionable, not yet a proven
+  // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
+  // { rail, reason }. Entity-scoped per (payCycleId, rail).
+  ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
   // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
   // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
   // Always recorded (WARN — audited-but-expected, not a failure) so every
