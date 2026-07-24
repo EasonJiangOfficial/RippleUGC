@@ -3,6 +3,12 @@
  * random credit/debit/reserve/consume/release/reverse sequences must always
  * leave the cached buckets equal to a from-scratch replay, and NEVER let a
  * bucket go negative. Deterministic (seeded RNG) so a failure reproduces.
+ *
+ * Round 3 (opus re-verifier, minor b): the fuzzer originally excluded
+ * lib/escrow/debt.ts entirely — both reproduced blockers (B1, B2) survived
+ * PRECISELY because debt record/repay was outside its op set. RECORD_DEBT
+ * and REPAY_DEBT are now included so the same random-replay pressure covers
+ * debt idempotency too.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakePrisma } from "./fake-prisma";
@@ -22,6 +28,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { assertEscrowInvariant, postLedgerEntry } from "@/lib/escrow/ledger";
 import { createEscrowReservation, releaseEscrowReservation } from "@/lib/escrow/reservation";
+import { recordBrandDebtInTx, repayBrandDebtInTx } from "@/lib/escrow/debt";
 import { EscrowError } from "@/lib/escrow/errors";
 
 let fp: ReturnType<typeof createFakePrisma>;
@@ -57,7 +64,9 @@ type OpKind =
   | "PAYOUT"
   | "PAYOUT_FEE"
   | "REVERSE"
-  | "RELEASE";
+  | "RELEASE"
+  | "RECORD_DEBT"
+  | "REPAY_DEBT";
 
 const OP_KINDS: OpKind[] = [
   "DEPOSIT",
@@ -70,6 +79,8 @@ const OP_KINDS: OpKind[] = [
   "PAYOUT_FEE",
   "REVERSE",
   "RELEASE",
+  "RECORD_DEBT",
+  "REPAY_DEBT",
 ];
 
 const NUM_SEQUENCES = 200;
@@ -91,6 +102,13 @@ describe("property: random operation sequences never violate the escrow invarian
       // tracks enough local bookkeeping to pick sensible random amounts.
       const openReservations: string[] = [];
       let payCycleCounter = 0;
+      // Debts we've successfully created for THIS account (round 3, minor
+      // b), tracked so REPAY_DEBT has something to target. A previously-used
+      // key is occasionally replayed on purpose (below) to keep stress-
+      // testing the round-3 idempotency fix, not just first-time calls.
+      const debtIds: string[] = [];
+      const usedDebtKeys: string[] = [];
+      const usedRepayKeys: string[] = [];
 
       for (let op = 0; op < OPS_PER_SEQUENCE; op++) {
         const kind = OP_KINDS[randInt(rng, 0, OP_KINDS.length - 1)];
@@ -185,6 +203,41 @@ describe("property: random operation sequences never violate the escrow invarian
                 reservationId,
                 amountCents: randInt(rng, 1, 1_500),
                 idempotencyKey: nextKey("release"),
+              });
+              break;
+            }
+            case "RECORD_DEBT": {
+              // Occasionally REPLAY a prior key instead of minting a new one
+              // — keeps stress-testing the round-3 idempotency fix (B2), not
+              // just first-time calls.
+              const key =
+                usedDebtKeys.length > 0 && rng() < 0.3
+                  ? usedDebtKeys[randInt(rng, 0, usedDebtKeys.length - 1)]
+                  : nextKey("debt");
+              if (!usedDebtKeys.includes(key)) usedDebtKeys.push(key);
+              const result = await recordBrandDebtInTx(fp.tx, {
+                escrowAccountId: account.id,
+                totalOwedCents: randInt(rng, 1, 2_000),
+                idempotencyKey: key,
+                createdById: "admin_1",
+              });
+              if (result.debt && !debtIds.includes(result.debt.id)) debtIds.push(result.debt.id);
+              break;
+            }
+            case "REPAY_DEBT": {
+              if (debtIds.length === 0) continue;
+              const debtId = debtIds[randInt(rng, 0, debtIds.length - 1)];
+              // Same replay stress as RECORD_DEBT, for the B1 fix.
+              const key =
+                usedRepayKeys.length > 0 && rng() < 0.3
+                  ? usedRepayKeys[randInt(rng, 0, usedRepayKeys.length - 1)]
+                  : nextKey("repay");
+              if (!usedRepayKeys.includes(key)) usedRepayKeys.push(key);
+              await repayBrandDebtInTx(fp.tx, {
+                debtId,
+                amountCents: randInt(rng, 1, 1_500),
+                idempotencyKey: key,
+                createdById: "admin_1",
               });
               break;
             }
