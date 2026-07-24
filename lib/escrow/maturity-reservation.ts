@@ -23,9 +23,16 @@
  * deliberately no release-in-tx counterpart yet — a HELD settlement never
  * creates a reservation in the first place (mirrors evaluateEscrowCloseGate:
  * HELD is returned BEFORE any reservation exists), so nothing needs
- * releasing on that path in this unit. MATURITY_PAYOUT_FEE and
- * MATURITY_PAYOUT_REVERSAL are reserved enum values for a future rail-fee /
- * bounce-reversal unit and are not written here.
+ * releasing on that path in this unit. MATURITY_PAYOUT_FEE remains a reserved
+ * enum value for a future rail-fee unit and is not written here.
+ *
+ * Maturity payments dispatch (this task) ADDS the reversal counterpart:
+ * postMaturityPayoutReversalLedgerEntryInTx writes MATURITY_PAYOUT_REVERSAL
+ * (a positive credit that reopens the reservation to OPEN and nets the
+ * settle-time MATURITY_PAYOUT debit) when an ESCROW-BACKED maturity payout
+ * fails definitively — mirroring lib/escrow/ledger.ts's PAYOUT_REVERSAL
+ * branch. A retry after a reversal re-consumes via postMaturityPayoutLedgerEntryInTx
+ * under a fresh idempotency key.
  */
 import { prisma } from "@/lib/prisma";
 import {
@@ -65,6 +72,18 @@ export class MaturityReservationOverdrawError extends EscrowError {
   constructor(reservationId: string, remainingCents: number, requestedCents: number) {
     super(
       `EscrowMaturityReservation ${reservationId} has ${remainingCents}c remaining, requested ${requestedCents}c`,
+    );
+  }
+}
+
+/** A reversal amount exceeds the maturity reservation's consumedCents (there
+ * was never that much drawn to reverse). Mirrors
+ * ReservationReversalExceedsConsumedError for the settlement-keyed table. */
+export class MaturityReservationReversalExceedsConsumedError extends EscrowError {
+  constructor(reservationId: string, consumedCents: number, reverseCents: number) {
+    super(
+      `EscrowMaturityReservation ${reservationId} has ${consumedCents}c consumed, ` +
+        `cannot reverse ${reverseCents}c`,
     );
   }
 }
@@ -312,6 +331,142 @@ export async function postMaturityPayoutLedgerEntryInTx(
         brandId: account.brandId,
         type: "MATURITY_PAYOUT",
         amountCents: -drawCents,
+        currency: account.currency,
+        providerEnvironment: account.providerEnvironment,
+        balanceAfterCents: newReserved,
+        refType: input.refType ?? "PayCycleMaturitySettlement",
+        refId: input.refId ?? input.settlementId,
+        idempotencyKey: input.idempotencyKey,
+        memo: input.memo ?? null,
+        createdById: null,
+      },
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new InvalidLedgerEntryError(
+        `idempotencyKey ${input.idempotencyKey} collided on insert (unique constraint)`,
+      );
+    }
+    throw err;
+  }
+
+  const updatedAccount = await tx.escrowAccount.findUniqueOrThrow({ where: { id: account.id } });
+  return { entry, account: updatedAccount, duplicate: false };
+}
+
+export interface PostMaturityPayoutReversalLedgerEntryInput {
+  escrowAccountId: string;
+  settlementId: string;
+  /** Positive integer — the amount to reverse back INTO the reservation (this
+   * function keeps it positive for the ledger's signed-credit convention,
+   * mirroring PAYOUT_REVERSAL's `amountCents > 0` rule). */
+  amountCents: number;
+  idempotencyKey: string;
+  refType?: string | null;
+  refId?: string | null;
+  memo?: string | null;
+}
+
+/**
+ * Reverse a maturity consume (parallel to postLedgerEntryInTx's
+ * PAYOUT_REVERSAL branch, inlined here for tx.escrowMaturityReservation).
+ * Credits reservedCents back, DECREMENTS lifetimePaidOutCents, and reopens
+ * the EscrowMaturityReservation to OPEN UNCONDITIONALLY (a positive reversal
+ * strictly increases remaining, so the row is always reopenable — valid from
+ * ANY status, matching the close-time reversal's no-status-precondition CAS),
+ * writing an immutable EscrowLedgerEntry (type MATURITY_PAYOUT_REVERSAL,
+ * positive signed amount) idempotency-keyed so a retried reversal never
+ * double-credits. Called on the ESCROW-BACKED dispatch path only when a
+ * maturity payout fails definitively; a subsequent retry re-consumes via
+ * postMaturityPayoutLedgerEntryInTx under a fresh key.
+ */
+export async function postMaturityPayoutReversalLedgerEntryInTx(
+  tx: PrismaTx,
+  input: PostMaturityPayoutReversalLedgerEntryInput,
+): Promise<PostMaturityPayoutLedgerEntryResult> {
+  if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
+    throw new InvalidLedgerEntryError(
+      `maturity reversal amountCents must be a positive integer, got ${input.amountCents}`,
+    );
+  }
+  if (input.amountCents > MAX_ESCROW_AMOUNT_CENTS) {
+    throw new EscrowAmountTooLargeError(input.amountCents, MAX_ESCROW_AMOUNT_CENTS);
+  }
+
+  await acquireEscrowAccountLock(tx, input.escrowAccountId);
+
+  // Idempotency check FIRST, under the lock — mirrors postLedgerEntryInTx.
+  const existing = await tx.escrowLedgerEntry.findUnique({
+    where: { idempotencyKey: input.idempotencyKey },
+  });
+  if (existing) {
+    if (existing.escrowAccountId !== input.escrowAccountId) {
+      throw new InvalidLedgerEntryError(
+        `idempotencyKey ${input.idempotencyKey} was already used for a different EscrowAccount ` +
+          `(${existing.escrowAccountId} != ${input.escrowAccountId})`,
+      );
+    }
+    const account = await tx.escrowAccount.findUniqueOrThrow({
+      where: { id: input.escrowAccountId },
+    });
+    return { entry: existing, account, duplicate: true };
+  }
+
+  const account = await tx.escrowAccount.findUnique({ where: { id: input.escrowAccountId } });
+  if (!account) throw new EscrowAccountNotFoundError(input.escrowAccountId);
+  if (account.status === "FROZEN") throw new EscrowAccountFrozenError(account.id);
+
+  const reservation = await tx.escrowMaturityReservation.findUnique({
+    where: { settlementId: input.settlementId },
+  });
+  if (!reservation) throw new MaturityReservationNotFoundError(input.settlementId);
+  if (reservation.escrowAccountId !== account.id) {
+    throw new InvalidLedgerEntryError(
+      `EscrowMaturityReservation ${reservation.id} belongs to EscrowAccount ` +
+        `${reservation.escrowAccountId}, not the requested ${account.id}`,
+    );
+  }
+
+  const reverseCents = input.amountCents;
+  if (reverseCents > reservation.consumedCents) {
+    throw new MaturityReservationReversalExceedsConsumedError(
+      reservation.id,
+      reservation.consumedCents,
+      reverseCents,
+    );
+  }
+
+  const newReserved = account.reservedCents + reverseCents;
+  const accountCas = await tx.escrowAccount.updateMany({
+    where: { id: account.id, version: account.version, status: account.status },
+    data: {
+      reservedCents: newReserved,
+      version: { increment: 1 },
+      // Net less has actually left the account — mirror ledger.ts's H1 note.
+      lifetimePaidOutCents: account.lifetimePaidOutCents - BigInt(reverseCents),
+    },
+  });
+  if (accountCas.count !== 1) throw new StaleEscrowVersionError(account.id);
+
+  const newConsumed = reservation.consumedCents - reverseCents;
+  // A positive reversal STRICTLY increases remaining, so the reservation
+  // ALWAYS reopens OPEN — never stays CONSUMED/RELEASED. No status
+  // precondition (a reversal is valid from ANY status), exact-value guard on
+  // the running total this write's math was based on.
+  const reservationCas = await tx.escrowMaturityReservation.updateMany({
+    where: { id: reservation.id, consumedCents: reservation.consumedCents },
+    data: { consumedCents: newConsumed, status: "OPEN", resolvedAt: null },
+  });
+  if (reservationCas.count !== 1) throw new StaleEscrowVersionError(account.id);
+
+  let entry: Awaited<ReturnType<PrismaTx["escrowLedgerEntry"]["findUniqueOrThrow"]>>;
+  try {
+    entry = await tx.escrowLedgerEntry.create({
+      data: {
+        escrowAccountId: input.escrowAccountId,
+        brandId: account.brandId,
+        type: "MATURITY_PAYOUT_REVERSAL",
+        amountCents: reverseCents,
         currency: account.currency,
         providerEnvironment: account.providerEnvironment,
         balanceAfterCents: newReserved,
