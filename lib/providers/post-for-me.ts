@@ -74,6 +74,7 @@ import {
   type DemuxedBatchResult,
   type PfmSocialPostResult as PfmBatchResult,
 } from "./pfm-batch";
+import { resolvePfmInstagramConnectionType } from "./pfm-instagram-connection";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BASE = "https://api.postforme.dev";
@@ -360,6 +361,19 @@ export const postForMeProvider: PostingProvider = {
       // published through Post for Me). Without it, GET feeds is empty.
       permissions: ["posts", "feeds"],
     };
+    // platform_data.instagram.connection_type is the ONLY required field
+    // across every platform's provider-data object (InstagramProviderData
+    // in PFM's OpenAPI spec — verified api.postforme.dev/docs, 2026-07-24).
+    // Left unset, PFM does not pin a connection method and users get
+    // bounced between Meta's "Login with Instagram" and "Login with
+    // Facebook" flows mid-OAuth. TikTok/YouTube/Facebook provider-data
+    // objects expose only an optional `permission_overrides` — there is no
+    // required field to pin for them, so no platform_data is sent.
+    if (platform === "INSTAGRAM") {
+      body.platform_data = {
+        instagram: { connection_type: resolvePfmInstagramConnectionType() },
+      };
+    }
     // redirect_url_override is intentionally NOT sent by default: PFM
     // Quickstart projects reject it outright with HTTP 400 ("Redirect URL
     // Override is not allowed for Quickstart Projects"). On Quickstart the

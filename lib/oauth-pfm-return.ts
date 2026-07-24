@@ -17,6 +17,7 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import type { Platform } from "@prisma/client";
+import { resolvePfmInstagramConnectionType } from "@/lib/providers/pfm-instagram-connection";
 
 const COOKIE = "pfm_return";
 const MAX_AGE_SECONDS = 900; // 15 min — ample for an OAuth round-trip
@@ -183,21 +184,39 @@ export function pfmAccountChoiceInterstitial(
     "&amp;",
   );
 
-  // INSTAGRAM-only: Meta's account picker silently shows nothing for personal
-  // accounts (no Business/Creator + linked Facebook Page), with no error
-  // explaining why — this callout front-loads the requirement so the user
-  // doesn't get stuck staring at an empty picker. Wording mirrors the
-  // existing pfmFailureCopy() IG message in
+  // INSTAGRAM-only: Meta's account picker silently shows nothing for
+  // ineligible accounts, with no error explaining why — this callout
+  // front-loads the requirement so the user doesn't get stuck staring at
+  // an empty picker. The specific requirements depend on which PFM
+  // connection method is pinned (see buildAuthRedirectUrl in
+  // lib/providers/post-for-me.ts, which sends the same
+  // resolvePfmInstagramConnectionType() value as platform_data.instagram.
+  // connection_type): "facebook" requires a linked Facebook Page;
+  // "instagram" (the default, Login with Instagram) does NOT — stating
+  // the Facebook Page requirement under that method would be false and
+  // would wrongly tell eligible creators they can't connect. Wording
+  // mirrors the existing pfmFailureCopy() IG message in
   // components/campaigns/wizard/JoinStepConnect.tsx for consistency.
   const instagramRequirements =
     platform === "INSTAGRAM"
-      ? `
+      ? resolvePfmInstagramConnectionType() === "facebook"
+        ? `
       <div class="callout">
         <h2>Before you continue</h2>
         <p>Meta's account picker only lists Instagram accounts that meet all of these — if yours doesn't, the picker will look empty with no explanation:</p>
         <ul>
           <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
           <li>Linked to a Facebook Page</li>
+          <li>Approve <strong>every</strong> permission on Meta's login screens</li>
+        </ul>
+      </div>`
+        : `
+      <div class="callout">
+        <h2>Before you continue</h2>
+        <p>Meta's login only proceeds for Instagram accounts that meet all of these — if yours doesn't, it will fail with no explanation:</p>
+        <ul>
+          <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
+          <li>Log in with your Instagram <strong>username and password</strong> — no Facebook account needed</li>
           <li>Approve <strong>every</strong> permission on Meta's login screens</li>
         </ul>
       </div>`
