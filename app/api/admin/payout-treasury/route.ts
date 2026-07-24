@@ -7,6 +7,11 @@
  * PUT/PATCH/DELETE here: credentials are set via env var + redeploy, not
  * through this API.
  *
+ * M19: `requestedMode`/`effectiveMode`/`gated` disclose the REAL environment
+ * a call would actually hit (the app-wide PAYMENT_MODE gate can silently
+ * downgrade a configured "live" credential to sandbox — see
+ * lib/payout/platform-credentials.ts's EffectiveModeInfo doc comment).
+ *
  * Admin-only.
  */
 import { NextResponse } from "next/server";
@@ -14,13 +19,14 @@ import { requireAdmin } from "@/lib/admin-auth";
 import {
   isPlatformWiseConfigured,
   isPlatformPayPalConfigured,
-  getPlatformPayPalMode,
-  type PlatformPayPalMode,
+  getPlatformWiseEffectiveMode,
+  getPlatformPayPalEffectiveMode,
+  type EffectiveModeInfo,
 } from "@/lib/payout/platform-credentials";
 
 export interface PayoutTreasuryStatusResponse {
-  wise: { configured: boolean };
-  paypal: { configured: boolean; mode: PlatformPayPalMode };
+  wise: { configured: boolean } & EffectiveModeInfo;
+  paypal: { configured: boolean } & EffectiveModeInfo;
 }
 
 export async function GET() {
@@ -28,10 +34,13 @@ export async function GET() {
   if (error) return error;
 
   const body: PayoutTreasuryStatusResponse = {
-    wise: { configured: isPlatformWiseConfigured() },
+    wise: {
+      configured: isPlatformWiseConfigured(),
+      ...getPlatformWiseEffectiveMode(),
+    },
     paypal: {
       configured: isPlatformPayPalConfigured(),
-      mode: getPlatformPayPalMode(),
+      ...getPlatformPayPalEffectiveMode(),
     },
   };
 

@@ -31,11 +31,20 @@ import {
 
 // ─── Response shapes (mirrors the API routes) ────────────────────────────────
 
-type PlatformPayPalMode = "sandbox" | "live";
+type EnvironmentMode = "sandbox" | "live";
+
+/** M19: the REAL environment a call would hit, not the raw configured env
+ * var — the app-wide PAYMENT_MODE gate can silently downgrade a configured
+ * "live" credential to sandbox (see lib/payout/platform-credentials.ts). */
+interface EffectiveModeInfo {
+  requestedMode: EnvironmentMode;
+  effectiveMode: EnvironmentMode;
+  gated: boolean;
+}
 
 interface StatusResponse {
-  wise: { configured: boolean };
-  paypal: { configured: boolean; mode: PlatformPayPalMode };
+  wise: { configured: boolean } & EffectiveModeInfo;
+  paypal: { configured: boolean } & EffectiveModeInfo;
 }
 
 type Provider = "WISE" | "PAYPAL";
@@ -73,6 +82,32 @@ function ConfiguredBadge({ configured }: { configured: boolean }) {
       <XCircle className="h-3.5 w-3.5" />
       Not configured
     </span>
+  );
+}
+
+/**
+ * M19: shows the REAL environment ("effective") a call would hit, not just
+ * the configured/requested one. When the app-wide PAYMENT_MODE gate has
+ * downgraded a "live"-intent credential to sandbox, that mismatch is called
+ * out explicitly in an amber warning line — never silently just "Sandbox".
+ */
+function ModeLine({ info }: { info: EffectiveModeInfo }) {
+  const label = (m: EnvironmentMode) => (m === "live" ? "Live" : "Sandbox");
+  return (
+    <p className="text-xs text-themed-muted">
+      Mode: <span className="font-medium text-themed">{label(info.effectiveMode)}</span>
+      {info.gated && (
+        <span className="text-amber-600 dark:text-amber-400">
+          {" "}
+          — requested {label(info.requestedMode)}, actually contacted{" "}
+          {label(info.effectiveMode)} (app-wide{" "}
+          <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
+            PAYMENT_MODE
+          </code>{" "}
+          gate)
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -177,9 +212,16 @@ export default function AdminPayoutTreasuryCard() {
     const setVerify = provider === "WISE" ? setWiseVerify : setPaypalVerify;
     setVerify({ loading: true, result: null, error: null });
     try {
-      const res = await fetch(
-        `/api/admin/payout-treasury/verify?provider=${provider}`,
-      );
+      const res = await fetch("/api/admin/payout-treasury/verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // Required by the route (CSRF hardening, L1) — only same-origin
+          // fetch/XHR can set a custom header; a cross-site form POST cannot.
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({ provider }),
+      });
       const data = await readAdminApiResponse<VerifyResponse>(res);
       setVerify({ loading: false, result: data, error: null });
     } catch (err) {
@@ -219,6 +261,7 @@ export default function AdminPayoutTreasuryCard() {
           label="Wise"
           envHint="PLATFORM_WISE_API_TOKEN + PLATFORM_WISE_PROFILE_ID"
           configured={status?.wise.configured ?? false}
+          extra={status ? <ModeLine info={status.wise} /> : undefined}
           verify={wiseVerify}
           onVerify={() => runVerify("WISE")}
         />
@@ -226,21 +269,7 @@ export default function AdminPayoutTreasuryCard() {
           label="PayPal"
           envHint="PLATFORM_PAYPAL_CLIENT_ID + PLATFORM_PAYPAL_CLIENT_SECRET"
           configured={status?.paypal.configured ?? false}
-          extra={
-            status ? (
-              <p className="text-xs text-themed-muted">
-                Mode:{" "}
-                <span className="font-medium text-themed">
-                  {status.paypal.mode === "live" ? "Live" : "Sandbox"}
-                </span>{" "}
-                (
-                <code className="rounded bg-[var(--surface-secondary)] px-1 py-0.5">
-                  PLATFORM_PAYPAL_MODE
-                </code>
-                )
-              </p>
-            ) : undefined
-          }
+          extra={status ? <ModeLine info={status.paypal} /> : undefined}
           verify={paypalVerify}
           onVerify={() => runVerify("PAYPAL")}
         />

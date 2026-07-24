@@ -13,15 +13,22 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const WISE_SANDBOX_BASE = "https://api.sandbox.transferwise.tech";
+const WISE_LIVE_BASE = "https://api.wise.com";
+const PAYPAL_SANDBOX_BASE = "https://api-m.sandbox.paypal.com";
+const PAYPAL_LIVE_BASE = "https://api-m.paypal.com";
+
 const wiseClientMock = vi.hoisted(() => ({
   wiseGetProfiles: vi.fn(),
   wiseGetBalances: vi.fn(),
   sumAvailableBalance: vi.fn(),
+  getWiseBaseUrl: vi.fn(),
 }));
 vi.mock("@/lib/payout/wise-client", () => wiseClientMock);
 
 const paypalClientMock = vi.hoisted(() => ({
   paypalTestConnection: vi.fn(),
+  getPayPalBaseUrl: vi.fn(),
 }));
 vi.mock("@/lib/payout/paypal-client", () => paypalClientMock);
 
@@ -33,6 +40,8 @@ import {
   isPlatformPayPalConfigured,
   verifyPlatformWiseCredentials,
   verifyPlatformPayPalCredentials,
+  getPlatformWiseEffectiveMode,
+  getPlatformPayPalEffectiveMode,
 } from "@/lib/payout/platform-credentials";
 
 const SECRET_TOKEN = "wise-super-secret-token-xyz";
@@ -171,6 +180,51 @@ describe("getPlatformPayPalCredentials", () => {
         mode: "live",
       },
     });
+  });
+});
+
+// ─── getPlatform{Wise,PayPal}EffectiveMode (M19) ──────────────────────────────
+
+describe("getPlatformWiseEffectiveMode", () => {
+  it("reports effectiveMode sandbox + gated:true when the double gate resolves to sandbox", () => {
+    wiseClientMock.getWiseBaseUrl.mockReturnValue(WISE_SANDBOX_BASE);
+    const result = getPlatformWiseEffectiveMode();
+    expect(result).toEqual({ requestedMode: "live", effectiveMode: "sandbox", gated: true });
+    // Always requests live intent — Wise has no separate mode env; the gate
+    // (PAYMENT_MODE) is what actually decides sandbox vs live.
+    expect(wiseClientMock.getWiseBaseUrl).toHaveBeenCalledWith(true);
+  });
+
+  it("reports effectiveMode live + gated:false when the double gate resolves to live", () => {
+    wiseClientMock.getWiseBaseUrl.mockReturnValue(WISE_LIVE_BASE);
+    const result = getPlatformWiseEffectiveMode();
+    expect(result).toEqual({ requestedMode: "live", effectiveMode: "live", gated: false });
+  });
+});
+
+describe("getPlatformPayPalEffectiveMode", () => {
+  it("requestedMode defaults to sandbox; effectiveMode sandbox -> not gated", () => {
+    paypalClientMock.getPayPalBaseUrl.mockReturnValue(PAYPAL_SANDBOX_BASE);
+    const result = getPlatformPayPalEffectiveMode();
+    expect(result).toEqual({ requestedMode: "sandbox", effectiveMode: "sandbox", gated: false });
+    expect(paypalClientMock.getPayPalBaseUrl).toHaveBeenCalledWith(false);
+  });
+
+  it("THE M19 SCENARIO: requestedMode live but the app-wide PAYMENT_MODE gate downgrades to sandbox -> gated:true", () => {
+    process.env.PLATFORM_PAYPAL_MODE = "live";
+    // Simulates getPayPalBaseUrl's internal PAYMENT_MODE double-gate landing
+    // on sandbox even though live was requested.
+    paypalClientMock.getPayPalBaseUrl.mockReturnValue(PAYPAL_SANDBOX_BASE);
+    const result = getPlatformPayPalEffectiveMode();
+    expect(result).toEqual({ requestedMode: "live", effectiveMode: "sandbox", gated: true });
+    expect(paypalClientMock.getPayPalBaseUrl).toHaveBeenCalledWith(true);
+  });
+
+  it("requestedMode live + effectiveMode live (gate confirmed live too) -> not gated", () => {
+    process.env.PLATFORM_PAYPAL_MODE = "live";
+    paypalClientMock.getPayPalBaseUrl.mockReturnValue(PAYPAL_LIVE_BASE);
+    const result = getPlatformPayPalEffectiveMode();
+    expect(result).toEqual({ requestedMode: "live", effectiveMode: "live", gated: false });
   });
 });
 

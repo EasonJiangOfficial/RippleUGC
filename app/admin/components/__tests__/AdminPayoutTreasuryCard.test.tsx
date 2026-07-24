@@ -7,10 +7,13 @@
  *   - both provider rows hydrate from GET /api/admin/payout-treasury
  *   - "Not configured" state disables the Verify button and never renders
  *     any secret-shaped text
- *   - "Configured" state enables Verify; clicking it hits
- *     GET /api/admin/payout-treasury/verify?provider=<X> and renders
- *     VERIFIED (+ balance when present) or FAILED (+ error)
- *   - PayPal's mode (sandbox/live) is displayed
+ *   - "Configured" state enables Verify; clicking it POSTs to
+ *     /api/admin/payout-treasury/verify with the required CSRF header
+ *     (L1) and a JSON `{ provider }` body, and renders VERIFIED (+ balance
+ *     when present) or FAILED (+ error)
+ *   - M19: the effective (real) environment is shown for BOTH providers,
+ *     with an explicit gated-mode warning when the app-wide PAYMENT_MODE
+ *     gate downgrades a requested "live" credential to sandbox
  *   - there is NO input/textbox anywhere on the card (env-only, no write UI)
  *   - the rendered DOM never contains a sentinel "secret" string even when
  *     it wouldn't structurally be possible to leak one — documents intent
@@ -34,6 +37,9 @@ function mockResponse({ ok = true, status = 200, body }: MockResponseInit) {
   };
 }
 
+const NOT_GATED_WISE = { requestedMode: "live", effectiveMode: "live", gated: false };
+const NOT_GATED_PAYPAL = { requestedMode: "sandbox", effectiveMode: "sandbox", gated: false };
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -50,8 +56,8 @@ describe("AdminPayoutTreasuryCard — status hydration", () => {
       vi.fn(async () =>
         mockResponse({
           body: {
-            wise: { configured: false },
-            paypal: { configured: false, mode: "sandbox" },
+            wise: { configured: false, ...NOT_GATED_WISE },
+            paypal: { configured: false, ...NOT_GATED_PAYPAL },
           },
         }),
       ),
@@ -71,14 +77,14 @@ describe("AdminPayoutTreasuryCard — status hydration", () => {
     expect(screen.queryAllByRole("textbox")).toHaveLength(0);
   });
 
-  it("renders 'Configured' with an enabled Verify button, and shows PayPal mode", async () => {
+  it("renders 'Configured' with an enabled Verify button, and shows effective mode for both providers", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
         mockResponse({
           body: {
-            wise: { configured: true },
-            paypal: { configured: true, mode: "live" },
+            wise: { configured: true, ...NOT_GATED_WISE },
+            paypal: { configured: true, requestedMode: "live", effectiveMode: "live", gated: false },
           },
         }),
       ),
@@ -92,7 +98,49 @@ describe("AdminPayoutTreasuryCard — status hydration", () => {
     for (const btn of screen.getAllByRole("button", { name: /verify/i })) {
       expect(btn).toBeEnabled();
     }
-    expect(screen.getByText("Live")).toBeInTheDocument();
+    // Both rows report "Live" now (Wise's NOT_GATED_WISE is live; PayPal's mock is live too).
+    expect(screen.getAllByText("Live")).toHaveLength(2);
+  });
+
+  it("M19: shows an explicit gated-mode warning when PayPal's requested live is actually sandbox", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        mockResponse({
+          body: {
+            wise: { configured: true, ...NOT_GATED_WISE },
+            paypal: { configured: true, requestedMode: "live", effectiveMode: "sandbox", gated: true },
+          },
+        }),
+      ),
+    );
+
+    render(<AdminPayoutTreasuryCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/actually contacted/i)).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/PAYMENT_MODE/)).toBeInTheDocument();
+  });
+
+  it("M19: shows the gated-mode warning for Wise too when the app-wide gate is sandbox", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        mockResponse({
+          body: {
+            wise: { configured: true, requestedMode: "live", effectiveMode: "sandbox", gated: true },
+            paypal: { configured: true, ...NOT_GATED_PAYPAL },
+          },
+        }),
+      ),
+    );
+
+    render(<AdminPayoutTreasuryCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/actually contacted/i)).toBeInTheDocument(),
+    );
   });
 
   it("shows a load error banner when the status fetch fails", async () => {
@@ -109,12 +157,12 @@ describe("AdminPayoutTreasuryCard — status hydration", () => {
 
 describe("AdminPayoutTreasuryCard — Verify action", () => {
   async function renderConfigured() {
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url === "/api/admin/payout-treasury") {
         return mockResponse({
           body: {
-            wise: { configured: true },
-            paypal: { configured: true, mode: "sandbox" },
+            wise: { configured: true, ...NOT_GATED_WISE },
+            paypal: { configured: true, ...NOT_GATED_PAYPAL },
           },
         });
       }
@@ -126,16 +174,22 @@ describe("AdminPayoutTreasuryCard — Verify action", () => {
     return fetchMock;
   }
 
-  it("clicking Verify on Wise hits the WISE verify endpoint and renders VERIFIED + balance", async () => {
+  it("clicking Verify on Wise POSTs with the CSRF header + JSON body, and renders VERIFIED + balance", async () => {
     const fetchMock = await renderConfigured();
-    fetchMock.mockImplementationOnce(async (url: string) => {
-      expect(url).toBe("/api/admin/payout-treasury/verify?provider=WISE");
+    fetchMock.mockImplementationOnce(async (url: string, init: RequestInit = {}) => {
+      expect(url).toBe("/api/admin/payout-treasury/verify");
+      expect(init.method).toBe("POST");
+      expect((init.headers as Record<string, string>)["X-Requested-With"]).toBe(
+        "XMLHttpRequest",
+      );
+      expect(JSON.parse(init.body as string)).toEqual({ provider: "WISE" });
       return mockResponse({
         body: {
           provider: "WISE",
           configured: true,
           status: "VERIFIED",
           balance: { currency: "USD", availableUsd: 500.25 },
+          ...NOT_GATED_WISE,
         },
       });
     });
@@ -148,16 +202,18 @@ describe("AdminPayoutTreasuryCard — Verify action", () => {
     expect(within(wiseRow).getByText(/500\.25/)).toBeInTheDocument();
   });
 
-  it("clicking Verify on PayPal renders FAILED + the error message, no balance line", async () => {
+  it("clicking Verify on PayPal sends provider:PAYPAL and renders FAILED + the error message", async () => {
     const fetchMock = await renderConfigured();
-    fetchMock.mockImplementationOnce(async (url: string) => {
-      expect(url).toBe("/api/admin/payout-treasury/verify?provider=PAYPAL");
+    fetchMock.mockImplementationOnce(async (url: string, init: RequestInit = {}) => {
+      expect(url).toBe("/api/admin/payout-treasury/verify");
+      expect(JSON.parse(init.body as string)).toEqual({ provider: "PAYPAL" });
       return mockResponse({
         body: {
           provider: "PAYPAL",
           configured: true,
           status: "FAILED",
           error: "Client Authentication failed",
+          ...NOT_GATED_PAYPAL,
         },
       });
     });
@@ -183,6 +239,21 @@ describe("AdminPayoutTreasuryCard — Verify action", () => {
 
     await waitFor(() =>
       expect(within(wiseRow).getByText(/network error/i)).toBeInTheDocument(),
+    );
+  });
+
+  it("a 429 (rate-limited) Verify response surfaces 'Too many requests'", async () => {
+    const fetchMock = await renderConfigured();
+    fetchMock.mockImplementationOnce(async () =>
+      mockResponse({ ok: false, status: 429, body: { error: "Too many requests" } }),
+    );
+
+    const wiseRow = screen.getByText("Wise").closest("div")!.parentElement!.parentElement!;
+    const verifyBtn = within(wiseRow).getByRole("button", { name: /verify/i });
+    await userEvent.click(verifyBtn);
+
+    await waitFor(() =>
+      expect(within(wiseRow).getByText(/too many requests/i)).toBeInTheDocument(),
     );
   });
 });

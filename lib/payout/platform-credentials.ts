@@ -26,10 +26,14 @@ import {
   wiseGetProfiles,
   wiseGetBalances,
   sumAvailableBalance,
+  getWiseBaseUrl,
 } from "@/lib/payout/wise-client";
-import { paypalTestConnection } from "@/lib/payout/paypal-client";
+import { paypalTestConnection, getPayPalBaseUrl } from "@/lib/payout/paypal-client";
 
-export type PlatformPayPalMode = "sandbox" | "live";
+export type EnvironmentMode = "sandbox" | "live";
+/** @deprecated use {@link EnvironmentMode} — kept as an alias, this now also
+ * governs Wise, not just PayPal. */
+export type PlatformPayPalMode = EnvironmentMode;
 
 export interface PlatformWiseCredentials {
   apiToken: string;
@@ -39,7 +43,7 @@ export interface PlatformWiseCredentials {
 export interface PlatformPayPalCredentials {
   clientId: string;
   clientSecret: string;
-  mode: PlatformPayPalMode;
+  mode: EnvironmentMode;
 }
 
 export type PlatformCredentialLookup<T> =
@@ -73,9 +77,52 @@ export function isPlatformWiseConfigured(): boolean {
  * unset or unrecognized (fail closed: an admin must explicitly opt into
  * live money movement).
  */
-export function getPlatformPayPalMode(): PlatformPayPalMode {
+export function getPlatformPayPalMode(): EnvironmentMode {
   const raw = process.env.PLATFORM_PAYPAL_MODE?.trim().toLowerCase();
   return raw === "live" ? "live" : "sandbox";
+}
+
+// ─── Effective environment (M19: surface what's ACTUALLY contacted) ─────────
+
+/**
+ * The app-wide `PAYMENT_MODE` double gate (`getWiseBaseUrl` / `getPayPalBaseUrl`
+ * — see those modules) can silently downgrade an admin's live-intent
+ * credential to sandbox: e.g. `PLATFORM_PAYPAL_MODE=live` still resolves to
+ * PayPal's SANDBOX API when the app-wide `PAYMENT_MODE` env isn't also
+ * `"live"`. Reporting the raw env var alone is misleading — an admin reading
+ * `mode: "live"` would reasonably assume a Verify actually hit PayPal's live
+ * API when it didn't. This surfaces the REAL outcome instead.
+ */
+export interface EffectiveModeInfo {
+  /** What was configured/intended (Wise has no separate mode env — its
+   * intent is always "live", i.e. "use whatever this token is capable of";
+   * PayPal's is `PLATFORM_PAYPAL_MODE`). */
+  requestedMode: EnvironmentMode;
+  /** What was ACTUALLY contacted, after the app-wide `PAYMENT_MODE` gate. */
+  effectiveMode: EnvironmentMode;
+  /** true when the gate downgraded requestedMode -> effectiveMode. */
+  gated: boolean;
+}
+
+/** Classifies a resolved provider base URL as sandbox/live by hostname —
+ * derived from the SAME base-URL functions the live calls actually use
+ * (`getWiseBaseUrl`/`getPayPalBaseUrl`), so this can never drift from what
+ * was really contacted. */
+function classifyBaseUrl(url: string): EnvironmentMode {
+  return url.includes("sandbox") ? "sandbox" : "live";
+}
+
+/** Wise has no `PLATFORM_WISE_MODE` — the effective environment is whatever
+ * the app-wide `PAYMENT_MODE` gate resolves `getWiseBaseUrl(true)` to. */
+export function getPlatformWiseEffectiveMode(): EffectiveModeInfo {
+  const effectiveMode = classifyBaseUrl(getWiseBaseUrl(true));
+  return { requestedMode: "live", effectiveMode, gated: effectiveMode !== "live" };
+}
+
+export function getPlatformPayPalEffectiveMode(): EffectiveModeInfo {
+  const requestedMode = getPlatformPayPalMode();
+  const effectiveMode = classifyBaseUrl(getPayPalBaseUrl(requestedMode === "live"));
+  return { requestedMode, effectiveMode, gated: effectiveMode !== requestedMode };
 }
 
 /**
