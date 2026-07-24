@@ -54,6 +54,7 @@ import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   calcSnapshotDashboardEarnings,
+  sumRetainerPerCycle,
   type CampaignRateScope,
 } from "@/lib/dashboard-earnings";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
@@ -93,6 +94,7 @@ export async function GET(_req: NextRequest) {
       totalComments: 24_891,
       platformPostCount: 847,
       totalEarnings: 18_725,
+      retainerPerCycle: 0,
       instagramViews: 1_341_892,
       tiktokViews: 1_141_327,
       youtubeViews: 0,
@@ -507,8 +509,9 @@ export async function GET(_req: NextRequest) {
         tierEvaluationMode: true,
         // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
         viewAggregationMode: true,
-        // Stack 2: fixed per-cycle retainer, folded into the dashboard earnings
-        // ESTIMATE (one retainer per retainer campaign the creator is on).
+        // Stack 2: fixed per-cycle retainer. Reported as its own PER-CYCLE
+        // figure (retainerPerCycle below) — never folded into totalEarnings,
+        // which is video pay only. See calcSnapshotDashboardEarnings.
         retainerEnabled: true,
         retainerAmount: true,
         // Feeds accountScopes → earningsAccountIds below, which the
@@ -584,13 +587,22 @@ export async function GET(_req: NextRequest) {
         fallback,
         // Stack 2: cross-platform view aggregation (HIGHEST = today's max).
         viewAggregationMode: campaign.viewAggregationMode ?? null,
-        // Stack 2: per-cycle retainer (ESTIMATE ONLY) — added once per campaign
-        // in calcSnapshotDashboardEarnings, regardless of video count.
-        retainerEnabled: campaign.retainerEnabled ?? false,
-        retainerAmount: toNumOrNull(campaign.retainerAmount),
       });
     }
   }
+
+  // Stack 2 retainer — reported SEPARATELY, per cycle, never folded into
+  // totalEarnings (see lib/dashboard-earnings.ts for why a lifetime fold is
+  // wrong). Derived from the CAMPAIGNS, not from accountScopes: a campaign
+  // with zero connected accounts is still owed its retainer, and accountScopes
+  // only gains entries inside `for (const acc of campaign.connectedAccounts)`.
+  const retainerPerCycle = sumRetainerPerCycle(
+    scopedRevenueData.map((c) => ({
+      id: c.id,
+      retainerEnabled: c.retainerEnabled,
+      retainerAmount: toNumOrNull(c.retainerAmount),
+    })),
+  );
 
   let totalEarnings = 0;
   const earningsAccountIds = [...accountScopes.keys()];
@@ -686,6 +698,9 @@ export async function GET(_req: NextRequest) {
     totalComments: platformPostStats._sum.commentCount ?? 0,
     platformPostCount: uniqueVideoCount, // unique videos, not per-platform duplicates
     totalEarnings,
+    // Video pay is `totalEarnings`; this is the retainer owed PER PAY CYCLE,
+    // summed across the creator's retainer campaigns. 0 = no retainer lane.
+    retainerPerCycle,
     instagramViews: viewsMap["INSTAGRAM"] ?? 0,
     tiktokViews: viewsMap["TIKTOK"] ?? 0,
     youtubeViews: viewsMap["YOUTUBE"] ?? 0,

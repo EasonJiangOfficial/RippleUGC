@@ -2,30 +2,38 @@
  * Retainer in the creator-facing earnings ESTIMATES (pay-structure
  * unification, stack 2).
  *
- * SCOPE — read this before extending: these two functions are ESTIMATE paths
- * (the campaign page's headline total and the creator dashboard total). The
- * REAL ledger is the pay-cycle engine (lib/pay-cycle-service.ts, pinned by
+ * SCOPE — read this before extending: these are ESTIMATE paths (the campaign
+ * page's headline total and the creator dashboard total). The REAL ledger is
+ * the pay-cycle engine (lib/pay-cycle-service.ts, pinned by
  * lib/__tests__/pay-cycle-stack2-retainer.test.ts). Nothing here moves money.
  *
- * The two money semantics pinned here:
+ * THE RULING these tests pin (M4): a retainer accrues PER PAY CYCLE, and none
+ * of the estimate surfaces know how many cycles have elapsed —
+ * calcSnapshotDashboardEarnings is pure over posts + rate scopes, neither of
+ * its callers queries PayCycle, retainerAmount is mutable so multiplying
+ * today's amount by a historical count misstates history, and the day/month
+ * scopes filter by postedAt (a retainer has no post date). Adding exactly ONE
+ * cycle's retainer to a LIFETIME total therefore produces a headline that is
+ * systematically N× low while looking authoritative — worse than the previous
+ * $0, which at least did not claim to be the answer.
  *
- *   1. The retainer is ADDITIVE — never a participant in the REPLACE max().
- *      A REPLACE campaign pays max(baseBonus, cpm) for the videos and the
- *      retainer ON TOP. Folding it into the max would silently swallow it
- *      whenever video pay exceeded it.
- *   2. It is counted ONCE PER CAMPAIGN — not per connected account and not
- *      per video — and it is owed even to a creator who has not posted yet
- *      (the engine pays every active roster member, zero-post included).
- *
- * Plus the regression floor both share: an absent / disabled / non-positive
- * retainer must leave the pre-retainer total byte-identical, so the existing
- * callers (budget-cap spend.ts) are untouched.
+ * So:
+ *   1. Neither estimate total contains the retainer. Both are VIDEO PAY ONLY,
+ *      which also makes the campaign page's day/month/lifetime scopes mutually
+ *      consistent (the fold used to appear in lifetime and vanish elsewhere)
+ *      and makes the campaign page / /api/dashboard / community aggregate
+ *      agree by construction.
+ *   2. The retainer is reported as its own clearly-labelled PER-CYCLE figure
+ *      via sumRetainerPerCycle, derived from CAMPAIGNS — not from the
+ *      per-connected-account rate scopes, which drop a retainer campaign that
+ *      has no connected account even though the engine still owes it.
  */
 import { describe, it, expect } from "vitest";
 import { Prisma } from "@prisma/client";
 import { composeCampaignTotal } from "@/lib/campaign-earnings";
 import {
   calcSnapshotDashboardEarnings,
+  sumRetainerPerCycle,
   type CampaignRateScope,
   type SnapshotPostRow,
 } from "@/lib/dashboard-earnings";
@@ -35,42 +43,31 @@ import {
 const rows = (...pairs: [number, number][]) =>
   pairs.map(([baseBonus, cpm]) => ({ lanes: { baseBonus, cpm } }));
 
-describe("composeCampaignTotal — retainer argument", () => {
-  it("defaults to 0, so every existing caller is byte-identical", () => {
-    // budget-cap spend.ts calls the 2-arg form; this pins that contract.
+describe("composeCampaignTotal — video pay only", () => {
+  it("composes the lanes and stops there", () => {
     expect(composeCampaignTotal(rows([75, 25]), null)).toBe(100);
     expect(composeCampaignTotal(rows([75, 25]), "ADD")).toBe(100);
     expect(composeCampaignTotal(rows([100, 40]), "REPLACE")).toBe(100);
   });
 
-  it("ADD mode: the retainer is added on top of the summed lanes", () => {
-    expect(composeCampaignTotal(rows([75, 25], [10, 5]), "ADD", 250)).toBe(365);
+  it("takes NO retainer argument — a stray third arg cannot inflate the total", () => {
+    // Guards the M4 ruling at the type AND runtime level: the retainer knob is
+    // gone, so a caller that still passes one (or a JS caller that always
+    // could) gets the video-pay total, never video pay + one cycle.
+    const withStrayArg = composeCampaignTotal as unknown as (
+      r: ReturnType<typeof rows>,
+      m: string | null,
+      x: number,
+    ) => number;
+    expect(withStrayArg(rows([75, 25], [10, 5]), "ADD", 250)).toBe(115);
+    expect(withStrayArg(rows([100, 40]), "REPLACE", 250)).toBe(100);
+    expect(withStrayArg([], "ADD", 250)).toBe(0);
+    expect(composeCampaignTotal.length).toBe(2);
   });
 
-  it("REPLACE mode: the retainer is ADDITIVE, not part of the max()", () => {
-    // max(baseBonus 100, cpm 40) = 100, then + 250. A retainer folded into
-    // the max would have been swallowed entirely here.
-    expect(composeCampaignTotal(rows([100, 40]), "REPLACE", 250)).toBe(350);
-  });
-
-  it("REPLACE mode: still additive when the retainer DWARFS the video pay", () => {
-    // The mirror case — max(10, 4) = 10, + 5000. If the retainer competed in
-    // the max the creator would lose the $10 of video pay.
-    expect(composeCampaignTotal(rows([10, 4]), "REPLACE", 5000)).toBe(5010);
-  });
-
-  it("pays the retainer on a campaign with NO videos yet", () => {
-    expect(composeCampaignTotal([], "ADD", 250)).toBe(250);
-    expect(composeCampaignTotal([], "REPLACE", 250)).toBe(250);
-  });
-
-  it.each([
-    [0, "zero"],
-    [-50, "negative"],
-    [Number.NaN, "NaN"],
-    [Number.POSITIVE_INFINITY, "Infinity"],
-  ])("floors a %s retainer to 0 (%s) rather than corrupting the total", (retainer) => {
-    expect(composeCampaignTotal(rows([75, 25]), "ADD", retainer as number)).toBe(100);
+  it("a campaign with no videos estimates $0, not one cycle's retainer", () => {
+    expect(composeCampaignTotal([], "ADD")).toBe(0);
+    expect(composeCampaignTotal([], "REPLACE")).toBe(0);
   });
 });
 
@@ -132,73 +129,99 @@ const paidPost = (acct: string, id: string) =>
     paymentPerVideoSnapshot: new Prisma.Decimal(30),
   });
 
-describe("calcSnapshotDashboardEarnings — retainer folding", () => {
-  it("leaves the total untouched when no scope enables a retainer", () => {
+describe("calcSnapshotDashboardEarnings — video pay only", () => {
+  it("returns the video pay when no retainer is anywhere in play", () => {
     const scopes = new Map([["acct1", makeScope("camp1")]]);
     expect(calcSnapshotDashboardEarnings([paidPost("acct1", "p1")], scopes)).toBe(30);
   });
 
-  it("adds an enabled retainer on top of the video pay", () => {
+  it("does NOT add a retainer even when the scope carries one", () => {
+    // The scope type no longer declares retainer fields, but the route builds
+    // these objects from Prisma rows — pin that stray properties can't leak
+    // back into the total if a future edit re-adds them upstream.
     const scopes = new Map([
-      ["acct1", makeScope("camp1", { retainerEnabled: true, retainerAmount: 250 })],
-    ]);
-    expect(calcSnapshotDashboardEarnings([paidPost("acct1", "p1")], scopes)).toBe(280);
-  });
-
-  it("counts ONE retainer per campaign, not one per connected account", () => {
-    // Two accounts on the SAME campaign: the creator is owed a single
-    // retainer. Keying by accountId instead of campaignId would double it.
-    const scope = { retainerEnabled: true, retainerAmount: 250 };
-    const scopes = new Map([
-      ["acct1", makeScope("camp1", scope)],
-      ["acct2", makeScope("camp1", scope)],
-    ]);
-    const posts = [paidPost("acct1", "p1"), paidPost("acct2", "p2")];
-    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(60 + 250);
-  });
-
-  it("counts each retainer campaign separately", () => {
-    const scopes = new Map([
-      ["acct1", makeScope("camp1", { retainerEnabled: true, retainerAmount: 250 })],
-      ["acct2", makeScope("camp2", { retainerEnabled: true, retainerAmount: 100 })],
-    ]);
-    const posts = [paidPost("acct1", "p1"), paidPost("acct2", "p2")];
-    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(60 + 350);
-  });
-
-  it("owes the retainer to a creator who has NOT posted yet (zero-post member)", () => {
-    // The engine pays every active roster member, zero-post creators included,
-    // so the estimate must not require a post to surface it.
-    const scopes = new Map([
-      ["acct1", makeScope("camp1", { retainerEnabled: true, retainerAmount: 250 })],
-    ]);
-    expect(calcSnapshotDashboardEarnings([], scopes)).toBe(250);
-  });
-
-  it("ignores a retainer that is enabled but has no usable amount", () => {
-    for (const retainerAmount of [null, 0, -50]) {
-      const scopes = new Map([
-        ["acct1", makeScope("camp1", { retainerEnabled: true, retainerAmount })],
-      ]);
-      expect(calcSnapshotDashboardEarnings([paidPost("acct1", "p1")], scopes)).toBe(30);
-    }
-  });
-
-  it("ignores a positive amount while the lane is DISABLED", () => {
-    // A campaign that turned its retainer off must stop showing it, even
-    // though the amount column still holds the old value.
-    const scopes = new Map([
-      ["acct1", makeScope("camp1", { retainerEnabled: false, retainerAmount: 250 })],
+      [
+        "acct1",
+        {
+          ...makeScope("camp1"),
+          retainerEnabled: true,
+          retainerAmount: 250,
+        } as CampaignRateScope,
+      ],
     ]);
     expect(calcSnapshotDashboardEarnings([paidPost("acct1", "p1")], scopes)).toBe(30);
   });
 
-  it("mixes retainer and non-retainer campaigns correctly", () => {
+  it("a creator with no posts on a retainer campaign estimates $0 video pay", () => {
+    // Not a regression: the retainer they ARE owed is reported by
+    // sumRetainerPerCycle as a per-cycle figure, not smuggled into a lifetime
+    // total that would then be N× low.
     const scopes = new Map([
-      ["acct1", makeScope("camp1", { retainerEnabled: true, retainerAmount: 250 })],
-      ["acct2", makeScope("camp2")],
+      [
+        "acct1",
+        { ...makeScope("camp1"), retainerEnabled: true, retainerAmount: 250 } as CampaignRateScope,
+      ],
     ]);
-    const posts = [paidPost("acct1", "p1"), paidPost("acct2", "p2")];
-    expect(calcSnapshotDashboardEarnings(posts, scopes)).toBe(60 + 250);
+    expect(calcSnapshotDashboardEarnings([], scopes)).toBe(0);
+  });
+});
+
+// ── sumRetainerPerCycle (the separate, honest figure) ──────────────────────
+
+describe("sumRetainerPerCycle", () => {
+  it("sums the enabled retainers across campaigns", () => {
+    expect(
+      sumRetainerPerCycle([
+        { id: "camp1", retainerEnabled: true, retainerAmount: 250 },
+        { id: "camp2", retainerEnabled: true, retainerAmount: 100 },
+      ]),
+    ).toBe(350);
+  });
+
+  it("counts a retainer campaign with NO connected accounts", () => {
+    // THE accountScopes DROP this replaces: the old derivation only ran inside
+    // `for (const acc of campaign.connectedAccounts)`, so a roster member who
+    // had not connected an account saw $0 even though the pay-cycle engine
+    // (activeRetainerAmount) pays them. Campaign-keyed input has no such hole.
+    expect(
+      sumRetainerPerCycle([{ id: "camp-no-accounts", retainerEnabled: true, retainerAmount: 250 }]),
+    ).toBe(250);
+  });
+
+  it("counts each campaign ONCE even if it appears twice", () => {
+    expect(
+      sumRetainerPerCycle([
+        { id: "camp1", retainerEnabled: true, retainerAmount: 250 },
+        { id: "camp1", retainerEnabled: true, retainerAmount: 250 },
+      ]),
+    ).toBe(250);
+  });
+
+  it("ignores a positive amount while the lane is DISABLED", () => {
+    expect(
+      sumRetainerPerCycle([{ id: "camp1", retainerEnabled: false, retainerAmount: 250 }]),
+    ).toBe(0);
+  });
+
+  it.each<[number | null, string]>([
+    [null, "null"],
+    [0, "zero"],
+    [-50, "negative"],
+    [Number.NaN, "NaN"],
+    [Number.POSITIVE_INFINITY, "Infinity"],
+  ])(
+    "treats an enabled lane with a %s amount as OFF (%s) — matching activeRetainerAmount",
+    (retainerAmount) => {
+      expect(
+        sumRetainerPerCycle([
+          { id: "camp1", retainerEnabled: true, retainerAmount },
+        ]),
+      ).toBe(0);
+    },
+  );
+
+  it("is 0 for a creator on no retainer campaigns at all", () => {
+    expect(sumRetainerPerCycle([])).toBe(0);
+    expect(sumRetainerPerCycle([{ id: "camp1" }])).toBe(0);
   });
 });

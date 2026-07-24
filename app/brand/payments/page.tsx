@@ -41,7 +41,6 @@ import {
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import {
   PayNowModal,
@@ -1030,70 +1029,42 @@ export default function BrandCreatorPaymentsPage() {
     }));
   };
 
-  const addCpmTierRow = () => {
-    setPaymentSettings((prev) => ({
-      ...prev,
-      cpmTiers: [...prev.cpmTiers, { views: 0, ratePerUnit: 0 }],
-    }));
-  };
+  // (removed: addCpmTierRow / updateCpmTier / removeCpmTier — the CPM tier
+  // rows they backed now live in the shared PayStructureForm's Advanced CPM
+  // disclosure, which owns its own draft rows.)
 
-  const updateCpmTier = (
-    index: number,
-    field: keyof CpmTier,
-    value: number,
-  ) => {
-    setPaymentSettings((prev) => ({
-      ...prev,
-      cpmTiers: prev.cpmTiers.map((t, i) =>
-        i === index ? { ...t, [field]: value } : t,
-      ),
-    }));
-  };
-
-  const removeCpmTier = (index: number) => {
-    setPaymentSettings((prev) => ({
-      ...prev,
-      cpmTiers: prev.cpmTiers.filter((_, i) => i !== index),
-    }));
-  };
-
-  // The shared PayStructureForm owns the pay-lane drafts (base pay, bonus/CPM
-  // values, view-counting rules, retainer); its submit is stashed here so the
-  // page's external "Save Payment Settings" button — which also owns the
-  // pay-cycle cadence + maturity-window controls — can drive it.
+  // The shared PayStructureForm owns EVERY pay-lane draft (base pay, both
+  // bonus lanes, the full CPM lane incl. tier rows / cpmMode /
+  // tierEvaluationMode, view-counting rules, retainer); its submit is stashed
+  // here so the page's external "Save Payment Settings" button — which also
+  // owns the pay-cycle cadence + maturity-window controls — can drive it.
   const payFormSubmitRef = useRef<(() => void) | null>(null);
+  // Bumped after a successful save to remount the pay form against the
+  // freshly-refetched settings (see handlePayFormSubmit).
+  const [payFormSeed, setPayFormSeed] = useState(0);
 
   // Receives the shared form's PATCH body and merges in the program/cycle
-  // fields the form does not edit, so EVERY field the old hand-rolled editor
-  // saved is still saved. Base pay, the bonus/CPM lane values, viewBonusMode,
-  // the view-counting rules and the retainer come from the form; cpmMode /
-  // tierEvaluationMode / CPM tier ROWS have no editor in the shared component
-  // (owner: bring the simpler creator component over) and carry through from
-  // the loaded settings unchanged. Form fields spread LAST so they win — note
-  // viewBonusMode is preserved only while the form's bonus lane is OFF, since
-  // the form omits it there (a mode with no tiers is inert).
+  // fields the form does not edit (pay-cycle cadence + anchors, maturity
+  // window) so EVERY field the old hand-rolled editor saved is still saved.
+  //
+  // The shared form is now AUTHORITATIVE for every pay field — base pay, both
+  // bonus lanes, viewBonusMode, the full CPM lane INCLUDING cpmMode /
+  // tierEvaluationMode / the tier ROWS (its Advanced disclosure), the
+  // view-counting rules and the retainer. Nothing pay-related is merged from
+  // `paymentSettings` any more.
+  //
+  // That is deliberate and load-bearing: this used to infer the CPM lane's
+  // state from KEY ABSENCE (`!("cpmTiers" in payBody)`) and merge tiers back
+  // in from `paymentSettings`, which was fetched once at mount. Toggling CPM
+  // off, saving (tiers correctly cleared to [] server-side), then toggling it
+  // back on and saving RESURRECTED the deleted tiers — plus cpmCapViews and
+  // cpmMinViews — from that stale snapshot. Lane state now travels explicitly
+  // in the body the form builds, and a successful save re-seeds the form from
+  // the server (see below), so the merge has no stale source left to read.
   const handlePayFormSubmit = async (payBody: Record<string, unknown>) => {
     setSavingSettings(true);
     try {
-      // The form omits cpmTiers while its CPM lane is ON (so existing tiers are
-      // preserved) and sends cpmTiers:[] only when it clears the lane.
-      const cpmOn = !("cpmTiers" in payBody);
       const body: Record<string, unknown> = {
-        // Preserved — the shared form has no editor for these.
-        viewBonusMode: paymentSettings.viewBonusMode,
-        cpmViewUnit: paymentSettings.cpmViewUnit || 1000,
-        cpmCapViews: cpmOn ? (paymentSettings.cpmCapViews ?? null) : null,
-        cpmMinViews: cpmOn ? (paymentSettings.cpmMinViews ?? null) : null,
-        // Drop unfinished tier rows (a threshold of 0 is not a valid tier).
-        cpmTiers: cpmOn
-          ? paymentSettings.cpmTiers.filter((t) => t.views > 0)
-          : [],
-        cpmMode: paymentSettings.cpmMode,
-        // Tier evaluation only affects the CPM tier lane — reset to PER_VIDEO
-        // when the lane is off so the mode can't linger from a prior CPM setup.
-        tierEvaluationMode: cpmOn
-          ? paymentSettings.tierEvaluationMode
-          : "PER_VIDEO",
         // Pay-cycle cadence + anchors (untouched — still their own controls).
         payCycleFrequency: paymentSettings.payCycleFrequency,
         payCycleAnchorDay:
@@ -1133,6 +1104,15 @@ export default function BrandCreatorPaymentsPage() {
       // refresh the campaigns list so the New Pay Cycle modal's auto-cycle
       // helper reflects the new cadence in the same session.
       fetchCampaigns();
+      // Re-read the persisted settings and REMOUNT the pay form from them.
+      // The form snapshots `initial` on mount and owns its drafts after that,
+      // so without this a lane cleared by the save (CPM off ⇒ cpmTiers []) is
+      // still sitting in the form's draft state: toggling the lane back on
+      // would show — and re-save — rows the server no longer has. Re-seeding
+      // from the server is what makes the form's view of the lane and the DB
+      // agree within a session.
+      await fetchPaymentSettings();
+      setPayFormSeed((n) => n + 1);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save");
     } finally {
@@ -1822,6 +1802,10 @@ export default function BrandCreatorPaymentsPage() {
                   </p>
                 </div>
                 <PayStructureForm
+                  // Remounts after a successful save so the drafts re-seed
+                  // from the refetched settings (stale-lane fix, see
+                  // handlePayFormSubmit).
+                  key={payFormSeed}
                   initial={{
                     paymentPerVideo: paymentSettings.paymentPerVideo,
                     basePayMinViews: paymentSettings.basePayMinViews,
@@ -1832,6 +1816,8 @@ export default function BrandCreatorPaymentsPage() {
                     cpmCapViews: paymentSettings.cpmCapViews,
                     cpmMinViews: paymentSettings.cpmMinViews,
                     cpmTiers: paymentSettings.cpmTiers,
+                    cpmMode: paymentSettings.cpmMode,
+                    tierEvaluationMode: paymentSettings.tierEvaluationMode,
                     viewAggregationMode: paymentSettings.viewAggregationMode,
                     viewFreezeDays: paymentSettings.viewFreezeDays,
                     retainerEnabled: paymentSettings.retainerEnabled,

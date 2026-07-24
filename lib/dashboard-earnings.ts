@@ -244,16 +244,44 @@ export interface CampaignRateScope {
   fallback: FallbackRate;
   /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
   viewAggregationMode?: string | null;
-  /**
-   * Stack 2 — fixed per-cycle retainer (ESTIMATE ONLY). When enabled with a
-   * positive amount, calcSnapshotDashboardEarnings adds ONE retainer per
-   * campaign (not per account, not per video) to the dashboard total —
-   * mirroring the pay-cycle engine, which pays it to every roster member
-   * including zero-post creators. Absent/false/≤0 keeps the total
-   * byte-identical (the pre-retainer behavior).
-   */
-  retainerEnabled?: boolean;
-  retainerAmount?: number | null;
+}
+
+/** The retainer lane as it comes off a Campaign row. */
+export interface RetainerCampaign {
+  readonly id: string;
+  readonly retainerEnabled?: boolean | null;
+  readonly retainerAmount?: number | null;
+}
+
+/**
+ * The retainer a creator is owed PER PAY CYCLE, summed across the campaigns
+ * they're on. Reported alongside — never inside — the video-pay total (see
+ * calcSnapshotDashboardEarnings for why folding it in is wrong).
+ *
+ * Takes CAMPAIGNS, deliberately not the per-connected-account rate scopes: the
+ * pay-cycle engine (activeRetainerAmount, lib/pay-cycle-service.ts) pays every
+ * active roster member whether or not they have posted, so a retainer campaign
+ * with zero connected accounts must still count. A scope-keyed derivation only
+ * ever sees campaigns that HAVE an account and silently drops that case.
+ *
+ * Mirrors activeRetainerAmount's gate exactly: enabled AND a finite amount > 0.
+ * Duplicate campaign ids count once.
+ */
+export function sumRetainerPerCycle(
+  campaigns: readonly RetainerCampaign[],
+): number {
+  const byCampaign = new Map<string, number>();
+  for (const c of campaigns) {
+    if (c.retainerEnabled !== true) continue;
+    const amount = c.retainerAmount;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
+      continue;
+    }
+    byCampaign.set(c.id, amount);
+  }
+  let total = 0;
+  for (const amount of byCampaign.values()) total += amount;
+  return total;
 }
 
 /**
@@ -268,6 +296,16 @@ export interface CampaignRateScope {
  *   - Cross-platform (UnifiedVideo) groups pay ONCE on the best platform.
  *   - The view bonus is ONE aggregate tier PER CAMPAIGN matched on the
  *     summed best-platform views (computeAggregatePay) — never per-video.
+ *
+ * VIDEO PAY ONLY. The Stack 2 retainer is deliberately NOT folded in: it
+ * accrues per PAY CYCLE, and this function is pure over posts + rate scopes —
+ * it has no way to know how many cycles have closed, and its callers don't
+ * query PayCycle either. Adding one cycle's worth to a lifetime total makes
+ * the headline systematically N× low while looking authoritative, and it would
+ * also appear in the lifetime scope but vanish from the day/month scopes
+ * (which filter by postedAt — a retainer has no post date). Surfaces show the
+ * retainer as a separate "per cycle" line; the accrued truth is the ledger
+ * (PayCycleEntry.retainerPay).
  *
  * Returns the summed total in plain dollars (Decimal math internally,
  * collapsed once at this display boundary).
@@ -286,20 +324,6 @@ export function calcSnapshotDashboardEarnings(
     const list = groups.get(key) ?? [];
     list.push(post);
     groups.set(key, list);
-  }
-
-  // Stack 2 retainer (ESTIMATE ONLY): one fixed amount per campaign the creator
-  // is on that enables it — keyed by campaignId (deduped across the campaign's
-  // connected accounts). The pay-cycle engine (lib/pay-cycle-service.ts) is the
-  // real ledger; this only reflects the retainer in the dashboard estimate,
-  // even for a campaign the creator hasn't posted to yet (zero-post members are
-  // still owed it). Empty map ⇒ total is byte-identical to the pre-retainer path.
-  const retainerByCampaign = new Map<string, number>();
-  for (const scope of accountScopes.values()) {
-    const amount = scope.retainerAmount ?? 0;
-    if (scope.retainerEnabled === true && Number.isFinite(amount) && amount > 0) {
-      retainerByCampaign.set(scope.campaignId, amount);
-    }
   }
 
   // Best-platform row drives rate + campaign attribution; inputs collect
@@ -339,11 +363,6 @@ export function calcSnapshotDashboardEarnings(
   let total = new Prisma.Decimal(0);
   for (const inputs of inputsByCampaign.values()) {
     total = total.plus(computeAggregatePay(inputs).totalPay);
-  }
-  // Add each retainer campaign's fixed amount ONCE (see retainerByCampaign
-  // above) — independent of whether the creator has posted to it.
-  for (const amount of retainerByCampaign.values()) {
-    total = total.plus(amount);
   }
   return toNum(total);
 }

@@ -60,7 +60,6 @@ import {
   type ViewBonusTier,
   type CpmTier,
 } from "@/lib/campaign-earnings";
-import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -194,6 +193,12 @@ interface Campaign {
   // CPM starts counting after this many views (null/0 = first view).
   cpmMinViews: number | null;
   /**
+   * How the CPM rate tiers read this creator's views. COMBINED_FLAT reprices
+   * ALL views at the reached tier's rate retroactively, so it is editable
+   * (Advanced CPM in the shared form) rather than a one-way door.
+   */
+  tierEvaluationMode?: string | null;
+  /**
    * Stack 2: how a cross-platform video group's views feed pay math.
    * HIGHEST (default) = best platform's count; COMBINED = platforms sum.
    */
@@ -205,8 +210,16 @@ interface Campaign {
   viewFreezeDays?: number | null;
   /**
    * Stack 2 — fixed per-cycle retainer paid to every active roster member
-   * regardless of views. Estimate-only surface today (folded into the
-   * earnings estimate; no real payout path reads it yet).
+   * regardless of views, including creators with zero posted videos. The real
+   * payout path DOES read it: lib/pay-cycle-service computes
+   * PayCycleEntry.retainerPay at cycle close, additively with video earnings.
+   *
+   * It is deliberately NOT folded into any earnings ESTIMATE on this page.
+   * A retainer accrues per pay cycle and none of the estimate surfaces know how
+   * many cycles have elapsed, so adding one cycle's worth to a lifetime total
+   * produces a figure that is systematically N× low while looking
+   * authoritative. It is rendered as its own per-cycle line instead; the
+   * accrued truth lives in the ledger.
    */
   retainerEnabled?: boolean;
   /**
@@ -438,21 +451,9 @@ function PlatformPostCount({
 }
 
 
-/** Derive the bonus-type choice from what's actually active on the deal. */
-function deriveBonusType(d: {
-  viewBonuses?: ViewBonusTier[] | null;
-  cpmRate?: number | null;
-  cpmTiers?: CpmTier[] | null;
-}): "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH" {
-  const bonusesActive = (d.viewBonuses ?? []).length > 0;
-  const cpmActive =
-    (d.cpmRate !== null && d.cpmRate !== undefined && d.cpmRate > 0) ||
-    (d.cpmTiers ?? []).length > 0;
-  if (bonusesActive && cpmActive) return "BOTH";
-  if (bonusesActive) return "VIEW_BONUSES";
-  if (cpmActive) return "CPM";
-  return "NONE";
-}
+// (removed: deriveBonusType — the lane-choice derivation the hand-rolled
+// editor used. PayStructureForm derives each lane's on/off state from the
+// values it is seeded with, so nothing here needs to compute it.)
 
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -521,24 +522,12 @@ export default function CampaignDetailPage() {
   // for hitting a quota.
   const [refreshIsAdmin, setRefreshIsAdmin] = useState<boolean>(false);
 
-  // Revenue editing
+  // Revenue editing. The shared PayStructureForm owns EVERY pay draft now
+  // (it snapshots `initial` on mount and is remounted by the `key` below when
+  // the edit toggle flips), so this page keeps only the toggle + saving flag.
+  // The ~10 draft* states that used to mirror the pay row here were read by
+  // nothing but the removed handleSaveRevenue.
   const [editingRevenue, setEditingRevenue] = useState(false);
-  const [draftPayment, setDraftPayment] = useState("");
-  const [draftMinViews, setDraftMinViews] = useState("");
-  const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
-  const [draftBonusMode, setDraftBonusMode] = useState("REPLACE");
-  const [draftCpmRate, setDraftCpmRate] = useState("");
-  const [draftCpmViewUnit, setDraftCpmViewUnit] = useState("1000");
-  const [draftCpmCap, setDraftCpmCap] = useState("");
-  const [draftCpmTiers, setDraftCpmTiers] = useState<CpmTier[]>([]);
-  const [draftCpmMode, setDraftCpmMode] = useState("ADD");
-  const [draftCpmMinViews, setDraftCpmMinViews] = useState("");
-  // Bonus lanes: view bonuses / CPM are independently toggleable (owner
-  // 2026-07-22 — mix and match). BOTH is a first-class choice; a lane
-  // toggled OFF clears its inputs on save.
-  const [draftBonusType, setDraftBonusType] = useState<
-    "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH"
-  >("NONE");
   const [savingRevenue, setSavingRevenue] = useState(false);
 
   // Plan status — used to gate Pro-only features
@@ -1203,17 +1192,8 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         campaignData = data;
         setCampaign(data);
-        setDraftPayment(String(data.paymentPerVideo ?? ""));
-        setDraftMinViews(String(data.basePayMinViews || ""));
-        setDraftTiers(data.viewBonuses ?? []);
-        setDraftBonusMode(data.viewBonusMode ?? "REPLACE");
-        setDraftCpmRate(String(data.cpmRate ?? ""));
-        setDraftCpmViewUnit(String(data.cpmViewUnit ?? 1000));
-        setDraftCpmCap(String(data.cpmCapViews ?? ""));
-        setDraftCpmTiers(data.cpmTiers ?? []);
-        setDraftCpmMode(data.cpmMode ?? "ADD");
-        setDraftCpmMinViews(data.cpmMinViews ? String(data.cpmMinViews) : "");
-        setDraftBonusType(deriveBonusType(data));
+        // Pay drafts are no longer mirrored here — PayStructureForm seeds
+        // itself from `campaign` and is remounted on edit-toggle.
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
@@ -1500,77 +1480,28 @@ export default function CampaignDetailPage() {
   // its per-account toggle UI was removed. The /api/accounts/[id]/auto-warmup
   // route stays intact server-side; restore this handler alongside the toggle.)
 
-  const handleSaveRevenue = async () => {
-    if (!campaign) return;
-    setSavingRevenue(true);
-    try {
-      const payment = parseFloat(draftPayment);
-      const minViews = parseInt(draftMinViews, 10);
-      const cpmRate = parseFloat(draftCpmRate);
-      const cpmViewUnit = parseInt(draftCpmViewUnit, 10);
-      const cpmCap = parseInt(draftCpmCap, 10);
-      const cpmMinViews = parseInt(draftCpmMinViews, 10);
-      // A lane toggled OFF saves EMPTY so disabling it cleanly clears the old
-      // config (its inputs are hidden in the editor anyway). Both lanes may
-      // be active together (owner 2026-07-22).
-      const bonusesSelected =
-        draftBonusType === "VIEW_BONUSES" || draftBonusType === "BOTH";
-      const cpmSelected =
-        draftBonusType === "CPM" || draftBonusType === "BOTH";
-      const body: Record<string, any> = {
-        paymentPerVideo: isNaN(payment) ? null : payment,
-        basePayMinViews: isNaN(minViews) ? 0 : minViews,
-        // Both fields must be filled for a tier to persist — this also drops
-        // untouched pre-seeded rows (threshold filled, bonus left blank).
-        viewBonuses: bonusesSelected
-          ? draftTiers.filter((t) => t.views > 0 && t.bonus > 0)
-          : [],
-        viewBonusMode: draftBonusMode,
-        cpmRate: cpmSelected && !isNaN(cpmRate) ? cpmRate : null,
-        cpmViewUnit: isNaN(cpmViewUnit) || cpmViewUnit < 1 ? 1000 : cpmViewUnit,
-        cpmCapViews: cpmSelected && !isNaN(cpmCap) ? cpmCap : null,
-        // A threshold of 0 is not a valid tier — drop unfinished rows.
-        cpmTiers: cpmSelected ? draftCpmTiers.filter((t) => t.views > 0) : [],
-        cpmMode: draftCpmMode === "REPLACE" ? "REPLACE" : "ADD",
-        // An explicit 0 is a deliberate "counts from the first view" and must
-        // persist as 0, not null — matching the brand editor and the override
-        // API (Bugbot, PR #341). Only an empty/invalid input clears to null.
-        cpmMinViews:
-          cpmSelected && !isNaN(cpmMinViews) && cpmMinViews >= 0
-            ? cpmMinViews
-            : null,
-      };
-      const res = await fetch(`/api/campaigns/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode, cpmRate: updated.cpmRate, cpmViewUnit: updated.cpmViewUnit, cpmCapViews: updated.cpmCapViews, cpmTiers: updated.cpmTiers, cpmMode: updated.cpmMode, cpmMinViews: updated.cpmMinViews } : prev);
-        setDraftBonusType(deriveBonusType(updated));
-        setEditingRevenue(false);
-        toast.success("Revenue settings saved");
-      } else {
-        const d = await res.json().catch(() => ({}));
-        console.error("[Revenue Save] API error:", res.status, d);
-        toast.error(typeof d.error === "string" ? d.error : JSON.stringify(d.error) || "Failed to save revenue settings");
-      }
-    } catch (err) {
-      console.error("[Revenue Save] Exception:", err);
-      toast.error("Failed to save revenue settings");
-    } finally {
-      setSavingRevenue(false);
-    }
-  };
+  // (removed: handleSaveRevenue — the hand-rolled revenue save this page used
+  // before the shared PayStructureForm swap. It had no caller left once the
+  // form's own handlePayFormSubmit took over, and the ~10 draft* states it was
+  // the sole reader of went with it.)
 
   // Save handler for the shared PayStructureForm (the swapped-in editor). The
-  // form hands us a ready PATCH body (base pay, bonus/CPM lanes, Stack 2
-  // counting rules + retainer); we PATCH /api/campaigns/[id] and reconcile
-  // client state from the echoed row. Brand-controlled fields the server
-  // strips (a sponsored replica) simply come back unchanged — the `?? prev`
-  // guards below never regress them. Mirrors handleSaveRevenue's setCampaign,
-  // extended with the four Stack 2 fields.
+  // form hands us a ready PATCH body (base pay, bonus/CPM lanes incl. the
+  // Advanced CPM settings, Stack 2 counting rules + retainer); we PATCH
+  // /api/campaigns/[id] and reconcile client state from the echoed row.
+  //
+  // Every field below is assigned DIRECTLY from the response. The response is
+  // the full updated row, so a field the server stripped (a brand-sponsored
+  // replica) echoes back its unchanged persisted value — there is nothing for
+  // a `?? prev` fallback to protect. What such a fallback DOES do is treat a
+  // legitimately persisted `null` as "absent" and restore the stale prior
+  // value: clearing viewFreezeDays or retainerAmount saved correctly, then
+  // reverted in the UI, and because the form remounts (`key=` below) seeded
+  // from that stale value, the NEXT save wrote the old number back. For the
+  // retainer that is a money seam — the row sits at
+  // (retainerEnabled: true, retainerAmount: null), which
+  // `activeRetainerAmount` (lib/pay-cycle-service.ts) reads as the lane being
+  // OFF, so the UI claimed "Retainer ON, $500" while the engine paid $0.
   const handlePayFormSubmit = async (body: Record<string, unknown>) => {
     if (!campaign) return;
     setSavingRevenue(true);
@@ -1596,16 +1527,14 @@ export default function CampaignDetailPage() {
                 cpmTiers: updated.cpmTiers,
                 cpmMode: updated.cpmMode,
                 cpmMinViews: updated.cpmMinViews,
-                viewAggregationMode:
-                  updated.viewAggregationMode ?? prev.viewAggregationMode,
-                viewFreezeDays: updated.viewFreezeDays ?? prev.viewFreezeDays,
-                retainerEnabled:
-                  updated.retainerEnabled ?? prev.retainerEnabled,
-                retainerAmount: updated.retainerAmount ?? prev.retainerAmount,
+                tierEvaluationMode: updated.tierEvaluationMode,
+                viewAggregationMode: updated.viewAggregationMode,
+                viewFreezeDays: updated.viewFreezeDays,
+                retainerEnabled: updated.retainerEnabled,
+                retainerAmount: updated.retainerAmount,
               }
             : prev,
         );
-        setDraftBonusType(deriveBonusType(updated));
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
@@ -1691,14 +1620,24 @@ export default function CampaignDetailPage() {
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
-  // Retainer (Stack 2, estimate-only): a fixed per-cycle amount that pays on
-  // top of video earnings regardless of views. retainerAmount arrives as a
-  // Decimal (may be a string) and is inactive unless enabled AND > 0 — coerce
-  // before the finite/positive guard. Folded into the headline lifetime total
-  // only (composeCampaignTotal adds it once); the day/month scope cutoffs
-  // below intentionally omit it — retainer periodicity vs. scope windows is a
-  // deferred refinement (estimate MVP), and no real payout path reads it yet.
-  const retainerVal = (() => {
+  // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
+  // every active roster member regardless of views. retainerAmount arrives as
+  // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
+  // coerce before the finite/positive guard.
+  //
+  // It is deliberately NOT added to any earnings total on this page. The
+  // engine (lib/pay-cycle-service.ts) applies this amount once per CYCLE, so
+  // the accrued figure is `amount × elapsed cycles the creator was a member
+  // for` — a number this page cannot derive: it has no PayCycle rows, cycles
+  // exist only once a brand actually creates them, membership is brand-scoped
+  // while cycles are campaign-scoped, and the amount itself can change
+  // between cycles (the truthful history lives in PayCycleEntry.retainerPay).
+  // Adding it ONCE to a LIFETIME total made "Total Earned" systematically low
+  // by a factor that grows every cycle — worse than omitting it, because it
+  // looks authoritative. It is surfaced as its own clearly-labelled per-cycle
+  // line in the breakdown instead (see "Retainer" below), which is true
+  // regardless of how many cycles have run.
+  const retainerPerCycle = (() => {
     if (!campaign?.retainerEnabled) return 0;
     const n = Number(campaign?.retainerAmount);
     return Number.isFinite(n) && n > 0 ? n : 0;
@@ -1707,11 +1646,10 @@ export default function CampaignDetailPage() {
   // per-video composed `total` would overstate REPLACE deals (sum of maxes
   // >= max of sums; Bugbot, PR #341). Row-level `total` stays a per-video
   // estimate, so under REPLACE the rows intentionally don't sum to this.
-  const grandTotal = composeCampaignTotal(
-    revenueByVideo,
-    cpmModeVal,
-    retainerVal,
-  );
+  // Video pay only — see retainerPerCycle above. Because the retainer is in
+  // NO scope now, the day/month/lifetime scopes are consistent with each
+  // other (it used to appear in lifetime and vanish on the other two).
+  const grandTotal = composeCampaignTotal(revenueByVideo, cpmModeVal);
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
   // "month" — matches the finance page's default and what most users
@@ -2719,6 +2657,12 @@ export default function CampaignDetailPage() {
                 cpmCapViews: campaign.cpmCapViews,
                 cpmMinViews: campaign.cpmMinViews,
                 cpmTiers: campaign.cpmTiers,
+                cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+                tierEvaluationMode:
+                  campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
+                  campaign.tierEvaluationMode === "COMBINED_FLAT"
+                    ? campaign.tierEvaluationMode
+                    : "PER_VIDEO",
                 viewAggregationMode:
                   campaign.viewAggregationMode === "COMBINED"
                     ? "COMBINED"
@@ -2788,6 +2732,27 @@ export default function CampaignDetailPage() {
               <span className="font-semibold text-themed-muted">Total Earned</span>
               <span className="font-bold text-xl text-emerald-400">${fmt(grandTotal)}</span>
             </div>
+
+            {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
+                The engine pays this every pay cycle, and this page cannot know
+                how many cycles have run, so it is stated as a RATE ("per pay
+                cycle") rather than an accrued amount. See retainerPerCycle. */}
+            {retainerPerCycle > 0 && (
+              <div className="flex justify-between items-start gap-2 text-sm">
+                <div className="flex items-center gap-2 text-themed-muted min-w-0">
+                  <span className="text-xs px-2 py-0.5 rounded-md bg-violet-500/10 border border-violet-500/20 text-violet-400 font-medium shrink-0">
+                    Retainer
+                  </span>
+                  <span className="text-xs text-themed-dim">
+                    on top of the videos above
+                  </span>
+                </div>
+                <span className="text-violet-400 font-medium whitespace-nowrap">
+                  +${fmt(retainerPerCycle)}
+                  <span className="text-themed-dim font-normal"> / cycle</span>
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

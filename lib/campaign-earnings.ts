@@ -158,19 +158,19 @@ export function calcPay(
  * non-additive (max), so summing per-video composed pay overstates the total
  * whenever some videos are base-dominant and others CPM-dominant (Bugbot,
  * PR #341). ADD reduces to the plain sum.
+ *
+ * VIDEO PAY ONLY — deliberately excludes the Stack 2 retainer. A retainer is
+ * paid per PAY CYCLE, and none of the estimate surfaces that call this know
+ * how many cycles have elapsed (PayCycle rows only exist once a brand creates
+ * them, retainerAmount is mutable, and there is no proration). Folding a
+ * single cycle's retainer into a lifetime total produces a number that is
+ * systematically N× low while looking authoritative, so the retainer is
+ * surfaced as its own clearly-labelled per-cycle line instead. The accrued
+ * truth lives in the ledger (PayCycleEntry.retainerPay).
  */
 export function composeCampaignTotal(
   rows: ReadonlyArray<{ lanes: { baseBonus: number; cpm: number } }>,
   cpmMode?: string | null,
-  /**
-   * Stack 2 — a fixed per-cycle retainer ADDED on top of the composed video
-   * pay (ESTIMATE ONLY — the real ledger is the pay-cycle engine,
-   * lib/pay-cycle-service.ts). Default 0 keeps every existing caller
-   * (budget-cap spend.ts) byte-identical; only callers that opt in (the
-   * campaign page's own-earnings estimate) pass a positive amount. Negatives
-   * / NaN are floored to 0.
-   */
-  retainer: number = 0,
 ): number {
   let composed: number;
   if (cpmMode === "REPLACE") {
@@ -186,5 +186,5 @@ export function composeCampaignTotal(
     for (const r of rows) total += r.lanes.baseBonus + r.lanes.cpm;
     composed = total;
   }
-  return composed + (Number.isFinite(retainer) && retainer > 0 ? retainer : 0);
+  return composed;
 }

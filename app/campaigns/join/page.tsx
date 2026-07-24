@@ -542,6 +542,13 @@ export default function JoinCampaignWizardPage() {
           onNext={() => goToStep(5)}
           onBack={() => goToStep(3)}
           readOnly={isStepReadOnly(brandSponsored, 4)}
+          // The join finish-commit's schema (JoinEdits / finishSchema in
+          // components/campaigns/wizard/join-wizard-core.ts) accepts base pay,
+          // view bonuses and CPM — but NOT viewAggregationMode/viewFreezeDays/
+          // retainerEnabled/retainerAmount. Rendering those editable would let
+          // a joiner change them and have the change silently dropped, so they
+          // display the master's real values, frozen.
+          lockedLanes={["counting", "retainer"]}
         />
       )}
       {step === 5 && masterIdRef.current && (

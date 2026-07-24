@@ -524,6 +524,16 @@ export default function FinancesPage() {
             cpmCapViews: c.cpmCapViews == null ? null : Number(c.cpmCapViews),
             cpmTiers: Array.isArray(c.cpmTiers) ? c.cpmTiers : null,
             cpmMinViews: c.cpmMinViews == null ? null : Number(c.cpmMinViews),
+            // Advanced CPM shape. Normalize to the same defaults the DB
+            // columns carry so an older row missing the field still renders
+            // the lane the engine will actually apply.
+            cpmMode: c.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+            tierEvaluationMode:
+              c.tierEvaluationMode === "COMBINED_BRACKETED"
+                ? "COMBINED_BRACKETED"
+                : c.tierEvaluationMode === "COMBINED_FLAT"
+                  ? "COMBINED_FLAT"
+                  : "PER_VIDEO",
             viewAggregationMode:
               c.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
             viewFreezeDays: c.viewFreezeDays == null ? null : Number(c.viewFreezeDays),

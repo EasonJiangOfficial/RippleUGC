@@ -479,14 +479,46 @@ describe("PATCH /api/campaigns/[id] — stack 2: counting rules + retainer (crea
     expect(data.retainerAmount).toBe(250);
   });
 
-  it("a save NOT touching stack-2 fields never writes them (regression pin)", async () => {
+  it("a save writes EXACTLY the keys it was sent — no schema default may leak in", async () => {
+    // Strengthened from a 4-key absence check. Naming the four fields could
+    // only ever catch a regression someone introduced in those four; the real
+    // hazard is generic — a `.default()` on ANY optional field in the PATCH
+    // schema turns every unrelated save into a silent rewrite of a field the
+    // user never touched (viewAggregationMode back to HIGHEST, tier evaluation
+    // back to PER_VIDEO, the retainer off). Pinning the exact key set catches
+    // that class wherever it appears, which matters more now that the shared
+    // form is the single editor feeding this route from four call sites.
     const res = await PATCH(patchReq({ paymentPerVideo: 30 }), params());
     expect(res.status).toBe(200);
     const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
-    expect("viewAggregationMode" in data).toBe(false);
-    expect("viewFreezeDays" in data).toBe(false);
-    expect("retainerEnabled" in data).toBe(false);
-    expect("retainerAmount" in data).toBe(false);
+    expect(Object.keys(data).sort()).toEqual(["paymentPerVideo"]);
+  });
+
+  it("an explicit clear PERSISTS as null/false — it is not treated as 'absent'", async () => {
+    // The other half of the same seam (finding M1's server side). The shared
+    // form emits all four fields in EVERY body, so turning the retainer off or
+    // re-inheriting the freeze window arrives as an explicit null/false and
+    // must reach the row. A schema that stripped nullish values, or a route
+    // that spread only truthy keys, would make the lane un-clearable — leaving
+    // (retainerEnabled: true, retainerAmount: <stale>) live in the ledger.
+    const res = await PATCH(
+      patchReq({
+        viewFreezeDays: null,
+        retainerEnabled: false,
+        retainerAmount: null,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect(data.viewFreezeDays).toBeNull();
+    expect(data.retainerEnabled).toBe(false);
+    expect(data.retainerAmount).toBeNull();
+    expect(Object.keys(data).sort()).toEqual([
+      "retainerAmount",
+      "retainerEnabled",
+      "viewFreezeDays",
+    ]);
   });
 });
 
