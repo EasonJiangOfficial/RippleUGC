@@ -16,6 +16,7 @@ import {
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
@@ -170,6 +171,27 @@ export async function syncInstagramPosts(
     options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
   );
 
+  // Mirror each post's IG-hosted thumbnail to durable storage BEFORE the
+  // upsert loop — same bounded-concurrency batch pattern as
+  // lib/popular-creator-sync.ts / lib/inspiration/ingest.ts. `thumbnail_url`/
+  // `media_url` are SIGNED CDN urls that expire within hours; once expired the
+  // stored PlatformPost.mediaUrl renders blank on Top Videos / Latest Posts
+  // grids until a viewer's page load happens to trigger heal-on-serve
+  // (/api/thumbnail). Mirroring here — while the url is still fresh, straight
+  // off the Graph API response — removes that window for good. Idempotent +
+  // best-effort: mirrorThumbnails skips already-durable urls with no network
+  // call, and falls back to the original url on any failure, so a storage
+  // hiccup can never block the sync.
+  const mirroredThumbnails = await mirrorThumbnails(
+    media.map((item) => ({
+      key: `platformpost-instagram-${item.id}`,
+      url: item.thumbnail_url ?? item.media_url ?? null,
+    })),
+  );
+  const mirroredThumbnailById = new Map<string, string | null>(
+    media.map((item, i) => [item.id, mirroredThumbnails[i]]),
+  );
+
   let synced = 0;
   let errors = 0;
 
@@ -216,7 +238,7 @@ export async function syncInstagramPosts(
           platformPostId: item.id,
           platform: "INSTAGRAM",
           caption: item.caption ?? null,
-          mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
+          mediaUrl: mirroredThumbnailById.get(item.id) ?? null,
           permalinkUrl: item.permalink ?? null,
           mediaType: item.media_type,
           viewCount,
@@ -242,7 +264,7 @@ export async function syncInstagramPosts(
         },
         update: {
           caption: item.caption ?? null,
-          mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
+          mediaUrl: mirroredThumbnailById.get(item.id) ?? null,
           // Refresh ONLY when the API returned one — never null out a stored
           // permalink because a degraded payload omitted the field. This is
           // also the legacy-row backfill: pre-permalink rows heal on their

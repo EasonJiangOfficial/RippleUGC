@@ -39,6 +39,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import {
   deriveEmbed,
   safeExternalHref,
@@ -100,7 +101,7 @@ export function AddToPlannerSlideout({
     <SlideoutPanel
       open={open}
       onClose={onClose}
-      title="Add to post planner"
+      title="Add to Auto Poster"
       width="max-w-xl"
     >
       {renderedItem && (
@@ -395,8 +396,13 @@ function AddToPlannerBody({
 
         {transcript && (
           <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-            <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-              {transcript}
+            {/* Display-only reflow — one sentence per line; the stored
+             *  transcript itself is never mutated. */}
+            <pre
+              data-testid="transcript-text"
+              className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+            >
+              {normalizeScriptSentences(transcript)}
             </pre>
           </div>
         )}
@@ -469,7 +475,7 @@ function AddToPlannerBody({
             ) : (
               <span className="inline-flex items-center gap-2">
                 <Plus className="w-4 h-4" />
-                Add to post planner
+                Add to Auto Poster
               </span>
             )}
           </Button>

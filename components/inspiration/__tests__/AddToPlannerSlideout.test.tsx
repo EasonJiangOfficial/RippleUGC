@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+/**
+ * AddToPlannerSlideout — copy-sweep pin.
+ *
+ * Owner directive (verbatim): "Changes to Add to Auto Poster instead of Post
+ * Planner" — the slideout title AND the primary CTA button (the "+ Add to
+ * post planner" button from the screenshot) must read "Add to Auto Poster".
+ * Pins BOTH the new copy and the absence of any leftover "post planner"
+ * user-facing text in this component.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import type { ReactNode } from "react";
+import {
+  AddToPlannerSlideout,
+  type AddToPlannerSlideoutProps,
+} from "@/components/inspiration/AddToPlannerSlideout";
+import type { TrendingItem } from "@/components/inspiration/TrendingNowSection";
+import { ToastProvider } from "@/lib/toast-context";
+
+function withToast(node: ReactNode) {
+  return <ToastProvider>{node}</ToastProvider>;
+}
+
+const ITEM: TrendingItem = {
+  id: "trend-1",
+  platform: "TIKTOK",
+  creatorHandle: "creatorx",
+  caption: "Great hook",
+  hook: "Wait for it",
+  format: null,
+  thumbnailUrl: "https://cdn.example.com/thumb.jpg",
+  postUrl: "https://www.tiktok.com/@creatorx/video/123",
+  viewCount: 5000,
+  velocity: 1.2,
+  trendScore: 90,
+  direction: "rising",
+  // PUBLIC_CREATOR maps (via trendingThumbType) to referenceType
+  // "PUBLIC_CREATOR_VIDEO" — the only type transcripts are supported for.
+  source: "PUBLIC_CREATOR",
+};
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/campaigns")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+      } as Response;
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function renderSlideout(props: Partial<AddToPlannerSlideoutProps> = {}) {
+  return render(
+    withToast(
+      <AddToPlannerSlideout item={ITEM} onClose={() => {}} {...props} />,
+    ),
+  );
+}
+
+describe("AddToPlannerSlideout — 'Auto Poster' copy sweep", () => {
+  it("titles the panel 'Add to Auto Poster'", async () => {
+    renderSlideout();
+    expect(
+      await screen.findByRole("heading", { name: "Add to Auto Poster" }),
+    ).toBeInTheDocument();
+  });
+
+  it("labels the primary CTA button 'Add to Auto Poster'", async () => {
+    renderSlideout();
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Add to Auto Poster" }),
+    ).toBeInTheDocument();
+  });
+
+  it("never renders the old 'post planner' copy anywhere in the panel", async () => {
+    const { container } = renderSlideout();
+    await screen.findByRole("heading", { name: "Add to Auto Poster" });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    expect(container.textContent).not.toMatch(/post planner/i);
+  });
+});
+
+describe("AddToPlannerSlideout — transcript line breaks", () => {
+  it("renders a multi-sentence transcript one sentence per line (display-only reflow)", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      if (url.includes("/api/transcribe")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ transcript: "Hello world. This is a test." }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    renderSlideout();
+    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    fireEvent.click(btn);
+
+    // Removing the normalizeScriptSentences() call at the render site would
+    // collapse this back to a single space-joined sentence and fail here.
+    const el = await screen.findByTestId("transcript-text");
+    expect(el.textContent).toBe("Hello world.\nThis is a test.");
+  });
+});

@@ -1,22 +1,26 @@
 // @vitest-environment jsdom
 /**
- * CreatorAnalyticsBands / ViewsByPlatformCard — the brand/community chart
- * PRIMITIVES reused (not the `ContentSection` wrapper) so "Views by
- * platform" can be mounted in a different slot on the page than the rest of
- * the platform-mix cards (owner, after #968: "move views by platform into
- * the slot where the other one was before… now there's this weird gap").
+ * CreatorAnalyticsBands / EarningsOverTimeCard — the brand/community chart
+ * PRIMITIVES reused (not the `ContentSection` wrapper), split into two
+ * independently-mounted, independently-fetching pieces so
+ * `app/dashboard/page.tsx` can place them in different rows (layout
+ * restructure, owner: "there are still these weird gaps" — pairing a card of
+ * very different natural height with a tall stack kept leaving gaps no
+ * matter which card got moved where).
  *
  * Pinned:
  *  - `CreatorAnalyticsBands` fetches GET /api/dashboard/analytics-bands
- *    ?window=30d and renders Earnings sharing a row with "Videos by
- *    platform" and "View distribution" — three cards, NO "Views by
- *    platform" here (it lives in `ViewsByPlatformCard`, mounted elsewhere
- *    on the page) and NO Posting-cadence card (owner correction,
- *    2026-07-23: "posting cadence and posting consistency are basically the
- *    same thing… get rid of [cadence] on the creator side" — it duplicated
- *    the existing ConsistencyHeatmap widget).
- *  - `ViewsByPlatformCard` independently fetches the SAME endpoint and
- *    renders only the "Views by platform" donut.
+ *    ?window=30d and renders "Views by platform" sharing a row with "Videos
+ *    by platform" and "View distribution" — three cards, all the shared
+ *    `ChartCard` at the same fixed height (the pattern already proven
+ *    gap-free elsewhere in this app). NO "Earnings over time" here (it lives
+ *    in `EarningsOverTimeCard`, mounted next to the Engagement stat card
+ *    instead) and NO Posting-cadence card (owner correction, 2026-07-23:
+ *    "posting cadence and posting consistency are basically the same
+ *    thing… get rid of [cadence] on the creator side" — it duplicated the
+ *    existing ConsistencyHeatmap widget).
+ *  - `EarningsOverTimeCard` independently fetches the SAME endpoint and
+ *    renders only the Earnings-over-time chart.
  *  - A failed payload load shows the error + Retry recovers, for both.
  */
 import React from "react";
@@ -74,7 +78,7 @@ vi.mock("framer-motion", () => {
 
 import {
   CreatorAnalyticsBands,
-  ViewsByPlatformCard,
+  EarningsOverTimeCard,
 } from "@/app/dashboard/CreatorAnalyticsBands";
 
 /** Zero-seeded 3-day series stubs (shape-faithful, minimal). */
@@ -139,23 +143,23 @@ afterEach(() => {
 });
 
 describe("CreatorAnalyticsBands", () => {
-  it("fetches the analytics-bands payload and renders Earnings sharing a row with Videos-by-platform + View distribution — NO Views-by-platform, NO Posting-cadence card", async () => {
+  it("fetches the analytics-bands payload and renders Views-by-platform sharing a row with Videos-by-platform + View distribution — NO Earnings, NO Posting-cadence card", async () => {
     render(<CreatorAnalyticsBands />);
 
     // No Posting-cadence card, no month-calendar browser (owner: the creator
     // already has ConsistencyHeatmap — the ported Cadence card was a dupe).
-    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
     expect(screen.queryByText("Posting cadence")).toBeNull();
     expect(screen.queryByText("Your Videos Calendar")).toBeNull();
     expect(
       screen.queryByRole("group", { name: "Cadence view" }),
     ).toBeNull();
 
-    // The remaining platform-mix pair shares its row with Earnings,
-    // reflected in the combined heading. "Views by platform" moved OUT of
-    // this band entirely — it's ViewsByPlatformCard's job now (below).
-    expect(screen.getByText("Earnings & platform mix")).toBeInTheDocument();
-    expect(screen.queryByText("Views by platform")).toBeNull();
+    // The platform-mix trio shares its row under a "Platform mix" heading.
+    // "Earnings over time" moved OUT of this band entirely — it's
+    // EarningsOverTimeCard's job now (below), next to Engagement.
+    expect(screen.getByText("Platform mix")).toBeInTheDocument();
+    expect(screen.queryByText("Earnings over time")).toBeNull();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("View distribution")).toBeInTheDocument();
     expect(screen.queryByText("Top videos")).toBeNull();
@@ -182,18 +186,18 @@ describe("CreatorAnalyticsBands", () => {
     expect(await screen.findByText("boom")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Retry"));
-    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
   });
 });
 
-describe("ViewsByPlatformCard", () => {
-  it("independently fetches the analytics-bands payload and renders ONLY the Views-by-platform donut", async () => {
-    render(<ViewsByPlatformCard />);
+describe("EarningsOverTimeCard", () => {
+  it("independently fetches the analytics-bands payload and renders ONLY the Earnings-over-time chart", async () => {
+    render(<EarningsOverTimeCard />);
 
-    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
-    expect(screen.getByText("Share of total views")).toBeInTheDocument();
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+    expect(screen.getByText("Accrued per day · last 30 days")).toBeInTheDocument();
     // Nothing from the band this card no longer belongs to.
-    expect(screen.queryByText("Earnings over time")).toBeNull();
+    expect(screen.queryByText("Views by platform")).toBeNull();
     expect(screen.queryByText("Videos by platform")).toBeNull();
     expect(screen.queryByText("View distribution")).toBeNull();
 
@@ -213,10 +217,10 @@ describe("ViewsByPlatformCard", () => {
       .mockImplementation(mockFetch());
     vi.stubGlobal("fetch", failing);
 
-    render(<ViewsByPlatformCard />);
+    render(<EarningsOverTimeCard />);
     expect(await screen.findByText("boom")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Retry"));
-    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
   });
 });
