@@ -422,7 +422,10 @@ describe("DashboardPage — custom modules replaced by the SHARED sections (owne
           !u.includes("top-videos") &&
           !u.includes("latest-posts") &&
           !u.includes("instagram-insights") &&
-          !u.includes("views-by-campaign"),
+          !u.includes("views-by-campaign") &&
+          // Engagement card's own sparkline/delta fetch — see payloadUrls()'s
+          // matching exclusion below for why this is expected, not stray.
+          !u.includes("analytics-bands"),
       );
     expect(dashboardCalls.length).toBe(1);
   });
@@ -445,7 +448,12 @@ function payloadUrls(): string[] {
       !u.includes("top-videos") &&
       !u.includes("latest-posts") &&
       !u.includes("instagram-insights") &&
-      !u.includes("views-by-campaign"),
+      !u.includes("views-by-campaign") &&
+      // The Engagement card's own sparkline/delta data (EngagementCard.tsx,
+      // a THIRD independent mount of the same fetch hook
+      // CreatorAnalyticsBands/EarningsOverTimeCard use) — a real, expected
+      // sibling fetch, not a stray/duplicate payload GET.
+      !u.includes("analytics-bands"),
   );
 }
 

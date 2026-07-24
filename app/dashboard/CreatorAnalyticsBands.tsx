@@ -114,9 +114,12 @@ function AnalyticsBandsError({
 
 /**
  * Shared fetch+retry logic. Each caller gets its OWN request/state — see the
- * file header for why that's the intentional trade-off here.
+ * file header for why that's the intentional trade-off here. Exported so
+ * `EngagementCard` (the Engagement-tile sparklines, `app/dashboard/
+ * EngagementCard.tsx`) can be a THIRD independent mount of the same
+ * endpoint, rather than a 4th ad-hoc fetch implementation.
  */
-function useAnalyticsBandsData() {
+export function useAnalyticsBandsData() {
   const [data, setData] = useState<CreatorAnalyticsBandsData | null>(null);
   const [error, setError] = useState("");
   // Monotonic request id — a slow earlier load must never overwrite a newer
