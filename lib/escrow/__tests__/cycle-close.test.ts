@@ -12,8 +12,8 @@ import {
   evaluateEscrowCloseGate,
   releasePayCycleReservation,
   computePayoutDestinationDigest,
-  StaleReservationStateError,
 } from "@/lib/escrow/cycle-close";
+import { ReservationNotOpenError } from "@/lib/escrow/errors";
 import { encrypt } from "@/lib/encrypt";
 
 // computePayoutDestinationDigest → fingerprintDestination → recipientFingerprint
@@ -280,7 +280,13 @@ describe("releasePayCycleReservation", () => {
 });
 
 describe("evaluateEscrowCloseGate — stale (non-OPEN) reservation guard (round 2)", () => {
-  it("throws StaleReservationStateError when a RETRY finds a RELEASED reservation for the SAME payCycleId", async () => {
+  it("propagates U1's ReservationNotOpenError when a RETRY finds a RELEASED reservation for the SAME payCycleId (fails closed)", async () => {
+    // U1 round 2 (H14) now rejects this AT THE SOURCE — createEscrowReservationInTx's
+    // idempotency short-circuit throws ReservationNotOpenError for a non-OPEN
+    // existing row instead of silently returning it, so evaluateEscrowCloseGate
+    // no longer needs its own post-hoc guard; this test now pins that the
+    // upstream rejection still correctly propagates (fails the whole close
+    // closed) rather than being swallowed/mis-mapped to a HELD outcome.
     const fake = createFakePrisma();
     await fake.client.escrowAccount.create({ data: { brandId: "brand_stale", availableCents: 10_000 } });
     // First reserve, then release it (e.g. a cancel) — the row still occupies
@@ -292,16 +298,13 @@ describe("evaluateEscrowCloseGate — stale (non-OPEN) reservation guard (round 
     });
     await releasePayCycleReservation(fake.tx, "cycle_stale");
 
-    // A later retry re-enters createEscrowReservationInTx's idempotency
-    // short-circuit, which returns the RELEASED row as-is (U1's documented
-    // behavior) — evaluateEscrowCloseGate must refuse to treat that as PROCEED.
     await expect(
       evaluateEscrowCloseGate(fake.tx, {
         brandId: "brand_stale",
         payCycleId: "cycle_stale",
         owedCents: 4000,
       }),
-    ).rejects.toThrow(StaleReservationStateError);
+    ).rejects.toThrow(ReservationNotOpenError);
   });
 });
 

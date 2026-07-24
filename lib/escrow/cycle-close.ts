@@ -63,36 +63,6 @@ export class EscrowEraMismatchError extends Error {
 }
 
 /**
- * Round-2 (found while implementing C2) — U1's `createEscrowReservationInTx`
- * idempotency check returns ANY existing row for `payCycleId`, regardless of
- * status (lib/escrow/reservation.ts: `if (existing) { ...; return existing; }`).
- * A RELEASED or CONSUMED row returned that way is NOT a valid "PROCEED"
- * signal — the money it once held is gone (paid out) or back in
- * availableCents (released), so treating it as an open hold would let
- * closePayCycle mint Payment rows against a reservation that isn't actually
- * reserving anything. Thrown by `evaluateEscrowCloseGate` when this happens;
- * fails the WHOLE close closed (see the StaleEscrowVersionError note below)
- * rather than silently mis-treating stale state as fresh. This is exactly
- * the gap U1's round-2 "reopen" primitive is meant to close (re-open a
- * RELEASED reservation with a freshly-recomputed amount instead of bailing);
- * until that primitive lands, this is the safe fail-closed placeholder.
- */
-export class StaleReservationStateError extends Error {
-  constructor(
-    public readonly payCycleId: string,
-    public readonly reservationStatus: string,
-  ) {
-    super(
-      `Pay cycle ${payCycleId} has a ${reservationStatus} EscrowReservation (not OPEN) ` +
-        `on a retried close — this needs U1's reopen primitive (not yet available) to ` +
-        `safely resume. Refusing to proceed rather than mis-treat stale state as a ` +
-        `fresh reserve.`,
-    );
-    this.name = "StaleReservationStateError";
-  }
-}
-
-/**
  * Sum a set of recomputed PayCycleEntry rows' `totalPay` (Decimal dollars,
  * `.db.Decimal(12,2)`) into integer cents — the "owed total" spec §3.3 step 1
  * asks the close to compute. Mirrors `decimalToCents`
@@ -166,22 +136,21 @@ export async function evaluateEscrowCloseGate(
     };
   }
 
+  // Round 2 (U1 H14/M4): brandId is server-derived from the account inside
+  // createEscrowReservationInTx now, not a caller input — and the idempotency
+  // short-circuit there REJECTS (ReservationNotOpenError /
+  // ReservationAmountMismatchError) a non-OPEN or amount-mismatched existing
+  // row instead of silently returning it, so this function no longer needs
+  // its own post-hoc "is it really OPEN" guard — a returned reservation is
+  // guaranteed OPEN or the call already threw.
   const reservationInput: CreateEscrowReservationInput = {
     escrowAccountId: account.id,
-    brandId,
     payCycleId,
     amountCents: owedCents,
   };
 
   try {
     const reservation = await createEscrowReservationInTx(tx, reservationInput);
-    // See StaleReservationStateError's doc comment: the idempotency
-    // short-circuit inside createEscrowReservationInTx returns ANY existing
-    // row for this payCycleId, not just an OPEN one. Only OPEN is a valid
-    // PROCEED signal.
-    if (reservation.status !== "OPEN") {
-      throw new StaleReservationStateError(payCycleId, reservation.status);
-    }
     return { outcome: "PROCEED", owedCents, reservation };
   } catch (err) {
     if (err instanceof InsufficientEscrowError) {
@@ -214,23 +183,57 @@ export async function evaluateEscrowCloseGate(
         reason: "NO_ACCOUNT",
       };
     }
-    // StaleEscrowVersionError (and anything else) is DELIBERATELY not caught
-    // here — it propagates out of this function, out of closePayCycle's tx
-    // callback, and rolls the ENTIRE close back (Prisma transaction
-    // atomicity: no Payment rows, no status flip, nothing partially
-    // committed). This is the "fails closed" half of spec §3.3's guarantee:
-    // "the reserve step is a guarded decrement (fails closed on a stale
-    // version), so two concurrent closes can't both reserve the same
-    // dollars." On real Postgres the per-account advisory lock
+    // StaleEscrowVersionError, ReservationNotOpenError (an existing row for
+    // this payCycleId is CONSUMED/RELEASED — a genuinely stale/terminal
+    // reservation, not a fresh retry), ReservationAmountMismatchError (the
+    // recomputed owedCents no longer matches an existing OPEN reservation's
+    // amount — a legitimate resize U1's primitives don't support), and
+    // anything else are DELIBERATELY not caught here — each propagates out
+    // of this function, out of closePayCycle's tx callback, and rolls the
+    // ENTIRE close back (Prisma transaction atomicity: no Payment rows, no
+    // status flip, nothing partially committed). This is the "fails closed"
+    // half of spec §3.3's guarantee: "the reserve step is a guarded decrement
+    // (fails closed on a stale version), so two concurrent closes can't both
+    // reserve the same dollars" — generalized here to every case where
+    // silently reusing/resizing an existing reservation would risk acting on
+    // the WRONG figure. On real Postgres the per-account advisory lock
     // (acquireEscrowAccountLock, taken as createEscrowReservationInTx's
     // FIRST statement) fully serializes two closes against the SAME
-    // EscrowAccount, so this should be unreachable there; it is the
-    // verified fallback for whatever narrow window remains (see
+    // EscrowAccount, so the version race should be unreachable there; it is
+    // the verified fallback for whatever narrow window remains (see
     // cycle-close.test.ts's concurrent-calls case, which forces the race
     // directly against the lock-less unit-test fake). The caller (the pay-
-    // cycles close route) surfaces it as a plain 500 — safe to retry, since
-    // nothing committed.
+    // cycles close route) surfaces any of these as a plain 500 — safe to
+    // retry, since nothing committed.
     throw err;
+  }
+}
+
+/**
+ * Thrown by {@link releasePayCycleReservation} when the reservation has
+ * un-reversed CONSUMED legs (round 2, coordinator directive: "reservation-
+ * release semantics on cycle cancel must not release a reservation with
+ * un-reversed consumed legs"). `consumedCents > 0` means at least one
+ * PAYOUT/PAYOUT_FEE ledger debit already fired against this reservation —
+ * real money left the account for those creators. A caller here must first
+ * reverse every leg it wants un-done via a PAYOUT_REVERSAL ledger entry
+ * (lib/escrow/ledger.ts's `postLedgerEntryInTx`, round 2 H1 — the disbursement
+ * router's tool, not this file's), THEN release whatever remains un-consumed.
+ * Refusing here rather than silently releasing only the untouched remainder
+ * keeps the caller from mistaking "cancelled" for "nothing was ever paid."
+ */
+export class ReservationHasConsumedLegsError extends Error {
+  constructor(
+    public readonly reservationId: string,
+    public readonly consumedCents: number,
+  ) {
+    super(
+      `EscrowReservation ${reservationId} has ${consumedCents}c already CONSUMED ` +
+        `(paid out) — reverse those legs via a PAYOUT_REVERSAL ledger entry before ` +
+        `releasing the reservation, so a cancel can never silently discard the record ` +
+        `of money that already left the account.`,
+    );
+    this.name = "ReservationHasConsumedLegsError";
   }
 }
 
@@ -241,20 +244,26 @@ export async function evaluateEscrowCloseGate(
  * flow's OWN reservation-then-mint attempt is protected for free by the
  * boundary-lock tx's atomicity: a throw anywhere after `evaluateEscrowCloseGate`
  * returns PROCEED rolls the reservation create back with everything else, and
- * a HELD outcome never creates one to begin with).
+ * a HELD outcome never creates one to begin with). `cancelHeldPayCycle`
+ * (lib/pay-cycle-service.ts, round 2) is the one caller today — a HELD cycle
+ * never has a reservation in this unit's design (HELD is reached BEFORE one
+ * is ever created), so this is a no-op there in practice; it stays a general,
+ * defensively-guarded primitive for whichever FUTURE unit's cancel/failure
+ * path needs it against an ALREADY-reserved (possibly partially consumed)
+ * cycle.
  *
- * This is the ready primitive for whichever FUTURE unit adds that cancel path
- * (or the disbursement router's whole-cycle failure case) — a thin,
- * payCycleId-scoped wrapper over U1's `releaseEscrowReservationInTx` so a
- * caller never needs to know the reservation's id, just the cycle's.
+ * A thin, payCycleId-scoped wrapper over U1's `releaseEscrowReservationInTx`
+ * so a caller never needs to know the reservation's id, just the cycle's.
  * tx-composable BY DESIGN (unlike a stand-alone wrapper that opens its own
  * transaction) so a future "cancel this cycle" caller can release the
  * reservation in the SAME transaction as whatever else cancelling entails
  * (e.g. flipping the PayCycle's own status) — one atomic unit, not two.
  * No-ops (returns null) when the cycle has no OPEN reservation (never
- * reserved, or already CONSUMED/RELEASED) rather than throwing, so a caller
- * can call it unconditionally on "cancel this cycle" without pre-checking
- * state.
+ * reserved, or already fully CONSUMED/RELEASED) rather than throwing, so a
+ * caller can call it unconditionally on "cancel this cycle" without
+ * pre-checking state. Throws {@link ReservationHasConsumedLegsError} instead
+ * of releasing when the reservation has ANY consumed cents — see that
+ * error's doc comment.
  */
 export async function releasePayCycleReservation(
   tx: PrismaTx,
@@ -262,10 +271,20 @@ export async function releasePayCycleReservation(
 ): Promise<Awaited<ReturnType<typeof releaseEscrowReservationInTx>> | null> {
   const reservation = await tx.escrowReservation.findUnique({
     where: { payCycleId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, consumedCents: true },
   });
   if (!reservation || reservation.status !== "OPEN") return null;
-  return releaseEscrowReservationInTx(tx, { reservationId: reservation.id });
+  if (reservation.consumedCents > 0) {
+    throw new ReservationHasConsumedLegsError(reservation.id, reservation.consumedCents);
+  }
+  return releaseEscrowReservationInTx(tx, {
+    reservationId: reservation.id,
+    // Round 2 (U1 M2): release now requires its OWN idempotency key (no
+    // ledger line to dedupe against). Deterministic per reservation — a
+    // "cancel the whole cycle" release is a single, one-shot, full-remaining
+    // release, so there is only ever ONE such event per reservation to key.
+    idempotencyKey: `escrow-cycle-release:${reservation.id}:cancel`,
+  });
 }
 
 export interface PayoutDestinationDigestInput {

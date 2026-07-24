@@ -41,6 +41,7 @@ function applyUpdateData(row: Record<string, unknown>, data: Record<string, unkn
 const mockPrisma = vi.hoisted(() => {
   const escrowAccounts: Array<Record<string, unknown>> = [];
   const escrowReservations: Array<Record<string, unknown>> = [];
+  const escrowReservationReleaseEvents: Array<Record<string, unknown>> = [];
 
   const mp: any = {
     user: {
@@ -98,7 +99,7 @@ const mockPrisma = vi.hoisted(() => {
           where,
           data,
         }: {
-          where: { id: string; version?: number };
+          where: { id: string; version?: number; status?: string };
           data: Record<string, unknown>;
         }) => {
           const acct = escrowAccounts.find((a) => a.id === where.id);
@@ -106,6 +107,8 @@ const mockPrisma = vi.hoisted(() => {
           if (typeof where.version === "number" && acct.version !== where.version) {
             return { count: 0 };
           }
+          // Round 2 (U1 M1): `status` joins `version` in the CAS predicate.
+          if (where.status && acct.status !== where.status) return { count: 0 };
           applyUpdateData(acct, data);
           return { count: 1 };
         },
@@ -157,14 +160,58 @@ const mockPrisma = vi.hoisted(() => {
           where,
           data,
         }: {
-          where: { id: string; status?: string };
+          where: { id: string; status?: string; consumedCents?: number; releasedCents?: number };
           data: Record<string, unknown>;
         }) => {
           const row = escrowReservations.find((r) => r.id === where.id);
           if (!row) return { count: 0 };
           if (where.status && row.status !== where.status) return { count: 0 };
+          // Round 2 (U1 M1): exact-value guard on the running totals too.
+          if (
+            typeof where.consumedCents === "number" &&
+            row.consumedCents !== where.consumedCents
+          ) {
+            return { count: 0 };
+          }
+          if (
+            typeof where.releasedCents === "number" &&
+            row.releasedCents !== where.releasedCents
+          ) {
+            return { count: 0 };
+          }
           applyUpdateData(row, data);
           return { count: 1 };
+        },
+      ),
+    },
+    // Round 2 (U1 M2): release's own idempotency ledger (no ledger line to
+    // dedupe against otherwise).
+    escrowReservationReleaseEvent: {
+      findUnique: vi.fn(
+        async ({ where }: { where: { idempotencyKey?: string } }) =>
+          escrowReservationReleaseEvents.find(
+            (e) => e.idempotencyKey === where.idempotencyKey,
+          ) ?? null,
+      ),
+      create: vi.fn(
+        async ({
+          data,
+        }: {
+          data: { reservationId: string; idempotencyKey: string; amountCents: number };
+        }) => {
+          if (
+            escrowReservationReleaseEvents.some(
+              (e) => e.idempotencyKey === data.idempotencyKey,
+            )
+          ) {
+            throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+              code: "P2002",
+              clientVersion: "test",
+            });
+          }
+          const row = { createdAt: new Date(), ...data };
+          escrowReservationReleaseEvents.push(row);
+          return row;
         },
       ),
     },
@@ -173,6 +220,7 @@ const mockPrisma = vi.hoisted(() => {
   mp.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mp));
   mp.__escrowAccounts = escrowAccounts;
   mp.__escrowReservations = escrowReservations;
+  mp.__escrowReservationReleaseEvents = escrowReservationReleaseEvents;
   return mp;
 });
 
@@ -248,6 +296,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.__escrowAccounts.length = 0;
   mockPrisma.__escrowReservations.length = 0;
+  mockPrisma.__escrowReservationReleaseEvents.length = 0;
   mockPrisma.payCycle.update.mockResolvedValue({ id: "pc-escrow-1", entries: [] });
   // vi.clearAllMocks() clears call history but NOT a prior test's
   // .mockResolvedValue() override (that's mockReset(), not mockClear()) —
