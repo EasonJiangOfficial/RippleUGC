@@ -142,6 +142,29 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders a multi-sentence transcript one sentence per line (display-only reflow)', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(
+        jsonResponse(200, { transcript: 'Hello world. This is a test.' }),
+      )
+      // Auto-fill PATCH that writes the transcript into Script.
+      .mockResolvedValue(jsonResponse(200, {}));
+
+    renderViewer('creator-lines-1');
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: /transcribe.*script/i }),
+      );
+    });
+
+    // The rendered node's textContent must be the actual line-broken text —
+    // removing the normalizeScriptSentences() call at the render site would
+    // collapse this back to a single space-joined sentence and fail here.
+    const el = screen.getByTestId('transcript-text');
+    expect(el.textContent).toBe('Hello world.\nThis is a test.');
+  });
+
   it('stops polling and surfaces the error on a 4xx during polling', async () => {
     fetchSpy
       .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
