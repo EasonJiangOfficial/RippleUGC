@@ -27,6 +27,7 @@ import {
   deleteUserPreservingFinancials,
   assertUserDeletable,
   InFlightPayoutError,
+  EscrowFundsInFlightError,
   UserNotFoundError,
 } from "@/lib/user-delete";
 import { creatorLifecycleLockKey } from "@/lib/creator-lifecycle-lock";
@@ -50,6 +51,10 @@ const EXPECTED_FUNDING_STATUSES = [
 const h = vi.hoisted(() => ({
   payoutTransferCount: vi.fn(),
   payCycleFundingCount: vi.fn(),
+  // Escrow epic (U3 round 2) — the escrow guard's two reads, on both the
+  // top-level client (pre-check) and the tx client (authoritative check).
+  escrowAccountFindUnique: vi.fn(),
+  escrowReservationCount: vi.fn(),
   transaction: vi.fn(),
   txUserFindUnique: vi.fn(),
   txUserDelete: vi.fn(),
@@ -76,6 +81,8 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     payoutTransfer: { count: (...a: unknown[]) => h.payoutTransferCount(...a) },
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
+    escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
+    escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
     $transaction: (...a: unknown[]) => h.transaction(...a),
   },
 }));
@@ -93,6 +100,8 @@ function txClient() {
     // The in-tx guard counts against these — same spies as the top-level client.
     payoutTransfer: { count: (...a: unknown[]) => h.payoutTransferCount(...a) },
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
+    escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
+    escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
     user: {
       findUnique: (...a: unknown[]) => h.txUserFindUnique(...a),
       delete: (...a: unknown[]) => h.txUserDelete(...a),
@@ -133,6 +142,10 @@ beforeEach(() => {
   // Default: nothing in flight, user exists as a brand+creator, empty ledgers.
   h.payoutTransferCount.mockResolvedValue(0);
   h.payCycleFundingCount.mockResolvedValue(0);
+  // Escrow epic (U3 round 2) default: never escrow-enabled / no account row —
+  // the guard trivially passes. Specific tests override.
+  h.escrowAccountFindUnique.mockResolvedValue(null);
+  h.escrowReservationCount.mockResolvedValue(0);
   h.txUserFindUnique.mockResolvedValue({
     id: USER_ID,
     email: "brand@acme.test",
@@ -411,6 +424,80 @@ describe("deleteUserPreservingFinancials — in-flight payout guard", () => {
   });
 
   it("proceeds when all three in-flight counts are zero", async () => {
+    await deleteUserPreservingFinancials(USER_ID);
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+});
+
+// ─── Escrow epic (U3 round 2) — escrow funds-in-flight guard ──────────────────
+describe("deleteUserPreservingFinancials — escrow funds-in-flight guard", () => {
+  it("a brand who was never escrow-enabled (no EscrowAccount row) passes trivially", async () => {
+    h.escrowAccountFindUnique.mockResolvedValue(null);
+    await deleteUserPreservingFinancials(USER_ID);
+    expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
+  });
+
+  it("refuses (EscrowFundsInFlightError, an InFlightPayoutError) on nonzero availableCents and mutates NOTHING", async () => {
+    h.escrowAccountFindUnique.mockResolvedValue({
+      availableCents: 500,
+      pendingCents: 0,
+      reservedCents: 0,
+    });
+
+    const err = await deleteUserPreservingFinancials(USER_ID).catch((e) => e);
+    expect(err).toBeInstanceOf(EscrowFundsInFlightError);
+    expect(err).toBeInstanceOf(InFlightPayoutError);
+    expect(err.message).toContain("available=500c");
+
+    expect(h.txPaymentUpdateMany).not.toHaveBeenCalled();
+    expect(h.txPayCycleDeleteMany).not.toHaveBeenCalled();
+    expect(h.txUserDelete).not.toHaveBeenCalled();
+  });
+
+  it("refuses on nonzero pendingCents", async () => {
+    h.escrowAccountFindUnique.mockResolvedValue({
+      availableCents: 0,
+      pendingCents: 250,
+      reservedCents: 0,
+    });
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
+      EscrowFundsInFlightError,
+    );
+    expect(h.txUserDelete).not.toHaveBeenCalled();
+  });
+
+  it("refuses on nonzero reservedCents even with zero available/pending", async () => {
+    h.escrowAccountFindUnique.mockResolvedValue({
+      availableCents: 0,
+      pendingCents: 0,
+      reservedCents: 4250,
+    });
+    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBeInstanceOf(
+      EscrowFundsInFlightError,
+    );
+    expect(h.txUserDelete).not.toHaveBeenCalled();
+  });
+
+  it("refuses on an OPEN reservation even when every bucket is zero", async () => {
+    h.escrowAccountFindUnique.mockResolvedValue({
+      availableCents: 0,
+      pendingCents: 0,
+      reservedCents: 0,
+    });
+    h.escrowReservationCount.mockResolvedValue(1);
+    const err = await deleteUserPreservingFinancials(USER_ID).catch((e) => e);
+    expect(err).toBeInstanceOf(EscrowFundsInFlightError);
+    expect(err.message).toContain("1 OPEN reservation");
+    expect(h.txUserDelete).not.toHaveBeenCalled();
+  });
+
+  it("proceeds when the account exists but every bucket AND reservation count is zero (clean slate)", async () => {
+    h.escrowAccountFindUnique.mockResolvedValue({
+      availableCents: 0,
+      pendingCents: 0,
+      reservedCents: 0,
+    });
+    h.escrowReservationCount.mockResolvedValue(0);
     await deleteUserPreservingFinancials(USER_ID);
     expect(h.txUserDelete).toHaveBeenCalledWith({ where: { id: USER_ID } });
   });

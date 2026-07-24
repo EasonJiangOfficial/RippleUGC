@@ -50,6 +50,12 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     create: vi.fn(),
   },
+  // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+  // exclusion check. No test in this file sets escrowEnabled on the `user`
+  // mock, so the escrow branch stays fully inert regardless of this value.
+  escrowReservation: {
+    findUnique: vi.fn(async () => null),
+  },
   // F1: closePayCycle now routes to Connect only when the brand has a usable
   // ACTIVE funding source (brandHasUsableConnectFundingSource reads this).
   brandFundingSource: {
