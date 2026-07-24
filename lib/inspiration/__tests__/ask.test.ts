@@ -158,16 +158,71 @@ describe("buildAskSystemPrompt", () => {
       expect(prompt).toMatch(/not a refusal case/i);
     });
 
-    it("reserves refusal for fabrication or a genuinely zero-anchor question", () => {
+    it("reserves an actual clarifying question for genuine ambiguity, not a missing index entry", () => {
       const prompt = buildAskSystemPrompt();
-      expect(prompt).toMatch(/only refuse/i);
       expect(prompt).toMatch(/clarifying question/i);
+      expect(prompt).toMatch(/genuine ambiguity/i);
     });
 
     it("tells the model to cite user-provided videos by URL, not [n]", () => {
       const prompt = buildAskSystemPrompt();
       expect(prompt).toMatch(/user-provided video/i);
       expect(prompt).toMatch(/url/i);
+    });
+  });
+
+  describe("world knowledge + no confinement (2026-07-24 — Higgsfield production fix)", () => {
+    // Production bug: a user asked to adapt a source to "the higgsfield
+    // campaign" and the agent refused, saying it had no information about
+    // Higgsfield in the retrieved items and couldn't confirm anything
+    // without that being stated in the retrieved data — a real, well-known
+    // AI video tool, refused for the sole reason it wasn't in the index.
+    // Owner verdict: it should KNOW what Higgsfield is, use trained
+    // knowledge, search the web, and "act like an actual Claude Agent."
+    it("does NOT confine the model to only the retrieved evidence", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).not.toMatch(/must be grounded only/i);
+        expect(prompt).not.toMatch(/grounded only in the evidence/i);
+        expect(prompt).not.toMatch(
+          /if the evidence doesn't cover a factual question, say so plainly instead of guessing/i,
+        );
+      }
+    });
+
+    it("instructs combining retrieved items with trained world knowledge, on both tiers", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toMatch(/trained world knowledge/i);
+        expect(prompt).toMatch(/never the boundary/i);
+      }
+    });
+
+    it("says a world-knowledge claim needs no citation (the [N]-only-for-retrieved convention)", () => {
+      const prompt = buildAskSystemPrompt();
+      expect(prompt).toMatch(/needs no citation/i);
+      expect(prompt).toMatch(/cited inline like \[1\]/i);
+    });
+
+    it("never refuses, or asks the user to confirm, solely because an entity isn't in the retrieved items", () => {
+      for (const tier of ["lookup", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toMatch(/solely because/i);
+        expect(prompt).toMatch(/not the same as it being unknown/i);
+      }
+    });
+
+    it("generative tier uses web tools proactively — before concluding it lacks information, not as a last resort", () => {
+      const prompt = buildAskSystemPrompt("generative");
+      expect(prompt).toMatch(/proactively/i);
+      expect(prompt).toMatch(/before concluding/i);
+      expect(prompt).toMatch(/before asking the user to clarify/i);
+    });
+
+    it("keeps the web-tool names out of the lookup tier's prompt (it has no tool access)", () => {
+      const prompt = buildAskSystemPrompt("lookup");
+      expect(prompt).not.toMatch(/websearch/i);
+      expect(prompt).not.toMatch(/webfetch/i);
     });
   });
 

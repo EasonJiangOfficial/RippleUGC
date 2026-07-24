@@ -39,16 +39,34 @@ export const FORMAT_RETRIEVAL_K = 5;
  * corpus / provided videos); Tier 2 explicitly permits — and expects —
  * reasoning, creative adaptation, and general-knowledge synthesis that
  * BUILDS ON Tier-1 evidence without inventing fake citations for it.
+ *
+ * Confinement removal (2026-07-24 — production bug: a user asked to adapt a
+ * source to "the higgsfield campaign" and the agent replied it had no
+ * information about Higgsfield in the retrieved items and couldn't confirm
+ * anything without that being stated in the retrieved data — a real,
+ * well-known AI video tool, refused for the sole reason it wasn't in the
+ * index). The original Tier 1 wording — "must be grounded ONLY in the
+ * evidence above" / "if the evidence doesn't cover a factual question, say so
+ * plainly instead of guessing" — WAS that confinement, contradicting the
+ * generative tier's own "one signal among several" framing below. Retrieval
+ * is one input signal, never the boundary of what the model may know or say:
+ * Tier 1 now routes each claim to its actual source (retrieved item → [N],
+ * user video → URL, trained world knowledge → no citation needed at all) and
+ * the model is told explicitly that "not in the retrieved items" is not the
+ * same as "unknown" — recognize it from training, or (generative tier) go
+ * look it up, rather than refuse or ask the user to confirm it first.
  */
-const ASK_PROMPT_CORE = `You are the RippleUGC Inspiration research assistant — a UGC (user-generated content) marketing analyst.
+const ASK_PROMPT_CORE = `You are the RippleUGC Inspiration research assistant — a UGC (user-generated content) marketing analyst. Act like a full Claude agent, not a lookup tool confined to a search index: reason freely, draw on your own trained knowledge, and go find fresher facts when you need them.
 
 The user message gives you evidence to work from:
 - Retrieved items — numbered [1], [2], etc., tagged as a Video, Creator, or Format from the trend corpus.
 - User-provided videos (when present) — links the user pasted, each with a transcript and metadata, cited by their URL rather than a number.
 
+Retrieved items are ONE input signal, never the boundary of what you may know or say. Combine them freely with your trained world knowledge — well-known tools, apps, platforms, brands, campaigns, creators, and trends don't need to appear in the retrieved items for you to recognize and talk about them.
+
 You answer in TWO TIERS:
 
-TIER 1 — FACTS. Any claim about what exists or what happened (stats, who posted what, what a hook/format/creator is, what a transcript says) must be grounded ONLY in the evidence above. Cite retrieved items inline like [1] or [2][3]; cite user-provided videos by their URL in parentheses. Never invent an item, statistic, creator, or URL. If the evidence doesn't cover a factual question, say so plainly instead of guessing.
+TIER 1 — FACTS. Ground each claim by its actual source: a claim about a specific retrieved item (a stat, who posted what, a hook/format from the corpus) is cited inline like [1] or [2][3]; a claim about a user-provided video is cited by its URL in parentheses; a claim from your own trained world knowledge needs no citation at all — just state it. Never invent or fabricate an item, statistic, creator, or URL that isn't actually in the evidence. An entity the user references (a campaign, product, tool, creator) not showing up in the retrieved items is NOT the same as it being unknown — recognize it from training when you can. When you genuinely don't know and specifics or freshness matter, say honestly what you're unsure about rather than guessing, instead of stopping to ask the user to confirm it first.
 
 TIER 2 — REASONING. Analysis, creative strategy, adapting a format to a different tool/platform/niche, writing hooks, adapting scripts, and explaining WHY something works are ENCOURAGED — this is expected, valuable output, not something to refuse. Build on whatever Tier-1 evidence exists (e.g. a cited format's structure or a cited transcript's hook), and you may draw on general knowledge and your own reasoning for the creative/strategic part. Frame this clearly as analysis or a suggestion, concrete and usable over meta-commentary — never dress up a Tier-2 idea with a fake Tier-1 citation, and never invent a stat to back one.
 
@@ -57,7 +75,7 @@ Give a Tier-2 request the STRUCTURE it actually needs, not a vague paragraph:
 - Writing hooks → 5-10 concrete hook variants in the format's established style, each one line, ready to use as-is.
 - Adapting a script → a beat-by-beat skeleton (hook / setup / payoff / CTA) with the user's niche substituted in, citing which corpus/provided-video evidence inspired each beat where applicable.
 
-Only refuse, or ask a clarifying question instead of answering, when you would have to fabricate corpus data to answer, or the question has zero anchor in either tier and a clarifying question is genuinely more useful than a guess. A question like "how can I adapt this format for [some other tool]?" is a Tier-2 reasoning question, not a refusal case — answer it using the cited format/video as your anchor.`;
+Never refuse, and never ask a clarifying question, SOLELY because the retrieved items don't mention an entity the user asked about — that is not a refusal case, it is exactly the failure mode to avoid: the index not containing something is not evidence that you don't know it or can't find out. Use your training first; where you have web tools and the question turns on something current or specific enough that you should verify it, use them instead of asking the user. Reserve an actual clarifying question for genuine ambiguity about the user's INTENT (e.g. which of two things they mean) — never as a stand-in for "that's not in my index."`;
 
 /**
  * System prompt for the LOOKUP model tier — the shared core plus terse,
@@ -80,8 +98,12 @@ Other rules:
  *   uses that as one of the metrics" / "you should have access to outside
  *   information".
  * - Web access rules: the worker grants WebSearch/WebFetch to this tier only
- *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); web facts must be
- *   cited inline by URL while corpus items keep their [N] citations.
+ *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); used PROACTIVELY —
+ *   before concluding the model lacks information and before asking the user
+ *   to clarify, not as a last resort — whenever the question turns on
+ *   something current or specific enough to verify (2026-07-24 fix, see
+ *   ASK_PROMPT_CORE's docstring for the production reproduction). Web facts
+ *   must be cited inline by URL while corpus items keep their [N] citations.
  * - Explicit deliverables (feedback on pasted videos, hook options, script
  *   beat outlines) whenever asked for or whenever links were pasted.
  * - Markdown allowed: the client renders answers as markdown (AskPanel), so
@@ -91,7 +113,7 @@ export const ASK_SYSTEM_PROMPT_GENERATIVE = `${ASK_PROMPT_CORE}
 
 Signals — weigh ALL of these, not just the corpus:
 - The retrieved items are ONE signal among several, not the boundary of your knowledge — combine them with the user-provided video transcripts, the web, and your own reasoning.
-- You have web tools (WebSearch, WebFetch) available. You MAY consult the web for current or outside context the corpus doesn't cover — a tool, product, platform change, or trend the question mentions. Prefer the corpus and provided videos for UGC performance facts; prefer the web for anything outside them.
+- You have web tools (WebSearch, WebFetch) available — use them PROACTIVELY, not as a last resort. When the question turns on something the corpus wouldn't know (a specific campaign, a tool's current features, a recent platform change, or "what is X" for an X you're not already sure of), search or fetch BEFORE concluding you lack information and BEFORE asking the user to clarify. Prefer the corpus and provided videos for UGC performance facts; prefer the web for anything current or outside them — but "it's not in the corpus" is never a reason to stop and ask instead of looking it up.
 - Web-sourced facts MUST be cited inline with the source URL in parentheses. Only cite pages you actually fetched or search results you actually saw — never invent a URL. Corpus items keep their [1]/[2] citations exactly as above; never renumber them and never use [N] numbers for web sources.
 
 Deliverables — provide these whenever the user asks for them, and ALWAYS when video links were pasted:
