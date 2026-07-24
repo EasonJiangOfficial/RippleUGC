@@ -21,14 +21,31 @@ const mockGuardImpersonation = vi.hoisted(() =>
 const mockBlockCommunity = vi.hoisted(() =>
   vi.fn<(...a: unknown[]) => Promise<Response | null>>(async () => null),
 );
-const mockPrisma = vi.hoisted(() => ({
-  payCycleMaturityPayment: {
-    findFirst: vi.fn(),
-    updateMany: vi.fn<(...a: unknown[]) => Promise<{ count: number }>>(async () => ({ count: 1 })),
-    findUniqueOrThrow: vi.fn(),
-  },
-  creatorPayoutInfo: { findUnique: vi.fn() },
-}));
+const mockPrisma = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mp: any = {
+    payCycleMaturityPayment: {
+      findFirst: vi.fn(),
+      findMany: vi.fn<(...a: unknown[]) => Promise<unknown[]>>(async () => []),
+      updateMany: vi.fn<(...a: unknown[]) => Promise<{ count: number }>>(async () => ({ count: 1 })),
+      findUniqueOrThrow: vi.fn(),
+    },
+    creatorPayoutInfo: { findUnique: vi.fn() },
+    // Round 1 (M1): the re-arm guard runs its owed recompute + live-total sum +
+    // FAILED→PENDING flip inside one $transaction. The unit mock runs the
+    // callback against itself (single-connection fake); the boundary lock is
+    // mocked to a no-op below.
+    $executeRaw: vi.fn(async () => 0),
+  };
+  mp.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => fn(mp));
+  return mp;
+});
+// The re-arm over-commit guard's owed ceiling. Defaults to effectively-infinite
+// so the guard never blocks the pre-existing tests; the guard-specific tests
+// below drive it to concrete cents.
+const mockOwedCents = vi.hoisted(() =>
+  vi.fn<(...a: unknown[]) => Promise<number>>(async () => Number.MAX_SAFE_INTEGER),
+);
 const mockDecrypt = vi.hoisted(() => vi.fn());
 const mockRecipientFingerprint = vi.hoisted(() => vi.fn());
 
@@ -44,8 +61,15 @@ vi.mock("@/lib/encrypt", () => ({ decrypt: mockDecrypt, encrypt: vi.fn((v: strin
 vi.mock("@/lib/payout/recipient-fingerprint", () => ({
   recipientFingerprint: (...a: unknown[]) => mockRecipientFingerprint(...a),
 }));
+vi.mock("@/lib/pay-cycle-service", () => ({
+  computeMaturitySettlementOwedCents: (...a: unknown[]) => mockOwedCents(...a),
+}));
+vi.mock("@/lib/pay-cycle-boundary-lock", () => ({
+  acquirePayCycleBoundaryLock: vi.fn(async () => undefined),
+}));
 
 import { PATCH } from "@/app/api/brand/maturity-payments/[id]/route";
+import { Prisma } from "@prisma/client";
 import type { NextRequest } from "next/server";
 
 function makeRequest(body: unknown): NextRequest {
@@ -70,6 +94,12 @@ function existingRow(overrides: Record<string, unknown> = {}) {
     creatorId: "creator-1",
     status: "FAILED",
     recipientFingerprint: null,
+    // Round 1 (M1): the guard reads the row's amount + settlement scope. The
+    // fake findFirst ignores `select`, so one shape serves both the pre-lock
+    // read and the under-lock re-read.
+    settlementId: "settle-1",
+    amount: new Prisma.Decimal("2.50"),
+    settlement: { payCycleId: "pc-1", payCycle: { campaignId: "camp-1" } },
     ...overrides,
   };
 }
@@ -79,6 +109,10 @@ beforeEach(() => {
   mockRequireBrandSession.mockResolvedValue(successSession());
   mockGuardImpersonation.mockResolvedValue(null);
   mockBlockCommunity.mockResolvedValue(null);
+  // Default: no live non-FAILED siblings and an effectively-infinite owed
+  // ceiling → the over-commit guard is a pass-through unless a test opts in.
+  mockPrisma.payCycleMaturityPayment.findMany.mockResolvedValue([]);
+  mockOwedCents.mockResolvedValue(Number.MAX_SAFE_INTEGER);
   mockPrisma.payCycleMaturityPayment.findFirst.mockResolvedValue(existingRow());
   mockPrisma.payCycleMaturityPayment.updateMany.mockResolvedValue({ count: 1 });
   mockPrisma.payCycleMaturityPayment.findUniqueOrThrow.mockResolvedValue({
@@ -206,6 +240,75 @@ describe("verify-on-retry fingerprint", () => {
 
     const res = await PATCH(makeRequest({ status: "PENDING" }), makeParams("mp-1"));
     expect(res.status).toBe(400);
+    expect(mockPrisma.payCycleMaturityPayment.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// Round 1 (M1): the re-arm over-commit guard, at the ROUTE level. The owed
+// ceiling (computeMaturitySettlementOwedCents) is mocked here so these tests pin
+// the route's decision surface deterministically; the end-to-end cross-route
+// overlap against the REAL engine (a real wave re-mints, then PATCH 409s) lives
+// in route.rearm-overcommit.integration.test.ts.
+describe("re-arm over-commit guard (single-owner rule)", () => {
+  it("a later wave already re-minted the failed amount → 409, row stays FAILED (no flip)", async () => {
+    // Owed ceiling for the whole settlement is $30.00 (3000c). A later wave has
+    // already minted a live PENDING $30.00 covering it, so the settlement is
+    // fully covered; re-arming the FAILED $30.00 would double it to $60.00.
+    mockPrisma.payCycleMaturityPayment.findFirst.mockResolvedValue(
+      existingRow({ status: "FAILED", amount: new Prisma.Decimal("30.00") }),
+    );
+    mockOwedCents.mockResolvedValue(3000);
+    mockPrisma.payCycleMaturityPayment.findMany.mockResolvedValue([
+      { amount: new Prisma.Decimal("30.00") }, // the wave's re-mint (live, non-FAILED)
+    ]);
+
+    const res = await PATCH(makeRequest({ status: "PENDING" }), makeParams("mp-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error).toMatch(/re-?covered by a later settlement wave|over-commit/i);
+    expect(body).toMatchObject({ owedCents: 3000, liveTotalCents: 6000 });
+    // Fails CLOSED: the FAILED→PENDING flip never runs — the row stays FAILED.
+    expect(mockPrisma.payCycleMaturityPayment.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payCycleMaturityPayment.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("failed amount NOT yet re-covered → re-arm succeeds (200), sum of non-FAILED incl. this row == owed", async () => {
+    // Owed $30.00, and the ONLY payment is this FAILED $30.00 (no re-mint). After
+    // re-arm the live total is exactly $30.00 == owed → allowed (the invariant is ≤).
+    mockPrisma.payCycleMaturityPayment.findFirst.mockResolvedValue(
+      existingRow({ status: "FAILED", amount: new Prisma.Decimal("30.00") }),
+    );
+    mockOwedCents.mockResolvedValue(3000);
+    mockPrisma.payCycleMaturityPayment.findMany.mockResolvedValue([]); // no live non-FAILED siblings
+    mockPrisma.payCycleMaturityPayment.findUniqueOrThrow.mockResolvedValue({
+      id: "mp-1",
+      status: "PENDING",
+      amount: 30,
+      creator: { id: "creator-1", name: "Jane", email: "jane@example.com" },
+    });
+
+    const res = await PATCH(makeRequest({ status: "PENDING" }), makeParams("mp-1"));
+    expect(res.status).toBe(200);
+    expect(mockPrisma.payCycleMaturityPayment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "mp-1", brandId: "brand-1", status: "FAILED" }),
+        data: expect.objectContaining({ status: "PENDING", failureReason: null }),
+      }),
+    );
+  });
+
+  it("re-arm that would exceed owed by a single cent → 409 (strict ≤ boundary)", async () => {
+    // Owed is $29.99 (2999c) but re-arming the FAILED $30.00 would make the live
+    // total $30.00 (3000c) — one cent over. Fail closed.
+    mockPrisma.payCycleMaturityPayment.findFirst.mockResolvedValue(
+      existingRow({ status: "FAILED", amount: new Prisma.Decimal("30.00") }),
+    );
+    mockOwedCents.mockResolvedValue(2999);
+    mockPrisma.payCycleMaturityPayment.findMany.mockResolvedValue([]);
+
+    const res = await PATCH(makeRequest({ status: "PENDING" }), makeParams("mp-1"));
+    expect(res.status).toBe(409);
     expect(mockPrisma.payCycleMaturityPayment.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -778,6 +778,107 @@ describe("settleCycleMaturity", () => {
     expect(account.reservedCents).toBe(0);
   });
 
+  it("rolling escrow HELD: a GROW wave the balance can't fund → HELD with COHERENT numbers (available + shortfall == owed)", async () => {
+    // Round 1 (M2): the grow test above, but the account is now too thin to fund
+    // the SECOND wave's growth. The wave gate's HELD branch reports availableCents
+    // as the total USABLE toward this wave (un-consumed remaining + free balance),
+    // so the reported figures must reconcile: availableCents + shortfallCents ==
+    // owedCents. A grow-wave HELD that mis-derived either half (e.g. summing the
+    // WHOLE reservation instead of only its un-consumed remainder) would leave the
+    // owner staring at an incoherent shortfall and — worse — could mis-size the
+    // top-up they need to un-hold it.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    // Wave 1 fully consumed its $10 reservation; only $5.00 free balance is left —
+    // far short of wave 2's $20 growth.
+    seedAccount({ availableCents: 500, reservedCents: 0, version: 0 });
+    seedSettlement({
+      id: "settle-1",
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.__escrowMaturityReservations.push({
+      id: "mresv_1",
+      escrowAccountId: "acct-mat-1",
+      brandId: "brand-mat-1",
+      settlementId: "settle-1",
+      amountCents: 1_000,
+      consumedCents: 1_000, // fully consumed by wave 1 → remaining 0
+      releasedCents: 0,
+      status: "CONSUMED",
+      resolvedAt: new Date(),
+      createdAt: new Date(),
+    });
+    mockPrisma.__escrowLedgerEntries.push({
+      id: "ledger_seed_1",
+      escrowAccountId: "acct-mat-1",
+      type: "MATURITY_PAYOUT",
+      amountCents: -1_000,
+      idempotencyKey: "maturity-settle:settle-1:1",
+      createdAt: new Date(),
+    });
+    mockPrisma.__maturityPayments.push({
+      id: "mpay-wave1",
+      settlementId: "settle-1",
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "PENDING",
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 30 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // baseline = persisted 25 + already-paid 10 = 35; current 55 → wave-2 owed 20
+    // ($2000c). remaining reservation 0 + $5.00 free = $5.00 usable → short $15.00.
+    expect(result.settlement.status).toBe("HELD");
+    expect(result.payments).toEqual([]);
+    expect(result.held).toEqual({
+      owedCents: 2_000,
+      availableCents: 500,
+      shortfallCents: 1_500,
+      reason: "INSUFFICIENT",
+    });
+    // The coherence invariant this test exists for — reported halves reconcile to
+    // the wave's owed, by construction of evaluateMaturityWaveGate's HELD branch.
+    expect(result.held!.availableCents + result.held!.shortfallCents).toBe(
+      result.held!.owedCents,
+    );
+
+    // Zero money moved: the grow CAS throws BEFORE touching the account or the
+    // reservation, so both are byte-identical to their pre-wave state.
+    expect(mockPrisma.__escrowAccounts[0].availableCents).toBe(500);
+    expect(mockPrisma.__escrowAccounts[0].reservedCents).toBe(0);
+    expect(mockPrisma.__escrowMaturityReservations[0].amountCents).toBe(1_000);
+    expect(mockPrisma.__escrowMaturityReservations[0].status).toBe("CONSUMED");
+    expect(mockPrisma.__escrowLedgerEntries).toHaveLength(1); // no wave-2 draw
+    expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        severity: "WARN",
+        code: "MATURITY_SETTLEMENT_HELD",
+        entityId: "pc-mat-1",
+        context: expect.objectContaining({
+          owedCents: 2_000,
+          availableCents: 500,
+          shortfallCents: 1_500,
+          reason: "INSUFFICIENT",
+        }),
+      }),
+    );
+  });
+
   it("escrow-enabled brand, short balance: HELD, zero payments, zero money moved, alert fired with the exact shortfall", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       brandPayoutMethod: "STRIPE_CONNECT",

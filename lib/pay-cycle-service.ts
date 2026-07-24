@@ -2052,6 +2052,89 @@ export interface MaturitySettlementDelta {
 }
 
 /**
+ * PURE per-creator reduction shared by {@link computeMaturitySettlementDelta}
+ * (the INCREMENTAL wave delta) and {@link computeMaturitySettlementOwedCents}
+ * (the settlement's TOTAL owed relative to its close baseline). ONE formula,
+ * two callers — passing an EMPTY `paidByCreator` makes `paidSoFar` 0 for every
+ * creator, so the result collapses to Σ_creator max(0, current − persisted):
+ * the whole owed. Passing the real non-FAILED-payments map nets those out for
+ * the incremental delta. Extracted (round 1, M1) so the PATCH re-arm guard's
+ * "owed" can NEVER fork from the engine's — same ROUND_HALF_UP cents rounding,
+ * same per-creator floor-at-0, same persisted∪current∪paid creator-union
+ * fencepost, by construction.
+ */
+function reduceMaturityDeltaEntries(
+  persistedByCreator: Map<string, Prisma.Decimal>,
+  current: Map<string, ComputedPayCycleEntry>,
+  paidByCreator: Map<string, Prisma.Decimal>,
+): MaturitySettlementDelta {
+  const allCreatorIds = new Set<string>([
+    ...persistedByCreator.keys(),
+    ...current.keys(),
+    ...paidByCreator.keys(),
+  ]);
+
+  const entries: MaturitySettlementDeltaEntry[] = [];
+  let totalDeltaCents = 0;
+  for (const creatorId of allCreatorIds) {
+    const persistedTotal = persistedByCreator.get(creatorId) ?? new Prisma.Decimal(0);
+    const paidSoFar = paidByCreator.get(creatorId) ?? new Prisma.Decimal(0);
+    const currentTotal = current.get(creatorId)?.totalPay ?? new Prisma.Decimal(0);
+    const rawDeltaCents = currentTotal
+      .minus(persistedTotal)
+      .minus(paidSoFar)
+      .mul(100)
+      .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+      .toNumber();
+    const deltaCents = Math.max(0, rawDeltaCents);
+    if (deltaCents > 0) {
+      entries.push({ creatorId, deltaCents });
+      totalDeltaCents += deltaCents;
+    }
+  }
+
+  entries.sort((a, b) =>
+    a.creatorId < b.creatorId ? -1 : a.creatorId > b.creatorId ? 1 : 0,
+  );
+
+  return { entries, totalDeltaCents };
+}
+
+/**
+ * Shared input load for the delta and the owed-total guard: the PERSISTED
+ * close-time `PayCycleEntry.totalPay` per creator, plus the CURRENT recomputed
+ * totals (via `computePayCycleEntryValues`, UNMODIFIED). Both callers read the
+ * exact same two sources through the same `db`/`tx`, so the guard's baseline can
+ * never drift from the wave's.
+ */
+async function loadMaturitySettlementBaselines(
+  payCycleId: string,
+  db: Prisma.TransactionClient,
+): Promise<{
+  persistedByCreator: Map<string, Prisma.Decimal>;
+  current: Map<string, ComputedPayCycleEntry>;
+}> {
+  const [persisted, current] = await Promise.all([
+    db.payCycleEntry.findMany({
+      where: { payCycleId },
+      select: { creatorId: true, totalPay: true },
+    }),
+    computePayCycleEntryValues(payCycleId, db),
+  ]);
+
+  const persistedByCreator = new Map<string, Prisma.Decimal>(
+    persisted
+      .filter(
+        (e): e is { creatorId: string; totalPay: Prisma.Decimal } =>
+          e.creatorId !== null,
+      )
+      .map((e) => [e.creatorId, e.totalPay]),
+  );
+
+  return { persistedByCreator, current };
+}
+
+/**
  * Pay stack 3 (cycle payout maturity window) — the settlement track's
  * compute core. For an ALREADY-CLOSED pay cycle, re-derives each creator's
  * CURRENT owed total by calling `computePayCycleEntryValues` UNMODIFIED (the
@@ -2101,26 +2184,13 @@ export async function computeMaturitySettlementDelta(
   payCycleId: string,
   db: Prisma.TransactionClient = prisma,
 ): Promise<MaturitySettlementDelta> {
-  const [persisted, current, settlement] = await Promise.all([
-    db.payCycleEntry.findMany({
-      where: { payCycleId },
-      select: { creatorId: true, totalPay: true },
-    }),
-    computePayCycleEntryValues(payCycleId, db),
+  const [{ persistedByCreator, current }, settlement] = await Promise.all([
+    loadMaturitySettlementBaselines(payCycleId, db),
     db.payCycleMaturitySettlement.findUnique({
       where: { payCycleId },
       select: { id: true },
     }),
   ]);
-
-  const persistedByCreator = new Map<string, Prisma.Decimal>(
-    persisted
-      .filter(
-        (e): e is { creatorId: string; totalPay: Prisma.Decimal } =>
-          e.creatorId !== null,
-      )
-      .map((e) => [e.creatorId, e.totalPay]),
-  );
 
   // Rolling settlement — the baseline per creator is NOT just the close-time
   // PayCycleEntry.totalPay: it is that PLUS every non-FAILED maturity top-up
@@ -2144,36 +2214,41 @@ export async function computeMaturitySettlementDelta(
     paidByCreator.set(p.creatorId, running.plus(p.amount));
   }
 
-  const allCreatorIds = new Set<string>([
-    ...persistedByCreator.keys(),
-    ...current.keys(),
-    ...paidByCreator.keys(),
-  ]);
+  return reduceMaturityDeltaEntries(persistedByCreator, current, paidByCreator);
+}
 
-  const entries: MaturitySettlementDeltaEntry[] = [];
-  let totalDeltaCents = 0;
-  for (const creatorId of allCreatorIds) {
-    const persistedTotal = persistedByCreator.get(creatorId) ?? new Prisma.Decimal(0);
-    const paidSoFar = paidByCreator.get(creatorId) ?? new Prisma.Decimal(0);
-    const currentTotal = current.get(creatorId)?.totalPay ?? new Prisma.Decimal(0);
-    const rawDeltaCents = currentTotal
-      .minus(persistedTotal)
-      .minus(paidSoFar)
-      .mul(100)
-      .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
-      .toNumber();
-    const deltaCents = Math.max(0, rawDeltaCents);
-    if (deltaCents > 0) {
-      entries.push({ creatorId, deltaCents });
-      totalDeltaCents += deltaCents;
-    }
-  }
-
-  entries.sort((a, b) =>
-    a.creatorId < b.creatorId ? -1 : a.creatorId > b.creatorId ? 1 : 0,
+/**
+ * Round 1 (M1) — the settlement's TOTAL owed relative to its close baseline:
+ * Σ_creator max(0, currentTotal − persistedTotal), in whole cents, computed
+ * from the SAME two reads ({@link loadMaturitySettlementBaselines}) and the
+ * SAME per-creator formula ({@link reduceMaturityDeltaEntries} with an EMPTY
+ * paidByCreator) as {@link computeMaturitySettlementDelta} — so it can never
+ * fork from the engine's math. Unlike the incremental wave delta, this does
+ * NOT net out prior payments: it is the fixed CEILING the PATCH re-arm route
+ * (app/api/brand/maturity-payments/[id]) checks the settlement's LIVE
+ * (non-FAILED) payment total against, enforcing the single-owner invariant
+ *
+ *   Σ(amountCents of non-FAILED payments for this settlement, INCLUDING the
+ *     row being re-armed) ≤ owed
+ *
+ * so a FAILED top-up whose amount a later settlement wave has already re-minted
+ * as a fresh PENDING row cannot ALSO be re-armed into a second live row for the
+ * same owed cents (the latent double-pay M1 flags). PURE — reads only; pass a
+ * `tx` to read inside the guard's boundary-locked transaction.
+ */
+export async function computeMaturitySettlementOwedCents(
+  payCycleId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<number> {
+  const { persistedByCreator, current } = await loadMaturitySettlementBaselines(
+    payCycleId,
+    db,
   );
-
-  return { entries, totalDeltaCents };
+  return reduceMaturityDeltaEntries(
+    persistedByCreator,
+    current,
+    new Map<string, Prisma.Decimal>(),
+  ).totalDeltaCents;
 }
 
 export class MaturitySettlementNotFoundError extends Error {

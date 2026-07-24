@@ -11,7 +11,7 @@
  *     through the atomic-claim dispatch route, never a manual hand-flip.
  *   - No APPROVED lane — maturity payments are dispatched straight from PENDING.
  *
- * Two invariants protect the money path:
+ * Three invariants protect the money path:
  *   1. FORWARD-ONLY status CAS: the flip is an `updateMany` guarded on
  *      `status = "FAILED"`, so a SENT/PENDING row (or a row that changed under a
  *      concurrent request) matches 0 rows → 409. A SENT row can NEVER be flipped
@@ -22,6 +22,38 @@
  *      changed — so a failed payout cannot be re-armed toward a destination that
  *      was edited while the row sat FAILED. The fingerprint itself is LEFT frozen
  *      (never cleared), so the subsequent dispatch also verifies (not refreezes).
+ *   3. RE-ARM OVER-COMMIT GUARD (round 1, M1 — single-owner rule): the settlement
+ *      WAVES own re-attempts of a failed top-up. A FAILED row is excluded from the
+ *      engine's baseline (`computeMaturitySettlementDelta`) BY DESIGN, so the next
+ *      wave RE-MINTS its amount as a fresh PENDING row. Re-arming the FAILED row on
+ *      top of that re-mint would leave TWO live rows for the same owed cents →
+ *      double-pay once dispatch is wired (and could grow the escrow reservation
+ *      twice). So this route FAILS CLOSED: before flipping FAILED→PENDING it checks
+ *      that after the re-arm the settlement's live (non-FAILED) payment total would
+ *      not exceed what the settlement is owed (`computeMaturitySettlementOwedCents`,
+ *      the engine's OWN math — same reads, same per-creator formula, so the ceiling
+ *      can never fork from the delta). If it would over-commit → 409; the row stays
+ *      FAILED and the waves alone re-cover the amount.
+ *
+ *      RACE-SAFETY: every mint of a PayCycleMaturityPayment goes through exactly ONE
+ *      writer — `settleCycleMaturity` (reached from `settleMaturityOnClose` on the
+ *      next cycle close, and from the brand's manual confirm route; the nightly
+ *      `sweepMaturitySettlements` only flips settlement STATUS and never mints). That
+ *      writer takes `acquirePayCycleBoundaryLock(tx, campaignId)` as the first
+ *      statement of its transaction, so this guard takes the SAME per-campaign
+ *      advisory lock, on the SAME campaign, and does the owed recompute + live-total
+ *      sum + the flip inside ONE transaction under it. A concurrent wave mint (or a
+ *      concurrent re-arm of a SECOND failed row on the same settlement) is therefore
+ *      serialised: whichever takes the lock first defines the state the other reads,
+ *      and the loser can never over-commit.
+ *
+ *      ACCEPTED RESIDUAL (coordinator-specified shape): the ceiling is compared in
+ *      AGGREGATE across the settlement, not per creator. If one creator's current
+ *      total REGRESSES to at/below its close baseline after a wave already minted for
+ *      them, their stale FAILED row can still be re-armed against headroom that
+ *      belongs to a DIFFERENT creator who is genuinely still owed. Tightening this
+ *      means scoping both halves to `locked.creatorId` (the engine's per-creator delta
+ *      entry vs that creator's live rows) — a policy change beyond this round's brief.
  *
  * Escrow reservation state is intentionally untouched here: a definitive
  * escrow-backed failure already reopened the reservation (via the reversal
@@ -29,6 +61,7 @@
  * there. The PATCH only moves the payment row.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
@@ -37,6 +70,8 @@ import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
+import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { computeMaturitySettlementOwedCents } from "@/lib/pay-cycle-service";
 
 const patchSchema = z.object({
   // Recovery-only: PENDING is the sole legal target on this route.
@@ -97,6 +132,15 @@ export async function PATCH(
       creatorId: true,
       status: true,
       recipientFingerprint: true,
+      // Round 1 (M1): the origin pay cycle + campaign the over-commit guard needs
+      // — payCycleId to recompute the settlement's owed ceiling, campaignId to
+      // take the SAME boundary lock the settlement waves mint under.
+      settlement: {
+        select: {
+          payCycleId: true,
+          payCycle: { select: { campaignId: true } },
+        },
+      },
     },
   });
   if (!existing) {
@@ -166,12 +210,82 @@ export async function PATCH(
     }
   }
 
-  // ── FORWARD-ONLY recovery CAS: FAILED → PENDING only ───────────────────────
-  const recovered = await prisma.payCycleMaturityPayment.updateMany({
-    where: { id, brandId: brandId!, status: "FAILED" },
-    data: { status: "PENDING", failureReason: null },
-  });
-  if (recovered.count === 0) {
+  // ── RE-ARM OVER-COMMIT GUARD + FORWARD-ONLY recovery CAS (round 1, M1) ──────
+  // Single-owner rule (see invariant 3 in the module doc): the settlement waves
+  // own re-attempts of a failed top-up, so re-arming a FAILED row is legal ONLY
+  // while it would not push the settlement's live (non-FAILED) payment total
+  // over what the settlement is owed. The owed recompute, the live-total sum and
+  // the FAILED→PENDING flip all run inside ONE transaction under the SAME
+  // per-campaign boundary advisory lock the waves take
+  // (`acquirePayCycleBoundaryLock`) — so a concurrent wave mint is serialised
+  // against this guard: whichever grabs the lock first defines the state the
+  // other reads, and the loser can never over-commit.
+  const payCycleId = existing.settlement.payCycleId;
+  const campaignId = existing.settlement.payCycle.campaignId;
+
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      await acquirePayCycleBoundaryLock(tx, campaignId);
+
+      // Re-read FRESH under the lock — a concurrent dispatch could have moved
+      // this row out of FAILED, or a wave could have minted alongside it, since
+      // the pre-lock reads above.
+      const locked = await tx.payCycleMaturityPayment.findFirst({
+        where: { id, brandId: brandId! },
+        select: { status: true, settlementId: true, amount: true },
+      });
+      if (!locked) return { kind: "notfound" as const };
+      if (locked.status !== "FAILED") return { kind: "not_failed" as const };
+
+      const owedCents = await computeMaturitySettlementOwedCents(payCycleId, tx);
+      const liveRows = await tx.payCycleMaturityPayment.findMany({
+        where: { settlementId: locked.settlementId, status: { not: "FAILED" } },
+        select: { amount: true },
+      });
+      // Σ non-FAILED amounts, INCLUDING this row as if it were re-armed. Stay in
+      // Decimal to the last step (money columns are Decimal(12,2)); only the
+      // whole-cent projection collapses to a number for the ≤ owed compare,
+      // rounded the SAME way the engine rounds its per-creator delta.
+      let projected = new Prisma.Decimal(locked.amount);
+      for (const row of liveRows) projected = projected.plus(row.amount);
+      const projectedCents = projected
+        .mul(100)
+        .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+        .toNumber();
+      if (projectedCents > owedCents) {
+        return { kind: "over_commit" as const, owedCents, projectedCents };
+      }
+
+      const recovered = await tx.payCycleMaturityPayment.updateMany({
+        where: { id, brandId: brandId!, status: "FAILED" },
+        data: { status: "PENDING", failureReason: null },
+      });
+      // The CAS still backstops the status re-read above against a same-lock race
+      // (belt-and-suspenders — the lock already serialises us).
+      if (recovered.count === 0) return { kind: "not_failed" as const };
+      return { kind: "ok" as const };
+    },
+    { timeout: 30_000, maxWait: 5_000 },
+  );
+
+  if (outcome.kind === "notfound") {
+    return NextResponse.json({ error: "Maturity payment not found" }, { status: 404 });
+  }
+  if (outcome.kind === "over_commit") {
+    return NextResponse.json(
+      {
+        error:
+          "This maturity payment cannot be re-armed — its amount was already re-covered " +
+          "by a later settlement wave, so re-arming it would over-commit the settlement " +
+          "and pay the same top-up twice. The settlement waves own re-attempts of a failed " +
+          "top-up; there is nothing left for this row to pay.",
+        owedCents: outcome.owedCents,
+        liveTotalCents: outcome.projectedCents,
+      },
+      { status: 409 },
+    );
+  }
+  if (outcome.kind === "not_failed") {
     return NextResponse.json(
       {
         error:
