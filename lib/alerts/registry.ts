@@ -96,6 +96,21 @@ export const ALERT_SOURCES = {
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
   API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
+  // Escrow epic (U6) — the admin break-glass manual ledger adjustment tool
+  // (POST /api/admin/escrow/[brandId]/adjust). Every successful adjustment
+  // files an alert here (not just failures) — spec §4.4 requires "every
+  // adjustment alerts + is logged", since this is the one path that can move
+  // an escrow balance without a Stripe/Wise/PayPal event behind it.
+  API_ADMIN_ESCROW_ADJUST: "api/admin/escrow/[brandId]/adjust",
+  // U6 fast-follow (H12) — the second-approver workflow. An APPROVED
+  // proposal alerts through the SAME code as a direct adjustment
+  // (ESCROW_MANUAL_ADJUSTMENT, below) since it results in the exact same
+  // kind of ledger write; this source distinguishes "came from a proposal"
+  // in the alert feed's source column.
+  API_ADMIN_ESCROW_PROPOSAL_APPROVE: "api/admin/escrow/proposals/[proposalId]/approve",
+  // Freeze/unfreeze admin actions (drill-in page).
+  API_ADMIN_ESCROW_FREEZE: "api/admin/escrow/[brandId]/freeze",
+  API_ADMIN_ESCROW_UNFREEZE: "api/admin/escrow/[brandId]/unfreeze",
   // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
   // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
   // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
@@ -529,6 +544,16 @@ export const ALERT_CODES = {
   // so a still-existing OPEN row past the threshold is the observable signal).
   // WARN — informational, no money moved.
   ESCROW_RESERVATION_STALE: "ESCROW_RESERVATION_STALE",
+  // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
+  // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
+  // Always recorded (WARN — audited-but-expected, not a failure) so every
+  // out-of-band balance change is visible in the alert feed with its actor,
+  // amount, and reason. `context` carries { adminUserId, brandId,
+  // amountCents, reason, ledgerEntryId }.
+  ESCROW_MANUAL_ADJUSTMENT: "ESCROW_MANUAL_ADJUSTMENT",
+  // U6 fast-follow (H12) — an account's FROZEN/ACTIVE status flipped via the
+  // admin drill-in. `context` carries { adminUserId, brandId, reason }.
+  ESCROW_ACCOUNT_FREEZE_TOGGLED: "ESCROW_ACCOUNT_FREEZE_TOGGLED",
   // Escrow epic U2 (deposit lifecycle) — see the ALERT_SOURCES.API_BRAND_ESCROW_DEPOSIT
   // comment above for why these are added outside the spec's nominal U6 ownership
   // of this file. Names match spec §4.5 exactly.
