@@ -117,16 +117,6 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     ultra: "Custom",
   },
   {
-    // Warm-up is exclusively part of the managed Ultra tier (owner directive
-    // 2026-07-01) — no self-serve plan includes it, so only Ultra is ✓.
-    feature: "Auto warm-up (Ultra only)",
-    name: "Auto warm-up (Ultra only)",
-    free: false,
-    pro: false,
-    max: false,
-    ultra: true,
-  },
-  {
     feature: "Google Drive batch auto-import",
     name: "Google Drive batch auto-import",
     free: false,
