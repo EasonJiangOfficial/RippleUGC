@@ -37,8 +37,10 @@ vi.mock("@/lib/admin-auth", () => ({
 
 // ─── Post-tx side effects ────────────────────────────────────────────────────
 const syncBrandInspirationMock = vi.hoisted(() => vi.fn());
+const syncGroupInspirationMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/brand-inspiration", () => ({
   syncBrandInspirationForCreator: (...a: unknown[]) => syncBrandInspirationMock(...a),
+  syncGroupInspirationForCreator: (...a: unknown[]) => syncGroupInspirationMock(...a),
 }));
 
 const stampNicheMock = vi.hoisted(() => vi.fn());
@@ -76,7 +78,26 @@ const cfg = vi.hoisted(() => ({
   nameClashOwners: new Set<string>(),
   // per-replica emptiness: replicaId -> { accounts, posts }
   replicaCounts: {} as Record<string, { accounts: number; posts: number }>,
+  // OTHER active campaign rows the owners hold, matched against the ACTUAL
+  // where clause the route builds (top-level brandId scope + each OR branch)
+  // rather than a coarse "this owner is in the target" flag. This is what lets
+  // a test prove WHICH branch matched — specifically that the legacy
+  // same-name/unlinked branch does NOT fire on a standalone target, where
+  // `brandId: null` would otherwise match every ungrouped campaign.
+  otherRows: [] as {
+    userId: string;
+    masterCampaignId: string | null;
+    name: string;
+    brandId: string | null;
+  }[],
 }));
+
+type ExistingWhere = {
+  userId: string;
+  brandId?: string | null;
+  name?: string;
+  OR?: { masterCampaignId: string | null; name?: string }[];
+};
 
 // root client spies
 const rootFindUnique = vi.hoisted(() => vi.fn());
@@ -200,14 +221,35 @@ beforeEach(() => {
     if (where.id === cfg.targetId) return cfg.target;
     return null;
   });
+  cfg.otherRows = [];
+
   txFindMany.mockImplementation(async () => cfg.replicas);
-  txFindFirst.mockImplementation(
-    async ({ where }: { where: { userId: string; OR?: unknown; name?: string } }) => {
-      // existingInTarget scan (carries an OR + brandId); nameClash scan (carries name, no OR).
-      if (where.OR) return cfg.ownersInTarget.has(where.userId) ? { id: `exist-${where.userId}` } : null;
-      return cfg.nameClashOwners.has(where.userId) ? { id: `clash-${where.userId}` } : null;
-    },
-  );
+  txFindFirst.mockImplementation(async ({ where }: { where: ExistingWhere }) => {
+    // existingInTarget scan (carries an OR + brandId); nameClash scan (carries
+    // name, no OR — and NO brandId scope).
+    if (where.OR) {
+      if (cfg.ownersInTarget.has(where.userId)) return { id: `exist-${where.userId}` };
+      // Row-faithful pass: the top-level brandId scope must match AND at least
+      // one OR branch must match. Branch 1 is { masterCampaignId } only;
+      // branch 2 additionally carries `name`.
+      const hit = cfg.otherRows.find(
+        (r) =>
+          r.userId === where.userId &&
+          r.brandId === (where.brandId ?? null) &&
+          where.OR!.some((b) =>
+            b.name !== undefined
+              ? b.masterCampaignId === r.masterCampaignId && b.name === r.name
+              : b.masterCampaignId === r.masterCampaignId,
+          ),
+      );
+      return hit ? { id: `exist-row-${hit.userId}` } : null;
+    }
+    if (cfg.nameClashOwners.has(where.userId)) return { id: `clash-${where.userId}` };
+    const clash = cfg.otherRows.find(
+      (r) => r.userId === where.userId && r.name === where.name,
+    );
+    return clash ? { id: `clash-row-${clash.userId}` } : null;
+  });
   txAccountCount.mockImplementation(
     async ({ where }: { where: { campaignId: string } }) =>
       cfg.replicaCounts[where.campaignId]?.accounts ?? 0,
@@ -220,8 +262,17 @@ beforeEach(() => {
   txMembershipUpsert.mockResolvedValue({});
   rootMembershipUpsert.mockResolvedValue({});
   syncBrandInspirationMock.mockResolvedValue(undefined);
+  syncGroupInspirationMock.mockResolvedValue(undefined);
   stampNicheMock.mockResolvedValue(undefined);
 });
+
+// The `where` the route handed to the existingInTarget scan for a given owner —
+// lets a test assert the QUERY SHAPE (which OR branches were even offered to
+// the database), not just the outcome.
+const existingScanFor = (userId: string): ExistingWhere | undefined =>
+  (txFindFirst.mock.calls as [{ where: ExistingWhere }][])
+    .map((c) => c[0].where)
+    .find((w) => w.OR !== undefined && w.userId === userId);
 
 describe("POST /api/admin/campaigns/[id]/absorb — happy path (1)", () => {
   it("re-points both replicas with the EXACT brand/master/name/logo payload, upserts membership, archives source", async () => {
@@ -655,7 +706,7 @@ describe("POST /api/admin/campaigns/[id]/absorb — standalone TARGET accepted (
     cfg.target = { ...TARGET, brandId: null }; // standalone: isMaster true, brandId null
   });
 
-  it("standalone source → standalone target: 200, re-points with brandId:null, NO membership/inspiration/niche side effects, source archived (reversible: soft-archive, not deleted)", async () => {
+  it("standalone source → standalone target: 200, re-points with brandId:null, NO membership and NO BRAND inspiration, source archived (reversible: soft-archive, not deleted)", async () => {
     const res = await call({ targetMasterId: "tgt-1" });
     expect(res.status).toBe(200);
     const json = await res.json();
@@ -685,9 +736,10 @@ describe("POST /api/admin/campaigns/[id]/absorb — standalone TARGET accepted (
     // No brand to join — membership upsert never fires (guarded on targetBrandId).
     expect(txMembershipUpsert).not.toHaveBeenCalled();
     expect(rootMembershipUpsert).not.toHaveBeenCalled();
-    // Same guard covers the inspiration/niche best-effort side effects.
+    // Same guard covers the BRAND-scoped inspiration sync — but NOT the
+    // group-scoped one or the niche stamp, which a standalone target does get
+    // (see the "standalone-target side effects" block below).
     expect(syncBrandInspirationMock).not.toHaveBeenCalled();
-    expect(stampNicheMock).not.toHaveBeenCalled();
 
     // REVERSIBILITY: the source row is soft-archived (archivedAt +
     // archiveReason), never deleted — identical mechanics to the
@@ -732,5 +784,241 @@ describe("POST /api/admin/campaigns/[id]/absorb — standalone TARGET accepted (
     expect(txMembershipUpsert).not.toHaveBeenCalled();
     expect(rootMembershipUpsert).not.toHaveBeenCalled();
     expect(txMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── M2: the legacy same-name duplicate fallback must NOT apply to a
+// STANDALONE target. On a brand-linked target the sibling `brandId: <brand>`
+// scopes that OR branch narrowly. On a standalone target targetBrandId is
+// null, and `brandId: null` is the DEFAULT state of every ungrouped creator
+// campaign — so the branch would match ANY active ungrouped campaign of the
+// owner that merely shares the target master's NAME, soft-archiving an
+// unrelated campaign as ABSORBED_DUPLICATE (reported as `archivedEmpty`, i.e.
+// "cleaned up a duplicate") while its owner never joins the target.
+describe("POST /api/admin/campaigns/[id]/absorb — same-name fallback is brand-linked-only (M2)", () => {
+  it("standalone target: an owner's UNRELATED ungrouped campaign with the SAME NAME does NOT make the replica a duplicate — it is re-pointed, keeping its own name via the nameClash path", async () => {
+    cfg.target = { ...TARGET, brandId: null }; // standalone target, name "Axle Platform"
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r })); // creator-a / rep-a only
+    // creator-a happens to own a totally unrelated ACTIVE, UNGROUPED campaign
+    // that is also called "Axle Platform" — brandId null and masterCampaignId
+    // null, the default state of every ungrouped creator campaign.
+    cfg.otherRows = [
+      {
+        userId: "creator-a",
+        masterCampaignId: null,
+        name: "Axle Platform",
+        brandId: null,
+      },
+    ];
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    // The creator JOINS the target — not archived, not dropped.
+    expect(json.absorbed).toBe(1);
+    expect(json.archivedEmpty).toBe(0);
+    expect(json.skipped).toEqual([]);
+    expect(archiveOf("rep-a")).toBeUndefined();
+
+    // Re-pointed, and the name collision is handled by the path DESIGNED for
+    // it (keep your own name) rather than being pre-empted by the archive.
+    expect(repointOf("rep-a")![0].data).toEqual({
+      masterCampaignId: "tgt-1",
+      brandId: null,
+      name: "Axle", // kept its own — target.name is taken by the unrelated row
+      logo: "logo-abc",
+    });
+    expect(json.keptName).toEqual([{ campaignId: "rep-a", ownerName: "Creator A" }]);
+  });
+
+  it("standalone target: the duplicate scan offers the database ONLY the masterCampaignId branch — the same-name branch is absent", async () => {
+    cfg.target = { ...TARGET, brandId: null };
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r }));
+
+    await call({ targetMasterId: "tgt-1" });
+
+    const where = existingScanFor("creator-a")!;
+    expect(where.brandId).toBeNull();
+    expect(where.OR).toEqual([{ masterCampaignId: "tgt-1" }]);
+  });
+
+  it("standalone target: a REAL duplicate (owner already LINKED to the target master) is still detected and archived when empty", async () => {
+    cfg.target = { ...TARGET, brandId: null };
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r }));
+    cfg.replicaCounts = { "rep-a": { accounts: 0, posts: 0 } };
+    // Branch 1 material: an active row already pointing at the target master.
+    cfg.otherRows = [
+      {
+        userId: "creator-a",
+        masterCampaignId: "tgt-1",
+        name: "Whatever Else",
+        brandId: null,
+      },
+    ];
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.absorbed).toBe(0);
+    expect(json.archivedEmpty).toBe(1);
+    expect(repointOf("rep-a")).toBeUndefined();
+    expect(archiveOf("rep-a")![0].data.archiveReason).toBe("ABSORBED_DUPLICATE");
+  });
+
+  it("BRAND-LINKED target: behavior unchanged — the same-name/unlinked branch is still sent AND still archives a legacy empty duplicate under that brand", async () => {
+    // Default TARGET: brandId "brand-1", name "Axle Platform".
+    cfg.replicas = [REPLICAS[0]].map((r) => ({ ...r }));
+    cfg.replicaCounts = { "rep-a": { accounts: 0, posts: 0 } };
+    // The legacy shape this fallback exists for: a row already under the
+    // brand, same name as the master, but never linked by masterCampaignId.
+    cfg.otherRows = [
+      {
+        userId: "creator-a",
+        masterCampaignId: null,
+        name: "Axle Platform",
+        brandId: "brand-1",
+      },
+    ];
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    // The query shape is byte-identical to before this change: BOTH branches.
+    const where = existingScanFor("creator-a")!;
+    expect(where.brandId).toBe("brand-1");
+    expect(where.OR).toEqual([
+      { masterCampaignId: "tgt-1" },
+      { masterCampaignId: null, name: "Axle Platform" },
+    ]);
+
+    // ...and it still resolves as a duplicate, archived because it is empty.
+    expect(json.absorbed).toBe(0);
+    expect(json.archivedEmpty).toBe(1);
+    expect(repointOf("rep-a")).toBeUndefined();
+    expect(archiveOf("rep-a")![0].data.archiveReason).toBe("ABSORBED_DUPLICATE");
+  });
+});
+
+// ─── M1: a standalone target must still get its post-tx side effects. The
+// canonical lifecycle (lib/campaign/join-campaign.ts) runs the GROUP-scoped
+// inspiration sync in its brandless branch and stamps the niche on both
+// shapes. Group inspiration self-heals at the 04:00 reconcile; the niche stamp
+// has NO reconcile job, so a creator skipped here whose accounts are already
+// connected keeps popularNicheId null permanently.
+describe("POST /api/admin/campaigns/[id]/absorb — standalone-target side effects (M1)", () => {
+  beforeEach(() => {
+    cfg.target = { ...TARGET, brandId: null }; // standalone, nicheId "niche-1"
+  });
+
+  it("runs GROUP inspiration sync (never the brand one) for every re-pointed creator, keyed on the TARGET MASTER id", async () => {
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+
+    expect(syncGroupInspirationMock).toHaveBeenCalledTimes(2);
+    expect(syncGroupInspirationMock).toHaveBeenCalledWith("tgt-1", "creator-a");
+    expect(syncGroupInspirationMock).toHaveBeenCalledWith("tgt-1", "creator-b");
+    expect(syncBrandInspirationMock).not.toHaveBeenCalled();
+  });
+
+  it("stamps the niche for every re-pointed creator — the stamp is NOT brand-gated (no reconcile job would ever fix a miss)", async () => {
+    await call({ targetMasterId: "tgt-1" });
+
+    expect(stampNicheMock).toHaveBeenCalledTimes(2);
+    expect(stampNicheMock).toHaveBeenCalledWith("rep-a", "creator-a");
+    expect(stampNicheMock).toHaveBeenCalledWith("rep-b", "creator-b");
+  });
+
+  it("target without a niche → no stamp, but group inspiration still syncs", async () => {
+    cfg.target = { ...TARGET, brandId: null, nicheId: null };
+    await call({ targetMasterId: "tgt-1" });
+
+    expect(stampNicheMock).not.toHaveBeenCalled();
+    expect(syncGroupInspirationMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("side effects fire ONLY for re-pointed creators — never for archived/skipped duplicates", async () => {
+    cfg.ownersInTarget = new Set(["creator-b"]);
+    cfg.replicaCounts = { "rep-b": { accounts: 0, posts: 0 } }; // empty dup → archived
+
+    await call({ targetMasterId: "tgt-1" });
+
+    expect(syncGroupInspirationMock).toHaveBeenCalledTimes(1);
+    expect(syncGroupInspirationMock).toHaveBeenCalledWith("tgt-1", "creator-a");
+    expect(stampNicheMock).toHaveBeenCalledTimes(1);
+    expect(stampNicheMock).toHaveBeenCalledWith("rep-a", "creator-a");
+  });
+
+  it("a THROWING side effect never 500s an absorb that already committed", async () => {
+    syncGroupInspirationMock.mockRejectedValue(new Error("group inspiration blip"));
+    stampNicheMock.mockRejectedValue(new Error("niche stamp blip"));
+
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.absorbed).toBe(2);
+    expect(json.sourceArchived).toBe(true);
+  });
+
+  it("BRAND-LINKED target still uses the BRAND sync, never the group one", async () => {
+    cfg.target = { ...TARGET }; // brandId "brand-1"
+    await call({ targetMasterId: "tgt-1" });
+
+    expect(syncBrandInspirationMock).toHaveBeenCalledTimes(2);
+    expect(syncBrandInspirationMock).toHaveBeenCalledWith("brand-1", "creator-a");
+    expect(syncGroupInspirationMock).not.toHaveBeenCalled();
+    expect(stampNicheMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ─── m1: `isMaster` is required on BOTH target shapes. The brand-linked
+// branch used to check only (brandId !== null && userId === brandId), so a
+// brand-OWNED non-master row was accepted and written to while the error
+// string claimed "Target must be an active master campaign." It is reachable
+// from the UI: app/api/admin/campaigns/route.ts surfaces
+// `isMaster || (brandId !== null && userId === brandId)` as "masters".
+describe("POST /api/admin/campaigns/[id]/absorb — isMaster required on BOTH target shapes (m1)", () => {
+  function assertNoWrites() {
+    expect(txUpdate).not.toHaveBeenCalled();
+    expect(txMembershipUpsert).not.toHaveBeenCalled();
+    expect(rootMembershipUpsert).not.toHaveBeenCalled();
+    expect(txMock).not.toHaveBeenCalled();
+  }
+
+  it("brand-owned target (userId === brandId) with isMaster FALSE → 400, no writes", async () => {
+    cfg.target = { ...TARGET, isMaster: false }; // brandId "brand-1", userId "brand-1"
+    const res = await call({ targetMasterId: "tgt-1" });
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/Target must be an active master campaign/);
+    assertNoWrites();
+  });
+
+  it("brand-owned target with isMaster FALSE reached by a BRAND-LINKED source → 400, no writes", async () => {
+    cfg.sourceId = "src-2";
+    cfg.source = { ...SOURCE_BRANDED }; // same brand as target
+    cfg.target = { ...TARGET, isMaster: false };
+    const res = await call({ targetMasterId: "tgt-1" }, "src-2");
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/Target must be an active master campaign/);
+    assertNoWrites();
+  });
+
+  it("both shapes with isMaster TRUE are still accepted (the guard rejects only non-masters)", async () => {
+    expect((await call({ targetMasterId: "tgt-1" })).status).toBe(200);
+    vi.clearAllMocks();
+    // re-arm after clearAllMocks
+    requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
+    rootFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === cfg.sourceId ? cfg.source : where.id === cfg.targetId ? cfg.target : null,
+    );
+    txFindMany.mockImplementation(async () => cfg.replicas);
+    txFindFirst.mockResolvedValue(null);
+    txUpdate.mockResolvedValue({});
+    cfg.target = { ...TARGET, brandId: null };
+    expect((await call({ targetMasterId: "tgt-1" })).status).toBe(200);
   });
 });

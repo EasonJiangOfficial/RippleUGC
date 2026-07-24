@@ -565,6 +565,11 @@ export default function AdminCampaignsTab() {
           );
         }
         setGroupMsg(`Grouped ${body?.grouped ?? rows.length} campaigns into one master.`);
+        // Reset the target picker — it is shared by EVERY cluster row, so a
+        // sticky value silently folds the next, unrelated cluster into the
+        // master you picked for this one. Matches handleGroupSelected, which
+        // clears setSelectTargetMasterId on success.
+        setGroupTargetMasterId("");
         await load();
       } catch (err) {
         setGroupMsg(err instanceof Error ? err.message : "Grouping failed");
@@ -1188,47 +1193,63 @@ export default function AdminCampaignsTab() {
                     return (
                       <div className="pt-3 border-t border-themed space-y-2">
                         <label className={labelCls}>Absorb into another master</label>
-                        <p className="text-[11px] text-themed-muted">
-                          {m.brandId
-                            ? `Merge this brand master into another active master under the same brand ("${m.brandLabel}"): its `
-                            : "Fold this standalone master into another active master (brand-linked or standalone): its "}
-                          {m.creatorCount} creator{m.creatorCount === 1 ? "" : "s"} join the
-                          target directly (no join request), each re-pointed and
-                          renamed to the target campaign; empty duplicates and this master
-                          are archived.
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            aria-label="Absorb into master"
-                            value={absorbTargetId}
-                            onChange={(e) => setAbsorbTargetId(e.target.value)}
-                            className={inputCls("sm:w-72")}
-                          >
-                            <option value="">Select a master…</option>
-                            {absorbTargets.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name} · {t.brandLabel}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const t = absorbTargets.find((x) => x.id === absorbTargetId);
-                              if (t)
-                                void handleAbsorb(
-                                  m.id,
-                                  t.id,
-                                  `${t.name} · ${t.brandLabel}`,
-                                  m.brandId !== null,
-                                );
-                            }}
-                            disabled={!absorbTargetId || absorbing}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-white disabled:opacity-40 hover:bg-amber-500 transition-colors"
-                          >
-                            {absorbing ? "Absorbing…" : "Absorb"}
-                          </button>
-                        </div>
+                        {absorbTargets.length === 0 ? (
+                          // Dead end: the filter left nothing selectable. Say so
+                          // instead of rendering an enabled-looking picker with
+                          // only the placeholder option next to a permanently
+                          // disabled button, under copy promising a merge.
+                          <p className="text-[11px] text-themed-dim">
+                            {m.brandId
+                              ? `No eligible target — “${m.brandLabel}” has no other active master to merge this one into. A brand master can only absorb into another master under the same brand, so create or activate one first.`
+                              : "No eligible target — there is no other active master campaign to fold this one into. Create another master first."}
+                          </p>
+                        ) : (
+                          <>
+                            <p className="text-[11px] text-themed-muted">
+                              {m.brandId
+                                ? `Merge this brand master into another active master under the same brand ("${m.brandLabel}"): its `
+                                : "Fold this standalone master into another active master (brand-linked or standalone): its "}
+                              {m.creatorCount} creator{m.creatorCount === 1 ? "" : "s"} join
+                              the target directly (no join request), each re-pointed and
+                              renamed to the target campaign; empty duplicates and this
+                              master are archived.
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label="Absorb into master"
+                                value={absorbTargetId}
+                                onChange={(e) => setAbsorbTargetId(e.target.value)}
+                                className={inputCls("sm:w-72")}
+                              >
+                                <option value="">Select a master…</option>
+                                {absorbTargets.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name} · {t.brandLabel}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const t = absorbTargets.find(
+                                    (x) => x.id === absorbTargetId,
+                                  );
+                                  if (t)
+                                    void handleAbsorb(
+                                      m.id,
+                                      t.id,
+                                      `${t.name} · ${t.brandLabel}`,
+                                      m.brandId !== null,
+                                    );
+                                }}
+                                disabled={!absorbTargetId || absorbing}
+                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 text-white disabled:opacity-40 hover:bg-amber-500 transition-colors"
+                              >
+                                {absorbing ? "Absorbing…" : "Absorb"}
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     );
                   })()}
@@ -1415,11 +1436,17 @@ export default function AdminCampaignsTab() {
               <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
                 Group under master
               </span>
+              {/* Options are `${name} · ${brandLabel|Standalone}` and can run
+                  ~100 chars, which an unconstrained auto-width select expands
+                  to — pushing the row past the container and wrapping the
+                  color swatch away from its own label. max-w + truncate pins
+                  the width at every viewport; min-w-0 lets it actually shrink
+                  inside the flex row. */}
               <select
                 value={groupTargetMasterId}
                 onChange={(e) => setGroupTargetMasterId(e.target.value)}
                 aria-label="Group under master"
-                className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40"
+                className="min-w-0 max-w-[14rem] truncate rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/40 sm:max-w-xs"
               >
                 <option value="">New standalone master</option>
                 {masters.map((m) => (
@@ -1429,7 +1456,9 @@ export default function AdminCampaignsTab() {
                 ))}
               </select>
               {!groupTargetMasterId && (
-                <>
+                // Label + swatch travel together — wrapping them apart reads
+                // as an orphaned control.
+                <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
                     Default color
                   </span>
@@ -1441,7 +1470,7 @@ export default function AdminCampaignsTab() {
                     title="Default color for the new master campaign"
                     className="h-6 w-8 cursor-pointer rounded border border-themed bg-transparent p-0.5"
                   />
-                </>
+                </span>
               )}
               {groupMsg && (
                 <span

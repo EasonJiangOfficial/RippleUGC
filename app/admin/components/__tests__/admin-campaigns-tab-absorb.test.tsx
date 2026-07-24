@@ -403,3 +403,83 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
     expect(confirmText).toMatch(/same brand/);
   });
 });
+
+// ─── m5: no eligible target → say so, don't render a dead end ───────────────
+// The filter can legitimately leave nothing selectable (a lone master; a
+// brand-linked master that is its brand's only one). Rendering an
+// enabled-looking picker whose only option is the placeholder, beside a
+// permanently disabled button, under copy promising a merge, reads as broken.
+describe("AdminCampaignsTab — absorb picker with no eligible targets", () => {
+  function mockOnly(masters: unknown[], detailId: string) {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/admin/campaigns" && method === "GET") {
+        return jsonResponse({ masters, ungrouped: [], brands: [] });
+      }
+      if (url === "/api/admin/niches") return jsonResponse({ niches: [] });
+      if (url === `/api/admin/campaigns/${detailId}` && method === "GET") {
+        return jsonResponse(MASTER_DETAIL);
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    });
+  }
+
+  it("lone standalone master → empty-state copy instead of the picker and Absorb button", async () => {
+    mockOnly([STANDALONE], "src-1");
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getAllByText("Axle").length).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getAllByText("Axle")[0]);
+
+    // The section header still renders, so the admin knows the feature exists.
+    await waitFor(() => {
+      expect(screen.getByText("Absorb into another master")).toBeInTheDocument();
+    });
+    // ...but the dead-end controls are gone, replaced by an explanation.
+    expect(screen.queryByLabelText("Absorb into master")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Absorb" })).toBeNull();
+    expect(screen.getByText(/No eligible target/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/no other active master campaign to fold this one into/),
+    ).toBeInTheDocument();
+    // The copy promising a merge must NOT render when nothing can be merged.
+    expect(screen.queryByText(/Fold this standalone master into another/)).toBeNull();
+  });
+
+  it("brand master that is its brand's ONLY master → brand-specific empty-state copy", async () => {
+    // BRAND_MASTER_2 is brand-1's only master here; the other-brand master and
+    // the standalones are all filtered out for a brand-linked source.
+    mockOnly([BRAND_MASTER_2, OTHER_BRAND_MASTER, STANDALONE_TARGET_2], "src-2");
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getByText("axle - car health tracker")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("axle - car health tracker"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Absorb into another master")).toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText("Absorb into master")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Absorb" })).toBeNull();
+    // Names the brand and explains WHY nothing is offered (same-brand rule),
+    // so the admin doesn't read it as "absorb is broken".
+    const copy = screen.getByText(/No eligible target/);
+    expect(copy.textContent).toContain("Axle Co");
+    expect(copy.textContent).toMatch(/same brand/);
+  });
+
+  it("as soon as ONE eligible target exists the picker renders normally", async () => {
+    mockOnly([STANDALONE, STANDALONE_TARGET_2], "src-1");
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getAllByText("Axle").length).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getAllByText("Axle")[0]);
+
+    expect(await screen.findByLabelText("Absorb into master")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Absorb" })).toBeInTheDocument();
+    expect(screen.queryByText(/No eligible target/)).toBeNull();
+  });
+});

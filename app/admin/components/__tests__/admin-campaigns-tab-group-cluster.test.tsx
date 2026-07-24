@@ -229,6 +229,110 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
     expect(body).not.toHaveProperty("brandId");
   });
 
+  // ── m2: the picker is SHARED by every cluster row ────────────────────────
+  // A sticky target silently folds the NEXT, unrelated cluster into the master
+  // chosen for the previous one. The sibling surface already resets
+  // (setSelectTargetMasterId("") in handleGroupSelected).
+  it("resets the target picker after a successful group, so the next cluster does not inherit it", async () => {
+    const CLUSTER_B = [
+      { ...CLUSTERED[0], id: "camp-c", name: "Nova Fitness", owner: { id: "creator-e", label: "Creator E" } },
+      { ...CLUSTERED[1], id: "camp-d", name: "Nova Fitness", owner: { id: "creator-f", label: "Creator F" } },
+    ];
+    mockList([...CLUSTERED, ...CLUSTER_B]);
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getByText(/“Glow Skincare” × 2 creators/)).toBeInTheDocument();
+    });
+
+    const select = screen.getByLabelText("Group under master") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "tgt-brand" } });
+    expect(select.value).toBe("tgt-brand");
+
+    // Group the FIRST cluster into the chosen master.
+    fireEvent.click(screen.getAllByRole("button", { name: "Group into master" })[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Grouped 2 campaigns into one master\./)).toBeInTheDocument();
+    });
+
+    // The picker is back to "New standalone master" — the second cluster does
+    // NOT silently inherit the first cluster's target.
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Group under master") as HTMLSelectElement).value,
+      ).toBe("");
+    });
+
+    // Prove it at the wire: grouping the SECOND cluster now posts the
+    // new-standalone-master body, NOT targetMasterId: "tgt-brand".
+    const before = fetchMock.mock.calls.length;
+    fireEvent.click(screen.getAllByRole("button", { name: "Group into master" })[1]);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls
+          .slice(before)
+          .some(
+            ([input, init]) =>
+              String(input) === "/api/admin/campaigns/group" &&
+              (init as RequestInit | undefined)?.method === "POST",
+          ),
+      ).toBe(true);
+    });
+    const secondCall = fetchMock.mock.calls
+      .slice(before)
+      .find(
+        ([input, init]) =>
+          String(input) === "/api/admin/campaigns/group" &&
+          (init as RequestInit | undefined)?.method === "POST",
+      );
+    const body = JSON.parse((secondCall![1] as RequestInit).body as string);
+    expect(body).not.toHaveProperty("targetMasterId");
+    expect(body.masterName).toBe("Nova Fitness");
+  });
+
+  // ── m4: long option labels must not blow out the row ─────────────────────
+  // Options are `${name} · ${brandLabel|Standalone}` and can run ~100 chars.
+  // An unconstrained auto-width select stretches to fit, pushing "Default
+  // color" to the row edge and wrapping its swatch onto the next line,
+  // detached from the label.
+  it("constrains the picker width and keeps the color label + swatch in one non-wrapping group", async () => {
+    const LONG_NAME_MASTER = {
+      ...STANDALONE_MASTER,
+      id: "tgt-long",
+      name: "Aurora Borealis Collective Creator Partnership Program Q3 2026 Cohort Two",
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/admin/campaigns" && method === "GET") {
+        return jsonResponse({
+          masters: [BRAND_MASTER, STANDALONE_MASTER, LONG_NAME_MASTER],
+          ungrouped: CLUSTERED,
+          brands: [{ id: "brand-1", label: "Axle Co" }],
+        });
+      }
+      if (url === "/api/admin/niches") return jsonResponse({ niches: [] });
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    });
+    render(<AdminCampaignsTab />);
+    await waitFor(() => {
+      expect(screen.getByText(/“Glow Skincare” × 2 creators/)).toBeInTheDocument();
+    });
+
+    const select = screen.getByLabelText("Group under master") as HTMLSelectElement;
+    // A hard width ceiling + truncation, and min-w-0 so it can actually shrink
+    // inside the flex row rather than forcing the row wider than its container.
+    expect(select.className).toMatch(/max-w-/);
+    expect(select.className).toMatch(/\btruncate\b/);
+    expect(select.className).toMatch(/\bmin-w-0\b/);
+
+    // The color swatch and its label share ONE non-wrapping parent, so they can
+    // never be split across rows.
+    const swatch = screen.getByLabelText("Default master campaign color");
+    const group = swatch.parentElement!;
+    expect(group.className).toMatch(/whitespace-nowrap/);
+    expect(group.textContent).toContain("Default color");
+  });
+
   it("empty state: no similar-name cluster → the picker never renders, campaigns still list individually", async () => {
     mockList([SOLO, { ...SOLO, id: "camp-solo-2", name: "Totally Different", owner: { id: "creator-d", label: "Creator D" } }]);
     render(<AdminCampaignsTab />);

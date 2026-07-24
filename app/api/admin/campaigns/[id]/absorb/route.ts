@@ -50,14 +50,20 @@
  *      and open-join (POST /api/campaigns/joinable/[id]/join) flows both filter
  *      archivedAt: null, so archiving alone removes it from those paths.
  *
- * After the tx, for each RE-POINTED creator, ONLY when the target is
- * brand-linked (a standalone target has no brand-inspiration relationship to
- * sync — mirrors the group route's targetMasterId path): BrandMembership
- * upsert for target.brandId (so they're a member WITHOUT having to
- * request/join — "shouldnt have to request permission") + the group route's
- * best-effort side effects (syncBrandInspirationForCreator, campaign-niche
- * stamp). NO pay copy — absorbed creators keep their own pay lanes (group
- * route copyPay=false).
+ * After the tx, for each RE-POINTED creator (best-effort, never fatal),
+ * mirroring lib/campaign/join-campaign.ts's canonical lifecycle:
+ *   - brand-linked target → syncBrandInspirationForCreator(target.brandId).
+ *     (The BrandMembership upsert for target.brandId — so they're a member
+ *     WITHOUT having to request/join, "shouldnt have to request permission" —
+ *     happens INSIDE the tx, and is brand-only by nature.)
+ *   - standalone target → syncGroupInspirationForCreator(target.id), the
+ *     brandless analogue: mutual inspiration among the master's members.
+ *   - BOTH shapes → campaign-niche stamp (fill-if-null). Not brand-gated:
+ *     group inspiration is reconciled nightly but the niche stamp has NO
+ *     reconcile job, so a skipped creator with already-connected accounts
+ *     would stay popularNicheId null forever.
+ * NO pay copy — absorbed creators keep their own pay lanes (group route
+ * copyPay=false).
  *
  * Admin-only (requireAdmin). Plan: docs/plans/admin-campaigns-and-join.md.
  */
@@ -65,7 +71,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import {
+  syncBrandInspirationForCreator,
+  syncGroupInspirationForCreator,
+} from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 
 const schema = z.object({ targetMasterId: z.string().min(1) }).strict();
@@ -147,9 +156,15 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
   // Two valid target shapes: brand-linked (the master row lives ON the brand
-  // org — userId == brandId — with brandId set) OR standalone (isMaster true,
-  // brandId null — mirrors the /group route's targetMasterId acceptance).
-  const isBrandLinkedTarget = target.brandId !== null && target.userId === target.brandId;
+  // org — userId == brandId — with brandId set) OR standalone (brandId null —
+  // mirrors the /group route's targetMasterId acceptance). `isMaster` is
+  // required on BOTH: the brand-org shape alone does not make a row a master,
+  // and the admin campaigns list surfaces `isMaster || (brandId !== null &&
+  // userId === brandId)` as "masters", so a brand-owned NON-master row is
+  // reachable from the picker. Without this it was accepted and written to
+  // while the error string below claimed otherwise.
+  const isBrandLinkedTarget =
+    target.isMaster && target.brandId !== null && target.userId === target.brandId;
   const isStandaloneTarget = target.isMaster && target.brandId === null;
   if (!isBrandLinkedTarget && !isStandaloneTarget) {
     return NextResponse.json(
@@ -205,6 +220,20 @@ export async function POST(req: NextRequest, { params }: Params) {
       // Does this owner ALREADY have an active campaign under the TARGET master?
       // Exact masterCampaignId link OR the legacy same-name/unlinked fallback a
       // brand-linked master uses everywhere else (admin [id] route targeting).
+      //
+      // The legacy fallback is BRAND-LINKED TARGETS ONLY. On a brand-linked
+      // target the sibling `brandId: <brand>` narrows it to rows that already
+      // live under that brand — legacy replicas that predate masterCampaignId.
+      // On a STANDALONE target `targetBrandId` is null, and `brandId: null` is
+      // the DEFAULT state of every ungrouped creator campaign, so the fallback
+      // would match ANY active ungrouped campaign of this owner that merely
+      // shares the target master's name — an unrelated campaign, soft-archived
+      // as ABSORBED_DUPLICATE while its owner never joins the target (reported
+      // as `archivedEmpty`, which reads as "cleaned up a duplicate"). It also
+      // preempts the nameClash keep-your-own-name path below, which is the
+      // branch actually designed for that collision. Standalone masters only
+      // ever link by masterCampaignId, never by name, so branch 1 covers every
+      // real case there and branch 2 can only produce false positives.
       const existingInTarget = await tx.campaign.findFirst({
         where: {
           userId: replica.userId,
@@ -213,7 +242,9 @@ export async function POST(req: NextRequest, { params }: Params) {
           brandId: targetBrandId,
           OR: [
             { masterCampaignId: target.id },
-            { masterCampaignId: null, name: target.name },
+            ...(targetBrandId !== null
+              ? [{ masterCampaignId: null, name: target.name }]
+              : []),
           ],
         },
         select: { id: true },
@@ -303,24 +334,38 @@ export async function POST(req: NextRequest, { params }: Params) {
     return { absorbed, archivedEmpty, skipped, keptName, repointed };
   });
 
-  // Post-tx, per RE-POINTED creator — the group route's best-effort side
-  // effects ONLY (membership is committed in the tx above). Instant mutual
-  // inspiration (no lifecycle hook fires on a brandId write) + fill-if-null
-  // niche stamp; both swallowed + reconciled daily, so a hiccup never 500s an
-  // absorb that already committed. BRAND-LINKED TARGETS ONLY — a standalone
-  // target has no brand-inspiration relationship to sync (mirrors the
-  // /group route's targetMasterId path, which gates the identical loop the
-  // same way).
-  if (targetBrandId) {
-    for (const r of result.repointed) {
+  // Post-tx, per RE-POINTED creator — best-effort side effects (membership is
+  // already committed in the tx above). Instant inspiration sync (no lifecycle
+  // hook fires on a brandId/masterCampaignId write) + fill-if-null niche stamp;
+  // both swallowed, so a hiccup never 500s an absorb that already committed.
+  //
+  // BOTH target shapes get side effects — mirroring the canonical join
+  // lifecycle in lib/campaign/join-campaign.ts, which branches the inspiration
+  // sync on brand-vs-standalone and stamps the niche on both:
+  //   - brand-linked target → brand-wide sync (syncBrandInspirationForCreator)
+  //   - standalone target   → GROUP-scoped sync over the master's members
+  //     (syncGroupInspirationForCreator), the brandless analogue. Gating this
+  //     on targetBrandId skipped it entirely and left absorbed creators out of
+  //     the group's mutual inspiration until the 04:00 reconcile.
+  // The niche stamp is shape-independent (it resolves the campaign's own
+  // niche), so it is deliberately NOT under the brand gate: unlike group
+  // inspiration there is NO reconcile job for it, and its only other trigger is
+  // the new-account-connect webhook — an absorbed creator whose accounts are
+  // already connected would keep popularNicheId null permanently.
+  for (const r of result.repointed) {
+    if (targetBrandId) {
       await syncBrandInspirationForCreator(targetBrandId, r.ownerId).catch((e) =>
         console.error("[campaigns/absorb] inspiration sync failed:", e),
       );
-      if (target.nicheId) {
-        await stampCreatorNicheFromCampaign(r.campaignId, r.ownerId).catch((e) =>
-          console.error("[campaigns/absorb] niche stamp failed:", e),
-        );
-      }
+    } else {
+      await syncGroupInspirationForCreator(target.id, r.ownerId).catch((e) =>
+        console.error("[campaigns/absorb] group inspiration sync failed:", e),
+      );
+    }
+    if (target.nicheId) {
+      await stampCreatorNicheFromCampaign(r.campaignId, r.ownerId).catch((e) =>
+        console.error("[campaigns/absorb] niche stamp failed:", e),
+      );
     }
   }
 
