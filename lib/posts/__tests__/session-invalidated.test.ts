@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   isSessionInvalidatedMessage,
+  isNeverGrantedPagePermissionMessage,
   isTikTokRefreshTokenDeadMessage,
   isHardCredentialFailureMessage,
   postNeedsAccountReconnect,
+  postHasNeverGrantedPagePermissionFailure,
   reconnectPlatformsFromLogs,
 } from "@/lib/posts/session-invalidated";
 
@@ -105,6 +107,64 @@ describe("session-invalidated", () => {
       expect(
         isSessionInvalidatedMessage("HTTP 502 err:frontline:upstream:bad_gateway"),
       ).toBe(false);
+    });
+
+    describe("isNeverGrantedPagePermissionMessage — the class-specific matcher", () => {
+      it("matches the verbatim production error string", () => {
+        expect(
+          isNeverGrantedPagePermissionMessage(VERBATIM_META_NEVER_GRANTED_ERROR),
+        ).toBe(true);
+      });
+
+      it("tolerates a curly apostrophe", () => {
+        expect(
+          isNeverGrantedPagePermissionMessage(
+            "permission(s) must be granted before impersonating a user’s page",
+          ),
+        ).toBe(true);
+      });
+
+      it("does NOT match the other Meta shapes (session-invalidated, permission-revoked, confirm-identity)", () => {
+        expect(isNeverGrantedPagePermissionMessage(tokenErr)).toBe(false);
+        expect(
+          isNeverGrantedPagePermissionMessage("(#200) Permission was revoked for this page"),
+        ).toBe(false);
+        expect(
+          isNeverGrantedPagePermissionMessage("Please confirm your identity to continue"),
+        ).toBe(false);
+      });
+
+      it("does NOT match a benign message", () => {
+        expect(isNeverGrantedPagePermissionMessage("Published OK")).toBe(false);
+      });
+    });
+
+    describe("postHasNeverGrantedPagePermissionFailure — logs-level classifier", () => {
+      it("true when an ERROR log matches the never-granted-permission shape", () => {
+        expect(
+          postHasNeverGrantedPagePermissionFailure([
+            { level: "ERROR", message: VERBATIM_META_NEVER_GRANTED_ERROR },
+          ]),
+        ).toBe(true);
+      });
+
+      it("false when the matching log is not ERROR level", () => {
+        expect(
+          postHasNeverGrantedPagePermissionFailure([
+            { level: "WARN", message: VERBATIM_META_NEVER_GRANTED_ERROR },
+          ]),
+        ).toBe(false);
+      });
+
+      it("false for a plain session-invalidated ERROR log (a different Meta shape)", () => {
+        expect(
+          postHasNeverGrantedPagePermissionFailure([{ level: "ERROR", message: tokenErr }]),
+        ).toBe(false);
+      });
+
+      it("false for no logs", () => {
+        expect(postHasNeverGrantedPagePermissionFailure([])).toBe(false);
+      });
     });
   });
 
