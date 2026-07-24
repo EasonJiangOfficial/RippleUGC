@@ -38,7 +38,7 @@ jobs:
       # is NOT auto-updated (see .github/dependabot.yml).
       image: semgrep/semgrep:1.170.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Full advisory report — every severity, informational only. Never
       # gates the job: without `--error`, semgrep's exit code reflects
