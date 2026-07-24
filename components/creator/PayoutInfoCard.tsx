@@ -1,12 +1,35 @@
 "use client";
 
 /**
- * PayoutInfoCard — creator-facing editor for payout info scoped to a single brand.
+ * PayoutInfoCard — creator-facing "How you get paid" editor, scoped to a
+ * single brand: Bank (Stripe) / PayPal / Wise.
  *
- * Shows the current method (PayPal / Wise) if already saved, with fields to edit
- * or remove. Values are sent to /api/creator/brand-payout-info (encrypted server-side).
+ * Owner directive (2026-07-23): "The creator on their end should be able to
+ * set up their payment method. On the brand side it shouldn't be set. It
+ * should be set on the creator side." This card is the ONE place that
+ * choice is made — the brand's roster (components/brand/PaymentsCreatorRoster.tsx)
+ * now only ever displays it read-only.
+ *
+ * Composes THREE existing, unmodified server surfaces rather than owning new
+ * money-config logic:
+ *  - GET/POST/DELETE /api/creator/brand-payout-info/[brandId] — the PayPal/
+ *    Wise PAYEE IDENTITY (CreatorPayoutInfo: email / payment link), unchanged.
+ *  - GET/PATCH /api/creator/payout-rail/[brandId] — the creator-scoped write
+ *    path for BrandMembership.payoutRailOverride (which automatic lane, if
+ *    any, this brand's cycle close uses for this creator). PayPal has no
+ *    automatic lane — choosing PayPal PATCHes rail:null.
+ *  - GET /api/creator/payout-account — the creator's Stripe Connect account
+ *    status (global, one per creator across every brand — NOT re-implemented
+ *    here; onboarding itself stays on components/creator/ConnectPayoutsCard.tsx
+ *    at /settings, this card only links out to it).
+ *
+ * "Switch takes effect next cycle" is not new logic: the close reads
+ * BrandMembership.payoutRailOverride live, so a switch here is simply picked
+ * up by whichever cycle closes next — exactly the existing rail-resolution
+ * semantics (lib/payout/rail-resolution.ts), unchanged.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   DollarSign,
@@ -14,6 +37,8 @@ import {
   Link as LinkIcon,
   Trash2,
   ChevronDown,
+  Landmark,
+  ExternalLink,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -27,23 +52,52 @@ export interface PayoutInfoCardProps {
   brandName: string;
 }
 
-type PayoutMethod = "PAYPAL" | "WISE";
+type PayoutMethod = "STRIPE_CONNECT" | "PAYPAL" | "WISE";
 
 interface PayoutInfoResponse {
   brandId: string;
   brandName: string;
-  method: PayoutMethod | null;
+  method: "PAYPAL" | "WISE" | null;
   details: {
     paypalEmail?: string;
     wiseEmail?: string;
     wisePaymentLink?: string;
   } | null;
-  acceptedMethods?: PayoutMethod[];
-  defaultMethod?: PayoutMethod | null;
+  acceptedMethods?: ("PAYPAL" | "WISE")[];
+  defaultMethod?: "PAYPAL" | "WISE" | null;
+}
+
+interface RailResponse {
+  rail: "STRIPE_CONNECT" | "WISE" | null;
+}
+
+/** Subset of GET /api/creator/payout-account this card needs. */
+interface StripeAccountStatus {
+  status: "NOT_STARTED" | "PENDING" | "RESTRICTED" | "DISABLED" | "READY";
+  payoutsEnabled: boolean;
 }
 
 const WISE_LINK_PATTERN = /^https:\/\/wise\.com\/pay\/me\/[A-Za-z0-9._-]+\/?$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const METHOD_LABEL: Record<PayoutMethod, string> = {
+  STRIPE_CONNECT: "Bank (Stripe)",
+  PAYPAL: "PayPal",
+  WISE: "Wise",
+};
+
+const STRIPE_STATUS_COPY: Record<StripeAccountStatus["status"], string> = {
+  NOT_STARTED: "Not started",
+  PENDING: "Pending verification",
+  RESTRICTED: "Action needed",
+  DISABLED: "Disabled",
+  READY: "Verified",
+};
+
+async function responseErrorMessage(res: Response, fallback: string): Promise<string> {
+  const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return typeof data?.error === "string" ? data.error : `${fallback} (${res.status})`;
+}
 
 export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
   const { success, error: showError } = useToast();
@@ -59,28 +113,63 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
   const [wiseLink, setWiseLink] = useState("");
 
   const [savedMethod, setSavedMethod] = useState<PayoutMethod | null>(null);
-  const [acceptedMethods, setAcceptedMethods] = useState<PayoutMethod[]>([]);
+  const [acceptedMethods, setAcceptedMethods] = useState<("PAYPAL" | "WISE")[]>([]);
+  const [stripeAvailable, setStripeAvailable] = useState(false);
+  const [stripeStatus, setStripeStatus] = useState<StripeAccountStatus["status"] | null>(null);
+  const [stripeReady, setStripeReady] = useState(false);
 
   const loadInfo = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(
-        `/api/creator/brand-payout-info/${encodeURIComponent(brandId)}`,
-        { cache: "no-store" }
-      );
-      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const data = (await res.json()) as PayoutInfoResponse;
+      const [infoRes, railRes, stripeRes] = await Promise.all([
+        fetch(`/api/creator/brand-payout-info/${encodeURIComponent(brandId)}`, {
+          cache: "no-store",
+        }),
+        fetch(`/api/creator/payout-rail/${encodeURIComponent(brandId)}`, {
+          cache: "no-store",
+        }),
+        fetch("/api/creator/payout-account", { cache: "no-store" }),
+      ]);
+
+      if (!infoRes.ok) throw new Error(`Failed to load (${infoRes.status})`);
+      const data = (await infoRes.json()) as PayoutInfoResponse;
       const accepted = data.acceptedMethods ?? [];
       setAcceptedMethods(accepted);
-      if (data.method) {
-        setMethod(data.method);
-        setSavedMethod(data.method);
-        setPaypalEmail(data.details?.paypalEmail ?? "");
-        setWiseEmail(data.details?.wiseEmail ?? "");
-        setWiseLink(data.details?.wisePaymentLink ?? "");
+      setPaypalEmail(data.details?.paypalEmail ?? "");
+      setWiseEmail(data.details?.wiseEmail ?? "");
+      setWiseLink(data.details?.wisePaymentLink ?? "");
+
+      // Rail read is best-effort: a non-OK read (e.g. a transient error) just
+      // means "no automatic rail known" — never blocks the rest of the card.
+      const rail: "STRIPE_CONNECT" | "WISE" | null = railRes.ok
+        ? ((await railRes.json()) as RailResponse).rail
+        : null;
+
+      // 404 = the global Stripe Connect flag is off (or this account isn't
+      // creator-capable) — an EXPECTED "unavailable" case, not an error.
+      const stripeIsAvailable = stripeRes.ok;
+      setStripeAvailable(stripeIsAvailable);
+      if (stripeIsAvailable) {
+        const stripeData = (await stripeRes.json()) as StripeAccountStatus;
+        setStripeStatus(stripeData.status);
+        setStripeReady(stripeData.payoutsEnabled);
       } else {
-        setSavedMethod(null);
-        const preferred = data.defaultMethod ?? accepted[0] ?? null;
+        setStripeStatus(null);
+        setStripeReady(false);
+      }
+
+      // Priority mirrors the server-side derivation the brand's read-only
+      // roster display uses: STRIPE_CONNECT rail > WISE rail > saved PayPal/
+      // Wise identity (covers PayPal, which has no rail at all).
+      const effective: PayoutMethod | null =
+        rail === "STRIPE_CONNECT" ? "STRIPE_CONNECT" : rail === "WISE" ? "WISE" : data.method;
+      setSavedMethod(effective);
+
+      if (effective) {
+        setMethod(effective);
+      } else {
+        const preferred: PayoutMethod | null =
+          data.defaultMethod ?? (stripeIsAvailable ? "STRIPE_CONNECT" : accepted[0]) ?? null;
         if (preferred) setMethod(preferred);
       }
     } catch (err) {
@@ -95,6 +184,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
   }, [loadInfo]);
 
   const validationError = useMemo((): string | null => {
+    if (method === "STRIPE_CONNECT") return null;
     if (method === "PAYPAL") {
       if (!paypalEmail.trim()) return "PayPal email is required";
       if (!EMAIL_PATTERN.test(paypalEmail.trim())) return "Invalid PayPal email";
@@ -111,6 +201,16 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
     return null;
   }, [method, paypalEmail, wiseEmail, wiseLink]);
 
+  const patchRail = useCallback(
+    (rail: "STRIPE_CONNECT" | "WISE" | null) =>
+      fetch(`/api/creator/payout-rail/${encodeURIComponent(brandId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rail }),
+      }),
+    [brandId],
+  );
+
   const handleSave = useCallback(async () => {
     if (validationError) {
       showError(validationError);
@@ -118,55 +218,68 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
     }
     setSaving(true);
     try {
-      const details =
-        method === "PAYPAL"
-          ? { paypalEmail: paypalEmail.trim() }
-          : {
-              ...(wiseEmail.trim() ? { wiseEmail: wiseEmail.trim() } : {}),
-              ...(wiseLink.trim() ? { wisePaymentLink: wiseLink.trim() } : {}),
-            };
+      if (method === "STRIPE_CONNECT") {
+        const res = await patchRail("STRIPE_CONNECT");
+        if (!res.ok) {
+          throw new Error(await responseErrorMessage(res, "Failed to save"));
+        }
+      } else {
+        const details =
+          method === "PAYPAL"
+            ? { paypalEmail: paypalEmail.trim() }
+            : {
+                ...(wiseEmail.trim() ? { wiseEmail: wiseEmail.trim() } : {}),
+                ...(wiseLink.trim() ? { wisePaymentLink: wiseLink.trim() } : {}),
+              };
 
-      const res = await fetch("/api/creator/brand-payout-info", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brandId, method, details }),
-      });
+        const infoRes = await fetch("/api/creator/brand-payout-info", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brandId, method, details }),
+        });
+        if (!infoRes.ok) {
+          throw new Error(await responseErrorMessage(infoRes, "Failed to save"));
+        }
 
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        const msg =
-          typeof data?.error === "string"
-            ? data.error
-            : `Failed to save (${res.status})`;
-        throw new Error(msg);
+        // PayPal has no automatic lane (rail:null); Wise enables it. Clears
+        // any prior Stripe/Wise rail when switching TO PayPal.
+        const railRes = await patchRail(method === "WISE" ? "WISE" : null);
+        if (!railRes.ok) {
+          throw new Error(
+            await responseErrorMessage(
+              railRes,
+              "Saved your details, but couldn't update how you're routed",
+            ),
+          );
+        }
       }
 
       setSavedMethod(method);
-      success("Payout info saved");
+      success("Payout method saved");
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to save payout info");
     } finally {
       setSaving(false);
     }
-  }, [
-    brandId,
-    method,
-    paypalEmail,
-    wiseEmail,
-    wiseLink,
-    validationError,
-    success,
-    showError,
-  ]);
+  }, [brandId, method, paypalEmail, wiseEmail, wiseLink, validationError, patchRail, success, showError]);
 
   const handleRemove = useCallback(async () => {
     setRemoving(true);
     try {
-      const res = await fetch(
-        `/api/creator/brand-payout-info/${encodeURIComponent(brandId)}`,
-        { method: "DELETE" }
-      );
-      if (!res.ok) throw new Error(`Failed to remove (${res.status})`);
+      if (savedMethod === "STRIPE_CONNECT") {
+        const res = await patchRail(null);
+        if (!res.ok) throw new Error(`Failed to remove (${res.status})`);
+      } else {
+        const res = await fetch(
+          `/api/creator/brand-payout-info/${encodeURIComponent(brandId)}`,
+          { method: "DELETE" },
+        );
+        if (!res.ok) throw new Error(`Failed to remove (${res.status})`);
+        // Safety: a legacy WISE identity could exist alongside a stale rail —
+        // clear it too so "removed" is unambiguous. Best-effort; a failure
+        // here doesn't undo the identity delete that already succeeded.
+        await patchRail(null).catch(() => {});
+      }
       setSavedMethod(null);
       setPaypalEmail("");
       setWiseEmail("");
@@ -177,13 +290,15 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
     } finally {
       setRemoving(false);
     }
-  }, [brandId, success, showError]);
+  }, [brandId, savedMethod, patchRail, success, showError]);
 
-  const canShowMultiple = acceptedMethods.length > 1;
-  const onlyMethod = !canShowMultiple && acceptedMethods.length === 1
-    ? acceptedMethods[0]
-    : null;
-  const brandHasNoMethods = !loading && acceptedMethods.length === 0;
+  const availableMethods = useMemo<PayoutMethod[]>(
+    () => [...(stripeAvailable ? (["STRIPE_CONNECT"] as const) : []), ...acceptedMethods],
+    [stripeAvailable, acceptedMethods],
+  );
+  const canShowMultiple = availableMethods.length > 1;
+  const onlyMethod = !canShowMultiple && availableMethods.length === 1 ? availableMethods[0] : null;
+  const noMethodsAvailable = !loading && availableMethods.length === 0;
 
   return (
     <motion.div
@@ -200,11 +315,11 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
         >
           <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
           <h2 className="text-base font-semibold text-themed">
-            Payment Info for {brandName}
+            How you get paid — {brandName}
           </h2>
           {savedMethod && (
             <Badge variant="success" className="ml-auto">
-              {savedMethod === "PAYPAL" ? "PayPal" : "Wise"} on file
+              {METHOD_LABEL[savedMethod]} on file
             </Badge>
           )}
           <ChevronDown
@@ -226,24 +341,41 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
             >
               <div className="pt-4 mt-4 border-t border-themed">
                 <p className="text-sm text-themed-muted mb-5">
-                  This brand will use this info to send you payouts. Only visible
-                  to this brand.
+                  Choose how {brandName} pays you. Switching takes effect for
+                  your next pay cycle — only visible to this brand.
                 </p>
 
                 {loading ? (
                   <div className="flex items-center justify-center py-6">
                     <Spinner />
                   </div>
-                ) : brandHasNoMethods ? (
+                ) : noMethodsAvailable ? (
                   <p className="text-sm text-themed-dim italic py-2">
-                    {brandName} hasn&apos;t configured a payout method yet. Check
-                    back once they do.
+                    {/* A JSX text child's LEADING whitespace is trimmed, so a
+                        bare "{brandName} hasn't…" here silently swallows the
+                        space right after the expression (pinned bug, fixed
+                        while adding Stripe as a method) — an explicit {" "}
+                        keeps it. */}
+                    {brandName}
+                    {" "}
+                    hasn&apos;t configured a payout method yet. Check back
+                    once they do.
                   </p>
                 ) : (
                   <div className="space-y-5">
-                    {/* Method selector — only shown when brand accepts multiple methods */}
+                    {/* Method selector — only shown when more than one method
+                        is available (Stripe is a global creator flag; PayPal/
+                        Wise depend on what this brand has connected). */}
                     {canShowMultiple && (
                       <div className="flex gap-2">
+                        {stripeAvailable && (
+                          <MethodRadio
+                            label="Bank (Stripe)"
+                            value="STRIPE_CONNECT"
+                            current={method}
+                            onSelect={setMethod}
+                          />
+                        )}
                         {acceptedMethods.includes("PAYPAL") && (
                           <MethodRadio
                             label="PayPal"
@@ -267,14 +399,49 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                       <p className="text-xs text-themed-dim">
                         {brandName} pays creators via{" "}
                         <span className="font-semibold text-themed">
-                          {onlyMethod === "PAYPAL" ? "PayPal" : "Wise"}
+                          {METHOD_LABEL[onlyMethod]}
                         </span>
                         .
                       </p>
                     )}
 
-                    {/* Fields */}
-                    {method === "PAYPAL" ? (
+                    {/* Fields — per method */}
+                    {method === "STRIPE_CONNECT" ? (
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-2">
+                          <Landmark className="h-4 w-4 text-themed-dim" />
+                          <span className="text-xs text-themed-dim font-medium">
+                            Stripe status
+                          </span>
+                          <Badge
+                            variant={
+                              stripeReady
+                                ? "success"
+                                : stripeStatus === "RESTRICTED" || stripeStatus === "DISABLED"
+                                  ? "error"
+                                  : "warning"
+                            }
+                          >
+                            {stripeStatus ? STRIPE_STATUS_COPY[stripeStatus] : "Not started"}
+                          </Badge>
+                        </div>
+                        {!stripeReady && (
+                          <Link
+                            href="/settings"
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            {stripeStatus && stripeStatus !== "NOT_STARTED"
+                              ? "Continue Stripe setup in Settings"
+                              : "Set up Stripe in Settings"}
+                          </Link>
+                        )}
+                        <p className="text-xs text-themed-dim">
+                          Stripe handles your bank details and identity
+                          verification — {brandName} never sees them.
+                        </p>
+                      </div>
+                    ) : method === "PAYPAL" ? (
                       <div className="space-y-2">
                         <label className="text-xs text-themed-dim font-medium">
                           PayPal email
@@ -345,7 +512,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         isLoading={saving}
                         disabled={saving || removing || Boolean(validationError)}
                       >
-                        {savedMethod ? "Update" : "Save"}
+                        {savedMethod === method ? "Update" : "Save"}
                       </Button>
                       {savedMethod && (
                         <Button

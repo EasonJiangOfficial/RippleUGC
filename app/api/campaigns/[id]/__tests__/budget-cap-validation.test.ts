@@ -1,11 +1,21 @@
 /**
- * PATCH /api/campaigns/[id] — budgetCap CRUD validation.
+ * PATCH /api/campaigns/[id] — budgetCap CRUD validation + ownership gate.
  *
- * budgetCap is a brand-only PLANNING number: an optional $ cap on the
+ * budgetCap is an ORG-only PLANNING number: an optional $ cap on the
  * campaign's current pay-cycle spend. Positive when set, clearable to null,
- * never a hard stop (no posting/payout gate reads it). Mirrors the
- * paymentPerVideo validation shape (nullable().optional(), MAX_PAY_RATE cap)
- * and the dailyVideos brand-strip precedent in patch-validation.test.ts.
+ * never a hard stop (no posting/payout gate reads it). Validation shape
+ * mirrors paymentPerVideo (nullable().optional(), MAX_PAY_RATE cap) —
+ * those rules apply to ANY row regardless of ownership, since zod validation
+ * runs before the ownership strip.
+ *
+ * Owner 2026-07-23 widening (#981 originally scoped the write-side strip to
+ * BRAND-sponsored campaigns only): "budget cap is a brand campaign type
+ * thing it shouldn't appear on open campaigns or campaigns you create
+ * yourself... budget cap is for brands." A creator-session PATCH now strips
+ * budgetCap from EVERY creator-owned row — self-serve, COMMUNITY-org
+ * replica, AND brand-sponsored replica alike. It is settable ONLY on the
+ * org's own MASTER row (`isMaster: true`), proving org-side management is
+ * unaffected by the widening.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -50,66 +60,59 @@ function patchReq(body: unknown) {
   });
 }
 
+// A creator-owned, non-master row (self-serve — brandId null, isMaster
+// false/absent). Under the widened rule this NEVER persists budgetCap.
 const CREATOR_OWN_CAMPAIGN = {
   id: CAMPAIGN_ID,
   userId: USER_ID,
   brandId: null,
+  isMaster: false,
   name: "My campaign",
   paymentPerVideo: new Prisma.Decimal(25),
   cpmRate: null,
   budgetCap: null,
 };
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
-  mocks.prisma.campaign.findFirst.mockResolvedValue(CREATOR_OWN_CAMPAIGN);
+// The org's OWN master row — userId === brandId, isMaster true (see
+// app/api/admin/campaigns/route.ts). The only row this route can ever
+// return whose budgetCap genuinely belongs to the acting session.
+const ORG_MASTER_CAMPAIGN = {
+  id: CAMPAIGN_ID,
+  userId: "brand-1",
+  brandId: "brand-1",
+  brand: { orgType: "BRAND" },
+  isMaster: true,
+  name: "Acme Master Campaign",
+  paymentPerVideo: new Prisma.Decimal(25),
+  cpmRate: null,
+  budgetCap: null,
+};
+
+function mockUpdateEcho(base: Record<string, unknown>) {
   mocks.prisma.campaign.update.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
     Promise.resolve({
-      ...CREATOR_OWN_CAMPAIGN,
+      ...base,
       ...data,
       budgetCap:
         data.budgetCap === undefined
-          ? CREATOR_OWN_CAMPAIGN.budgetCap
+          ? base.budgetCap
           : data.budgetCap === null
             ? null
             : new Prisma.Decimal(data.budgetCap as number),
       connectedAccounts: [],
     }),
   );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireSession.mockResolvedValue({ userId: USER_ID, error: null });
+  mocks.prisma.campaign.findFirst.mockResolvedValue(CREATOR_OWN_CAMPAIGN);
+  mockUpdateEcho(CREATOR_OWN_CAMPAIGN);
 });
 
 describe("PATCH /api/campaigns/[id] — budgetCap validation", () => {
-  it("accepts a positive budgetCap and persists it", async () => {
-    const res = await PATCH(patchReq({ budgetCap: 10_500 }), params());
-    expect(res.status).toBe(200);
-    const call = mocks.prisma.campaign.update.mock.calls[0][0];
-    expect(call.data.budgetCap).toBe(10_500);
-    const body = await res.json();
-    expect(body.budgetCap).toBe(10_500);
-  });
-
-  it("is OPTIONAL — omitting it from the payload is a no-op (other fields still save)", async () => {
-    const res = await PATCH(patchReq({ name: "Renamed" }), params());
-    expect(res.status).toBe(200);
-    const call = mocks.prisma.campaign.update.mock.calls[0][0];
-    expect(call.data.budgetCap).toBeUndefined();
-  });
-
-  it("CLEARS the cap when explicitly set to null", async () => {
-    mocks.prisma.campaign.findFirst.mockResolvedValue({
-      ...CREATOR_OWN_CAMPAIGN,
-      budgetCap: new Prisma.Decimal(10_500),
-    });
-    const res = await PATCH(patchReq({ budgetCap: null }), params());
-    expect(res.status).toBe(200);
-    const call = mocks.prisma.campaign.update.mock.calls[0][0];
-    expect(call.data.budgetCap).toBeNull();
-    const body = await res.json();
-    expect(body.budgetCap).toBeNull();
-  });
-
-  it("rejects zero (must be POSITIVE, not merely non-negative)", async () => {
+  it("rejects zero (must be POSITIVE, not merely non-negative) — validation runs before the ownership strip, on any row", async () => {
     const res = await PATCH(patchReq({ budgetCap: 0 }), params());
     expect(res.status).toBe(400);
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
@@ -140,7 +143,35 @@ describe("PATCH /api/campaigns/[id] — budgetCap validation", () => {
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 
-  it("BRAND campaign: budgetCap is STRIPPED from a creator's PATCH (brand-only, mirrors dailyVideos/defaultHashtags)", async () => {
+  it("is OPTIONAL — omitting it from the payload is a no-op (other fields still save)", async () => {
+    const res = await PATCH(patchReq({ name: "Renamed" }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.budgetCap).toBeUndefined();
+  });
+
+  it("WIDENED RULE: a self-serve creator's OWN campaign (no brandId, not master) now STRIPS budgetCap from the write — owner: budget cap is for brands, not campaigns you create yourself", async () => {
+    const res = await PATCH(patchReq({ budgetCap: 10_500 }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.budgetCap).toBeUndefined();
+    const body = await res.json();
+    expect(body).not.toHaveProperty("budgetCap");
+  });
+
+  it("WIDENED RULE: a self-serve creator's OWN campaign CANNOT clear a pre-existing cap value either — the whole field is stripped, not merely rejected", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CREATOR_OWN_CAMPAIGN,
+      budgetCap: new Prisma.Decimal(10_500),
+    });
+    mockUpdateEcho({ ...CREATOR_OWN_CAMPAIGN, budgetCap: new Prisma.Decimal(10_500) });
+    const res = await PATCH(patchReq({ budgetCap: null }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.budgetCap).toBeUndefined();
+  });
+
+  it("BRAND campaign (replica, not master): budgetCap is STRIPPED from a creator's PATCH (mirrors dailyVideos/defaultHashtags)", async () => {
     mocks.prisma.campaign.findFirst.mockResolvedValue({
       ...CREATOR_OWN_CAMPAIGN,
       brandId: "brand-1",
@@ -155,7 +186,7 @@ describe("PATCH /api/campaigns/[id] — budgetCap validation", () => {
   // Owner: "Why do I see the budget cap on the creator side?... The creator
   // shouldn't have access or should not be able to view that." Stripping the
   // WRITE (above) is necessary but not sufficient — the PATCH response body
-  // for a brand campaign must also OMIT budgetCap, otherwise a creator's
+  // for a creator-owned row must also OMIT budgetCap, otherwise a creator's
   // Network tab still shows the org's planning number on every save (e.g.
   // saving `notes`, the one field a joiner may set) even though the write
   // itself was a no-op. Mirrors the GET omission in
@@ -182,7 +213,7 @@ describe("PATCH /api/campaigns/[id] — budgetCap validation", () => {
     expect(body.notes).toBe("hi");
   });
 
-  it("COMMUNITY-org replica: the PATCH response KEEPS budgetCap present (creator-owned, not org data)", async () => {
+  it("WIDENED RULE: COMMUNITY-org replica — the PATCH response now OMITS budgetCap too (creator-owned, but budget cap is brand/org-only per the 2026-07-23 widening)", async () => {
     const COMMUNITY_ROW_WITH_CAP = {
       ...CREATOR_OWN_CAMPAIGN,
       brandId: "brand-1",
@@ -190,15 +221,42 @@ describe("PATCH /api/campaigns/[id] — budgetCap validation", () => {
       budgetCap: new Prisma.Decimal(500),
     };
     mocks.prisma.campaign.findFirst.mockResolvedValue(COMMUNITY_ROW_WITH_CAP);
-    mocks.prisma.campaign.update.mockResolvedValue({
-      ...COMMUNITY_ROW_WITH_CAP,
-      budgetCap: new Prisma.Decimal(750),
-      connectedAccounts: [],
-    });
+    mockUpdateEcho(COMMUNITY_ROW_WITH_CAP);
 
     const res = await PATCH(patchReq({ budgetCap: 750 }), params());
     expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.budgetCap).toBeUndefined();
     const body = await res.json();
-    expect(body.budgetCap).toBe(750);
+    expect(body).not.toHaveProperty("budgetCap");
+  });
+
+  it("ORG-SIDE UNAFFECTED: the org's OWN MASTER campaign accepts a positive budgetCap and persists + returns it", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue(ORG_MASTER_CAMPAIGN);
+    mockUpdateEcho(ORG_MASTER_CAMPAIGN);
+    mocks.requireSession.mockResolvedValue({ userId: "brand-1", error: null });
+
+    const res = await PATCH(patchReq({ budgetCap: 10_500 }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.budgetCap).toBe(10_500);
+    const body = await res.json();
+    expect(body.budgetCap).toBe(10_500);
+  });
+
+  it("ORG-SIDE UNAFFECTED: the org's OWN MASTER campaign can CLEAR its cap to null", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...ORG_MASTER_CAMPAIGN,
+      budgetCap: new Prisma.Decimal(10_500),
+    });
+    mockUpdateEcho({ ...ORG_MASTER_CAMPAIGN, budgetCap: new Prisma.Decimal(10_500) });
+    mocks.requireSession.mockResolvedValue({ userId: "brand-1", error: null });
+
+    const res = await PATCH(patchReq({ budgetCap: null }), params());
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.budgetCap).toBeNull();
+    const body = await res.json();
+    expect(body.budgetCap).toBeNull();
   });
 });
