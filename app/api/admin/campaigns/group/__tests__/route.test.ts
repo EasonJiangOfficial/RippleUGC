@@ -632,7 +632,7 @@ describe("POST /api/admin/campaigns/group — add to an EXISTING master", () => 
   });
 
   // ── 2. standalone target: brandId null, no membership ─────────────────────
-  it("2. standalone target — brandId written as null, NO membership upsert, no post-tx side effects", async () => {
+  it("2. standalone target — brandId written as null, NO membership upsert, NO brand inspiration sync", async () => {
     cfg.target = { ...STANDALONE_TARGET };
     const txClient = makeTargetTxClient();
     txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
@@ -665,10 +665,63 @@ describe("POST /api/admin/campaigns/group — add to an EXISTING master", () => 
     expect(dataP).not.toHaveProperty("logo");
 
     expect(txClient.brandMembership.upsert).not.toHaveBeenCalled();
-    // A standalone target gets NO post-tx side effects at all (mirrors absorb
-    // — no brand relationship to sync inspiration/niche against).
+    // No brand → no membership and no BRAND-scoped inspiration sync. The
+    // GROUP-scoped sync DOES run (see 2b); the niche stamp is skipped here only
+    // because STANDALONE_TARGET.nicheId is null (see 2c).
     expect(syncBrandInspirationMock).not.toHaveBeenCalled();
     expect(stampNicheMock).not.toHaveBeenCalled();
+  });
+
+  // ── 2b/2c. standalone target STILL gets the brandless side effects ────────
+  // Mirrors absorb, which mirrors lib/campaign/join-campaign.ts: the
+  // inspiration sync branches on target shape (group-scoped when brandless)
+  // and the niche stamp is not brand-gated at all. Gating BOTH on
+  // targetBrandId dropped them silently; the niche stamp has no reconcile job,
+  // so that miss was permanent.
+  it("2b. standalone target — GROUP inspiration sync runs per linked creator, keyed on the TARGET MASTER id, and the brand sync never does", async () => {
+    cfg.target = { ...STANDALONE_TARGET };
+    const txClient = makeTargetTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({ campaignIds: ["camp-p", "camp-q"], targetMasterId: "tgt-standalone" }),
+    );
+    expect(res.status).toBe(200);
+
+    expect(syncGroupInspirationMock).toHaveBeenCalledTimes(2);
+    expect(syncGroupInspirationMock).toHaveBeenCalledWith("tgt-standalone", "creator-p");
+    expect(syncGroupInspirationMock).toHaveBeenCalledWith("tgt-standalone", "creator-q");
+    expect(syncBrandInspirationMock).not.toHaveBeenCalled();
+  });
+
+  it("2c. standalone target WITH a niche — the niche stamp runs for every linked creator (not brand-gated)", async () => {
+    cfg.target = { ...STANDALONE_TARGET, nicheId: "niche-standalone" };
+    const txClient = makeTargetTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+
+    const res = await POST(
+      makeReq({ campaignIds: ["camp-p", "camp-q"], targetMasterId: "tgt-standalone" }),
+    );
+    expect(res.status).toBe(200);
+
+    expect(stampNicheMock).toHaveBeenCalledTimes(2);
+    expect(stampNicheMock).toHaveBeenCalledWith("camp-p", "creator-p");
+    expect(stampNicheMock).toHaveBeenCalledWith("camp-q", "creator-q");
+  });
+
+  it("2d. a THROWING standalone side effect never 500s a group that already committed", async () => {
+    cfg.target = { ...STANDALONE_TARGET, nicheId: "niche-standalone" };
+    const txClient = makeTargetTxClient();
+    txMock.mockImplementation((cb: (tx: unknown) => unknown) => cb(txClient));
+    syncGroupInspirationMock.mockRejectedValue(new Error("group inspiration blip"));
+    stampNicheMock.mockRejectedValue(new Error("niche stamp blip"));
+
+    const res = await POST(
+      makeReq({ campaignIds: ["camp-p", "camp-q"], targetMasterId: "tgt-standalone" }),
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.grouped).toBe(2);
   });
 
   // ── 3. renameReplicas false → no name/logo keys ────────────────────────────
