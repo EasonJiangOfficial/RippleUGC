@@ -23,6 +23,13 @@
 -- (and its debt/reservation-event siblings) must survive any parent delete.
 -- None of this was ever applied anywhere either — edited in place rather
 -- than as a follow-up migration, since round 1 never touched a live DB.
+--
+-- Verification round 3 (opus re-verifier, 2 reproduced blockers in
+-- lib/escrow/debt.ts): added EscrowBrandDebt.sourceIdempotencyKey (unique) —
+-- the debit-to-zero ADJUSTMENT's own ledger idempotencyKey only protected
+-- the LEDGER half of recordBrandDebt; debt-row creation itself had no
+-- idempotency guard, so a replayed call silently doubled the recorded
+-- shortfall. Still never applied anywhere.
 
 -- CreateEnum
 CREATE TYPE "EscrowAccountStatus" AS ENUM ('ACTIVE', 'FROZEN');
@@ -116,6 +123,7 @@ CREATE TABLE "EscrowBrandDebt" (
     "id" TEXT NOT NULL,
     "escrowAccountId" TEXT NOT NULL,
     "brandId" TEXT NOT NULL,
+    "sourceIdempotencyKey" TEXT NOT NULL,
     "amountCents" INTEGER NOT NULL DEFAULT 0,
     "repaidCents" INTEGER NOT NULL DEFAULT 0,
     "status" "EscrowBrandDebtStatus" NOT NULL DEFAULT 'OPEN',
@@ -163,6 +171,9 @@ CREATE UNIQUE INDEX "EscrowReservationReleaseEvent_idempotencyKey_key" ON "Escro
 
 -- CreateIndex
 CREATE INDEX "EscrowReservationReleaseEvent_reservationId_idx" ON "EscrowReservationReleaseEvent"("reservationId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "EscrowBrandDebt_sourceIdempotencyKey_key" ON "EscrowBrandDebt"("sourceIdempotencyKey");
 
 -- CreateIndex
 CREATE INDEX "EscrowBrandDebt_escrowAccountId_status_idx" ON "EscrowBrandDebt"("escrowAccountId", "status");

@@ -18,11 +18,38 @@
  *      "FROZEN blocks everything except ADJUSTMENT" rule.
  *
  * `repayBrandDebt` is the reverse: the brand's repayment is real money
- * arriving, so it credits `availableCents` via the SAME, already-tested
- * DEPOSIT ledger path, then reduces the debt's outstanding balance (and the
- * account's cache) by the applied amount, resolving the debt at zero.
- * Repayment does NOT auto-unfreeze — unfreezing stays a deliberate,
- * separate `unfreezeEscrowAccount` call (lib/escrow/account.ts).
+ * arriving, so it credits `availableCents` — posted as an ADJUSTMENT (NOT a
+ * DEPOSIT; see the doc comment on `repayBrandDebtInTx` for why) — then
+ * reduces the debt's outstanding balance (and the account's cache) by the
+ * applied amount, resolving the debt at zero. Repayment does NOT
+ * auto-unfreeze — unfreezing stays a deliberate, separate
+ * `unfreezeEscrowAccount` call (lib/escrow/account.ts).
+ *
+ * ─── Idempotency (round 3 hardening — 2 reproduced blockers) ───────────────
+ * Both entrypoints are replay-safe end to end, not just at the ledger layer:
+ *   - `recordBrandDebtInTx`: the debit-to-zero ADJUSTMENT's own ledger
+ *     `idempotencyKey` only protects the LEDGER half of the call. Debt-row
+ *     creation had NO guard of its own — when `availableCents` was already
+ *     0 (or only partially covered the clawback), the ledger post was
+ *     skipped or already-idempotent, but the debt-creation code ran
+ *     UNCONDITIONALLY on every call, silently doubling the recorded
+ *     shortfall (and `outstandingDebtCents`) on any replay. Recomputing
+ *     `debitCents`/`shortfallCents` from the CURRENT account state on a
+ *     replay is *also* unsound on its own (the first call already mutated
+ *     `availableCents`), so this function checks idempotency FIRST — before
+ *     any computation — via `EscrowBrandDebt.sourceIdempotencyKey` (unique)
+ *     and the ledger's own key, and short-circuits to the EXACT prior result
+ *     on either match. Neither `assertEscrowInvariant` nor the plain ledger
+ *     dedup check could ever catch this class: `outstandingDebtCents` isn't
+ *     part of the invariant, and a skipped-ledger-post replay never touches
+ *     the ledger idempotency table at all.
+ *   - `repayBrandDebtInTx`: previously ignored `postLedgerEntryInTx`'s
+ *     `duplicate` flag — the ledger credit was correctly a no-op on replay,
+ *     but the debt-row decrement below it recomputed and RE-APPLIED
+ *     `appliedCents` unconditionally, resolving the debt without the
+ *     matching second credit ever landing. Now short-circuits to the
+ *     current debt/account state the moment `posted.duplicate` is true,
+ *     before touching the debt row at all.
  */
 import { prisma } from "@/lib/prisma";
 import { postLedgerEntryInTx } from "@/lib/escrow/ledger";
@@ -73,6 +100,39 @@ export async function recordBrandDebtInTx(
   }
 
   await acquireEscrowAccountLock(tx, input.escrowAccountId);
+
+  // Round 3 (B2): idempotency FIRST, before ANY computation — check both
+  // possible artifacts of a prior call with this key (the debit-to-zero
+  // ledger entry, and the debt row). See the file-header note for why this
+  // must happen before recomputing debitCents/shortfallCents: the first
+  // call already mutated availableCents, so a naive replay recomputes
+  // different numbers from the current (already-mutated) state. A prior
+  // call's outcome is fully reconstructible from what it left behind, so a
+  // replay short-circuits on EITHER artifact existing — no new computation,
+  // no new writes.
+  const [existingLedgerEntry, existingDebt] = await Promise.all([
+    tx.escrowLedgerEntry.findUnique({ where: { idempotencyKey: input.idempotencyKey } }),
+    tx.escrowBrandDebt.findUnique({ where: { sourceIdempotencyKey: input.idempotencyKey } }),
+  ]);
+  if (existingLedgerEntry || existingDebt) {
+    if (existingLedgerEntry && existingLedgerEntry.escrowAccountId !== input.escrowAccountId) {
+      throw new InvalidLedgerEntryError(
+        `idempotencyKey ${input.idempotencyKey} was already used for a different EscrowAccount ` +
+          `(${existingLedgerEntry.escrowAccountId} != ${input.escrowAccountId})`,
+      );
+    }
+    if (existingDebt && existingDebt.escrowAccountId !== input.escrowAccountId) {
+      throw new InvalidLedgerEntryError(
+        `idempotencyKey ${input.idempotencyKey} was already used for a different EscrowAccount ` +
+          `(${existingDebt.escrowAccountId} != ${input.escrowAccountId})`,
+      );
+    }
+    const account = await tx.escrowAccount.findUniqueOrThrow({
+      where: { id: input.escrowAccountId },
+    });
+    return { ledgerEntry: existingLedgerEntry, debt: existingDebt, account };
+  }
+
   const account = await tx.escrowAccount.findUnique({ where: { id: input.escrowAccountId } });
   if (!account) throw new EscrowAccountNotFoundError(input.escrowAccountId);
 
@@ -105,6 +165,7 @@ export async function recordBrandDebtInTx(
       data: {
         escrowAccountId: input.escrowAccountId,
         brandId: freshAccount.brandId, // server-derived (M4)
+        sourceIdempotencyKey: input.idempotencyKey,
         amountCents: shortfallCents,
         reason: input.reason ?? null,
         refType: input.refType ?? null,
@@ -146,7 +207,8 @@ export interface RepayBrandDebtInput {
    * still credits availableCents as a normal deposit-equivalent, only the
    * amount up to the outstanding balance is applied to the debt. */
   amountCents: number;
-  /** Idempotency key for the crediting DEPOSIT ledger entry. */
+  /** Idempotency key for the crediting ADJUSTMENT ledger entry (see the
+   * file-header note for why this posts as ADJUSTMENT, not DEPOSIT). */
   idempotencyKey: string;
   createdById: string;
 }
@@ -196,6 +258,23 @@ export async function repayBrandDebtInTx(
     memo: "Brand debt repayment",
     createdById: input.createdById,
   });
+
+  // Round 3 (B1): short-circuit on replay BEFORE touching the debt row. The
+  // ledger post above is correctly a no-op on replay (postLedgerEntryInTx
+  // returns the SAME entry, no bucket mutation) — but this function used to
+  // ignore `posted.duplicate` and recompute+apply `appliedCents`
+  // unconditionally below, decrementing the debt's outstanding balance a
+  // SECOND time with no matching second credit ever landing. Nothing here
+  // is invariant-checkable (debt fields aren't part of
+  // assertEscrowInvariant), so the bug was silent — it only resolves the
+  // debt "without the money."
+  if (posted.duplicate) {
+    const currentDebt = await tx.escrowBrandDebt.findUniqueOrThrow({ where: { id: debt.id } });
+    const currentAccount = await tx.escrowAccount.findUniqueOrThrow({
+      where: { id: debt.escrowAccountId },
+    });
+    return { debt: currentDebt, ledgerEntry: posted.entry, account: currentAccount };
+  }
 
   const appliedCents = Math.min(input.amountCents, debt.amountCents);
   const newOutstanding = debt.amountCents - appliedCents;

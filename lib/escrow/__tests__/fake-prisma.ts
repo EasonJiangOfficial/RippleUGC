@@ -95,11 +95,12 @@ export interface FakeEscrowReservationReleaseEventRow {
   createdAt: Date;
 }
 
-/** Round 2 (H4). */
+/** Round 2 (H4), round 3 (B2: sourceIdempotencyKey). */
 export interface FakeEscrowBrandDebtRow {
   id: string;
   escrowAccountId: string;
   brandId: string;
+  sourceIdempotencyKey: string;
   amountCents: number;
   repaidCents: number;
   status: "OPEN" | "RESOLVED";
@@ -163,6 +164,7 @@ export function createFakePrisma() {
   const releaseEvents = new Map<string, FakeEscrowReservationReleaseEventRow>();
   const releaseEventsByIdemKey = new Map<string, string>();
   const brandDebts = new Map<string, FakeEscrowBrandDebtRow>();
+  const brandDebtsBySourceKey = new Map<string, string>();
 
   const escrowAccount = {
     async findUnique({ where }: { where: { id?: string; brandId?: string } }) {
@@ -355,14 +357,18 @@ export function createFakePrisma() {
   };
 
   const escrowBrandDebt = {
-    async findUnique({ where }: { where: { id?: string } }) {
+    async findUnique({ where }: { where: { id?: string; sourceIdempotencyKey?: string } }) {
       if (where.id) {
         const row = brandDebts.get(where.id);
         return row ? { ...row } : null;
       }
+      if (where.sourceIdempotencyKey) {
+        const id = brandDebtsBySourceKey.get(where.sourceIdempotencyKey);
+        return id ? { ...brandDebts.get(id)! } : null;
+      }
       throw new Error("fake escrowBrandDebt.findUnique: unsupported where");
     },
-    async findUniqueOrThrow(args: { where: { id?: string } }) {
+    async findUniqueOrThrow(args: { where: { id?: string; sourceIdempotencyKey?: string } }) {
       const row = await escrowBrandDebt.findUnique(args);
       if (!row) throw new Error("fake escrowBrandDebt.findUniqueOrThrow: not found");
       return row;
@@ -370,13 +376,19 @@ export function createFakePrisma() {
     async create({
       data,
     }: {
-      data: Partial<FakeEscrowBrandDebtRow> & { escrowAccountId: string; brandId: string };
+      data: Partial<FakeEscrowBrandDebtRow> & {
+        escrowAccountId: string;
+        brandId: string;
+        sourceIdempotencyKey: string;
+      };
     }): Promise<FakeEscrowBrandDebtRow> {
+      if (brandDebtsBySourceKey.has(data.sourceIdempotencyKey)) throw uniqueConstraintError();
       const now = new Date();
       const row: FakeEscrowBrandDebtRow = {
         id: nextId("debt"),
         escrowAccountId: data.escrowAccountId,
         brandId: data.brandId,
+        sourceIdempotencyKey: data.sourceIdempotencyKey,
         amountCents: data.amountCents ?? 0,
         repaidCents: data.repaidCents ?? 0,
         status: data.status ?? "OPEN",
@@ -387,6 +399,7 @@ export function createFakePrisma() {
         resolvedAt: null,
       };
       brandDebts.set(row.id, row);
+      brandDebtsBySourceKey.set(row.sourceIdempotencyKey, row.id);
       return { ...row };
     },
     async updateMany({
@@ -472,6 +485,7 @@ export function createFakePrisma() {
       releaseEvents.clear();
       releaseEventsByIdemKey.clear();
       brandDebts.clear();
+      brandDebtsBySourceKey.clear();
       idCounter = 0;
     },
   };
