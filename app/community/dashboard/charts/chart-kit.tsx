@@ -266,9 +266,14 @@ export function ChartCard({
           </div>
           {action && <div className="ml-auto shrink-0">{action}</div>}
         </div>
-        {height === "auto" ? (
-          <div>{children}</div>
-        ) : (
+        {/* ONE code path for both height modes — never a branch that changes
+            the wrapper depth. Callers may switch `height` between a number
+            and "auto" at runtime (CadenceCard's Calendar↔Bars toggle), and a
+            branch with different nesting would unmount/remount `children` on
+            every toggle, destroying child state (the calendar's opened
+            month — pinned by TrendsSection.test "toggling Calendar→Bars→
+            Calendar PRESERVES the opened month"). */}
+        {
           // `flex-1` + `minHeight` (NOT a fixed `height`): when this card
           // sits in a grid row next to a taller sibling (e.g. the Trends
           // band's Cadence card, whose Calendar view is naturally much
@@ -278,15 +283,33 @@ export function ChartCard({
           // inside the now-taller card (owner: "the earnings card ends
           // early leaving a large dead gap"). `flex-1` on a `flex-col`
           // parent lets the body claim exactly the extra height the grid
-          // gives it, so the ResponsiveContainer (height="100%") inside
-          // grows with it — the chart fills the card instead of floating in
-          // a fixed-size box at the top. `minHeight` keeps today's byte-
-          // identical size in every case where nothing stretches this card
-          // (a lone card, or a row whose siblings are already this height).
-          <div className="min-h-0 flex-1" style={{ minHeight: height }}>
-            {children}
+          // gives it. `minHeight` keeps the pre-stretch size as a floor.
+          //
+          // The inner `absolute inset-0` wrapper is load-bearing: children
+          // here are recharts `ResponsiveContainer height="100%"` trees, and
+          // CSS resolves a child's percentage height against the parent's
+          // `height` PROPERTY — which on this body is `auto` (min-height
+          // doesn't participate). Percentage → auto → the chart measures 0
+          // and renders nothing, even though the box itself is 240px tall
+          // (owner: "why are these all empty?"). An absolutely-positioned
+          // box sized by `inset-0` has a definite used height no matter how
+          // the body got its size, so the percentage chain resolves both
+          // when the grid stretches the card and when minHeight is the floor.
+          //
+          // In `height === "auto"` mode both divs are plain blocks (no
+          // positioning) so the body grows with its content — only the
+          // class/style props differ between modes, never the tree shape.
+          <div
+            className={
+              height === "auto" ? undefined : "relative min-h-0 flex-1"
+            }
+            style={height === "auto" ? undefined : { minHeight: height }}
+          >
+            <div className={height === "auto" ? undefined : "absolute inset-0"}>
+              {children}
+            </div>
           </div>
-        )}
+        }
       </div>
     </motion.div>
   );
