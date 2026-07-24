@@ -633,6 +633,44 @@ describe("post-settlement reversal (charge.refunded / charge.dispute.created)", 
     );
   });
 
+  // U1 round-3 (B2) regression, adapted for this unit: a reversal webhook
+  // delivered TWICE for the SAME clawback must create only ONE EscrowBrandDebt
+  // row (not double outstandingDebtCents). The outer dispatch's SUCCEEDED-only
+  // gate already prevents a second attempt in the normal case (the first call
+  // flips the deposit to REVERSED), so this test forces the race U1's
+  // sourceIdempotencyKey guard exists for: manually reverting the deposit back
+  // to SUCCEEDED between the two calls, simulating two concurrent redeliveries
+  // that both read SUCCEEDED before either commits. recordBrandDebt's own
+  // idempotency (keyed on `escrow-deposit:{depositId}:BRAND_DEBT:{chargeId}` —
+  // stable across a replay of the SAME charge) must hold even then.
+  it("replayed reversal webhook (same charge, delivered twice) creates exactly ONE EscrowBrandDebt", async () => {
+    const { account, deposit } = await seedProcessingCardDeposit({ grossCents: 10_000 });
+    await handleEscrowDepositPaymentIntentSucceeded({ id: deposit.stripePaymentIntentId! } as never);
+    fp.accounts.get(account.id)!.availableCents = 0; // force the uncovered-shortfall path
+
+    const chargeEvent = { id: "ch_replayed", payment_intent: deposit.stripePaymentIntentId } as never;
+
+    const first = await handleEscrowDepositChargeRefunded(chargeEvent);
+    expect(first.matched).toBe(true);
+    expect(fp.deposits.get(deposit.id)!.status).toBe("REVERSED");
+    expect([...fp.brandDebts.values()]).toHaveLength(1);
+    expect(fp.accounts.get(account.id)!.outstandingDebtCents).toBe(9_680);
+
+    // Simulate the race: revert the deposit to SUCCEEDED so the SAME redelivered
+    // event reaches reverseSettledEscrowDeposit a second time.
+    fp.deposits.get(deposit.id)!.status = "SUCCEEDED";
+
+    const second = await handleEscrowDepositChargeRefunded(chargeEvent);
+    expect(second.matched).toBe(true);
+
+    // Exactly one debt row — recordBrandDebt's sourceIdempotencyKey guard
+    // short-circuited the replay to the SAME prior result.
+    const debtRows = [...fp.brandDebts.values()];
+    expect(debtRows).toHaveLength(1);
+    expect(debtRows[0].amountCents).toBe(9_680);
+    expect(fp.accounts.get(account.id)!.outstandingDebtCents).toBe(9_680); // NOT doubled to 19_360
+  });
+
   it("charge.dispute.created on a SUCCEEDED deposit reverses it the same way", async () => {
     const { account, deposit } = await seedProcessingCardDeposit({ grossCents: 10_000 });
     await handleEscrowDepositPaymentIntentSucceeded({ id: deposit.stripePaymentIntentId! } as never);
