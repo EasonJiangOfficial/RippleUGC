@@ -45,7 +45,10 @@ export function resolveViewFreezeDays(
     Number.isFinite(siteDays) &&
     siteDays >= 1
   ) {
-    return Math.floor(siteDays);
+    // Clamp the site value to the admin's 1-365 bound too — a SiteSettings row
+    // carrying an out-of-range value (e.g. a stale write predating the bound)
+    // must not leak an unclamped window here where the campaign branch clamps.
+    return Math.min(365, Math.floor(siteDays));
   }
   return DEFAULT_VIEW_FREEZE_DAYS;
 }

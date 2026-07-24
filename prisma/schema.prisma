@@ -3213,6 +3213,11 @@ model PayCycleMaturityPayment {
   providerPayoutId String?
   status    PaymentStatus @default(PENDING)
   referenceId String?
+  // HMAC of the payout destination, bound at the FIRST dispatch attempt and
+  // VERIFIED on every retry (lib/escrow/maturity-dispatch.ts) — mirrors
+  // Payment.recipientFingerprint so a mutated CreatorPayoutInfo cannot silently
+  // redirect an in-flight or retried maturity payout. NULL until first dispatch.
+  recipientFingerprint String?
   failureReason String? @db.Text
   approvedAt  DateTime?
   sentAt      DateTime?
@@ -3224,9 +3229,10 @@ model PayCycleMaturityPayment {
   deletedCreatorName  String?
   createdAt DateTime @default(now())
 
-  settlement PayCycleMaturitySettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
-  brand      User?                      @relation("BrandMaturityPayments", fields: [brandId], references: [id], onDelete: SetNull)
-  creator    User?                      @relation("CreatorMaturityPayments", fields: [creatorId], references: [id], onDelete: SetNull)
+  settlement  PayCycleMaturitySettlement          @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  brand       User?                               @relation("BrandMaturityPayments", fields: [brandId], references: [id], onDelete: SetNull)
+  creator     User?                               @relation("CreatorMaturityPayments", fields: [creatorId], references: [id], onDelete: SetNull)
+  transaction PayCycleMaturityPaymentTransaction?
 
   @@index([settlementId])
   @@index([originPayCycleId])
@@ -3758,6 +3764,34 @@ model PaymentTransaction {
   updatedAt        DateTime @updatedAt
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([provider, providerPayoutId])
+}
+
+// ─── Maturity Payment Transactions (audit log of provider API calls + webhooks) ─
+//
+// Exact structural mirror of PaymentTransaction, keyed on maturityPaymentId
+// instead of paymentId. A PayCycleMaturityPayment's dispatch (task: maturity
+// payments dispatch) records its provider request/response/environment/recipient
+// binding here, kept SEPARATE from PaymentTransaction so the hardened Payment
+// audit table is never widened to a second parent.
+model PayCycleMaturityPaymentTransaction {
+  id                String   @id @default(cuid())
+  maturityPaymentId String   @unique
+  provider          String // PAYPAL | WISE
+  providerPayoutId  String?
+  providerStatus    String?
+  requestPayload    Json?
+  responsePayload   Json?
+  webhookEvents     Json     @default("[]")
+  providerEnvironment  ProviderEnvironment?
+  recipientFingerprint String?
+  payoutInfoVersion    Int?
+  currency             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  maturityPayment PayCycleMaturityPayment @relation(fields: [maturityPaymentId], references: [id], onDelete: Cascade)
 
   @@index([provider, providerPayoutId])
 }

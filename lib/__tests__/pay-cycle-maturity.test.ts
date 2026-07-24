@@ -88,4 +88,17 @@ describe("resolveMaturityWindowDays — campaign-over-site inheritance + clampin
     expect(resolveMaturityWindowDays(null, 0)).toBe(14);
     expect(resolveMaturityWindowDays(undefined, -3)).toBe(14);
   });
+
+  it("a site value above 365 (inherited path) ALSO clamps to the 365 admin bound", () => {
+    // Regression: the site fallback branch previously returned Math.floor(siteDays)
+    // unclamped, so a stale SiteSettings row > 365 leaked an out-of-range window
+    // that the campaign branch already clamped. Both branches must clamp.
+    expect(resolveMaturityWindowDays(null, 9999)).toBe(365);
+    expect(resolveMaturityWindowDays(undefined, 366)).toBe(365);
+    expect(resolveMaturityWindowDays(null, 365)).toBe(365);
+  });
+
+  it("a site value of exactly 365 is kept (boundary is inclusive)", () => {
+    expect(resolveMaturityWindowDays(null, 364)).toBe(364);
+  });
 });
