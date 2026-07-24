@@ -1,10 +1,22 @@
 /**
  * Fetch public TikTok profile videos.
  *
- * Strategy 1 (preferred): yt-dlp — free, no API key, rich metadata.
- * Strategy 2 (fallback):  RapidAPI TikTok Scraper — reliable, paid.
- * Strategy 3 (fallback):  HTML scraping with embedded JSON parsing.
- * Strategy 4 (fallback):  TikTok internal web API.
+ * Strategy 1 (preferred): RapidAPI tiktok-api23 — reliable, paid, does NOT
+ *   use SCRAPE_PROXY_URL (see scrapeFromRapidApi — no getProxyConfig call).
+ * Strategy 2 (fallback):  yt-dlp — free, no API key, rich metadata, but
+ *   PROXIED (--proxy from SCRAPE_PROXY_URL).
+ * Strategy 3 (fallback):  HTML scraping with embedded JSON parsing. PROXIED.
+ * Strategy 4 (fallback):  TikTok internal web API. PROXIED.
+ *
+ * Strategy 1 is promoted ahead of the 3 proxied strategies (2026-07):
+ * SCRAPE_PROXY_URL (IPRoyal) is out of credit and every proxied call 402s,
+ * while tiktok-api23 is unaffected. Trying it first means a per-creator
+ * scrape succeeds on attempt 1 instead of burning a guaranteed-402 call
+ * before reaching the strategy that actually works. The 3 proxied
+ * strategies are NOT removed — they stay as fallbacks in their original
+ * relative order (yt-dlp → profile-page → web-API) so they resume working
+ * automatically the moment the proxy is refunded/replaced. Do not change
+ * their internal `getProxyConfig()` usage.
  */
 import axios from "axios";
 import { execFile } from "child_process";
@@ -18,6 +30,7 @@ import {
   TikTokApi23BudgetExhaustedError,
   type TikTokApi23Tier,
 } from "./tiktok-api23-budget";
+import { isValidTikTokUsername, INVALID_TIKTOK_USERNAME_ERROR } from "./tiktok-username";
 
 /** Canonical RapidAPI host for the tiktok-api23 integration. */
 const TIKTOK_API23_HOST = "tiktok-api23.p.rapidapi.com";
@@ -69,11 +82,12 @@ const BROWSER_HEADERS: Record<string, string> = {
  * @param username - The TikTok username (without @)
  * @param limit - Max videos to return (default 30)
  * @param tier - PR-A item 9: tiktok-api23 daily-budget tier for the RapidAPI
- *   fallback strategy (Strategy 2 below). Defaults to "interactive" (the
- *   gate's own default) so existing user-triggered callers are unaffected.
- *   Cron/discovery callers MUST pass "bulk" explicitly — see
- *   lib/scrape/tiktok-api23-budget.ts. No-op for the other 3 strategies
- *   (yt-dlp / profile-page / web API never call tiktok-api23).
+ *   strategy (Strategy 1 — see the module doc for the 2026-07 reorder).
+ *   Defaults to "interactive" (the gate's own default) so existing
+ *   user-triggered callers are unaffected. Cron/discovery callers MUST pass
+ *   "bulk" explicitly — see lib/scrape/tiktok-api23-budget.ts. No-op for the
+ *   other 3 strategies (yt-dlp / profile-page / web API never call
+ *   tiktok-api23).
  */
 export async function scrapeTikTokInspiration(
   username: string,
@@ -81,71 +95,130 @@ export async function scrapeTikTokInspiration(
   tier: TikTokApi23Tier = "interactive",
 ): Promise<InspirationVideoData[]> {
   const cleanUsername = username.replace(/^@/, "");
-  console.log(`[TikTok Inspiration] Scraping @${cleanUsername}`);
 
-  // Strategy 1: yt-dlp (free, no API key)
-  try {
-    const videos = await scrapeViaYtDlp(cleanUsername, limit);
-    if (videos.length > 0) return videos;
-  } catch (err: unknown) {
-    console.warn(`[TikTok Inspiration] yt-dlp failed: ${err instanceof Error ? err.message : String(err)}`);
+  // Junk-username guard: reject before spending ANY strategy attempt. Real
+  // production PublicCreator rows occasionally end up with a display name
+  // ("Ryan Vee") or a `ref:tiktok:<id>` placeholder in the username column
+  // — neither can ever resolve to a real profile, so every strategy below
+  // would fail identically. Fail fast with a specific, actionable error
+  // instead of burning 1-4 doomed HTTP/exec calls per creator.
+  if (!isValidTikTokUsername(cleanUsername)) {
+    console.warn(
+      `[TikTok Inspiration] Rejecting @${cleanUsername} — ${INVALID_TIKTOK_USERNAME_ERROR}`,
+    );
+    throw new Error(INVALID_TIKTOK_USERNAME_ERROR);
   }
 
-  // Strategy 2: RapidAPI TikTok Scraper (paid fallback)
+  console.log(`[TikTok Inspiration] Scraping @${cleanUsername}`);
+
+  // Per-strategy outcome, collected for the final "all strategies failed"
+  // error so operators get a compact breakdown (e.g. "api23: 0 videos;
+  // ytdlp: proxy 402; profile: proxy 402; webapi: proxy 402") instead of a
+  // generic message that gives no signal about WHICH strategies failed WHY.
+  const attempts: string[] = [];
+
+  // Strategy 1: RapidAPI tiktok-api23 (paid; NOT proxied — see module doc).
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (rapidApiKey) {
     try {
       // PR-A item 9 — gate BEFORE the request fires (mirrors looter2's
       // chokepoint pattern): a budget-exhausted tier logs a WARN and skips
-      // straight to Strategy 3/4 instead of attempting (and metering) the
-      // call. This is a "skip this strategy", not "abort the whole scrape"
-      // — scrapeTikTokInspiration's contract is a graceful multi-strategy
-      // fallback chain, so gate-block degrades exactly like any other
-      // Strategy-2 failure already does.
+      // straight to the next strategy instead of attempting (and metering)
+      // the call. This is a "skip this strategy", not "abort the whole
+      // scrape" — scrapeTikTokInspiration's contract is a graceful
+      // multi-strategy fallback chain, so gate-block degrades exactly like
+      // any other strategy failure already does.
       await ensureTikTokApi23Budget(tier);
       const videos = await scrapeFromRapidApi(cleanUsername, rapidApiKey, limit);
       if (videos.length > 0) return videos;
+      attempts.push("api23: 0 videos");
     } catch (err: unknown) {
       if (err instanceof TikTokApi23BudgetExhaustedError) {
         console.warn(
           `[TikTok Inspiration] RapidAPI skipped — ${err.message}`,
         );
+        attempts.push("api23: budget exhausted");
       } else {
-        console.warn(
-          `[TikTok Inspiration] RapidAPI scrape failed: ${err instanceof Error ? err.message : String(err)}`
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[TikTok Inspiration] RapidAPI scrape failed: ${msg}`);
+        attempts.push(`api23: ${summarizeStrategyError(msg, false)}`);
       }
     }
+  } else {
+    attempts.push("api23: skipped (no RAPIDAPI_KEY)");
   }
 
-  // Strategy 3: Parse embedded JSON from profile page HTML
+  // Strategy 2 (fallback): yt-dlp (free, no API key; proxied)
+  try {
+    const videos = await scrapeViaYtDlp(cleanUsername, limit);
+    if (videos.length > 0) return videos;
+    attempts.push("ytdlp: 0 videos");
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[TikTok Inspiration] yt-dlp failed: ${msg}`);
+    attempts.push(`ytdlp: ${summarizeStrategyError(msg, true)}`);
+  }
+
+  // Strategy 3 (fallback): Parse embedded JSON from profile page HTML (proxied)
   try {
     const videos = await scrapeFromProfilePage(cleanUsername, limit);
     if (videos.length > 0) return videos;
+    attempts.push("profile: 0 videos");
   } catch (err: unknown) {
-    console.warn(
-      `[TikTok Inspiration] Profile page scrape failed: ${err instanceof Error ? err.message : String(err)}`
-    );
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[TikTok Inspiration] Profile page scrape failed: ${msg}`);
+    attempts.push(`profile: ${summarizeStrategyError(msg, true)}`);
   }
 
-  // Strategy 4: Try the TikTok web API endpoint directly
+  // Strategy 4 (fallback): Try the TikTok web API endpoint directly (proxied)
   try {
     const videos = await scrapeFromWebApi(cleanUsername, limit);
     if (videos.length > 0) return videos;
+    attempts.push("webapi: 0 videos");
   } catch (err: unknown) {
-    console.warn(
-      `[TikTok Inspiration] Web API scrape failed: ${err instanceof Error ? err.message : String(err)}`
-    );
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[TikTok Inspiration] Web API scrape failed: ${msg}`);
+    attempts.push(`webapi: ${summarizeStrategyError(msg, true)}`);
   }
 
-  console.log(`[TikTok Inspiration] All strategies failed for @${cleanUsername}`);
+  const summary = attempts.join("; ");
+  console.log(`[TikTok Inspiration] All strategies failed for @${cleanUsername}: ${summary}`);
+  // Keep the "Could not scrape @<user>." / "All strategies failed" phrasing
+  // intact — lib/inspiration/backfill-mediaurls.ts's isPermanentScrapeError
+  // pattern-matches on exactly those two substrings to classify this as a
+  // permanent (vs. transient) failure. The summary is appended, not
+  // substituted, so that classifier keeps working unchanged.
   throw new Error(
-    `Could not scrape @${cleanUsername}. All strategies failed.`
+    `Could not scrape @${cleanUsername}. All strategies failed: ${summary}`
   );
 }
 
 /**
- * Strategy 1: Use yt-dlp to fetch user videos (free, no API key).
+ * Compact a raw strategy error message down to a short, operator-scannable
+ * tag for the combined scrapeError summary. `proxied` picks the correct
+ * attribution for a 402/407 — Strategy 1 (api23) never touches
+ * SCRAPE_PROXY_URL, so a 402 there is NOT the proxy-out-of-credit signature
+ * the 3 fallback strategies hit; mislabeling it "proxy" would send an
+ * operator chasing the wrong system. Anything else is truncated rather than
+ * dropped, so a genuinely new failure mode is still visible.
+ */
+function summarizeStrategyError(msg: string, proxied: boolean): string {
+  if (/\b402\b/.test(msg)) {
+    return proxied
+      ? "proxy 402 (SCRAPE_PROXY_URL out of credit)"
+      : "HTTP 402 (payment required)";
+  }
+  if (/\b407\b/.test(msg)) {
+    return proxied ? "proxy 407 (auth failed)" : "HTTP 407 (auth failed)";
+  }
+  if (/\b429\b/.test(msg)) return "rate limited (429)";
+  const oneLine = msg.replace(/\s+/g, " ").trim();
+  return oneLine.length > 100 ? `${oneLine.slice(0, 97)}...` : oneLine;
+}
+
+/**
+ * Strategy 2 (fallback): Use yt-dlp to fetch user videos (free, no API key,
+ * but proxied — see module doc).
  */
 async function scrapeViaYtDlp(
   username: string,
@@ -211,8 +284,9 @@ async function scrapeViaYtDlp(
 }
 
 /**
- * Strategy 2: Use RapidAPI TikTok API (tiktok-api23) to fetch user posts.
- * Two-step: resolve username → secUid, then fetch posts.
+ * Strategy 1 (preferred): Use RapidAPI TikTok API (tiktok-api23) to fetch
+ * user posts — NOT proxied (see module doc). Two-step: resolve
+ * username → secUid, then fetch posts.
  */
 async function scrapeFromRapidApi(
   username: string,
@@ -274,7 +348,8 @@ async function scrapeFromRapidApi(
 }
 
 /**
- * Strategy 1: Fetch profile page and parse embedded __UNIVERSAL_DATA_FOR_REHYDRATION__
+ * Strategy 3 (fallback): Fetch profile page and parse embedded
+ * __UNIVERSAL_DATA_FOR_REHYDRATION__. Proxied — see module doc.
  */
 async function scrapeFromProfilePage(
   username: string,
@@ -371,7 +446,8 @@ async function scrapeFromProfilePage(
 }
 
 /**
- * Strategy 2: Use TikTok's internal web API to fetch user posts
+ * Strategy 4 (fallback): Use TikTok's internal web API to fetch user posts.
+ * Proxied — see module doc.
  */
 async function scrapeFromWebApi(
   username: string,
