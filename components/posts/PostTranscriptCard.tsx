@@ -20,6 +20,7 @@ import { AlertTriangle, Captions, Copy, RefreshCw } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 
 interface PostTranscriptCardProps {
   readonly postId: string;
@@ -87,7 +88,9 @@ export function PostTranscriptCard({
   const handleCopy = async () => {
     if (!transcript) return;
     try {
-      await navigator.clipboard.writeText(transcript);
+      // Copy the same line-broken (one-sentence-per-line) text the user
+      // sees below, not the raw stored block.
+      await navigator.clipboard.writeText(normalizeScriptSentences(transcript));
       toast.success("Transcript copied");
     } catch {
       toast.error("Couldn't copy. Select the text manually");
@@ -145,8 +148,15 @@ export function PostTranscriptCard({
 
       {transcript ? (
         <>
-          <p className="mt-3 text-sm text-themed leading-relaxed whitespace-pre-wrap">
-            {transcript}
+          {/* Display-only reflow — one sentence per line (owner: "it should
+           *  not give you a block of text... break it up line by line, for
+           *  each sentence"). The STORED transcript is never mutated; this is
+           *  purely a render-time pass through normalizeScriptSentences. */}
+          <p
+            data-testid="transcript-text"
+            className="mt-3 text-sm text-themed leading-relaxed whitespace-pre-wrap"
+          >
+            {normalizeScriptSentences(transcript)}
           </p>
           {transcribedAt && (
             <p className="mt-3 text-[10px] text-themed-dim">

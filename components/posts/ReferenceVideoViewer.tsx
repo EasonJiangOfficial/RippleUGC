@@ -42,6 +42,7 @@ import {
 } from "@/lib/planner/reference-video";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -322,8 +323,13 @@ export function ReferenceVideoViewer({
         {/* Transcript display */}
         {transcript && (
           <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-[55vh] overflow-y-auto">
-            <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-              {transcript}
+            {/* Display-only reflow — one sentence per line; the stored
+             *  transcript itself is never mutated. */}
+            <pre
+              data-testid="transcript-text"
+              className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+            >
+              {normalizeScriptSentences(transcript)}
             </pre>
           </div>
         )}

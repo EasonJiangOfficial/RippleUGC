@@ -18,9 +18,20 @@
  *  - the merged card renders BOTH controls: budget cap (currency-formatted,
  *    optional/clearable) and the existing posting-target control,
  *  - the explainer copy ("Planning numbers... never hard-stops posting")
- *    always renders in the read (non-editing) state,
+ *    always renders in the read (non-editing) state — but ONLY for a
+ *    non-brand-controlled (own / community) campaign,
  *  - each card's internal markup/icons/conditional rendering (edit mode,
  *    brandId-gated Edit button) survives the wrap unchanged.
+ *
+ * Owner bug (creator budget-cap visibility): "Why do I see the budget cap
+ * on the creator side?... It's the brand's budget cap. The creator
+ * shouldn't have access or should not be able to view that." A
+ * brand-sponsored campaign (`brandSponsored: true`) now hides the ENTIRE
+ * budget-cap sub-section — value, usage bar, explainer — and retitles the
+ * card "Posting Target"; posting target itself stays visible read-only. A
+ * COMMUNITY-org replica (`brandSponsored: false` despite carrying a
+ * `brandId`) is creator-owned, so it keeps the original "Budget & Target"
+ * card, value, and Edit affordance untouched.
  *
  * Same stubbing approach as connect-accounts-grid.test.tsx — the REAL page
  * component runs with heavy children stubbed and fetch routed per-URL.
@@ -215,16 +226,77 @@ describe("CampaignDetailPage — Default Hashtags / Budget & Target same-row gri
     expect(hashtagText.className).toContain("break-words");
   });
 
-  it("[negative] brandId set: Edit buttons hidden on both cards, but the 2-col row still renders both", async () => {
-    mockFetchWithCampaign(campaignFixture({ brandId: "brand-1", brand: { id: "brand-1", name: "Acme" } }));
+  it("[negative] brand-sponsored campaign: Edit buttons hidden on both cards, budget cap ENTIRELY absent, card retitled 'Posting Target'", async () => {
+    // brandSponsored: true — mirrors what the API now sends for a real brand
+    // replica (and matches the fail-closed default when brandId is set but
+    // brandSponsored is absent from a stale payload). budgetCap is OMITTED
+    // from the fixture entirely, matching the API's new omit-the-key
+    // behavior for these campaigns (app/api/campaigns/[id]/route.ts GET).
+    mockFetchWithCampaign(
+      campaignFixture({
+        brandId: "brand-1",
+        brand: { id: "brand-1", name: "Acme" },
+        brandSponsored: true,
+        budgetCap: undefined,
+      }),
+    );
     await renderPage();
 
     const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]');
     expect(wrapper).toBeTruthy();
     expect(within(wrapper as HTMLElement).getByText("Default Hashtags")).toBeInTheDocument();
-    expect(within(wrapper as HTMLElement).getByText("Budget & Target")).toBeInTheDocument();
+    // Owner: "Why do I see the budget cap on the creator side?... The
+    // creator shouldn't have access or should not be able to view that."
+    // The card is retitled — it no longer carries "Budget" at all.
+    expect(within(wrapper as HTMLElement).queryByText("Budget & Target")).not.toBeInTheDocument();
+    expect(within(wrapper as HTMLElement).getByText("Posting Target")).toBeInTheDocument();
+    const card = within(wrapper as HTMLElement).getByTestId("budget-target-card");
+    expect(within(card).queryByText("Budget cap")).not.toBeInTheDocument();
+    expect(within(card).queryByText("No cap set")).not.toBeInTheDocument();
+    expect(within(card).queryByText(/hard-stops posting/i)).not.toBeInTheDocument();
+    // Posting target itself stays visible, informational, read-only.
+    expect(within(card).getByText("Posting target")).toBeInTheDocument();
+    expect(within(card).getByText("1 video per day")).toBeInTheDocument();
     expect(within(wrapper as HTMLElement).queryAllByRole("button", { name: "Edit" })).toHaveLength(0);
     expect(wrapper!.className).toContain("md:grid-cols-2");
+  });
+
+  it("[negative] brand-sponsored campaign that somehow still carries a budgetCap value: still never rendered (belt-and-suspenders over the API omission)", async () => {
+    mockFetchWithCampaign(
+      campaignFixture({
+        brandId: "brand-1",
+        brand: { id: "brand-1", name: "Acme" },
+        brandSponsored: true,
+        budgetCap: 99_999, // a stale/cached payload that somehow still carried a value
+      }),
+    );
+    await renderPage();
+
+    const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
+    const card = within(wrapper).getByTestId("budget-target-card");
+    expect(within(card).queryByText("Budget cap")).not.toBeInTheDocument();
+    expect(within(card).queryByText("$99,999.00")).not.toBeInTheDocument();
+  });
+
+  it("[happy] COMMUNITY-org replica (brandSponsored: false despite brandId set): stays fully editable, budget cap visible — creator-owned, not org data", async () => {
+    mockFetchWithCampaign(
+      campaignFixture({
+        brandId: "brand-1",
+        brand: { id: "brand-1", name: "Neighborhood Creators" },
+        brandSponsored: false,
+        budgetCap: 500,
+      }),
+    );
+    await renderPage();
+
+    const wrapper = document.querySelector('[data-testid="hashtags-daily-target-row"]') as HTMLElement;
+    expect(within(wrapper).getByText("Budget & Target")).toBeInTheDocument();
+    expect(within(wrapper).queryByText("Posting Target")).not.toBeInTheDocument();
+    const card = within(wrapper).getByTestId("budget-target-card");
+    expect(within(card).getByText("Budget cap")).toBeInTheDocument();
+    expect(within(card).getByText("$500.00")).toBeInTheDocument();
+    // Community replicas are creator-owned — Edit stays available.
+    expect(within(wrapper).getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0);
   });
 
   it("[negative] entering hashtag edit mode preserves the 2-col grid and the neighbor card", async () => {

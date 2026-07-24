@@ -25,8 +25,13 @@ import { prisma } from "@/lib/prisma";
 /**
  * Resolve the niche for a campaign: its own nicheId, else its master's
  * (via the exact masterCampaignId link, else the brand's same-name master).
+ *
+ * Exported for lib/inspiration/connected-account-popular-sync.ts, which
+ * resolves a niche per-ConnectedAccount (not per already-existing
+ * PublicCreator row like the stamp functions below) — same resolution rule,
+ * different write site.
  */
-async function resolveCampaignNicheId(campaignId: string): Promise<string | null> {
+export async function resolveCampaignNicheId(campaignId: string): Promise<string | null> {
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
     select: {

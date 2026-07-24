@@ -1,0 +1,307 @@
+/**
+ * Backfill: mirror thumbnails to durable storage, HEALING dead sources first.
+ *
+ * `scripts/backfill-thumbnail-mirror.ts` (the original backfill) only ever
+ * mirrors the STORED url — a documented no-op when that url has already
+ * expired (mirrorThumbnailToStorage returns the original dead url unchanged
+ * on any fetch failure). This script adds the missing HEAL step —
+ * `lib/inspiration/heal-thumbnail.ts`'s shared recovery core, the SAME free
+ * oEmbed / deterministic-YouTube strategies the request-time heal-on-serve
+ * route (`/api/thumbnail`) already uses — as a fallback, so rows whose
+ * source expired before a backfill ran can still be repaired in bulk instead
+ * of waiting on a viewer's request to happen to trigger recovery.
+ *
+ * Ground truth / root cause this closes: the recurring "some [Trending
+ * Formats] blocks don't have thumbnails" report. The format-discovery worker
+ * DOES mirror each published example video's thumbnail at publish time
+ * (lib/inspiration/format-discovery.ts) — but its source is an
+ * already-ingested TrendVideo snapshot that can be hours/days old by the
+ * time clustering + LLM naming finishes, so a meaningful fraction of
+ * PUBLISHED rows are born with an already-dead source url. The direct mirror
+ * is a no-op on a dead source (by design — see its docstring), so those rows
+ * stayed blank until a viewer's page load happened to trigger
+ * `/api/thumbnail`'s own heal-on-serve recovery for that exact row. This
+ * script performs that same recovery proactively, in bulk, for the existing
+ * corpus.
+ *
+ * Covers TrendVideo, PublicCreatorVideo, and TrendingFormatExampleVideo — the
+ * three inspiration models that share `lib/inspiration/heal-thumbnail.ts`'s
+ * heal core. PlatformPost (a creator's own published posts) is deliberately
+ * NOT covered here: it has its own, stronger, own-token heal core
+ * (lib/platform-posts/thumbnail-heal.ts, which needs a decrypted OAuth
+ * token per connected account — a materially different dependency set) and
+ * is now covered GOING FORWARD by mirror-at-write in
+ * lib/sync/instagram-sync.ts + lib/sync/tiktok-sync.ts — the creator's next
+ * full re-sync naturally repairs old PlatformPost rows without a dedicated
+ * backfill pass.
+ *
+ * Idempotent + bounded + best-effort:
+ *   - `--dry-run` reports what WOULD change (mirrored / healed+mirrored /
+ *     needs-rescrape counts) without writing to the DB.
+ *   - `--limit=<n>` (LIMIT env, `--limit=N`, or a bare positional integer)
+ *     caps rows SCANNED PER MODEL — re-runnable to work through a large
+ *     corpus in chunks.
+ *   - Keyset pagination (`id asc`) — safe against concurrent inserts.
+ *   - `resolveBackfillThumbnail` (lib/inspiration/backfill-thumbnail-selection.ts)
+ *     is fail-open and a pure no-op (zero network) for an already-durable
+ *     row — a second run only retries rows still needing work.
+ *
+ * Run once with:
+ *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts --dry-run
+ *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts --limit=500
+ *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts
+ */
+import "dotenv/config";
+import { prisma } from "@/lib/prisma";
+import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
+import { recoverFreshThumbnailUrl } from "@/lib/inspiration/heal-thumbnail";
+import {
+  resolveBackfillThumbnail,
+  type BackfillCandidateRow,
+} from "@/lib/inspiration/backfill-thumbnail-selection";
+
+/** Rows pulled per page. Smaller than the mirror-only backfill's batch size
+ *  — heal adds an extra oEmbed round-trip for every row whose direct mirror
+ *  fails, so a smaller page keeps memory + burst load bounded. */
+const BATCH_SIZE = 25;
+/** Max rows in flight per page. */
+const CONCURRENCY = 5;
+
+/** Parse `--dry-run` and a row cap from `--limit=N` / LIMIT env / a bare
+ *  positional integer arg. Cap is per-model, matching the original backfill. */
+function parseArgs(): { limit: number | null; dryRun: boolean } {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const limitFlag = args
+    .find((a) => a.startsWith("--limit="))
+    ?.slice("--limit=".length);
+  const positional = args.find((a) => /^\d+$/.test(a));
+  const raw = process.env.LIMIT ?? limitFlag ?? positional;
+  const n = raw ? Number.parseInt(raw, 10) : NaN;
+  return { limit: Number.isFinite(n) && n > 0 ? n : null, dryRun };
+}
+
+interface Stats {
+  scanned: number;
+  alreadyDurable: number;
+  mirrored: number;
+  healedAndMirrored: number;
+  needsRescrape: number;
+  skippedNoThumbnail: number;
+}
+
+function emptyStats(): Stats {
+  return {
+    scanned: 0,
+    alreadyDurable: 0,
+    mirrored: 0,
+    healedAndMirrored: 0,
+    needsRescrape: 0,
+    skippedNoThumbnail: 0,
+  };
+}
+
+/**
+ * Generic backfill for one thumbnail-bearing model. `loadPage` returns the
+ * next page of candidate rows after `cursor`; `update` writes the final
+ * durable url back. Keyset pagination (`id asc`) so concurrent inserts can't
+ * shift rows between pages.
+ */
+async function backfillModel(
+  label: string,
+  keyPrefix: string,
+  limit: number | null,
+  dryRun: boolean,
+  loadPage: (
+    cursor: string | undefined,
+    take: number,
+  ) => Promise<Array<{ id: string } & BackfillCandidateRow>>,
+  update: (id: string, thumbnailUrl: string) => Promise<void>,
+): Promise<Stats> {
+  const stats = emptyStats();
+  let cursor: string | undefined;
+
+  for (;;) {
+    if (limit !== null && stats.scanned >= limit) break;
+    const remaining =
+      limit === null ? BATCH_SIZE : Math.min(BATCH_SIZE, limit - stats.scanned);
+    if (remaining <= 0) break;
+
+    const rows = await loadPage(cursor, remaining);
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].id;
+    stats.scanned += rows.length;
+
+    // Bounded-concurrency worker pool — CONCURRENCY rows in flight at a time,
+    // same shared-cursor pattern as mirrorThumbnails in thumbnail-mirror.ts.
+    let next = 0;
+    async function worker(): Promise<void> {
+      for (;;) {
+        const i = next++;
+        if (i >= rows.length) return;
+        const row = rows[i];
+        const result = await resolveBackfillThumbnail(
+          row,
+          `${keyPrefix}-${row.id}`,
+          { mirror: mirrorThumbnailToStorage, recoverFreshUrl: recoverFreshThumbnailUrl },
+        );
+        switch (result.outcome) {
+          case "already-durable":
+            stats.alreadyDurable++;
+            break;
+          case "skipped-no-thumbnail":
+            stats.skippedNoThumbnail++;
+            break;
+          case "needs-rescrape":
+            stats.needsRescrape++;
+            break;
+          case "mirrored":
+          case "healed-and-mirrored":
+            if (result.outcome === "mirrored") stats.mirrored++;
+            else stats.healedAndMirrored++;
+            if (!dryRun && result.finalUrl) {
+              await update(row.id, result.finalUrl);
+            }
+            break;
+        }
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, rows.length) }, () => worker()),
+    );
+
+    console.log(
+      `[backfill-mirror-thumbnails] ${label}${dryRun ? " (DRY RUN — no writes)" : ""}: ` +
+        `scanned ${stats.scanned} | mirrored ${stats.mirrored} | healed+mirrored ${stats.healedAndMirrored} | ` +
+        `already-durable ${stats.alreadyDurable} | needs-rescrape ${stats.needsRescrape}`,
+    );
+  }
+
+  return stats;
+}
+
+async function main(): Promise<void> {
+  const { limit, dryRun } = parseArgs();
+  console.log(
+    `[backfill-mirror-thumbnails] Starting${limit !== null ? ` (limit ${limit} rows per model)` : ""}${dryRun ? " — DRY RUN" : ""}…`,
+  );
+
+  const trendStats = await backfillModel(
+    "TrendVideo",
+    "trend-backfill",
+    limit,
+    dryRun,
+    (cursor, take) =>
+      prisma.trendVideo.findMany({
+        where: {
+          thumbnailUrl: { not: null },
+          NOT: [
+            { thumbnailUrl: { contains: "media.rippleugc.com" } },
+            { thumbnailUrl: { contains: ".amazonaws.com" } },
+          ],
+        },
+        orderBy: { id: "asc" },
+        take,
+        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+        select: { id: true, thumbnailUrl: true, postUrl: true, platform: true },
+      }),
+    (id, thumbnailUrl) =>
+      prisma.trendVideo.update({ where: { id }, data: { thumbnailUrl } }).then(() => {}),
+  );
+
+  const creatorStats = await backfillModel(
+    "PublicCreatorVideo",
+    "creator-backfill",
+    limit,
+    dryRun,
+    async (cursor, take) => {
+      const rows = await prisma.publicCreatorVideo.findMany({
+        where: {
+          thumbnailUrl: { not: null },
+          NOT: [
+            { thumbnailUrl: { contains: "media.rippleugc.com" } },
+            { thumbnailUrl: { contains: ".amazonaws.com" } },
+          ],
+        },
+        orderBy: { id: "asc" },
+        take,
+        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+        select: {
+          id: true,
+          thumbnailUrl: true,
+          postUrl: true,
+          creator: { select: { platform: true } },
+        },
+      });
+      return rows.map((r) => ({
+        id: r.id,
+        thumbnailUrl: r.thumbnailUrl,
+        postUrl: r.postUrl,
+        platform: r.creator.platform,
+      }));
+    },
+    (id, thumbnailUrl) =>
+      prisma.publicCreatorVideo
+        .update({ where: { id }, data: { thumbnailUrl } })
+        .then(() => {}),
+  );
+
+  const exampleStats = await backfillModel(
+    "TrendingFormatExampleVideo",
+    "example-backfill",
+    limit,
+    dryRun,
+    (cursor, take) =>
+      prisma.trendingFormatExampleVideo.findMany({
+        where: {
+          thumbnailUrl: { not: null },
+          NOT: [
+            { thumbnailUrl: { contains: "media.rippleugc.com" } },
+            { thumbnailUrl: { contains: ".amazonaws.com" } },
+          ],
+        },
+        orderBy: { id: "asc" },
+        take,
+        ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+        select: { id: true, thumbnailUrl: true, postUrl: true, platform: true },
+      }),
+    (id, thumbnailUrl) =>
+      prisma.trendingFormatExampleVideo
+        .update({ where: { id }, data: { thumbnailUrl } })
+        .then(() => {}),
+  );
+
+  console.log("[backfill-mirror-thumbnails] ──────── SUMMARY ────────");
+  for (const [label, s] of [
+    ["TrendVideo", trendStats],
+    ["PublicCreatorVideo", creatorStats],
+    ["TrendingFormatExampleVideo", exampleStats],
+  ] as const) {
+    console.log(
+      `[backfill-mirror-thumbnails] ${label}: scanned=${s.scanned} mirrored=${s.mirrored} ` +
+        `healed+mirrored=${s.healedAndMirrored} already-durable=${s.alreadyDurable} ` +
+        `needs-rescrape=${s.needsRescrape} no-thumbnail=${s.skippedNoThumbnail}`,
+    );
+  }
+  const totalRepaired =
+    trendStats.mirrored +
+    trendStats.healedAndMirrored +
+    creatorStats.mirrored +
+    creatorStats.healedAndMirrored +
+    exampleStats.mirrored +
+    exampleStats.healedAndMirrored;
+  const totalNeedsRescrape =
+    trendStats.needsRescrape + creatorStats.needsRescrape + exampleStats.needsRescrape;
+  console.log(
+    `[backfill-mirror-thumbnails] Done${dryRun ? " (DRY RUN — nothing written)" : ""} — ` +
+      `${totalRepaired} thumbnail(s) durable; ${totalNeedsRescrape} row(s) still need a fresh scrape ` +
+      `(no postUrl to heal from, or heal itself failed — the daily sync will catch these naturally).`,
+  );
+}
+
+main()
+  .catch((err) => {
+    console.error("[backfill-mirror-thumbnails] FATAL:", err);
+    process.exit(1);
+  })
+  .finally(() => prisma.$disconnect());

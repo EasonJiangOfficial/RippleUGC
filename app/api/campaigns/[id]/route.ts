@@ -287,8 +287,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
     brandLogoUrl = await resolveDisplayImage(ownerLogo);
     if (!brandLogoName) brandLogoName = ownerName;
   }
+  // budgetCap is the org's own financial-planning number on a brand-sponsored
+  // campaign — never the creator's to see, not merely read-only (owner: "Why
+  // do I see the budget cap on the creator side?... The creator shouldn't
+  // have access or should not be able to view that."). Destructure it OFF the
+  // raw `campaign` spread below so a brand-sponsored response omits the key
+  // entirely instead of leaking the raw Decimal (or a computed value) through
+  // `...campaign`. A COMMUNITY-org replica is creator-owned (mirrors the PATCH
+  // strip's isBrandSponsoredReplica gate) so its own budgetCap stays visible.
+  const { budgetCap: rawBudgetCap, ...campaignWithoutBudgetCap } = campaign;
+  const sponsored = isBrandSponsoredReplica(campaign);
   const enrichedCampaign = {
-    ...campaign,
+    ...campaignWithoutBudgetCap,
     campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,
@@ -296,10 +306,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // brand-controlled fields (name/hashtags/daily/pay) are editable. A
     // COMMUNITY-org replica is creator-owned → editable; a real brand replica is
     // locked. Mirrors the PATCH strip so the UI and server agree.
-    brandSponsored: isBrandSponsoredReplica(campaign),
+    brandSponsored: sponsored,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
-    budgetCap: toNumOrNull(campaign.budgetCap),
+    ...(sponsored ? {} : { budgetCap: toNumOrNull(rawBudgetCap) }),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
       // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
@@ -389,7 +399,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // so a load failure can never silently unlock brand config.
   // Keep this list in sync with BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts
   const updateData: typeof parsed.data = { ...parsed.data };
-  if (isBrandSponsoredReplica(campaign)) {
+  const sponsoredForPatch = isBrandSponsoredReplica(campaign);
+  if (sponsoredForPatch) {
     delete updateData.name;
     delete updateData.paymentPerVideo;
     delete updateData.basePayMinViews;
@@ -513,11 +524,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       }
     }
     // Serialize the Decimal money columns to plain numbers (audit P1-8).
+    // budgetCap: same omission as GET — a brand-sponsored campaign's PATCH
+    // response (e.g. saving `notes`, the one field a joiner may set) must not
+    // hand the org's planning number back to the creator's Network tab even
+    // though the write itself was already stripped above. Destructure it OFF
+    // `updated` so the `...updated` spread can't leak the raw Decimal through.
+    const { budgetCap: rawUpdatedBudgetCap, ...updatedWithoutBudgetCap } = updated;
     return NextResponse.json({
-      ...updated,
+      ...updatedWithoutBudgetCap,
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
-      budgetCap: toNumOrNull(updated.budgetCap),
+      ...(sponsoredForPatch ? {} : { budgetCap: toNumOrNull(rawUpdatedBudgetCap) }),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Update failed";
