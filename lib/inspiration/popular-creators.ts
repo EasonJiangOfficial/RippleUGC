@@ -407,7 +407,17 @@ export async function setCreatorPopular(input: SetPopularInput) {
           isPopular: true,
           popularNicheId: nicheId,
           popularCampaignId: campaignId,
-          popularRank: input.popularRank ?? 0,
+          // `?? undefined` (not `?? 0`): neither UI path that reaches here —
+          // the manual niche pick nor the "Assign to campaign…" shortcut —
+          // ever sends popularRank, so defaulting to 0 would silently reset a
+          // curated rank on every niche/campaign edit. `undefined` tells
+          // Prisma to omit the column from the UPDATE entirely, leaving
+          // whatever rank was already there untouched. A caller that DOES
+          // pass popularRank explicitly still wins, same as before. Fresh
+          // popularizations still land on 0 — the column's own schema
+          // default (see prisma/schema.prisma) — since this is only ever an
+          // UPDATE on an existing row (never a create).
+          popularRank: input.popularRank ?? undefined,
           excludedByAdmin: false,
         }
       : {
