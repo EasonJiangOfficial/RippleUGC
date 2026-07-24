@@ -1,8 +1,8 @@
 /**
- * A small in-memory fake Prisma client covering exactly the escrowAccount /
- * escrowLedgerEntry / escrowReservation surface lib/escrow/* uses (plus
- * $transaction / $executeRaw). NOT a test file itself (no `.test.` in the
- * name) — a shared helper imported by ledger/reservation/account tests.
+ * A small in-memory fake Prisma client covering exactly the escrow* model
+ * surface lib/escrow/* uses (plus $transaction / $executeRaw). NOT a test
+ * file itself (no `.test.` in the name) — a shared helper imported by
+ * ledger/reservation/account/debt tests.
  *
  * Why a fake instead of the repo's usual per-call jest.fn() mock choreography
  * (see lib/stripe/__tests__/connect-payouts-worker.test.ts): the ledger core
@@ -22,8 +22,10 @@
  *     matched via a real subclass) — lib/escrow/tx.ts's
  *     `isUniqueConstraintError` checks `instanceof Prisma.PrismaClientKnownRequestError`.
  *   - `updateMany` is a plain guarded count-of-matched-rows update — a WHERE
- *     clause that doesn't match the CURRENT row returns `{ count: 0 }` and
- *     writes nothing, exactly like the real CAS pattern this code relies on.
+ *     clause that doesn't match the CURRENT row (checked generically, field
+ *     by field, so it supports whatever CAS predicate a caller adds — e.g.
+ *     round 2's `status`/`consumedCents`/`releasedCents` guards alongside
+ *     `version`) returns `{ count: 0 }` and writes nothing.
  *   - every read returns a fresh shallow copy so callers can never mutate the
  *     store by mutating a returned object.
  */
@@ -37,10 +39,16 @@ export interface FakeEscrowAccountRow {
   availableCents: number;
   pendingCents: number;
   reservedCents: number;
-  lifetimeDepositedCents: number;
-  lifetimePaidOutCents: number;
+  /** BigInt — matches schema.prisma (verification round 1: widened from Int,
+   * unbounded lifetime accumulators). */
+  lifetimeDepositedCents: bigint;
+  lifetimePaidOutCents: bigint;
   status: "ACTIVE" | "FROZEN";
   version: number;
+  /** Round 2 (H11). */
+  providerEnvironment: "SANDBOX" | "LIVE";
+  /** Round 2 (H4) — cached sum of OPEN EscrowBrandDebt.amountCents. */
+  outstandingDebtCents: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -52,6 +60,8 @@ export interface FakeEscrowLedgerEntryRow {
   type: string;
   amountCents: number;
   currency: string;
+  /** Round 2 (H11) — denormalized from the account at write time. */
+  providerEnvironment: "SANDBOX" | "LIVE";
   balanceAfterCents: number;
   refType: string | null;
   refId: string | null;
@@ -74,6 +84,32 @@ export interface FakeEscrowReservationRow {
   resolvedAt: Date | null;
 }
 
+/** Round 2 (M2). */
+export interface FakeEscrowReservationReleaseEventRow {
+  id: string;
+  reservationId: string;
+  idempotencyKey: string;
+  amountCents: number;
+  refType: string | null;
+  refId: string | null;
+  createdAt: Date;
+}
+
+/** Round 2 (H4). */
+export interface FakeEscrowBrandDebtRow {
+  id: string;
+  escrowAccountId: string;
+  brandId: string;
+  amountCents: number;
+  repaidCents: number;
+  status: "OPEN" | "RESOLVED";
+  reason: string | null;
+  refType: string | null;
+  refId: string | null;
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
 function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
     code: "P2002",
@@ -81,12 +117,30 @@ function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
   });
 }
 
+/** Generic CAS predicate check: every key in `where` (besides `id`) must
+ * strictly equal the CURRENT row's value. Supports any combination of guard
+ * fields (version, status, consumedCents, releasedCents, ...) uniformly. */
+function matchesWhere(row: object, where: Record<string, unknown>): boolean {
+  const target = row as Record<string, unknown>;
+  for (const [key, value] of Object.entries(where)) {
+    if (key === "id" || value === undefined) continue;
+    if (target[key] !== value) return false;
+  }
+  return true;
+}
+
 function applyUpdateData(row: object, data: Record<string, unknown>): void {
   const target = row as Record<string, unknown>;
   for (const [key, value] of Object.entries(data)) {
     if (value !== null && typeof value === "object" && "increment" in (value as object)) {
-      const inc = (value as { increment: number }).increment;
-      target[key] = (target[key] as number) + inc;
+      const inc = (value as { increment: unknown }).increment;
+      const current = target[key];
+      // BigInt fields (lifetimeDepositedCents/lifetimePaidOutCents) increment
+      // with a BigInt delta; every other numeric field increments with a
+      // plain number. Mixing the two throws at the JS `+` operator, so branch
+      // on the CURRENT stored value's actual runtime type.
+      target[key] =
+        typeof current === "bigint" ? current + (inc as bigint) : (current as number) + (inc as number);
     } else {
       target[key] = value;
     }
@@ -106,6 +160,9 @@ export function createFakePrisma() {
   const ledgerByIdemKey = new Map<string, string>();
   const reservations = new Map<string, FakeEscrowReservationRow>();
   const reservationsByPayCycle = new Map<string, string>();
+  const releaseEvents = new Map<string, FakeEscrowReservationReleaseEventRow>();
+  const releaseEventsByIdemKey = new Map<string, string>();
+  const brandDebts = new Map<string, FakeEscrowBrandDebtRow>();
 
   const escrowAccount = {
     async findUnique({ where }: { where: { id?: string; brandId?: string } }) {
@@ -138,10 +195,12 @@ export function createFakePrisma() {
         availableCents: data.availableCents ?? 0,
         pendingCents: data.pendingCents ?? 0,
         reservedCents: data.reservedCents ?? 0,
-        lifetimeDepositedCents: data.lifetimeDepositedCents ?? 0,
-        lifetimePaidOutCents: data.lifetimePaidOutCents ?? 0,
+        lifetimeDepositedCents: data.lifetimeDepositedCents ?? BigInt(0),
+        lifetimePaidOutCents: data.lifetimePaidOutCents ?? BigInt(0),
         status: data.status ?? "ACTIVE",
         version: data.version ?? 0,
+        providerEnvironment: data.providerEnvironment ?? "LIVE",
+        outstandingDebtCents: data.outstandingDebtCents ?? 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -153,14 +212,12 @@ export function createFakePrisma() {
       where,
       data,
     }: {
-      where: { id: string; version?: number };
+      where: { id: string } & Record<string, unknown>;
       data: Record<string, unknown>;
     }) {
       const row = accounts.get(where.id);
       if (!row) return { count: 0 };
-      if (typeof where.version === "number" && row.version !== where.version) {
-        return { count: 0 };
-      }
+      if (!matchesWhere(row, where)) return { count: 0 };
       applyUpdateData(row, data);
       row.updatedAt = new Date();
       return { count: 1 };
@@ -174,6 +231,11 @@ export function createFakePrisma() {
         return id ? { ...ledgerEntries.get(id)! } : null;
       }
       throw new Error("fake escrowLedgerEntry.findUnique: unsupported where");
+    },
+    async findUniqueOrThrow(args: { where: { idempotencyKey?: string } }) {
+      const row = await escrowLedgerEntry.findUnique(args);
+      if (!row) throw new Error("fake escrowLedgerEntry.findUniqueOrThrow: not found");
+      return row;
     },
     async create({
       data,
@@ -189,12 +251,13 @@ export function createFakePrisma() {
     async aggregate({
       where,
     }: {
-      where: { escrowAccountId: string; type?: { in: string[] } };
+      where: { escrowAccountId: string; currency?: string; type?: { in: string[] } };
     }) {
       let sum = 0;
       let matched = 0;
       for (const e of ledgerEntries.values()) {
         if (e.escrowAccountId !== where.escrowAccountId) continue;
+        if (where.currency && e.currency !== where.currency) continue;
         if (where.type && !where.type.in.includes(e.type)) continue;
         sum += e.amountCents;
         matched += 1;
@@ -255,12 +318,87 @@ export function createFakePrisma() {
       where,
       data,
     }: {
-      where: { id: string; status?: string };
+      where: { id: string } & Record<string, unknown>;
       data: Record<string, unknown>;
     }) {
       const row = reservations.get(where.id);
       if (!row) return { count: 0 };
-      if (where.status && row.status !== where.status) return { count: 0 };
+      if (!matchesWhere(row, where)) return { count: 0 };
+      applyUpdateData(row, data);
+      return { count: 1 };
+    },
+  };
+
+  const escrowReservationReleaseEvent = {
+    async findUnique({ where }: { where: { idempotencyKey?: string } }) {
+      if (where.idempotencyKey) {
+        const id = releaseEventsByIdemKey.get(where.idempotencyKey);
+        return id ? { ...releaseEvents.get(id)! } : null;
+      }
+      throw new Error("fake escrowReservationReleaseEvent.findUnique: unsupported where");
+    },
+    async create({
+      data,
+    }: {
+      data: Omit<FakeEscrowReservationReleaseEventRow, "id" | "createdAt">;
+    }): Promise<FakeEscrowReservationReleaseEventRow> {
+      if (releaseEventsByIdemKey.has(data.idempotencyKey)) throw uniqueConstraintError();
+      const row: FakeEscrowReservationReleaseEventRow = {
+        id: nextId("rele"),
+        createdAt: new Date(),
+        ...data,
+      };
+      releaseEvents.set(row.id, row);
+      releaseEventsByIdemKey.set(row.idempotencyKey, row.id);
+      return { ...row };
+    },
+  };
+
+  const escrowBrandDebt = {
+    async findUnique({ where }: { where: { id?: string } }) {
+      if (where.id) {
+        const row = brandDebts.get(where.id);
+        return row ? { ...row } : null;
+      }
+      throw new Error("fake escrowBrandDebt.findUnique: unsupported where");
+    },
+    async findUniqueOrThrow(args: { where: { id?: string } }) {
+      const row = await escrowBrandDebt.findUnique(args);
+      if (!row) throw new Error("fake escrowBrandDebt.findUniqueOrThrow: not found");
+      return row;
+    },
+    async create({
+      data,
+    }: {
+      data: Partial<FakeEscrowBrandDebtRow> & { escrowAccountId: string; brandId: string };
+    }): Promise<FakeEscrowBrandDebtRow> {
+      const now = new Date();
+      const row: FakeEscrowBrandDebtRow = {
+        id: nextId("debt"),
+        escrowAccountId: data.escrowAccountId,
+        brandId: data.brandId,
+        amountCents: data.amountCents ?? 0,
+        repaidCents: data.repaidCents ?? 0,
+        status: data.status ?? "OPEN",
+        reason: data.reason ?? null,
+        refType: data.refType ?? null,
+        refId: data.refId ?? null,
+        createdAt: now,
+        resolvedAt: null,
+      };
+      brandDebts.set(row.id, row);
+      return { ...row };
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where: { id: string } & Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) {
+      const row = brandDebts.get(where.id);
+      if (!row) return { count: 0 };
+      if (!matchesWhere(row, where)) return { count: 0 };
       applyUpdateData(row, data);
       return { count: 1 };
     },
@@ -273,7 +411,9 @@ export function createFakePrisma() {
     escrowAccount: typeof escrowAccount;
     escrowLedgerEntry: typeof escrowLedgerEntry;
     escrowReservation: typeof escrowReservation;
-    $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T>;
+    escrowReservationReleaseEvent: typeof escrowReservationReleaseEvent;
+    escrowBrandDebt: typeof escrowBrandDebt;
+    $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
 
@@ -281,7 +421,13 @@ export function createFakePrisma() {
     escrowAccount,
     escrowLedgerEntry,
     escrowReservation,
+    escrowReservationReleaseEvent,
+    escrowBrandDebt,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
+      // The `options` (maxWait/timeout/isolationLevel — round 2, M6/M7) arg
+      // is accepted and ignored: the fake is single-process/in-memory, so
+      // there is nothing for isolation-level semantics to act on, and no
+      // real wait/timeout ever occurs.
       return fn(client);
     },
     // Present (so lib/escrow/tx.ts's $executeRaw feature-detect takes the
@@ -300,7 +446,7 @@ export function createFakePrisma() {
     // (which — like the repo's existing PrismaTx idiom in
     // lib/stripe/connect-payouts-worker.ts — is `Omit<typeof prisma, ...>`,
     // i.e. the FULL generated client surface). The fake only ever implements
-    // the 3 escrow delegates + $transaction/$executeRaw actually used by
+    // the escrow delegates + $transaction/$executeRaw actually used by
     // lib/escrow/*, so this is an intentional, single, well-contained cast —
     // NOT a claim that the fake satisfies the full Prisma client shape.
     // Reassigning a method on `client` (the interleaving-hook tests) is
@@ -310,6 +456,8 @@ export function createFakePrisma() {
     accounts,
     ledgerEntries,
     reservations,
+    releaseEvents,
+    brandDebts,
     /** Clears every internal Map in place — keeps the SAME `client` object
      * identity so a `vi.mock("@/lib/prisma", () => ({ prisma: fake.client }))`
      * captured once at module load still points at a freshly-empty store when
@@ -321,6 +469,9 @@ export function createFakePrisma() {
       ledgerByIdemKey.clear();
       reservations.clear();
       reservationsByPayCycle.clear();
+      releaseEvents.clear();
+      releaseEventsByIdemKey.clear();
+      brandDebts.clear();
       idCounter = 0;
     },
   };

@@ -58,7 +58,10 @@ CREATE INDEX "EscrowDeposit_status_idx" ON "EscrowDeposit"("status");
 CREATE INDEX "EscrowDeposit_brandId_createdAt_idx" ON "EscrowDeposit"("brandId", "createdAt");
 
 -- AddForeignKey
-ALTER TABLE "EscrowDeposit" ADD CONSTRAINT "EscrowDeposit_escrowAccountId_fkey" FOREIGN KEY ("escrowAccountId") REFERENCES "EscrowAccount"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+-- Aligned with U1 round-2 hardening (C3/H6): RESTRICT, not CASCADE — a
+-- deposit is part of the financial audit trail and must survive an
+-- EscrowAccount delete.
+ALTER TABLE "EscrowDeposit" ADD CONSTRAINT "EscrowDeposit_escrowAccountId_fkey" FOREIGN KEY ("escrowAccountId") REFERENCES "EscrowAccount"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- ─── Row Level Security (REQUIRED; docs/SECURITY.md) ───
 -- Mirrors 20260723060000_escrow_ledger_core's block verbatim for the one new
