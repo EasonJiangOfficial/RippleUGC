@@ -84,6 +84,23 @@ const POLL_INTERVAL_MS = 3000;
 const MAX_POLLS = 20;
 
 /**
+ * Hard ceiling on ONE probe request.
+ *
+ * Without it the `probing` state is unbounded: `fetch` has no default timeout,
+ * so a play route that hangs (a stalled DB read, a wedged presign, a proxy that
+ * accepts the connection and never answers) leaves this component spinning with
+ * no Retry and no way out for as long as the tab stays open. Every OTHER state
+ * in this machine is already bounded — `preparing` by MAX_POLLS, `playing` by
+ * the <video> error handler — so this was the last unbounded one. 10s is far
+ * above the route's real p99 (a DB read plus, at worst, one presign) and well
+ * below a user's patience for a dead panel.
+ *
+ * The abort lands in the same retryable `unavailable` state a network failure
+ * does, which is what guarantees words + a Retry button rather than a spinner.
+ */
+const PROBE_TIMEOUT_MS = 10_000;
+
+/**
  * Whether Retry can ever succeed, given the last known state/reason reported
  * by (or synthesized on behalf of) the server. ONLY the server's
  * "unsupported" state (today: YouTube — no playable-media resolution path
@@ -116,6 +133,9 @@ function unavailableMessage(platform: string, reason: string | undefined): strin
   }
   if (reason === "preparing-timeout") {
     return "Still preparing this video. Check back in a minute.";
+  }
+  if (reason === "probe-timeout") {
+    return "This is taking longer than expected. Try again.";
   }
   if (reason && reason.startsWith("no-playable-media-for-")) {
     return `${platformLabel(platform)} playback isn't available on RippleUGC yet.`;
@@ -169,6 +189,12 @@ function preparingSecondaryMessage(reason: string | undefined): string {
  * same degraded shell below; `isPermanentlyUnsupported` decides whether that
  * shell offers Retry.
  *
+ * EVERY state is bounded and captioned, which is a hard requirement rather than
+ * a nicety: `probing` by `PROBE_TIMEOUT_MS` on each request, `preparing` by
+ * `MAX_POLLS`, `playing` by the <video> error handler. There is no path through
+ * this machine that renders a wordless spinner that never resolves — a hung
+ * route degrades to the retryable unavailable shell like any other failure.
+ *
  * Both terminal cases render poster + a short, honest, state-aware message +
  * (when retryable) a Retry button + (when `postUrl` was supplied) an
  * "Open on <Platform>" fallback link — the same escape hatch this component
@@ -207,7 +233,13 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     async function probeOnce() {
       let result: ProbeResult;
       try {
-        const res = await fetch(probeUrl, { cache: "no-store" });
+        const res = await fetch(probeUrl, {
+          cache: "no-store",
+          // Bounds BOTH the response headers and the body read — the signal
+          // stays live until the body is consumed, so a route that answers
+          // headers and then stalls on the JSON is aborted too.
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        });
         if (cancelled) return;
         if (!res.ok) {
           // The probe endpoint itself failing (5xx) carries no server-
@@ -219,13 +251,18 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
           return;
         }
         result = (await res.json()) as ProbeResult;
-      } catch {
+      } catch (err) {
         if (cancelled) return;
-        // Network failure (fetch rejected outright) — genuinely retryable,
-        // and must not strand the UI in an infinite spinner.
+        // Either the fetch rejected outright (network failure) or it blew past
+        // PROBE_TIMEOUT_MS and AbortSignal.timeout killed it. Both are
+        // genuinely retryable, and both MUST land somewhere that renders words
+        // and a Retry button — a hung route is otherwise a silent spinner that
+        // never resolves.
+        const name = err instanceof Error ? err.name : "";
+        const timedOut = name === "TimeoutError" || name === "AbortError";
         setPlayerState("unavailable");
         setProbeState(null);
-        setReason("network-error");
+        setReason(timedOut ? "probe-timeout" : "network-error");
         return;
       }
       if (cancelled) return;
@@ -318,14 +355,23 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
             className="absolute inset-0 h-full w-full object-cover opacity-40"
           />
         )}
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center">
+        {/* Both loading states are captioned. A bare spinner tells the user
+            nothing about what is happening or whether it will ever end, and
+            reads as nothing at all to a screen reader — so `probing` carries
+            its own copy rather than borrowing `preparing`'s or showing none. */}
+        <div
+          role="status"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center"
+        >
           <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden />
-          {isPreparing && (
-            <>
-              <span className="text-xs font-medium text-white/95">Preparing this video…</span>
-              <span className="text-[11px] text-white/70">{preparingSecondaryMessage(reason)}</span>
-            </>
-          )}
+          <span className="text-xs font-medium text-white/95">
+            {isPreparing ? "Preparing this video…" : "Loading video…"}
+          </span>
+          <span className="text-[11px] text-white/70">
+            {isPreparing
+              ? preparingSecondaryMessage(reason)
+              : "Checking whether this video is ready to play."}
+          </span>
         </div>
       </div>
     );

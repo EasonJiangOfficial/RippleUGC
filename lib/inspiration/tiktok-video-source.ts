@@ -49,7 +49,12 @@
  */
 import { execFile, execSync } from "child_process";
 import { existsSync } from "fs";
-import { readFile as fsReadFile, unlink as fsUnlink } from "fs/promises";
+import {
+  readFile as fsReadFile,
+  readdir as fsReaddir,
+  stat as fsStat,
+  unlink as fsUnlink,
+} from "fs/promises";
 import { randomUUID } from "crypto";
 import os from "os";
 import path from "path";
@@ -103,6 +108,17 @@ export interface TikTokFetchDeps {
     args: readonly string[],
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly readFile?: (path: string) => Promise<Buffer>;
+  /**
+   * Size of the downloaded file, read WITHOUT loading it into memory. The byte
+   * cap is enforced from this, so an oversized file is rejected before it can
+   * OOM the worker — see the download step in {@link downloadTikTokVideo}.
+   */
+  readonly statFile?: (path: string) => Promise<{ size: number }>;
+  /**
+   * Names (not paths) in `dir` beginning with `prefix`. Used to find whatever
+   * yt-dlp ACTUALLY wrote, which is not always the `-o` template we asked for.
+   */
+  readonly listTempFiles?: (dir: string, prefix: string) => Promise<string[]>;
   readonly cleanup?: (path: string) => Promise<void>;
   readonly logger?: { warn: (m: string) => void; log: (m: string) => void };
 }
@@ -349,6 +365,46 @@ function isAudioOnly(formats: readonly YtDlpFormat[]): boolean {
   return formats.every((f) => asString(f.vcodec) === "none");
 }
 
+/**
+ * POSITIVE evidence, from the probe alone, that this post carries no video:
+ * at least one format explicitly said `vcodec: "none"`, and NOT ONE reported a
+ * real video codec. Formats with an absent/non-string `vcodec` are ignored —
+ * they prove nothing in either direction.
+ *
+ * ## Why this exists separately from {@link isAudioOnly}
+ *
+ * This is the ONLY thing allowed to turn yt-dlp's "Requested format is not
+ * available" into a TERMINAL `no-video-stream` verdict, and the bar has to be
+ * evidence we actually saw rather than evidence we merely lack. The previous
+ * rule was "the probe didn't show a video stream", which is unsound: a probe
+ * that returns NO `formats[]` at all satisfies it, and that is the exact same
+ * condition that makes {@link selectH264FormatId} return null and sends the
+ * download through {@link FALLBACK_FORMAT_SELECTOR}. A perfectly good h264 post
+ * whose probe happened to omit `formats` — then failed the whitelist selector
+ * for any transient reason — got permanently blacklisted.
+ *
+ * `isAudioOnly` stays stricter (every format known and `none`) because it fires
+ * PRE-download, on probe evidence alone. This predicate is weaker on purpose:
+ * it is only ever consulted alongside yt-dlp's own "no format available"
+ * verdict, and the two together are what make the terminal call sound. The
+ * fully-known audio-only shape never reaches here — `isAudioOnly` short-circuits
+ * it before any download is attempted — so in practice this covers the partial
+ * shape (some `vcodec: "none"`, the rest unknown).
+ */
+function probeProvesAudioOnly(formats: readonly YtDlpFormat[]): boolean {
+  let sawExplicitNone = false;
+  for (const f of formats) {
+    const vcodec = asString(f.vcodec);
+    if (vcodec === null) continue;
+    if (vcodec === "none") {
+      sawExplicitNone = true;
+      continue;
+    }
+    return false;
+  }
+  return sawExplicitNone;
+}
+
 // ─── Failure classification ─────────────────────────────────────────────────
 
 /**
@@ -365,16 +421,19 @@ const EXTRACTOR_RE =
 
 function classifyDownloadFailure(
   run: YtDlpRun,
-  probeSawVideo: boolean,
+  probeProvedAudioOnly: boolean,
 ): TikTokFetchFailureReason {
   if (run.code === YT_DLP_TIMEOUT_EXIT_CODE) return "timeout";
   const stderr = run.stderr ?? "";
   if (TOO_LARGE_RE.test(stderr)) return "too-large";
   if (NO_FORMAT_RE.test(stderr)) {
-    // The probe already proved a playable h264 rendition exists, so "no format"
-    // here cannot mean "photo post" — it means the id we picked went stale
-    // between the two calls. Retryable, NOT terminal.
-    return probeSawVideo ? "download-failed" : "no-video-stream";
+    // TERMINAL only on POSITIVE evidence — the probe itself showed audio-only
+    // formats and nothing else (see `probeProvesAudioOnly`). Absence of
+    // evidence is NOT evidence: an empty/unusable `formats[]` is exactly what
+    // routes the download through the fallback selector in the first place, so
+    // reading "no format available" as "photo post" would permanently
+    // blacklist a real h264 video whose probe merely came back thin.
+    return probeProvedAudioOnly ? "no-video-stream" : "download-failed";
   }
   if (EXTRACTOR_RE.test(stderr)) return "extract-failed";
   return "download-failed";
@@ -382,6 +441,37 @@ function classifyDownloadFailure(
 
 function truncate(detail: string): string {
   return detail.trim().slice(0, 200);
+}
+
+/**
+ * Every temp path this job could possibly be responsible for: the `-o` template
+ * we asked for, PLUS anything else in the temp dir sharing our unique prefix.
+ *
+ * The second half is the point. yt-dlp does not always honor the extension in
+ * `-o` — a remux/merge picks its own container — so a job can exit 0 having
+ * written `<prefix>.mkv` while we only ever unlinked `<prefix>.mp4`. That file
+ * then lives on the Railway worker's disk forever, which is the failure the
+ * `finally` block was written to prevent in the first place. The prefix is a
+ * per-call UUID, so this can never sweep up another job's file.
+ *
+ * Never throws: a readdir failure must not mask the real result, and the
+ * templated path is unlinked either way.
+ */
+async function resolveTempArtifacts(
+  outPath: string,
+  dir: string,
+  prefix: string,
+  list: (dir: string, prefix: string) => Promise<string[]>,
+): Promise<string[]> {
+  const paths = new Set<string>([outPath]);
+  try {
+    for (const name of await list(dir, prefix)) {
+      if (name.startsWith(prefix)) paths.add(path.join(dir, name));
+    }
+  } catch {
+    // Swallowed on purpose — see above.
+  }
+  return [...paths];
 }
 
 /**
@@ -393,10 +483,13 @@ function truncate(detail: string): string {
  *   1. `--dump-single-json` to learn the format list. This is what makes an
  *      audio-only photo post detectable BEFORE we try (and fail) to download it,
  *      and what lets us name an exact h264 `format_id` on the second call.
- *   2. the real download to a unique temp path, which is read back and unlinked.
+ *   2. the real download to a unique temp path, which is `stat`ed, read back and
+ *      unlinked.
  *
- * The temp file is unlinked in a `finally` on EVERY path, including failures —
- * a Railway worker that leaks a few MB per doomed job fills its disk in a day.
+ * Every temp file this job wrote is unlinked in a `finally` on EVERY path,
+ * including failures — a Railway worker that leaks a few MB per doomed job
+ * fills its disk in a day. "Every temp file" is deliberate and not the same as
+ * "the path we asked for": see {@link resolveTempArtifacts}.
  */
 export async function downloadTikTokVideo(
   pageUrl: string,
@@ -404,6 +497,12 @@ export async function downloadTikTokVideo(
 ): Promise<TikTokFetchResult> {
   const logger = deps.logger ?? CONSOLE_LOGGER;
   const readFile = deps.readFile ?? ((p: string) => fsReadFile(p));
+  const statFile =
+    deps.statFile ?? (async (p: string) => ({ size: (await fsStat(p)).size }));
+  const listTempFiles =
+    deps.listTempFiles ??
+    (async (dir: string, prefix: string) =>
+      (await fsReaddir(dir)).filter((n) => n.startsWith(prefix)));
   const cleanup = deps.cleanup ?? ((p: string) => fsUnlink(p));
 
   // Binary resolution is skipped entirely when the subprocess seam is injected:
@@ -422,14 +521,22 @@ export async function downloadTikTokVideo(
   }
 
   const proxyArgs = getYtDlpProxyArg();
-  const outPath = path.join(os.tmpdir(), `tiktok-mirror-${randomUUID()}.mp4`);
+  const outDir = os.tmpdir();
+  const outPrefix = `tiktok-mirror-${randomUUID()}`;
+  const outPath = path.join(outDir, `${outPrefix}.mp4`);
 
   try {
     // ── 1. Pre-flight probe ──
+    // `--` terminates option parsing: `pageUrl` is attacker-influenced data off
+    // a Redis job payload, and without the terminator a url beginning with `-`
+    // would be read by yt-dlp as a FLAG rather than as the extraction target.
+    // The argument-array form (never a shell string) stops shell injection; the
+    // terminator stops argument injection. Both invocations need it.
     const probe = await run([
       ...BASE_ARGS,
       ...proxyArgs,
       "--dump-single-json",
+      "--",
       pageUrl,
     ]);
 
@@ -471,15 +578,12 @@ export async function downloadTikTokVideo(
     }
 
     const formatId = selectH264FormatId(formats);
-    // Whether the probe proved a VIDEO stream of any codec exists. Two uses:
-    // it decides whether a later "Requested format is not available" can mean
-    // "photo post" (it cannot, if we saw video), and it is what makes an
-    // all-h265 post fail loudly as `download-failed` instead of quietly
-    // mirroring an unplayable h265 file.
-    const probeSawVideo = formats.some((f) => {
-      const v = asString(f.vcodec);
-      return v !== null && v !== "none";
-    });
+    // The ONLY input allowed to make a later "Requested format is not
+    // available" TERMINAL. Positive evidence only — see `probeProvesAudioOnly`.
+    // An all-h265 post therefore still fails loudly as `download-failed`
+    // (retryable) rather than quietly mirroring an unplayable h265 file, and a
+    // post whose probe listed no formats at all stays retryable too.
+    const probeProvedAudioOnly = probeProvesAudioOnly(formats);
 
     // ── 2. Download ──
     const selectorArgs = formatId
@@ -499,11 +603,13 @@ export async function downloadTikTokVideo(
       ...selectorArgs,
       "-o",
       outPath,
+      // See the probe invocation above — `--` is the argument-injection guard.
+      "--",
       pageUrl,
     ]);
 
     if (download.code !== 0) {
-      const reason = classifyDownloadFailure(download, probeSawVideo);
+      const reason = classifyDownloadFailure(download, probeProvedAudioOnly);
       const detail = truncate(download.stderr || `exit ${download.code}`);
       logger.warn(
         `[tiktok-video-source] download failed (${reason}) for ${pageUrl}: ${detail}`,
@@ -511,12 +617,21 @@ export async function downloadTikTokVideo(
       return { status: "failed", reason, detail };
     }
 
-    let buffer: Buffer;
+    // ── 3. Size gate, BEFORE the file is loaded into memory ──
+    // `--max-filesize` is layer one but can be bypassed whenever the server
+    // declares no length, so the real size has to be re-checked. Checking it by
+    // reading the file first and measuring the Buffer would defeat the purpose:
+    // a 4 GB file would already be resident before we could object, which is
+    // precisely the worker OOM that `video-mirror.ts#readCappedBody` streams to
+    // avoid on the Instagram side. `stat` costs one syscall and bounds the read
+    // BEFORE it happens.
+    let size: number;
     try {
-      buffer = await readFile(outPath);
+      size = (await statFile(outPath)).size;
     } catch (err) {
-      // yt-dlp exited 0 but wrote nothing we can find — e.g. it chose a
-      // different container extension than our template implied.
+      // yt-dlp exited 0 but wrote nothing at the path we asked for — e.g. it
+      // chose a different container extension than our template implied.
+      // Whatever it DID write is still cleaned up by the `finally` below.
       const detail = truncate(err instanceof Error ? err.message : String(err));
       logger.warn(
         `[tiktok-video-source] output unreadable for ${pageUrl}: ${detail}`,
@@ -524,6 +639,35 @@ export async function downloadTikTokVideo(
       return { status: "failed", reason: "download-failed", detail };
     }
 
+    if (size === 0) {
+      return {
+        status: "failed",
+        reason: "download-failed",
+        detail: "empty output file",
+      };
+    }
+    if (size > MIRROR_MAX_BYTES) {
+      logger.warn(
+        `[tiktok-video-source] ${pageUrl} wrote ${size} bytes, over the cap — not reading it`,
+      );
+      return { status: "failed", reason: "too-large", detail: String(size) };
+    }
+
+    let buffer: Buffer;
+    try {
+      buffer = await readFile(outPath);
+    } catch (err) {
+      const detail = truncate(err instanceof Error ? err.message : String(err));
+      logger.warn(
+        `[tiktok-video-source] output unreadable for ${pageUrl}: ${detail}`,
+      );
+      return { status: "failed", reason: "download-failed", detail };
+    }
+
+    // Belt and braces: the bytes we actually hold are the bytes we are about to
+    // hand on, and they are what the caller uploads. A `stat` that raced the
+    // writer (or under-reported for any reason) must not become an oversized
+    // upload.
     if (buffer.length === 0) {
       return {
         status: "failed",
@@ -531,8 +675,6 @@ export async function downloadTikTokVideo(
         detail: "empty output file",
       };
     }
-    // Layer two: `--max-filesize` can be bypassed when the server declares no
-    // length, so the real byte count is checked before anything is handed on.
     if (buffer.length > MIRROR_MAX_BYTES) {
       return {
         status: "failed",
@@ -552,9 +694,19 @@ export async function downloadTikTokVideo(
       contentType: TIKTOK_MIRROR_CONTENT_TYPE,
     };
   } finally {
-    // Unconditional, and its own failure is swallowed: an unlink of a file that
-    // was never created (every pre-download failure path) is expected, and a
-    // cleanup error must never mask the real result.
-    await Promise.resolve(cleanup(outPath)).catch(() => {});
+    // Unconditional, and every unlink's failure is swallowed: an unlink of a
+    // file that was never created (every pre-download failure path) is
+    // expected, and a cleanup error must never mask the real result. Sweeps
+    // the whole prefix, not just the `-o` template — see
+    // `resolveTempArtifacts` for why those differ.
+    const artifacts = await resolveTempArtifacts(
+      outPath,
+      outDir,
+      outPrefix,
+      listTempFiles,
+    );
+    for (const artifact of artifacts) {
+      await Promise.resolve(cleanup(artifact)).catch(() => {});
+    }
   }
 }

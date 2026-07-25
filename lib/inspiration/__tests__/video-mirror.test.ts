@@ -21,6 +21,7 @@ import {
   videoMirrorObjectKey,
   shouldEnqueueVideoMirror,
   isMirrorableSourceUrl,
+  isMirrorableTikTokPageUrl,
   recordVideoMirrorOutcome,
   isFinalMirrorAttempt,
   MIRROR_MAX_BYTES,
@@ -447,6 +448,94 @@ describe("mirrorTikTokVideoToStorage", () => {
     await expect(
       mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d),
     ).resolves.toMatchObject({ status: "failed", reason: "upload-failed" });
+  });
+});
+
+describe("isMirrorableTikTokPageUrl", () => {
+  it("accepts real TikTok post urls, including regional and short subdomains", () => {
+    for (const url of [
+      "https://www.tiktok.com/@creator/video/7123456789012345678",
+      "https://tiktok.com/@creator/video/1",
+      "https://vm.tiktok.com/ZM1abcdef/",
+      "https://m.tiktok.com/v/1.html",
+    ]) {
+      expect(isMirrorableTikTokPageUrl(url)).toBe(true);
+    }
+  });
+
+  it("rejects any other host, including one that merely ends in the brand", () => {
+    for (const url of [
+      "https://evil.example.com/@x/video/1",
+      "https://nottiktok.com/@x/video/1",
+      "https://tiktok.com.evil.example/@x/video/1",
+      "https://www.instagram.com/reel/x/",
+      "http://169.254.169.254/latest/meta-data/",
+    ]) {
+      expect(isMirrorableTikTokPageUrl(url)).toBe(false);
+    }
+  });
+
+  it("rejects plaintext http, non-http schemes and malformed urls", () => {
+    expect(isMirrorableTikTokPageUrl("http://www.tiktok.com/@x/video/1")).toBe(false);
+    expect(isMirrorableTikTokPageUrl("file:///etc/passwd")).toBe(false);
+    expect(isMirrorableTikTokPageUrl("javascript:alert(1)")).toBe(false);
+    expect(isMirrorableTikTokPageUrl("not a url")).toBe(false);
+    expect(isMirrorableTikTokPageUrl("")).toBe(false);
+  });
+});
+
+describe("mirrorTikTokVideoToStorage — the pageUrl is re-validated at the point of use", () => {
+  it("refuses to spawn yt-dlp for an off-host pageUrl, and fails TERMINALLY", async () => {
+    // The url crosses a Redis job payload between the route and here, and it
+    // is about to become an argument to a subprocess — a strictly higher-stakes
+    // sink than the `fetch()` the Instagram side re-validates for. A tampered
+    // or replayed job must not turn the worker into an arbitrary-URL downloader.
+    const d = tiktokDeps({
+      status: "downloaded",
+      buffer: Buffer.alloc(16),
+      contentType: "video/mp4",
+    });
+
+    const res = await mirrorTikTokVideoToStorage(
+      "TREND_VIDEO",
+      "vid-1",
+      "https://evil.example.com/@x/video/1",
+      d,
+    );
+
+    expect(res).toMatchObject({ status: "failed", reason: "missing-source" });
+    expect(d.download).not.toHaveBeenCalled();
+    expect(d.upload).not.toHaveBeenCalled();
+    // Terminal, so BullMQ never retries a payload that cannot become valid.
+    if (res.status !== "failed") throw new Error("unreachable");
+    expect(isTerminalMirrorFailure(res.reason)).toBe(true);
+  });
+
+  it("refuses a url that only LOOKS like an option, before it can reach the argv", async () => {
+    const d = tiktokDeps({ status: "failed", reason: "download-failed" });
+
+    const res = await mirrorTikTokVideoToStorage(
+      "PUBLIC_CREATOR_VIDEO",
+      "vid-9",
+      "--config-location=/etc/passwd",
+      d,
+    );
+
+    expect(res).toMatchObject({ status: "failed", reason: "missing-source" });
+    expect(d.download).not.toHaveBeenCalled();
+  });
+
+  it("lets a genuine TikTok url straight through", async () => {
+    const d = tiktokDeps({
+      status: "downloaded",
+      buffer: Buffer.alloc(32),
+      contentType: "video/mp4",
+    });
+
+    const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
+
+    expect(res).toMatchObject({ status: "mirrored" });
+    expect(d.download).toHaveBeenCalledTimes(1);
   });
 });
 

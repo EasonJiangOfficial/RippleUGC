@@ -189,7 +189,12 @@ export type VideoMirrorFailureReason =
   | "timeout"
   | "download-failed"
   | "binary-missing"
-  /** The job said `strategy: "yt-dlp"` but carried no `pageUrl` (or vice versa). */
+  /**
+   * The job said `strategy: "yt-dlp"` but carried no USABLE `pageUrl` (or vice
+   * versa) — either absent, or present but not an https tiktok.com url we are
+   * willing to hand to a subprocess (see {@link isMirrorableTikTokPageUrl}).
+   * Terminal: a malformed payload cannot become well-formed on attempt 2.
+   */
   | "missing-source";
 
 export type VideoMirrorResult =
@@ -348,6 +353,32 @@ export async function mirrorVideoToStorage(
 
 // ─── TikTok (yt-dlp) mirror ─────────────────────────────────────────────────
 
+/**
+ * True when `url` is a TikTok post page URL we are willing to hand to a
+ * subprocess as an extraction target.
+ *
+ * The TikTok counterpart of {@link isMirrorableSourceUrl}, and deliberately
+ * NOT the same allowlist: that one gates a URL we intend to `fetch()` and is
+ * keyed on the thumbnail CDN hosts, whereas this gates a URL we intend to hand
+ * to yt-dlp, whose extractor set spans hundreds of sites. Without a host gate,
+ * a tampered or replayed job payload turns our worker into an arbitrary-URL
+ * downloader pointed at anything yt-dlp can reach — including internal hosts.
+ *
+ * `https:` only (no `http:`, unlike the Instagram allowlist): every real TikTok
+ * post url is https, so accepting plaintext would only ever widen the hole.
+ */
+export function isMirrorableTikTokPageUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return host === "tiktok.com" || host.endsWith(".tiktok.com");
+}
+
 /** The `downloadTikTokVideo` signature, expressed without importing the value. */
 type TikTokDownloader = (
   pageUrl: string,
@@ -377,6 +408,15 @@ export interface MirrorTikTokVideoDeps {
  * so a TikTok mirror is indistinguishable from an Instagram one downstream —
  * the play route presigns exactly the same key shape either way.
  *
+ * `pageUrl` is RE-VALIDATED here even though the enqueuing route already
+ * checked it, for exactly the reason {@link mirrorVideoToStorage} re-checks
+ * `sourceUrl`: the value crosses a Redis job payload in between, so re-checking
+ * at the point of use is cheap defense-in-depth against anything that could
+ * tamper with or replay a job. The stakes are higher on this side — the URL is
+ * about to become an argument to a subprocess, not an argument to `fetch()` —
+ * so the check is a fail-closed host allowlist and it is the LAST thing between
+ * a job payload and a spawn.
+ *
  * Never throws. The caller decides what a given failure means for retries; see
  * {@link runVideoMirrorJob}.
  */
@@ -395,6 +435,22 @@ export async function mirrorTikTokVideoToStorage(
       const mod = await import("@/lib/inspiration/tiktok-video-source");
       return mod.downloadTikTokVideo(url, downloadDeps);
     });
+
+  if (!isMirrorableTikTokPageUrl(pageUrl)) {
+    // Fail CLOSED, and terminally: nothing about a payload carrying a
+    // non-TikTok url gets better on attempt 2, and `missing-source` is already
+    // the vocabulary for "this job is malformed" (see isTerminalMirrorFailure).
+    // Logged loudly because the enqueuing route applies the same gate — a hit
+    // here means a job was tampered with, replayed, or predates the gate.
+    logger.warn(
+      `[video-mirror] refusing to run yt-dlp for ${source}/${id}: pageUrl is not an https tiktok.com url`,
+    );
+    return {
+      status: "failed",
+      reason: "missing-source",
+      detail: "pageUrl is not an https tiktok.com url",
+    };
+  }
 
   const fetched = await doDownload(pageUrl, { logger });
   if (fetched.status === "failed") {

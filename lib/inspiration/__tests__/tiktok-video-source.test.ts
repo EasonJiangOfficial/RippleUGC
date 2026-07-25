@@ -149,15 +149,32 @@ function runner(script: { probe?: Run; download?: Run } = {}) {
 
 function deps(
   script: { probe?: Run; download?: Run } = {},
-  overrides: { bytes?: number; readFileError?: Error } = {},
+  overrides: {
+    bytes?: number;
+    /** Size `stat` reports. Defaults to `bytes` — set it apart to model a
+     *  stat that under-reports what the file really turned out to be. */
+    statBytes?: number;
+    readFileError?: Error;
+    statError?: Error;
+    /** Extra basenames yt-dlp left behind, appended to the unique prefix. */
+    siblingSuffixes?: string[];
+  } = {},
 ) {
   const r = runner(script);
+  const bytes = overrides.bytes ?? 2_108_452;
   const readFile = vi.fn(async () => {
     if (overrides.readFileError) throw overrides.readFileError;
-    return Buffer.alloc(overrides.bytes ?? 2_108_452);
+    return Buffer.alloc(bytes);
   });
+  const statFile = vi.fn(async () => {
+    if (overrides.statError) throw overrides.statError;
+    return { size: overrides.statBytes ?? bytes };
+  });
+  const listTempFiles = vi.fn(async (_dir: string, prefix: string) =>
+    (overrides.siblingSuffixes ?? []).map((suffix) => `${prefix}${suffix}`),
+  );
   const cleanup = vi.fn(async () => {});
-  return { ...r, readFile, cleanup, logger: silentLogger };
+  return { ...r, readFile, statFile, listTempFiles, cleanup, logger: silentLogger };
 }
 
 /** The argv of the download invocation (the one without --dump-single-json). */
@@ -310,6 +327,38 @@ describe("downloadTikTokVideo — success", () => {
     expect(args).toContain("--no-playlist");
   });
 
+  it("puts a `--` terminator immediately before the url on BOTH invocations", async () => {
+    // execFile-with-an-array already stops SHELL injection. `--` stops ARGUMENT
+    // injection, which is a different hole: the url arrives off a Redis job
+    // payload, and without the terminator one beginning with `-` is parsed by
+    // yt-dlp as a flag rather than as the extraction target.
+    const d = deps();
+    await downloadTikTokVideo(PAGE_URL, d);
+
+    expect(d.calls).toHaveLength(2);
+    for (const call of d.calls) {
+      expect(call[call.length - 1]).toBe(PAGE_URL);
+      expect(call[call.length - 2]).toBe("--");
+    }
+  });
+
+  it("cannot let a url beginning with `-` be parsed as a flag", async () => {
+    const hostile = "--config-location=/etc/passwd";
+    const d = deps();
+    await downloadTikTokVideo(hostile, d);
+
+    for (const call of d.calls) {
+      // Whatever else is on the argv, the hostile value sits AFTER a `--` that
+      // is genuinely present, where yt-dlp can only read it as a positional
+      // URL. (`indexOf` returning -1 would satisfy a bare `toBeLessThan`, so
+      // the terminator's presence is asserted explicitly first.)
+      const terminator = call.indexOf("--");
+      expect(terminator).toBeGreaterThanOrEqual(0);
+      expect(terminator).toBeLessThan(call.indexOf(hostile));
+      expect(call[call.length - 1]).toBe(hostile);
+    }
+  });
+
   it("forwards the shared SCRAPE_PROXY_URL to both invocations", async () => {
     // Railway is a datacenter IP; TikTok blocks those far harder than the
     // residential IP this path was proven against, so the proxy must reach the
@@ -338,7 +387,12 @@ describe("downloadTikTokVideo — photo/slideshow posts are TERMINAL", () => {
     expect(d.readFile).not.toHaveBeenCalled();
   });
 
-  it("reports no-video-stream from yt-dlp's stderr when the probe told us nothing", async () => {
+  it("does NOT call it no-video-stream when the probe told us NOTHING — absence of evidence is not evidence", async () => {
+    // The unsound rule this replaces was "the probe didn't show a video
+    // stream ⇒ photo post". A probe with no `formats[]` at all satisfies that,
+    // and it is the SAME condition that sends the download through the
+    // fallback selector — so a perfectly good h264 post whose probe came back
+    // thin was handed a TERMINAL verdict and blacklisted forever.
     const d = deps({
       probe: { code: 0, stderr: "", stdout: JSON.stringify({ id: "x" }) },
       download: {
@@ -349,7 +403,56 @@ describe("downloadTikTokVideo — photo/slideshow posts are TERMINAL", () => {
     });
     const res = await downloadTikTokVideo(PAGE_URL, d);
 
+    expect(res).toMatchObject({ status: "failed", reason: "download-failed" });
+    if (res.status !== "failed") throw new Error("unreachable");
+    expect(isTerminalTikTokFailure(res.reason)).toBe(false);
+  });
+
+  it("stays retryable when every format's vcodec is unknown (absent/non-string)", async () => {
+    const d = deps({
+      probe: {
+        code: 0,
+        stderr: "",
+        stdout: probeStdout([
+          { format_id: "a", acodec: "aac", ext: "mp4", filesize: 100 },
+          { format_id: "b", vcodec: 42, acodec: "aac", ext: "mp4", filesize: 200 },
+        ]),
+      },
+      download: {
+        code: 1,
+        stdout: "",
+        stderr: "ERROR: Requested format is not available",
+      },
+    });
+    const res = await downloadTikTokVideo(PAGE_URL, d);
+
+    expect(res).toMatchObject({ status: "failed", reason: "download-failed" });
+  });
+
+  it("DOES call it no-video-stream on POSITIVE evidence: an explicit vcodec:none plus yt-dlp's own refusal", async () => {
+    // The partial shape `isAudioOnly` deliberately refuses to act on alone
+    // (one format explicitly audio, the rest unknown). Combined with yt-dlp
+    // answering "no format available", that IS a sound terminal verdict.
+    const d = deps({
+      probe: {
+        code: 0,
+        stderr: "",
+        stdout: probeStdout([
+          { format_id: "audio-0", vcodec: "none", acodec: "aac", ext: "m4a", filesize: 121_344 },
+          { format_id: "mystery", acodec: "aac", ext: "m4a", filesize: 4 },
+        ]),
+      },
+      download: {
+        code: 1,
+        stdout: "",
+        stderr: "ERROR: [TikTok] 712: Requested format is not available",
+      },
+    });
+    const res = await downloadTikTokVideo(PAGE_URL, d);
+
     expect(res).toMatchObject({ status: "failed", reason: "no-video-stream" });
+    if (res.status !== "failed") throw new Error("unreachable");
+    expect(isTerminalTikTokFailure(res.reason)).toBe(true);
   });
 
   it("does NOT call it no-video-stream when the probe proved a video stream exists", async () => {
@@ -433,7 +536,12 @@ describe("downloadTikTokVideo — size and timeout bounds", () => {
     expect(d.readFile).not.toHaveBeenCalled();
   });
 
-  it("re-checks the ACTUAL bytes after read, in case the server declared no length", async () => {
+  it("rejects an oversized file on its REAL size, without ever reading it into memory", async () => {
+    // The bug this locks: the cap used to be enforced on `buffer.length` AFTER
+    // `readFile` had already loaded the whole file. `--max-filesize` is
+    // bypassable whenever the server declares no length, so that path is
+    // reachable — and reading a multi-GB file to discover it is too big is the
+    // exact worker OOM `readCappedBody` streams to avoid on the Instagram side.
     const d = deps({}, { bytes: MIRROR_MAX_BYTES + 1 });
     const res = await downloadTikTokVideo(PAGE_URL, d);
 
@@ -442,6 +550,30 @@ describe("downloadTikTokVideo — size and timeout bounds", () => {
       reason: "too-large",
       detail: String(MIRROR_MAX_BYTES + 1),
     });
+    expect(d.statFile).toHaveBeenCalledTimes(1);
+    expect(d.readFile).not.toHaveBeenCalled();
+  });
+
+  it("still re-checks the in-memory length when stat under-reports", async () => {
+    // Belt and braces: the bytes we hold are the bytes the caller uploads, so
+    // a stat that raced the writer must not become an oversized upload.
+    const d = deps({}, { bytes: MIRROR_MAX_BYTES + 1, statBytes: 1_024 });
+    const res = await downloadTikTokVideo(PAGE_URL, d);
+
+    expect(res).toMatchObject({
+      status: "failed",
+      reason: "too-large",
+      detail: String(MIRROR_MAX_BYTES + 1),
+    });
+    expect(d.readFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports download-failed without reading when the output file is not there at all", async () => {
+    const d = deps({}, { statError: new Error("ENOENT: no such file") });
+    const res = await downloadTikTokVideo(PAGE_URL, d);
+
+    expect(res).toMatchObject({ status: "failed", reason: "download-failed" });
+    expect(d.readFile).not.toHaveBeenCalled();
   });
 
   it("classifies a killed subprocess as timeout, at the probe and at the download", async () => {
@@ -506,6 +638,52 @@ describe("downloadTikTokVideo — temp files never leak", () => {
     await expect(downloadTikTokVideo(PAGE_URL, d)).resolves.toMatchObject({
       status: "downloaded",
     });
+  });
+
+  it("unlinks the file yt-dlp ACTUALLY wrote when it chose a different container", async () => {
+    // The leak this locks: `-o <prefix>.mp4` is a request, not a guarantee —
+    // a remux picks its own container and yt-dlp exits 0 having written
+    // `<prefix>.mkv`. Unlinking only the templated path left that file on the
+    // worker's disk forever, which is precisely what the `finally` exists to
+    // prevent. The comment in the source predicted this case; the cleanup
+    // didn't cover it.
+    const d = deps({}, { siblingSuffixes: [".mkv"] });
+    await downloadTikTokVideo(PAGE_URL, d);
+
+    const outPath = downloadArgs(d.calls)[downloadArgs(d.calls).indexOf("-o") + 1];
+    const prefix = outPath.replace(/\.mp4$/, "");
+    expect(d.cleanup).toHaveBeenCalledWith(outPath);
+    expect(d.cleanup).toHaveBeenCalledWith(`${prefix}.mkv`);
+    expect(d.cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it("sweeps leftovers on the FAILURE path too, and scopes the sweep to this job's prefix", async () => {
+    const d = deps(
+      { download: { code: 1, stdout: "", stderr: "ERROR: boom" } },
+      { siblingSuffixes: [".webm", ".mp4.part"] },
+    );
+    await downloadTikTokVideo(PAGE_URL, d);
+
+    const outPath = downloadArgs(d.calls)[downloadArgs(d.calls).indexOf("-o") + 1];
+    const prefix = outPath.replace(/\.mp4$/, "");
+    // The prefix is a per-call UUID, so the sweep can never touch another
+    // concurrent job's temp file.
+    expect(d.listTempFiles).toHaveBeenCalledWith(expect.any(String), prefix.split("/").pop());
+    expect(d.cleanup).toHaveBeenCalledTimes(3);
+    for (const suffix of [".mp4", ".webm", ".mp4.part"]) {
+      expect(d.cleanup).toHaveBeenCalledWith(`${prefix}${suffix}`);
+    }
+  });
+
+  it("does not let a failure to LIST leftovers mask the real result", async () => {
+    const d = deps();
+    d.listTempFiles.mockRejectedValueOnce(new Error("EACCES"));
+
+    await expect(downloadTikTokVideo(PAGE_URL, d)).resolves.toMatchObject({
+      status: "downloaded",
+    });
+    // The templated path is still unlinked even when the sweep cannot run.
+    expect(d.cleanup).toHaveBeenCalledTimes(1);
   });
 
   it("uses a unique temp path per call so two concurrent jobs cannot collide", async () => {

@@ -81,6 +81,75 @@ describe("InlineVideoPlayer — playable state", () => {
   });
 });
 
+describe("InlineVideoPlayer — the probing state is bounded and captioned", () => {
+  it("captions the initial spinner instead of rendering a wordless one", async () => {
+    // A fetch that never settles holds the component in `probing`. That shell
+    // used to be a bare <Loader2> — no text, no Retry, no fallback link (the
+    // copy was gated on `isPreparing`) — so a hung route read as a silent,
+    // permanent spinner.
+    const fetchMock = vi.fn().mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+
+    const probing = screen.getByTestId("inline-video-player-probing");
+    expect(probing).toBeInTheDocument();
+    expect(probing).toHaveTextContent(/loading video/i);
+    expect(container.textContent?.trim()).not.toBe("");
+  });
+
+  it("bounds every probe request with an AbortSignal — nothing can hang forever", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(probeResponse({ state: "playable" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.cache).toBe("no-store");
+    // Without this the `probing` state has no ceiling at all: fetch has no
+    // default timeout, so a route that accepts the connection and never
+    // answers strands the UI with no Retry and no way out.
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("a timed-out probe lands in the retryable unavailable shell, not a spinner", async () => {
+    // What AbortSignal.timeout throws when it fires.
+    const timeout = new Error("The operation was aborted due to timeout");
+    timeout.name = "TimeoutError";
+    const fetchMock = vi.fn().mockRejectedValue(timeout);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <InlineVideoPlayer
+        {...BASE}
+        platform="TIKTOK"
+        postUrl="https://www.tiktok.com/@c/video/1"
+      />,
+    );
+    await flush(0);
+
+    expect(screen.queryByTestId("inline-video-player-probing")).not.toBeInTheDocument();
+    const unavailable = screen.getByTestId("inline-video-player-unavailable");
+    expect(unavailable).toHaveTextContent(/taking longer than expected/i);
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open on tiktok/i })).toBeInTheDocument();
+  });
+
+  it("treats a plain AbortError the same way (retryable, never 'unsupported')", async () => {
+    const aborted = new Error("aborted");
+    aborted.name = "AbortError";
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(aborted));
+
+    render(<InlineVideoPlayer {...BASE} platform="INSTAGRAM" />);
+    await flush(0);
+
+    expect(screen.getByTestId("inline-video-player-unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+  });
+});
+
 describe("InlineVideoPlayer — preparing state (TikTok mirror in progress)", () => {
   it("renders distinct preparing UI, polls every 3000ms, and reveals <video> the instant the probe flips to playable (#1053 'never reveals' regression lock)", async () => {
     const fetchMock = vi

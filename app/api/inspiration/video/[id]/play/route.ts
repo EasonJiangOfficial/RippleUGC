@@ -93,6 +93,7 @@ import { enqueueVideoMirror } from "@/lib/queue";
 import {
   shouldEnqueueVideoMirror,
   isMirrorableSourceUrl,
+  isMirrorableTikTokPageUrl,
   type VideoMirrorState,
 } from "@/lib/inspiration/video-mirror";
 
@@ -296,14 +297,25 @@ export async function GET(req: NextRequest, { params }: Params) {
     // is false only when a PRIOR attempt already failed and we're still
     // inside the 24h cooldown, which is exactly the "don't retry a
     // deleted/400 post forever" signal this route needs.
-    // A yt-dlp job is worthless without the page url to run it against, and
+    // A yt-dlp job is worthless without a page url to run it against, and
     // enqueuing one anyway would cost the user the full 60s poll before the
     // worker rejected it as `missing-source`. `postUrl` is non-nullable in all
     // three source tables today, so this is defense-in-depth against a future
     // schema change rather than a live path — but the honest answer is
     // available immediately, so give it immediately.
-    if (!row.postUrl) {
-      const body = { state: "unavailable", reason: "missing-post-url" } as const;
+    //
+    // The url is ALSO host-gated here, mirroring the `isMirrorableSourceUrl`
+    // check the Instagram branch above applies before enqueuing: `pageUrl`
+    // becomes an argument to a yt-dlp subprocess on the worker, and yt-dlp will
+    // happily extract from hundreds of other sites (or an internal host) if
+    // handed one. The worker re-validates at the point of use too — a job
+    // payload crosses Redis in between — but a bad row must never become a job
+    // in the first place.
+    if (!row.postUrl || !isMirrorableTikTokPageUrl(row.postUrl)) {
+      const body = {
+        state: "unavailable",
+        reason: row.postUrl ? "unmirrorable-post-url" : "missing-post-url",
+      } as const;
       return probe
         ? NextResponse.json(body satisfies ProbeBody)
         : NextResponse.json(
