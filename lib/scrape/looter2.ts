@@ -66,6 +66,11 @@ import {
   Looter2BudgetExhaustedError,
   type Looter2Tier,
 } from "./looter2-budget";
+// Instagram media ids (`pk`) are 19-digit 64-bit integers that a plain
+// `JSON.parse` — axios's default response transform — silently rounds to a
+// float64. Every looter2 call below therefore parses with the
+// precision-preserving transform instead. See lib/scrape/lossless-json.ts.
+import { LOSSLESS_JSON_TRANSFORM } from "./lossless-json";
 
 /** The single canonical RapidAPI host string for this integration. */
 export const LOOTER2_HOST = "instagram-looter2.p.rapidapi.com";
@@ -430,6 +435,7 @@ export async function resolveInstagramUserId(
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -562,6 +568,7 @@ export async function fetchLooter2Post(
       params: { url: postUrl },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     recordLooter2Success();
   } catch (err) {
@@ -683,6 +690,7 @@ export async function fetchLooter2Profile(
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -774,6 +782,7 @@ export async function fetchLooter2UserFeed(
         params,
         headers,
         timeout: TIMEOUT_MS,
+        transformResponse: LOSSLESS_JSON_TRANSFORM,
       },
     );
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -861,6 +870,7 @@ export async function fetchLooter2Reels(
       params,
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
     recordLooter2Success();
