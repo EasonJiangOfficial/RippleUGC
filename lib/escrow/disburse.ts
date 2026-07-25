@@ -75,7 +75,7 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { postLedgerEntry, postLedgerEntryInTx } from "@/lib/escrow/ledger";
 import { recordBrandDebt } from "@/lib/escrow/debt";
 import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
-import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
+import { parseWiseEmail, parseWisePayoutCurrency } from "@/lib/payout/wise-eligibility";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import { computePayoutDestinationDigest } from "@/lib/escrow/cycle-close";
 import {
@@ -225,9 +225,31 @@ function parsePaypalEmail(encryptedDetails: string): string | undefined {
   return undefined;
 }
 
+/**
+ * A Wise-rail candidate: the base payment fields PLUS everything the Wise send
+ * needs that only `CreatorPayoutInfo` knows — the destination email and the
+ * creator's chosen DELIVERY currency.
+ *
+ * `targetCurrency` is carried HERE, on the candidate, for the same reason
+ * `wiseEmail` is: `dispatchWiseLeg` never re-reads `CreatorPayoutInfo`, so a
+ * field absent from this shape can never reach the provider call. Leaving it
+ * out was exactly the bug — the escrow rails silently sent USD to every creator
+ * who had chosen otherwise, because the projection dropped the choice before
+ * the send could see it.
+ *
+ * `undefined` (the norm — every creator who has never picked a currency) is
+ * passed straight through to `sendWisePayoutWithCredentials`, which resolves it
+ * to USD along the byte-identical legacy code path. It is deliberately NOT
+ * defaulted to "USD" here.
+ */
+type WiseCandidate = CandidatePayment & {
+  wiseEmail?: string;
+  targetCurrency?: string;
+};
+
 interface PartitionedCandidates {
   connect: CandidatePayment[];
-  wise: CandidatePayment[];
+  wise: WiseCandidate[];
   paypal: CandidatePayment[];
   unresolvedCount: number;
 }
@@ -252,7 +274,7 @@ async function partitionByRail(
   brandId: string,
 ): Promise<PartitionedCandidates> {
   const connect: CandidatePayment[] = [];
-  const wise: CandidatePayment[] = [];
+  const wise: WiseCandidate[] = [];
   const paypal: CandidatePayment[] = [];
   let unresolvedCount = 0;
 
@@ -293,8 +315,18 @@ async function partitionByRail(
     if (info?.method === "WISE") {
       const wiseEmail = parseWiseEmail(info.details);
       if (wiseEmail) {
-        wise.push({ ...candidate, recipientName: candidate.recipientName });
-        (wise[wise.length - 1] as CandidatePayment & { wiseEmail?: string }).wiseEmail = wiseEmail;
+        wise.push({
+          ...candidate,
+          wiseEmail,
+          // The creator's chosen DELIVERY currency, read from the SAME encrypted
+          // blob the email came from via the shared helper the batch lane uses
+          // (lib/payout/wise-batch.ts). `undefined` for a creator who never chose
+          // one — which is the overwhelming majority and resolves to the exact
+          // legacy USD -> USD send. Deliberately NOT part of the Wise ELIGIBILITY
+          // rule or the recipient fingerprint: it changes what is DELIVERED, not
+          // whether or where we pay.
+          targetCurrency: parseWisePayoutCurrency(info.details),
+        });
         continue;
       }
     } else if (info?.method === "PAYPAL") {
@@ -973,7 +1005,7 @@ async function dispatchWiseLeg(
   payCycleId: string,
   escrowAccountId: string,
   reservationId: string,
-  candidates: Array<CandidatePayment & { wiseEmail?: string }>,
+  candidates: WiseCandidate[],
 ): Promise<LegDispatchResult> {
   const required = candidates.reduce((s, c) => s + c.amountCents, 0);
 
@@ -1138,6 +1170,12 @@ async function dispatchWiseLeg(
         recipientName: c.recipientName,
         amount: c.amountCents / 100,
         currency: "USD",
+        // The Wise uncap, reaching the ESCROW rail. `currency` (what Ripple
+        // DEBITS from its own USD balance) stays USD forever and the ledger /
+        // reservation math is untouched; this is only what the creator
+        // RECEIVES. `undefined` for a creator who chose nothing, which is
+        // byte-identical to the pre-uncap escrow send.
+        targetCurrency: c.targetCurrency,
       },
       {
         // Persist the transferId the INSTANT Wise creates it, BEFORE funding.
@@ -1799,7 +1837,7 @@ export async function disburseEscrowCycle(
         payCycleId,
         reservation.escrowAccountId,
         reservation.id,
-        wise as Array<CandidatePayment & { wiseEmail?: string }>,
+        wise,
       ),
     );
   }

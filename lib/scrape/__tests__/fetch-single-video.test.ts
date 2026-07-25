@@ -434,7 +434,12 @@ describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () =
     const meta = await fetchSingleVideo(IG_URL);
 
     expect(meta.postedAt).toBeNull();
-    expect(meta.platformVideoId).toBe("bad_ts");
+    // "bad_ts" → "bad": every IG id now goes through `igMediaIdOf`, which
+    // strips the `_<ownerId>` suffix so one post keys identically whichever
+    // endpoint returned it. The underscore in this fixture's synthetic id is
+    // incidental — the subject of this test is the bogus-timestamp handling
+    // asserted above.
+    expect(meta.platformVideoId).toBe("bad");
   });
 });
 
@@ -625,7 +630,15 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     );
     const result = await fetchInstagramPostViaRapidApi(IG_URL);
     expect(result).not.toBeNull();
-    expect(result?.platformVideoId).toBe("1234567890_42");
+    // Was "1234567890_42" before the id-precision fix. The GraphQL /post shape
+    // carries `id` WITH the `_<ownerId>` suffix while the V1 /user-feeds shape
+    // carries a bare `pk` — so the same post arrived under two different
+    // platformVideoIds depending on which endpoint fetched it, and the
+    // `@@unique([creatorId, platformVideoId])` key could not collapse them.
+    // `igMediaIdOf` now strips the suffix on BOTH paths (the feed/reels merge
+    // key already did — see its comment in instagram-inspiration.ts), so one
+    // post is one id. This assertion pins the suffix-free form deliberately.
+    expect(result?.platformVideoId).toBe("1234567890");
     expect(result?.caption).toBe("gql caption");
     expect(result?.thumbnailUrl).toBe("https://cdn/gql.jpg");
     expect(result?.viewCount).toBe(88_888);
