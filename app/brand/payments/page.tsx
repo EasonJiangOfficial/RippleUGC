@@ -2240,9 +2240,18 @@ export default function BrandCreatorPaymentsPage() {
                                     )}
                                     {cycle.maturitySettlement.paidOutCents === 0 &&
                                       cycle.maturitySettlement.awaitingPayoutCents === 0 &&
-                                      cycle.maturitySettlement.failedCents === 0 && (
+                                      /* All three zero → the window genuinely owed
+                                         nothing. With failures present this line
+                                         must NOT claim that, but it still has to say
+                                         SOMETHING: leaving it empty rendered a bare
+                                         icon floating next to blank space (caught in
+                                         visual review). The amount and the action
+                                         live in the red block below. */
+                                      (cycle.maturitySettlement.failedCents === 0 ? (
                                         <>Maturity window closed — nothing additional owed.</>
-                                      )}
+                                      ) : (
+                                        <>Maturity window closed — no top-up was paid out.</>
+                                      ))}
                                   </span>
                                 </>
                               )}

@@ -199,6 +199,12 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     expect(screen.queryByText(NOTHING_OWED)).not.toBeInTheDocument();
     // And it must be ACTIONABLE, not just descriptive.
     expect(screen.getByText(/retry/i)).toBeInTheDocument();
+    // The terminal status line still says something. Caught in visual review:
+    // with all three "nothing owed" conditions false, the line rendered an
+    // alert icon next to an EMPTY span — a floating glyph with no sentence.
+    expect(
+      screen.getByText(/Maturity window closed — no top-up was paid out\./i),
+    ).toBeInTheDocument();
   });
 
   it("#4: the failure state is surfaced on a still-OPEN (PARTIAL) window too, not only at terminality", async () => {
