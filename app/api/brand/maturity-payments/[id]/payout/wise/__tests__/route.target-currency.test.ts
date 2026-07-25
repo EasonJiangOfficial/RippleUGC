@@ -59,10 +59,19 @@ const mockWithTreasuryCheckLock = vi.hoisted(() =>
   vi.fn(async (_rail: string, fn: () => Promise<unknown>) => fn()),
 );
 const mockGetPlatformWiseCredentials = vi.hoisted(() =>
-  vi.fn(() => ({ configured: true, value: { apiToken: "platform-tok", profileId: 42 } })),
+  vi.fn<
+    (...a: unknown[]) => {
+      configured: boolean;
+      value: { apiToken: string; profileId: number };
+    }
+  >(() => ({ configured: true, value: { apiToken: "platform-tok", profileId: 42 } })),
 );
-const mockWiseGetBalances = vi.hoisted(() => vi.fn(async () => [{}]));
-const mockSumAvailableBalance = vi.hoisted(() => vi.fn(() => 100_000));
+const mockWiseGetBalances = vi.hoisted(() =>
+  vi.fn<(...a: unknown[]) => Promise<unknown[]>>(async () => [{}]),
+);
+const mockSumAvailableBalance = vi.hoisted(() =>
+  vi.fn<(...a: unknown[]) => number>(() => 100_000),
+);
 
 const mockAssertKillSwitch = vi.hoisted(() =>
   vi.fn<Anon<{ reason: string } | null>>(async () => null),
