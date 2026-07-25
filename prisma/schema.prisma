@@ -1767,6 +1767,16 @@ model PublicCreator {
   displayName         String?
   profilePicUrl       String?   @db.Text
   followerCount       Int?
+  // When followerCount/profilePicUrl were last (successfully) fetched from
+  // the provider's PROFILE endpoint (Looter2 /profile, tiktok-api23
+  // /user/info) — a SEPARATE billed call from the feed/post scrape this
+  // model's video rows come from (see lib/scrape/public-creator-profile-sync.ts).
+  // NULL means never synced. Cadence-gates that call to roughly once every
+  // PROFILE_SYNC_INTERVAL_DAYS per creator so a routine refresh (hourly
+  // rotation / interactive click) does not silently double this creator's
+  // RapidAPI spend on every call. Mirrors ConnectedAccount.profileSyncedAt's
+  // naming (same cadence-marker role, different provider surface).
+  profileSyncedAt     DateTime?
   lastScrapedAt       DateTime?
   scrapeError         String?   @db.Text // last scrape error message, null if OK
   // Set to true after a Graph API business_discovery call fails with the

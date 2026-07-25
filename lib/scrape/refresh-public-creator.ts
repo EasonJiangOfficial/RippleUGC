@@ -26,6 +26,7 @@ import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
+import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
 
 interface RefreshResult {
   creatorId: string;
@@ -352,6 +353,33 @@ export async function refreshPublicCreator(
       creator.source,
       creator.excludedByAdmin,
     );
+
+    // Profile-endpoint sync (root-cause fix, 2026-07-24): followerCount and
+    // profilePicUrl are PROFILE-level fields the feed/post scrape above never
+    // touches — see lib/scrape/public-creator-profile-sync.ts's module doc.
+    // Cadence- and budget-gated internally, so this is a no-op network call
+    // on most refreshes (only fires once every PROFILE_SYNC_INTERVAL_DAYS per
+    // creator). Wrapped defensively even though the callee already never
+    // throws — a profile-sync hiccup must not turn a successful video scrape
+    // into a failed refresh.
+    let profileFields: Awaited<ReturnType<typeof syncPublicCreatorProfile>> = null;
+    try {
+      profileFields = await syncPublicCreatorProfile(
+        {
+          id: creator.id,
+          platform: creator.platform,
+          username: creator.username,
+          profileSyncedAt: creator.profileSyncedAt,
+        },
+        tier,
+      );
+    } catch (err) {
+      console.warn(
+        `[PublicCreator Refresh] profile sync failed for @${creator.username}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+
     await prisma.publicCreator.update({
       where: { id: creator.id },
       data: {
@@ -359,6 +387,7 @@ export async function refreshPublicCreator(
         scrapeError: null,
         maxVideoViews,
         ...(isPopular !== undefined ? { isPopular } : {}),
+        ...(profileFields ?? {}),
       },
     });
 
