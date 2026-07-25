@@ -30,6 +30,18 @@
  *     lib/planner/reference-video.ts#deriveEmbed's `mp4` case, which also
  *     points a <video src> straight at a raw signed CDN URL.
  *
+ * LAZY MIRROR ON FIRST PLAY. Because the stored CDN URL is nearly always dead
+ * by the time anyone clicks (see media-proxy.ts's production sample), that
+ * re-scrape fallback was firing on MOST play clicks — one paid RapidAPI call
+ * each, and again the next day for the same video. So on any play that resolves
+ * to an EXPIRING url, this route now also enqueues one background job to copy
+ * the bytes into our own S3 bucket (lib/inspiration/video-mirror.ts,
+ * worker/video-mirror.ts). Every later play of that video resolves from S3
+ * instead — free, durable, and still a 302 so Range/seeking keeps working. The
+ * enqueue is a pure side-effect: it never throws, never blocks the redirect on
+ * a download, and if the mirror never succeeds this route behaves exactly as it
+ * did before. TikTok is untouched — it has no playable media path to mirror.
+ *
  * Auth matches the sibling "Get transcript" action on the same slide-out
  * (`/api/transcribe`) and `/api/thumbnail`: session-gated, not Pro-gated —
  * this is read access to already-public inspiration content, not a paid
@@ -40,10 +52,19 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { resolvePlayableVideoUrl, type PlaybackRow } from "@/lib/inspiration/media-proxy";
+import { enqueueVideoMirror } from "@/lib/queue";
+import {
+  shouldEnqueueVideoMirror,
+  isMirrorableSourceUrl,
+  type VideoMirrorState,
+} from "@/lib/inspiration/video-mirror";
 
 type Params = { params: Promise<{ id: string }> };
 
 type VideoSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+
+/** Row shape this route needs: playback inputs plus the mirror bookkeeping. */
+type PlaybackRowWithMirror = PlaybackRow & VideoMirrorState;
 
 function parseSource(raw: string | null): VideoSource | null {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
@@ -52,11 +73,27 @@ function parseSource(raw: string | null): VideoSource | null {
   return null;
 }
 
-async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | null> {
+/** The mirror columns every source table now carries (see prisma/schema.prisma). */
+const MIRROR_SELECT = {
+  mirroredVideoKey: true,
+  videoMirrorAttemptedAt: true,
+} as const;
+
+async function loadRow(
+  id: string,
+  source: VideoSource,
+): Promise<PlaybackRowWithMirror | null> {
   if (source === "TREND_VIDEO") {
     const row = await prisma.trendVideo.findUnique({
       where: { id },
-      select: { id: true, platform: true, postUrl: true, mediaUrl: true, platformVideoId: true },
+      select: {
+        id: true,
+        platform: true,
+        postUrl: true,
+        mediaUrl: true,
+        platformVideoId: true,
+        ...MIRROR_SELECT,
+      },
     });
     return row;
   }
@@ -68,7 +105,14 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
     // resolvePlayableVideoUrl.
     const row = await prisma.trendingFormatExampleVideo.findUnique({
       where: { id },
-      select: { id: true, platform: true, postUrl: true, platformVideoId: true, mediaUrl: true },
+      select: {
+        id: true,
+        platform: true,
+        postUrl: true,
+        platformVideoId: true,
+        mediaUrl: true,
+        ...MIRROR_SELECT,
+      },
     });
     if (!row) return null;
     return {
@@ -77,6 +121,8 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
       postUrl: row.postUrl,
       mediaUrl: row.mediaUrl,
       platformVideoId: row.platformVideoId,
+      mirroredVideoKey: row.mirroredVideoKey,
+      videoMirrorAttemptedAt: row.videoMirrorAttemptedAt,
     };
   }
   const row = await prisma.publicCreatorVideo.findUnique({
@@ -87,6 +133,7 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
       mediaUrl: true,
       platformVideoId: true,
       creator: { select: { platform: true } },
+      ...MIRROR_SELECT,
     },
   });
   if (!row) return null;
@@ -96,6 +143,8 @@ async function loadRow(id: string, source: VideoSource): Promise<PlaybackRow | n
     postUrl: row.postUrl,
     mediaUrl: row.mediaUrl,
     platformVideoId: row.platformVideoId,
+    mirroredVideoKey: row.mirroredVideoKey,
+    videoMirrorAttemptedAt: row.videoMirrorAttemptedAt,
   };
 }
 
@@ -143,12 +192,28 @@ export async function GET(req: NextRequest, { params }: Params) {
   });
 
   if (resolution.status === "playable") {
+    // Background mirror on first play. We are about to serve an EXPIRING URL
+    // (a live Instagram CDN link, whether stored or freshly re-scraped), so
+    // this is the one moment we are guaranteed to hold bytes worth copying.
+    // Strictly a side-effect: `enqueueVideoMirror` never throws, and nothing
+    // below depends on its outcome, so a Redis outage or a failed mirror
+    // leaves this response byte-identical to the pre-mirror behavior.
+    //
+    // `origin === "mirror"` means we are already serving from S3 — nothing to
+    // copy. The two de-dup layers are `shouldEnqueueVideoMirror` (row already
+    // mirrored / inside the failure cooldown) and the deterministic jobId in
+    // `enqueueVideoMirror`, which collapses concurrent first-plays into one job.
+    if (resolution.origin !== "mirror" && shouldEnqueueVideoMirror(row) && isMirrorableSourceUrl(resolution.url)) {
+      await enqueueVideoMirror({ videoId: row.id, source, sourceUrl: resolution.url });
+    }
+
     return NextResponse.redirect(resolution.url, {
       status: 302,
       headers: {
         // Never let the browser or an intermediary cache this redirect: the
-        // target URL is a short-lived signed CDN link that may already have
-        // rotated on the next open.
+        // target is either a short-lived signed CDN link that may already have
+        // rotated on the next open, or a presigned S3 GET that expires in an
+        // hour. Both are per-request; caching either would break playback.
         "Cache-Control": "private, no-store",
       },
     });

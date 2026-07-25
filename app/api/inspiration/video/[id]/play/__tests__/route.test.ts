@@ -33,6 +33,12 @@ const {
 
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
+// Same isolation this file already applies to session / rate-limit / prisma:
+// importing the real module would construct live BullMQ Queues (and therefore
+// real ioredis clients) at import time. The mirror-enqueue BEHAVIOUR is covered
+// in __tests__/api/inspiration-video-play-mirror.test.ts; this file is about
+// row loading and the HTTP response mapping.
+vi.mock("@/lib/queue", () => ({ enqueueVideoMirror: vi.fn() }));
 vi.mock("@/lib/inspiration/media-proxy", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/inspiration/media-proxy")

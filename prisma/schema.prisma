@@ -1782,6 +1782,33 @@ model PublicCreatorVideo {
   thumbnailUrl          String?                      @db.Text
   mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
   postUrl               String                       @db.Text // direct link to the post
+  /// ─── Lazy playback mirror (see lib/inspiration/video-mirror.ts) ──────────
+  /// S3 object KEY of our own durable copy of the video bytes, or NULL when
+  /// this row has never been mirrored. Written ONLY by worker/video-mirror.ts
+  /// after a successful download; the app never writes it.
+  ///
+  /// Why this exists: `mediaUrl` above is a SIGNED Instagram CDN URL that dies
+  /// within hours (a 500-row production sample on 2026-07-24 found it dead for
+  /// every Instagram row HEAD-checked), so every play click fell through to a
+  /// PAID single-post RapidAPI re-scrape. The play route now enqueues a
+  /// background mirror on the FIRST successful play and serves every later play
+  /// straight from S3 — zero scrape cost, no expiry. Lazy on purpose: only
+  /// videos someone actually watches are mirrored, never the whole corpus.
+  ///
+  /// Why a KEY and not a URL (a deliberate divergence from the `mediaUrl` /
+  /// `thumbnailUrl` idiom, which store `getPublicUrl` output): the play route is
+  /// session-gated, so it mints a SHORT-LIVED PRESIGNED GET per request rather
+  /// than handing out a permanently-public URL to re-hosted third-party video.
+  /// Storing the key keeps the bucket free to stay non-public and keeps the
+  /// auth gate meaningful. See lib/inspiration/video-mirror.ts's module doc.
+  mirroredVideoKey      String?                      @db.Text
+  /// When the mirror landed in S3. Set together with `mirroredVideoKey`;
+  /// provenance/ops only — nothing reads it to make a decision.
+  mirroredVideoAt       DateTime?
+  /// Last time a mirror attempt FAILED (worker-written). Gates a cooldown so a
+  /// permanently-unmirrorable row (deleted post, geo-blocked media) is not
+  /// re-enqueued on every single play forever. NULL means "never failed".
+  videoMirrorAttemptedAt DateTime?
   viewCount             Int                          @default(0)
   likeCount             Int                          @default(0)
   commentCount          Int                          @default(0)
@@ -2034,6 +2061,11 @@ model TrendingFormatExampleVideo {
   /// scrape every time. NULL for every pre-existing row (fail-open — first
   /// open re-scrapes and backfills it, same as any other cache miss).
   mediaUrl        String?   @db.Text
+  /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
+  /// full rationale (S3 object key, worker-written, presigned on read).
+  mirroredVideoKey       String?   @db.Text
+  mirroredVideoAt        DateTime?
+  videoMirrorAttemptedAt DateTime?
   viewCount       Int       @default(0)
   likeCount       Int       @default(0)
   commentCount    Int       @default(0)
@@ -2068,6 +2100,11 @@ model TrendVideo {
   thumbnailUrl    String?  @db.Text
   mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
+  /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
+  /// full rationale (S3 object key, worker-written, presigned on read).
+  mirroredVideoKey       String?   @db.Text
+  mirroredVideoAt        DateTime?
+  videoMirrorAttemptedAt DateTime?
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)
   commentCount    Int      @default(0)

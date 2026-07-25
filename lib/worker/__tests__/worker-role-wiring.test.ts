@@ -222,6 +222,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./popular-creator-metric-refresh": "enrich",
     "./format-discover": "enrich",
     "./scrape": "scrape",
+    "./video-mirror": "scrape",
     "./inspiration-ask": "enrich",
     "./media-url-backfill": "housekeeping",
     "./email-outbox": "housekeeping",
@@ -241,6 +242,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./popular-creator-metric-refresh": ["popular-creator-metric-refresh"],
     "./format-discover": ["format-discover"],
     "./scrape": ["scrape-creator", "transcribe-video"],
+    "./video-mirror": ["inspiration-video-mirror"],
     "./inspiration-ask": ["inspiration-ask"],
     "./media-url-backfill": ["media-url-backfill"],
     "./email-outbox": ["email-outbox"],
@@ -254,8 +256,8 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     found.push({ role: m[1], modPath: m[2] });
   }
 
-  it("finds exactly 11 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(11);
+  it("finds exactly 12 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(12);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );
