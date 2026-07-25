@@ -1461,6 +1461,21 @@ model SiteSettings {
   // money moves until an admin turns this on. Read via getWiseAllSendsEnabled.
   wiseAllSendsEnabled Boolean @default(false)
 
+  // EMERGENCY STOP for every BRAND-CREDENTIALED PayPal payout send — the PayPal
+  // analogue of wiseAllSendsEnabled, and the half of the PayPal rails that
+  // EscrowKillSwitch does NOT cover (that one stops Ripple's OWN money; this one
+  // stops sends made with a brand's PayPal credentials).
+  //
+  // ⚠️ DEFAULT true, unlike EVERY other payout switch on this model. This is a
+  // KILL SWITCH, not a launch gate: the owner explicitly uncapped PayPal and
+  // asked for a brake that can be pulled without a deploy, NOT a new thing to
+  // turn on. Shipping it must not stop a single send that works today, so the
+  // default is ALLOW and only an operator flipping it to false refuses. See
+  // lib/site-settings.ts:getPayPalAllSendsEnabled for the read semantics
+  // (fresh, uncached at every money seam) and the deliberate decision to leave
+  // it ALLOWING on an absent settings row.
+  paypalAllSendsEnabled Boolean @default(true)
+
   // Per-brand Wise-launch allowlist (spec 3.1). A brand may use any Wise rail ONLY
   // when its id is present here — an EMPTY allowlist (the seeded default) means
   // NOBODY is launched (fail-closed). Consulted by lib/payout/launch-gate.ts. PayPal

@@ -68,6 +68,14 @@ interface WisePayoutDetails {
   wiseEmail?: string;
   wisePaymentLink?: string;
   paypalEmail?: string;
+  /**
+   * The creator's chosen DELIVERY currency, absent for every creator who has
+   * never picked one. Mirrors the per-Payment manual lane's projection
+   * (app/api/brand/payments/[id]/payout/wise/route.ts) — a field missing from
+   * THIS shape can never reach the send, which is exactly how the maturity
+   * rails ended up USD-only after the uncap shipped.
+   */
+  wisePayoutCurrency?: string;
 }
 
 function parsePayoutDetails(json: string): WisePayoutDetails | null {
@@ -164,6 +172,14 @@ export async function POST(
   const recipientName = payment.creator.name?.trim() || payment.creator.email || "Creator";
   const amountCents = Math.round(toNum(payment.amount) * 100);
 
+  // The creator's chosen DELIVERY currency, or `undefined` when they never chose
+  // one — which is every creator who predates the uncap, and which resolves to
+  // the exact legacy USD→USD send inside the Wise client. Deliberately passed
+  // through as `undefined` rather than defaulted to "USD" here, so the no-choice
+  // case takes `resolveTargetCurrency`'s default branch untouched and the
+  // outgoing Wise request bodies stay byte-identical to before this change.
+  const targetCurrency = details?.wisePayoutCurrency?.trim() || undefined;
+
   // Escrow-backed detection FROM the frozen settlement state.
   const escrow = await getMaturityEscrowContext(maturityPaymentId);
 
@@ -174,6 +190,7 @@ export async function POST(
       creatorId: payment.creatorId,
       wiseEmail,
       recipientName,
+      targetCurrency,
       amountCents,
       amountUsd: toNum(payment.amount),
       escrow,
@@ -187,6 +204,7 @@ export async function POST(
     wiseEmail,
     wisePaymentLink: details?.wisePaymentLink,
     recipientName,
+    targetCurrency,
     amountCents,
     amountUsd: toNum(payment.amount),
   });
@@ -201,6 +219,8 @@ async function dispatchEscrowBackedWise(p: {
   creatorId: string;
   wiseEmail: string;
   recipientName: string;
+  /** Creator-chosen DELIVERY currency; `undefined` ⇒ the legacy USD send. */
+  targetCurrency?: string;
   amountCents: number;
   amountUsd: number;
   escrow: NonNullable<Awaited<ReturnType<typeof getMaturityEscrowContext>>>;
@@ -396,6 +416,12 @@ async function dispatchEscrowBackedWise(p: {
       recipientName: p.recipientName,
       amount: p.amountUsd,
       currency: "USD",
+      // The Wise uncap, reaching the ESCROW-BACKED maturity rail. `currency`
+      // (what Ripple DEBITS from its own USD balance) stays USD forever, so the
+      // escrow reservation/ledger math and PayCycleMaturityPayment.amount are
+      // untouched; this only sets what the creator RECEIVES. `undefined` for a
+      // creator who chose nothing ⇒ byte-identical to the pre-uncap send.
+      targetCurrency: p.targetCurrency,
     });
   } catch (err: unknown) {
     result = {
@@ -508,6 +534,8 @@ async function dispatchNonEscrowWise(p: {
   wiseEmail: string;
   wisePaymentLink?: string;
   recipientName: string;
+  /** Creator-chosen DELIVERY currency; `undefined` ⇒ the legacy USD send. */
+  targetCurrency?: string;
   amountCents: number;
   amountUsd: number;
 }): Promise<NextResponse> {
@@ -588,6 +616,10 @@ async function dispatchNonEscrowWise(p: {
       recipientName: p.recipientName,
       amount: p.amountUsd,
       currency: "USD",
+      // The Wise uncap, reaching the BRAND-credentialed maturity rail — the
+      // same field the per-Payment manual lane already passes. `undefined` for
+      // a creator who chose nothing ⇒ byte-identical to the pre-uncap send.
+      targetCurrency: p.targetCurrency,
     },
     {
       onTransferCreated: async (transferId, environment) => {
