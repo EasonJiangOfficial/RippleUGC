@@ -1,22 +1,18 @@
 "use client";
 
-import { useState } from "react";
 import {
   TrendingUp,
   TrendingDown,
   FlaskConical,
   Eye,
-  Play,
   Instagram,
   Flame,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import {
-  loadedTerminalThumbPixel,
-  selfHealingThumbUrl,
-} from "@/lib/inspiration/thumbnail-proxy";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
 import type { VideoPreviewItem } from "./VideoPreviewSlideout";
 
@@ -182,12 +178,12 @@ function ExampleVideoThumb({
   formatName: string;
   onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
-  const [broken, setBroken] = useState(false);
   // Self-healing /api/thumbnail (NOT the byte-forwarding proxy): the stored
   // IG/TikTok signed CDN URL expires within hours, and the proxy just 410s on
   // an expired URL. The self-healing route re-fetches a fresh URL via free
   // IG oEmbed and mirrors the bytes durably, so the tile recovers instead of
-  // rotting.
+  // rotting. Rows ALREADY on our durable storage skip the route entirely and
+  // come straight back as a CDN URL — see `selfHealingThumbUrl`.
   const proxied = selfHealingThumbUrl(
     video.id,
     "TRENDING_FORMAT_EXAMPLE",
@@ -196,27 +192,11 @@ function ExampleVideoThumb({
   const isInstagram = video.platform === "INSTAGRAM";
   const thumbBody = (
     <>
-      {proxied && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={proxied}
-          alt={video.caption ?? ""}
-          loading="lazy"
-          decoding="async"
-          onError={() => setBroken(true)}
-          // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
-          // (never a broken-image glyph), so onError can't catch it — detect
-          // the placeholder pixel and flip to the icon fallback.
-          onLoad={(e) => {
-            if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
-          }}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-themed-dim">
-          <Play className="h-5 w-5" />
-        </div>
-      )}
+      <InspirationThumb
+        src={proxied}
+        alt={video.caption ?? ""}
+        imgClassName="group-hover:scale-[1.05]"
+      />
       <div className="absolute right-1 top-1">
         {video.platform === "TIKTOK" ? (
           <TikTokIcon className="h-3.5 w-3.5 text-white drop-shadow" />

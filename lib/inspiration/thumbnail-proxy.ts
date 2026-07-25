@@ -55,6 +55,71 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
 }
 
 /**
+ * Hosts that `getPublicUrl` (lib/storage.ts) can emit — storage WE own, whose
+ * objects are written once and never expire.
+ *
+ * This intentionally MIRRORS `isDurableThumbnailUrl` in
+ * lib/inspiration/thumbnail-mirror.ts (the source of truth) instead of
+ * importing it. That module imports `@/lib/storage`, which pulls in the AWS
+ * SDK; this file is imported by `"use client"` components
+ * (PopularCreatorCard, TrendingFormatCard, CitationCard, …) and `package.json`
+ * declares no `sideEffects: false`, so the import chain could NOT be
+ * tree-shaken and would ship the S3 client to the browser — a page-weight
+ * regression on the very code path we are speeding up.
+ *
+ * `__tests__/thumbnail-proxy.test.ts` asserts parity with the real
+ * `isDurableThumbnailUrl`, so the two cannot silently drift.
+ */
+function isDurableThumbnailHost(host: string): boolean {
+  // Matching semantics are copied EXACTLY from `isDurableThumbnailUrl`:
+  // the CDN host is an exact match (a subdomain like `cdn.media.rippleugc.com`
+  // is NOT something getPublicUrl emits), while S3 accepts both the bare host
+  // and any bucket subdomain.
+  if (host === "media.rippleugc.com") return true;
+  if (host === "amazonaws.com" || host.endsWith(".amazonaws.com")) return true;
+  return false;
+}
+
+/**
+ * True when `url` lives on durable storage we own AND is a host the browser is
+ * already trusted to load directly (see `THUMBNAIL_HOST_ALLOWLIST`).
+ *
+ * Both halves are required, and they do NOT fully overlap:
+ *
+ *  - `media.rippleugc.com` is durable AND allowlisted → direct-servable. This
+ *    is what `getPublicUrl` emits in production (MEDIA_CDN_URL is set), so it
+ *    covers effectively every already-mirrored row.
+ *  - a raw `<bucket>.s3.<region>.amazonaws.com` URL is durable but is
+ *    deliberately NOT on the allowlist (see the note there about
+ *    general-purpose hosts). It is also the branch `getPublicUrl` only takes
+ *    when MEDIA_CDN_URL is unset — i.e. local dev — and in production the
+ *    bucket is locked to "no public access" behind CloudFront OAC, so handing
+ *    such a URL to a browser could 403. Those rows keep the healing proxy.
+ *
+ * Taking the INTERSECTION means we never point a browser at a host we have not
+ * already decided to trust, and never at an object it may not be allowed to
+ * read. Widening it is a deliberate act: add the host to the allowlist.
+ */
+export function isDirectServableThumbnailUrl(
+  url: string | null | undefined,
+): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    // Relative / malformed — not something we can serve straight from a CDN.
+    return false;
+  }
+  // https only: a durable http:// URL would trip mixed-content blocking.
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return isDurableThumbnailHost(host) && isAllowlistedThumbnailHost(host);
+}
+
+/**
  * Wrap a raw thumbnail URL with the proxy. Returns `null` for null/empty
  * inputs (callers should render a placeholder).
  *
@@ -107,6 +172,21 @@ export type SelfHealingThumbSource =
  * Returns null when `rawThumbnailUrl` is null/empty so callers can render a
  * "no preview" placeholder instead of an endpoint that only ever returns a 1x1
  * pixel.
+ *
+ * FAST PATH: a row whose stored URL is ALREADY on our own durable storage has
+ * nothing left to heal, so it is returned VERBATIM and the browser fetches it
+ * straight from the CDN. Routing it through `/api/thumbnail` cost a full
+ * serverless invocation per tile — `requireSession()` (auth + a DB round trip),
+ * `checkRateLimit()` (a cross-cloud Redis EVAL), a Prisma `findUnique`, and
+ * then re-streaming bytes we already own — purely to hand back the same image
+ * the CDN would have served. On a grid where the large majority of rows are
+ * already mirrored that is the dominant cost of "thumbnails take a while to
+ * load in", and it also let one slow tile consume the per-user rate-limit
+ * budget that the still-expiring tiles actually need.
+ *
+ * The heal path is preserved for exactly the rows that need it: anything
+ * ephemeral (signed IG/TikTok CDN URLs), anything not yet mirrored, and any
+ * durable-but-not-browser-trusted host (see `isDirectServableThumbnailUrl`).
  */
 export function selfHealingThumbUrl(
   id: string,
@@ -114,7 +194,9 @@ export function selfHealingThumbUrl(
   rawThumbnailUrl: string | null | undefined,
 ): string | null {
   if (!rawThumbnailUrl) return null;
-  if (!rawThumbnailUrl.trim()) return null;
+  const trimmed = rawThumbnailUrl.trim();
+  if (!trimmed) return null;
+  if (isDirectServableThumbnailUrl(trimmed)) return trimmed;
   return `/api/thumbnail?id=${encodeURIComponent(id)}&type=${type}`;
 }
 

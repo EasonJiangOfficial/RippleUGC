@@ -5,11 +5,11 @@ import { Instagram, Users, Eye, Play, ArrowUpRight } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
-  loadedTerminalThumbPixel,
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
 import { CopyLinkButton } from "./CopyLinkButton";
+import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
 import type { VideoPreviewItem } from "./VideoPreviewSlideout";
 
@@ -189,7 +189,6 @@ function VideoThumb({
   creator: PopularCreatorCardData;
   onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
-  const [broken, setBroken] = useState(false);
   const proxied = selfHealingThumbUrl(
     video.id,
     "PUBLIC_CREATOR_VIDEO",
@@ -198,27 +197,11 @@ function VideoThumb({
   const isInstagram = creator.platform === "INSTAGRAM";
   const thumbBody = (
     <>
-      {proxied && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={proxied}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onError={() => setBroken(true)}
-          // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
-          // (never a broken-image glyph), so onError can't catch it — detect
-          // the placeholder pixel and flip to the icon fallback.
-          onLoad={(e) => {
-            if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
-          }}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-themed-dim">
-          <Play className="h-5 w-5" />
-        </div>
-      )}
+      <InspirationThumb
+        src={proxied}
+        alt=""
+        imgClassName="group-hover:scale-[1.05]"
+      />
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
         <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
           <Eye className="h-3 w-3" />
