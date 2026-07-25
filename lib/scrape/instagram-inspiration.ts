@@ -42,6 +42,31 @@ import {
   type Looter2Tier,
 } from "./looter2-budget";
 
+/**
+ * The canonical `platformVideoId` for one raw Instagram media object.
+ *
+ * ─── Precision ────────────────────────────────────────────────────────────
+ * IG's `pk` is a 19-digit 64-bit integer that arrives on the wire as an
+ * UNQUOTED JSON number. A plain `JSON.parse` (axios's default response
+ * transform) rounds it to a float64 before any code here runs, so the
+ * `String(...)` below would faithfully stringify an already-corrupted value.
+ * The looter2 fetchers therefore parse with `LOSSLESS_JSON_TRANSFORM`
+ * (lib/scrape/lossless-json.ts), which delivers `pk` as an exact decimal
+ * STRING. This function must never coerce it back through a numeric type.
+ *
+ * ─── Suffix ───────────────────────────────────────────────────────────────
+ * `pk` is the bare media id; `id` is the same id with a `_<ownerId>` suffix
+ * ("3900557621921709539_787132"). Stripping the suffix keeps one id space
+ * whichever field the endpoint populated — the feed/reels merge key and the
+ * row we upsert under have to agree, or the same post lands twice.
+ */
+export function igMediaIdOf(media: Record<string, unknown>): string | null {
+  const raw = media.pk ?? media.id;
+  if (typeof raw !== "string" && typeof raw !== "number") return null;
+  const id = String(raw).split("_")[0];
+  return id.length > 0 ? id : null;
+}
+
 export interface InspirationVideoData {
   platformVideoId: string;
   caption: string | null;
@@ -354,21 +379,12 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   // Merge: /reels wins on conflict (authoritative view counts).
   // Index by platformVideoId (pk ?? id) so we dedupe across endpoints.
   const merged = new Map<string, Record<string, unknown>>();
-  const idOf = (m: Record<string, unknown>): string | null => {
-    const pk = m.pk ?? m.id;
-    if (pk == null) return null;
-    const s = String(pk);
-    // Some IG ids include the user-id suffix ("3900557621921709539_787132").
-    // Strip it so the same post matches across endpoints regardless of
-    // whether the suffix is present.
-    return s.split("_")[0];
-  };
   for (const item of feedItems) {
-    const k = idOf(item);
+    const k = igMediaIdOf(item);
     if (k) merged.set(k, item);
   }
   for (const item of reelItems) {
-    const k = idOf(item);
+    const k = igMediaIdOf(item);
     if (k) merged.set(k, item); // overwrite — /reels wins
   }
   const rawPosts: Array<Record<string, unknown>> = Array.from(merged.values());
@@ -434,9 +450,9 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
 
     // Skip rows with no usable platformVideoId — otherwise they'd collide
     // on the unique (creatorId, platformVideoId) DB constraint as empty
-    // strings. (Pre-existing mapper preferred numeric pk/id; we keep that
-    // ordering so existing rows from prior RapidAPI scrapes stay stable.)
-    const platformVideoId = String(media.pk ?? media.id ?? "");
+    // strings. Shares `igMediaIdOf` with the feed/reels merge key above so
+    // the id we dedupe on and the id we store are always the same string.
+    const platformVideoId = igMediaIdOf(media);
     if (!platformVideoId) continue;
 
     // Robust timestamp handling — IG payloads can return:
@@ -486,7 +502,9 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
       postUrl: (() => {
         const code = media.code ?? media.shortcode;
         if (code) return `https://www.instagram.com/reel/${code}/`;
-        return `https://www.instagram.com/reel/${media.pk ?? media.id}/`;
+        // `platformVideoId` (not the raw `pk`/`id`) so the fallback URL is
+        // built from the same suffix-stripped, precision-exact id we store.
+        return `https://www.instagram.com/reel/${platformVideoId}/`;
       })(),
       viewCount: firstFiniteCount(
         media.video_play_count,
@@ -657,12 +675,10 @@ export async function fetchInstagramPostViaRapidApi(
   // `code` is only the URL slug, which we already know from the request,
   // so it's tracked separately and is NOT enough on its own to call this
   // a successful fetch (see the guard below).
-  const strongVideoId =
-    typeof media.pk === "string" || typeof media.pk === "number"
-      ? String(media.pk)
-      : typeof media.id === "string" || typeof media.id === "number"
-        ? String(media.id)
-        : null;
+  // Same `igMediaIdOf` the bulk-feed mapper uses, so a post fetched through
+  // the single-post endpoint keys identically to one fetched through
+  // /user-feeds — including the float64-safe parse and the `_<ownerId>` strip.
+  const strongVideoId = igMediaIdOf(media);
   const weakVideoId =
     typeof media.shortcode === "string"
       ? media.shortcode

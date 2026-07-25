@@ -24,6 +24,9 @@
 import axios, { isAxiosError } from "axios";
 import { LOOTER2_HOST, looter2RequestHeaders } from "./looter2";
 import { Looter2BudgetExhaustedError } from "./looter2-budget";
+// Same precision hazard as the core fetchers — hashtag/search payloads carry
+// 19-digit media and user ids. See lib/scrape/lossless-json.ts.
+import { LOSSLESS_JSON_TRANSFORM } from "./lossless-json";
 
 const LOOTER2_BASE = `https://${LOOTER2_HOST}`;
 const TIMEOUT_MS = 30_000;
@@ -109,6 +112,7 @@ export async function searchUsers(query: string): Promise<DiscoveredUser[]> {
       params: { query, select: "users" },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
@@ -191,6 +195,7 @@ export async function searchHashtags(query: string): Promise<DiscoveredHashtag[]
       params: { query, select: "hashtags" },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
@@ -279,6 +284,7 @@ export async function fetchTagFeed(hashtag: string): Promise<DiscoveredHashtagMe
       params: { query: cleanTag },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
@@ -407,6 +413,7 @@ export async function fetchMusicFeed(
       params: { id: trimmed },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
