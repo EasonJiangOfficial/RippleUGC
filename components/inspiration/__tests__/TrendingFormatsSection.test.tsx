@@ -114,7 +114,10 @@ function makeFormat(id: string, postedAt: string | null = RECENT_POSTED_AT): Tre
   };
 }
 
-/** Mocks `fetch` for both endpoints the section calls: trending-formats + format-rankings. */
+/** Mocks `fetch` for both endpoints the section calls: trending-formats + format-rankings,
+ *  plus InlineVideoPlayer's own probe route (see InlineVideoPlayer.tsx's module doc) —
+ *  resolved straight to "playable" so a clicked example-video tile's player reaches its
+ *  working <video> state, exactly like the old synchronous-mount player did. */
 function mockFetch(formats: TrendingFormatCardData[]) {
   return vi.fn(async (url: string) => {
     if (url.startsWith("/api/inspiration/trending-formats")) {
@@ -127,6 +130,12 @@ function mockFetch(formats: TrendingFormatCardData[]) {
       return {
         ok: true,
         json: async () => ({ rankings: [] }),
+      } as Response;
+    }
+    if (url.startsWith("/api/inspiration/video/") && url.includes("probe=1")) {
+      return {
+        ok: true,
+        json: async () => ({ state: "playable", reason: "mirror" }),
       } as Response;
     }
     throw new Error(`Unexpected fetch: ${url}`);
