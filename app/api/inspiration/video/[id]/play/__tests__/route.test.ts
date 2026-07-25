@@ -395,6 +395,50 @@ describe("GET /api/inspiration/video/[id]/play — `preparing` (TikTok, no mirro
     const body = await res.json();
     expect(body.reason).toBe("tiktok-mirror-failed");
   });
+
+  it("503s with missing-post-url rather than enqueuing a yt-dlp job it cannot run", async () => {
+    // A yt-dlp job needs the page url; without it the worker could only reject
+    // the job as `missing-source` AFTER the user had polled for the full 60s.
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: null,
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.reason).toBe("missing-post-url");
+  });
+
+  it("probe reports missing-post-url as a 200 JSON unavailable state", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: null,
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      state: "unavailable",
+      reason: "missing-post-url",
+    });
+  });
 });
 
 describe("GET /api/inspiration/video/[id]/play?probe=1 — always 200 JSON, never a redirect", () => {

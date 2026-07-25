@@ -296,13 +296,29 @@ export async function GET(req: NextRequest, { params }: Params) {
     // is false only when a PRIOR attempt already failed and we're still
     // inside the 24h cooldown, which is exactly the "don't retry a
     // deleted/400 post forever" signal this route needs.
+    // A yt-dlp job is worthless without the page url to run it against, and
+    // enqueuing one anyway would cost the user the full 60s poll before the
+    // worker rejected it as `missing-source`. `postUrl` is non-nullable in all
+    // three source tables today, so this is defense-in-depth against a future
+    // schema change rather than a live path — but the honest answer is
+    // available immediately, so give it immediately.
+    if (!row.postUrl) {
+      const body = { state: "unavailable", reason: "missing-post-url" } as const;
+      return probe
+        ? NextResponse.json(body satisfies ProbeBody)
+        : NextResponse.json(
+            { error: "Playback temporarily unavailable", reason: body.reason },
+            { status: 503 },
+          );
+    }
+
     if (shouldEnqueueVideoMirror(row)) {
       await enqueueVideoMirror({
         videoId: row.id,
         source,
         // TikTok has no CDN url to hand the worker (see module doc) — only
         // the page url, which yt-dlp itself resolves and downloads from.
-        pageUrl: row.postUrl ?? undefined,
+        pageUrl: row.postUrl,
         strategy: "yt-dlp",
       });
 

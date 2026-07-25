@@ -663,10 +663,22 @@ export interface MediaUrlBackfillJobData {
 export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
   connection: getRedisConnection(),
   defaultJobOptions: {
-    // Two attempts: the payload carries a signed CDN URL that is alive right
-    // now, so a retry is only worth it for a transient network/S3 blip — and
-    // a slow backoff would just let the URL expire. More attempts would burn
-    // bandwidth re-downloading for a URL that is already gone.
+    // Two attempts, for two different reasons depending on `strategy`:
+    //
+    //   - "direct-fetch" (Instagram): the payload carries a signed CDN URL
+    //     that is alive right now, so a retry is only worth it for a transient
+    //     network/S3 blip — and a slow backoff would just let the URL expire.
+    //     More attempts would burn bandwidth re-downloading a URL already gone.
+    //   - "yt-dlp" (TikTok): the payload carries a PAGE url, which never
+    //     expires, so expiry is not the limiter here. Two stays anyway because
+    //     a yt-dlp failure is USUALLY not transient and is UNDIAGNOSABLE from
+    //     the error text: TikTok answers a deleted post and a datacenter-IP
+    //     block with the byte-identical string "Your IP address is blocked
+    //     from accessing this post" (measured 2026-07-24). Retrying such a job
+    //     harder cannot tell those apart and just spends bandwidth. The real
+    //     retry governor is the row's 24h `videoMirrorAttemptedAt` cooldown
+    //     (lib/inspiration/video-mirror.ts#MIRROR_FAILURE_COOLDOWN_MS), which
+    //     re-opens the job on a later play — not this attempt count.
     attempts: 2,
     backoff: { type: "fixed", delay: 10_000 },
     removeOnComplete: { count: 200 },
