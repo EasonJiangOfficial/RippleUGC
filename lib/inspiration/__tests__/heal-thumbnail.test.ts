@@ -19,8 +19,17 @@
  *     reach the Instagram scraper, at both the dispatcher level
  *     (`recoverFreshThumbnailUrl`) and the request-time core level
  *     (`serveHealingThumbnail`).
+ *   - Unit 1 (2026-07-24): a budget/quota denial must not write a
+ *     negative-cache miss entry — it carries ZERO information about the
+ *     post — while a genuine provider "not found" still does.
+ *   - Unit 2 (2026-07-24): `classifyInstagramRecoveryAttempt` /
+ *     `classifyTikTokRecoveryAttempt` — the dead-state-tracking classifiers
+ *     consumed by scripts/backfill-mirror-thumbnails.ts — correctly tell a
+ *     REAL negative answer from the provider (Instagram `status: false`;
+ *     TikTok oEmbed HTTP 400) apart from every other failure mode.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 
 const trendUpdate = vi.hoisted(() => vi.fn(async () => ({})));
 const pcvUpdate = vi.hoisted(() => vi.fn(async () => ({})));
@@ -36,11 +45,20 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const axiosGet = vi.hoisted(() => vi.fn());
-vi.mock("axios", () => ({ default: { get: axiosGet } }));
+vi.mock("axios", () => ({ default: { get: axiosGet }, isAxiosError: vi.fn() }));
 
 const fetchInstagramPostViaRapidApiMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   fetchInstagramPostViaRapidApi: fetchInstagramPostViaRapidApiMock,
+}));
+
+// classifyLooter2PostFetch backs the NEW classify* functions (Unit 2) —
+// separate from fetchInstagramPostViaRapidApi, which the UNCHANGED
+// recoverFreshInstagramUrlViaScraper (still used by the live serve path)
+// keeps using above.
+const classifyLooter2PostFetchMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/looter2", () => ({
+  classifyLooter2PostFetch: classifyLooter2PostFetchMock,
 }));
 
 const mirrorBytesMock = vi.hoisted(() => vi.fn());
@@ -130,16 +148,76 @@ describe("recoverFreshInstagramUrlViaScraper", () => {
     );
   });
 
-  it("returns null (never throws) when the scraper call rejects, e.g. budget exhausted", async () => {
+  it("returns null (never throws) when the scraper call rejects with a GENERIC (non-budget) error, and still negative-caches — fail-safe", async () => {
     fetchInstagramPostViaRapidApiMock.mockRejectedValueOnce(
-      new Error("Looter2BudgetExhaustedError"),
+      new Error("boom — unexpected crash"),
     );
     const { recoverFreshInstagramUrlViaScraper } = await import(
       "@/lib/inspiration/heal-thumbnail"
     );
 
     await expect(recoverFreshInstagramUrlViaScraper(IG_URL)).resolves.toBeNull();
-    expect(redisSetMock).toHaveBeenCalled(); // miss recorded, no infinite retry
+    // Anything OTHER than a budget denial still writes the miss — only the
+    // budget-denial case is exempted (see the two tests directly below).
+    expect(redisSetMock).toHaveBeenCalled();
+  });
+
+  // ─── Unit 1 (2026-07-24): budget denial must NOT poison the negative
+  // cache, while a genuine provider "not found" still does. Measured, not
+  // theoretical: a cache-bypassing backfill probe found 25 rows PROVEN
+  // recoverable, of which only 4 were healed by the very next pass — the
+  // other ~21 were suppressed by miss entries written during budget
+  // denials, still inside their 4h TTL. ───────────────────────────────────
+
+  it("a BUDGET/QUOTA denial (Looter2BudgetExhaustedError) writes NO negative-cache entry", async () => {
+    fetchInstagramPostViaRapidApiMock.mockRejectedValueOnce(
+      new Looter2BudgetExhaustedError("bulk", 100, 100),
+    );
+    const { recoverFreshInstagramUrlViaScraper } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const result = await recoverFreshInstagramUrlViaScraper(IG_URL);
+
+    expect(result).toBeNull();
+    // The budget denial carries ZERO information about the post — it must
+    // not suppress a genuinely-recoverable post's next retry.
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  it("a GENUINE provider 'not found' (scraper returns no data) DOES write a negative-cache entry", async () => {
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce(scraperResult(null));
+    const { recoverFreshInstagramUrlViaScraper } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const result = await recoverFreshInstagramUrlViaScraper(IG_URL);
+
+    expect(result).toBeNull();
+    expect(redisSetMock).toHaveBeenCalledWith(
+      `ig-thumb-heal:scraper-miss:${IG_URL}`,
+      "1",
+      "EX",
+      4 * 60 * 60,
+      "NX",
+    );
+  });
+
+  it("a budget denial does not block the NEXT attempt — no cache entry means the very next request retries", async () => {
+    fetchInstagramPostViaRapidApiMock.mockRejectedValueOnce(
+      new Looter2BudgetExhaustedError("bulk", 100, 100),
+    );
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce(scraperResult(FRESH_URL));
+    const { recoverFreshInstagramUrlViaScraper } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const first = await recoverFreshInstagramUrlViaScraper(IG_URL);
+    const second = await recoverFreshInstagramUrlViaScraper(IG_URL);
+
+    expect(first).toBeNull();
+    expect(second).toBe(FRESH_URL);
+    expect(fetchInstagramPostViaRapidApiMock).toHaveBeenCalledTimes(2);
   });
 
   it("anti-fanout: suppresses a repeat scraper call for the same post within the negative-cache TTL", async () => {
@@ -298,5 +376,126 @@ describe("serveHealingThumbnail — non-Instagram rows never reach the Instagram
     expect(res.headers.get("content-type")).toBe("image/gif");
     expect(fetchInstagramPostViaRapidApiMock).not.toHaveBeenCalled();
     expect(axiosGet).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Unit 2 (2026-07-24): dead-state classification ────────────────────────
+//
+// classifyInstagramRecoveryAttempt / classifyTikTokRecoveryAttempt are the
+// NEW functions scripts/backfill-mirror-thumbnails.ts uses to tell a REAL
+// negative answer from the provider apart from every other failure mode —
+// only the former is evidence toward marking a row permanently dead (see
+// lib/inspiration/thumbnail-dead-state.ts). These are separate from
+// recoverFreshInstagramUrlViaScraper/recoverFreshTikTokUrl (unchanged, still
+// used by the live serve path) so dead-state tracking never doubles the
+// number of provider calls a single recovery attempt already makes.
+
+describe("classifyInstagramRecoveryAttempt", () => {
+  it("healed: extracts the thumbnail URL from a raw looter2 payload with no separate fetchInstagramPostViaRapidApi call", async () => {
+    classifyLooter2PostFetchMock.mockResolvedValueOnce({
+      kind: "ok",
+      payload: { display_url: FRESH_URL },
+    });
+    const { classifyInstagramRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyInstagramRecoveryAttempt(IG_URL);
+
+    expect(outcome).toEqual({ kind: "healed", url: FRESH_URL });
+    expect(fetchInstagramPostViaRapidApiMock).not.toHaveBeenCalled();
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  it("confirmed-gone: a genuine looter2 status:false envelope IS the one signal that counts toward dead-state, and negative-caches", async () => {
+    classifyLooter2PostFetchMock.mockResolvedValueOnce({
+      kind: "confirmed-gone",
+      detail: "media not found or unavailable",
+    });
+    const { classifyInstagramRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyInstagramRecoveryAttempt(IG_URL);
+
+    expect(outcome.kind).toBe("confirmed-gone");
+    expect(redisSetMock).toHaveBeenCalled();
+  });
+
+  it("indeterminate: an ambiguous/ network-ish looter2 failure carries no dead-state signal, but still negative-caches (fail-safe, anti-fanout)", async () => {
+    classifyLooter2PostFetchMock.mockResolvedValueOnce({
+      kind: "indeterminate",
+      detail: "empty-payload",
+    });
+    const { classifyInstagramRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyInstagramRecoveryAttempt(IG_URL);
+
+    expect(outcome).toEqual({ kind: "indeterminate" });
+    expect(redisSetMock).toHaveBeenCalled();
+  });
+
+  it("a budget denial classifies as indeterminate (carries zero information) and does NOT negative-cache", async () => {
+    classifyLooter2PostFetchMock.mockRejectedValueOnce(
+      new Looter2BudgetExhaustedError("bulk", 100, 100),
+    );
+    const { classifyInstagramRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyInstagramRecoveryAttempt(IG_URL);
+
+    expect(outcome).toEqual({ kind: "indeterminate" });
+    expect(redisSetMock).not.toHaveBeenCalled();
+  });
+
+  it("skipped: a cache-suppressed post makes NO provider call at all — a total no-op, not an attempt", async () => {
+    // Prime the negative cache exactly like recoverFreshInstagramUrlViaScraper would.
+    fetchInstagramPostViaRapidApiMock.mockResolvedValueOnce(scraperResult(null));
+    const { recoverFreshInstagramUrlViaScraper, classifyInstagramRecoveryAttempt } =
+      await import("@/lib/inspiration/heal-thumbnail");
+    await recoverFreshInstagramUrlViaScraper(IG_URL); // writes the miss cache
+
+    const outcome = await classifyInstagramRecoveryAttempt(IG_URL);
+
+    expect(outcome).toEqual({ kind: "skipped" });
+    expect(classifyLooter2PostFetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("classifyTikTokRecoveryAttempt", () => {
+  it("healed: extracts the oEmbed thumbnail URL", async () => {
+    axiosGet.mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } });
+    const { classifyTikTokRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyTikTokRecoveryAttempt(TIKTOK_URL);
+
+    expect(outcome).toEqual({ kind: "healed", url: FRESH_URL });
+  });
+
+  it("confirmed-gone: TikTok oEmbed HTTP 400 is the one real negative signal for TikTok", async () => {
+    axiosGet.mockRejectedValueOnce({ response: { status: 400 } });
+    const { classifyTikTokRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyTikTokRecoveryAttempt(TIKTOK_URL);
+
+    expect(outcome).toEqual({ kind: "confirmed-gone", reason: "tiktok-oembed-http-400" });
+  });
+
+  it("indeterminate: any other oEmbed failure (timeout, 500, no thumbnail in response) carries no dead-state signal", async () => {
+    axiosGet.mockRejectedValueOnce({ response: { status: 500 } });
+    const { classifyTikTokRecoveryAttempt } = await import(
+      "@/lib/inspiration/heal-thumbnail"
+    );
+
+    const outcome = await classifyTikTokRecoveryAttempt(TIKTOK_URL);
+
+    expect(outcome).toEqual({ kind: "indeterminate" });
   });
 });

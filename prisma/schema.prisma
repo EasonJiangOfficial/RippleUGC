@@ -1794,6 +1794,23 @@ model PublicCreatorVideo {
   /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
   /// the durable mirror never landed for the URL currently stored.
   thumbnailMirroredAt   DateTime?
+  /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable — see
+  /// TrendVideo.thumbnailDeadAt for the full rationale (identical contract
+  /// across all three thumbnail-bearing inspiration models). NULL means
+  /// "alive" (default/unknown); public-facing queries filter this out.
+  thumbnailDeadAt            DateTime?
+  /// Why the row was marked dead (e.g. "instagram-status-false",
+  /// "tiktok-oembed-http-400") — the LATEST confirmed-gone reason, for admin
+  /// audit. NULL until thumbnailDeadAt is first set.
+  thumbnailDeadReason        String?
+  /// Consecutive independent recovery-attempt confirmations that the
+  /// provider has explicitly declared the post gone, since the last attempt
+  /// that wasn't a confirmed-gone signal (a successful heal or an ambiguous/
+  /// indeterminate result both reset this to 0). Only once this reaches
+  /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED (lib/inspiration/thumbnail-dead-state.ts)
+  /// does thumbnailDeadAt actually get stamped — see that module's docstring
+  /// for why a single failure must never be enough.
+  thumbnailDeadConfirmedCount Int                     @default(0)
   mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
   postUrl               String                       @db.Text // direct link to the post
   /// ─── Lazy playback mirror (see lib/inspiration/video-mirror.ts) ──────────
@@ -2071,6 +2088,18 @@ model TrendingFormatExampleVideo {
   /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
   /// the durable mirror never landed for the URL currently stored.
   thumbnailMirroredAt DateTime?
+  /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable — see
+  /// TrendVideo.thumbnailDeadAt for the full rationale (identical contract
+  /// across all three thumbnail-bearing inspiration models). NULL means
+  /// "alive" (default/unknown); listPublishedTrendingFormats filters this
+  /// out (a row that ingested fine can still die later — fetchStatus alone
+  /// only reflects the ORIGINAL ingestion outcome, not a later death).
+  thumbnailDeadAt            DateTime?
+  /// Why the row was marked dead — see TrendVideo.thumbnailDeadReason.
+  thumbnailDeadReason        String?
+  /// Consecutive confirmed-gone recovery attempts — see
+  /// TrendVideo.thumbnailDeadConfirmedCount for the full rationale.
+  thumbnailDeadConfirmedCount Int                    @default(0)
   /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
   /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
   /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
@@ -2120,6 +2149,37 @@ model TrendVideo {
   /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
   /// the durable mirror never landed for the URL currently stored.
   thumbnailMirroredAt DateTime?
+  /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable.
+  /// NULL means "alive" (default, and true for every pre-existing row — we
+  /// do not know a row is dead until an independent recovery pipeline says
+  /// so). Set ONLY after THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED (see
+  /// lib/inspiration/thumbnail-dead-state.ts) SEPARATE recovery attempts
+  /// each independently get a REAL negative answer from the provider
+  /// (Instagram's RapidAPI envelope explicitly reporting `status: false`;
+  /// TikTok's oEmbed endpoint returning HTTP 400) — never from a single
+  /// failure, a budget/quota denial, or a network hiccup, all of which carry
+  /// zero information about whether the post itself still exists. Cleared
+  /// (set back to NULL) the moment a later attempt actually recovers a
+  /// thumbnail — Instagram posts in particular are known to come back from
+  /// "temporarily unavailable". Deliberately NOT the same column as
+  /// PublicCreatorVideo.unEnrichable / TrendingFormatExampleVideo.fetchStatus:
+  /// those two are scoped to different pipelines (transcript enrichment,
+  /// and a row's ORIGINAL ingestion outcome respectively) and neither is
+  /// read by any public-facing query — see this migration's docstring.
+  /// Public-facing queries (lib/inspiration/{search,videos-list,
+  /// popular-creators,trending-formats}.ts) filter `thumbnailDeadAt: null`.
+  thumbnailDeadAt            DateTime?
+  /// Why the row was marked dead (the LATEST confirmed-gone reason, e.g.
+  /// "instagram-status-false" / "tiktok-oembed-http-400") — admin-audit only,
+  /// NULL until thumbnailDeadAt is first set.
+  thumbnailDeadReason        String?
+  /// Consecutive independent confirmed-gone recovery-attempt signals since
+  /// the last attempt that WASN'T confirmed-gone (a successful heal or any
+  /// ambiguous/indeterminate result both reset this to 0 — see
+  /// lib/inspiration/thumbnail-dead-state.ts's decideDeadStateUpdate). Only
+  /// once this reaches THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED does
+  /// thumbnailDeadAt actually get stamped.
+  thumbnailDeadConfirmedCount Int                    @default(0)
   mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
   /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the

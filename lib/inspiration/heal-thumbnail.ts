@@ -52,7 +52,8 @@ import {
   mirrorThumbnailBytes,
 } from "@/lib/inspiration/thumbnail-mirror";
 import { fetchInstagramPostViaRapidApi } from "@/lib/scrape/instagram-inspiration";
-import type { Looter2Tier } from "@/lib/scrape/looter2-budget";
+import { Looter2BudgetExhaustedError, type Looter2Tier } from "@/lib/scrape/looter2-budget";
+import { classifyLooter2PostFetch } from "@/lib/scrape/looter2";
 import { getPublisher } from "@/lib/redis-pubsub";
 
 /**
@@ -270,6 +271,18 @@ async function recordScraperMiss(postUrl: string): Promise<void> {
  * Exported so `scripts/backfill-mirror-thumbnails.ts` (via
  * {@link recoverFreshThumbnailUrl}) reaches the same scraper rung the
  * request-time heal-on-serve core ({@link serveHealingThumbnail}) uses.
+ *
+ * Negative-cache write policy (measured, not theoretical — a cache-bypassing
+ * backfill probe found 25 rows PROVEN recoverable, of which only 4 were
+ * healed by the very next pass; the other ~21 were suppressed by miss
+ * entries written during BUDGET DENIALS still inside their TTL): a
+ * {@link Looter2BudgetExhaustedError} means we chose not to spend money on
+ * this request — it carries ZERO information about whether the post itself
+ * is recoverable, so it must NOT write a miss entry. Every OTHER failure
+ * (network hiccup, missing key, empty payload, and the genuine
+ * `status: false` "post is gone" case) still writes one exactly as before —
+ * weakening that would defeat the anti-fanout purpose the cache exists for
+ * (a broken tile re-hitting RapidAPI on every page-view).
  */
 export async function recoverFreshInstagramUrlViaScraper(
   postUrl: string,
@@ -277,20 +290,154 @@ export async function recoverFreshInstagramUrlViaScraper(
   if (await hasRecentScraperMiss(postUrl)) return null;
 
   let freshUrl: string | null = null;
+  let isBudgetDenial = false;
   try {
     const result = await fetchInstagramPostViaRapidApi(postUrl, {
       tier: SCRAPER_HEAL_TIER,
     });
     freshUrl = result?.thumbnailUrl ?? null;
-  } catch {
+  } catch (err) {
     // Looter2BudgetExhaustedError (thrown, not returned-null, by the
     // looter2 layer) or any other failure — fail closed to null so the
     // caller falls through to the transparent pixel, never crashes.
+    if (err instanceof Looter2BudgetExhaustedError) isBudgetDenial = true;
     freshUrl = null;
   }
 
-  if (!freshUrl) await recordScraperMiss(postUrl);
+  if (!freshUrl && !isBudgetDenial) await recordScraperMiss(postUrl);
   return freshUrl;
+}
+
+/**
+ * Discriminated outcome of ONE independent recovery attempt — used by
+ * lib/inspiration/thumbnail-dead-state.ts to decide whether a row should
+ * ever be marked permanently dead. Deliberately distinct from the plain
+ * `string | null` {@link recoverFreshInstagramUrlViaScraper} /
+ * {@link recoverFreshTikTokUrl} return: those two are UNCHANGED (still used
+ * by the request-time heal-on-serve core, {@link serveHealingThumbnail}, and
+ * every test that already pins their behavior) — only the NEW
+ * `classify*RecoveryAttempt` functions below, consumed by
+ * `scripts/backfill-mirror-thumbnails.ts`, return this richer shape, so
+ * dead-state tracking never doubles the number of provider calls a single
+ * recovery attempt already makes.
+ *
+ *   - "healed"        — a fresh thumbnail URL was recovered.
+ *   - "confirmed-gone" — the provider gave a REAL negative answer (Instagram
+ *     RapidAPI's `status: false` envelope; TikTok oEmbed's HTTP 400) — the
+ *     ONLY signal that counts toward marking a row dead.
+ *   - "indeterminate" — any other failure (network hiccup, budget denial,
+ *     missing key, empty/ambiguous payload) — carries no information about
+ *     whether the post exists, so it resets any in-progress dead-state
+ *     confirmation streak without marking anything.
+ *   - "skipped"        — no fresh attempt was actually made at all (the
+ *     Instagram negative cache suppressed this call) — a total no-op for
+ *     dead-state purposes; it is NOT an independent attempt.
+ */
+export type RecoveryAttemptOutcome =
+  | { kind: "healed"; url: string }
+  | { kind: "confirmed-gone"; reason: string }
+  | { kind: "indeterminate" }
+  | { kind: "skipped" };
+
+/**
+ * Extract just the thumbnail URL from a raw looter2 /post payload — mirrors
+ * the SAME field-fallback chain as `fetchInstagramPostViaRapidApi`'s mapper
+ * in lib/scrape/instagram-inspiration.ts. Kept independent/duplicated here
+ * (rather than importing that mapper) because {@link classifyLooter2PostFetch}
+ * already makes the single network call this needs — routing back through
+ * `fetchInstagramPostViaRapidApi` would require a SECOND, redundant call to
+ * `fetchLooter2Post`/looter2. If the provider changes field names, update
+ * BOTH places.
+ */
+function extractInstagramThumbnailUrl(
+  media: Record<string, unknown>,
+): string | null {
+  const imageCandidates = (
+    media.image_versions2 as Record<string, unknown> | undefined
+  )?.candidates as Array<Record<string, unknown>> | undefined;
+  return (
+    (typeof media.display_url === "string" ? media.display_url : null) ??
+    (typeof media.thumbnail_url === "string" ? media.thumbnail_url : null) ??
+    (typeof imageCandidates?.[0]?.url === "string"
+      ? (imageCandidates[0].url as string)
+      : null) ??
+    (typeof media.thumbnail === "string" ? media.thumbnail : null) ??
+    (typeof media.thumbnail_src === "string" ? media.thumbnail_src : null)
+  );
+}
+
+/**
+ * Attempt Instagram recovery AND classify why it failed when it does — for
+ * `scripts/backfill-mirror-thumbnails.ts`'s dead-state tracking ONLY (the
+ * request-time heal-on-serve core keeps using
+ * {@link recoverFreshInstagramUrlViaScraper} unchanged). Shares the SAME
+ * negative-cache guard ({@link hasRecentScraperMiss}/{@link recordScraperMiss})
+ * so calling this never causes an extra RapidAPI call beyond what a normal
+ * recovery attempt would already make — if the live route or an earlier
+ * backfill run already cached a miss for this post, this returns
+ * `{ kind: "skipped" }` without contacting the provider.
+ */
+export async function classifyInstagramRecoveryAttempt(
+  postUrl: string,
+): Promise<RecoveryAttemptOutcome> {
+  if (await hasRecentScraperMiss(postUrl)) return { kind: "skipped" };
+
+  let outcome: RecoveryAttemptOutcome;
+  let isBudgetDenial = false;
+  try {
+    const media = await classifyLooter2PostFetch(postUrl, {
+      tier: SCRAPER_HEAL_TIER,
+    });
+    if (media.kind === "confirmed-gone") {
+      outcome = { kind: "confirmed-gone", reason: `instagram-status-false:${media.detail}` };
+    } else if (media.kind === "indeterminate") {
+      outcome = { kind: "indeterminate" };
+    } else {
+      const url = extractInstagramThumbnailUrl(media.payload);
+      outcome = url ? { kind: "healed", url } : { kind: "indeterminate" };
+    }
+  } catch (err) {
+    if (err instanceof Looter2BudgetExhaustedError) isBudgetDenial = true;
+    outcome = { kind: "indeterminate" };
+  }
+
+  // Same negative-cache write policy as recoverFreshInstagramUrlViaScraper —
+  // a budget denial must not poison the cache (see that function's doc).
+  if (outcome.kind !== "healed" && !isBudgetDenial) {
+    await recordScraperMiss(postUrl);
+  }
+  return outcome;
+}
+
+/**
+ * Attempt TikTok recovery AND classify why it failed when it does — for
+ * `scripts/backfill-mirror-thumbnails.ts`'s dead-state tracking ONLY (the
+ * request-time heal-on-serve core keeps using {@link recoverFreshTikTokUrl}
+ * unchanged). TikTok's oEmbed endpoint has no budget/negative-cache guard
+ * (it's free, no auth) so every call here is a genuine attempt — never
+ * "skipped".
+ */
+export async function classifyTikTokRecoveryAttempt(
+  postUrl: string,
+): Promise<RecoveryAttemptOutcome> {
+  try {
+    const oembedRes = await axios.get("https://www.tiktok.com/oembed", {
+      params: { url: postUrl },
+      timeout: 8_000,
+    });
+    const url = (oembedRes.data?.thumbnail_url as string | undefined) ?? null;
+    return url ? { kind: "healed", url } : { kind: "indeterminate" };
+  } catch (err) {
+    // Verified live (2026-07-24): TikTok's oEmbed endpoint returns HTTP 400
+    // specifically when the post is gone — the one real negative answer this
+    // rung can give. Every other failure (timeout, 5xx, DNS) is ambiguous.
+    const status = (err as { response?: { status?: number } } | null)
+      ?.response?.status;
+    if (status === 400) {
+      return { kind: "confirmed-gone", reason: "tiktok-oembed-http-400" };
+    }
+    return { kind: "indeterminate" };
+  }
 }
 
 /**
