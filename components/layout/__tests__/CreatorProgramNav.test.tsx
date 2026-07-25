@@ -26,11 +26,23 @@ function stubPrograms(
     orgType: string | null;
     roadmapEnabled: boolean;
     opportunitiesEnabled: boolean;
+    /**
+     * Added by the own-community sidebar fix: the route now tags every row
+     * MEMBER | OWNER | STAFF. Every fixture in THIS file is a community the
+     * creator JOINED, so it defaults to "MEMBER" here and each assertion below
+     * is unchanged. Owner/staff rendering is covered separately in
+     * CreatorProgramNav.relations.test.tsx.
+     */
+    relation?: string;
   }>,
 ) {
+  const rows = programs.map((p) => ({ relation: "MEMBER", ...p }));
   fetchMock.mockImplementation((url: RequestInfo | URL) => {
     if (String(url).includes("/api/creator/programs")) {
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({ programs }) });
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ programs: rows }),
+      });
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   });
@@ -289,6 +301,7 @@ describe("CreatorProgramNav · refetch on ripple:creator-programs-refresh", () =
                 orgType: "COMMUNITY",
                 roadmapEnabled: true,
                 opportunitiesEnabled: true,
+                relation: "MEMBER",
               },
             ];
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ programs }) });

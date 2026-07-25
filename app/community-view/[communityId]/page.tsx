@@ -22,6 +22,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { isImpersonationCommunityMismatch } from "@/lib/community/member-access";
+import { resolveStudentView } from "@/lib/community/student-view";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import { parseBrandThemeColors } from "@/lib/brand-theme";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
@@ -91,7 +92,22 @@ export default async function CommunityMemberViewPage({ params }: PageProps) {
     },
     select: { id: true },
   });
-  if (!membership) notFound();
+  // 3b. "Student view": the ONE narrow exception to the notFound() above — a
+  //     live, explicitly entered, read-only preview held by the LIVE session
+  //     user (`sessionUserId`, never the acting id) for THIS community, which
+  //     they own or staff. Skipped under an impersonation so a preview can never
+  //     compose with an identity swap. With no `rc_student_view` cookie this is
+  //     a no-op and a non-member still learns nothing (same notFound()).
+  //     The preview keeps the acting identity as the viewer's own, so the
+  //     per-member tabs below render the viewer's OWN empty progress — never
+  //     another member's. The persistent teal StudentViewBanner (mounted in
+  //     AppLayout) is the visible affordance. See lib/community/student-view.ts.
+  if (!membership) {
+    const preview = acting.impersonating
+      ? { active: false as const }
+      : await resolveStudentView(communityId, sessionUserId);
+    if (!preview.active) notFound();
+  }
 
   // 4. ONLY NOW read the org fields. brandColors themes every tab at the PAGE
   //    level so `--color-primary` covers every tab, including Roadmap's
