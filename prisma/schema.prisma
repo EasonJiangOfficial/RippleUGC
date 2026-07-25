@@ -2026,6 +2026,14 @@ model TrendingFormatExampleVideo {
   platformVideoId String?
   caption         String?   @db.Text
   thumbnailUrl    String?   @db.Text
+  /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
+  /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
+  /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
+  /// so a later open within the URL's lifetime can skip straight to the free
+  /// stored-URL path instead of re-triggering a paid RapidAPI single-post
+  /// scrape every time. NULL for every pre-existing row (fail-open — first
+  /// open re-scrapes and backfills it, same as any other cache miss).
+  mediaUrl        String?   @db.Text
   viewCount       Int       @default(0)
   likeCount       Int       @default(0)
   commentCount    Int       @default(0)

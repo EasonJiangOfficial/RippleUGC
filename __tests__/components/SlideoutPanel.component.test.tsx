@@ -35,9 +35,15 @@ describe('<SlideoutPanel /> — visibility', () => {
     expect(screen.getByRole('heading', { name: 'My Panel' })).toBeInTheDocument();
   });
 
-  it('does NOT render the header heading when title prop is omitted', () => {
+  it('does NOT render the header heading when title is an empty string', () => {
+    // `title` is required (not optional) on SlideoutPanelProps — see the
+    // prop's doc comment in components/ui/SlideoutPanel.tsx for why an
+    // optional title on a shared, five-consumer API was a foot-gun. The
+    // component's `{title && <h2>…</h2>}` conditional still exists though,
+    // so an empty string is the type-safe way to exercise this same "no
+    // heading" runtime path that "title omitted" used to cover.
     render(
-      <SlideoutPanel open={true} onClose={() => {}}>
+      <SlideoutPanel open={true} onClose={() => {}} title="">
         <div>x</div>
       </SlideoutPanel>,
     );

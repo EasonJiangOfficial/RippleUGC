@@ -19,6 +19,13 @@ vi.mock("@/lib/prisma", () => ({
     publicCreatorVideo: {
       findMany: findManyVideos,
       upsert: upsertVideo,
+      // Auto-popularity recompute (2026-07-24): refreshPublicCreator now
+      // folds recomputeAutoPopularity's MAX(viewCount) aggregate into its
+      // success write, so a rotation-scraped stray's maxVideoViews stops
+      // going stale. Default to "no videos" — these tests assert scrape
+      // behavior, not the popularity derivation (see
+      // refresh-public-creator-auto-popularity.test.ts for that).
+      aggregate: vi.fn(async () => ({ _max: { viewCount: null } })),
     },
     connectedAccount: {
       findMany: vi.fn(async () => []),

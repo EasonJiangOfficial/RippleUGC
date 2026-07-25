@@ -36,7 +36,10 @@ const snapshot: ReferenceVideoSnapshot = {
   createdAt: '2026-05-01T00:00:00.000Z',
 };
 
-function renderViewer(videoId: string) {
+function renderViewer(
+  videoId: string,
+  referenceType: 'PUBLIC_CREATOR_VIDEO' | 'TREND_VIDEO' = 'PUBLIC_CREATOR_VIDEO',
+) {
   return render(
     withToast(
       <ReferenceVideoViewer
@@ -44,8 +47,9 @@ function renderViewer(videoId: string) {
         onClose={() => {}}
         postId="post_test"
         snapshot={snapshot}
-        // Transcript is only enabled for PUBLIC_CREATOR_VIDEO.
-        referenceType="PUBLIC_CREATOR_VIDEO"
+        // Transcription is on-demand for BOTH reference types — the route
+        // dispatches on referenceType to the matching table.
+        referenceType={referenceType}
         referenceVideoId={videoId}
         onUnlink={async () => true}
       />,
@@ -107,6 +111,7 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     expect(fetchSpy.mock.calls[0][0]).toBe('/api/transcribe');
     expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string)).toEqual({
       videoId: 'creator-async-1',
+      referenceType: 'PUBLIC_CREATOR_VIDEO',
     });
 
     // No transcript yet.
@@ -233,5 +238,57 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     expect(
       screen.queryByRole('button', { name: /transcribing…/i }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('<ReferenceVideoViewer /> — TREND_VIDEO transcript support', () => {
+  // Regression coverage for the bug: the transcript button used to be
+  // permanently disabled for TREND_VIDEO references with a "Transcripts are
+  // only available for creator videos" helper line, even though TrendVideo
+  // rows carry the same mediaUrl/postUrl/transcript columns as
+  // PublicCreatorVideo. The route now dispatches on referenceType instead.
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('renders an ENABLED transcript button for a TREND_VIDEO reference, with no "unsupported" text', () => {
+    renderViewer('trend-1', 'TREND_VIDEO');
+
+    const btn = screen.getByRole('button', { name: /transcribe.*script/i });
+    expect(btn).not.toBeDisabled();
+    expect(
+      screen.queryByText(/transcripts are only available/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it('POSTs referenceType: "TREND_VIDEO" when requesting a TrendVideo transcript', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'trend hello' }))
+      .mockResolvedValue(jsonResponse(200, {}));
+
+    renderViewer('trend-2', 'TREND_VIDEO');
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: /transcribe.*script/i }),
+      );
+    });
+
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/transcribe');
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string)).toEqual({
+      videoId: 'trend-2',
+      referenceType: 'TREND_VIDEO',
+    });
+    expect(screen.getByText('trend hello')).toBeInTheDocument();
   });
 });

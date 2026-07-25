@@ -36,7 +36,8 @@ const ITEM: TrendingItem = {
   trendScore: 90,
   direction: "rising",
   // PUBLIC_CREATOR maps (via trendingThumbType) to referenceType
-  // "PUBLIC_CREATOR_VIDEO" — the only type transcripts are supported for.
+  // "PUBLIC_CREATOR_VIDEO". Transcription is on-demand for both reference
+  // types now; this fixture just picks one deterministically.
   source: "PUBLIC_CREATOR",
 };
 
@@ -98,6 +99,73 @@ describe("AddToPlannerSlideout — 'Auto Poster' copy sweep", () => {
   });
 });
 
+describe("AddToPlannerSlideout — playable on RippleUGC (no metrics, no external link)", () => {
+  it("never renders view/save/comment/like metrics for a popular/trending video", async () => {
+    const { container } = renderSlideout();
+    await screen.findByRole("heading", { name: "Add to Auto Poster" });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/\bviews\b/i);
+    expect(text).not.toMatch(/\bsaves\b/i);
+    expect(text).not.toMatch(/\bcomments\b/i);
+    expect(text).not.toMatch(/\blikes\b/i);
+    // The raw viewCount number from the fixture (5000) must not leak either.
+    expect(text).not.toMatch(/5000/);
+  });
+
+  it("never renders a 'View on TikTok/Instagram' link or any anchor out to the source platform", async () => {
+    const { container } = renderSlideout();
+    await screen.findByRole("heading", { name: "Add to Auto Poster" });
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
+    );
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).not.toMatch(/view on/i);
+    expect(container.textContent).not.toMatch(/watch on/i);
+  });
+
+  it("points the inline player at the resolve+redirect route, scoped by id and source", async () => {
+    renderSlideout();
+    const video = await screen.findByTestId("inline-video-player");
+    expect(video.tagName).toBe("VIDEO");
+    expect(video).toHaveAttribute(
+      "src",
+      expect.stringContaining(
+        `/api/inspiration/video/${ITEM.id}/play?source=PUBLIC_CREATOR_VIDEO`,
+      ),
+    );
+    // The poster routes through the self-healing thumbnail proxy, not the
+    // raw stored thumbnailUrl (same as the rest of the inspiration surface).
+    expect(video).toHaveAttribute(
+      "poster",
+      "/api/thumbnail?id=trend-1&type=PUBLIC_CREATOR_VIDEO",
+    );
+    expect(video).toHaveAttribute("controls");
+    // React sets `muted` as a DOM property (not a reflected attribute) on
+    // <video> — assert the property directly rather than hasAttribute.
+    expect((video as HTMLVideoElement).muted).toBe(true);
+  });
+
+  it("degrades to a poster + retry state (never a link) when inline playback errors", async () => {
+    renderSlideout();
+    const video = await screen.findByTestId("inline-video-player");
+    fireEvent.error(video);
+
+    const fallback = await screen.findByTestId(
+      "inline-video-player-unavailable",
+    );
+    expect(fallback).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /retry/i }),
+    ).toBeInTheDocument();
+    // Still no external link anywhere, even in the degraded state.
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
 describe("AddToPlannerSlideout — transcript line breaks", () => {
   it("renders a multi-sentence transcript one sentence per line (display-only reflow)", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
@@ -127,5 +195,66 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
     // collapse this back to a single space-joined sentence and fail here.
     const el = await screen.findByTestId("transcript-text");
     expect(el.textContent).toBe("Hello world.\nThis is a test.");
+  });
+});
+
+/**
+ * TREND_VIDEO transcripts — this panel is the surface the owner screenshotted
+ * with a greyed-out "Get transcript" and the copy "Transcripts are only
+ * available for creator videos." A trending tile whose `source` is
+ * "TREND_VIDEO" maps (via trendingThumbType) to referenceType "TREND_VIDEO",
+ * which used to be the disabled case. It must now behave identically to a
+ * PUBLIC_CREATOR_VIDEO tile.
+ */
+describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
+  const TREND_ITEM: TrendingItem = { ...ITEM, id: "tv-9", source: "TREND_VIDEO" };
+
+  it("renders an ENABLED 'Get transcript' button with no unsupported warning", async () => {
+    renderSlideout({ item: TREND_ITEM });
+
+    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    expect(btn).toBeEnabled();
+    // The gate rendered a helper span wired to the button via aria-describedby.
+    expect(btn).not.toHaveAttribute("aria-describedby");
+    expect(
+      screen.queryByText(/only available for creator videos/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("POSTs referenceType TREND_VIDEO and renders the returned transcript", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      if (url.includes("/api/transcribe")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ transcript: "Trend transcript." }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    renderSlideout({ item: TREND_ITEM });
+    fireEvent.click(await screen.findByRole("button", { name: /get transcript/i }));
+
+    expect(await screen.findByTestId("transcript-text")).toHaveTextContent(
+      "Trend transcript.",
+    );
+
+    const call = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/api/transcribe"),
+    );
+    expect(call).toBeDefined();
+    expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+      videoId: "tv-9",
+      referenceType: "TREND_VIDEO",
+    });
   });
 });

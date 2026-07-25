@@ -262,10 +262,14 @@ function CreatorCitationCard({
  * There is no in-app format-detail destination to link the whole card to
  * (the `/inspiration` page has no `?format=` deep link), so — unlike the
  * video/creator cards — this is NOT a single anchor. Each example-video
- * thumbnail below is its OWN real link to that video's post, mirroring the
- * exact pattern TrendingFormatCard already uses on the main Inspiration
- * page. This also fills the space that used to render as a dead gap below
- * the tags when the card had no thumbnails to show.
+ * thumbnail below is its OWN real `<a>` link to that video's post — always,
+ * regardless of platform. This is deliberately OUT OF SCOPE for the
+ * inline-slide-out work: TrendingFormatCard's own example thumbnails now
+ * open the on-RippleUGC slide-out for INSTAGRAM (falling back to a plain
+ * link only for TIKTOK/YOUTUBE, which have no playable media path), but
+ * this citation card was not part of that change and keeps linking out for
+ * every platform. This also fills the space that used to render as a dead
+ * gap below the tags when the card had no thumbnails to show.
  */
 function FormatCitationCard({
   citation,

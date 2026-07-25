@@ -5,7 +5,15 @@
  * is entirely determined by three inputs:
  *   - open     {boolean}  – whether the panel (and backdrop) are visible
  *   - onClose  {function} – called when user clicks backdrop or the X button
- *   - title    {string?}  – optional heading shown in the panel header
+ *   - title    {string}   – REQUIRED (not optional) at the type level — it's
+ *     the panel's only accessible name (`aria-label={title}`); see the prop's
+ *     doc comment in components/ui/SlideoutPanel.tsx. The component still
+ *     gates the header `<h2>` behind a `{title && …}` truthiness check
+ *     though, so an empty string remains a real (type-safe) way to suppress
+ *     the heading — the `shouldRenderTitle(undefined)` case below models a
+ *     value no longer reachable through the typed prop, kept only because
+ *     the underlying `{title && …}` conditional doesn't itself care whether
+ *     the falsy value got there past a type checker or not.
  *
  * Because the project runs vitest in the `node` environment (no jsdom) and
  * does not install React Testing Library, we test the *decisions* the component

@@ -1047,7 +1047,6 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: card.type,
@@ -1136,10 +1135,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
             type="button"
             variant="secondary"
             onClick={requestTranscript}
-            disabled={!transcriptSupported || transcribing}
-            aria-describedby={
-              !transcriptSupported ? "picker-transcript-unsupported" : undefined
-            }
+            disabled={transcribing}
           >
             {transcribing ? (
               <span className="inline-flex items-center gap-2">
@@ -1153,15 +1149,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
               </span>
             )}
           </Button>
-          {!transcriptSupported && (
-            <span
-              id="picker-transcript-unsupported"
-              className="text-[10px] text-themed-dim"
-            >
-              Transcripts are only available for creator videos.
-            </span>
-          )}
-          {transcriptSupported && transcriptStatus && (
+          {transcriptStatus && (
             <span
               className="text-[10px] text-themed-dim"
               role="status"
