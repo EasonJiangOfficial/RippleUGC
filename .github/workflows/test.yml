@@ -13,7 +13,16 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 45, not 25. On 2026-07-25 four PRs went red with "The operation was
+    # canceled" and ZERO failing tests — a job timeout, not a test failure, which
+    # is indistinguishable from a real red at a glance and cost a round of
+    # investigation each. The margin had quietly vanished: successful runs that
+    # night landed at 19, 20, 21.6, 21.8, 22.3, 22.5 and 23.4 minutes, i.e. under
+    # two minutes of headroom, while the suite grew ~370 tests in a single night
+    # (20,957 -> 21,324) and keeps growing. Raise this again — do not "optimize"
+    # by scoping the run: scoped globs merged red twice (#721, #728) by skipping
+    # suites that import the changed module.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
