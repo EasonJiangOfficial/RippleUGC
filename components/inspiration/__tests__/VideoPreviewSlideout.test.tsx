@@ -8,10 +8,16 @@
  * a working player, closes on Escape and on backdrop/X click, and stays null
  * when `item` is null.
  *
- * Also pins the owner's follow-up ruling: a playback FAILURE for an
- * INSTAGRAM item must not be a dead end — the degraded state offers an
- * "Open on Instagram" fallback built from `item.postUrl`, and ONLY then
- * (never alongside a working player, never for a non-INSTAGRAM item).
+ * Also pins the owner's follow-up ruling: a playback FAILURE must not be a
+ * dead end — the degraded state offers an "Open on <Platform>" fallback
+ * built from `item.postUrl`, ONLY in the failed state (never alongside a
+ * working player). In production only INSTAGRAM items ever reach this
+ * slide-out (TIKTOK/YOUTUBE tiles link out directly instead of opening it —
+ * see above), but InlineVideoPlayer's fallback is not INSTAGRAM-specific: it
+ * renders for ANY platform whose failure is permanent, which today is every
+ * platform except INSTAGRAM (see InlineVideoPlayer.tsx's module doc) — this
+ * file pins that a non-INSTAGRAM item would still degrade sanely (no Retry,
+ * a working "Open on <Platform>" link) if one ever did reach here.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -115,14 +121,20 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("renders NO fallback link in the degraded state for a non-INSTAGRAM item, even though postUrl is present", async () => {
-    const tiktokItem: VideoPreviewItem = { ...ITEM, platform: "TIKTOK" };
+  it("renders NO Retry but a working 'Open on TikTok' fallback link in the degraded state for a non-INSTAGRAM item — TikTok's failure here is permanent, not transient", async () => {
+    const tiktokItem: VideoPreviewItem = {
+      ...ITEM,
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/1",
+    };
     render(<VideoPreviewSlideout item={tiktokItem} onClose={() => {}} />);
     const video = await screen.findByTestId("inline-video-player");
     fireEvent.error(video);
     await screen.findByTestId("inline-video-player-unavailable");
 
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /open on tiktok/i });
+    expect(link).toHaveAttribute("href", tiktokItem.postUrl);
   });
 
   it("never renders view/save/comment/like metrics", async () => {

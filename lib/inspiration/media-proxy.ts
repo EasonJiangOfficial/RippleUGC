@@ -35,6 +35,13 @@
  *
  * Resolution order (cheapest first, to protect the RapidAPI budget — which has
  * hit 402/billing issues before):
+ *   0. OUR OWN S3 MIRROR, when `row.mirroredVideoKey` is set: a presigned GET
+ *      against bytes we already copied. Free, never expires, and the reason
+ *      steps 1–2 are now the exception rather than the rule. The mirror is
+ *      written lazily in the background on the FIRST successful play — see
+ *      lib/inspiration/video-mirror.ts for the full design and
+ *      `ResolvePlaybackDeps.presignMirroredVideo` below. A presign failure
+ *      falls THROUGH to the steps below rather than failing playback.
  *   1. The stored `mediaUrl`, IF it looks like a real Instagram CDN URL (passes
  *      the same host allowlist the thumbnail proxy uses) AND a cheap HEAD probe
  *      says it's still alive right now. Free when it works.
@@ -62,6 +69,7 @@ import {
   type RecoverMediaUrlDeps,
 } from "@/lib/inspiration/transcript-recovery";
 import { isAllowlistedThumbnailHost } from "@/lib/inspiration/thumbnail-proxy";
+import { createSignedDownloadUrl } from "@/lib/storage";
 
 export interface PlaybackRow {
   readonly id: string;
@@ -70,16 +78,46 @@ export interface PlaybackRow {
   readonly postUrl: string | null;
   readonly mediaUrl: string | null;
   readonly platformVideoId: string | null;
+  /**
+   * S3 object key of our durable mirror, or null/undefined when this row has
+   * never been mirrored. Optional so existing callers/tests that predate the
+   * mirror keep compiling and behave exactly as before (undefined => no
+   * mirror => the original stored-then-rescrape order).
+   */
+  readonly mirroredVideoKey?: string | null;
 }
 
 export type PlaybackResolution =
-  | { readonly status: "playable"; readonly url: string; readonly origin: "stored" | "refreshed" }
+  | {
+      readonly status: "playable";
+      readonly url: string;
+      /**
+       * "mirror"   — served from our own S3 copy (free, durable, no scrape).
+       * "stored"   — the stored CDN URL was still alive (free, ephemeral).
+       * "refreshed"— a paid RapidAPI single-post re-scrape produced it.
+       *
+       * The route uses this to decide whether a background mirror is worth
+       * enqueuing: anything other than "mirror" means we are serving an
+       * expiring URL that we would rather own a copy of.
+       */
+      readonly origin: "mirror" | "stored" | "refreshed";
+    }
   | { readonly status: "unsupported"; readonly reason: string }
   | { readonly status: "unavailable"; readonly reason: string };
 
 export interface ResolvePlaybackDeps {
   /** Injectable liveness probe. Default = a real HEAD fetch, 4s timeout. */
   probeAlive?: (url: string) => Promise<boolean>;
+  /**
+   * Mint a short-lived presigned GET for a mirrored object key. Default wires
+   * to `lib/storage.ts#createSignedDownloadUrl` (1 hour). Injectable so tests
+   * never construct an S3 client or touch the bucket.
+   *
+   * A presigned GET (rather than a public URL) keeps the play route's session
+   * gate meaningful for re-hosted third-party video, and S3 serves HTTP Range
+   * on it natively so `<video>` seeking works without any extra code.
+   */
+  presignMirroredVideo?: (key: string) => Promise<string>;
   /** Forwarded verbatim to `recoverFreshMediaUrl` (its scrapeInstagramPost /
    *  hasRapidApiKey / logger seams) so tests never touch the network. */
   recoveryDeps?: RecoverMediaUrlDeps;
@@ -141,6 +179,25 @@ export async function resolvePlayableVideoUrl(
       status: "unsupported",
       reason: `no-playable-media-for-${platform || "unknown"}`,
     };
+  }
+
+  // Step 0 — our own durable mirror. Deliberately placed AFTER the platform
+  // gate, not before it: a non-Instagram row must keep returning `unsupported`
+  // even in the impossible case that it somehow carries a mirror key, so this
+  // change cannot quietly open a TikTok playback path (nothing enqueues TikTok
+  // mirrors, and this ordering means nothing could serve one either).
+  if (row.mirroredVideoKey) {
+    const presign = deps.presignMirroredVideo ?? ((key: string) => createSignedDownloadUrl(key));
+    try {
+      const signed = await presign(row.mirroredVideoKey);
+      if (signed) {
+        return { status: "playable", url: signed, origin: "mirror" };
+      }
+    } catch {
+      // Presign failure (missing creds, S3 blip) must never be fatal: fall
+      // through to the pre-existing stored-URL / re-scrape path so playback
+      // degrades to exactly the behavior we had before mirroring existed.
+    }
   }
 
   const probeAlive = deps.probeAlive ?? defaultProbeAlive;

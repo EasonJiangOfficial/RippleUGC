@@ -148,8 +148,18 @@ describe("AddToPlannerSlideout — playable on RippleUGC (no metrics, no externa
     // <video> — assert the property directly rather than hasAttribute.
     expect((video as HTMLVideoElement).muted).toBe(true);
   });
+});
 
-  it("degrades to a poster + retry state (never a link) when inline playback errors", async () => {
+/**
+ * The fixture's ITEM is TIKTOK, whose playback failures are PERMANENT
+ * (lib/inspiration/media-proxy.ts:139 refuses non-INSTAGRAM before any
+ * scrape is attempted) — Retry there is a guaranteed no-op and must not be
+ * offered. What must be offered instead is the "Open on TikTok" escape
+ * hatch, which only renders if AddToPlannerSlideout passes `item.postUrl`
+ * through to InlineVideoPlayer's `postUrl` prop.
+ */
+describe("AddToPlannerSlideout — degraded (playback-failed) state passes postUrl through", () => {
+  it("renders NO Retry button but a working 'Open on TikTok' link when inline playback errors", async () => {
     renderSlideout();
     const video = await screen.findByTestId("inline-video-player");
     fireEvent.error(video);
@@ -158,11 +168,31 @@ describe("AddToPlannerSlideout — playable on RippleUGC (no metrics, no externa
       "inline-video-player-unavailable",
     );
     expect(fallback).toBeInTheDocument();
+
     expect(
-      screen.getByRole("button", { name: /retry/i }),
-    ).toBeInTheDocument();
-    // Still no external link anywhere, even in the degraded state.
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      screen.queryByRole("button", { name: /retry/i }),
+    ).not.toBeInTheDocument();
+
+    const link = await screen.findByRole("link", { name: /open on tiktok/i });
+    expect(link).toHaveAttribute("href", ITEM.postUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("still renders Retry (plus the fallback link) for an INSTAGRAM item — that platform's failures are transient and Retry genuinely re-scrapes", async () => {
+    const igItem: TrendingItem = {
+      ...ITEM,
+      platform: "INSTAGRAM",
+      postUrl: "https://www.instagram.com/p/abc/",
+    };
+    renderSlideout({ item: igItem });
+    const video = await screen.findByTestId("inline-video-player");
+    fireEvent.error(video);
+    await screen.findByTestId("inline-video-player-unavailable");
+
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /open on instagram/i });
+    expect(link).toHaveAttribute("href", igItem.postUrl);
   });
 });
 

@@ -86,7 +86,7 @@ vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
   return { ...actual, mirrorThumbnailBytes: mirrorBytesMock };
 });
 
-import { GET } from "@/app/api/thumbnail/route";
+import { GET, maxDuration } from "@/app/api/thumbnail/route";
 
 function makeReq(params: Record<string, string>): NextRequest {
   const qs = new URLSearchParams(params).toString();
@@ -111,6 +111,22 @@ function imageResponse() {
 beforeEach(() => {
   vi.clearAllMocks();
   mirrorBytesMock.mockResolvedValue(null);
+});
+
+describe("GET /api/thumbnail — function timeout budget", () => {
+  it("declares an explicit maxDuration so a heal is not guillotined mid-flight", () => {
+    // With no maxDuration the route inherits the (shorter) account default, so
+    // the slowest heals were killed AFTER the billable upstream recovery call
+    // and BEFORE the S3 mirror persisted — paying for a recovery that was then
+    // thrown away, leaving the row unmirrored so the next view paid again.
+    expect(maxDuration).toBeDefined();
+    expect(typeof maxDuration).toBe("number");
+    // Must clear the ~33s measured worst case with real margin…
+    expect(maxDuration).toBeGreaterThanOrEqual(60);
+    // …but a user-facing image must not be able to pin a function for minutes;
+    // the card should fall back to "Preview unavailable" long before that.
+    expect(maxDuration).toBeLessThanOrEqual(60);
+  });
 });
 
 describe("GET /api/thumbnail — source model routing", () => {

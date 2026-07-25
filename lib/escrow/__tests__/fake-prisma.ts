@@ -160,6 +160,9 @@ export interface FakeMaturityPaymentRow {
   recipientFingerprint: string | null;
   failureReason: string | null;
   sentAt: Date | null;
+  // Rolling-settlement provenance marker (Boolean?): true = escrow-funded at
+  // materialisation, false = off-escrow, null = legacy pre-marker row.
+  escrowBacked: boolean | null;
   createdAt: Date;
 }
 
@@ -317,6 +320,40 @@ export function createFakePrisma() {
       const row = await escrowLedgerEntry.findUnique(args);
       if (!row) throw new Error("fake escrowLedgerEntry.findUniqueOrThrow: not found");
       return row;
+    },
+    /**
+     * Provenance scan — `{ refType, refId, type: { in: [...] } }`. Backs
+     * lib/escrow/maturity-dispatch.ts's per-payment leg count, which derives a
+     * maturity payment's CURRENT escrow-funded state (and its next
+     * attempt-scoped idempotency key) from the ledger itself rather than from
+     * a fixed key. Deliberately key-AGNOSTIC, exactly like production: legacy
+     * un-suffixed entries carry the same refType/refId and must still count.
+     */
+    async findMany({
+      where,
+    }: {
+      where?: {
+        escrowAccountId?: string;
+        refType?: string | null;
+        refId?: string | null;
+        type?: { in: string[] } | string;
+      };
+      select?: unknown;
+      orderBy?: unknown;
+    } = {}) {
+      const out: FakeEscrowLedgerEntryRow[] = [];
+      for (const e of ledgerEntries.values()) {
+        if (where?.escrowAccountId && e.escrowAccountId !== where.escrowAccountId) continue;
+        if (where?.refType !== undefined && e.refType !== where.refType) continue;
+        if (where?.refId !== undefined && e.refId !== where.refId) continue;
+        if (typeof where?.type === "string" && e.type !== where.type) continue;
+        if (where?.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
+          continue;
+        }
+        out.push({ ...e });
+      }
+      out.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      return out;
     },
     async create({
       data,
@@ -691,6 +728,8 @@ export function createFakePrisma() {
         recipientFingerprint: data.recipientFingerprint ?? null,
         failureReason: data.failureReason ?? null,
         sentAt: data.sentAt ?? null,
+        // Preserve an explicit false; default to null (legacy) when unspecified.
+        escrowBacked: data.escrowBacked ?? null,
         createdAt: now,
       };
       maturityPayments.set(row.id, row);
