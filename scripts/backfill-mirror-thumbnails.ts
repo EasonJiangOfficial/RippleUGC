@@ -116,6 +116,9 @@ async function backfillModel(
     cursor: string | undefined,
     take: number,
   ) => Promise<Array<{ id: string } & BackfillCandidateRow>>,
+  // Only ever invoked with a CONFIRMED-durable url (resolveBackfillThumbnail
+  // returns a finalUrl only on a `durable` mirror), so every implementation
+  // stamps `thumbnailMirroredAt` unconditionally.
   update: (id: string, thumbnailUrl: string) => Promise<void>,
 ): Promise<Stats> {
   const stats = emptyStats();
@@ -206,7 +209,7 @@ async function main(): Promise<void> {
         select: { id: true, thumbnailUrl: true, postUrl: true, platform: true },
       }),
     (id, thumbnailUrl) =>
-      prisma.trendVideo.update({ where: { id }, data: { thumbnailUrl } }).then(() => {}),
+      prisma.trendVideo.update({ where: { id }, data: { thumbnailUrl, thumbnailMirroredAt: new Date() } }).then(() => {}),
   );
 
   const creatorStats = await backfillModel(
@@ -242,7 +245,7 @@ async function main(): Promise<void> {
     },
     (id, thumbnailUrl) =>
       prisma.publicCreatorVideo
-        .update({ where: { id }, data: { thumbnailUrl } })
+        .update({ where: { id }, data: { thumbnailUrl, thumbnailMirroredAt: new Date() } })
         .then(() => {}),
   );
 
@@ -267,7 +270,7 @@ async function main(): Promise<void> {
       }),
     (id, thumbnailUrl) =>
       prisma.trendingFormatExampleVideo
-        .update({ where: { id }, data: { thumbnailUrl } })
+        .update({ where: { id }, data: { thumbnailUrl, thumbnailMirroredAt: new Date() } })
         .then(() => {}),
   );
 

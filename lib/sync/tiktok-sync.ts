@@ -15,7 +15,12 @@ import {
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
-import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
@@ -156,7 +161,7 @@ export async function syncTikTokPosts(
       url: video.cover_image_url ?? null,
     })),
   );
-  const mirroredThumbnailById = new Map<string, string | null>(
+  const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
     videos.map((video, i) => [video.id, mirroredThumbnails[i]]),
   );
 
@@ -185,7 +190,9 @@ export async function syncTikTokPosts(
           platformPostId: video.id,
           platform: "TIKTOK",
           caption: video.title ?? null,
-          mediaUrl: mirroredThumbnailById.get(video.id) ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           mediaType: "VIDEO",
           viewCount: video.view_count ?? 0,
           likeCount: video.like_count ?? 0,
@@ -210,7 +217,9 @@ export async function syncTikTokPosts(
         },
         update: {
           caption: video.title ?? null,
-          mediaUrl: mirroredThumbnailById.get(video.id) ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           likeCount: video.like_count ?? 0,
           commentCount: video.comment_count ?? 0,
           // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;

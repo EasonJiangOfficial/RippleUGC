@@ -214,7 +214,7 @@ describe("GET /api/thumbnail — self-healing mirror on stored-URL fetch", () =>
     expect(tfevUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "ev1" },
-        data: { thumbnailUrl: DURABLE_URL },
+        data: { thumbnailUrl: DURABLE_URL, thumbnailMirroredAt: expect.any(Date) },
       }),
     );
   });
@@ -274,7 +274,7 @@ describe("GET /api/thumbnail — Instagram RapidAPI scraper recovery", () => {
     expect(pcvUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "v1" },
-        data: { thumbnailUrl: FRESH_URL },
+        data: { thumbnailUrl: FRESH_URL, thumbnailMirroredAt: null },
       }),
     );
     // Recovery used the RapidAPI scraper, budget-tiered "bulk" (thumbnail
@@ -302,11 +302,21 @@ describe("GET /api/thumbnail — Instagram RapidAPI scraper recovery", () => {
     expect(pcvUpdate).toHaveBeenCalledTimes(2);
     expect(pcvUpdate).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ data: { thumbnailUrl: FRESH_URL } }),
+      // Fresh scraper url is still EPHEMERAL — must NOT be stamped, or the
+      // sweep would treat this rotting row as already mirrored.
+      expect.objectContaining({
+        data: { thumbnailUrl: FRESH_URL, thumbnailMirroredAt: null },
+      }),
     );
     expect(pcvUpdate).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ data: { thumbnailUrl: DURABLE_URL } }),
+      // The durable upgrade IS stamped.
+      expect.objectContaining({
+        data: {
+          thumbnailUrl: DURABLE_URL,
+          thumbnailMirroredAt: expect.any(Date),
+        },
+      }),
     );
   });
 
@@ -335,7 +345,9 @@ describe("GET /api/thumbnail — Instagram RapidAPI scraper recovery", () => {
 
     expect(res.status).toBe(200);
     expect(trendUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { thumbnailUrl: FRESH_URL } }),
+      expect.objectContaining({
+        data: { thumbnailUrl: FRESH_URL, thumbnailMirroredAt: null },
+      }),
     );
     expect(pcvUpdate).not.toHaveBeenCalled();
   });

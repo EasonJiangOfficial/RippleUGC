@@ -30,7 +30,7 @@ vi.mock("@/lib/scrape/fetch-single-video", async () => {
 });
 
 // ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
-// reference-from-url cross-module imports mirrorThumbnailToStorage; mock that.
+// reference-from-url cross-module imports the BATCH helper mirrorThumbnails.
 // `isDurableThumbnailUrl` keeps its real implementation so the module's
 // idempotency guard (skip already-durable URLs — no mirror call) is exercised.
 const { mirrorThumbnailMock } = vi.hoisted(() => ({
@@ -40,7 +40,7 @@ vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/inspiration/thumbnail-mirror")
   >("@/lib/inspiration/thumbnail-mirror");
-  return { ...actual, mirrorThumbnailToStorage: mirrorThumbnailMock };
+  return { ...actual, mirrorThumbnails: mirrorThumbnailMock };
 });
 
 import {
@@ -60,8 +60,15 @@ beforeEach(() => {
   prismaMock.trendVideo.findUnique.mockResolvedValue(null);
   // Default: mirror succeeds with a durable URL derived from the key.
   mirrorThumbnailMock.mockImplementation(
-    async (key: string) =>
-      `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map((it) =>
+        it.url
+          ? {
+              url: `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`,
+              durable: true,
+            }
+          : { url: null, durable: false, reason: "no-url" as const },
+      ),
   );
 });
 
@@ -235,10 +242,9 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
 
     // Mirrored under a reference-scoped key before the upsert.
-    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
-      "reference-7300000000000000001",
-      "https://t/thumb.jpg",
-    );
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith([
+      { key: "reference-7300000000000000001", url: "https://t/thumb.jpg" },
+    ]);
     const durable =
       "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg";
     const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
@@ -247,7 +253,7 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     expect(videoArg.update.thumbnailUrl).toBe(durable);
   });
 
-  it("SKIPS mirroring when the scraped thumbnail is already durable", async () => {
+  it("SKIPS mirroring (zero network) when the scraped thumbnail is already durable", async () => {
     const durable =
       "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg";
     fetchSingleVideoMock.mockResolvedValue({
@@ -263,19 +269,37 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-1" });
     prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-new" });
 
+    // Drive the REAL mirrorThumbnails through the mock so the production
+    // isDurableThumbnailUrl short-circuit is what is actually under test — a
+    // test that stubs the whole batch helper could never catch its removal.
+    const actual = await vi.importActual<
+      typeof import("@/lib/inspiration/thumbnail-mirror")
+    >("@/lib/inspiration/thumbnail-mirror");
+    mirrorThumbnailMock.mockImplementation(actual.mirrorThumbnails);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
     await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
 
-    // Already-durable → no network, stored as-is in both branches.
-    expect(mirrorThumbnailMock).not.toHaveBeenCalled();
+    // Already-durable → ZERO network calls, stored as-is in both branches.
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
     const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
     expect(videoArg.create.thumbnailUrl).toBe(durable);
     expect(videoArg.update.thumbnailUrl).toBe(durable);
   });
 
   it("does NOT throw and falls back to the original url when mirroring fails", async () => {
-    // mirrorThumbnailToStorage is best-effort: it returns the ORIGINAL url on
+    // The mirror is best-effort: it reports durable:false and carries the ORIGINAL url on
     // failure (never throws). Simulate that contract here.
-    mirrorThumbnailMock.mockImplementation(async (_key: string, url: string) => url);
+    mirrorThumbnailMock.mockImplementation(
+      async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
+    );
     fetchSingleVideoMock.mockResolvedValue({
       platform: "TIKTOK",
       platformVideoId: "7300000000000000001",
