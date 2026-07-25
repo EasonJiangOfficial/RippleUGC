@@ -16,15 +16,34 @@
  *     unlike postLedgerEntryInTx, a maturity payout is never itself an
  *     audited correction)
  *
- * Scope note (accepted simplification, flagged in the PR): this file only
- * ever posts MATURITY_PAYOUT (a single one-shot consume of the WHOLE
- * reservation per settlement, not leg-by-leg across multiple rail
- * dispatches/workers like the close-time disbursement router). There is
- * deliberately no release-in-tx counterpart yet — a HELD settlement never
- * creates a reservation in the first place (mirrors evaluateEscrowCloseGate:
- * HELD is returned BEFORE any reservation exists), so nothing needs
- * releasing on that path in this unit. MATURITY_PAYOUT_FEE remains a reserved
- * enum value for a future rail-fee unit and is not written here.
+ * Scope note: this file's consume posts MATURITY_PAYOUT (a one-shot consume of
+ * the wave's owedCents per settle, not leg-by-leg across multiple rail
+ * dispatches/workers like the close-time disbursement router).
+ * MATURITY_PAYOUT_FEE remains a reserved enum value for a future rail-fee unit
+ * and is not written here.
+ *
+ * ── THE RELEASE COUNTERPART (and the assumption that made it look unnecessary)
+ * This header used to say: "There is deliberately no release-in-tx counterpart
+ * yet — a HELD settlement never creates a reservation in the first place
+ * (mirrors evaluateEscrowCloseGate: HELD is returned BEFORE any reservation
+ * exists), so nothing needs releasing on that path in this unit."
+ *
+ * The premise is still true and is still NOT the leftover-producing path: a
+ * HELD settlement really does fail before a reservation exists. The conclusion
+ * was wrong anyway, because a leftover is produced by a DIFFERENT path nobody
+ * was looking at — `reopenMaturityEscrowOnFailure`
+ * (lib/escrow/maturity-dispatch.ts) posts a MATURITY_PAYOUT_REVERSAL when a
+ * payout fails definitively, which credits that payment's cents back INTO the
+ * reservation and reopens it OPEN. If the payment is then never retried and
+ * the settlement has already gone terminal, those cents are stranded: no
+ * future wave can consume them (settleCycleMaturity refuses a terminal
+ * settlement) and, until `releaseEscrowMaturityReservationInTx` below, nothing
+ * could hand them back.
+ *
+ * The release primitive is POLICY-FREE. Deciding whether a given leftover is
+ * abandoned or merely in flight lives in lib/escrow/maturity-leftover.ts —
+ * see its header for why that distinction cannot be made from the reservation
+ * row alone.
  *
  * Maturity payments dispatch (this task) ADDS the reversal counterpart:
  * postMaturityPayoutReversalLedgerEntryInTx writes MATURITY_PAYOUT_REVERSAL
@@ -598,6 +617,188 @@ export async function postMaturityPayoutReversalLedgerEntryInTx(
 
   const updatedAccount = await tx.escrowAccount.findUniqueOrThrow({ where: { id: account.id } });
   return { entry, account: updatedAccount, duplicate: false };
+}
+
+export interface ReleaseEscrowMaturityReservationInput {
+  /** Keyed by settlement, like every other primitive in this file. */
+  settlementId: string;
+  /** Positive integer; defaults to the reservation's full remaining balance
+   * (a total release). */
+  amountCents?: number;
+  /**
+   * REQUIRED, mirroring `ReleaseEscrowReservationInput.idempotencyKey`. A
+   * release writes NO ledger entry (spec §2.3 — the money never left the
+   * account), so there is no ledger row to dedupe against; this key and
+   * EscrowMaturityReservationReleaseEvent are release's OWN idempotency
+   * mechanism. Without it a retried release double-credits `availableCents`.
+   * Recommended shape: `maturity-release:${settlementId}:${attempt}`.
+   */
+  idempotencyKey: string;
+  /** Per-leg provenance, mirrors EscrowLedgerEntry.refType/refId. */
+  refType?: string | null;
+  refId?: string | null;
+}
+
+export interface ReleaseEscrowMaturityReservationResult {
+  reservation: MaturityReservationRow;
+  account: AccountRow;
+  /** true when an EscrowMaturityReservationReleaseEvent with this
+   * idempotencyKey already existed — a pure replay ack, no bucket was
+   * mutated. A double release is therefore a NO-OP, not a second credit. */
+  duplicate: boolean;
+}
+
+/**
+ * Release un-consumed cents from a maturity reservation back to
+ * `availableCents` — the counterpart this table shipped without, and the
+ * reason a leftover reservation could hold brand money that nothing would
+ * ever consume. Byte-for-byte the same money-safety invariants as
+ * `releaseEscrowReservationInTx` (lib/escrow/reservation.ts): advisory lock
+ * first, idempotency check under that lock, FROZEN rejected, CAS on the
+ * account's `version`+`status`, exact-value CAS on the reservation's running
+ * totals, release-event row written in the SAME transaction as the bucket
+ * move.
+ *
+ * NO LEDGER ENTRY, deliberately — and that is what keeps the reconciler
+ * correct rather than what breaks it. `computeDerivedBalances`
+ * (lib/escrow/ledger.ts) already replays THIS table's `releasedCents` into
+ * `availableCents = ledgerSum - grossReserved + releasedSum` and
+ * `reservedCents = grossReserved - releasedSum - consumedSum`. Moving
+ * `releasedCents` up by X while moving the account's reserved down by X and
+ * available up by X is therefore EXACTLY the derived replay, so
+ * `assertEscrowInvariant` stays green with no ledger row. It also leaves
+ * `reservationConsumedCents` untouched, so the consumed-vs-ledger-payout
+ * cross-check is unaffected.
+ *
+ * ⚠️ THIS FUNCTION IS A PRIMITIVE AND ENFORCES NO CLAIMABILITY POLICY. It will
+ * happily release cents that an in-flight payout is about to need. It must
+ * NOT be called directly on a leftover — call
+ * `releaseMaturityReservationLeftover` (lib/escrow/maturity-leftover.ts),
+ * which re-derives claimability UNDER THIS SAME LOCK and refuses anything that
+ * is not provably abandoned.
+ */
+export async function releaseEscrowMaturityReservationInTx(
+  tx: PrismaTx,
+  input: ReleaseEscrowMaturityReservationInput,
+): Promise<ReleaseEscrowMaturityReservationResult> {
+  const probe = await tx.escrowMaturityReservation.findUnique({
+    where: { settlementId: input.settlementId },
+  });
+  if (!probe) throw new MaturityReservationNotFoundError(input.settlementId);
+
+  await acquireEscrowAccountLock(tx, probe.escrowAccountId);
+
+  // Idempotency FIRST, under the lock (mirrors postMaturityPayoutLedgerEntryInTx).
+  const existingEvent = await tx.escrowMaturityReservationReleaseEvent.findUnique({
+    where: { idempotencyKey: input.idempotencyKey },
+  });
+  if (existingEvent) {
+    if (existingEvent.maturityReservationId !== probe.id) {
+      throw new InvalidLedgerEntryError(
+        `idempotencyKey ${input.idempotencyKey} was already used for a different maturity ` +
+          `reservation (${existingEvent.maturityReservationId} != ${probe.id})`,
+      );
+    }
+    const reservation = await tx.escrowMaturityReservation.findUniqueOrThrow({
+      where: { id: probe.id },
+    });
+    const account = await tx.escrowAccount.findUniqueOrThrow({
+      where: { id: reservation.escrowAccountId },
+    });
+    return { reservation, account, duplicate: true };
+  }
+
+  // Re-read under the lock — the probe above was taken before we held it.
+  const reservation = await tx.escrowMaturityReservation.findUniqueOrThrow({
+    where: { id: probe.id },
+  });
+  if (reservation.status !== "OPEN") {
+    throw new MaturityReservationNotOpenError(reservation.id, reservation.status);
+  }
+
+  const remaining =
+    reservation.amountCents - reservation.consumedCents - reservation.releasedCents;
+  const releaseCents = input.amountCents ?? remaining;
+  if (!Number.isInteger(releaseCents) || releaseCents <= 0) {
+    throw new InvalidLedgerEntryError(
+      `maturity release amountCents must be a positive integer, got ${releaseCents}`,
+    );
+  }
+  if (releaseCents > remaining) {
+    throw new MaturityReservationOverdrawError(reservation.id, remaining, releaseCents);
+  }
+
+  const account = await tx.escrowAccount.findUniqueOrThrow({
+    where: { id: reservation.escrowAccountId },
+  });
+  // Same C3 rule the close-time release enforces: FROZEN blocks every
+  // bucket-mutating write here (this file has no ADJUSTMENT escape hatch at
+  // all — see the file header), so a frozen account is not drainable back to
+  // `availableCents` via release either.
+  if (account.status === "FROZEN") {
+    throw new EscrowAccountFrozenError(account.id);
+  }
+
+  const newReserved = account.reservedCents - releaseCents;
+  if (newReserved < 0) {
+    throw new InsufficientEscrowError("reserved", account.reservedCents, releaseCents);
+  }
+
+  const accountCas = await tx.escrowAccount.updateMany({
+    where: { id: account.id, version: account.version, status: "ACTIVE" },
+    data: {
+      reservedCents: newReserved,
+      availableCents: account.availableCents + releaseCents,
+      version: { increment: 1 },
+    },
+  });
+  if (accountCas.count !== 1) throw new StaleEscrowVersionError(account.id);
+
+  const newReleased = reservation.releasedCents + releaseCents;
+  const remainingAfter = reservation.amountCents - reservation.consumedCents - newReleased;
+  const reservationCas = await tx.escrowMaturityReservation.updateMany({
+    // Exact-value guard on BOTH running totals, not just `status` — the
+    // reservation-row analogue of the account's `version`, mirroring the
+    // close-time release.
+    where: {
+      id: reservation.id,
+      status: "OPEN",
+      consumedCents: reservation.consumedCents,
+      releasedCents: reservation.releasedCents,
+    },
+    data: {
+      releasedCents: newReleased,
+      ...(remainingAfter === 0 ? { status: "RELEASED", resolvedAt: new Date() } : {}),
+    },
+  });
+  if (reservationCas.count !== 1) throw new StaleEscrowVersionError(account.id);
+
+  // The event row is what makes this call idempotent — written in the SAME
+  // transaction as the bucket mutation (atomic: both land or neither does).
+  try {
+    await tx.escrowMaturityReservationReleaseEvent.create({
+      data: {
+        maturityReservationId: reservation.id,
+        idempotencyKey: input.idempotencyKey,
+        amountCents: releaseCents,
+        refType: input.refType ?? null,
+        refId: input.refId ?? null,
+      },
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new InvalidLedgerEntryError(
+        `idempotencyKey ${input.idempotencyKey} collided on insert (unique constraint)`,
+      );
+    }
+    throw err;
+  }
+
+  const updatedReservation = await tx.escrowMaturityReservation.findUniqueOrThrow({
+    where: { id: reservation.id },
+  });
+  const updatedAccount = await tx.escrowAccount.findUniqueOrThrow({ where: { id: account.id } });
+  return { reservation: updatedReservation, account: updatedAccount, duplicate: false };
 }
 
 /** Stand-alone entrypoint (not used by settleCycleMaturity, which already

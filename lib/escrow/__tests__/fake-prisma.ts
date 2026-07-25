@@ -146,6 +146,27 @@ export interface FakeEscrowMaturityReservationRow {
 /** Pay stack 3 — a maturity-window payout row (the maturity equivalent of a
  * Payment). Only the columns lib/escrow/maturity-dispatch.ts reads/writes are
  * modeled; `amount` is stored as a plain number (toNum passes it through). */
+/** The maturity twin of FakeEscrowReservationReleaseEventRow — release's own
+ * idempotency record (a release writes no ledger row to dedupe against). */
+export interface FakeEscrowMaturityReservationReleaseEventRow {
+  id: string;
+  maturityReservationId: string;
+  idempotencyKey: string;
+  amountCents: number;
+  refType: string | null;
+  refId: string | null;
+  createdAt: Date;
+}
+
+/** Minimal PayCycleMaturitySettlement row — only the fields the leftover
+ * classifier and the HELD-provenance paths read. */
+export interface FakeMaturitySettlementRow {
+  id: string;
+  status: string;
+  heldReason: string | null;
+  heldAt: Date | null;
+}
+
 export interface FakeMaturityPaymentRow {
   id: string;
   settlementId: string;
@@ -335,6 +356,9 @@ export function createFakePrisma() {
   // Pay stack 3 stores.
   const maturityReservations = new Map<string, FakeEscrowMaturityReservationRow>();
   const maturityReservationsBySettlement = new Map<string, string>();
+  const maturityReleaseEvents = new Map<string, FakeEscrowMaturityReservationReleaseEventRow>();
+  const maturityReleaseEventsByIdemKey = new Map<string, string>();
+  const maturitySettlements = new Map<string, FakeMaturitySettlementRow>();
   const maturityPayments = new Map<string, FakeMaturityPaymentRow>();
   const maturityPaymentTransactions = new Map<string, FakeMaturityPaymentTransactionRow>();
   const maturityPaymentTransactionsByPayment = new Map<string, string>();
@@ -712,28 +736,72 @@ export function createFakePrisma() {
   // lib/escrow/maturity-reservation.ts create/CAS them. An empty store still
   // returns [] from findMany (a brand who never touched a maturity settlement),
   // so suites that don't exercise pay stack 3 see identical behavior to before.
+  /**
+   * Hydrate the `settlement` relation (and its nested `payments`) when a
+   * caller's `select` asks for it — what `lib/escrow/maturity-leftover.ts`
+   * needs in order to tell a stranded reservation from one an in-flight payout
+   * still owns. Without this the classifier would see `settlement: undefined`
+   * on every row, read that as "settlement missing", and never return
+   * RELEASABLE — the tests would pass for entirely the wrong reason.
+   */
+  const withSettlementRelation = (
+    row: FakeEscrowMaturityReservationRow,
+    select: Record<string, unknown> | undefined,
+  ) => {
+    if (!select || !("settlement" in select) || !select.settlement) return { ...row };
+    const settlement = maturitySettlements.get(row.settlementId) ?? null;
+    return {
+      ...row,
+      settlement: settlement
+        ? {
+            ...settlement,
+            payments: [...maturityPayments.values()]
+              .filter((p) => p.settlementId === row.settlementId)
+              .map((p) => ({ ...p })),
+          }
+        : null,
+    };
+  };
+
   const escrowMaturityReservation = {
-    async findUnique({ where }: { where: { id?: string; settlementId?: string } }) {
+    async findUnique({
+      where,
+      select,
+    }: {
+      where: { id?: string; settlementId?: string };
+      select?: Record<string, unknown>;
+    }) {
       if (where.id) {
         const row = maturityReservations.get(where.id);
-        return row ? { ...row } : null;
+        return row ? withSettlementRelation(row, select) : null;
       }
       if (where.settlementId) {
         const id = maturityReservationsBySettlement.get(where.settlementId);
-        return id ? { ...maturityReservations.get(id)! } : null;
+        const row = id ? maturityReservations.get(id) : undefined;
+        return row ? withSettlementRelation(row, select) : null;
       }
       throw new Error("fake escrowMaturityReservation.findUnique: unsupported where");
     },
-    async findUniqueOrThrow(args: { where: { id?: string; settlementId?: string } }) {
+    async findUniqueOrThrow(args: {
+      where: { id?: string; settlementId?: string };
+      select?: Record<string, unknown>;
+    }) {
       const row = await escrowMaturityReservation.findUnique(args);
       if (!row) throw new Error("fake escrowMaturityReservation.findUniqueOrThrow: not found");
       return row;
     },
-    async findMany({ where }: { where?: { escrowAccountId?: string } } = {}) {
-      const out: FakeEscrowMaturityReservationRow[] = [];
+    async findMany({
+      where,
+      select,
+    }: {
+      where?: { escrowAccountId?: string; status?: string };
+      select?: Record<string, unknown>;
+    } = {}) {
+      const out: ReturnType<typeof withSettlementRelation>[] = [];
       for (const r of maturityReservations.values()) {
         if (where?.escrowAccountId && r.escrowAccountId !== where.escrowAccountId) continue;
-        out.push({ ...r });
+        if (where?.status && r.status !== where.status) continue;
+        out.push(withSettlementRelation(r, select));
       }
       return out;
     },
@@ -772,6 +840,46 @@ export function createFakePrisma() {
       if (!matchesWhere(row, where)) return { count: 0 };
       applyUpdateData(row, data);
       return { count: 1 };
+    },
+  };
+
+  const escrowMaturityReservationReleaseEvent = {
+    async findUnique({ where }: { where: { idempotencyKey?: string } }) {
+      if (where.idempotencyKey) {
+        const id = maturityReleaseEventsByIdemKey.get(where.idempotencyKey);
+        return id ? { ...maturityReleaseEvents.get(id)! } : null;
+      }
+      throw new Error(
+        "fake escrowMaturityReservationReleaseEvent.findUnique: unsupported where",
+      );
+    },
+    async create({
+      data,
+    }: {
+      data: Omit<FakeEscrowMaturityReservationReleaseEventRow, "id" | "createdAt">;
+    }): Promise<FakeEscrowMaturityReservationReleaseEventRow> {
+      if (maturityReleaseEventsByIdemKey.has(data.idempotencyKey)) throw uniqueConstraintError();
+      const row: FakeEscrowMaturityReservationReleaseEventRow = {
+        id: nextId("mrele"),
+        createdAt: new Date(),
+        ...data,
+      };
+      maturityReleaseEvents.set(row.id, row);
+      maturityReleaseEventsByIdemKey.set(row.idempotencyKey, row.id);
+      return { ...row };
+    },
+  };
+
+  const payCycleMaturitySettlement = {
+    async findUnique({ where }: { where: { id: string } }) {
+      const row = maturitySettlements.get(where.id);
+      return row ? { ...row } : null;
+    },
+    async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
+      const row = maturitySettlements.get(where.id);
+      if (!row) throw new Error("fake payCycleMaturitySettlement.update: not found");
+      applyUpdateData(row, data);
+      return { ...row };
     },
   };
 
@@ -929,6 +1037,8 @@ export function createFakePrisma() {
     escrowBrandDebt: typeof escrowBrandDebt;
     escrowAdjustmentProposal: typeof escrowAdjustmentProposal;
     escrowMaturityReservation: typeof escrowMaturityReservation;
+    escrowMaturityReservationReleaseEvent: typeof escrowMaturityReservationReleaseEvent;
+    payCycleMaturitySettlement: typeof payCycleMaturitySettlement;
     payCycleMaturityPayment: typeof payCycleMaturityPayment;
     payCycleMaturityPaymentTransaction: typeof payCycleMaturityPaymentTransaction;
     escrowKillSwitch: typeof escrowKillSwitch;
@@ -944,6 +1054,8 @@ export function createFakePrisma() {
     escrowBrandDebt,
     escrowAdjustmentProposal,
     escrowMaturityReservation,
+    escrowMaturityReservationReleaseEvent,
+    payCycleMaturitySettlement,
     payCycleMaturityPayment,
     payCycleMaturityPaymentTransaction,
     escrowKillSwitch,
@@ -1038,6 +1150,8 @@ export function createFakePrisma() {
     brandDebts,
     adjustmentProposals,
     maturityReservations,
+    maturityReleaseEvents,
+    maturitySettlements,
     maturityPayments,
     maturityPaymentTransactions,
     /** Clears every internal Map in place — keeps the SAME `client` object
@@ -1057,6 +1171,9 @@ export function createFakePrisma() {
       brandDebtsBySourceKey.clear();
       maturityReservations.clear();
       maturityReservationsBySettlement.clear();
+      maturityReleaseEvents.clear();
+      maturityReleaseEventsByIdemKey.clear();
+      maturitySettlements.clear();
       maturityPayments.clear();
       maturityPaymentTransactions.clear();
       maturityPaymentTransactionsByPayment.clear();

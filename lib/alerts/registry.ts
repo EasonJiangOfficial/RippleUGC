@@ -586,6 +586,20 @@ export const ALERT_CODES = {
   // so a still-existing OPEN row past the threshold is the observable signal).
   // WARN — informational, no money moved.
   ESCROW_RESERVATION_STALE: "ESCROW_RESERVATION_STALE",
+  // (c2) reservation hygiene for the MATURITY table. Structurally invisible to
+  // ESCROW_RESERVATION_STALE above, which only ever queried `escrowReservation`
+  // — a stranded EscrowMaturityReservation produced no signal at all.
+  //
+  // The usual cause is NOT a slow disbursement: a definitively FAILED maturity
+  // payout posts a MATURITY_PAYOUT_REVERSAL that credits its cents back into
+  // the reservation for a retry, and if that retry never comes while the
+  // settlement is already terminal, the cents are stranded — reserved forever,
+  // owed to nobody. WARN, and NO money is moved by the alert: the reconciler is
+  // read-only, and releasing is a deliberate operator action gated on
+  // `releaseMaturityReservationLeftover`. The alert's `classification` says
+  // whether releasing is even permitted, or whether a payout is still in
+  // flight and the cents must stay put.
+  ESCROW_MATURITY_RESERVATION_STALE: "ESCROW_MATURITY_RESERVATION_STALE",
   // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
   // because Ripple's platform credentials for that rail are not configured
   // (missing env vars) — a clean, alerted HELD state, never a crash. Also
