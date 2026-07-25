@@ -1,7 +1,10 @@
 /**
- * POST /api/transcribe — Transcribe a PublicCreatorVideo using Groq Whisper.
+ * POST /api/transcribe — Transcribe a reference video (PublicCreatorVideo or
+ * TrendVideo — see ReferenceVideoType) using Groq Whisper.
  *
- * Body: { videoId: string }
+ * Body: { videoId: string, referenceType?: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" }
+ *   `referenceType` defaults to "PUBLIC_CREATOR_VIDEO" so existing callers
+ *   that only ever sent `videoId` keep working unchanged.
  *
  * Response contract:
  *   200 { transcript: string }     — ready (cached, or produced inline from a
@@ -30,12 +33,15 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { ReferenceVideoType } from "@prisma/client";
 import { requireSession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   downloadMediaBytes,
   transcribeBufferWithGroq,
+  attributionReasonForReferenceType,
+  loadReferenceVideoMedia,
+  persistTranscript,
 } from "@/lib/transcription";
 import {
   enqueueTranscription,
@@ -45,6 +51,12 @@ import {
 
 const bodySchema = z.object({
   videoId: z.string().min(1, "videoId is required"),
+  // Matches the local idiom in app/api/posts/[id]/reference-video/route.ts:
+  // a plain z.enum of the two wire values, defaulting to the legacy-only
+  // supported type so callers that only ever sent `videoId` are unaffected.
+  referenceType: z
+    .enum(["TREND_VIDEO", "PUBLIC_CREATOR_VIDEO"])
+    .default("PUBLIC_CREATOR_VIDEO"),
 });
 
 export async function POST(req: NextRequest) {
@@ -63,12 +75,11 @@ export async function POST(req: NextRequest) {
   }
 
   const { videoId } = body;
+  const referenceType = ReferenceVideoType[body.referenceType];
 
-  // Look up the video record (PublicCreatorVideos are shared inspiration content, not user-owned)
-  const video = await prisma.publicCreatorVideo.findUnique({
-    where: { id: videoId },
-    select: { mediaUrl: true, postUrl: true, transcript: true },
-  });
+  // Look up the video record — dispatches to PublicCreatorVideo or TrendVideo
+  // per referenceType (both are shared inspiration content, not user-owned).
+  const video = await loadReferenceVideoMedia(videoId, referenceType);
 
   if (!video) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
@@ -84,7 +95,9 @@ export async function POST(req: NextRequest) {
   // for) new work. A client polls this endpoint every ~5s; those polls must
   // not consume the rate budget and MUST surface a terminal failure rather
   // than silently re-enqueueing a no-op forever.
-  const existingJob = await transcribeQueue.getJob(transcribeJobId(videoId));
+  const existingJob = await transcribeQueue.getJob(
+    transcribeJobId(videoId, referenceType),
+  );
   if (existingJob) {
     const state = await existingJob.getState();
     if (state === "failed") {
@@ -138,14 +151,17 @@ export async function POST(req: NextRequest) {
     const videoBuffer = await downloadMediaBytes(video.mediaUrl);
     if (videoBuffer) {
       try {
-        const transcript = await transcribeBufferWithGroq(videoBuffer);
+        const transcript = await transcribeBufferWithGroq(
+          videoBuffer,
+          attributionReasonForReferenceType(referenceType),
+        );
 
         // Cache transcript in DB — genuinely best-effort here: this response
         // already carries the transcript to the client, so a write failure
         // doesn't hide it (unlike the worker path, which persists-or-fails).
-        await prisma.publicCreatorVideo
-          .update({ where: { id: videoId }, data: { transcript } })
-          .catch(() => {});
+        await persistTranscript(videoId, referenceType, transcript).catch(
+          () => {},
+        );
 
         return NextResponse.json({ transcript });
       } catch (err: unknown) {
@@ -162,6 +178,6 @@ export async function POST(req: NextRequest) {
   // No inline bytes — hand the heavy resolve(yt-dlp) → download → Whisper path
   // to the worker (which has the binary) and tell the caller to poll. The
   // deterministic jobId makes repeated polls idempotent (no job pile-up).
-  await enqueueTranscription(videoId);
+  await enqueueTranscription(videoId, referenceType);
   return NextResponse.json({ status: "processing" }, { status: 202 });
 }

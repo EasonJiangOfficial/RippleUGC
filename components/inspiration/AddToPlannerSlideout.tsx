@@ -10,8 +10,9 @@
  *      link — the owner's explicit ask is that a viewer never has to leave
  *      the app to watch it. No view/save/comment/like metrics are shown here
  *      either (this slide-out never rendered them).
- *   2. Transcribe — shared useReferenceTranscript hook (PublicCreatorVideo
- *      only; TrendVideo shows the disabled control with a visible reason).
+ *   2. Transcribe — shared useReferenceTranscript hook, on-demand for BOTH
+ *      TrendVideo and PublicCreatorVideo references (the route dispatches on
+ *      referenceType to the matching table).
  *   3. Add to post planner — pick a campaign, then:
  *        a. POST  /api/posts/draft { campaignId }            → draft { id }
  *        b. PATCH /api/posts/[id]/reference-video            → link this video
@@ -154,7 +155,6 @@ function AddToPlannerBody({
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: refType,
@@ -335,12 +335,7 @@ function AddToPlannerBody({
             type="button"
             variant="secondary"
             onClick={requestTranscript}
-            disabled={!transcriptSupported || transcribing}
-            aria-describedby={
-              !transcriptSupported
-                ? "planner-transcript-unsupported"
-                : undefined
-            }
+            disabled={transcribing}
           >
             {transcribing ? (
               <span className="inline-flex items-center gap-2">
@@ -354,17 +349,7 @@ function AddToPlannerBody({
               </span>
             )}
           </Button>
-          {!transcriptSupported && (
-            <span
-              id="planner-transcript-unsupported"
-              className="text-[10px] text-themed-dim"
-            >
-              Transcripts are only available for creator videos. The post's
-              script still auto-fills on Add when the video has a stored
-              transcript.
-            </span>
-          )}
-          {transcriptSupported && transcriptStatus && (
+          {transcriptStatus && (
             <span
               className="text-[10px] text-themed-dim"
               role="status"

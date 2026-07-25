@@ -7,16 +7,17 @@
  * inspiration picker's inline preview can transcribe a video with identical
  * behaviour (no duplicated polling logic).
  *
- * Backend contract (POST /api/transcribe { videoId }):
+ * Backend contract (POST /api/transcribe { videoId, referenceType }):
  *   200 { transcript }            → cache + return, done.
  *   202 { status: "processing" }  → a worker job is in flight; re-POST the
  *                                    same endpoint every 5s (idempotent jobId)
  *                                    until it returns 200 (~2 min ceiling).
  *   4xx/5xx { error }             → surface the error, stop.
  *
- * Transcription is only supported for PublicCreatorVideo — the route is wired
- * to that table; TrendVideo lacks the post-URL columns. `transcriptSupported`
- * reflects that so callers can disable the control with a visible reason.
+ * Transcription is supported for BOTH reference types — PublicCreatorVideo
+ * and TrendVideo both carry mediaUrl/postUrl/transcript columns, and the
+ * route dispatches on `referenceType` to the matching table (see
+ * lib/transcription.ts's loadReferenceVideoMedia/persistTranscript).
  *
  * Results are cached per (referenceType, referenceVideoId) in a module-level
  * Map so re-opening the viewer / re-previewing the same card doesn't
@@ -45,8 +46,6 @@ export interface ReferenceTranscriptState {
   readonly transcriptError: string | null;
   /** Progress / timeout helper line shown while a worker job is in flight. */
   readonly transcriptStatus: string | null;
-  /** False for TrendVideo (route only supports PublicCreatorVideo). */
-  readonly transcriptSupported: boolean;
   readonly requestTranscript: () => Promise<void>;
 }
 
@@ -92,10 +91,8 @@ export function useReferenceTranscript({
   // Tear down any scheduled poll on unmount (no leaked intervals).
   useEffect(() => cancelPolling, [cancelPolling]);
 
-  const transcriptSupported = referenceType === "PUBLIC_CREATOR_VIDEO";
-
   const requestTranscript = useCallback(async () => {
-    if (!transcriptSupported || transcribing) return;
+    if (transcribing) return;
     const key = cacheKey(referenceType, referenceVideoId);
     const cached = transcriptCache.get(key);
     if (cached) {
@@ -121,7 +118,7 @@ export function useReferenceTranscript({
         res = await fetch("/api/transcribe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ videoId: referenceVideoId }),
+          body: JSON.stringify({ videoId: referenceVideoId, referenceType }),
         });
       } catch (err) {
         if (!isCurrent()) return true;
@@ -183,20 +180,13 @@ export function useReferenceTranscript({
     };
 
     await runLoop(0);
-  }, [
-    transcriptSupported,
-    transcribing,
-    referenceType,
-    referenceVideoId,
-    cancelPolling,
-  ]);
+  }, [transcribing, referenceType, referenceVideoId, cancelPolling]);
 
   return {
     transcript,
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
     requestTranscript,
   };
 }

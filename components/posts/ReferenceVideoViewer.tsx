@@ -92,7 +92,6 @@ export function ReferenceVideoViewer({
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
     requestTranscript,
   } = useReferenceTranscript({ referenceType, referenceVideoId });
 
@@ -244,10 +243,7 @@ export function ReferenceVideoViewer({
               type="button"
               variant="secondary"
               onClick={handleGenerateTranscript}
-              disabled={!transcriptSupported || transcribing}
-              aria-describedby={
-                !transcriptSupported ? "transcript-unsupported" : undefined
-              }
+              disabled={transcribing}
             >
               {transcribing ? (
                 <span className="inline-flex items-center gap-2">
@@ -261,18 +257,7 @@ export function ReferenceVideoViewer({
                 </span>
               )}
             </Button>
-            {!transcriptSupported && (
-              // Visible helper text so the disabled reason is conveyed to
-              // keyboard users + AT (codex-review-6: a `title` attribute
-              // on a disabled button is unreachable).
-              <span
-                id="transcript-unsupported"
-                className="text-[10px] text-themed-dim"
-              >
-                Transcripts are only available for creator videos.
-              </span>
-            )}
-            {transcriptSupported && transcriptStatus && (
+            {transcriptStatus && (
               // Worker-job progress / timeout line shown while (or just after)
               // an async transcription poll is in flight. aria-live so AT users
               // hear the "this can take up to a minute" update.

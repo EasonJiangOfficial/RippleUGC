@@ -11,10 +11,15 @@
  * the suite is DB-free, network-free, and binary-free (runs in milliseconds).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ReferenceVideoType } from "@prisma/client";
 
 // ─── Prisma mock — hoisted so the import resolves to it ────────────────────
 const prismaMock = vi.hoisted(() => ({
   publicCreatorVideo: {
+    findUnique: vi.fn(),
+    update: vi.fn(),
+  },
+  trendVideo: {
     findUnique: vi.fn(),
     update: vi.fn(),
   },
@@ -135,6 +140,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.GROQ_API_KEY = "test-key";
   prismaMock.publicCreatorVideo.update.mockResolvedValue({});
+  prismaMock.trendVideo.update.mockResolvedValue({});
   // Restore the default execFile impl — clearAllMocks() resets call history
   // and return values but NOT a custom mockImplementation a prior test set,
   // so we re-point it at the `ytDlpBehavior`-driven default every test.
@@ -271,6 +277,86 @@ describe("transcribeFromMedia", () => {
     vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
 
     await expect(transcribeFromMedia("v1")).rejects.toThrow(/db write failed/i);
+  });
+
+  it("with no referenceType arg still reads/writes publicCreatorVideo (back-compat default)", async () => {
+    // Load-bearing default: existing single-arg callers (this test included)
+    // AND in-flight BullMQ jobs enqueued before this deploy carry job data
+    // with no `referenceType` field — both must keep hitting
+    // publicCreatorVideo, never trendVideo.
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://tiktok.com/@a/video/1",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    const result = await transcribeFromMedia("v1");
+
+    expect(result).toBe("hello world");
+    expect(prismaMock.publicCreatorVideo.findUnique).toHaveBeenCalledWith({
+      where: { id: "v1" },
+      select: { mediaUrl: true, postUrl: true, transcript: true },
+    });
+    expect(prismaMock.publicCreatorVideo.update).toHaveBeenCalledWith({
+      where: { id: "v1" },
+      data: { transcript: "hello world" },
+    });
+    expect(prismaMock.trendVideo.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.trendVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("with referenceType=TREND_VIDEO reads/writes trendVideo, never publicCreatorVideo", async () => {
+    prismaMock.trendVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/trend-clip.mp4",
+      postUrl: "https://tiktok.com/@b/video/2",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("trend transcript") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    const result = await transcribeFromMedia(
+      "t1",
+      ReferenceVideoType.TREND_VIDEO,
+    );
+
+    expect(result).toBe("trend transcript");
+    expect(prismaMock.trendVideo.findUnique).toHaveBeenCalledWith({
+      where: { id: "t1" },
+      select: { mediaUrl: true, postUrl: true, transcript: true },
+    });
+    expect(prismaMock.trendVideo.update).toHaveBeenCalledWith({
+      where: { id: "t1" },
+      data: { transcript: "trend transcript" },
+    });
+    expect(prismaMock.publicCreatorVideo.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits on a cached TrendVideo transcript (no download, no Groq call)", async () => {
+    prismaMock.trendVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/trend-clip.mp4",
+      postUrl: "https://tiktok.com/@b/video/2",
+      transcript: "already have this one",
+    });
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const result = await transcribeFromMedia(
+      "t1",
+      ReferenceVideoType.TREND_VIDEO,
+    );
+
+    expect(result).toBe("already have this one");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(execFileMock).not.toHaveBeenCalled();
+    expect(prismaMock.trendVideo.update).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.findUnique).not.toHaveBeenCalled();
   });
 });
 
