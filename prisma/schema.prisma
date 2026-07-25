@@ -2021,6 +2021,11 @@ model TranscriptCache {
   updatedAt  DateTime @updatedAt
 
   @@index([platform])
+  /// Lets invalidateCachedTranscriptsForSource (lib/inspiration/transcript-lookup.ts)
+  /// evict every cache row sourced from a batch of deleted rows in one
+  /// `deleteMany` — see prisma/migrations/20260725000000_transcript_cache_source_index
+  /// for why this ships as a plain (non-CONCURRENTLY) index.
+  @@index([sourceType, sourceId])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
