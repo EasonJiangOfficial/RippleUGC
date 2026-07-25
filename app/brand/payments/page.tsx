@@ -42,7 +42,7 @@ import {
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { describeMaturityHeldReason } from "@/lib/escrow/maturity-held-reason";
+import { MaturityHeldNotice } from "@/components/brand/MaturityHeldNotice";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import {
   PayNowModal,
@@ -2197,41 +2197,13 @@ export default function BrandCreatorPaymentsPage() {
                                   yet. An unrecorded/legacy reason renders as an
                                   explicit unknown rather than defaulting to
                                   either real cause. */}
-                              {cycle.maturitySettlement.status === "HELD" &&
-                                (() => {
-                                  const held = describeMaturityHeldReason(
-                                    cycle.maturitySettlement.heldReason,
-                                  );
-                                  return (
-                                    <>
-                                      <AlertOctagon
-                                        className={`w-3.5 h-3.5 shrink-0 ${
-                                          held.kind === "unknown"
-                                            ? "text-amber-500"
-                                            : "text-red-500"
-                                        }`}
-                                      />
-                                      <span className="text-themed-muted">
-                                        Maturity top-up of{" "}
-                                        <span className="font-semibold text-themed">
-                                          {fmtMoneyShort(
-                                            (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
-                                          )}
-                                        </span>{" "}
-                                        HELD —{" "}
-                                        <span className="font-medium text-themed">
-                                          {held.label}
-                                        </span>
-                                        . {held.action}
-                                        {held.requiresOperator && (
-                                          <span className="ml-1 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-red-500/10 text-red-600 dark:bg-red-400/10 dark:text-red-400">
-                                            Needs Ripple
-                                          </span>
-                                        )}
-                                      </span>
-                                    </>
-                                  );
-                                })()}
+                              {cycle.maturitySettlement.status === "HELD" && (
+                                <MaturityHeldNotice
+                                  totalDeltaCents={cycle.maturitySettlement.totalDeltaCents}
+                                  heldReason={cycle.maturitySettlement.heldReason}
+                                  formatMoney={fmtMoneyShort}
+                                />
+                              )}
                               {/* SETTLED never reads totalDeltaCents: that is the
                                   last wave's incremental remainder, which is 0 by
                                   construction on a settlement whose earlier waves

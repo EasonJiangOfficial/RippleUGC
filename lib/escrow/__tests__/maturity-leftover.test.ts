@@ -32,12 +32,12 @@ const { acquireEscrowAccountLock } = await import("@/lib/escrow/tx");
 async function seed(opts: {
   availableCents?: number;
   reservedCents?: number;
-  accountStatus?: string;
+  accountStatus?: "ACTIVE" | "FROZEN";
   settlementStatus: string;
   amountCents: number;
   consumedCents?: number;
   releasedCents?: number;
-  reservationStatus?: string;
+  reservationStatus?: "OPEN" | "CONSUMED" | "RELEASED";
   paymentStatuses?: string[];
 }) {
   const account = await fake.client.escrowAccount.create({
@@ -344,10 +344,48 @@ describe("releaseMaturityReservationLeftover", () => {
     expect(fake.accounts.get(account.id)!.reservedCents).toBe(600);
   });
 
-  it("PROVES the advisory lock is real: releasing without it is rejected", async () => {
-    // Guards against the fake-Prisma class of failure this repo already hit —
-    // a lock that is a silent no-op, so removing it leaves the suite green.
+  it("PROVES the release PRIMITIVE takes its own advisory lock (not just the wrapper's)", async () => {
+    // Guards against the fake-Prisma class of failure this repo already hit: a
+    // lock that is a silent no-op, so deleting it leaves the suite green.
+    //
+    // The subtlety that made an earlier version of this test worthless:
+    // `releaseMaturityReservationLeftover` ALSO takes the lock, so every test
+    // that goes through the wrapper stays green even if the primitive's own
+    // acquisition is deleted. This drives the PRIMITIVE directly, inside a
+    // transaction that has NOT pre-acquired anything — so the only lock that
+    // can be recorded is the one the primitive takes itself. With
+    // `setLockEnforcement(true)`, deleting that line makes
+    // `escrowAccount.updateMany` throw UnlockedEscrowWriteError and fails this
+    // test. (Verified by mutation: removing the lock kills this test.)
     const { account, settlementId } = await seed({
+      settlementStatus: "SETTLED",
+      amountCents: 600,
+      availableCents: 0,
+      reservedCents: 600,
+      paymentStatuses: ["FAILED"],
+    });
+
+    const scopesBefore = fake.txLockScopes.length;
+    await fake.client.$transaction(async (tx) =>
+      releaseEscrowMaturityReservationInTx(tx as never, {
+        settlementId,
+        amountCents: 600,
+        idempotencyKey: "primitive-own-lock",
+      }),
+    );
+
+    // The primitive acquired the account lock within THIS transaction's scope…
+    const scope = fake.txLockScopes[scopesBefore];
+    expect(scope).toContain(`escrow-account:${account.id}`);
+    // …BEFORE the bucket write, which enforcement would otherwise have refused.
+    expect(fake.accounts.get(account.id)!.reservedCents).toBe(0);
+    expect(fake.accounts.get(account.id)!.availableCents).toBe(600);
+  });
+
+  it("refuses a bucket write in a transaction where no lock was ever recorded", async () => {
+    // Complements the test above from the other direction: proves enforcement
+    // is genuinely armed in this suite, so a green run means something.
+    const { account } = await seed({
       settlementStatus: "SETTLED",
       amountCents: 600,
       availableCents: 0,
@@ -357,14 +395,13 @@ describe("releaseMaturityReservationLeftover", () => {
 
     await expect(
       fake.client.$transaction(async (tx) =>
-        // NOTE: no acquireEscrowAccountLock — the bucket write must be refused.
-        releaseEscrowMaturityReservationInTx(
-          { ...tx, $executeRaw: async () => 0 } as never,
-          { settlementId, amountCents: 600, idempotencyKey: "no-lock" },
-        ),
+        tx.escrowAccount.updateMany({
+          where: { id: account.id },
+          data: { availableCents: 999_999 },
+        }),
       ),
     ).rejects.toBeInstanceOf(UnlockedEscrowWriteError);
 
-    expect(fake.accounts.get(account.id)!.reservedCents).toBe(600);
+    expect(fake.accounts.get(account.id)!.availableCents).toBe(0);
   });
 });
