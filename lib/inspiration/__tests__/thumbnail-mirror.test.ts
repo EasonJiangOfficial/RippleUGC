@@ -92,6 +92,34 @@ describe("mirrorThumbnailToStorage", () => {
     expect(out.reason).toBeUndefined();
   });
 
+  it("fetches with a BROWSER-realistic User-Agent, never a bot-identifying one", async () => {
+    // REGRESSION GUARD — this is the documented root cause of an entire
+    // previous wave of blank tiles: the mirror used to send
+    // `Mozilla/5.0 (compatible; RippleUGC/1.0)`, Instagram's
+    // scontent.cdninstagram.com 403'd every fetch, the mirror silently fell
+    // back to the ephemeral url, and the row rotted within hours. The exact
+    // UA string may change; what must never change is that it does not
+    // announce itself as our service.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(imageResponse(new Uint8Array([1]), "image/jpeg"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mirrorThumbnailToStorage("k", "https://scontent.cdninstagram.com/a.jpg");
+
+    const init = fetchMock.mock.calls[0][1] as {
+      headers: Record<string, string>;
+    };
+    const ua = init.headers["User-Agent"];
+    expect(ua).toBeTruthy();
+    // Must not identify as a bot / our own service.
+    expect(ua).not.toMatch(/RippleUGC|compatible;|bot|crawler|spider/i);
+    // Must be the same iPhone Safari family the proven heal cores use
+    // (lib/inspiration/heal-thumbnail.ts, lib/platform-posts/thumbnail-heal.ts).
+    expect(ua).toMatch(/^Mozilla\/5\.0 \(iPhone;/);
+    expect(ua).toContain("AppleWebKit");
+  });
+
   it("uses a .png extension for png thumbnails", async () => {
     vi.stubGlobal(
       "fetch",
