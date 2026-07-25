@@ -369,6 +369,51 @@ describe("PATCH /api/admin/settings — wiseAllSendsEnabled emergency stop + pay
   });
 });
 
+// The PayPal emergency stop — the admin toggle brief this test covers. The switch
+// and the PATCH schema field already existed (added alongside the column); this
+// pins that an admin can actually flip it, mirroring the wiseAllSendsEnabled
+// coverage above so both kill switches are proven the same way.
+describe("PATCH /api/admin/settings — paypalAllSendsEnabled emergency stop", () => {
+  it("admin flips the emergency stop OFF → persisted on both branches + cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ paypalAllSendsEnabled: false }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.paypalAllSendsEnabled).toBe(false);
+    expect(upsert.mock.calls[0][0].create.paypalAllSendsEnabled).toBe(false);
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+    const json = await res.json();
+    expect(json.paypalAllSendsEnabled).toBe(false);
+  });
+
+  it("admin flips the emergency stop back ON → persisted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ paypalAllSendsEnabled: true }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.paypalAllSendsEnabled).toBe(true);
+  });
+
+  it("rejects a non-boolean emergency stop → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ paypalAllSendsEnabled: "off" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("non-admin can NOT edit the PayPal emergency stop → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(patchReq({ paypalAllSendsEnabled: false }), undefined);
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves the PayPal switch untouched when omitted (can never clobber an engaged stop)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
+    expect(res.status).toBe(200);
+    expect("paypalAllSendsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});
+
 // Pay stack 3 (cycle payout maturity window): the "View tracking" settings group
 // gained a platform-default toggle (cyclePayoutMode) + days input (maturityWindowDays)
 // a campaign inherits when it has no override of its own (lib/pay-cycle-maturity.ts).
