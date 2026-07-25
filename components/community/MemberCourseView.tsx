@@ -590,7 +590,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
           the same transition perceptible to a screen reader, and the button is
           focused on the false→true edge (see the effect above). */}
       {!finished && (
-        <div className="sticky bottom-0 z-10 -mx-4 mt-5 border-t border-themed surface-card px-4 py-3 sm:-mx-6 sm:px-6">
+        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 mt-5 rounded-none border-x-0 border-b-0 border-t border-themed surface-card px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6">
           <div role="status" aria-live="polite">
             {canFinish ? (
               <button

@@ -402,3 +402,45 @@ describe("RoadmapBuilderPage · multi-lesson picker", () => {
     expect((createCall.body as { lessonIds: string[] }).lessonIds).toEqual(["l2"]);
   });
 });
+
+describe("RoadmapBuilderPage · destructive step delete is confirmed", () => {
+  // Regression guard for a real defect shipped mid-review: the Edit and Delete
+  // controls were enlarged to 44x44 using SYMMETRIC negative margins (`-m-4 p-4`)
+  // on two HORIZONTALLY ADJACENT siblings, so their boxes overlapped by ~28px and
+  // Delete — later in DOM order — won the hit test across the whole pencil glyph.
+  // Tapping "Edit step" therefore deleted the step outright.
+  //
+  // The overlap itself is a LAYOUT bug and cannot be reproduced in jsdom (no
+  // layout engine), so it is covered visually rather than here. What IS covered
+  // here is the second half of the fix: the delete is no longer unconfirmed, so
+  // even a mis-hit cannot destroy a step and its linked-lesson rows silently.
+  const steps = [
+    {
+      id: "s1", kind: "TODO", title: "Post your intro", description: null,
+      week: 1, sortOrder: 0, startDayOffset: null, dueDayOffset: 2,
+      notifyTeamOnComplete: false, lessons: [], fields: [], moduleId: null,
+    },
+  ];
+
+  it("cancelling the confirm does NOT issue a DELETE; accepting it does", async () => {
+    const log: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", fetchRouter({ steps, lessons: [], log }));
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    render(<RoadmapBuilderPage />);
+    await waitFor(() => expect(screen.getByText("Post your intro")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText("Delete step"));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+    expect(log.filter((r) => r.method === "DELETE")).toHaveLength(0);
+
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByLabelText("Delete step"));
+    await waitFor(() =>
+      expect(log.filter((r) => r.method === "DELETE").map((r) => r.url)).toEqual([
+        "/api/community/roadmap/steps/s1",
+      ]),
+    );
+    confirmSpy.mockRestore();
+  });
+});

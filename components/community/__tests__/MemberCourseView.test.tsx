@@ -353,10 +353,10 @@ describe("MemberCourseView — Finish reachability + single-submit guard (round-
 
     render(<MemberCourseView communityId="community-1" />);
 
+    const btn = await screen.findByRole("button", { name: /finish/i });
     // Exactly one Finish control exists in the DOM at any time.
     expect(screen.getAllByRole("button", { name: /finish/i })).toHaveLength(1);
 
-    const btn = await screen.findByRole("button", { name: /finish/i });
     fireEvent.click(btn);
     fireEvent.click(btn);
     fireEvent.click(btn);

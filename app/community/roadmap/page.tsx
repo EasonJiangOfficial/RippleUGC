@@ -266,7 +266,7 @@ function StepDragPreview({ step }: { step: Step }) {
       <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
       <div className="min-w-0 flex-1">
         <span className="text-sm text-themed">{step.title}</span>
-        <span className="ml-2 text-xs text-themed-dim">
+        <span className="ml-2 text-xs text-themed-muted">
           {step.kind === "LESSON" ? "🎬 lesson" : step.kind === "MODULE" ? "📦 module" : "✓ to‑do"}
         </span>
       </div>
@@ -558,7 +558,7 @@ export default function RoadmapBuilderPage() {
               aria-label="Start day in week"
               className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
             />
-            <span className="text-xs text-themed-dim">–</span>
+            <span className="text-xs text-themed-muted">–</span>
             <input
               type="number"
               min={1}
@@ -807,7 +807,7 @@ function WeekSection({
               setDraft(title ?? "");
               setEditing(true);
             }}
-            className="text-xs text-themed-dim hover:text-themed"
+            className="text-xs text-themed-muted hover:text-themed"
             title="Name this week"
           >
             {title ? `· ${title}` : "· name week"}
@@ -821,7 +821,7 @@ function WeekSection({
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-themed-dim">No steps in this week yet.</p>
+        <p className="text-xs text-themed-muted">No steps in this week yet.</p>
       )}
     </section>
   );
@@ -1138,7 +1138,7 @@ function StepRow({
       {dragHandle}
       <button onClick={() => setEditing(true)} className="min-w-0 flex-1 text-left" title="Edit step">
         <span className="text-sm text-themed hover:underline">{step.title}</span>
-        <span className="ml-2 text-xs text-themed-dim">
+        <span className="ml-2 text-xs text-themed-muted">
           {step.kind === "LESSON"
             ? "🎬 lesson"
             : step.kind === "MODULE"
@@ -1156,7 +1156,7 @@ function StepRow({
           </span>
         )}
         {step.fields && step.fields.length > 0 && (
-          <span className="ml-2 text-xs text-themed-dim">
+          <span className="ml-2 text-xs text-themed-muted">
             · {step.fields.length} field{step.fields.length === 1 ? "" : "s"}
           </span>
         )}
@@ -1169,22 +1169,30 @@ function StepRow({
           </span>
         )}
       </button>
-      <div className="flex shrink-0 items-center gap-1">
-        {/* -m-4 + p-4 enlarge each real tap target to 44×44+ (14px icon +
-            32px padding) without growing the visible row. */}
+      <div className="-my-2 flex shrink-0 items-center">
+        {/* 44x44 tap targets built from min-w/min-h, NOT from symmetric
+            negative margins. `-m-4 p-4` on two HORIZONTALLY ADJACENT siblings
+            made their boxes overlap by ~28px, and Delete (later in DOM order)
+            won the hit test across the entire pencil glyph — so tapping Edit
+            silently deleted the step. Vertical -my-2 keeps the row's visual
+            height unchanged; horizontal space is real, never borrowed. */}
         <button
           onClick={() => setEditing(true)}
-          className="-m-4 rounded p-4 text-themed-dim hover:text-themed"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-themed-muted hover:text-themed"
           aria-label="Edit step"
         >
           <Pencil className="h-3.5 w-3.5" />
         </button>
         <button
           onClick={async () => {
+            // Destructive and unrecoverable (the step's linked-lesson rows
+            // cascade with it). Every sibling delete in the course/roadmap
+            // builders confirms first; this one did not.
+            if (!confirm(`Delete the step "${step.title}"?`)) return;
             await api(`/api/community/roadmap/steps/${step.id}`, "DELETE");
             onChange();
           }}
-          className="-m-4 rounded p-4 text-red-400/60 hover:text-red-400"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-red-400/70 hover:text-red-400"
           aria-label="Delete step"
         >
           <Trash2 className="h-3.5 w-3.5" />
