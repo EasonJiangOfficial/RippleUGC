@@ -84,6 +84,27 @@
  *   unEnrichable + reason +     Cleared as a SET when any row is enrichable.
  *     unEnrichableCheckedAt     A false unEnrichable permanently hides the row.
  *   caption                     Taken when the survivor's is null.
+ *   thumbnailDeadAt + reason +  NULL (with its 3 companion fields) if ANY row
+ *     confirmedCount +          in the group is currently alive
+ *     lastAttemptAt             (thumbnailDeadAt === null) — same "liveness
+ *                               wins" treatment as retiredAt/asrDeferredUntil/
+ *                               unEnrichable above. Ported from
+ *                               scripts/dedupe-trend-videos.ts (#1066), which
+ *                               added this rule for TrendVideo's copy of the
+ *                               identical column quartet and flagged its
+ *                               absence here as a gap. This script's one and
+ *                               only production --apply run (2026-07-2x:
+ *                               5,672 groups merged, 5,916 rows deleted, 0
+ *                               failures) predates this rule, so nothing was
+ *                               retroactively fixed by adding it — it only
+ *                               changes the plan for groups merged from here
+ *                               on (a future re-run, or the remaining
+ *                               never-duplicated rows). Worst case without
+ *                               this rule: a survivor keeps a stale dead-mark
+ *                               a sibling row had already disproven, which the
+ *                               normal heal path (lib/inspiration/thumbnail-
+ *                               dead-state.ts) clears on its own soon after —
+ *                               never data loss or corruption.
  *
  * ── INBOUND REFERENCES ────────────────────────────────────────────────────
  * Two tables point at PublicCreatorVideo.id by convention, with NO foreign key
@@ -116,6 +137,10 @@ const ROW_SELECT = {
   caption: true,
   thumbnailUrl: true,
   thumbnailMirroredAt: true,
+  thumbnailDeadAt: true,
+  thumbnailDeadReason: true,
+  thumbnailDeadConfirmedCount: true,
+  thumbnailDeadLastAttemptAt: true,
   mediaUrl: true,
   mirroredVideoKey: true,
   mirroredVideoAt: true,
@@ -137,7 +162,7 @@ const ROW_SELECT = {
   createdAt: true,
 } as const;
 
-type Row = Prisma.PublicCreatorVideoGetPayload<{ select: typeof ROW_SELECT }>;
+export type Row = Prisma.PublicCreatorVideoGetPayload<{ select: typeof ROW_SELECT }>;
 
 /** Non-null max helper (dates). */
 function maxDate(a: Date | null, b: Date | null): Date | null {
@@ -146,7 +171,7 @@ function maxDate(a: Date | null, b: Date | null): Date | null {
   return a > b ? a : b;
 }
 
-interface GroupPlan {
+export interface GroupPlan {
   creatorId: string;
   shortcode: string;
   canonicalId: string;
@@ -159,6 +184,196 @@ interface GroupPlan {
   salvagedFields: string[];
   /** Loser ids whose embedding should be copied (survivor has none). */
   embeddingDonorId: string | null;
+}
+
+/**
+ * Pure planning function for one duplicate-shortcode group — no I/O, no
+ * Prisma calls. Extracted (mirroring scripts/dedupe-trend-videos.ts's own
+ * `buildGroupPlan`) so the survivor-selection and salvage rules, including
+ * the thumbnailDeadAt liveness-wins rule below, can be exercised directly
+ * against synthetic fixtures (see
+ * scripts/__tests__/dedupe-public-creator-videos-plan.test.ts) without
+ * touching the database.
+ */
+export function buildGroupPlan(
+  creatorId: string,
+  shortcode: string,
+  g: Row[],
+  withEmbedding: Set<string>,
+): GroupPlan {
+  const canonicalId = igShortcodeToPk(shortcode)!;
+
+  const byCreatedAt = [...g].sort(
+    (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+  );
+  const canonicalHolder = byCreatedAt.find(
+    (r) => r.platformVideoId === canonicalId,
+  );
+  const survivor = canonicalHolder ?? byCreatedAt[0];
+  const losers = g.filter((r) => r.id !== survivor.id);
+
+  const salvage: Prisma.PublicCreatorVideoUpdateInput = {};
+  const salvagedFields: string[] = [];
+  const note = (f: string) => salvagedFields.push(f);
+
+  // Scalars where "any non-null loser value wins if survivor is null".
+  if (!survivor.transcript) {
+    const donor = losers.find((l) => l.transcript);
+    if (donor) {
+      salvage.transcript = donor.transcript;
+      note("transcript");
+    }
+  }
+  if (!survivor.mediaUrl) {
+    const donor = losers.find((l) => l.mediaUrl);
+    if (donor) {
+      salvage.mediaUrl = donor.mediaUrl;
+      note("mediaUrl");
+    }
+  }
+  if (!survivor.caption) {
+    const donor = losers.find((l) => l.caption);
+    if (donor) {
+      salvage.caption = donor.caption;
+      note("caption");
+    }
+  }
+
+  // Thumbnail: URL + durability stamp move together or not at all.
+  if (!survivor.thumbnailMirroredAt) {
+    const donor = losers.find((l) => l.thumbnailMirroredAt && l.thumbnailUrl);
+    if (donor) {
+      salvage.thumbnailUrl = donor.thumbnailUrl;
+      salvage.thumbnailMirroredAt = donor.thumbnailMirroredAt;
+      note("thumbnailUrl+thumbnailMirroredAt");
+    } else if (!survivor.thumbnailUrl) {
+      const any = losers.find((l) => l.thumbnailUrl);
+      if (any) {
+        salvage.thumbnailUrl = any.thumbnailUrl;
+        note("thumbnailUrl");
+      }
+    }
+  }
+
+  // S3 video mirror: key + timestamp move together. Dropping the key
+  // orphans the object in the bucket.
+  if (!survivor.mirroredVideoKey) {
+    const donor = losers.find((l) => l.mirroredVideoKey);
+    if (donor) {
+      salvage.mirroredVideoKey = donor.mirroredVideoKey;
+      salvage.mirroredVideoAt = donor.mirroredVideoAt;
+      note("mirroredVideoKey+mirroredVideoAt");
+    }
+  }
+
+  // Enrichment moves as a set (hook/format/enrichedAt + embedding below).
+  let embeddingDonorId: string | null = null;
+  if (!survivor.enrichedAt) {
+    const donor = losers.find((l) => l.enrichedAt);
+    if (donor) {
+      salvage.hook = donor.hook;
+      salvage.format = donor.format;
+      salvage.enrichedAt = donor.enrichedAt;
+      note("hook+format+enrichedAt");
+    }
+  }
+  if (!withEmbedding.has(survivor.id)) {
+    const donor =
+      losers.find((l) => withEmbedding.has(l.id) && l.enrichedAt) ??
+      losers.find((l) => withEmbedding.has(l.id));
+    if (donor) {
+      embeddingDonorId = donor.id;
+      note("embedding");
+    }
+  }
+
+  // Counters: MAX across the group.
+  const maxView = Math.max(...g.map((r) => r.viewCount));
+  const maxLike = Math.max(...g.map((r) => r.likeCount));
+  const maxComment = Math.max(...g.map((r) => r.commentCount));
+  if (maxView > survivor.viewCount) {
+    salvage.viewCount = maxView;
+    note("viewCount");
+  }
+  if (maxLike > survivor.likeCount) {
+    salvage.likeCount = maxLike;
+    note("likeCount");
+  }
+  if (maxComment > survivor.commentCount) {
+    salvage.commentCount = maxComment;
+    note("commentCount");
+  }
+
+  // Earliest discovery wins.
+  const minCreated = g.reduce(
+    (m, r) => (r.createdAt < m ? r.createdAt : m),
+    survivor.createdAt,
+  );
+  if (minCreated < survivor.createdAt) {
+    salvage.createdAt = minCreated;
+    note("createdAt");
+  }
+
+  // Most recent refresh / mirror attempt wins.
+  const maxSync = g.reduce<Date | null>(
+    (m, r) => maxDate(m, r.lastMetricSyncAt),
+    null,
+  );
+  if (maxSync && (!survivor.lastMetricSyncAt || maxSync > survivor.lastMetricSyncAt)) {
+    salvage.lastMetricSyncAt = maxSync;
+    note("lastMetricSyncAt");
+  }
+  const maxAttempt = g.reduce<Date | null>(
+    (m, r) => maxDate(m, r.videoMirrorAttemptedAt),
+    null,
+  );
+  if (
+    maxAttempt &&
+    (!survivor.videoMirrorAttemptedAt || maxAttempt > survivor.videoMirrorAttemptedAt)
+  ) {
+    salvage.videoMirrorAttemptedAt = maxAttempt;
+    note("videoMirrorAttemptedAt");
+  }
+
+  // Liveness: if ANY copy is active/enrichable/alive, the merged row is too.
+  if (survivor.retiredAt && g.some((r) => r.retiredAt === null)) {
+    salvage.retiredAt = null;
+    note("retiredAt→null");
+  }
+  if (survivor.asrDeferredUntil && g.some((r) => r.asrDeferredUntil === null)) {
+    salvage.asrDeferredUntil = null;
+    note("asrDeferredUntil→null");
+  }
+  if (survivor.unEnrichable && g.some((r) => !r.unEnrichable)) {
+    salvage.unEnrichable = false;
+    salvage.unEnrichableReason = null;
+    salvage.unEnrichableCheckedAt = null;
+    note("unEnrichable→false");
+  }
+  // Ported from scripts/dedupe-trend-videos.ts (#1066) — this quartet exists
+  // on PublicCreatorVideo too but was missed the first time this script was
+  // written; see this file's module docstring for the "salvage this on a
+  // future re-run" rationale (the already-applied production run predates
+  // this rule, so it never had anything to clear).
+  if (survivor.thumbnailDeadAt && g.some((r) => r.thumbnailDeadAt === null)) {
+    salvage.thumbnailDeadAt = null;
+    salvage.thumbnailDeadReason = null;
+    salvage.thumbnailDeadConfirmedCount = 0;
+    salvage.thumbnailDeadLastAttemptAt = null;
+    note("thumbnailDeadAt→null");
+  }
+
+  return {
+    creatorId,
+    shortcode,
+    canonicalId,
+    survivor,
+    losers,
+    rewriteId: survivor.platformVideoId !== canonicalId,
+    salvage,
+    salvagedFields,
+    embeddingDonorId,
+  };
 }
 
 async function main(): Promise<void> {
@@ -223,171 +438,10 @@ async function main(): Promise<void> {
   );
 
   // ── Build the plan ───────────────────────────────────────────────────────
-  const plans: GroupPlan[] = [];
-  for (const [key, g] of dupKeys) {
+  const plans: GroupPlan[] = dupKeys.map(([key, g]) => {
     const [creatorId, shortcode] = key.split(" ");
-    const canonicalId = igShortcodeToPk(shortcode)!;
-
-    const byCreatedAt = [...g].sort(
-      (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
-    );
-    const canonicalHolder = byCreatedAt.find(
-      (r) => r.platformVideoId === canonicalId,
-    );
-    const survivor = canonicalHolder ?? byCreatedAt[0];
-    const losers = g.filter((r) => r.id !== survivor.id);
-
-    const salvage: Prisma.PublicCreatorVideoUpdateInput = {};
-    const salvagedFields: string[] = [];
-    const note = (f: string) => salvagedFields.push(f);
-
-    // Scalars where "any non-null loser value wins if survivor is null".
-    if (!survivor.transcript) {
-      const donor = losers.find((l) => l.transcript);
-      if (donor) {
-        salvage.transcript = donor.transcript;
-        note("transcript");
-      }
-    }
-    if (!survivor.mediaUrl) {
-      const donor = losers.find((l) => l.mediaUrl);
-      if (donor) {
-        salvage.mediaUrl = donor.mediaUrl;
-        note("mediaUrl");
-      }
-    }
-    if (!survivor.caption) {
-      const donor = losers.find((l) => l.caption);
-      if (donor) {
-        salvage.caption = donor.caption;
-        note("caption");
-      }
-    }
-
-    // Thumbnail: URL + durability stamp move together or not at all.
-    if (!survivor.thumbnailMirroredAt) {
-      const donor = losers.find((l) => l.thumbnailMirroredAt && l.thumbnailUrl);
-      if (donor) {
-        salvage.thumbnailUrl = donor.thumbnailUrl;
-        salvage.thumbnailMirroredAt = donor.thumbnailMirroredAt;
-        note("thumbnailUrl+thumbnailMirroredAt");
-      } else if (!survivor.thumbnailUrl) {
-        const any = losers.find((l) => l.thumbnailUrl);
-        if (any) {
-          salvage.thumbnailUrl = any.thumbnailUrl;
-          note("thumbnailUrl");
-        }
-      }
-    }
-
-    // S3 video mirror: key + timestamp move together. Dropping the key
-    // orphans the object in the bucket.
-    if (!survivor.mirroredVideoKey) {
-      const donor = losers.find((l) => l.mirroredVideoKey);
-      if (donor) {
-        salvage.mirroredVideoKey = donor.mirroredVideoKey;
-        salvage.mirroredVideoAt = donor.mirroredVideoAt;
-        note("mirroredVideoKey+mirroredVideoAt");
-      }
-    }
-
-    // Enrichment moves as a set (hook/format/enrichedAt + embedding below).
-    let embeddingDonorId: string | null = null;
-    if (!survivor.enrichedAt) {
-      const donor = losers.find((l) => l.enrichedAt);
-      if (donor) {
-        salvage.hook = donor.hook;
-        salvage.format = donor.format;
-        salvage.enrichedAt = donor.enrichedAt;
-        note("hook+format+enrichedAt");
-      }
-    }
-    if (!withEmbedding.has(survivor.id)) {
-      const donor =
-        losers.find((l) => withEmbedding.has(l.id) && l.enrichedAt) ??
-        losers.find((l) => withEmbedding.has(l.id));
-      if (donor) {
-        embeddingDonorId = donor.id;
-        note("embedding");
-      }
-    }
-
-    // Counters: MAX across the group.
-    const maxView = Math.max(...g.map((r) => r.viewCount));
-    const maxLike = Math.max(...g.map((r) => r.likeCount));
-    const maxComment = Math.max(...g.map((r) => r.commentCount));
-    if (maxView > survivor.viewCount) {
-      salvage.viewCount = maxView;
-      note("viewCount");
-    }
-    if (maxLike > survivor.likeCount) {
-      salvage.likeCount = maxLike;
-      note("likeCount");
-    }
-    if (maxComment > survivor.commentCount) {
-      salvage.commentCount = maxComment;
-      note("commentCount");
-    }
-
-    // Earliest discovery wins.
-    const minCreated = g.reduce(
-      (m, r) => (r.createdAt < m ? r.createdAt : m),
-      survivor.createdAt,
-    );
-    if (minCreated < survivor.createdAt) {
-      salvage.createdAt = minCreated;
-      note("createdAt");
-    }
-
-    // Most recent refresh / mirror attempt wins.
-    const maxSync = g.reduce<Date | null>(
-      (m, r) => maxDate(m, r.lastMetricSyncAt),
-      null,
-    );
-    if (maxSync && (!survivor.lastMetricSyncAt || maxSync > survivor.lastMetricSyncAt)) {
-      salvage.lastMetricSyncAt = maxSync;
-      note("lastMetricSyncAt");
-    }
-    const maxAttempt = g.reduce<Date | null>(
-      (m, r) => maxDate(m, r.videoMirrorAttemptedAt),
-      null,
-    );
-    if (
-      maxAttempt &&
-      (!survivor.videoMirrorAttemptedAt || maxAttempt > survivor.videoMirrorAttemptedAt)
-    ) {
-      salvage.videoMirrorAttemptedAt = maxAttempt;
-      note("videoMirrorAttemptedAt");
-    }
-
-    // Liveness: if ANY copy is active/enrichable, the merged row is too.
-    if (survivor.retiredAt && g.some((r) => r.retiredAt === null)) {
-      salvage.retiredAt = null;
-      note("retiredAt→null");
-    }
-    if (survivor.asrDeferredUntil && g.some((r) => r.asrDeferredUntil === null)) {
-      salvage.asrDeferredUntil = null;
-      note("asrDeferredUntil→null");
-    }
-    if (survivor.unEnrichable && g.some((r) => !r.unEnrichable)) {
-      salvage.unEnrichable = false;
-      salvage.unEnrichableReason = null;
-      salvage.unEnrichableCheckedAt = null;
-      note("unEnrichable→false");
-    }
-
-    plans.push({
-      creatorId,
-      shortcode,
-      canonicalId,
-      survivor,
-      losers,
-      rewriteId: survivor.platformVideoId !== canonicalId,
-      salvage,
-      salvagedFields,
-      embeddingDonorId,
-    });
-  }
+    return buildGroupPlan(creatorId, shortcode, g, withEmbedding);
+  });
 
   const selected = limit ? plans.slice(0, limit) : plans;
 
