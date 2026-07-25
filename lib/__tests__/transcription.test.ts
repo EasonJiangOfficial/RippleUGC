@@ -59,6 +59,13 @@ const prismaMock = vi.hoisted(() => ({
     findUnique: vi.fn(),
     update: vi.fn(),
   },
+  // Real requestGroqTranscription (unmocked in this file) calls meterUsage
+  // whenever a test's groqResponse() includes a `duration` — meterUsage is
+  // fail-open (catches its own errors) so an unmocked usageMonthly wouldn't
+  // crash a test, but mocking it keeps the run free of caught-error noise.
+  usageMonthly: {
+    upsert: vi.fn().mockResolvedValue({}),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
@@ -160,13 +167,18 @@ function streamingMediaResponse(
   } as unknown as Response;
 }
 
-/** A successful Groq Whisper transcription response. */
-function groqResponse(text: string): Response {
+/**
+ * A successful Groq Whisper transcription response. `duration` mirrors
+ * Groq's `verbose_json` top-level field (audio length in seconds); omit it
+ * to exercise the "Groq reported no usable duration" fallback path.
+ */
+function groqResponse(text: string, duration?: number): Response {
+  const body = duration === undefined ? { text } : { text, duration };
   return {
     ok: true,
     status: 200,
-    json: async () => ({ text }),
-    text: async () => JSON.stringify({ text }),
+    json: async () => body,
+    text: async () => JSON.stringify(body),
     headers: { get: () => "application/json" },
   } as unknown as Response;
 }
@@ -595,19 +607,42 @@ describe("transcribeFromMedia — ASR daily budget gate", () => {
     expect(reserveTranscriptionBudgetMock).toHaveBeenCalledTimes(1);
   });
 
-  it("reconciles the reservation to NOMINAL_ASR_SEC on success", async () => {
+  it("falls back to reconciling NOMINAL_ASR_SEC when Groq omits a usable duration", async () => {
     prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
       mediaUrl: "https://cdn/clip.mp4",
       postUrl: "https://www.instagram.com/reel/ABC123/",
       transcript: null,
     });
     const fetchSpy = vi.fn(async (url: string) =>
+      // No `duration` field — Groq omitted it.
       url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
     );
     vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
 
     await transcribeFromMedia("v1");
     expect(budgetReconcileMock).toHaveBeenCalledTimes(1);
+    expect(budgetReconcileMock).toHaveBeenCalledWith(60); // NOMINAL_ASR_SEC
+    expect(budgetReleaseMock).not.toHaveBeenCalled();
+  });
+
+  it("F5: reconciles to Groq's REAL reported duration, not the nominal placeholder", async () => {
+    // A 3-minute (180s) clip — reconciling to NOMINAL_ASR_SEC (60) regardless
+    // of real length is exactly the bug this fixes: a queue of long videos
+    // would each book only 1 nominal minute, spending ~3x the intended daily
+    // ceiling in real ASR time while the meter shows it as on-budget.
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world", 180) : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    await transcribeFromMedia("v1");
+    expect(budgetReconcileMock).toHaveBeenCalledWith(180);
+    expect(budgetReconcileMock).not.toHaveBeenCalledWith(60);
     expect(budgetReleaseMock).not.toHaveBeenCalled();
   });
 

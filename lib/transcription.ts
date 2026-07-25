@@ -170,7 +170,9 @@ export async function downloadMediaBytes(
 }
 
 /**
- * Send video bytes to Groq's Whisper API and return the transcript text.
+ * Send video bytes to Groq's Whisper API and return the transcript text PLUS
+ * the audio length Groq reports for it (see
+ * {@link GroqTranscriptionResult} in lib/groq-transcription.ts).
  *
  * Thin file-upload wrapper over the shared low-level caller in
  * lib/groq-transcription.ts (the URL-input path in
@@ -186,17 +188,40 @@ export async function downloadMediaBytes(
  * Throws on a missing API key, a non-ok Groq response, or an empty
  * transcript so callers can surface a clear failure (route → 5xx/422,
  * worker → BullMQ retry + alert).
+ *
+ * Use this (not the plain-text {@link transcribeBufferWithGroq}) whenever the
+ * caller needs to reconcile the ASR daily budget reservation to Groq's REAL
+ * reported duration instead of the nominal placeholder — see
+ * lib/inspiration/asr-budget.ts's `reconcile`.
  */
-export async function transcribeBufferWithGroq(
+export async function transcribeBufferWithGroqDetailed(
   videoBuffer: ArrayBuffer,
   attributionReason: string = "public-creator-transcription",
-): Promise<string> {
-  const { text } = await requestGroqTranscription(
+): Promise<{ text: string; durationSec: number | null }> {
+  return requestGroqTranscription(
     {
       file: new Blob([videoBuffer], { type: "video/mp4" }),
       filename: "video.mp4",
     },
     { attributionReason },
+  );
+}
+
+/**
+ * Text-only convenience wrapper over {@link transcribeBufferWithGroqDetailed}
+ * — a thin delegate kept so the existing tested contract (a plain
+ * `Promise<string>`) and every current caller that only wants the transcript
+ * text keep working unchanged. Callers that need to reconcile the ASR daily
+ * budget to Groq's REAL reported duration should use
+ * {@link transcribeBufferWithGroqDetailed} directly instead.
+ */
+export async function transcribeBufferWithGroq(
+  videoBuffer: ArrayBuffer,
+  attributionReason: string = "public-creator-transcription",
+): Promise<string> {
+  const { text } = await transcribeBufferWithGroqDetailed(
+    videoBuffer,
+    attributionReason,
   );
   return text;
 }
@@ -361,11 +386,12 @@ export async function transcribeFromMedia(
   const reservation = await reserveTranscriptionBudget();
 
   let transcript: string;
+  let durationSec: number | null;
   try {
-    transcript = await transcribeBufferWithGroq(
+    ({ text: transcript, durationSec } = await transcribeBufferWithGroqDetailed(
       videoBuffer,
       attributionReasonForReferenceType(referenceType),
-    );
+    ));
   } catch (err) {
     // Genuine ASR failure (not a budget denial — that throw happens above,
     // before this try block) — refund the reservation, nothing was
@@ -374,11 +400,17 @@ export async function transcribeFromMedia(
     throw err;
   }
 
-  // transcribeBufferWithGroq's tested contract returns only the transcript
-  // text (no duration) — reconcile to the reserved nominal seconds rather
-  // than fabricating a "real" duration we don't have (mirrors
-  // asr-budget.ts's own documented fallback for an unknown duration).
-  await reservation.reconcile(NOMINAL_ASR_SEC);
+  // Reconcile to Groq's REAL reported duration (F5) — the whole point of the
+  // reserve→reconcile lifecycle is metering ACTUAL minutes, not a flat
+  // nominal figure per call. A missing/non-positive duration (Groq omitted
+  // it) falls back to the reserved nominal seconds rather than fabricating a
+  // "real" duration we don't have (mirrors asr-budget.ts's own documented
+  // fallback for an unknown duration).
+  const actualSec =
+    typeof durationSec === "number" && durationSec > 0
+      ? durationSec
+      : NOMINAL_ASR_SEC;
+  await reservation.reconcile(actualSec);
 
   // Persist the transcript so future polls short-circuit. This is NOT
   // best-effort: the polling client only ever reads the transcript back from

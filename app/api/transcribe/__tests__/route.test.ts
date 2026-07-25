@@ -30,7 +30,7 @@ const {
   loadReferenceVideoMediaMock,
   persistTranscriptMock,
   downloadMediaBytesMock,
-  transcribeBufferWithGroqMock,
+  transcribeBufferWithGroqDetailedMock,
   findCachedTranscriptMock,
   saveCachedTranscriptMock,
   reserveTranscriptionBudgetMock,
@@ -44,7 +44,7 @@ const {
   loadReferenceVideoMediaMock: vi.fn(),
   persistTranscriptMock: vi.fn(),
   downloadMediaBytesMock: vi.fn(),
-  transcribeBufferWithGroqMock: vi.fn(),
+  transcribeBufferWithGroqDetailedMock: vi.fn(),
   findCachedTranscriptMock: vi.fn(),
   saveCachedTranscriptMock: vi.fn(),
   reserveTranscriptionBudgetMock: vi.fn(),
@@ -71,7 +71,7 @@ vi.mock("@/lib/transcription", async () => {
     loadReferenceVideoMedia: loadReferenceVideoMediaMock,
     persistTranscript: persistTranscriptMock,
     downloadMediaBytes: downloadMediaBytesMock,
-    transcribeBufferWithGroq: transcribeBufferWithGroqMock,
+    transcribeBufferWithGroqDetailed: transcribeBufferWithGroqDetailedMock,
   };
 });
 vi.mock("@/lib/inspiration/transcript-lookup", () => ({
@@ -115,7 +115,10 @@ beforeEach(() => {
   findCachedTranscriptMock.mockResolvedValue(null);
   saveCachedTranscriptMock.mockResolvedValue(undefined);
   downloadMediaBytesMock.mockResolvedValue(new ArrayBuffer(8));
-  transcribeBufferWithGroqMock.mockResolvedValue("fresh transcript");
+  transcribeBufferWithGroqDetailedMock.mockResolvedValue({
+    text: "fresh transcript",
+    durationSec: 30,
+  });
   persistTranscriptMock.mockResolvedValue(undefined);
   releaseMock.mockResolvedValue(undefined);
   reconcileMock.mockResolvedValue(undefined);
@@ -139,7 +142,7 @@ describe("POST /api/transcribe — cross-table cache ordering", () => {
     const json = await res.json();
     expect(json).toEqual({ transcript: "cached elsewhere" });
 
-    expect(transcribeBufferWithGroqMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
     expect(transcribeQueueGetJobMock).not.toHaveBeenCalled();
     expect(checkRateLimitMock).not.toHaveBeenCalled();
     expect(reserveTranscriptionBudgetMock).not.toHaveBeenCalled();
@@ -166,7 +169,7 @@ describe("POST /api/transcribe — rate limit vs budget: distinct codes", () => 
     const json = await res.json();
     expect(json.code).toBe("rate_limited");
     expect(reserveTranscriptionBudgetMock).not.toHaveBeenCalled();
-    expect(transcribeBufferWithGroqMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
   });
 
   it("the ASR budget 429 carries code: asr_budget_exhausted + retryAt, and is NOT the rate-limit shape", async () => {
@@ -183,7 +186,7 @@ describe("POST /api/transcribe — rate limit vs budget: distinct codes", () => 
     expect(json.error).toContain("temporarily at capacity");
     // Never confusable with the 502 genuine-failure shape.
     expect(res.status).not.toBe(502);
-    expect(transcribeBufferWithGroqMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
   });
 
   it("the ASR budget block happens AFTER the per-user rate limit passes, but BEFORE any ASR call/enqueue, and poisons nothing", async () => {
@@ -193,7 +196,7 @@ describe("POST /api/transcribe — rate limit vs budget: distinct codes", () => 
     await POST(makeReq({ videoId: "v1" }));
     expect(checkRateLimitMock).toHaveBeenCalledTimes(1); // rate limit DID run
     expect(downloadMediaBytesMock).not.toHaveBeenCalled();
-    expect(transcribeBufferWithGroqMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
     expect(enqueueTranscriptionMock).not.toHaveBeenCalled();
     // Exhaustion must poison NOTHING: no cache write, no row mutation.
     expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
@@ -223,8 +226,30 @@ describe("POST /api/transcribe — inline success reconciles + caches", () => {
     expect(releaseMock).not.toHaveBeenCalled();
   });
 
+  it("F5: reconciles to Groq's REAL reported duration, not the nominal placeholder", async () => {
+    transcribeBufferWithGroqDetailedMock.mockResolvedValue({
+      text: "fresh transcript",
+      durationSec: 137,
+    });
+    await POST(makeReq({ videoId: "v1" }));
+    // Groq reported 137s for this clip — reconciling to NOMINAL_ASR_SEC (60)
+    // regardless of real length is exactly the bug this fixes (every
+    // transcription would book 1 nominal minute no matter its true length).
+    expect(reconcileMock).toHaveBeenCalledWith(137);
+    expect(reconcileMock).not.toHaveBeenCalledWith(60);
+  });
+
+  it("F5: falls back to the nominal reservation when Groq omits a usable duration", async () => {
+    transcribeBufferWithGroqDetailedMock.mockResolvedValue({
+      text: "fresh transcript",
+      durationSec: null,
+    });
+    await POST(makeReq({ videoId: "v1" }));
+    expect(reconcileMock).toHaveBeenCalledWith(60);
+  });
+
   it("a genuine inline ASR failure releases the reservation and keeps the 502 shape UNCHANGED", async () => {
-    transcribeBufferWithGroqMock.mockRejectedValue(new Error("groq blew up"));
+    transcribeBufferWithGroqDetailedMock.mockRejectedValue(new Error("groq blew up"));
     const res = await POST(makeReq({ videoId: "v1" }));
     expect(res.status).toBe(502);
     const json = await res.json();
@@ -300,7 +325,7 @@ describe("POST /api/transcribe — a worker job that died on BUDGET is not a ter
     // And nothing was poisoned: no transcript written, no ASR attempted.
     expect(persistTranscriptMock).not.toHaveBeenCalled();
     expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
-    expect(transcribeBufferWithGroqMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
   });
 
   it("still reports a GENUINE terminal failure as 502 with its reason", async () => {

@@ -249,6 +249,42 @@ describe("findCachedTranscript — verification rejects a false-positive candida
   });
 });
 
+describe("findCachedTranscript — FIX 4: a whitespace-only harvest candidate must not be promoted", () => {
+  // The DB filter is only `transcript: { not: null }` — a whitespace-only
+  // string satisfies that, so the application-level check here is the only
+  // thing standing between a blank corpus row and a "cached transcript"
+  // written into TranscriptCache (mirrors saveCachedTranscript's own
+  // `!transcript.trim()` guard below).
+  it("a whitespace-only TrendVideo transcript is rejected — not harvested, not written to the cache", async () => {
+    prismaMock.trendVideo.findFirst.mockResolvedValue({
+      id: "trend-blank",
+      postUrl: IG_URL,
+      transcript: "   \n\t  ",
+    });
+    const result = await findCachedTranscript(IG_URL);
+    expect(result).toBeNull();
+    expect(prismaMock.transcriptCache.upsert).not.toHaveBeenCalled();
+  });
+
+  it("falls through to a verified PublicCreatorVideo candidate when TrendVideo's transcript is whitespace-only", async () => {
+    prismaMock.trendVideo.findFirst.mockResolvedValue({
+      id: "trend-blank",
+      postUrl: IG_URL,
+      transcript: "   ",
+    });
+    prismaMock.publicCreatorVideo.findFirst.mockResolvedValue({
+      id: "pcv-1",
+      postUrl: IG_URL,
+      transcript: "the real transcript",
+    });
+    const result = await findCachedTranscript(IG_URL);
+    expect(result).toEqual({
+      transcript: "the real transcript",
+      via: "harvest",
+    });
+  });
+});
+
 describe("saveCachedTranscript", () => {
   it("no-ops (never invents a key) when the postUrl isn't cacheable", async () => {
     await saveCachedTranscript(

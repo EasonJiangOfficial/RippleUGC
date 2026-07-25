@@ -25,7 +25,7 @@ const {
   loadReferenceVideoMediaMock,
   persistTranscriptMock,
   downloadMediaBytesMock,
-  transcribeBufferWithGroqMock,
+  transcribeBufferWithGroqDetailedMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
@@ -33,7 +33,7 @@ const {
   loadReferenceVideoMediaMock: vi.fn(),
   persistTranscriptMock: vi.fn(),
   downloadMediaBytesMock: vi.fn(),
-  transcribeBufferWithGroqMock: vi.fn(),
+  transcribeBufferWithGroqDetailedMock: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
@@ -55,7 +55,7 @@ vi.mock("@/lib/transcription", async () => {
     loadReferenceVideoMedia: loadReferenceVideoMediaMock,
     persistTranscript: persistTranscriptMock,
     downloadMediaBytes: downloadMediaBytesMock,
-    transcribeBufferWithGroq: transcribeBufferWithGroqMock,
+    transcribeBufferWithGroqDetailed: transcribeBufferWithGroqDetailedMock,
   };
 });
 
@@ -121,7 +121,10 @@ beforeEach(() => {
   transcribeQueueGetJobMock.mockResolvedValue(null);
   process.env.GROQ_API_KEY = "gsk_test";
   downloadMediaBytesMock.mockResolvedValue(new ArrayBuffer(8));
-  transcribeBufferWithGroqMock.mockResolvedValue("the shared transcript");
+  transcribeBufferWithGroqDetailedMock.mockResolvedValue({
+    text: "the shared transcript",
+    durationSec: 22,
+  });
   persistTranscriptMock.mockResolvedValue(undefined);
 });
 
@@ -140,7 +143,7 @@ describe("cross-table transcript cache — zero ASR calls on the second request"
     expect(res1.status).toBe(200);
     const json1 = await res1.json();
     expect(json1.transcript).toBe("the shared transcript");
-    expect(transcribeBufferWithGroqMock).toHaveBeenCalledTimes(1);
+    expect(transcribeBufferWithGroqDetailedMock).toHaveBeenCalledTimes(1);
 
     // The row was persisted, and the cross-table cache was written through.
     expect(persistTranscriptMock).toHaveBeenCalledWith(
@@ -152,7 +155,7 @@ describe("cross-table transcript cache — zero ASR calls on the second request"
 
     // Reset the ASR mock's call count so the second request's assertion is
     // unambiguous — literally zero calls happen for request 2.
-    transcribeBufferWithGroqMock.mockClear();
+    transcribeBufferWithGroqDetailedMock.mockClear();
     persistTranscriptMock.mockClear();
     downloadMediaBytesMock.mockClear();
 
@@ -172,7 +175,7 @@ describe("cross-table transcript cache — zero ASR calls on the second request"
     expect(json2.transcript).toBe("the shared transcript");
 
     // THE key assertion: zero ASR calls on the second request.
-    expect(transcribeBufferWithGroqMock.mock.calls.length).toBe(0);
+    expect(transcribeBufferWithGroqDetailedMock.mock.calls.length).toBe(0);
     // The cache hit short-circuits BEFORE the mediaUrl download is ever
     // attempted — no bytes were downloaded either.
     expect(downloadMediaBytesMock).not.toHaveBeenCalled();

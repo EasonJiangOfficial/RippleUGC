@@ -51,7 +51,7 @@ import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   downloadMediaBytes,
-  transcribeBufferWithGroq,
+  transcribeBufferWithGroqDetailed,
   attributionReasonForReferenceType,
   loadReferenceVideoMedia,
   persistTranscript,
@@ -242,10 +242,11 @@ export async function POST(req: NextRequest) {
     const videoBuffer = await downloadMediaBytes(video.mediaUrl);
     if (videoBuffer) {
       try {
-        const transcript = await transcribeBufferWithGroq(
-          videoBuffer,
-          attributionReasonForReferenceType(referenceType),
-        );
+        const { text: transcript, durationSec } =
+          await transcribeBufferWithGroqDetailed(
+            videoBuffer,
+            attributionReasonForReferenceType(referenceType),
+          );
 
         // Cache transcript in DB — genuinely best-effort here: this response
         // already carries the transcript to the client, so a write failure
@@ -263,13 +264,18 @@ export async function POST(req: NextRequest) {
           videoId,
         );
 
-        // transcribeBufferWithGroq's tested contract returns only the
-        // transcript text (no duration) — reconciling to the reserved
-        // nominal seconds keeps an honest figure (never fabricates a "real"
-        // duration we don't have) while still refreshing the reservation's
-        // audit TTL. Mirrors asr-budget.ts's own documented fallback for an
-        // unknown/omitted duration.
-        await reservation.reconcile(NOMINAL_ASR_SEC);
+        // Reconcile to Groq's REAL reported duration (F5) instead of
+        // rewriting the same nominal placeholder that was already reserved
+        // (a no-op that made the daily budget meter call COUNT, not real
+        // minutes). A missing/non-positive duration (Groq omitted it) falls
+        // back to the reserved nominal seconds — never fabricates a "real"
+        // duration we don't have — mirroring asr-budget.ts's own documented
+        // fallback for an unknown/omitted duration.
+        const actualSec =
+          typeof durationSec === "number" && durationSec > 0
+            ? durationSec
+            : NOMINAL_ASR_SEC;
+        await reservation.reconcile(actualSec);
 
         return NextResponse.json({ transcript });
       } catch (err: unknown) {

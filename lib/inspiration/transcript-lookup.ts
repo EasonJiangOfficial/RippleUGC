@@ -167,7 +167,13 @@ function verifyHarvestCandidate(
   row: HarvestCandidate | null,
   sourceType: TranscriptCacheSourceType,
 ): { transcript: string; sourceType: TranscriptCacheSourceType; sourceId: string } | null {
-  if (!row || !row.transcript) return null;
+  // `!row.transcript.trim()` (not just the falsy `!row.transcript` check)
+  // rejects a whitespace-only corpus transcript too — otherwise a blank
+  // string would be harvested into TranscriptCache and served on the next
+  // lookup as a "cached transcript". Mirrors saveCachedTranscript's own
+  // `!transcript.trim()` guard below so the harvest and write paths agree on
+  // what counts as "nothing useful to cache."
+  if (!row || !row.transcript || !row.transcript.trim()) return null;
   const candidateKey = mediaKeyFromUrl(row.postUrl);
   if (candidateKey === null || candidateKey.key !== requestedKey) return null;
   return { transcript: row.transcript, sourceType, sourceId: row.id };
