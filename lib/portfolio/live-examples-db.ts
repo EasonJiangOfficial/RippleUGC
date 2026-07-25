@@ -14,6 +14,7 @@
  */
 import type { Portfolio } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 import {
   LIVE_EXAMPLES_MAX,
   pickTopLiveExamples,
@@ -143,7 +144,18 @@ export async function fetchLiveExampleCandidates(params: {
       postId: p.id,
       platform: p.platform,
       viewCount: p.viewCount,
-      thumbnailUrl: p.mediaUrl,
+      // Host-swap a bare-bucket S3 URL onto the CDN. This value is NOT signed
+      // (despite being read as `signedUrl` downstream in lib/portfolio/brief.ts)
+      // — worker/portfolio.ts `downloadTo` fetches it anonymously, so a
+      // bare-bucket value 403s once the bucket blocks public access and the
+      // asset is silently dropped from the generated site.
+      //
+      // ⚠️ ENV GAP: this runs on the Railway Portfolio-builder service, where
+      // MEDIA_CDN_URL is NOT set — so this call currently NO-OPS there. The
+      // code is correct and starts working the moment that service gets the
+      // variable; until then, live-example thumbnails on that service are the
+      // one path this PR cannot fix from code alone.
+      thumbnailUrl: normalizeStoredMediaUrl(p.mediaUrl),
       caption: p.caption,
       postedAt: p.postedAt,
       markedIrrelevant: false, // filtered in the query; kept explicit

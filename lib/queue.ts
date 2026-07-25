@@ -1,4 +1,5 @@
 import { Queue } from "bullmq";
+import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
 import { getRedisConnection } from "@/lib/redis-connection";
@@ -663,10 +664,27 @@ export interface MediaUrlBackfillJobData {
 export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
   connection: getRedisConnection(),
   defaultJobOptions: {
-    // Two attempts: the payload carries a signed CDN URL that is alive right
-    // now, so a retry is only worth it for a transient network/S3 blip — and
-    // a slow backoff would just let the URL expire. More attempts would burn
-    // bandwidth re-downloading for a URL that is already gone.
+    // Two attempts, for two different reasons depending on `strategy`:
+    //
+    //   - "direct-fetch" (Instagram): the payload carries a signed CDN URL
+    //     that is alive right now, so a retry is only worth it for a transient
+    //     network/S3 blip — and a slow backoff would just let the URL expire.
+    //     More attempts would burn bandwidth re-downloading a URL already gone.
+    //   - "yt-dlp" (TikTok): the payload carries a PAGE url, which never
+    //     expires, so expiry is not the limiter here. Two stays anyway because
+    //     a yt-dlp failure is USUALLY not transient and is UNDIAGNOSABLE from
+    //     the error text: TikTok answers a deleted post and a datacenter-IP
+    //     block with the byte-identical string "Your IP address is blocked
+    //     from accessing this post" (measured 2026-07-24). Retrying such a job
+    //     harder cannot tell those apart and just spends bandwidth. The real
+    //     retry governor is the row's 24h `videoMirrorAttemptedAt` cooldown
+    //     (lib/inspiration/video-mirror.ts#MIRROR_FAILURE_COOLDOWN_MS), which
+    //     re-opens the job on a later play — not this attempt count.
+    //
+    // `removeOnFail` RETAINS an exhausted job's key, which is why the jobId is
+    // bucketed by that same cooldown — see `videoMirrorJobId` below. Re-adding
+    // a retained jobId is a silent no-op in bullmq, so a static id would make
+    // the cooldown above unreachable.
     attempts: 2,
     backoff: { type: "fixed", delay: 10_000 },
     removeOnComplete: { count: 200 },
@@ -674,42 +692,104 @@ export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
   },
 });
 
+/**
+ * One mirror job. Carries a STRATEGY because the two platforms need
+ * fundamentally different byte sources:
+ *
+ *   - **Instagram** (`direct-fetch`) hands over a CDN URL the route just
+ *     resolved and verified as alive; the worker simply GETs it.
+ *   - **TikTok** (`yt-dlp`) hands over the post PAGE url instead, because
+ *     TikTok's resolved play address returns HTTP 403 / `text/html` to anyone
+ *     but yt-dlp's own session — there is no URL we are allowed to fetch, so
+ *     the subprocess has to download the bytes itself. See
+ *     lib/inspiration/tiktok-video-source.ts.
+ *
+ * `strategy` is OPTIONAL and absence means `"direct-fetch"`. That is not
+ * cosmetic: jobs enqueued before this field existed are still sitting in Redis,
+ * and they must keep running the Instagram path unchanged.
+ */
 export interface VideoMirrorJobData {
   /** Row id in the table named by `source`. */
-  videoId: string;
-  source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+  readonly videoId: string;
+  readonly source:
+    | "TREND_VIDEO"
+    | "PUBLIC_CREATOR_VIDEO"
+    | "TRENDING_FORMAT_EXAMPLE";
   /**
-   * The CDN URL the route JUST resolved and verified as alive. Passed in
+   * Direct CDN URL (Instagram). Present iff strategy is "direct-fetch".
+   *
+   * The URL the route JUST resolved and verified as alive. Passed in
    * deliberately so the worker never has to re-resolve — a re-resolve would
    * mean a second paid RapidAPI single-post scrape and would defeat the whole
    * point of mirroring. Re-validated against the host allowlist worker-side
    * before any fetch (lib/inspiration/video-mirror.ts#isMirrorableSourceUrl).
    */
-  sourceUrl: string;
+  readonly sourceUrl?: string;
+  /**
+   * Platform PAGE url (e.g. https://www.tiktok.com/@u/video/123). Present iff
+   * strategy is "yt-dlp". Never fetched directly — handed to yt-dlp as the
+   * extraction target.
+   */
+  readonly pageUrl?: string;
+  /** Absent === "direct-fetch" (backward compatible with jobs already in Redis). */
+  readonly strategy?: "direct-fetch" | "yt-dlp";
 }
 
 /**
- * Deterministic jobId — THE single-flight primitive for mirroring.
+ * Deterministic, COOLDOWN-BUCKETED jobId — THE single-flight primitive for
+ * mirroring.
  *
  * BullMQ treats `add()` with an existing jobId as a no-op, so ten people
- * clicking the same video within a minute produce exactly ONE download: the
+ * clicking the same video at the same time produce exactly ONE download: the
  * first enqueue creates the job, the other nine collapse into it. Namespaced by
  * source because cuids are not scoped per table (same reasoning as
  * `transcribeJobId` above — an un-namespaced id could pin one table's video to
  * another's job).
  *
- * Static rather than time-bucketed (unlike `matchJobId`): once the mirror
- * SUCCEEDS the row carries `mirroredVideoKey`, so the route stops enqueuing
- * entirely and a stale completed job in the retention set can never block a
- * needed re-run. On FAILURE the row's `videoMirrorAttemptedAt` cooldown
- * (lib/inspiration/video-mirror.ts#MIRROR_FAILURE_COOLDOWN_MS) is what governs
- * the retry, not job retention.
+ * ## Why the time bucket is NOT optional — do NOT reinstate a static id
+ *
+ * "Existing" in BullMQ means the job's HASH KEY is still in Redis, not that the
+ * job is still runnable. This queue sets `removeOnFail: { count: 500 }`, so a
+ * job that has exhausted its attempts is RETAINED, key intact. Re-adding that
+ * same jobId then runs NOTHING while still resolving successfully — bullmq's
+ * `addStandardJob` script (5.80.2,
+ * node_modules/bullmq/dist/cjs/scripts/addStandardJob-9.js) does
+ *
+ *     if rcall("EXISTS", jobIdKey) == 1 then
+ *         return handleDuplicatedJob(jobIdKey, jobId, ...)
+ *     end
+ *
+ * and `handleDuplicatedJob` only XADDs a `duplicated` event and returns the id.
+ * It never calls `storeJob` and never pushes onto the wait list, and `add()`
+ * does not remove a finished job first. So the enqueue is a silent no-op.
+ *
+ * With a static id that made the 24h retry cooldown UNREACHABLE. Once a row's
+ * `videoMirrorAttemptedAt` aged past `MIRROR_FAILURE_COOLDOWN_MS`,
+ * `shouldEnqueueVideoMirror` flipped true forever, every play "enqueued" a
+ * no-op job, and nothing ever re-stamped the row — so it flipped true again on
+ * the next play, permanently. For Instagram that was survivable (the RapidAPI
+ * re-scrape still plays the video). For TikTok the mirror is the ONLY path to
+ * playable bytes, so the row answered 202 `preparing` on every play forever and
+ * the player polled its 60s ceiling and gave up — exactly the never-resolving
+ * spinner this feature exists to eliminate.
+ *
+ * The bucket width is therefore the cooldown ITSELF, not an arbitrary interval:
+ * a new bucket begins at the same moment `shouldEnqueueVideoMirror` starts
+ * saying yes again, so the jobId is fresh precisely when — and only when — a
+ * retry is genuinely wanted. WITHIN a bucket the id is unchanged, so burst
+ * single-flight is exactly as strong as it was. (`matchJobId` above applies the
+ * same trick with a 60s bucket, for the same underlying reason.)
+ *
+ * `now` is injectable so a test can sit either side of a bucket boundary
+ * deterministically; production always passes the real clock.
  */
 export function videoMirrorJobId(
   videoId: string,
   source: VideoMirrorJobData["source"],
+  now: number = Date.now(),
 ): string {
-  return `video-mirror-${source}-${videoId}`;
+  const bucket = Math.floor(now / MIRROR_FAILURE_COOLDOWN_MS);
+  return `video-mirror-${source}-${videoId}-${bucket}`;
 }
 
 /**

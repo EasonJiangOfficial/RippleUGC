@@ -4,8 +4,11 @@
  *
  * All I/O is injected (probeAlive, recoveryDeps, persistMediaUrl) so the
  * suite runs with zero network/DB traffic. The decision matrix mirrors the
- * module doc: TikTok (and anything non-Instagram) is `unsupported` with no
- * probe/recovery attempted at all; Instagram tries the stored url first
+ * module doc: TikTok without a mirror key is `preparing` (bytes are only
+ * ever obtained via a lazily-enqueued yt-dlp mirror — see
+ * media-proxy-mirror.test.ts for the WITH-mirror-key case) with no
+ * probe/recovery attempted at all; YouTube (and any other non-Instagram,
+ * non-TikTok platform) is `unsupported`; Instagram tries the stored url first
  * (free) and only re-scrapes on a miss; a persist failure must never break
  * playability of an otherwise-successfully-refreshed url.
  */
@@ -29,7 +32,12 @@ function row(overrides: Partial<PlaybackRow> = {}): PlaybackRow {
 }
 
 describe("resolvePlayableVideoUrl — platform gate", () => {
-  it("is unsupported for TikTok, with no probe or recovery attempted", async () => {
+  it("is preparing for TikTok with no mirror key yet, with no probe or recovery attempted", async () => {
+    // TikTok has no stored-URL fast path and no re-scrape at all — the ONLY
+    // way this row ever becomes playable is the play route enqueuing a
+    // yt-dlp mirror job (see the WITH-mirror-key case in
+    // media-proxy-mirror.test.ts). Confirms this is a distinct pending state,
+    // not a silent fall-through into Instagram's probe/recovery machinery.
     const probeAlive = vi.fn();
     const scrapeInstagramPost = vi.fn();
     const res = await resolvePlayableVideoUrl(
@@ -37,14 +45,14 @@ describe("resolvePlayableVideoUrl — platform gate", () => {
       { probeAlive, recoveryDeps: { scrapeInstagramPost } },
     );
     expect(res).toEqual({
-      status: "unsupported",
-      reason: "no-playable-media-for-TIKTOK",
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
     });
     expect(probeAlive).not.toHaveBeenCalled();
     expect(scrapeInstagramPost).not.toHaveBeenCalled();
   });
 
-  it("is unsupported for YouTube (any non-Instagram platform), same as TikTok", async () => {
+  it("is unsupported for YouTube (a platform with no mirror/scrape path at all), unlike TikTok", async () => {
     const res = await resolvePlayableVideoUrl(row({ platform: "YOUTUBE" }));
     expect(res).toEqual({
       status: "unsupported",

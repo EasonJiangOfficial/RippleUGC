@@ -10,8 +10,11 @@
  * Also pins the two safety properties:
  *   - a presign failure DEGRADES to the pre-mirror resolution order rather than
  *     failing playback;
- *   - the platform gate still runs FIRST, so no mirror key can open a TikTok
- *     playback path.
+ *   - the mirror lookup (step 0) now runs BEFORE any platform-specific logic,
+ *     for every platform — including TikTok, which has no other path to
+ *     playable bytes at all (see media-proxy.ts's module doc for why this
+ *     changed: the play route now deliberately enqueues a yt-dlp mirror job
+ *     for TikTok rows, so a TikTok row CAN legitimately carry a mirror key).
  *
  * All I/O is injected — no S3 client is constructed and no network is touched.
  */
@@ -117,22 +120,39 @@ describe("resolvePlayableVideoUrl — mirror never breaks playback", () => {
   });
 });
 
-describe("resolvePlayableVideoUrl — the platform gate still runs first", () => {
-  it("keeps TikTok unsupported even if the row somehow carries a mirror key", async () => {
-    // Nothing ever enqueues a TikTok mirror, but ordering the platform gate
-    // BEFORE the mirror lookup means nothing could serve one either. This
-    // pins that ordering so a future refactor cannot quietly open a TikTok
-    // playback path that the rest of the codebase does not support.
+describe("resolvePlayableVideoUrl — mirror step 0 now runs BEFORE any platform-specific logic", () => {
+  it("serves TikTok from the mirror when mirroredVideoKey is set (the CURRENT BLOCKER fix)", async () => {
+    // This is the ordering flip: step 0 used to sit AFTER a platform gate
+    // that rejected TikTok outright, on the reasoning that nothing could ever
+    // enqueue a TikTok mirror. That reasoning no longer holds — the play
+    // route now deliberately enqueues a yt-dlp mirror job for TikTok rows —
+    // so a TikTok row WITH a mirror key must resolve exactly like an
+    // Instagram one: playable, from S3, no probe, no RapidAPI.
+    const probeAlive = vi.fn();
+    const scrapeInstagramPost = vi.fn();
+    const presignMirroredVideo = vi.fn().mockResolvedValue(SIGNED);
+    const res = await resolvePlayableVideoUrl(
+      row({ platform: "TIKTOK", mirroredVideoKey: MIRROR_KEY, mediaUrl: null }),
+      { probeAlive, presignMirroredVideo, recoveryDeps: { scrapeInstagramPost } },
+    );
+
+    expect(res).toEqual({ status: "playable", url: SIGNED, origin: "mirror" });
+    expect(presignMirroredVideo).toHaveBeenCalledWith(MIRROR_KEY);
+    expect(probeAlive).not.toHaveBeenCalled();
+    expect(scrapeInstagramPost).not.toHaveBeenCalled();
+  });
+
+  it("falls through to `preparing` (not `unsupported`) for TikTok when the mirror presign fails and no key existed to retry", async () => {
+    // With no mirroredVideoKey at all, presign is never attempted, and the
+    // TikTok branch reports `preparing` rather than `unsupported` — TikTok
+    // bytes ARE obtainable via yt-dlp, just not synchronously here.
     const presignMirroredVideo = vi.fn();
     const res = await resolvePlayableVideoUrl(
-      row({ platform: "TIKTOK", mirroredVideoKey: MIRROR_KEY }),
+      row({ platform: "TIKTOK", mirroredVideoKey: null, mediaUrl: null }),
       { presignMirroredVideo },
     );
 
-    expect(res).toEqual({
-      status: "unsupported",
-      reason: "no-playable-media-for-TIKTOK",
-    });
+    expect(res).toEqual({ status: "preparing", reason: "tiktok-mirror-pending" });
     expect(presignMirroredVideo).not.toHaveBeenCalled();
   });
 });

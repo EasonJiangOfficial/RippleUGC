@@ -78,6 +78,16 @@ function mockFetch(creators: PopularCreatorCardData[]) {
     if (url.startsWith("/api/inspiration/popular-creators")) {
       return { ok: true, json: async () => ({ creators }) } as Response;
     }
+    // InlineVideoPlayer's probe route (see InlineVideoPlayer.tsx's module
+    // doc) — resolve straight to "playable" so a clicked tile's player
+    // reaches its working <video> state, exactly like the old
+    // synchronous-mount player did.
+    if (url.startsWith("/api/inspiration/video/") && url.includes("probe=1")) {
+      return {
+        ok: true,
+        json: async () => ({ state: "playable", reason: "mirror" }),
+      } as Response;
+    }
     throw new Error(`Unexpected fetch: ${url}`);
   });
 }
