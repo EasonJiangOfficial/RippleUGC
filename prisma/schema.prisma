@@ -109,6 +109,20 @@ model User {
   // Admin role — separate from the CREATOR/BRAND role field below
   adminRole UserRole @default(USER)
 
+  // ─── Auto-feedback default (public review links) ──────────────────────────
+  // Per-PARTY default for the anonymous public review link (see
+  // `lib/review-link/gate.ts`). One column serves BOTH roles because a brand
+  // is itself a User row: read off the post's CREATOR it is the creator
+  // default; read off `campaign.brandId` it is the brand default. A post's
+  // `autoFeedbackOverride` overrides this per post.
+  //
+  // Default FALSE is deliberate and fail-closed. This gates a fully
+  // unauthenticated surface whose approve action publishes to a live social
+  // account, so it must be opted INTO — a default-on toggle would silently
+  // mint a public capability URL for every existing post in the database the
+  // moment this migration lands.
+  autoFeedbackEnabled Boolean @default(false)
+
   // Per-user opt-outs for the post-publish email pipeline (worker fires
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added
@@ -451,6 +465,12 @@ model User {
   // teamRole to a non-owner seat. See lib/org/preview-role.ts.
   previewRolesAsOrg    PreviewRoleSession[] @relation("PreviewRoleOrg")
   previewRolesAsTarget PreviewRoleSession[] @relation("PreviewRoleTarget")
+
+  // "Student view" audit — a community owner/staffer previewing the MEMBER
+  // shell of their OWN community. Self-scoped (the acting identity never
+  // changes) and read-only. See lib/community/student-view.ts.
+  studentViewsAsCommunity CommunityStudentViewSession[] @relation("StudentViewCommunity")
+  studentViewsAsViewer    CommunityStudentViewSession[] @relation("StudentViewViewer")
 
   // Admin "Log in as" (full act-as) audit — platform admins only. Kept fully
   // distinct from ImpersonationSession: different cookie, different validator,
@@ -1126,6 +1146,48 @@ model ScheduledPost {
   // manually-created rows.
   ultraScriptDroppedAt DateTime?
 
+  // ─── Public review link (anonymous, no-login brand review) ────────────────
+  // ONE link per VIDEO. The brand sends the URL; whoever opens it can watch the
+  // video, approve it, or leave feedback with no account. Fully anonymous by
+  // owner decision — we CANNOT answer "who approved this?", only "this arrived
+  // via the public link" (`reviewDecidedVia`).
+  //
+  // `reviewPublicId`: the capability token and the ONLY key to the surface —
+  // 32 lowercase hex chars from crypto.randomBytes(16), exactly matching the
+  // `Portfolio.publicId` precedent. NOT the cuid `id` (guessable-adjacent and
+  // already exposed on authenticated surfaces). Minted LAZILY on first share,
+  // never eagerly: a token that exists is a token that can leak, so a post
+  // nobody ever shared has no token to steal. Nullable + @unique; the unique
+  // index is also the lookup index for the public GET.
+  reviewPublicId String? @unique
+  // When the link was first minted (display only — "shared 3 days ago").
+  reviewLinkCreatedAt DateTime?
+  // Hard expiry, 7 days from mint/rotate (REVIEW_LINK_TTL_MS). A forwarded
+  // link stops working on its own; the brand can regenerate to extend.
+  reviewLinkExpiresAt DateTime?
+  // Revocation (the off-switch). Non-null = killed, and the token is DEAD
+  // even before expiry. Rotating mints a new token and clears this.
+  reviewLinkRevokedAt DateTime?
+
+  // Per-post override of the two-party auto-feedback default (see
+  // `lib/review-link/gate.ts`). null = inherit the creator+brand defaults;
+  // true/false = this post explicitly opts in/out. An override can only
+  // narrow, never widen, a party's "off" — see `resolvePublicReviewAllowed`.
+  autoFeedbackOverride Boolean?
+
+  // ─── Link-decision provenance ─────────────────────────────────────────────
+  // Set when a decision arrived through the PUBLIC LINK rather than from a
+  // logged-in brand member. Follows the `PlatformPost.markedIrrelevantBy`
+  // convention: a string literal actor sentinel, not a userId FK (there IS no
+  // user — the actor is anonymous). null = authenticated or legacy.
+  //
+  // This lives on ScheduledPost rather than relying solely on the
+  // ApprovalRecord stamp because a post with no Discord/Slack integration has
+  // NO ApprovalRecord at all — stamping only there would silently lose the
+  // provenance for exactly the on-site-only posts this feature targets.
+  reviewDecidedVia String? // "PUBLIC_LINK" (REVIEW_DECIDED_VIA_PUBLIC_LINK)
+  reviewDecidedAt  DateTime?
+
   // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
   // ASR (Groq) transcript of the post's OWN uploaded video, produced on demand
   // via POST /api/posts/[id]/transcribe and returned on the page GET via the
@@ -1711,6 +1773,16 @@ model PublicCreator {
   displayName         String?
   profilePicUrl       String?   @db.Text
   followerCount       Int?
+  // When followerCount/profilePicUrl were last (successfully) fetched from
+  // the provider's PROFILE endpoint (Looter2 /profile, tiktok-api23
+  // /user/info) — a SEPARATE billed call from the feed/post scrape this
+  // model's video rows come from (see lib/scrape/public-creator-profile-sync.ts).
+  // NULL means never synced. Cadence-gates that call to roughly once every
+  // PROFILE_SYNC_INTERVAL_DAYS per creator so a routine refresh (hourly
+  // rotation / interactive click) does not silently double this creator's
+  // RapidAPI spend on every call. Mirrors ConnectedAccount.profileSyncedAt's
+  // naming (same cadence-marker role, different provider surface).
+  profileSyncedAt     DateTime?
   lastScrapedAt       DateTime?
   scrapeError         String?   @db.Text // last scrape error message, null if OK
   // Set to true after a Graph API business_discovery call fails with the
@@ -1826,6 +1898,9 @@ model PublicCreatorVideo {
   /// does thumbnailDeadAt actually get stamped — see that module's docstring
   /// for why a single failure must never be enough.
   thumbnailDeadConfirmedCount Int                     @default(0)
+  /// Time-separation guard for thumbnailDeadConfirmedCount — see
+  /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
+  thumbnailDeadLastAttemptAt DateTime?
   mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
   postUrl               String                       @db.Text // direct link to the post
   /// ─── Lazy playback mirror (see lib/inspiration/video-mirror.ts) ──────────
@@ -2141,6 +2216,9 @@ model TrendingFormatExampleVideo {
   /// Consecutive confirmed-gone recovery attempts — see
   /// TrendVideo.thumbnailDeadConfirmedCount for the full rationale.
   thumbnailDeadConfirmedCount Int                    @default(0)
+  /// Time-separation guard for thumbnailDeadConfirmedCount — see
+  /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
+  thumbnailDeadLastAttemptAt DateTime?
   /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
   /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
   /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
@@ -2221,6 +2299,23 @@ model TrendVideo {
   /// once this reaches THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED does
   /// thumbnailDeadAt actually get stamped.
   thumbnailDeadConfirmedCount Int                    @default(0)
+  /// Timestamp of the last COUNTED confirmed-gone recovery attempt within the
+  /// CURRENT confirmation streak (i.e. since thumbnailDeadConfirmedCount last
+  /// reset to 0 via a healed/indeterminate signal). NULL at the start of a
+  /// fresh streak (the guard does not apply to the first confirmed-gone
+  /// signal after a reset) and reset back to NULL whenever the streak itself
+  /// resets.
+  ///
+  /// Enforces separation IN TIME between confirmations — not merely separate
+  /// invocations of the backfill: a confirmed-gone signal arriving less than
+  /// THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS after this timestamp does NOT
+  /// advance thumbnailDeadConfirmedCount (see decideDeadStateUpdate). Without
+  /// this, the confirmation cron (or a manually re-run backfill script)
+  /// firing 3 times in quick succession could confirm a multi-hour transient
+  /// outage as PERMANENT death — defeating the entire point of requiring
+  /// multiple SEPARATE recovery attempts (see
+  /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED's own doc comment).
+  thumbnailDeadLastAttemptAt DateTime?
   mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
   /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
@@ -3013,6 +3108,38 @@ model PreviewRoleSession {
   @@index([orgId])
   @@index([targetUserId])
   @@index([orgId, endedAt]) // fast "is there a live preview for this org?"
+}
+
+// ─── "Student view" audit ───────────────────────────────────────────────────
+// A community OWNER (or staffer) previews the MEMBER surface of their OWN
+// community — the founder question "what does a student actually see?".
+//
+// SELF-SCOPED, never an identity swap: `viewerUserId` is the viewer's own id and
+// stays the acting id for the whole preview, so per-member surfaces return the
+// VIEWER's own (empty) data and no other member's private data is reachable.
+// Read-only via the middleware non-GET wall. Distinct from every other session
+// audit here: View-as swaps identity to a real member (and refuses
+// self-targeting); PreviewRoleSession only caps a teamRole and unlocks no member
+// route. See lib/community/student-view.ts for the enforced invariants.
+model CommunityStudentViewSession {
+  id           String    @id @default(cuid())
+  /// The community org being previewed. A preview unlocks EXACTLY this one.
+  communityId  String
+  /// The viewer's own user id — re-checked against the live session on every
+  /// read, so a stolen cookie is inert in anyone else's browser.
+  viewerUserId String
+  /// The viewer's standing when the preview started: OWNER | STAFF (never
+  /// MEMBER — a real member needs no preview). Re-read live on every read.
+  relation     String
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  community User @relation("StudentViewCommunity", fields: [communityId], references: [id], onDelete: Cascade)
+  viewer    User @relation("StudentViewViewer", fields: [viewerUserId], references: [id], onDelete: Cascade)
+
+  @@index([communityId])
+  @@index([viewerUserId])
+  @@index([viewerUserId, endedAt]) // fast "is there a live preview for this viewer?"
 }
 
 // ─── Admin impersonation audit ───────────────────────────────────────────────

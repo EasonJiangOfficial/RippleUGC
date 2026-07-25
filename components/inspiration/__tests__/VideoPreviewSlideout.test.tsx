@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * VideoPreviewSlideout — the shared, playback-only right-side slide-out used
- * by PopularCreatorCard and TrendingFormatCard tiles. Owner directive
+ * VideoPreviewSlideout — the shared right-side slide-out used by
+ * PopularCreatorCard and TrendingFormatCard tiles. Owner directive
  * (verbatim): "the video should be playable on RippleUGC ... you shouldn't
  * have to go to Instagram or TikTok to watch a video. There shouldn't be a
  * button to do that." Pins: renders the inline player with NO link alongside
@@ -21,6 +21,13 @@
  * honest "couldn't be downloaded" copy + Retry + fallback link for that
  * case), while a genuinely-unsupported platform (YOUTUBE today) withholds
  * Retry but still offers the fallback link.
+ *
+ * This slide-out is NOT playback-only anymore — VideoInsightsPanel fills the
+ * space beside the video with performance/trending/post-detail/transcript
+ * metrics (owner: "where are the metrics on the side I wanted you to add to
+ * the slideout?"). Its own render logic is covered by
+ * VideoInsightsPanel.test.tsx; `fetch` is stubbed here purely so mounting it
+ * as part of this slide-out doesn't make a real network call.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -28,6 +35,21 @@ import {
   VideoPreviewSlideout,
   type VideoPreviewItem,
 } from "@/components/inspiration/VideoPreviewSlideout";
+
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  // Default: insights fetch "fails" (VideoInsightsPanel shows its own
+  // ErrorRetry state) — keeps this file's assertions about the player/panel
+  // shell unaffected by insights content unless a test opts into real data.
+  fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ error: "not mocked" }), { status: 500 }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 // framer-motion passthrough (SlideoutPanel). Cached per tag — an uncached
 // Proxy mock returns a new component identity every render, which would
@@ -188,14 +210,37 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
     expect(link).toHaveAttribute("href", youtubeItem.postUrl);
   });
 
-  it("never renders view/save/comment/like metrics", async () => {
+  it("never overlays metrics on the video frame itself — they render in VideoInsightsPanel beside it instead", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          viewCount: 42000,
+          likeCount: 1200,
+          commentCount: 34,
+          viewsPerHour: 900,
+          engagementRate: 0.03,
+          rank: null,
+          caption: null,
+          hashtags: [],
+          postedAt: null,
+          creatorHandle: null,
+          followerCount: null,
+          transcript: null,
+        }),
+        { status: 200 },
+      ),
+    );
     render(<VideoPreviewSlideout item={ITEM} onClose={() => {}} />);
-    await screen.findByTestId("inline-video-player");
-    const text = document.body.textContent ?? "";
-    expect(text).not.toMatch(/\bviews\b/i);
-    expect(text).not.toMatch(/\bsaves\b/i);
-    expect(text).not.toMatch(/\bcomments\b/i);
-    expect(text).not.toMatch(/\blikes\b/i);
+    const video = await screen.findByTestId("inline-video-player");
+    // The player's own frame (its immediate parent — see the wrapper div in
+    // VideoPreviewSlideout.tsx) carries no overlay text of any kind.
+    expect(video.parentElement?.textContent ?? "").toBe("");
+    // The metrics DO exist — just in the insights panel beside the player,
+    // proving the owner's ask ("where are the metrics on the side...") is
+    // actually honored rather than the old playback-only behavior silently
+    // persisting.
+    await screen.findByTestId("insights-section-performance");
+    expect(screen.getByText("42.0K")).toBeInTheDocument();
   });
 
   it("calls onClose when the panel's close (X) button is clicked", async () => {

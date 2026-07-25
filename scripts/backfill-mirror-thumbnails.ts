@@ -50,6 +50,22 @@
  *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts --dry-run
  *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts --limit=500
  *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts
+ *
+ * Also runs on a schedule: worker/index.ts registers a `housekeeping`-role
+ * cron (every 6h) that imports and calls {@link runBackfillMirrorThumbnails}
+ * directly — this is the ONLY thing that ever advances
+ * `thumbnailDeadConfirmedCount` (lib/inspiration/thumbnail-dead-state.ts),
+ * since nothing else in the repo calls `recordRecoveryAttempt`. Before that
+ * cron existed, this script had no trigger anywhere except a manual/
+ * externally-scheduled run, so confirmation never advanced and no row was
+ * ever marked dead. The exported function below is CLI-argv-free precisely
+ * so the cron can call it directly with its own bounded `limit` instead of
+ * going through `process.argv`/env, and — critically — does NOT disconnect
+ * `prisma` on completion (the worker process shares one long-lived client
+ * across every cron; disconnecting here would break every OTHER cron tick).
+ * The CLI entrypoint below (`main`, guarded by `require.main === module`)
+ * is unaffected — it still parses argv/env and disconnects on exit, exactly
+ * as before.
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
@@ -88,13 +104,32 @@ function parseArgs(): { limit: number | null; dryRun: boolean } {
   return { limit: Number.isFinite(n) && n > 0 ? n : null, dryRun };
 }
 
-interface Stats {
+export interface Stats {
   scanned: number;
   alreadyDurable: number;
   mirrored: number;
   healedAndMirrored: number;
   needsRescrape: number;
   skippedNoThumbnail: number;
+}
+
+/** Options for {@link runBackfillMirrorThumbnails} — the callable core, used
+ *  both by the CLI entrypoint below and by the worker's scheduled cron. */
+export interface BackfillMirrorThumbnailsOptions {
+  /** Row cap SCANNED PER MODEL. `null`/omitted = unbounded (the CLI's
+   *  historical default) — the cron ALWAYS passes an explicit cap. */
+  limit?: number | null;
+  /** Report what WOULD change without writing to the DB or advancing any
+   *  dead-state confirmation streak. */
+  dryRun?: boolean;
+}
+
+export interface BackfillMirrorThumbnailsSummary {
+  trend: Stats;
+  creator: Stats;
+  example: Stats;
+  totalRepaired: number;
+  totalNeedsRescrape: number;
 }
 
 function emptyStats(): Stats {
@@ -239,8 +274,17 @@ async function backfillModel(
   return stats;
 }
 
-async function main(): Promise<void> {
-  const { limit, dryRun } = parseArgs();
+/**
+ * Callable core — no argv/env parsing, no prisma.$disconnect(). Shared by
+ * the CLI entrypoint (`main` below) and the worker's scheduled housekeeping
+ * cron (worker/index.ts), which imports this directly. See the module
+ * docstring for why the two callers need different lifecycles.
+ */
+export async function runBackfillMirrorThumbnails(
+  options: BackfillMirrorThumbnailsOptions = {},
+): Promise<BackfillMirrorThumbnailsSummary> {
+  const limit = options.limit ?? null;
+  const dryRun = options.dryRun ?? false;
   console.log(
     `[backfill-mirror-thumbnails] Starting${limit !== null ? ` (limit ${limit} rows per model)` : ""}${dryRun ? " — DRY RUN" : ""}…`,
   );
@@ -359,11 +403,31 @@ async function main(): Promise<void> {
       `${totalRepaired} thumbnail(s) durable; ${totalNeedsRescrape} row(s) still need a fresh scrape ` +
       `(no postUrl to heal from, or heal itself failed — the daily sync will catch these naturally).`,
   );
+
+  return {
+    trend: trendStats,
+    creator: creatorStats,
+    example: exampleStats,
+    totalRepaired,
+    totalNeedsRescrape,
+  };
 }
 
-main()
-  .catch((err) => {
-    console.error("[backfill-mirror-thumbnails] FATAL:", err);
-    process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+/** CLI entrypoint — parses argv/env, delegates to the callable core, and
+ *  disconnects prisma on the way out (this process exits after one run). */
+async function main(): Promise<void> {
+  const { limit, dryRun } = parseArgs();
+  await runBackfillMirrorThumbnails({ limit, dryRun });
+}
+
+// Guarded so importing this module (e.g. the worker's cron, or a future
+// test exercising the exported core) never triggers a live CLI run — see
+// scripts/cleanup-abandoned-shells.ts for the same convention.
+if (require.main === module) {
+  main()
+    .catch((err) => {
+      console.error("[backfill-mirror-thumbnails] FATAL:", err);
+      process.exit(1);
+    })
+    .finally(() => prisma.$disconnect());
+}
