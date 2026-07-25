@@ -83,11 +83,28 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   fetchInstagramCreatorPostsViaRapidApiWithCutoff: vi.fn(),
 }));
-vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
-  mirrorThumbnails: async (
-    items: ReadonlyArray<{ key: string; url: string | null }>,
-  ) => items.map((it) => it.url),
-}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)
+  // and stub ONLY the network+S3 call, matching the sibling
+  // refresh-public-creator-*.test.ts idiom. This test doesn't assert on
+  // thumbnailUrl, but the mock's shape must still be a faithful
+  // ThumbnailMirrorResult so thumbnailMirrorFields() doesn't silently write
+  // `undefined` into the upsert payload.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: async (
+      items: ReadonlyArray<{ key: string; url: string | null }>,
+    ) =>
+      items.map((it) =>
+        it.url
+          ? { url: it.url, durable: true as const }
+          : { url: null, durable: false as const, reason: "no-url" as const },
+      ),
+  };
+});
 vi.mock("@/lib/redis-pubsub", () => ({
   getPublisher: () => ({
     get: async () => null,
