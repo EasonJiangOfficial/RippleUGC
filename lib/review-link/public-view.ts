@@ -1,0 +1,219 @@
+/**
+ * The PUBLIC projection — the single place that decides what an anonymous
+ * reviewer may see.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHY THIS FILE IS THE WHOLE SECURITY STORY FOR THE GET
+ *
+ * `ScheduledPost` is joined to a great deal of money and PII: the creator's
+ * User row (email, plan, payout config), the campaign (pay rates, CPM tiers,
+ * view bonuses, budget caps, brand-internal notes), the brand org, every OTHER
+ * post on the campaign, PostTargets and their ConnectedAccounts (platform
+ * usernames, OAuth tokens), PlatformPosts (view counts, per-video earnings and
+ * manual overrides), and ApprovalRecords (Discord/Slack channel + message ids).
+ * Over-returning here is THE classic leak on a public endpoint.
+ *
+ * Two mechanisms keep that closed, and both must hold:
+ *   1. `PUBLIC_REVIEW_SELECT` below is a narrow, explicit Prisma select. Not a
+ *      spread, not `include`, not "the row minus a denylist" — an allowlist. A
+ *      column that is not named here is never even loaded into the process.
+ *   2. `toPublicReviewView` maps that row field-by-field into `PublicReviewView`
+ *      and returns an object literal with NO spread of the input. A future
+ *      column added to the select still cannot reach the wire without someone
+ *      editing the literal below AND updating the exact-equality test in
+ *      `__tests__/public-view.test.ts`, which asserts the ENTIRE response object
+ *      with `toEqual` — an added key fails that test loudly.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+import { getPublicUrl } from "@/lib/storage";
+import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "./constants";
+import type {
+  PublicReviewStatus,
+  PublicReviewView,
+  ReviewAction,
+} from "./types";
+
+/**
+ * The ONLY columns the public path reads. Deliberately excludes — and this list
+ * is the review checklist, not decoration:
+ *   - the creator's `email`, `id`, plan, and every payout/Stripe column
+ *   - `campaign.paymentPerVideo`, `cpmRate`, `viewBonuses`, budget caps
+ *   - `campaign.brandContactNote` / `notes` (brand-internal free text)
+ *   - `targets` / `connectedAccount` (platform usernames + OAuth material)
+ *   - `platformPosts` (view counts, earnings, manual overrides)
+ *   - `approvalRecords` (Discord/Slack channel + message ids)
+ *   - `scheduledAt`, `publishJobId`, `sortOrder` (brand-internal operations)
+ *   - sibling posts on the same campaign
+ */
+export const PUBLIC_REVIEW_SELECT = {
+  id: true,
+  status: true,
+  description: true,
+  videoId: true,
+  rejectionReason: true,
+  reviewDecidedVia: true,
+  reviewLinkExpiresAt: true,
+  reviewLinkRevokedAt: true,
+  autoFeedbackOverride: true,
+  // Display name ONLY. `email` is deliberately absent: the brief allows a
+  // display name and nothing further of the creator's PII.
+  user: { select: { name: true, autoFeedbackEnabled: true } },
+  // Name for context + brandId for the gate. No rates, no notes, no budget.
+  campaign: {
+    select: {
+      name: true,
+      brandId: true,
+      brand: { select: { autoFeedbackEnabled: true } },
+    },
+  },
+  // Storage paths only — turned into public CDN URLs below.
+  video: { select: { storagePath: true, thumbnailPath: true } },
+} as const;
+
+/** The row shape `toPublicReviewView` consumes (mirrors PUBLIC_REVIEW_SELECT). */
+export interface PublicReviewRow {
+  id: string;
+  status: string;
+  description: string;
+  videoId: string | null;
+  rejectionReason: string | null;
+  reviewDecidedVia: string | null;
+  reviewLinkExpiresAt: Date | null;
+  reviewLinkRevokedAt: Date | null;
+  autoFeedbackOverride: boolean | null;
+  user: { name: string | null; autoFeedbackEnabled: boolean } | null;
+  campaign: {
+    name: string;
+    brandId: string | null;
+    brand: { autoFeedbackEnabled: boolean } | null;
+  } | null;
+  video: { storagePath: string; thumbnailPath: string | null } | null;
+}
+
+/**
+ * Collapse the internal `PostStatus` to the coarse status a reviewer sees.
+ *
+ * This is a PRIVACY boundary, not just UX. The internal enum exposes our
+ * publishing pipeline (SCHEDULED / PUBLISHING / PARTIALLY_PUBLISHED / FAILED /
+ * CANCELLED) — operational state an anonymous outsider has no business
+ * reading, and which would tell them things like "this brand's publishing is
+ * failing". Everything past the decision collapses to APPROVED or CLOSED.
+ */
+export function toPublicStatus(
+  status: string,
+  rejectionReason: string | null,
+): PublicReviewStatus {
+  switch (status) {
+    case "PENDING_APPROVAL":
+      return "PENDING";
+    // Every post-approval pipeline state reads as simply "approved" — the
+    // reviewer approved it and it is on its way; the rest is our plumbing.
+    case "SCHEDULED":
+    case "PUBLISHING":
+    case "PUBLISHED":
+    case "PARTIALLY_PUBLISHED":
+      return "APPROVED";
+    case "REJECTED":
+      // A reject WITH a reason is "changes requested" (the reviewer-facing
+      // framing). A reasonless reject is just closed.
+      return rejectionReason ? "CHANGES_REQUESTED" : "CLOSED";
+    // FAILED / CANCELLED / DRAFT and anything future: the review is over and
+    // the reason is internal. "CLOSED" says that without saying why.
+    default:
+      return "CLOSED";
+  }
+}
+
+/** Actions offered right now. Only a genuinely pending post is actionable. */
+export function availableActionsFor(
+  status: PublicReviewStatus,
+): readonly ReviewAction[] {
+  return status === "PENDING" ? (["APPROVE", "FEEDBACK"] as const) : [];
+}
+
+/**
+ * Build the public payload. Pure and total — no database access, no throwing,
+ * so the exact-equality test can drive it directly with a fixture row.
+ *
+ * Per-field justification (the "enumerate exactly what you return and why each
+ * field is safe" requirement):
+ *
+ *  - `status`          COARSE, derived above. Never the raw internal enum.
+ *  - `availableActions` derived from status server-side. The client cannot ask
+ *                      for an action; sending "APPROVE" to a decided post is
+ *                      still rejected by the state guard on the POST.
+ *  - `campaignName`    The brief/campaign name. This is the context the owner
+ *                      explicitly wanted so a reviewer can judge the video, and
+ *                      it is already visible to anyone the brand shares a brief
+ *                      with. Carries no rate, budget, or internal note.
+ *  - `caption`         `description` — the caption that will be published
+ *                      publicly WITH the video. It is about to be world-visible
+ *                      by definition, so showing the person approving it is
+ *                      strictly less exposure than approving blind.
+ *  - `creatorName`     DISPLAY NAME only, the maximum the brief permits. Email,
+ *                      user id, plan, and payout details are not selected at
+ *                      all. Null-safe: a nameless creator returns null, never
+ *                      an email fallback (the authenticated queue's
+ *                      `approvalCreatorName` DOES fall back to email — that
+ *                      helper is deliberately NOT reused here for that reason).
+ *  - `videoUrl`        Public CDN URL on media.rippleugc.com. Media is already
+ *                      served publicly and unsigned by current, deliberate
+ *                      design so playback works logged-out; no signed URL is
+ *                      introduced here.
+ *  - `thumbnailUrl`    Same basis as videoUrl — a poster frame of the same
+ *                      already-public object.
+ *  - `submittedFeedback` The feedback left THROUGH THIS LINK, echoed back so a
+ *                      revisit sees what was sent. GATED on
+ *                      `reviewDecidedVia === PUBLIC_LINK`: a rejectionReason
+ *                      written by an authenticated brand member is INTERNAL
+ *                      commentary about the creator's work and must never be
+ *                      echoed to an anonymous holder of the link. This gate is
+ *                      the difference between "showing you your own message"
+ *                      and "leaking the brand's private notes".
+ *  - `expiresAt`       The link's own expiry, so the page can warn before it
+ *                      dies. Reveals nothing about the post.
+ */
+export function toPublicReviewView(row: PublicReviewRow): PublicReviewView {
+  const status = toPublicStatus(row.status, row.rejectionReason);
+
+  // Echo feedback ONLY when it arrived through the public link (see above).
+  const submittedFeedback =
+    row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK
+      ? row.rejectionReason
+      : null;
+
+  // `getPublicUrl` throws when storage is misconfigured; a media failure must
+  // degrade to "video unavailable" on the page, never 500 the whole review.
+  let videoUrl: string | null = null;
+  let thumbnailUrl: string | null = null;
+  if (row.video?.storagePath) {
+    try {
+      videoUrl = getPublicUrl(row.video.storagePath);
+    } catch {
+      videoUrl = null;
+    }
+  }
+  if (row.video?.thumbnailPath) {
+    try {
+      thumbnailUrl = getPublicUrl(row.video.thumbnailPath);
+    } catch {
+      thumbnailUrl = null;
+    }
+  }
+
+  // Object LITERAL, no spread of `row` — see the header note. Adding a field
+  // here requires updating the exact-equality test.
+  return {
+    status,
+    availableActions: availableActionsFor(status),
+    campaignName: row.campaign?.name ?? null,
+    caption: row.description,
+    creatorName: row.user?.name ?? null,
+    videoUrl,
+    thumbnailUrl,
+    submittedFeedback,
+    // A row that reached the OK path always has an expiry (the resolver treats
+    // a null expiry as unusable), so this coalesce is defensive only.
+    expiresAt: row.reviewLinkExpiresAt?.toISOString() ?? new Date(0).toISOString(),
+  };
+}
