@@ -3,6 +3,11 @@
  *
  * Triggers a real PayPal Payouts API call for an existing Payment row.
  * Preconditions:
+ *   - The payout LAUNCH GATE must allow the PAYPAL rail for this brand —
+ *     checked FIRST, before any read/decrypt/claim/send, so a refused call does
+ *     zero DB/provider work. PayPal is no longer banned wholesale; the gate now
+ *     refuses only when the (optional, empty-by-default) launch allowlist
+ *     excludes this brand, which surfaces as 409 `NOT_ALLOWLISTED`.
  *   - Caller must be an authenticated brand user (OWNER or MANAGER)
  *   - Payment must belong to the caller's brand
  *   - Payment status must be PENDING or APPROVED
@@ -27,6 +32,10 @@ import { blockIfCommunityOrg } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+} from "@/lib/payout/launch-gate";
 
 interface CreatorPayoutDetails {
   paypalEmail?: string;
@@ -58,6 +67,30 @@ export async function POST(
   // COMMUNITY orgs are metrics-only — no payouts.
   const communityBlocked = await blockIfCommunityOrg(brandId!);
   if (communityBlocked) return communityBlocked;
+
+  // ── Payout launch gate (lib/payout/launch-gate.ts) ──────────────────────
+  // This route never asked the gate — only the Wise/config routes did — so a
+  // manual "Pay Now" bypassed the launch policy entirely. Mirrors the
+  // MANUAL_WISE check in the sibling wise/ route: resolved BEFORE the payment
+  // read, the decrypt and the claim, so a refused call does zero DB/provider
+  // work and moves no money.
+  //
+  // NOTE (deliberate, per brief): a gate refusal maps to 409 here, whereas the
+  // sibling wise/ route maps the SAME PayoutLaunchBlockedError to 403. The
+  // machine-readable `reason` is identical on both, so a client can still
+  // distinguish this from the two other 409s this route returns ("already
+  // being processed", "paid out via Stripe Connect") without parsing prose.
+  try {
+    await assertPayoutLaunchAllowed(brandId!, "PAYPAL");
+  } catch (err) {
+    if (err instanceof PayoutLaunchBlockedError) {
+      return NextResponse.json(
+        { error: err.message, reason: err.reason },
+        { status: 409 },
+      );
+    }
+    throw err;
+  }
 
   const { id: paymentId } = await params;
 

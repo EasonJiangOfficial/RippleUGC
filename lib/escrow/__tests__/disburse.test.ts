@@ -118,6 +118,21 @@ vi.mock("@/lib/escrow/treasury", () => ({
   checkEscrowAccountEnvironmentCoherence: (...a: unknown[]) => mockCheckAccountEnvCoherence(...a),
 }));
 
+// The payout launch gate is NOT stubbed out. The REAL policy
+// (lib/payout/launch-gate.ts) runs in every test in this file; the only thing
+// mocked is the SiteSettings read it depends on, so the gate tests exercise the
+// actual rule rather than a hand-written restatement of it — and flipping the
+// allowlist below flips real policy, not a test double's opinion.
+const mockGetPayoutLaunchAllowlist = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/site-settings", async () => {
+  const actual =
+    await vi.importActual<typeof import("@/lib/site-settings")>("@/lib/site-settings");
+  return {
+    ...actual,
+    getPayoutLaunchAllowlist: (...a: unknown[]) => mockGetPayoutLaunchAllowlist(...a),
+  };
+});
+
 const mockCreateTransfer = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/stripe/connect", () => ({
   createTransfer: (...a: unknown[]) => mockCreateTransfer(...a),
@@ -193,6 +208,9 @@ beforeEach(() => {
   mockPayCycleEntryFindMany.mockResolvedValue([{ creatorId: "creator-1", totalPay: 100 }]);
   mockComputeDestinationDigest.mockResolvedValue("digest-abc");
   mockRecordBrandDebt.mockResolvedValue({ ledgerEntry: {}, debt: null, account: {} });
+  // Default = production's actual configuration: an EMPTY launch allowlist,
+  // which the real gate treats as "every brand allowed on every rail".
+  mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
 });
 
 describe("disburseEscrowCycle — legacy / no-op safety", () => {
@@ -503,6 +521,10 @@ describe("disburseEscrowCycle — PayPal leg (repointed to Ripple's platform cre
     mockCreatorPayoutInfoFindMany.mockResolvedValue([
       { creatorId: "creator-1", method: "PAYPAL", details: JSON.stringify({ paypalEmail: "creator@example.com" }) },
     ]);
+    // These cover the leg mechanics DOWNSTREAM of the launch gate (the
+    // coherence-before-balance ordering and the fail-closed unverifiable-balance
+    // hold). They run on the real gate with the default empty allowlist, which
+    // now lets PayPal through. The gate itself is covered by the describe below.
   });
 
   it("HOLDS the leg — PayPal balance is documented UNVERIFIABLE in v1, fails closed rather than guessing", async () => {
@@ -529,6 +551,163 @@ describe("disburseEscrowCycle — PayPal leg (repointed to Ripple's platform cre
     expect(mockRecordAlert).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_PAYOUT_HELD" }),
     );
+  });
+});
+
+describe("disburseEscrowCycle — payout launch gate is consulted at the point of dispatch", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-p1", amount: 25 })]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      { creatorId: "creator-1", method: "PAYPAL", details: JSON.stringify({ paypalEmail: "creator@example.com" }) },
+    ]);
+    // Platform PayPal credentials ARE configured and the physical-balance probe
+    // SUCCEEDS, so every incidental reason the PayPal leg holds is removed and
+    // the launch gate is the ONLY thing that can decide whether money moves.
+    mockGetPlatformPayPalCreds.mockReturnValue({
+      configured: true,
+      value: { clientId: "cid", clientSecret: "sec", mode: "live" },
+    });
+    mockCheckPayPal.mockResolvedValue({ ok: true, availableCents: 10_000_000 });
+    mockSendPayPal.mockResolvedValue({ ok: true, payoutBatchId: "batch-1" });
+  });
+
+  it("PROCESSES a PAYPAL-rail reservation and reaches the send — PayPal is no longer banned wholesale", async () => {
+    // The empty allowlist (production's actual configuration) allows every
+    // brand on every rail. Before the ban was lifted this same setup could not
+    // pay a creator no matter how the platform was configured.
+    const result = await disburseEscrowCycle("cycle-1");
+
+    const paypalLeg = result.legs.find((l) => l.rail === "PAYPAL")!;
+    expect(paypalLeg).toMatchObject({ paidCount: 1, held: null });
+    expect(mockSendPayPal).toHaveBeenCalledTimes(1);
+  });
+
+  it("SKIPS cleanly when the gate genuinely refuses — a non-empty allowlist that excludes the brand", async () => {
+    // This is the control that still exists: the optional canary allowlist. If
+    // the router did not consult the gate, narrowing the allowlist mid-incident
+    // would not stop the 4-minute tick from paying.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["some-other-brand"]);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    const paypalLeg = result.legs.find((l) => l.rail === "PAYPAL")!;
+    expect(paypalLeg).toMatchObject({
+      paidCount: 0,
+      paidCents: 0,
+      failedCount: 0,
+      held: expect.objectContaining({
+        reason: "LAUNCH_BLOCKED",
+        // The gate's OWN machine-readable code, carried through verbatim.
+        gateReason: "NOT_ALLOWLISTED",
+      }),
+    });
+
+    // No PayPal API call was attempted, and zero provider work of any kind: the
+    // gate precedes the credential read, the coherence check and the balance probe.
+    expect(mockSendPayPal).not.toHaveBeenCalled();
+    expect(mockCheckPayPal).not.toHaveBeenCalled();
+    expect(mockCheckCoherence).not.toHaveBeenCalled();
+  });
+
+  it("leaves the reservation untouched on a gate skip — no claim, no ledger entry, so a later tick pays once the gate re-opens", async () => {
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["some-other-brand"]);
+
+    await disburseEscrowCycle("cycle-1");
+
+    // A claim would flip the Payment PENDING/APPROVED -> SENT.
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalled();
+    // A PAYOUT/PAYOUT_FEE entry is the ONLY thing that consumes the reservation.
+    expect(mockPostLedgerEntry).not.toHaveBeenCalled();
+    expect(mockPostLedgerEntryInTx).not.toHaveBeenCalled();
+  });
+
+  it("records WHY it skipped, entity-scoped to the cycle", async () => {
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["some-other-brand"]);
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "escrow/disbursement",
+        code: "ESCROW_PAYOUT_HELD",
+        entityType: "payCycle",
+        entityId: "cycle-1",
+        message: expect.stringContaining("NOT_ALLOWLISTED"),
+      }),
+    );
+  });
+
+  it("RESOLVES rather than throwing — a blocked rail must not abort the tick's other reservations", async () => {
+    // worker/escrow-disburse.ts wraps each cycle in its own try/catch, so a
+    // throw here would be contained; but it would still cost this cycle a
+    // WORKER_UNHANDLED_ERROR alert every 4 minutes forever. A clean skip is the
+    // contract.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["some-other-brand"]);
+
+    await expect(disburseEscrowCycle("cycle-1")).resolves.toMatchObject({
+      skipped: false,
+    });
+  });
+
+  it("HOLDS fail-closed when the gate cannot be EVALUATED — reported as gateError, never as a policy decision", async () => {
+    // A gate we cannot evaluate must never authorize money movement, but it must
+    // also not be dressed up as a refusal the gate never actually returned.
+    mockGetPayoutLaunchAllowlist.mockRejectedValue(new Error("settings read failed"));
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    const paypalLeg = result.legs.find((l) => l.rail === "PAYPAL")!;
+    expect(paypalLeg.held).toMatchObject({
+      reason: "LAUNCH_BLOCKED",
+      gateError: "settings read failed",
+    });
+    expect(paypalLeg.held).not.toHaveProperty("gateReason");
+    expect(mockSendPayPal).not.toHaveBeenCalled();
+  });
+
+  it("still pays the allowed rail in a mixed cycle — a gate block is scoped to its own leg", async () => {
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["some-other-brand"]);
+    mockPaymentFindMany.mockResolvedValue([
+      payment({ id: "pay-c1", creatorId: "creator-1", amount: 100 }),
+      payment({
+        id: "pay-p1",
+        creatorId: "creator-2",
+        amount: 25,
+        creator: { id: "creator-2", name: "Creator Two", email: "c2@example.com" },
+      }),
+    ]);
+    mockPayCycleEntryFindMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: 100 },
+      { creatorId: "creator-2", totalPay: 25 },
+    ]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([{ userId: "creator-1" }]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_123",
+      status: "READY",
+    });
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      {
+        creatorId: "creator-2",
+        method: "PAYPAL",
+        details: JSON.stringify({ paypalEmail: "c2@example.com" }),
+      },
+    ]);
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_1" });
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    const connectLeg = result.legs.find((l) => l.rail === "CONNECT")!;
+    const paypalLeg = result.legs.find((l) => l.rail === "PAYPAL")!;
+
+    // CONNECT is never launch-gated, so it pays even while PayPal is refused.
+    expect(connectLeg).toMatchObject({ paidCount: 1, held: null });
+    expect(paypalLeg).toMatchObject({
+      paidCount: 0,
+      held: expect.objectContaining({ reason: "LAUNCH_BLOCKED" }),
+    });
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+    expect(mockSendPayPal).not.toHaveBeenCalled();
   });
 });
 

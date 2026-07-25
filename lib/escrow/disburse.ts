@@ -43,6 +43,17 @@
  *      (lib/escrow/ledger.ts, which internally delegates to
  *      `consumeEscrowReservationInTx`) — this file never calls any
  *      standalone reservation-consuming primitive directly.
+ *   6. The payout LAUNCH GATE (lib/payout/launch-gate.ts) is enforced at the
+ *      POINT OF DISPATCH, not only at the route edge. It used to be consulted
+ *      ONLY by the Wise/config routes, so this router — reached every 4 minutes
+ *      by worker/escrow-disburse.ts over OPEN reservations — never asked it at
+ *      all. That is a landmine regardless of which way the gate currently votes:
+ *      an operator flipping the allowlist to a canary list DURING an incident
+ *      would have kept seeing this tick pay brands the gate had just stopped
+ *      authorizing. A blocked rail is a clean SKIP (a `LAUNCH_BLOCKED` leg
+ *      hold), never a throw, so it cannot abort the other reservations in the
+ *      same tick, and the reservation is left OPEN so a later tick pays the
+ *      moment the gate re-opens.
  *
  * This router does NOT gate on `User.escrowEnabled` / the escrow allowlist
  * itself — it only ever runs against a PayCycle that already has an OPEN
@@ -86,6 +97,11 @@ import { createTransfer, transferIdempotencyKey } from "@/lib/stripe/connect";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 import { payoutFeeCents } from "@/lib/stripe/connect-payouts-worker";
 import { withTreasuryCheckLock } from "@/lib/escrow/disburse-lock";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+  type PayoutGateReason,
+} from "@/lib/payout/launch-gate";
 
 export type EscrowRail = "CONNECT" | "WISE" | "PAYPAL";
 
@@ -99,10 +115,30 @@ interface CandidatePayment {
 
 export interface LegHoldInfo {
   rail: EscrowRail;
-  reason: "SHORT" | "NOT_CONFIGURED" | "UNVERIFIABLE" | "PROVIDER_ERROR" | "RESERVATION_HEADROOM";
+  reason:
+    | "SHORT"
+    | "NOT_CONFIGURED"
+    | "UNVERIFIABLE"
+    | "PROVIDER_ERROR"
+    | "RESERVATION_HEADROOM"
+    /** The payout launch gate (lib/payout/launch-gate.ts) refuses this rail for
+     *  this brand — see `gateReason` for the gate's own machine-readable code. */
+    | "LAUNCH_BLOCKED";
   requiredCents: number;
   availableCents: number | null;
   shortfallCents: number | null;
+  /** Only set when `reason === "LAUNCH_BLOCKED"` AND the gate returned a
+   *  decision: the gate's OWN machine-readable code (`NOT_ALLOWLISTED`, or
+   *  `PAYPAL_BLOCKED` if a rail-level stop is ever reintroduced), carried
+   *  through verbatim so the tick result and the alert report the same code the
+   *  routes return. Absent when the gate could not be EVALUATED — see
+   *  `gateError`, which is a fail-closed hold, not a policy decision. */
+  gateReason?: Exclude<PayoutGateReason, "ALLOWED">;
+  /** Only set when `reason === "LAUNCH_BLOCKED"` and the gate threw something
+   *  that was NOT a policy decision (e.g. the SiteSettings read failed). The
+   *  leg is held fail-closed and this carries why, so an unevaluable gate is
+   *  never silently reported as a deliberate refusal. */
+  gateError?: string;
 }
 
 export interface LegDispatchResult {
@@ -930,13 +966,98 @@ async function dispatchWiseLeg(
   };
 }
 
+/** A launch-gate refusal: either a policy decision, or an unevaluable gate. */
+type LaunchGateBlock = {
+  gateReason?: Exclude<PayoutGateReason, "ALLOWED">;
+  gateError?: string;
+};
+
+/**
+ * Resolves the payout launch gate for `rail` at the POINT OF DISPATCH.
+ *
+ * Why here and not only at the route edge: `assertPayoutLaunchAllowed` was
+ * called ONLY from the Wise/config routes, so this router — reached every 4
+ * minutes by worker/escrow-disburse.ts over OPEN reservations — never consulted
+ * it, and neither did the manual Pay-Now route. A gate that only runs at the
+ * route edge is a landmine whichever way it votes: the worker is the path that
+ * actually moves most of the money, so an operator narrowing the allowlist
+ * (the canary/kill control) would not have stopped it. Enforcing at dispatch
+ * makes the gate hold regardless of entry point.
+ *
+ * Returns `null` when the rail is allowed, else the reason it is blocked.
+ *
+ * FAIL-CLOSED: any unexpected error from the gate (it reads SiteSettings) is
+ * treated as a BLOCK, not a pass — a gate we cannot evaluate must never
+ * authorize money movement — but it is reported as `gateError`, never dressed
+ * up as a policy `gateReason` the gate did not actually return.
+ */
+async function resolveLaunchGateBlock(
+  brandId: string,
+  rail: "PAYPAL" | "WISE" | "CONNECT",
+): Promise<LaunchGateBlock | null> {
+  try {
+    await assertPayoutLaunchAllowed(brandId, rail);
+    return null;
+  } catch (err: unknown) {
+    if (err instanceof PayoutLaunchBlockedError) return { gateReason: err.reason };
+    return {
+      gateError: err instanceof Error ? err.message : "unknown launch-gate error",
+    };
+  }
+}
+
 async function dispatchPayPalLeg(
   payCycleId: string,
+  brandId: string,
   escrowAccountId: string,
   reservationId: string,
   candidates: Array<CandidatePayment & { paypalEmail?: string }>,
 ): Promise<LegDispatchResult> {
   const required = candidates.reduce((s, c) => s + c.amountCents, 0);
+
+  // ── Launch gate, BEFORE any credential read, balance probe or provider call ──
+  // A blocked rail is a clean SKIP, never a throw: the tick processes 50
+  // reservations per pass and a throw here would abort this cycle (and, before
+  // the per-cycle try/catch in worker/escrow-disburse.ts, the whole batch).
+  // A held leg touches NOTHING — no claim, no ledger entry, no reservation
+  // write — so the reservation stays OPEN with this creator's cents still
+  // reserved, and a later tick pays them the moment the gate opens.
+  const gateBlock = await resolveLaunchGateBlock(brandId, "PAYPAL");
+  if (gateBlock) {
+    const held: LegHoldInfo = {
+      rail: "PAYPAL",
+      reason: "LAUNCH_BLOCKED",
+      requiredCents: required,
+      availableCents: null,
+      shortfallCents: null,
+      ...(gateBlock.gateReason ? { gateReason: gateBlock.gateReason } : {}),
+      ...(gateBlock.gateError ? { gateError: gateBlock.gateError } : {}),
+    };
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message:
+        `Escrow disbursement SKIPPED for cycle ${payCycleId}, rail PAYPAL: the payout ` +
+        `launch gate did not allow this rail (${
+          gateBlock.gateReason ?? `gate unevaluable: ${gateBlock.gateError}`
+        }). No PayPal call was attempted and no creator was paid; the reservation stays ` +
+        `OPEN and retries once the gate allows it.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, brandId, candidateCount: candidates.length, ...held },
+    });
+    return {
+      rail: "PAYPAL",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held,
+    };
+  }
 
   // H10: same locked decision pattern as Connect/Wise — wraps the coherence
   // check + balance check + headroom check.
@@ -1355,6 +1476,7 @@ export async function disburseEscrowCycle(
     legs.push(
       await dispatchPayPalLeg(
         payCycleId,
+        reservation.brandId,
         reservation.escrowAccountId,
         reservation.id,
         paypal as Array<CandidatePayment & { paypalEmail?: string }>,
