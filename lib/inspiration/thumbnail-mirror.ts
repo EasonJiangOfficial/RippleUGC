@@ -135,11 +135,11 @@ function fallbackResult(
  * parseable ABSOLUTE `http(s)` URL with a hostname.
  *
  * INCIDENT THIS EXISTS FOR (2026-07-18 → 2026-07-25): a misconfigured
- * `MEDIA_CDN_URL` (`lib/storage.ts`) made `getPublicUrl` emit
+ * `MEDIA_CDN_URL` (`lib/storage-url.ts`) made `getPublicUrl` emit
  * `[SENSITIVE]/inspiration/example-videos/<key>.jpg`, and 1,018
  * `PublicCreatorVideo` rows were written with that as their `thumbnailUrl` —
  * AND stamped `thumbnailMirroredAt`, which made every heal and re-mirror sweep
- * consider them healthy and skip them forever. `lib/storage.ts` now refuses to
+ * consider them healthy and skip them forever. `lib/storage-url.ts` now refuses to
  * produce such a value; this is the independent second gate, because the URL a
  * producer persists is NOT always ours (a non-durable result carries the
  * platform's own CDN URL straight through).

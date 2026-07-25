@@ -3,7 +3,8 @@
  *
  * WHAT HAPPENED: the Railway Inspiration-Scraper service had `MEDIA_CDN_URL`
  * set to the literal 11-character string `[SENSITIVE]` — a redaction
- * placeholder pasted where the hostname belonged. `getPublicUrl` checked only
+ * placeholder pasted where the hostname belonged. `getMediaCdnOrigin`
+ * (lib/storage-url.ts, re-exported from lib/storage.ts) checked only
  * TRUTHINESS (`if (cdn) return \`${cdn}/${encodedPath}\``), so the placeholder
  * passed and 1,018 of 15,610 `PublicCreatorVideo` rows were persisted with a
  * `thumbnailUrl` of `[SENSITIVE]/inspiration/example-videos/<key>.jpg`. Those
@@ -222,8 +223,8 @@ const SKIP_DIRS = new Set(["node_modules", ".next", ".git", ".claude", "__tests_
  */
 const ALLOWED_ENV_READERS: ReadonlyArray<{ file: string; why: string }> = [
   {
-    file: "lib/storage.ts",
-    why: "the single validated resolver — resolveMediaCdnOrigin() gates every read through isValidMediaCdnOrigin()",
+    file: "lib/storage-url.ts",
+    why: "the single validated resolver — getMediaCdnOrigin() gates every read through isValidMediaCdnOrigin(). (#1061 moved the implementation here out of lib/storage.ts so Edge + client bundles can share it; lib/storage.ts is now a pure re-export.)",
   },
   {
     file: "scripts/rewrite-bare-s3-urls-to-cdn.ts",
@@ -293,7 +294,7 @@ function stripCommentLines(src: string): string {
 function functionBody(src: string, name: string): string {
   const re = new RegExp(`^(?:export )?function ${name}\\(`, "m");
   const m = re.exec(src);
-  if (!m) throw new Error(`function ${name} not found in lib/storage.ts`);
+  if (!m) throw new Error(`function ${name} not found in lib/storage-url.ts`);
   const rest = src.slice(m.index);
   // Functions in this file are top-level, so the first column-0 `}` closes it.
   const end = rest.indexOf("\n}");
@@ -301,23 +302,26 @@ function functionBody(src: string, name: string): string {
 }
 
 describe("MEDIA_CDN_URL is never concatenated without validation", () => {
-  const storageSrc = () => readFileSync(join(ROOT, "lib", "storage.ts"), "utf8");
+  // The implementation lives in lib/storage-url.ts (a dependency-free module
+  // that Edge routes and client bundles can import); lib/storage.ts re-exports
+  // it. These assertions target the real location, not the re-export.
+  const storageUrlSrc = () => readFileSync(join(ROOT, "lib", "storage-url.ts"), "utf8");
 
   it("getPublicUrl does not read process.env.MEDIA_CDN_URL directly", () => {
     // THE regression: `const cdn = process.env.MEDIA_CDN_URL?.trim()...`
     // followed by `if (cdn) return \`${cdn}/${encodedPath}\`` is the exact
     // code that corrupted 1,018 rows. The env var must only be reachable
     // through the validated resolver.
-    const body = stripCommentLines(functionBody(storageSrc(), "getPublicUrl"));
+    const body = stripCommentLines(functionBody(storageUrlSrc(), "getPublicUrl"));
     expect(
       body,
-      "getPublicUrl must go through resolveMediaCdnOrigin(), never process.env directly",
+      "getPublicUrl must go through getMediaCdnOrigin(), never process.env directly",
     ).not.toMatch(/process\.env\.MEDIA_CDN_URL/);
-    expect(body).toMatch(/resolveMediaCdnOrigin\(\)/);
+    expect(body).toMatch(/getMediaCdnOrigin\(\)/);
   });
 
-  it("resolveMediaCdnOrigin validates before returning a prefix", () => {
-    const body = stripCommentLines(functionBody(storageSrc(), "resolveMediaCdnOrigin"));
+  it("getMediaCdnOrigin validates before returning a prefix", () => {
+    const body = stripCommentLines(functionBody(storageUrlSrc(), "getMediaCdnOrigin"));
     expect(body).toMatch(/process\.env\.MEDIA_CDN_URL/);
     expect(
       body,
@@ -325,11 +329,41 @@ describe("MEDIA_CDN_URL is never concatenated without validation", () => {
     ).toMatch(/isValidMediaCdnOrigin\(/);
   });
 
+  it("lib/storage.ts re-exports isValidMediaCdnOrigin so @/lib/storage keeps working", async () => {
+    // ~30 call sites import from @/lib/storage; the validator must be
+    // reachable there too, not only from the dependency-free module.
+    const fromStorage = await import("@/lib/storage");
+    const fromStorageUrl = await import("@/lib/storage-url");
+    expect(fromStorage.isValidMediaCdnOrigin).toBe(fromStorageUrl.isValidMediaCdnOrigin);
+  });
+
+  it("the client-safe predicates stay free of env reads", () => {
+    // CLIENT-BUNDLE SAFETY (lib/storage-url.ts's own contract): the host
+    // predicates and the validator are imported by
+    // lib/inspiration/thumbnail-proxy.ts, which "use client" components pull
+    // in. An env read inside any of them would read `undefined` in a browser
+    // and diverge from the SSR pass. Only the documented server-only readers
+    // may touch process.env.
+    const src = storageUrlSrc();
+    for (const name of [
+      "isValidMediaCdnOrigin",
+      "isMediaCdnHost",
+      "isS3StorageHost",
+      "isDurableStorageHost",
+      "isBareBucketUrl",
+    ]) {
+      expect(
+        stripCommentLines(functionBody(src, name)),
+        `${name} is client-safe and must not read process.env`,
+      ).not.toMatch(/process\.env/);
+    }
+  });
+
   it("the env-reader scan still finds real readers (anti-vacuity floor)", () => {
     // Without this, a broken scanner would make the assertion below pass
     // vacuously — the same failure mode the thumbnail write-site guard pins.
     const readers = findEnvReaders();
-    expect(readers).toContain("lib/storage.ts");
+    expect(readers).toContain("lib/storage-url.ts");
     expect(readers.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -342,7 +376,7 @@ describe("MEDIA_CDN_URL is never concatenated without validation", () => {
         ? ""
         : `New MEDIA_CDN_URL consumer(s):\n${unexpected.map((u) => `  - ${u}`).join("\n")}\n\n` +
             `Reading this env var and concatenating it is how 1,018 production rows\n` +
-            `were corrupted with "[SENSITIVE]/...". Use getPublicUrl() (lib/storage.ts),\n` +
+            `were corrupted with "[SENSITIVE]/...". Use getPublicUrl() (lib/storage-url.ts),\n` +
             `or validate with isValidMediaCdnOrigin() and add the file to\n` +
             `ALLOWED_ENV_READERS with a note about how it fails on a bad value.`,
     ).toEqual([]);

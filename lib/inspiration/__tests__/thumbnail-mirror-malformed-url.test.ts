@@ -9,7 +9,7 @@
  * already durable" and skipped the row forever. The only detection channel
  * left was a user screenshot, a week later.
  *
- * `lib/storage.ts` now refuses to emit such a value. These tests cover the
+ * `lib/storage-url.ts` now refuses to emit such a value. These tests cover the
  * INDEPENDENT second gate — the documented single choke point for thumbnail
  * writes (`thumbnailMirrorFields` / `platformPostThumbnailFields`) — because
  * the URL a producer persists is not always ours: a non-durable mirror result
