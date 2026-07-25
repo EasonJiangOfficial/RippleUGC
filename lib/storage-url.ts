@@ -44,17 +44,123 @@
 export const MEDIA_CDN_HOST = "media.rippleugc.com";
 
 /**
+ * True when `raw` is usable as the `MEDIA_CDN_URL` origin prefix.
+ *
+ * INCIDENT THIS EXISTS FOR (2026-07-18 → 2026-07-25): the Railway
+ * Inspiration-Scraper service had `MEDIA_CDN_URL` set to the literal
+ * 11-character string `[SENSITIVE]` — a redaction placeholder pasted where the
+ * hostname belonged. `getMediaCdnOrigin` only checked TRUTHINESS, so the
+ * placeholder passed and 1,018 of 15,610 `PublicCreatorVideo` rows were
+ * persisted with a `thumbnailUrl` of
+ * `[SENSITIVE]/inspiration/example-videos/<key>.jpg`. Those strings throw in
+ * `new URL()`, so every downstream guard treated them as unservable, tiles fell
+ * through to `/api/thumbnail`, and that fetch failed. Nothing logged; the
+ * corruption was only found a WEEK later from a user screenshot.
+ *
+ * The rule: an absolute `http(s)` URL whose hostname contains a dot. That
+ * rejects the placeholder (unparseable), a bare word like `mediacdn`
+ * (unparseable — no scheme), an empty string (see `getMediaCdnOrigin`), a
+ * non-web scheme (`ftp:`, `javascript:`, `s3:`), and a dotless host
+ * (`https://localhost`, `https://media`) which no public media fetcher —
+ * browser, Instagram, TikTok, CloudFront — can resolve anyway.
+ *
+ * A trailing slash is FINE and is stripped by `getMediaCdnOrigin`; a path
+ * prefix (`https://media.rippleugc.com/assets`) is also fine.
+ *
+ * PURE — reads no env, so it is client-safe like the host predicates below.
+ * Exported so tests and the env-consumer guard test can assert against the one
+ * definition instead of re-implementing it.
+ */
+export function isValidMediaCdnOrigin(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname;
+  if (!host) return false;
+  return host.includes(".");
+}
+
+/**
+ * The last invalid value already reported, so a hot loop (a 50-video creator
+ * sync calls `getPublicUrl` once per thumbnail) emits ONE line per process
+ * rather than thousands. A single slot rather than a Set: env vars don't
+ * change mid-process, so at most one distinct bad value ever occurs — and a
+ * bare `let` adds no import-time allocation to the client bundle this
+ * dependency-free module can end up in (see CLIENT-BUNDLE SAFETY above).
+ * Every fresh deploy/worker boot re-reports, which is what makes the
+ * misconfiguration impossible to miss for a week.
+ */
+let reportedInvalidCdnValue: string | null = null;
+
+/**
  * `MEDIA_CDN_URL` normalised to an origin with no trailing slash, or `null`
- * when it is unset/blank.
+ * when it is unset/blank OR set to something that is not a usable origin.
  *
  * It is set on Vercel Production + Preview and on the Railway
  * Inspiration-Scraper and Scheduler-Poster services; it is NOT set on the
  * Railway Portfolio-builder service, on Vercel Development, or in local
  * `.env.local`. Callers must handle `null` rather than assume the CDN branch.
+ *
+ * ── IGNORE-AND-SHOUT vs. THROW, on an INVALID value ───────────────────────
+ * A throw here would be SWALLOWED where it matters most: `getPublicUrl` is
+ * called inside `mirrorThumbnailToStorage`'s own try/catch and inside
+ * `mirrorThumbnailBytes`'s (lib/inspiration/thumbnail-mirror.ts). Both are
+ * best-effort by contract, so a throw would be caught, downgraded to
+ * `durable: false`, and the row would persist the EXPIRING platform URL
+ * instead — trading one silent corruption for a different one. A throw would
+ * also 500 the ~19 request-path callers (dashboard, posts, campaigns,
+ * portfolio, review-link) that merely decorate a JSON response with a media
+ * URL, taking the app DOWN rather than degrading it.
+ *
+ * Returning `null` instead routes `getPublicUrl` down its existing bucket
+ * branch, which today produces a URL that genuinely resolves (see the bucket
+ * note on `getPublicUrl`) and which `isDurableStorageHost` already accepts —
+ * so a row written during a misconfiguration is correct-and-durable, not
+ * poison.
+ *
+ * ONE honest caveat: `getPublicUrl`'s bucket branch throws when
+ * `S3_BUCKET_NAME` is also unset. So in the (already broken) environment where
+ * BOTH media vars are wrong, an invalid `MEDIA_CDN_URL` now surfaces as
+ * `"S3_BUCKET_NAME env var is not configured"` rather than silently emitting
+ * garbage. That is the SAME error such an environment already gets when
+ * `MEDIA_CDN_URL` is simply unset, and every service that reaches
+ * `getPublicUrl` after an upload necessarily has `S3_BUCKET_NAME` (uploadBuffer
+ * requires it) — so this is a self-describing failure in a config that was
+ * already broken, not a new one.
+ *
+ * Loudness is what actually closes the incident: `console.error` (not `warn`,
+ * not silence) naming the variable, the bad value, and the fix.
+ *
+ * SERVER-ONLY (reads env). See the client-bundle note at the top of the file:
+ * no client-imported module calls this — `lib/inspiration/thumbnail-proxy.ts`,
+ * the one client-reachable importer of this file, takes only the pure
+ * predicates — so the `console.error` below never runs in a browser.
  */
 export function getMediaCdnOrigin(): string | null {
-  const raw = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
-  return raw && raw.length > 0 ? raw : null;
+  const raw = process.env.MEDIA_CDN_URL?.trim();
+  // Unset / blank is a SUPPORTED configuration (local dev, Portfolio-builder,
+  // Vercel Development) — fall through to the bucket branch silently.
+  if (!raw) return null;
+  if (!isValidMediaCdnOrigin(raw)) {
+    if (reportedInvalidCdnValue !== raw) {
+      reportedInvalidCdnValue = raw;
+      console.error(
+        `[storage] MEDIA_CDN_URL is MISCONFIGURED: ${JSON.stringify(raw)} is not an ` +
+          `absolute http(s) URL with a dotted hostname. IGNORING it and emitting ` +
+          `direct S3 bucket URLs instead. Every media URL produced by this process ` +
+          `until the variable is fixed will point at the bucket, not the CDN. ` +
+          `Set MEDIA_CDN_URL to e.g. "https://media.rippleugc.com" on this service.`,
+      );
+    }
+    return null;
+  }
+  return raw.replace(/\/+$/, "");
 }
 
 /**
@@ -81,14 +187,28 @@ function encodeObjectPath(path: string): string {
  * Prefers `MEDIA_CDN_URL` (CloudFront, which reaches the bucket through an
  * Origin Access Control grant and therefore keeps working after the bucket
  * stops allowing anonymous reads). Falls back to the virtual-hosted bare
- * bucket URL only when that env var is unset — a fallback that depends on the
- * bucket being anonymously readable and is therefore DEV-ONLY going forward.
+ * bucket URL when that env var is unset OR set to something unusable (see
+ * `getMediaCdnOrigin`, which validates it and shouts).
  *
- * Throws when neither `MEDIA_CDN_URL` nor `S3_BUCKET_NAME` is configured;
- * callers that must not 500 should catch.
+ * BUCKET ACCESS, AS OF 2026-07-25: the bucket policy still carries an
+ * UNCONDITIONAL public-read grant to `Principal: "*"` — 60/60 sampled objects
+ * answer 200 on the bare-bucket host with no credentials. So the fallback
+ * branch resolves in production TODAY; that is what makes it a safe
+ * degradation rather than a broken one. Removing that grant (leaving only the
+ * CloudFront OAC path) is PLANNED, not done — once it lands, this branch
+ * becomes dev-only and `normalizeStoredMediaUrl` is what keeps already-stored
+ * bare-bucket URLs fetchable. Do not write code that assumes the lockdown has
+ * already happened, and do not "simplify" this comment back into claiming it
+ * has.
+ *
+ * Throws when neither `MEDIA_CDN_URL` nor `S3_BUCKET_NAME` is usable; callers
+ * that must not 500 should catch.
  */
 export function getPublicUrl(path: string): string {
   const encodedPath = encodeObjectPath(path);
+  // NEVER read process.env.MEDIA_CDN_URL directly here — go through
+  // `getMediaCdnOrigin`, which validates it. A bare truthiness check on the
+  // raw value is the exact line that corrupted 1,018 production rows.
   const cdn = getMediaCdnOrigin();
   if (cdn) {
     return `${cdn}/${encodedPath}`;
