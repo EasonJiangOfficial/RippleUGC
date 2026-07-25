@@ -302,51 +302,62 @@ async function dispatchEscrowBackedWise(p: {
   // Consuming first turns that into a clean refusal: the throw now happens with
   // zero money moved, and the reservation is provably able to cover the send
   // the moment it is authorised.
-  if (p.escrow.needsConsume) {
-    try {
-      await consumeMaturityEscrowForRetryDispatch({
+  //
+  // CALLED UNCONDITIONALLY (round 5, FIX 3). This used to be gated on a
+  // `needsConsume` flag read from `getMaturityEscrowContext` at the top of the
+  // handler — before the claim and outside every lock. The gate bought nothing
+  // in the true direction (the callee re-derives `isFunded` under
+  // `acquireEscrowAccountLock` and no-ops when the debit still stands), and a
+  // STALE FALSE skipped the debit entirely: read the context while the row is
+  // funded, stall, let a concurrent attempt fail and post its reversal, let an
+  // owner PATCH the row back to PENDING, then resume, claim it, skip the
+  // consume on the stale flag, and send with no MATURITY_PAYOUT leg. The
+  // authoritative funded/unfunded decision belongs under the escrow-account
+  // lock and nowhere else — so always ask, and let the callee decide.
+  try {
+    await consumeMaturityEscrowForRetryDispatch({
+      maturityPaymentId: p.maturityPaymentId,
+      escrowAccountId: p.escrow.escrowAccountId,
+      settlementId: p.escrow.settlementId,
+      amountCents: p.escrow.amountCents,
+    });
+  } catch (err: unknown) {
+    // MaturityReservationNotOpenError (a later wave consumed the row
+    // outright) / MaturityReservationOverdrawError (it left less than this
+    // payment needs) / DuplicateMaturityLedgerEntryError (the attempt counter
+    // and the key space diverged — FIX 4) / a frozen account. Nothing was
+    // written — the escrow tx rolled back — and nothing was sent.
+    const reason = err instanceof Error ? err.message : "Escrow reservation unavailable";
+    await revertMaturityClaim({
+      maturityPaymentId: p.maturityPaymentId,
+      failureReason: `Escrow reservation could not fund this retry: ${reason}`,
+    });
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message: `Escrow-backed maturity Wise payout ${p.maturityPaymentId} HELD: the settlement's escrow reservation could no longer fund its ${p.amountCents}c (${reason}). NO money moved; row left FAILED.`,
+      entityType: "payment",
+      entityId: p.maturityPaymentId,
+      context: {
         maturityPaymentId: p.maturityPaymentId,
-        escrowAccountId: p.escrow.escrowAccountId,
         settlementId: p.escrow.settlementId,
         amountCents: p.escrow.amountCents,
-      });
-    } catch (err: unknown) {
-      // MaturityReservationNotOpenError (a later wave consumed the row
-      // outright) / MaturityReservationOverdrawError (it left less than this
-      // payment needs) / a frozen account. Nothing was written — the escrow tx
-      // rolled back — and nothing was sent.
-      const reason = err instanceof Error ? err.message : "Escrow reservation unavailable";
-      await revertMaturityClaim({
-        maturityPaymentId: p.maturityPaymentId,
-        failureReason: `Escrow reservation could not fund this retry: ${reason}`,
-      });
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
-        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-        message: `Escrow-backed maturity Wise payout ${p.maturityPaymentId} HELD: the settlement's escrow reservation could no longer fund its ${p.amountCents}c (${reason}). NO money moved; row left FAILED.`,
-        entityType: "payment",
-        entityId: p.maturityPaymentId,
-        context: {
-          maturityPaymentId: p.maturityPaymentId,
-          settlementId: p.escrow.settlementId,
-          amountCents: p.escrow.amountCents,
-          reason,
-        },
-      });
-      return NextResponse.json(
-        {
-          error:
-            "This payout could not be sent — the escrow funds reserved for it were already " +
-            "drawn down by a later settlement wave, so this settlement's escrow reservation " +
-            "no longer covers it. No money was sent. Top the brand's escrow balance up so a " +
-            "later settlement wave can re-cover this amount.",
-          reason: "ESCROW_UNFUNDED",
-          detail: reason,
-        },
-        { status: 409 },
-      );
-    }
+        reason,
+      },
+    });
+    return NextResponse.json(
+      {
+        error:
+          "This payout could not be sent — the escrow funds reserved for it were already " +
+          "drawn down by a later settlement wave, so this settlement's escrow reservation " +
+          "no longer covers it. No money was sent. Top the brand's escrow balance up so a " +
+          "later settlement wave can re-cover this amount.",
+        reason: "ESCROW_UNFUNDED",
+        detail: reason,
+      },
+      { status: 409 },
+    );
   }
 
   // `sendWisePayoutCore` is a total function — its own last-resort catch turns

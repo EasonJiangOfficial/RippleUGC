@@ -80,6 +80,7 @@ import { toNum } from "@/lib/money";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import { acquireEscrowAccountLock, ESCROW_TX_OPTIONS, type PrismaTx } from "@/lib/escrow/tx";
 import {
+  DuplicateMaturityLedgerEntryError,
   postMaturityPayoutLedgerEntryInTx,
   postMaturityPayoutReversalLedgerEntryInTx,
 } from "@/lib/escrow/maturity-reservation";
@@ -207,13 +208,19 @@ export interface MaturityEscrowContext {
   settlementId: string;
   /** Whole cents this specific maturity payment moves. */
   amountCents: number;
-  /** True when this payment is NOT currently drawn from the reservation — a
-   * prior failure reversed it, so the dispatch must RE-CONSUME before it sends.
-   * False on a first attempt, whose cents the settle-time consume already
-   * covers. Only a hint for routing: the authoritative check is re-derived
-   * under the escrow-account lock inside
-   * {@link consumeMaturityEscrowForRetryDispatch}. */
-  needsConsume: boolean;
+  // NO `needsConsume` HINT — deliberately (round 5, FIX 3). This context is
+  // loaded BEFORE the claim and OUTSIDE every lock, so any funded/unfunded flag
+  // computed here is stale the instant it is returned. It used to gate the
+  // dispatch route's pre-send consume, and a STALE FALSE skipped the debit
+  // outright: R1 reads "funded", stalls; R0 fails definitively and posts its
+  // reversal (row → FAILED); an owner PATCHes it back to PENDING; R1 resumes,
+  // claims PENDING→SENT, skips the consume on its stale flag, and Wise sends
+  // with no MATURITY_PAYOUT leg and no escrow debit. The gate bought nothing in
+  // the true direction either, because
+  // {@link consumeMaturityEscrowForRetryDispatch} re-derives `isFunded` under
+  // `acquireEscrowAccountLock` and no-ops when funded. Callers must simply call
+  // the consume unconditionally on the escrow-backed path and let that
+  // under-lock check decide. Do not reintroduce a pre-lock hint here.
 }
 
 /**
@@ -254,8 +261,11 @@ export async function isEscrowBackedMaturityPayment(
  * `escrowBacked` marker first: an explicit `false` means off-escrow, so return
  * null even if the settlement's (now multi-wave) reservation exists for some
  * OTHER wave. `true` or NULL (legacy) falls through to loading the shared
- * reservation. `amountCents` is this payment's own cents; `needsConsume`
- * distinguishes a first attempt from a post-reversal retry.
+ * reservation. `amountCents` is this payment's own cents.
+ *
+ * ROUTING ONLY — it answers "escrow lane or non-escrow lane?" and nothing else.
+ * It takes no lock and runs before the dispatch claim, so it must never be the
+ * source of a funded/unfunded decision (see {@link MaturityEscrowContext}).
  */
 export async function getMaturityEscrowContext(
   maturityPaymentId: string,
@@ -271,12 +281,10 @@ export async function getMaturityEscrowContext(
     select: { escrowAccountId: true },
   });
   if (!reservation) return null;
-  const counts = await countMaturityPaymentLegs(prisma, maturityPaymentId);
   return {
     escrowAccountId: reservation.escrowAccountId,
     settlementId: payment.settlementId,
     amountCents: maturityPaymentAmountCents(payment.amount),
-    needsConsume: !isFunded(counts),
   };
 }
 
@@ -393,18 +401,27 @@ export async function reopenMaturityEscrowOnFailure(params: {
     await acquireEscrowAccountLock(tx, params.escrowAccountId);
     const counts = await countMaturityPaymentLegs(tx, params.maturityPaymentId);
     if (!isFunded(counts)) return { posted: false };
-    await postMaturityPayoutReversalLedgerEntryInTx(tx, {
+    const key = maturityReversalKey(params.maturityPaymentId, counts.reversalCount + 1);
+    const posted = await postMaturityPayoutReversalLedgerEntryInTx(tx, {
       escrowAccountId: params.escrowAccountId,
       settlementId: params.settlementId,
       amountCents: params.amountCents,
-      idempotencyKey: maturityReversalKey(
-        params.maturityPaymentId,
-        counts.reversalCount + 1,
-      ),
+      idempotencyKey: key,
       refType: MATURITY_PAYMENT_REF_TYPE,
       refId: params.maturityPaymentId,
       memo: "maturity payout failed — reservation reopened",
     });
+    // Round 5 (FIX 4): a duplicate short-circuits BEFORE the account and the
+    // reservation are touched, so `{ posted: true }` here would claim a credit
+    // that never happened. Unreachable while `reversalCount` is derived from
+    // the same refType/refId legs the key is built from (both under this lock)
+    // — raise rather than report success if that ever stops holding.
+    if (posted.duplicate) {
+      throw new DuplicateMaturityLedgerEntryError(
+        key,
+        `reversal for maturity payment ${params.maturityPaymentId}`,
+      );
+    }
     return { posted: true };
   }, ESCROW_TX_OPTIONS);
 }
@@ -432,18 +449,28 @@ export async function consumeMaturityEscrowForRetryDispatch(params: {
     await acquireEscrowAccountLock(tx, params.escrowAccountId);
     const counts = await countMaturityPaymentLegs(tx, params.maturityPaymentId);
     if (isFunded(counts)) return { posted: false };
-    await postMaturityPayoutLedgerEntryInTx(tx, {
+    const key = maturityRetryConsumeKey(params.maturityPaymentId, counts.consumeCount + 1);
+    const posted = await postMaturityPayoutLedgerEntryInTx(tx, {
       escrowAccountId: params.escrowAccountId,
       settlementId: params.settlementId,
       amountCents: params.amountCents,
-      idempotencyKey: maturityRetryConsumeKey(
-        params.maturityPaymentId,
-        counts.consumeCount + 1,
-      ),
+      idempotencyKey: key,
       refType: MATURITY_PAYMENT_REF_TYPE,
       refId: params.maturityPaymentId,
       memo: "maturity payout retry — reservation re-consumed before send",
     });
+    // Round 5 (FIX 4): THE dangerous direction. A duplicate returns without
+    // debiting anything, so reporting `{ posted: true }` would hand the Wise
+    // dispatch a green light to send against a draw that never happened —
+    // precisely the send-without-debit class this PR exists to close. Raise
+    // instead: the throw rolls this tx back and the route's catch reverts the
+    // claim, alerts, and returns 409 with zero money moved.
+    if (posted.duplicate) {
+      throw new DuplicateMaturityLedgerEntryError(
+        key,
+        `retry consume for maturity payment ${params.maturityPaymentId}`,
+      );
+    }
     return { posted: true };
   }, ESCROW_TX_OPTIONS);
 }

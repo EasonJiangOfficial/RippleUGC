@@ -8,6 +8,7 @@ import {
   createPayCycle,
   ensureBrandPayCycles,
   payCycleEarningsCampaignSelect,
+  sumMaturityPaidCentsBySettlement,
   type LivePayCycleOwedEntry,
 } from "@/lib/pay-cycle-service";
 import {
@@ -59,12 +60,14 @@ function serializePayCycle<
       totalViews: number;
       totalOwed: unknown;
     }[];
+    maturitySettlement?: { id: string } | null;
   },
 >(
   pc: T,
   paymentStatusByCreator: Map<string, string>,
   liveEntries?: LivePayCycleOwedEntry[],
   maturityAccrual?: MaturityAccrual,
+  maturityPaidCentsBySettlement?: Map<string, number>,
 ) {
   const entries = pc.entries
     ? pc.entries.map((e) => {
@@ -126,6 +129,23 @@ function serializePayCycle<
     totalOwed,
     latestViewSnapshot,
     ...(entries ? { entries } : {}),
+    // Rolling settlement — the settlement row plus the CUMULATIVE cents it has
+    // actually paid across every wave (round 5, FIX 2). `totalDeltaCents` on the
+    // row is only the LAST wave's incremental remainder — 0 on a settlement that
+    // terminalised with nothing left — so a "settled: $X" summary that read it
+    // announced $0.00 for windows that paid real money. `totalPaidCents` is the
+    // figure any terminal/settled summary must render; `totalDeltaCents` stays
+    // correct for the READY ("confirm this much") and HELD ("this much could not
+    // be funded") prompts, which are about the OUTSTANDING wave, not the total.
+    ...(pc.maturitySettlement
+      ? {
+          maturitySettlement: {
+            ...pc.maturitySettlement,
+            totalPaidCents:
+              maturityPaidCentsBySettlement?.get(pc.maturitySettlement.id) ?? 0,
+          },
+        }
+      : {}),
     // Rolling settlement — live top-up accrued on this ALREADY-CLOSED cycle
     // since close, computed on read (same math a wave would pay right now).
     // Present only while the window is still open with a positive delta.
@@ -320,6 +340,17 @@ export async function GET(req: NextRequest) {
       }),
   );
 
+  // Rolling settlement — ONE batched query for the cumulative cents every
+  // returned settlement has actually paid across all its waves (round 5, FIX 2),
+  // mirroring the single batched `payment.findMany` above rather than fanning
+  // out per cycle. Skipped entirely when no cycle carries a settlement, which is
+  // the common case (CYCLE_ONLY campaigns never open one).
+  const settlementIds = payCycles
+    .map((c) => c.maturitySettlement?.id)
+    .filter((id): id is string => typeof id === "string");
+  const maturityPaidCentsBySettlement =
+    await sumMaturityPaidCentsBySettlement(settlementIds);
+
   return NextResponse.json(
     payCycles.map((c) =>
       serializePayCycle(
@@ -327,6 +358,7 @@ export async function GET(req: NextRequest) {
         paymentStatusByCreator,
         liveEntriesByCycle.get(c.id),
         maturityAccrualByCycle.get(c.id),
+        maturityPaidCentsBySettlement,
       ),
     ),
   );

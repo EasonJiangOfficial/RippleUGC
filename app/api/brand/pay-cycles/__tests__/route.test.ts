@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
     payCycle: { findMany: vi.fn() },
     payment: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
+    // Round 5, FIX 2 — the CUMULATIVE settled figure is derived at read time
+    // from the minted top-up rows, so the real service helper queries this.
+    payCycleMaturityPayment: { findMany: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
   },
@@ -66,6 +69,7 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     vi.clearAllMocks();
     mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    mocks.prisma.payCycleMaturityPayment.findMany.mockResolvedValue([]);
   });
 
   it("returns 403 for non-brand users (no team seat)", async () => {
@@ -300,6 +304,73 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
         },
       }),
     );
+  });
+
+  it("a SETTLED maturity settlement reports CUMULATIVE cents paid, not the 0 last-wave delta (round 5, FIX 2)", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.payCycle.findMany.mockResolvedValue([
+      {
+        id: "cycle-settled",
+        campaignId: "camp-1",
+        brandId: "brand-1",
+        frequency: "MONTHLY",
+        status: "CLOSED",
+        totalAmount: 300,
+        entries: [],
+        maturitySettlement: {
+          id: "settle-1",
+          status: "SETTLED",
+          // The LAST wave owed nothing new — this is the number the SETTLED
+          // summary used to render, and why it said "$0.00" after paying $80.
+          totalDeltaCents: 0,
+          windowEndsAt: new Date("2026-06-30T00:00:00.000Z"),
+        },
+      },
+    ]);
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+    // Wave 1 paid $50, wave 2 paid $30; a FAILED row was reversed and must not
+    // count — the service helper filters it, so it is not seeded here (the
+    // filter itself is asserted in lib/__tests__/pay-cycle-maturity-settlement).
+    mocks.prisma.payCycleMaturityPayment.findMany.mockResolvedValue([
+      { settlementId: "settle-1", amount: 50 },
+      { settlementId: "settle-1", amount: 30 },
+    ]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body[0].maturitySettlement.totalPaidCents).toBe(8_000);
+    // The per-wave delta is still carried through untouched — READY/HELD
+    // prompts ("confirm this much") depend on it.
+    expect(body[0].maturitySettlement.totalDeltaCents).toBe(0);
+    // Batched: ONE lookup for every settlement on the page.
+    expect(mocks.prisma.payCycleMaturityPayment.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.payCycleMaturityPayment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { settlementId: { in: ["settle-1"] }, status: { not: "FAILED" } },
+      }),
+    );
+  });
+
+  it("skips the cumulative lookup entirely when no cycle carries a settlement", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.payCycle.findMany.mockResolvedValue([
+      {
+        id: "cycle-1",
+        campaignId: "camp-1",
+        brandId: "brand-1",
+        frequency: "MONTHLY",
+        status: "OPEN",
+        totalAmount: 0,
+        entries: [],
+      },
+    ]);
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.payCycleMaturityPayment.findMany).not.toHaveBeenCalled();
   });
 
   it("scopes the Payment lookup to the brand and the returned cycle ids", async () => {

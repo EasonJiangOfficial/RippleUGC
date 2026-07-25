@@ -74,7 +74,10 @@ import {
   evaluateMaturityWaveGate,
   type MaturitySettlementGateResult,
 } from "@/lib/escrow/cycle-close";
-import { postMaturityPayoutLedgerEntryInTx } from "@/lib/escrow/maturity-reservation";
+import {
+  DuplicateMaturityLedgerEntryError,
+  postMaturityPayoutLedgerEntryInTx,
+} from "@/lib/escrow/maturity-reservation";
 
 export const payCycleEarningsCampaignSelect = {
   id: true,
@@ -2418,6 +2421,54 @@ export async function computeMaturitySettlementOwedCentsForCreator(
   return entries.find((e) => e.creatorId === creatorId)?.deltaCents ?? 0;
 }
 
+/**
+ * CUMULATIVE cents a maturity settlement has actually paid out, summed across
+ * EVERY wave, keyed by settlementId (round 5, FIX 2).
+ *
+ * ── WHY THIS EXISTS, AND WHY IT IS DERIVED RATHER THAN STORED ───────────────
+ * `PayCycleMaturitySettlement.totalDeltaCents` is the LAST WAVE'S INCREMENTAL
+ * delta — the figure that wave was about to pay, already netted against
+ * everything paid before it. That is exactly right for READY ("confirm this
+ * $20") and HELD ("this $20 could not be funded"), and exactly WRONG as a
+ * settled total: a window that paid $50 in wave 1 and $30 in wave 2 terminalises
+ * with a $0 remainder, so `totalDeltaCents` is 0 and a "settled" summary reading
+ * it announced "$0.00" for a window that moved $80.
+ *
+ * Derived, not a frozen column, for three reasons:
+ *   1. It CANNOT drift the way `settledOwedByCreatorJson` could. That column had
+ *      to be frozen because it is a live recompute that keeps climbing with view
+ *      counts. This is a sum over minted PayCycleMaturityPayment rows, whose
+ *      `amount` is written once at materialisation and never updated — the sum
+ *      is already stable without freezing it.
+ *   2. It is correct RETROACTIVELY. Settlements that went SETTLED before this
+ *      fix have no snapshot to backfill; their payment rows are right there.
+ *   3. It needs no migration, and the payment rows are already the audit record
+ *      the per-payment UI list renders from — one source of truth, not two.
+ *
+ * FAILED rows are excluded: a definitive dispatch failure reverses its cents
+ * back into the reservation, so that money did not leave. This matches
+ * `sweepMaturitySettlements`'s own "were any top-ups paid?" test exactly.
+ *
+ * Cents are rounded PER ROW before summing (each `amount` is a Decimal(12,2), so
+ * per-row rounding is exact) — never sum the floats and round once.
+ */
+export async function sumMaturityPaidCentsBySettlement(
+  settlementIds: string[],
+  db: Prisma.TransactionClient = prisma,
+): Promise<Map<string, number>> {
+  const byId = new Map<string, number>();
+  if (settlementIds.length === 0) return byId;
+  const rows = await db.payCycleMaturityPayment.findMany({
+    where: { settlementId: { in: settlementIds }, status: { not: "FAILED" } },
+    select: { settlementId: true, amount: true },
+  });
+  for (const row of rows) {
+    const cents = Math.round(toNum(row.amount as Parameters<typeof toNum>[0]) * 100);
+    byId.set(row.settlementId, (byId.get(row.settlementId) ?? 0) + cents);
+  }
+  return byId;
+}
+
 export class MaturitySettlementNotFoundError extends Error {
   constructor(payCycleId: string) {
     super(
@@ -2650,10 +2701,24 @@ export async function settleCycleMaturity(
 
       // Consume the reservation via one real MATURITY_PAYOUT ledger entry per
       // wave — only when the gate above actually reserved/grew something. The
-      // idempotency key is WAVE-SCOPED (`:${wave}`) so a retried settle of the
-      // SAME wave is a no-op, but a genuinely NEW wave (a later close) draws
-      // again. The wave number is the count of this settlement's prior
-      // maturity ledger entries + 1, read under this boundary lock.
+      // wave number is the count of this settlement's prior maturity ledger
+      // entries + 1, read under this boundary lock.
+      //
+      // WHAT THE WAVE-SCOPED KEY DOES AND DOES NOT BUY (round 5, FIX 5). An
+      // earlier revision of this comment claimed the key made "a retried settle
+      // of the SAME wave a no-op". It CANNOT, and never did: `wave` is
+      // recomputed from a LIVE count on every run, so a retry counts the entry
+      // the first run wrote, derives wave N+1, and mints a key that has never
+      // been used — the duplicate short-circuit inside
+      // `postMaturityPayoutLedgerEntryInTx` is unreachable from this call site.
+      //
+      // The REAL idempotency is arithmetic, one layer up:
+      // `computeMaturitySettlementDelta` nets every non-FAILED top-up already
+      // paid out of its baseline, so a second run of the same settle computes
+      // `owedCents === 0` and never reaches this block at all (a still-open
+      // window returns early; an ended one falls through with no reservation
+      // because the gate is guarded on `owedCents > 0`). The key's actual job is
+      // to keep each genuinely NEW wave's draw distinct and auditable.
       if (reservationOutcome?.outcome === "PROCEED" && reservationOutcome.reservation) {
         const priorWaves = await tx.escrowLedgerEntry.count({
           where: {
@@ -2662,15 +2727,28 @@ export async function settleCycleMaturity(
           },
         });
         const wave = priorWaves + 1;
-        await postMaturityPayoutLedgerEntryInTx(tx, {
+        const idempotencyKey = `maturity-settle:${current.id}:${wave}`;
+        const posted = await postMaturityPayoutLedgerEntryInTx(tx, {
           escrowAccountId: reservationOutcome.reservation.escrowAccountId,
           settlementId: current.id,
           amountCents: owedCents,
-          idempotencyKey: `maturity-settle:${current.id}:${wave}`,
+          idempotencyKey,
           refType: "PayCycleMaturitySettlement",
           refId: current.id,
           memo: `Maturity top-up wave ${wave} for pay cycle ${payCycleId}`,
         });
+        // Round 5 (FIX 4): a duplicate returns WITHOUT debiting the account or
+        // the reservation. Per the paragraph above it is unreachable — the count
+        // and the key are derived from each other under this same lock — but if
+        // that ever stopped holding, swallowing it would mint payment rows
+        // against a draw that never happened, i.e. a payout with no escrow
+        // debit behind it. Raise and roll the whole wave back instead.
+        if (posted.duplicate) {
+          throw new DuplicateMaturityLedgerEntryError(
+            idempotencyKey,
+            `settle wave ${wave} for settlement ${current.id}`,
+          );
+        }
       }
 
       // Terminal status only once the window has ended; otherwise this wave paid
@@ -2683,6 +2761,13 @@ export async function settleCycleMaturity(
           status: nextStatus,
           ...(isFinal ? { settledAt: new Date() } : {}),
           entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
+          // THIS WAVE'S INCREMENTAL DELTA, never the settlement's running total
+          // (round 5, FIX 2). Same caveat as `entriesJson` below: the baseline
+          // nets out everything already paid, so a final wave that owed nothing
+          // new writes 0 here even when earlier waves paid hundreds of dollars.
+          // Correct for READY/HELD ("confirm/retry THIS much"); NOT a settled
+          // total. Anything reporting "settled: $X" must use
+          // `sumMaturityPaidCentsBySettlement` instead.
           totalDeltaCents: delta.totalDeltaCents,
           // Round 3 (B1): freeze the per-creator owed ceiling at TERMINALITY.
           // `entriesJson` above is this wave's INCREMENTAL delta (`[]` on a
@@ -2756,10 +2841,26 @@ export interface SettleMaturityOnCloseResult {
  * Rolling settlement — the close-triggered wave driver (owner ruling 1: "from
  * the new cycle if it hits a view bonus / more CPM pay, it should show how much
  * extra that post gets paid out ... and new cycle"). When a pay cycle closes,
- * EVERY PRIOR still-open maturity window of the SAME campaign gets one wave:
- *   - window still OPEN  → a PARTIAL wave pays what accrued since the last wave,
- *     materialising payment rows NOW and keeping the settlement non-terminal.
- *   - window already ENDED (READY/HELD) → the FINAL wave, marking it SETTLED.
+ * every prior maturity window of the SAME campaign that this driver is allowed
+ * to advance gets one wave:
+ *   - window still OPEN (PENDING/PARTIAL) → a PARTIAL wave pays what accrued
+ *     since the last wave, materialising payment rows NOW and keeping the
+ *     settlement non-terminal.
+ *   - window already ENDED and HELD → the FINAL wave, marking it SETTLED. HELD
+ *     is the "we tried and the escrow balance was short" state; re-attempting it
+ *     on the next close is the whole point of the state.
+ *
+ * ── WHY `READY` IS NOT IN THAT SET (round 5, FIX 1) ────────────────────────
+ * READY is an AUTHORIZATION state, not a retry state. The sweep sets it when a
+ * window ends owing a positive top-up, and the brand's payments page renders a
+ * "Confirm top-up" button against it — that click is the brand's consent to move
+ * the money. Including READY here auto-confirmed it: a brand deliberately NOT
+ * clicking because they dispute the $400 figure would have had the next
+ * scheduled close mint the payment rows, draw the $400 from escrow, and flip the
+ * settlement SETTLED anyway. The consent step must be reachable only by the
+ * brand, so a READY settlement is left completely untouched by this driver and
+ * sits inert until someone clicks (the nightly sweep does not advance it either
+ * — it only scans PENDING/PARTIAL). Do not re-add it to the filter below.
  *
  * Runs OUTSIDE (after) the closing cycle's own committed tx — one independent
  * boundary-locked `settleCycleMaturity` tx per origin settlement — so a crash
@@ -2781,7 +2882,10 @@ export async function settleMaturityOnClose(
   const priorSettlements = await prisma.payCycleMaturitySettlement.findMany({
     where: {
       payCycleId: { not: closingPayCycleId },
-      status: { in: ["PENDING", "PARTIAL", "READY", "HELD"] },
+      // READY is deliberately ABSENT — see this function's doc comment. It is
+      // the brand's own confirm-click state; auto-advancing it here removed
+      // their consent. HELD stays: it is the retry-after-funding state.
+      status: { in: ["PENDING", "PARTIAL", "HELD"] },
       payCycle: { campaignId },
     },
     select: { payCycleId: true },
@@ -2839,11 +2943,34 @@ export interface MaturitySettlementSweepResult {
  * never surfaces a "confirm $0.00" prompt).
  *
  * NO MINTING, NO MONEY MOVEMENT — mirrors `autoCreatePayCycles`'s own
- * "CREATION ONLY" guarantee for this track: this function NEVER reserves
- * escrow, NEVER creates a PayCycleMaturityPayment row, and NEVER moves money.
- * The only writer of those is `settleCycleMaturity`, invoked exclusively by
- * the brand's own confirm click. A READY settlement sits inert until that
- * happens; there is no auto-confirm.
+ * "CREATION ONLY" guarantee for this track: THIS function never reserves escrow,
+ * never creates a PayCycleMaturityPayment row, and never moves money.
+ *
+ * ── WHO ACTUALLY MOVES THE MONEY (round 5, FIX 1; corrected — the previous
+ *    version of this paragraph claimed `settleCycleMaturity` was "invoked
+ *    exclusively by the brand's own confirm click", which has been false since
+ *    rolling settlement landed the close-triggered driver) ────────────────────
+ * `settleCycleMaturity` is the sole minter, and it has TWO callers:
+ *   1. POST /api/brand/pay-cycles/[id]/maturity-settle — the brand's own
+ *      "Confirm top-up" / "Retry top-up" click.
+ *   2. `settleMaturityOnClose`, run after every cycle close of the campaign.
+ *
+ * Which statuses each may advance:
+ *   - PENDING / PARTIAL (window still open) — advanced by BOTH. The window is
+ *     open, nothing is awaiting authorization, and a wave here only pays what
+ *     has newly accrued.
+ *   - HELD — advanced by BOTH. HELD means an earlier wave was authorized but the
+ *     escrow balance was short; retrying it is the intended, expected behavior,
+ *     which is exactly why a close re-attempts it automatically.
+ *   - READY — advanced ONLY by caller 1. This is the state a window ends in when
+ *     it owes a positive top-up, and the payments page renders a "Confirm
+ *     top-up" button against it. It is an AUTHORIZATION state: a READY
+ *     settlement sits inert — this sweep only scans PENDING/PARTIAL, and
+ *     `settleMaturityOnClose` deliberately excludes it — until the brand clicks.
+ *   - SETTLED / SKIPPED — terminal, advanced by nobody.
+ *
+ * So "there is no auto-confirm" holds for READY specifically, NOT as a blanket
+ * claim about `settleCycleMaturity`: HELD genuinely does auto-advance on close.
  *
  * It is NOT, however, "read + persist a status only" (round 4, MAJOR-1): on a
  * TERMINAL outcome it also writes `settledOwedByCreatorJson`, which is a MONEY-
@@ -2967,6 +3094,11 @@ export async function sweepMaturitySettlements(): Promise<MaturitySettlementSwee
               status: next,
               ...(next === "SETTLED" ? { settledAt: new Date() } : {}),
               entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
+              // INCREMENTAL remainder, not a settled total — and on the SETTLED
+              // branch it is 0 BY CONSTRUCTION (that branch is only reached when
+              // `delta.totalDeltaCents <= 0`). Reading it back as "settled: $X"
+              // therefore always printed $0.00 for a window that paid across
+              // waves; use `sumMaturityPaidCentsBySettlement` (round 5, FIX 2).
               totalDeltaCents: delta.totalDeltaCents,
               // Round 3 (B1): the sweep is the OTHER path to terminality (SETTLED
               // when earlier waves already paid and nothing is left; SKIPPED when

@@ -46,11 +46,17 @@ type Reservation =
   | { ok: false; reason: string; availableCents: number | null; requiredCents: number; reservedByOthersCents: number };
 type TreasuryCheck = { ok: true } | { ok: false; reason: string };
 type FingerprintCheck = { ok: true } | { ok: false; reason: string };
+/**
+ * ROUTING ONLY. There is deliberately no `needsConsume`/funded hint here
+ * (round 5, FIX 3): `getMaturityEscrowContext` runs before the claim and
+ * outside every lock, so any funded/unfunded verdict it returned would be
+ * stale by construction. The route now calls the consume unconditionally on
+ * this lane and lets the callee decide under its own lock.
+ */
 type EscrowCtx = {
   escrowAccountId: string;
   settlementId: string;
   amountCents: number;
-  needsConsume: boolean;
 };
 
 const mockSendWisePayout = vi.hoisted(() => vi.fn());
@@ -201,7 +207,6 @@ function escrowContext(overrides: Record<string, unknown> = {}) {
     escrowAccountId: "acct-1",
     settlementId: "settle-1",
     amountCents: 25_000,
-    needsConsume: false,
     ...overrides,
   };
 }
@@ -286,12 +291,18 @@ describe("escrow-backed Wise lane", () => {
     );
   });
 
-  it("first-attempt SUCCESS → 200 SENT, claim taken, NO retry re-consume (money left at settle)", async () => {
+  it("first-attempt SUCCESS → 200 SENT, claim taken, consume ALWAYS attempted before the send", async () => {
     mockSendWisePayoutWithCredentials.mockResolvedValue({
       ok: true,
       transferId: 5555,
       quoteId: "q",
       recipientId: 7,
+    });
+    // Money must never move before the debit attempt has completed.
+    let consumeSettledBeforeSend = false;
+    mockSendWisePayoutWithCredentials.mockImplementation(async () => {
+      consumeSettledBeforeSend = mockConsumeOnRetry.mock.calls.length > 0;
+      return { ok: true, transferId: 5555, quoteId: "q", recipientId: 7 };
     });
 
     const res = await POST(makeRequest(), makeParams("mp-1"));
@@ -303,8 +314,13 @@ describe("escrow-backed Wise lane", () => {
     // Paid from PLATFORM creds, not the brand lane.
     expect(mockSendWisePayoutWithCredentials).toHaveBeenCalledTimes(1);
     expect(mockSendWisePayout).not.toHaveBeenCalled();
-    // No ledger op on a first-attempt success.
-    expect(mockConsumeOnRetry).not.toHaveBeenCalled();
+    // Round 5, FIX 3: the consume is UNCONDITIONAL on this lane. On a
+    // first-attempt success the reservation is already CONSUMED, so the callee
+    // no-ops under its own lock — but the route no longer decides that for
+    // itself from a pre-lock, pre-claim hint that could be stale. Exactly one
+    // call, and it is fully settled before the provider is touched.
+    expect(mockConsumeOnRetry).toHaveBeenCalledTimes(1);
+    expect(consumeSettledBeforeSend).toBe(true);
     expect(mockReopenOnFailure).not.toHaveBeenCalled();
     expect(mockCreateNotification).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "creator-1", type: "PAYOUT_SENT" }),
@@ -312,7 +328,6 @@ describe("escrow-backed Wise lane", () => {
   });
 
   it("RETRY after a prior reversal RE-CONSUMES the reopened reservation BEFORE it sends", async () => {
-    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ needsConsume: true }));
     // Record whether the escrow debit was already posted at the instant the
     // provider call is made. Money must never move before the debit exists.
     let consumedBeforeSend = false;
@@ -335,7 +350,6 @@ describe("escrow-backed Wise lane", () => {
   });
 
   it("RETRY whose re-consume THROWS never sends: 409 ESCROW_UNFUNDED, claim reverted, no reversal", async () => {
-    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ needsConsume: true }));
     // `Once` — vi.clearAllMocks() in beforeEach clears CALLS, not queued
     // implementations, so a persistent rejection would leak into later tests.
     mockConsumeOnRetry.mockRejectedValueOnce(
@@ -360,7 +374,6 @@ describe("escrow-backed Wise lane", () => {
   });
 
   it("a send that THROWS is treated as a definitive failure — reversal posted, row FAILED", async () => {
-    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ needsConsume: true }));
     mockSendWisePayoutWithCredentials.mockRejectedValue(new Error("socket hang up"));
 
     const res = await POST(makeRequest(), makeParams("mp-1"));

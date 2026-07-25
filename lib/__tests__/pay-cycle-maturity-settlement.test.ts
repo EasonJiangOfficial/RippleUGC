@@ -305,11 +305,16 @@ const mockPrisma = vi.hoisted(() => {
           where,
         }: {
           where: {
-            settlementId: string;
+            settlementId: string | { in?: string[] };
             status?: string | { not?: string; in?: string[] };
           };
         }) => {
-          let list = maturityPayments.filter((p) => p.settlementId === where.settlementId);
+          let list =
+            typeof where.settlementId === "string"
+              ? maturityPayments.filter((p) => p.settlementId === where.settlementId)
+              : maturityPayments.filter((p) =>
+                  (where.settlementId as { in: string[] }).in.includes(p.settlementId as string),
+                );
           if (where.status !== undefined) {
             if (typeof where.status === "string") {
               list = list.filter((p) => p.status === where.status);
@@ -361,6 +366,7 @@ import {
   computeMaturitySettlementDelta,
   settleCycleMaturity,
   settleMaturityOnClose,
+  sumMaturityPaidCentsBySettlement,
   sweepMaturitySettlements,
   MaturitySettlementNotFoundError,
   MaturitySettlementNotReadyError,
@@ -1670,5 +1676,172 @@ describe("settleMaturityOnClose", () => {
       (s: Record<string, unknown>) => s.payCycleId === "pc-bad",
     );
     expect(bad!.status).toBe("PENDING"); // never flipped
+  });
+
+  it("READY is INERT on close — no wave, no payments, no escrow movement; HELD IS retried (round 5, FIX 1)", async () => {
+    // Escrow-enabled ON PURPOSE. On a non-escrow brand the ledger/reservation
+    // assertions below would be vacuously empty for BOTH settlements; with
+    // escrow on, the HELD retry provably moves money, so "READY moved none" is
+    // a real distinction and not an artifact of the fixture.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    seedAccount({ availableCents: 10_000, reservedCents: 0, version: 0 });
+
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    // READY = the sweep found money owed and is WAITING for the brand to press
+    // "Confirm top-up". It is an AUTHORIZATION state; a later cycle closing is
+    // not the brand's consent.
+    const ready = seedPriorSettlement({
+      payCycleId: "pc-ready",
+      campaignId: "camp-X",
+      windowEndsAt: future,
+      status: "READY",
+      totalDeltaCents: 1_000,
+      createdAt: new Date(1),
+    });
+    // HELD = the brand ALREADY consented; the wave only failed for want of
+    // funds. Retrying it is finishing an authorized instruction, not starting
+    // an unauthorized one — so it stays in the close-triggered candidate set.
+    const held = seedPriorSettlement({
+      payCycleId: "pc-held",
+      campaignId: "camp-X",
+      windowEndsAt: future,
+      status: "HELD",
+      totalDeltaCents: 1_000,
+      createdAt: new Date(2),
+    });
+
+    const result = await settleMaturityOnClose("camp-X", "pc-closing");
+
+    // READY never even enters the candidate set — it is filtered at the query.
+    expect(result.attempted).toEqual(["pc-held"]);
+    expect(result.paid).toEqual(["pc-held"]);
+    expect(result.held).toEqual([]);
+
+    // ── READY: completely untouched ──
+    expect(ready.status).toBe("READY"); // still awaiting the brand's click
+    expect(
+      mockPrisma.__maturityPayments.filter(
+        (p: Record<string, unknown>) => p.settlementId === ready.id,
+      ),
+    ).toEqual([]); // no payment rows minted
+    expect(
+      mockPrisma.__escrowMaturityReservations.filter(
+        (r: Record<string, unknown>) => r.settlementId === ready.id,
+      ),
+    ).toEqual([]); // no reservation opened
+    expect(
+      mockPrisma.__escrowLedgerEntries.filter(
+        (e: Record<string, unknown>) =>
+          typeof e.idempotencyKey === "string" &&
+          (e.idempotencyKey as string).startsWith(`maturity-settle:${ready.id}:`),
+      ),
+    ).toEqual([]); // not a cent drawn
+
+    // ── HELD: genuinely retried, and it really did move money ──
+    expect(held.status).toBe("PARTIAL"); // window still open → non-terminal
+    const heldPayments = mockPrisma.__maturityPayments.filter(
+      (p: Record<string, unknown>) => p.settlementId === held.id,
+    );
+    expect(heldPayments).toHaveLength(1);
+    expect(String(heldPayments[0].amount)).toBe("10");
+    expect(mockPrisma.__escrowLedgerEntries).toHaveLength(1);
+    expect(mockPrisma.__escrowLedgerEntries[0].idempotencyKey).toBe(
+      `maturity-settle:${held.id}:1`,
+    );
+    // Exactly ONE $10 draw total — the READY settlement contributed nothing.
+    expect(mockPrisma.__escrowAccounts[0].availableCents).toBe(9_000);
+  });
+});
+
+// ─── 6. sumMaturityPaidCentsBySettlement — the SETTLED summary figure ───────
+//
+// Round 5, FIX 2. `totalDeltaCents` is the LAST WAVE's incremental delta, so a
+// settlement that paid across several waves terminalises with 0 there and any
+// summary reading it announced "$0.00" for a window that moved real money.
+
+describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
+  it("a two-wave settlement that terminalises with a 0 delta reports $80 CUMULATIVE, not the $0 last delta", async () => {
+    // Wave 1 paid $50, wave 2 paid $30. Both rows are minted and non-FAILED.
+    mockPrisma.__maturityPayments.push(
+      {
+        id: "mpay-w1",
+        settlementId: "settle-cum",
+        creatorId: "creator-1",
+        amount: dec("50.00"),
+        status: "PENDING",
+      },
+      {
+        id: "mpay-w2",
+        settlementId: "settle-cum",
+        creatorId: "creator-1",
+        amount: dec("30.00"),
+        status: "SENT",
+      },
+    );
+    // Window has ENDED → the next wave is FINAL and terminalises the row.
+    mockPrisma.__maturitySettlements.push({
+      id: "settle-cum",
+      payCycleId: "pc-mat-1",
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() - 1000),
+      settledAt: null,
+      entriesJson: null,
+      totalDeltaCents: 3_000, // what wave 2 wrote
+      createdAt: new Date(),
+    });
+    // Persisted at close: $25. Current: $25 base + an $80 bonus tier = $105.
+    // Baseline = 25 persisted + 80 already paid = 105 → this final wave owes 0.
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 80 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // The final wave is a genuine no-op payment-wise, and it terminalises…
+    expect(result.settlement.status).toBe("SETTLED");
+    expect(result.payments).toEqual([]);
+    // …writing 0 into totalDeltaCents. THIS is the number the old SETTLED
+    // summary rendered, and it is why it said "$0.00" after paying $80.
+    expect(result.settlement.totalDeltaCents).toBe(0);
+
+    // The cumulative figure the summary now renders instead.
+    const paid = await sumMaturityPaidCentsBySettlement(["settle-cum"]);
+    expect(paid.get("settle-cum")).toBe(8_000);
+  });
+
+  it("excludes FAILED rows (their cents were reversed back), sums per settlement, and omits settlements with nothing paid", async () => {
+    mockPrisma.__maturityPayments.push(
+      { id: "a1", settlementId: "s-a", creatorId: "c1", amount: dec("12.34"), status: "SENT" },
+      { id: "a2", settlementId: "s-a", creatorId: "c2", amount: dec("0.66"), status: "PENDING" },
+      // Reversed — never left the account, must not be counted.
+      { id: "a3", settlementId: "s-a", creatorId: "c3", amount: dec("99.00"), status: "FAILED" },
+      { id: "b1", settlementId: "s-b", creatorId: "c1", amount: dec("5.00"), status: "SENT" },
+      // Belongs to a settlement nobody asked about.
+      { id: "z1", settlementId: "s-z", creatorId: "c1", amount: dec("7.00"), status: "SENT" },
+    );
+
+    const paid = await sumMaturityPaidCentsBySettlement(["s-a", "s-b", "s-none"]);
+
+    expect(paid.get("s-a")).toBe(1_300); // 12.34 + 0.66, per-row rounded
+    expect(paid.get("s-b")).toBe(500);
+    expect(paid.has("s-none")).toBe(false); // absent, so the caller's ?? 0 applies
+    expect(paid.has("s-z")).toBe(false);
+  });
+
+  it("short-circuits on an empty id list without touching the database", async () => {
+    const paid = await sumMaturityPaidCentsBySettlement([]);
+    expect(paid.size).toBe(0);
+    expect(mockPrisma.payCycleMaturityPayment.findMany).not.toHaveBeenCalled();
   });
 });

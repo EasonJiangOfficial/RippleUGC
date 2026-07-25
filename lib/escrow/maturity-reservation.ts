@@ -88,6 +88,32 @@ export class MaturityReservationReversalExceedsConsumedError extends EscrowError
   }
 }
 
+/**
+ * A maturity ledger post short-circuited on an ALREADY-SPENT idempotency key.
+ *
+ * Round 5 (FIX 4): `postMaturityPayoutLedgerEntryInTx` /
+ * `postMaturityPayoutReversalLedgerEntryInTx` return `{ duplicate: true }` on an
+ * existing key WITHOUT touching the account or the reservation. Every caller in
+ * this repo derives its key from a live count of the very legs it is about to
+ * write, so a collision is UNREACHABLE today — which is exactly why silently
+ * discarding the flag was dangerous: the first time a key space and its counter
+ * ever diverged, the caller would report success against a debit that never
+ * happened and the payout would send unbacked. Callers now raise this instead,
+ * which rolls their transaction back and fails the dispatch closed.
+ *
+ * If you ever see this in production, the bug is in the KEY DERIVATION, not
+ * here — do not "handle" it by treating a duplicate as success.
+ */
+export class DuplicateMaturityLedgerEntryError extends EscrowError {
+  constructor(idempotencyKey: string, context: string) {
+    super(
+      `Maturity ledger entry for idempotencyKey ${idempotencyKey} already exists (${context}) — ` +
+        `the caller's key derivation has diverged from the ledger. Refusing to report a ` +
+        `draw/credit that this call did not make.`,
+    );
+  }
+}
+
 /** Mirrors ReservationAmountMismatchError (H14) for the settlement-keyed
  * table: an existing OPEN row for this settlementId with a DIFFERENT
  * amountCents is not a safe idempotent replay. */

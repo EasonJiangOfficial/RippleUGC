@@ -11,11 +11,13 @@
  *     revert (SENT → FAILED) that no-ops off a non-SENT row;
  *   - recipient-fingerprint FREEZE-on-first / VERIFY-on-retry, including the
  *     fail-closed path when ENCRYPTION_KEY is absent and the drift 409;
- *   - the reopen-on-failure / re-consume-before-send escrow wrappers, the
- *     `needsConsume` signal getMaturityEscrowContext derives from the ledger,
+ *   - the reopen-on-failure / re-consume-before-send escrow wrappers, the fact
+ *     that getMaturityEscrowContext carries NO funded/unfunded hint (it is a
+ *     pre-lock read, so such a hint is stale by construction — round 5, FIX 3),
  *     the ATTEMPT-SCOPED idempotency keys that let a payment fail and retry
- *     more than once without a key collision, and the re-arm headroom read the
- *     PATCH recovery route uses.
+ *     more than once without a key collision, the refusal to report a
+ *     duplicate ledger post as a real one (round 5, FIX 4), and the re-arm
+ *     headroom read the PATCH recovery route uses.
  *
  * Uses a REAL recipientFingerprint (deterministic HMAC over a stubbed
  * ENCRYPTION_KEY) rather than a stand-in, so the freeze/verify math is the
@@ -38,7 +40,11 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { postLedgerEntry } from "@/lib/escrow/ledger";
-import { createEscrowMaturityReservationInTx, postMaturityPayoutLedgerEntryInTx } from "@/lib/escrow/maturity-reservation";
+import {
+  createEscrowMaturityReservationInTx,
+  postMaturityPayoutLedgerEntryInTx,
+  DuplicateMaturityLedgerEntryError,
+} from "@/lib/escrow/maturity-reservation";
 import {
   isEscrowBackedMaturityPayment,
   getMaturityEscrowContext,
@@ -174,11 +180,10 @@ describe("getMaturityEscrowContext", () => {
       escrowAccountId: accountId,
       settlementId: "settle_1",
       amountCents: 100_000,
-      needsConsume: false,
     });
   });
 
-  it("returns the escrow context with this payment's own cents and needsConsume=false before any reversal", async () => {
+  it("returns the escrow context with this payment's own cents", async () => {
     await seedPayment({ amount: 1_000 });
     const accountId = await seedSettledEscrow("settle_1", 100_000);
 
@@ -187,13 +192,14 @@ describe("getMaturityEscrowContext", () => {
       escrowAccountId: accountId,
       settlementId: "settle_1",
       amountCents: 100_000,
-      needsConsume: false,
     });
   });
 
-  it("reports needsConsume=true once a reversal ledger entry exists for the payment", async () => {
+  it("carries NO funded/unfunded hint — the shape is identical before and after a reversal (round 5, FIX 3)", async () => {
     await seedPayment({ amount: 1_000 });
     const accountId = await seedSettledEscrow("settle_1", 100_000);
+
+    const before = await getMaturityEscrowContext("mp_1");
 
     await reopenMaturityEscrowOnFailure({
       maturityPaymentId: "mp_1",
@@ -202,8 +208,27 @@ describe("getMaturityEscrowContext", () => {
       amountCents: 100_000,
     });
 
-    const ctx = await getMaturityEscrowContext("mp_1");
-    expect(ctx?.needsConsume).toBe(true);
+    // This context is loaded before the claim and outside every lock, so any
+    // funded/unfunded flag on it is stale the instant it is returned — a stale
+    // FALSE used to make the dispatch route skip the debit and send unbacked.
+    // The routing shape must therefore be INSENSITIVE to funding state; the
+    // authoritative answer lives under the escrow-account lock (asserted next).
+    const after = await getMaturityEscrowContext("mp_1");
+    expect(after).toEqual(before);
+    expect(after).not.toHaveProperty("needsConsume");
+
+    // …and the under-lock consume is what actually notices the reversal: it
+    // no-ops while funded, and genuinely posts once the reversal has handed the
+    // cents back. That is the property the route now relies on.
+    expect(
+      await consumeMaturityEscrowForRetryDispatch({
+        maturityPaymentId: "mp_1",
+        escrowAccountId: accountId,
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ posted: true });
+
     // The reversal entry is keyed with the ATTEMPT INDEX — the first reversal
     // is :1, so the second can never collide with it.
     expect(
@@ -466,6 +491,93 @@ describe("reopen-on-failure / re-consume-on-retry wrappers", () => {
         where: { refType: "PayCycleMaturityPayment", refId: "mp_1" },
       })).length,
     ).toBe(1);
+  });
+
+  // ── Round 5 (FIX 4): the `duplicate` flag is no longer discarded ──────────
+  // `postMaturityPayoutLedgerEntryInTx` short-circuits on an existing key and
+  // returns `{ duplicate: true }` WITHOUT touching the account or the
+  // reservation. Both wrappers used to await it and throw the result away, then
+  // report `{ posted: true }` — so a key collision would have told the Wise
+  // dispatch route "the debit is in place, go ahead and send" against a debit
+  // that was never made. No collision is reachable today (the attempt index is
+  // derived from the very legs the key is built from, under the same lock), so
+  // these tests plant one deliberately: an entry occupying the exact key the
+  // wrapper is about to derive, stamped with a refType that keeps it OUT of the
+  // per-payment leg count so the state guard still says "go".
+
+  /** Occupy `key` on this account without disturbing the per-payment counts. */
+  async function plantForeignKeyCollision(accountId: string, key: string) {
+    await fp.client.escrowLedgerEntry.create({
+      data: {
+        escrowAccountId: accountId,
+        brandId: "brand_1",
+        type: "ADJUSTMENT",
+        amountCents: 0,
+        currency: "USD",
+        providerEnvironment: "LIVE",
+        balanceAfterCents: 0,
+        // NOT the per-payment refType, so countMaturityPaymentLegs ignores it
+        // and the wrapper still derives attempt index 1.
+        refType: "SomeOtherThing",
+        refId: "unrelated",
+        idempotencyKey: key,
+        memo: null,
+        createdById: null,
+      },
+    });
+  }
+
+  it("a DUPLICATE re-consume never reports posted:true — it raises, with no debit (FIX 4)", async () => {
+    await seedPayment();
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+    // Reverse first so the state guard says "not funded" and the wrapper
+    // actually attempts a post (attempt index 1).
+    await reopenMaturityEscrowOnFailure({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    await plantForeignKeyCollision(accountId, maturityRetryConsumeKey("mp_1", 1));
+
+    const before = (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!;
+    await expect(
+      consumeMaturityEscrowForRetryDispatch({
+        maturityPaymentId: "mp_1",
+        escrowAccountId: accountId,
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).rejects.toThrow(DuplicateMaturityLedgerEntryError);
+
+    // THE point: nothing was drawn, and the caller was told so loudly rather
+    // than handed a `{ posted: true }` that would have authorised the send.
+    const after = (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!;
+    expect(after.reservedCents).toBe(before.reservedCents);
+    expect(after.lifetimePaidOutCents).toBe(before.lifetimePaidOutCents);
+    const [reservation] = await fp.client.escrowMaturityReservation.findMany({});
+    expect(reservation.consumedCents).toBe(0);
+  });
+
+  it("a DUPLICATE reversal never reports posted:true either — it raises, with no credit (FIX 4)", async () => {
+    await seedPayment();
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+    await plantForeignKeyCollision(accountId, maturityReversalKey("mp_1", 1));
+
+    const before = (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!;
+    await expect(
+      reopenMaturityEscrowOnFailure({
+        maturityPaymentId: "mp_1",
+        escrowAccountId: accountId,
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).rejects.toThrow(DuplicateMaturityLedgerEntryError);
+
+    const after = (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!;
+    expect(after.reservedCents).toBe(before.reservedCents);
+    const [reservation] = await fp.client.escrowMaturityReservation.findMany({});
+    expect(reservation.consumedCents).toBe(100_000); // untouched by the no-op
   });
 });
 

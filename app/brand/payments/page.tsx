@@ -214,7 +214,15 @@ interface PayCycleData {
     id: string;
     status: "PENDING" | "PARTIAL" | "READY" | "HELD" | "SETTLED" | "SKIPPED";
     windowEndsAt: string;
+    /** The OUTSTANDING wave's incremental figure — what a READY prompt asks the
+     * brand to confirm, or what a HELD wave could not fund. It is NOT a running
+     * total: a settlement that paid $50 then $30 terminalises with 0 here. */
     totalDeltaCents: number | null;
+    /** CUMULATIVE cents actually paid across every wave of this settlement
+     * (server-derived from the non-FAILED payment rows). The only field a
+     * "settled" summary may render — reading `totalDeltaCents` there printed
+     * "$0.00" for windows that had paid real money. */
+    totalPaidCents: number;
   } | null;
   /**
    * Rolling settlement — live extra earnings accrued on this closed cycle's
@@ -2790,16 +2798,33 @@ export default function BrandCreatorPaymentsPage() {
                                   </span>
                                 </>
                               )}
+                              {/* SETTLED reads totalPaidCents — the CUMULATIVE
+                                  sum of every wave this settlement actually
+                                  paid. It must never read totalDeltaCents:
+                                  that is the last wave's incremental
+                                  remainder, which is 0 by construction on a
+                                  settlement whose earlier waves already covered
+                                  it, so this line announced "$0.00" for a
+                                  window that had paid $80. A genuinely $0
+                                  settlement (terminal, nothing ever owed)
+                                  states that in words rather than printing a
+                                  money figure nobody was paid. */}
                               {cycle.maturitySettlement.status === "SETTLED" && (
                                 <>
                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                                   <span className="text-themed-dim">
-                                    Maturity top-up settled:{" "}
-                                    <span className="font-medium text-themed-muted">
-                                      {fmtMoneyShort(
-                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
-                                      )}
-                                    </span>
+                                    {cycle.maturitySettlement.totalPaidCents > 0 ? (
+                                      <>
+                                        Maturity top-up settled:{" "}
+                                        <span className="font-medium text-themed-muted">
+                                          {fmtMoneyShort(
+                                            cycle.maturitySettlement.totalPaidCents / 100,
+                                          )}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <>Maturity window closed — nothing additional owed.</>
+                                    )}
                                   </span>
                                 </>
                               )}
