@@ -1,0 +1,366 @@
+// @vitest-environment jsdom
+/**
+ * Roadmap leader builder · drag-reorder (dnd-kit) + multi-lesson linking
+ * (owner 2026-07-24).
+ *
+ * Two layers of coverage:
+ *  1. The pure reorder math (`computeStepReorder` / `reorderPayload`),
+ *     exported specifically so the "one PUT with the full order, week
+ *     re-parented only on a genuine cross-week drop" contract is directly
+ *     testable without simulating real DOM drag mechanics.
+ *  2. A real, rendered end-to-end drag via dnd-kit's KeyboardSensor
+ *     (Space to pick up, Arrow keys to move, Space to drop) — jsdom has no
+ *     layout engine, so every sortable row's `getBoundingClientRect` is
+ *     mocked to reflect its CURRENT DOM position (a standard technique for
+ *     testing dnd-kit under jsdom); this exercises the actual
+ *     DndContext/SortableContext/useSortable/KeyboardSensor wiring, not a
+ *     hand-rolled substitute.
+ */
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import RoadmapBuilderPage, { computeStepReorder, reorderPayload } from "../page";
+
+// ── Pure reorder math ──────────────────────────────────────────────────────
+
+interface MiniStep {
+  id: string;
+  week: number;
+  sortOrder: number;
+}
+
+function step(id: string, week: number, sortOrder: number): MiniStep {
+  return { id, week, sortOrder };
+}
+
+describe("computeStepReorder", () => {
+  it("a pure within-week reorder never changes `week`, and renumbers sortOrder densely", () => {
+    const current = [step("a", 1, 0), step("b", 1, 1), step("c", 1, 2)];
+    const result = computeStepReorder(current as never, "a", "c");
+    expect(result).not.toBeNull();
+    expect(result!.ordered.map((s) => s.id)).toEqual(["b", "c", "a"]);
+    expect(result!.ordered.map((s) => (s as unknown as MiniStep).sortOrder)).toEqual([0, 1, 2]);
+    expect(result!.changedWeek).toBeNull();
+  });
+
+  it("dropping a step among another week's group re-parents it to that week (cross-week drag)", () => {
+    const current = [step("a", 1, 0), step("b", 1, 1), step("c", 2, 0), step("d", 2, 1)];
+    // Drag "a" (week 1) to land on "d" (week 2) — it should adopt week 2 from
+    // its new preceding neighbor "c".
+    const result = computeStepReorder(current as never, "a", "d");
+    expect(result).not.toBeNull();
+    // arrayMove(current, 0, 3) lands "a" AFTER "d" (dnd-kit's own splice-based
+    // semantics) — either way it now sits among week 2's group.
+    expect(result!.ordered.map((s) => s.id)).toEqual(["b", "c", "d", "a"]);
+    const moved = result!.ordered.find((s) => s.id === "a")!;
+    expect(moved.week).toBe(2);
+    expect(result!.changedWeek).toEqual({ id: "a", week: 2 });
+  });
+
+  it("dropping at the very top of the list adopts the FOLLOWING neighbor's week", () => {
+    const current = [step("a", 2, 0), step("b", 1, 0), step("c", 1, 1)];
+    // "a" is week 2 but rendered first only because of the fixture order;
+    // dragging "c" to the very top should adopt whatever week is now next to it.
+    const result = computeStepReorder(current as never, "c", "a");
+    expect(result).not.toBeNull();
+    const moved = result!.ordered.find((s) => s.id === "c")!;
+    // "c" lands before "a" (week 2) with nothing preceding it, so it takes
+    // the FOLLOWING neighbor's week.
+    expect(result!.ordered[0].id).toBe("c");
+    expect(moved.week).toBe(2);
+  });
+
+  it("returns null for a no-op drag (dropped on itself, or an unknown id)", () => {
+    const current = [step("a", 1, 0), step("b", 1, 1)];
+    expect(computeStepReorder(current as never, "a", "a")).toBeNull();
+    expect(computeStepReorder(current as never, "a", "missing")).toBeNull();
+  });
+});
+
+describe("reorderPayload", () => {
+  it("includes every step exactly once, `week` present ONLY on the changed step", () => {
+    const ordered = [step("b", 1, 0), step("c", 2, 1), step("a", 2, 2)];
+    const payload = reorderPayload(ordered as never, { id: "a", week: 2 });
+    expect(payload).toEqual([
+      { id: "b" },
+      { id: "c" },
+      { id: "a", week: 2 },
+    ]);
+  });
+
+  it("omits `week` entirely for a pure within-week reorder (changedWeek null)", () => {
+    const ordered = [step("b", 1, 0), step("a", 1, 1)];
+    const payload = reorderPayload(ordered as never, null);
+    expect(payload).toEqual([{ id: "b" }, { id: "a" }]);
+  });
+});
+
+// ── Rendered component: drag-reorder + multi-lesson picker ─────────────────
+
+function makeStep(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "step-1",
+    kind: "TODO",
+    title: "Untitled",
+    description: null,
+    week: 1,
+    sortOrder: 0,
+    dueDayOffset: 2,
+    startDayOffset: null,
+    notifyTeamOnComplete: false,
+    fields: [],
+    ...overrides,
+  };
+}
+
+function fetchRouter(opts: {
+  steps: ReturnType<typeof makeStep>[];
+  lessons?: { id: string; title: string; hasVideo: boolean; hasPdf: boolean; hasText: boolean; isEmpty: boolean }[];
+  onReorder?: (body: { steps: { id: string; week?: number }[] }) => { ok: boolean; status?: number; json: () => Promise<unknown> };
+  onPatch?: (id: string, body: unknown) => void;
+  log?: { url: string; method: string; body: unknown }[];
+}) {
+  const lessons = opts.lessons ?? [];
+  return vi.fn(async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    opts.log?.push({ url: u, method, body });
+
+    if (u === "/api/community/roadmap" && method === "GET") {
+      return { ok: true, json: async () => ({ roadmap: { title: "R", published: true }, steps: opts.steps, weeks: [] }) };
+    }
+    if (u === "/api/community/courses") {
+      return {
+        ok: true,
+        json: async () => ({
+          courses: [{ title: "Course", modules: [{ id: "m1", title: "Module 1", lessons }] }],
+        }),
+      };
+    }
+    if (u === "/api/community/roadmap/progress") {
+      return { ok: true, json: async () => ({ progress: null }) };
+    }
+    if (u === "/api/community/roadmap/steps/reorder" && method === "PUT") {
+      if (opts.onReorder) return opts.onReorder(body);
+      return {
+        ok: true,
+        json: async () => ({
+          steps: (body.steps as { id: string; week?: number }[]).map((s, i) => ({
+            id: s.id,
+            week: s.week ?? opts.steps.find((x) => x.id === s.id)?.week ?? 1,
+            sortOrder: i,
+          })),
+        }),
+      };
+    }
+    if (u.startsWith("/api/community/roadmap/steps/") && method === "PATCH") {
+      const id = u.split("/").pop()!;
+      opts.onPatch?.(id, body);
+      return { ok: true, json: async () => ({ step: { id } }) };
+    }
+    if (u === "/api/community/roadmap/steps" && method === "POST") {
+      return { ok: true, json: async () => ({ step: { id: "new-step" } }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  }) as unknown as typeof fetch;
+}
+
+/** Rows carry `data-dnd-id={step.id}` — extracting these in DOM order gives
+ *  the CURRENT visible order directly, with no text matching needed. */
+function domOrder(): string[] {
+  return Array.from(document.querySelectorAll("[data-dnd-id]")).map(
+    (el) => el.getAttribute("data-dnd-id")!,
+  );
+}
+
+/** jsdom has no layout engine — every element's real `getBoundingClientRect`
+ *  is all-zeros, which breaks dnd-kit's keyboard coordinate math (it filters
+ *  neighbors by comparing rect.top values). Mock it to reflect each sortable
+ *  row's CURRENT position in `domOrder()`, recomputed on every call so it
+ *  stays correct as dnd-kit re-renders mid-drag. */
+function installRectMock(rowHeight = 60) {
+  const original = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const id = this.getAttribute?.("data-dnd-id");
+    if (id == null) return original.call(this);
+    const order = domOrder();
+    const index = order.indexOf(id);
+    const top = index * rowHeight;
+    return {
+      width: 300,
+      height: rowHeight,
+      top,
+      left: 0,
+      right: 300,
+      bottom: top + rowHeight,
+      x: 0,
+      y: top,
+      toJSON() {
+        return {};
+      },
+    } as DOMRect;
+  };
+  return () => {
+    Element.prototype.getBoundingClientRect = original;
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** dnd-kit's KeyboardSensor updates its drag context via React state; each
+ *  keydown's effect must flush before the NEXT keydown is fired (dnd-kit
+ *  reads `context.current.active`/`over`, populated by an effect) — firing
+ *  three keydowns back-to-back with no tick in between makes the sensor see
+ *  stale context. A real user's keypresses are naturally spaced out; this
+ *  just gives React the same chance to commit between them. */
+async function tick(ms = 10) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe("RoadmapBuilderPage · keyboard drag-reorder (real dnd-kit KeyboardSensor)", () => {
+  it("Space to pick up, ArrowDown to move, Space to drop issues ONE PUT with the full new order", async () => {
+    const restoreRects = installRectMock();
+    try {
+      const steps = [
+        makeStep({ id: "s1", title: "Alpha", sortOrder: 0 }),
+        makeStep({ id: "s2", title: "Bravo", sortOrder: 1 }),
+        makeStep({ id: "s3", title: "Charlie", sortOrder: 2 }),
+      ];
+      const log: { url: string; method: string; body: unknown }[] = [];
+      vi.stubGlobal("fetch", fetchRouter({ steps, log }));
+
+      render(<RoadmapBuilderPage />);
+      await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
+      expect(domOrder()).toEqual(["s1", "s2", "s3"]);
+
+      const handle = screen.getByRole("button", { name: 'Reorder "Alpha"' });
+      handle.focus();
+      fireEvent.keyDown(handle, { code: "Space" }); // pick up
+      await tick();
+      fireEvent.keyDown(handle, { code: "ArrowDown" }); // move past "Bravo"
+      await tick();
+      fireEvent.keyDown(handle, { code: "Space" }); // drop
+      await tick();
+
+      await waitFor(() => {
+        const reorderCalls = log.filter((c) => c.url === "/api/community/roadmap/steps/reorder");
+        expect(reorderCalls.length).toBe(1);
+      });
+      const reorderCall = log.find((c) => c.url === "/api/community/roadmap/steps/reorder")!;
+      const payload = reorderCall.body as { steps: { id: string; week?: number }[] };
+      expect(payload.steps.map((s) => s.id)).toEqual(["s2", "s1", "s3"]);
+      // A pure within-week move — no item carries `week`.
+      expect(payload.steps.every((s) => s.week === undefined)).toBe(true);
+    } finally {
+      restoreRects();
+    }
+  });
+
+  it("rolls back the optimistic reorder and shows an error on a 409 incomplete_order", async () => {
+    const restoreRects = installRectMock();
+    try {
+      const steps = [
+        makeStep({ id: "s1", title: "Alpha", sortOrder: 0 }),
+        makeStep({ id: "s2", title: "Bravo", sortOrder: 1 }),
+      ];
+      vi.stubGlobal(
+        "fetch",
+        fetchRouter({
+          steps,
+          onReorder: () => ({
+            ok: false,
+            status: 409,
+            json: async () => ({
+              error: "Send the complete roadmap order — every step exactly once. Reload and try again.",
+              code: "incomplete_order",
+              expected: 2,
+              received: 2,
+            }),
+          }),
+        }),
+      );
+
+      render(<RoadmapBuilderPage />);
+      await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
+      expect(domOrder()).toEqual(["s1", "s2"]);
+
+      const handle = screen.getByRole("button", { name: 'Reorder "Alpha"' });
+      handle.focus();
+      fireEvent.keyDown(handle, { code: "Space" }); // pick up
+      await tick();
+      fireEvent.keyDown(handle, { code: "ArrowDown" }); // move past "Bravo"
+      await tick();
+      fireEvent.keyDown(handle, { code: "Space" }); // drop
+      await tick();
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Send the complete roadmap order|Reload and try again/),
+        ).toBeInTheDocument();
+      });
+      // Rolled back to the original order.
+      expect(domOrder()).toEqual(["s1", "s2"]);
+    } finally {
+      restoreRects();
+    }
+  });
+});
+
+describe("RoadmapBuilderPage · multi-lesson picker", () => {
+  const lessons = [
+    { id: "l1", title: "Lesson One", hasVideo: true, hasPdf: false, hasText: false, isEmpty: false },
+    { id: "l2", title: "Lesson Two", hasVideo: false, hasPdf: true, hasText: false, isEmpty: false },
+    { id: "l3", title: "Empty Lesson", hasVideo: false, hasPdf: false, hasText: false, isEmpty: true },
+  ];
+
+  it("the add-step picker offers only linkable (non-empty) lessons", async () => {
+    vi.stubGlobal("fetch", fetchRouter({ steps: [], lessons }));
+    render(<RoadmapBuilderPage />);
+    await waitFor(() => expect(screen.getByText("No steps yet — add the first one above.")).toBeInTheDocument());
+
+    fireEvent.change(screen.getByDisplayValue("To-do"), { target: { value: "LESSON" } });
+    const addSelect = screen.getByLabelText("Add a lesson");
+    expect(screen.queryByText("Empty Lesson")).not.toBeInTheDocument();
+    expect(addSelect).toHaveTextContent("Lesson One");
+    expect(addSelect).toHaveTextContent("Lesson Two");
+  });
+
+  it("adding then removing lessons updates the selected list, and Add Step sends full-replace lessonIds", async () => {
+    const log: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", fetchRouter({ steps: [], lessons, log }));
+    render(<RoadmapBuilderPage />);
+    await waitFor(() => expect(screen.getByText("No steps yet — add the first one above.")).toBeInTheDocument());
+
+    fireEvent.change(screen.getByDisplayValue("To-do"), { target: { value: "LESSON" } });
+    fireEvent.change(screen.getByPlaceholderText("Step title (e.g. Watch: Intro)"), {
+      target: { value: "Watch two lessons" },
+    });
+
+    fireEvent.change(screen.getByLabelText("Add a lesson"), { target: { value: "l1" } });
+    await waitFor(() => expect(screen.getByText("Lesson One")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("Add another lesson"), { target: { value: "l2" } });
+    await waitFor(() => expect(screen.getByText("Lesson Two")).toBeInTheDocument());
+
+    // Remove Lesson One again — only Lesson Two should remain selected. (Once
+    // removed, "Lesson One" reappears as an <option> in the "add" dropdown —
+    // it's available again — so we assert on the remove button specifically,
+    // not on the text, which would still match the dropdown option.)
+    fireEvent.click(screen.getByLabelText('Remove "Lesson One"'));
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Remove "Lesson One"')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText('Remove "Lesson Two"')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
+
+    await waitFor(() => {
+      const createCall = log.find((c) => c.url === "/api/community/roadmap/steps" && c.method === "POST");
+      expect(createCall).toBeTruthy();
+    });
+    const createCall = log.find((c) => c.url === "/api/community/roadmap/steps" && c.method === "POST")!;
+    expect((createCall.body as { lessonIds: string[] }).lessonIds).toEqual(["l2"]);
+  });
+});

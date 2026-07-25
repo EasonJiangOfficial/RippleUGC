@@ -11,8 +11,8 @@
  *  - PATCH: retarget to an owned module → 200 (persisted); a module of another org
  *    → 404 (IDOR) and never writes; null clears the link.
  *  - Member view: a MODULE step whose module's course is PUBLISHED resolves to the
- *    module's published lesson list (id/title/contentType ONLY — never a raw
- *    storage path); an UNPUBLISHED course yields module=null (fallback); the
+ *    module's published lesson list (id/title/derived format flags ONLY — never
+ *    a raw storage path); an UNPUBLISHED course yields module=null (fallback); the
  *    payload is money-free.
  *
  * Mocking mirrors roadmap-day-range-routes.test.ts (hoisted vi.fn mocks for
@@ -24,17 +24,20 @@ import { NextRequest } from "next/server";
 
 const {
   requireLeaderMock,
-  findOwnedLessonMock,
+  findLinkableLessonsMock,
   findOwnedModuleMock,
   prismaMock,
 } = vi.hoisted(() => ({
   requireLeaderMock: vi.fn(),
-  findOwnedLessonMock: vi.fn(),
+  findLinkableLessonsMock: vi.fn(),
   findOwnedModuleMock: vi.fn(),
   prismaMock: {
     roadmap: { findUnique: vi.fn(), create: vi.fn() },
     roadmapStep: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     roadmapStepField: { findMany: vi.fn() },
+    // Retargeting a step to a MODULE clears its lesson links in the same
+    // transaction (the lesson/module XOR now covers the join table too).
+    roadmapStepLesson: { findMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
     roadmapStepProgress: { updateMany: vi.fn() },
     roadmapWeek: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
@@ -49,7 +52,14 @@ const {
 vi.mock("@/lib/community/auth", () => ({ requireOrgLeader: requireLeaderMock }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/community/courses", () => ({
-  findOwnedLesson: findOwnedLessonMock,
+  findLinkableLessons: findLinkableLessonsMock,
+  lessonHasContent: (l: { videoPath?: string | null; pdfPath?: string | null; textContent?: string | null }) =>
+    !!l.videoPath || !!l.pdfPath || !!(l.textContent && l.textContent.trim()),
+  lessonContentFlags: (l: { videoPath?: string | null; pdfPath?: string | null; textContent?: string | null }) => ({
+    hasVideo: !!l.videoPath,
+    hasPdf: !!l.pdfPath,
+    hasText: !!(l.textContent && l.textContent.trim()),
+  }),
   findOwnedModule: findOwnedModuleMock,
 }));
 // Never actually sign anything (no video lessons in these fixtures anyway).
@@ -60,6 +70,12 @@ vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn() }));
 vi.mock("@/lib/community/roadmap-completion", () => ({
   recordRoadmapCompletion: vi.fn(),
 }));
+// Creating a LESSON step now recomputes it (it can be born already satisfied);
+// none of these fixtures exercise that, so a no-op stub keeps them focused.
+vi.mock("@/lib/community/roadmap", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/roadmap")>();
+  return { ...actual, recomputeStepsForAllMembers: vi.fn().mockResolvedValue(0) };
+});
 
 import { POST as createStep } from "@/app/api/community/roadmap/steps/route";
 import { PATCH as patchStep } from "@/app/api/community/roadmap/steps/[id]/route";
@@ -134,15 +150,19 @@ describe("POST /roadmap/steps — MODULE step create", () => {
     expect(prismaMock.roadmapStep.create).not.toHaveBeenCalled();
   });
 
-  it("a LESSON step still works and never carries a moduleId (XOR)", async () => {
+  it("a LESSON step still works and never carries a moduleId (XOR); the link goes to the JOIN TABLE, and the deprecated lessonId column is never written", async () => {
     primeCreatePath();
-    findOwnedLessonMock.mockResolvedValue({ id: "les-1" });
+    findLinkableLessonsMock.mockResolvedValue(["les-1"]);
     const res = await createStep(
       jsonReq({ kind: "LESSON", title: "Watch intro", dueDayOffset: 0, lessonId: "les-1" }),
     );
     expect(res.status).toBe(201);
     const arg = prismaMock.roadmapStep.create.mock.calls[0][0];
-    expect(arg.data.lessonId).toBe("les-1");
+    // The link is now a nested RoadmapStepLesson create, NOT the scalar column:
+    // `lessonId` is deprecated and deliberately left null so the app only ever
+    // reads the join table (the column survives purely for rollback safety).
+    expect(arg.data.lessonId).toBeNull();
+    expect(arg.data.lessons).toEqual({ create: [{ lessonId: "les-1", sortOrder: 0 }] });
     expect(arg.data.moduleId).toBeNull();
     expect(findOwnedModuleMock).not.toHaveBeenCalled();
   });
@@ -217,7 +237,7 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
         week: 1,
         dueDayOffset: 2,
         startDayOffset: null,
-        lesson: null,
+        lesson: null, lessons: [],
         module: stepModule,
         progress: [],
         fields: [],
@@ -232,8 +252,11 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
       title: "Foundations",
       course: { published: true },
       lessons: [
-        { id: "l1", title: "Lesson A", contentType: "VIDEO" },
-        { id: "l2", title: "Lesson B", contentType: "TEXT" },
+        // Lesson A is a video AND a PDF at once — impossible before 2026-07-24,
+        // and the reason `contentType` had to go: one discriminator can't
+        // describe it.
+        { id: "l1", title: "Lesson A", videoPath: "p/a.mp4", pdfPath: "p/a.pdf", textContent: null },
+        { id: "l2", title: "Lesson B", videoPath: null, pdfPath: null, textContent: "body" },
       ],
     });
 
@@ -243,8 +266,8 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
       id: "mod-1",
       title: "Foundations",
       lessons: [
-        { id: "l1", title: "Lesson A", contentType: "VIDEO" },
-        { id: "l2", title: "Lesson B", contentType: "TEXT" },
+        { id: "l1", title: "Lesson A", hasVideo: true, hasPdf: true, hasText: false },
+        { id: "l2", title: "Lesson B", hasVideo: false, hasPdf: false, hasText: true },
       ],
     });
     // No raw storage paths anywhere in the serialized payload.
@@ -257,7 +280,7 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
       id: "mod-1",
       title: "Draft module",
       course: { published: false },
-      lessons: [{ id: "l1", title: "Secret", contentType: "VIDEO" }],
+      lessons: [{ id: "l1", title: "Secret", videoPath: "p/s.mp4", pdfPath: null, textContent: null }],
     });
     const view = await getMemberRoadmapView("comm-1", "member-1", JOIN, NOW);
     expect(view!.steps[0].module).toBeNull();

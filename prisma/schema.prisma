@@ -4900,7 +4900,9 @@ model CourseModule {
   @@index([courseId])
 }
 
-// A lesson can be a video, an uploaded PDF, or written text (owner 2026-07-02).
+// DEPRECATED (owner 2026-07-24) — a lesson is no longer ONE of video/PDF/text.
+// Retained only as the type of the deprecated `Lesson.contentType` column; no
+// application code reads or writes it. Scheduled for removal with that column.
 enum LessonContentType {
   VIDEO
   PDF
@@ -4908,34 +4910,64 @@ enum LessonContentType {
 }
 
 model Lesson {
-  id           String            @id @default(cuid())
-  moduleId     String
-  title        String
-  description  String?
-  contentType  LessonContentType @default(VIDEO)
+  id          String  @id @default(cuid())
+  moduleId    String
+  title       String
+  description String?
+  // DEPRECATED — DO NOT READ, DO NOT WRITE (owner 2026-07-24).
+  //
+  // A lesson may now carry ANY COMBINATION of video + PDF + text simultaneously
+  // (the three columns below have always been side-by-side storage; this
+  // discriminator was the ONLY thing imposing exclusivity). Presence is now
+  // derived from the content columns themselves — see `lessonHasContent()` and
+  // the hasVideo/hasPdf/hasText projections in lib/community/courses.ts.
+  //
+  // The column is NOT dropped in the same migration that stops reading it, on
+  // purpose: a Vercel rollback to the previous deployment runs code that still
+  // SELECTs `contentType`, and a missing column would 500 the whole course tab
+  // for every member. `@default(VIDEO)` is likewise kept so INSERTs issued by
+  // rolled-back code still succeed. Drop it in a follow-up PR, once no
+  // rollback target reads it.
+  contentType LessonContentType @default(VIDEO)
   // Supabase Storage object paths (private); served via short-lived signed URL.
-  videoPath    String?
-  pdfPath      String?
-  // Written-lesson body (markdown/plain) for TEXT lessons.
-  textContent  String?           @db.Text
-  durationSec  Int?
-  resources    Json? // [{label, url}]
-  sortOrder    Int               @default(0)
-  createdAt    DateTime          @default(now())
-  module       CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  progress     LessonProgress[]
+  // Any combination may be populated — they are NOT mutually exclusive.
+  videoPath   String?
+  pdfPath     String?
+  // Written-lesson body (markdown/plain). May coexist with a video and/or PDF.
+  textContent String?           @db.Text
+  durationSec Int?
+  resources   Json? // [{label, url}]
+  sortOrder   Int               @default(0)
+  createdAt   DateTime          @default(now())
+  module      CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  progress    LessonProgress[]
+  // DEPRECATED back-relation for the retired RoadmapStep.lessonId column.
   roadmapSteps RoadmapStep[]
+  // Roadmap steps that require this lesson, through the join table. Deleting a
+  // lesson cascades the JOIN ROW away and leaves the step itself intact.
+  roadmapStepLinks RoadmapStepLesson[]
 
   @@index([moduleId])
 }
 
-// Per-member watch state — drives "watched" + auto-checks linked roadmap steps.
+// Per-member lesson state. Completion is EXPLICIT (owner 2026-07-24): the member
+// must press Finish. Nothing auto-completes a lesson from watch progress any more.
 model LessonProgress {
   id              String    @id @default(cuid())
   lessonId        String
   userId          String // the member (creator)
-  watchedAt       DateTime? // set when completion threshold (>=90%) reached
+  // The member pressed FINISH. This is the ONLY completion signal — a linked
+  // roadmap step completes off this, never off raw watch progress. Rows written
+  // by the pre-2026-07-24 auto-complete (>=90% threshold) keep their value and
+  // stay finished forever: completion is read from this column, never recomputed.
+  watchedAt       DateTime?
+  // Latest reported playhead (resume point). Can move BACKWARDS when the member
+  // scrubs back, so it must never gate the Finish affordance on its own.
   lastPositionSec Int       @default(0)
+  // Monotonic high-water mark of the playhead — the "did they reach the end"
+  // evidence. Never decreases, so scrubbing back after finishing the video does
+  // not withdraw the Finish button. Backfilled from lastPositionSec.
+  maxPositionSec  Int       @default(0)
   updatedAt       DateTime  @updatedAt
   lesson          Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
 
@@ -5007,25 +5039,79 @@ model RoadmapStep {
   // a per-step "tell the team when this milestone is done". Default off, so the
   // existing instant-completion behaviour is unchanged for unflagged steps.
   notifyTeamOnComplete Boolean        @default(false)
-  lessonId     String? // set when kind = LESSON
+  // DEPRECATED — DO NOT READ, DO NOT WRITE (owner 2026-07-24).
+  //
+  // Superseded by the `lessons` join below: a LESSON step may now require
+  // MULTIPLE lessons, which a single scalar FK cannot express. The 2026-07-24
+  // migration BACKFILLS every non-null value here into RoadmapStepLesson, and
+  // the app reads only the join table from that point on.
+  //
+  // Kept (not dropped) for the same reason as Lesson.contentType: a Vercel
+  // rollback runs code that still SELECTs `lessonId`, and a missing column
+  // would 500 the roadmap for every member. Drop it in a follow-up PR.
+  lessonId     String?
   lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   // set when kind = MODULE — attaches a WHOLE course module (a group of lessons).
-  // A step links a lesson OR a module OR neither (TODO). onDelete SetNull mirrors
+  // A step links lessons OR a module OR neither (TODO). onDelete SetNull mirrors
   // the lesson link: deleting the module just unlinks the step, never deletes it.
   moduleId     String?
   module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
   progress     RoadmapStepProgress[]
+  // The lessons a LESSON step requires (ONE row per linked lesson). ALL of them
+  // must be finished before the step completes — see recomputeLessonStepsForMember
+  // in lib/community/roadmap.ts.
+  lessons      RoadmapStepLesson[]
   // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
-  // your portfolio URL"). FORBIDDEN on LESSON steps — a lesson auto-completes
-  // via watch progress with zero input, so a required field would be
-  // unsatisfiable. Enforced app-side (builder UI + server 400 + the completion
-  // choke point), not by a DB constraint (Postgres can't CHECK a sibling table).
+  // your portfolio URL"). FORBIDDEN on LESSON steps.
+  //
+  // The rule is unchanged; its RATIONALE was rewritten on 2026-07-24 because the
+  // old one ("a lesson auto-completes via watch progress with zero input, so a
+  // required field would be unsatisfiable") stopped being true the moment lesson
+  // completion became an EXPLICIT member action. The durable reason is
+  // structural, not about satisfiability: a LESSON step's completion is DERIVED
+  // from the finish state of its linked lessons, not SUBMITTED by the member
+  // through a form. There is therefore no submission moment that could carry
+  // field values — the member-facing check endpoint never accepts
+  // `fieldResponses` for a LESSON step (it 400s them outright), so a field
+  // attached here could never be answered by anyone.
+  //
+  // Enforced app-side in THREE places (Postgres can't CHECK a sibling table):
+  //   1. builder UI          — app/community/roadmap/page.tsx (`supportsFields`)
+  //   2. step CRUD server    — 400 on POST /api/community/roadmap/steps and on
+  //                            PATCH /api/community/roadmap/steps/[id]
+  //   3. completion choke pt — lib/community/roadmap-completion.ts's required-
+  //                            field gate, plus the check route's explicit 400
+  //                            on fieldResponses for a LESSON step.
   fields       RoadmapStepField[]
 
   @@index([roadmapId])
   @@index([lessonId])
   @@index([moduleId])
+}
+
+/// Join table: which lessons a LESSON roadmap step requires. Replaces the single
+/// `RoadmapStep.lessonId` scalar so one step can require MANY lessons ("finish
+/// all N of these"), per the owner's 2026-07-24 request.
+///
+/// Delete semantics, deliberately asymmetric and consistent with the sibling
+/// `moduleId`/`lessonId` SetNull comments above: deleting the STEP cascades its
+/// links away (they are meaningless without it), and deleting the LESSON cascades
+/// only the JOIN ROW — the roadmap step SURVIVES with one fewer requirement, and
+/// is recomputed so no member is stranded on a step that can never complete.
+model RoadmapStepLesson {
+  id        String      @id @default(cuid())
+  stepId    String
+  lessonId  String
+  // Display order of this lesson within the step's checklist.
+  sortOrder Int         @default(0)
+  createdAt DateTime    @default(now())
+  step      RoadmapStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  lesson    Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([stepId, lessonId])
+  @@index([stepId])
+  @@index([lessonId])
 }
 
 enum RoadmapStepFieldType {

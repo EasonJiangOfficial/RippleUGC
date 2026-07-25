@@ -6,11 +6,49 @@
  * week — "Week 2 day 1–3" ≠ "Week 1 day 1–3"). Due dates derive per member from
  * their join date + ((week−1)×7 + day). Publish + see member progress. Backed by
  * /api/community/roadmap/*.
+ *
+ * MANUAL ORDERING (owner 2026-07-24, H1)
+ * ----------------------------------
+ * Display order is `[week ASC, sortOrder ASC]` — mirroring the server and
+ * `MemberRoadmapView` exactly. `sortOrder` is the authoritative manual drag
+ * order, rewritten wholesale via ONE `PUT .../reorder` on drop (never N
+ * per-item writes — see `computeStepReorder` / `reorderPayload` below).
+ * `dueDayOffset` is no longer a sort key: it keeps its one real job (the
+ * DEADLINE), and sorting by it too would silently undo a drag across a
+ * due-day boundary on the very next read.
+ *
+ * MULTI-LESSON STEPS (owner 2026-07-24)
+ * -------------------------------------
+ * A LESSON step now requires N lessons (`lessons: StepLesson[]`, full-replace
+ * via `lessonIds` on create/update). The picker only ever offers LINKABLE
+ * lessons (has content) — an empty lesson 404s identically to a cross-tenant
+ * id (D8), so filtering it out client-side means a leader can never trigger
+ * that 404 from this builder.
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
+import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil, GripVertical, X } from "lucide-react";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  KeyboardSensor,
+  useSensor,
+  useSensors,
+  closestCenter,
+  type Announcements,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+  sortableKeyboardCoordinates,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
 type FieldMapping = "NONE" | "PORTFOLIO_URL" | "PHONE";
@@ -61,16 +99,30 @@ const newFieldDraft = (): FieldDraft => ({
   mapping: "NONE",
 });
 
+/** A lesson linked to a LESSON step, as the LEADER builder sees it (the
+ *  checklist entry itself — not a member's per-lesson finish state, which is
+ *  MemberRoadmapView's concern). */
+interface StepLesson {
+  id: string;
+  title: string;
+  sortOrder: number;
+  hasVideo: boolean;
+  hasPdf: boolean;
+  hasText: boolean;
+}
 interface Step {
   id: string;
   kind: "LESSON" | "TODO" | "MODULE";
   title: string;
   description: string | null;
   week: number;
+  /** MANUAL drag order within the week — see the H1 docblock above. */
+  sortOrder: number;
   dueDayOffset: number;
   startDayOffset: number | null;
   notifyTeamOnComplete: boolean;
-  lesson?: { id: string; title: string } | null;
+  /** LESSON steps only. Replaces the deprecated singular `lesson`. */
+  lessons?: StepLesson[];
   module?: { id: string; title: string } | null;
   fields?: StepField[];
 }
@@ -78,9 +130,15 @@ interface WeekTitle {
   weekNumber: number;
   title: string | null;
 }
+/** A lesson offered by the multi-lesson picker. `isEmpty` (no video/PDF/text)
+ *  lessons are filtered out before they ever reach the picker UI — see D8. */
 interface LessonOpt {
   id: string;
   title: string;
+  hasVideo: boolean;
+  hasPdf: boolean;
+  hasText: boolean;
+  isEmpty: boolean;
 }
 interface ModuleOpt {
   id: string;
@@ -106,6 +164,113 @@ async function api(url: string, method: string, body?: unknown) {
 
 const clampDay = (n: number) => Math.min(7, Math.max(1, n));
 
+/**
+ * Pure reorder math — given the CURRENTLY RENDERED order (already sorted by
+ * week→sortOrder, exactly what the SortableContext's `items` list is built
+ * from) and a drag's active/over ids, compute the resulting full order with
+ * dense `sortOrder` (0..n-1, mirroring the server's own numbering) and — for
+ * the ONE moved step only — a possibly-changed `week`.
+ *
+ * Week-adoption rule (this is the cross-week-drag decision): the moved step
+ * takes the week of whichever neighbor it ends up next to after the drop —
+ * preferring the item now BEFORE it, falling back to the item now AFTER it
+ * (a drop at the very top of the whole list). A pure within-week reorder
+ * therefore never touches `week` (both neighbors already share the dragged
+ * step's own week); dropping a step in among another week's group re-parents
+ * it to that week. This is what makes cross-week drag "just work" from the
+ * same single flat sortable list, with no separate per-week drop targets.
+ *
+ * Returns null for a no-op drag (dropped on itself, or either id is missing
+ * from `current` — e.g. a stale event after a reload).
+ */
+export function computeStepReorder(
+  current: Step[],
+  activeId: string,
+  overId: string,
+): { ordered: Step[]; changedWeek: { id: string; week: number } | null } | null {
+  const oldIndex = current.findIndex((s) => s.id === activeId);
+  const newIndex = current.findIndex((s) => s.id === overId);
+  if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return null;
+
+  const originalWeek = current[oldIndex].week;
+  const reordered = arrayMove(current, oldIndex, newIndex);
+  const pos = reordered.findIndex((s) => s.id === activeId);
+  const neighborWeek = reordered[pos - 1]?.week ?? reordered[pos + 1]?.week ?? originalWeek;
+
+  const ordered = reordered.map((s, i) =>
+    s.id === activeId ? { ...s, week: neighborWeek, sortOrder: i } : { ...s, sortOrder: i },
+  );
+  const changedWeek = neighborWeek !== originalWeek ? { id: activeId, week: neighborWeek } : null;
+  return { ordered, changedWeek };
+}
+
+/**
+ * Build the `PUT .../reorder` payload from a computed order: every step
+ * exactly once (the endpoint REJECTS a partial list with 409
+ * incomplete_order — never N per-item writes), `week` included ONLY for the
+ * step that actually changed week. Omitting it for everyone else means an
+ * unrelated concurrent per-step week edit (the single-step PATCH form) is
+ * never clobbered by this write — `week` undefined ⇒ the server leaves that
+ * step's stored week untouched.
+ */
+export function reorderPayload(
+  ordered: Step[],
+  changedWeek: { id: string; week: number } | null,
+): { id: string; week?: number }[] {
+  return ordered.map((s) => ({
+    id: s.id,
+    ...(changedWeek && changedWeek.id === s.id ? { week: changedWeek.week } : {}),
+  }));
+}
+
+/**
+ * dnd-kit's DEFAULT screen-reader announcements read raw ids ("Draggable item
+ * s3 was moved over droppable area s7.") — meaningless to anyone not staring
+ * at the database. Substitute the step's own title everywhere an id would
+ * otherwise be spoken. Exported (pure, steps-in / Announcements-out) so the
+ * substitution itself is directly testable without a live screen reader.
+ */
+export function announcementsFor(steps: Step[]): Announcements {
+  const titleOf = (id: string | number) =>
+    steps.find((s) => s.id === String(id))?.title ?? "step";
+  return {
+    onDragStart({ active }) {
+      return `Picked up "${titleOf(active.id)}". Use arrow keys to move, space to drop, escape to cancel.`;
+    },
+    onDragOver({ active, over }) {
+      if (over && over.id !== active.id) {
+        return `"${titleOf(active.id)}" is now near "${titleOf(over.id)}".`;
+      }
+      return `"${titleOf(active.id)}" is back in its original position.`;
+    },
+    onDragEnd({ active, over }) {
+      if (over) return `"${titleOf(active.id)}" was dropped near "${titleOf(over.id)}".`;
+      return `"${titleOf(active.id)}" was dropped.`;
+    },
+    onDragCancel({ active }) {
+      return `Reordering "${titleOf(active.id)}" was cancelled.`;
+    },
+  };
+}
+
+/** Read-only visual copy of a step row, rendered inside `DragOverlay` — the
+ *  "lifted" card that follows the pointer/keyboard focus above everything
+ *  else (elevation via shadow), while the row left behind in the list stays
+ *  as a dimmed placeholder (see `SortableStepRow`'s `isDragging` opacity). */
+function StepDragPreview({ step }: { step: Step }) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5 shadow-2xl ring-1 ring-[var(--color-primary)]/50">
+      <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
+      <div className="min-w-0 flex-1">
+        <span className="text-sm text-themed">{step.title}</span>
+        <span className="ml-2 text-xs text-themed-dim">
+          {step.kind === "LESSON" ? "🎬 lesson" : step.kind === "MODULE" ? "📦 module" : "✓ to‑do"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function RoadmapBuilderPage() {
   const [roadmap, setRoadmap] = useState<{ title: string; published: boolean } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -118,6 +283,13 @@ export default function RoadmapBuilderPage() {
   // 403/404 with { error: "roadmap_disabled" }; render a distinct state
   // instead of the misleading "no steps yet" empty view.
   const [disabled, setDisabled] = useState(false);
+  // Surfaced when a drag's PUT .../reorder fails (notably 409 incomplete_order)
+  // — the optimistic local reorder has already been rolled back by then.
+  const [reorderError, setReorderError] = useState<string | null>(null);
+  // The step currently being dragged, for `DragOverlay` (the elevated,
+  // pointer/focus-following preview) — cleared on drop AND on cancel (Escape),
+  // never left dangling.
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
   // New-step form: a week + a day-range (1–7) WITHIN that week.
   const [kind, setKind] = useState<"LESSON" | "TODO" | "MODULE">("TODO");
@@ -125,7 +297,7 @@ export default function RoadmapBuilderPage() {
   const [week, setWeek] = useState(1);
   const [dayStart, setDayStart] = useState(1);
   const [dayEnd, setDayEnd] = useState(1);
-  const [lessonId, setLessonId] = useState("");
+  const [lessonIds, setLessonIds] = useState<string[]>([]);
   const [moduleId, setModuleId] = useState("");
   const [notifyTeam, setNotifyTeam] = useState(false);
 
@@ -174,8 +346,8 @@ export default function RoadmapBuilderPage() {
 
   async function addStep() {
     if (!title.trim()) return;
-    if (kind === "LESSON" && !lessonId) {
-      alert("Pick a lesson for a lesson step.");
+    if (kind === "LESSON" && lessonIds.length === 0) {
+      alert("Pick at least one lesson for a lesson step.");
       return;
     }
     if (kind === "MODULE" && !moduleId) {
@@ -191,12 +363,12 @@ export default function RoadmapBuilderPage() {
       week: w,
       dueDayOffset: end - 1, // day 1 of the week = offset 0; end = the deadline
       ...(start < end ? { startDayOffset: start - 1 } : {}), // omit for a single day
-      ...(kind === "LESSON" ? { lessonId } : {}),
+      ...(kind === "LESSON" ? { lessonIds } : {}),
       ...(kind === "MODULE" ? { moduleId } : {}),
       notifyTeamOnComplete: notifyTeam,
     });
     setTitle("");
-    setLessonId("");
+    setLessonIds([]);
     setModuleId("");
     setNotifyTeam(false);
     void reload();
@@ -209,6 +381,16 @@ export default function RoadmapBuilderPage() {
     });
     void reload();
   }, [reload]);
+
+  // dnd-kit sensors: PointerSensor with a small activation distance so a
+  // plain click on the row still opens the edit form; KeyboardSensor wires
+  // Tab + Space/Enter + Arrow-key reordering for a11y (see the grip handle's
+  // `aria-label` in SortableStepRow — that's the only element the listeners
+  // attach to).
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   if (loading) {
     return (
@@ -240,22 +422,60 @@ export default function RoadmapBuilderPage() {
     );
   }
 
-  // Group by the step's WEEK (explicit), ordered by week → within-week deadline →
-  // start. The displayed weeks are the union of weeks-with-steps and titled weeks.
+  // Group by the step's WEEK (explicit), ordered by week → the MANUAL
+  // sortOrder (H1) — mirrors MemberRoadmapView's sort exactly, and is exactly
+  // what dragging produces. The displayed weeks are the union of
+  // weeks-with-steps and titled weeks.
   const titleMap = new Map(weekTitles.map((w) => [w.weekNumber, w.title]));
   const byWeek = new Map<number, Step[]>();
-  const sorted = [...steps].sort(
-    (a, b) =>
-      a.week - b.week ||
-      a.dueDayOffset - b.dueDayOffset ||
-      startOffsetOf(a) - startOffsetOf(b),
-  );
+  const sorted = [...steps].sort((a, b) => a.week - b.week || a.sortOrder - b.sortOrder);
   for (const s of sorted) {
     (byWeek.get(s.week) ?? byWeek.set(s.week, []).get(s.week)!).push(s);
   }
   const weekNumbers = [...new Set([...byWeek.keys(), ...titleMap.keys()])].sort(
     (a, b) => a - b,
   );
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveDragId(String(event.active.id));
+  }
+
+  function handleDragCancel() {
+    setActiveDragId(null);
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over) return;
+    const result = computeStepReorder(sorted, String(active.id), String(over.id));
+    if (!result) return;
+
+    const previousSteps = steps;
+    setSteps(result.ordered);
+    setReorderError(null);
+
+    const payload = reorderPayload(result.ordered, result.changedWeek);
+    api("/api/community/roadmap/steps/reorder", "PUT", { steps: payload })
+      .then((res: { steps: { id: string; week: number; sortOrder: number }[] }) => {
+        // Reconcile against the server's canonical numbering rather than
+        // trusting the optimistic local state indefinitely.
+        const byId = new Map(res.steps.map((s) => [s.id, s]));
+        setSteps((prev) =>
+          prev.map((s) =>
+            byId.has(s.id)
+              ? { ...s, week: byId.get(s.id)!.week, sortOrder: byId.get(s.id)!.sortOrder }
+              : s,
+          ),
+        );
+      })
+      .catch((err: unknown) => {
+        setSteps(previousSteps); // roll back the optimistic reorder
+        setReorderError(
+          err instanceof Error ? err.message : "Couldn't save the new order — reload and try again.",
+        );
+      });
+  }
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8">
@@ -287,7 +507,7 @@ export default function RoadmapBuilderPage() {
             className="rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
           >
             <option value="TODO">To-do</option>
-            <option value="LESSON">Watch a lesson</option>
+            <option value="LESSON">Watch lesson(s)</option>
             <option value="MODULE">Complete a module</option>
           </select>
           <input
@@ -341,18 +561,7 @@ export default function RoadmapBuilderPage() {
           </label>
         </div>
         {kind === "LESSON" && (
-          <select
-            value={lessonId}
-            onChange={(e) => setLessonId(e.target.value)}
-            className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
-          >
-            <option value="">Pick a lesson…</option>
-            {lessons.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.title}
-              </option>
-            ))}
-          </select>
+          <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
         )}
         {kind === "MODULE" && (
           <select
@@ -385,22 +594,59 @@ export default function RoadmapBuilderPage() {
         </button>
       </div>
 
+      {reorderError && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+          <span>{reorderError}</span>
+          <button
+            onClick={() => setReorderError(null)}
+            aria-label="Dismiss reorder error"
+            className="shrink-0 rounded p-0.5 hover:opacity-70"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Weeks */}
       {weekNumbers.length === 0 && (
         <p className="text-sm text-themed-muted">No steps yet — add the first one above.</p>
       )}
-      <div className="space-y-6">
-        {weekNumbers.map((wn) => (
-          <WeekSection
-            key={wn}
-            weekNumber={wn}
-            title={titleMap.get(wn) ?? null}
-            steps={byWeek.get(wn) ?? []}
-            onRename={renameWeek}
-            onChange={reload}
-          />
-        ))}
-      </div>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        onDragCancel={handleDragCancel}
+        accessibility={{ announcements: announcementsFor(sorted) }}
+      >
+        <SortableContext items={sorted.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+          <div className="space-y-6">
+            {weekNumbers.map((wn) => (
+              <WeekSection
+                key={wn}
+                weekNumber={wn}
+                title={titleMap.get(wn) ?? null}
+                steps={byWeek.get(wn) ?? []}
+                lessons={lessons}
+                onRename={renameWeek}
+                onChange={reload}
+              />
+            ))}
+          </div>
+        </SortableContext>
+        {/* The lifted, elevated preview that follows the pointer/keyboard
+            focus above everything else — see NIT 1: without this the
+            dragged row was just a 50%-opacity ghost blending into whatever
+            it passed over. */}
+        <DragOverlay>
+          {activeDragId
+            ? (() => {
+                const activeStep = sorted.find((s) => s.id === activeDragId);
+                return activeStep ? <StepDragPreview step={activeStep} /> : null;
+              })()
+            : null}
+        </DragOverlay>
+      </DndContext>
 
       {/* Member progress */}
       {progress.length > 0 && (
@@ -426,17 +672,92 @@ export default function RoadmapBuilderPage() {
   );
 }
 
+/** Multi-select lesson picker: an "add" dropdown offering only LINKABLE
+ *  lessons (not already selected, and not `isEmpty` — an empty lesson 404s
+ *  identically to a cross-tenant id, D8, so excluding it here means this
+ *  picker can never trigger that 404) + a removable list of the lessons
+ *  currently selected, in add order (which becomes the checklist's
+ *  `sortOrder` on save — full-replace `lessonIds`). */
+function LessonPicker({
+  lessons,
+  selectedIds,
+  onChange,
+}: {
+  lessons: LessonOpt[];
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const byId = new Map(lessons.map((l) => [l.id, l]));
+  const selected = selectedIds
+    .map((id) => byId.get(id))
+    .filter((l): l is LessonOpt => !!l);
+  const available = lessons.filter((l) => !l.isEmpty && !selectedIds.includes(l.id));
+
+  return (
+    <div className="space-y-2">
+      {selected.length > 0 && (
+        <ul className="space-y-1">
+          {selected.map((l) => (
+            <li
+              key={l.id}
+              className="flex items-center justify-between gap-2 rounded-lg border border-themed px-2.5 py-1.5 text-sm text-themed"
+            >
+              <span className="min-w-0 flex-1 truncate">{l.title}</span>
+              <button
+                type="button"
+                onClick={() => onChange(selectedIds.filter((id) => id !== l.id))}
+                aria-label={`Remove "${l.title}"`}
+                className="shrink-0 rounded p-1 text-red-400/60 hover:text-red-400"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <select
+        value=""
+        onChange={(e) => {
+          if (e.target.value) onChange([...selectedIds, e.target.value]);
+        }}
+        // NIT fix: with nothing left to add, this must be genuinely disabled
+        // (not just labeled that way) — otherwise it opens to an empty menu.
+        disabled={available.length === 0}
+        aria-label={
+          available.length === 0
+            ? "No more linkable lessons to add"
+            : selected.length > 0
+              ? "Add another lesson"
+              : "Add a lesson"
+        }
+        className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <option value="">
+          {available.length > 0 ? "Add a lesson…" : "No more linkable lessons"}
+        </option>
+        {available.map((l) => (
+          <option key={l.id} value={l.id}>
+            {l.title}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 /** A named week section with its steps. The title is inline-editable. */
 function WeekSection({
   weekNumber,
   title,
   steps,
+  lessons,
   onRename,
   onChange,
 }: {
   weekNumber: number;
   title: string | null;
   steps: Step[];
+  lessons: LessonOpt[];
   onRename: (weekNumber: number, title: string) => void;
   onChange: () => void;
 }) {
@@ -486,7 +807,7 @@ function WeekSection({
       {steps.length > 0 ? (
         <ul className="space-y-2">
           {steps.map((s) => (
-            <StepRow key={s.id} step={s} onChange={onChange} />
+            <SortableStepRow key={s.id} step={s} lessons={lessons} onChange={onChange} />
           ))}
         </ul>
       ) : (
@@ -496,7 +817,80 @@ function WeekSection({
   );
 }
 
-function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
+/**
+ * Wraps `StepRow` with dnd-kit's sortable wiring. `setNodeRef` + the
+ * transform/transition go on the whole row (so the row slides during a
+ * drag); `listeners`/`attributes` go ONLY on the dedicated grip handle via
+ * `setActivatorNodeRef` — dnd-kit's documented "drag handle" pattern — so the
+ * title/edit/delete controls stay plain, unintercepted click targets and
+ * only the handle is announced to assistive tech as the drag activator.
+ * The page's KeyboardSensor makes this handle reorderable via Tab +
+ * Space/Enter (pick up / drop) + Arrow keys (move), no pointer required.
+ *
+ * The handle is only rendered in `StepRow`'s non-editing view — a row that's
+ * expanded into its edit form isn't a drag target (dragging an editing form
+ * mid-edit is confusing, not useful); this doesn't disable the sortable
+ * registration itself, so the list layout stays stable either way.
+ */
+function SortableStepRow({
+  step,
+  lessons,
+  onChange,
+}: {
+  step: Step;
+  lessons: LessonOpt[];
+  onChange: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({ id: step.id });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    // The DragOverlay (StepDragPreview) is the "real" visual now — this is
+    // just the left-behind placeholder marking where the step WAS, so it
+    // stays faint rather than fighting the overlay for attention (mirrors
+    // PostPlannerTable's own SortableRowInner convention).
+    opacity: isDragging ? 0.4 : 1,
+  };
+
+  return (
+    <li ref={setNodeRef} style={style} data-dnd-id={step.id}>
+      <StepRow
+        step={step}
+        lessons={lessons}
+        onChange={onChange}
+        dragHandle={
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            aria-label={`Reorder "${step.title}"`}
+            // -m-3.5 + p-3.5 enlarge the real tap target to 44×44 (16px icon
+            // + 28px padding) without growing the visible row — the negative
+            // margin exactly cancels the padding's footprint in the flex row.
+            className="-m-3.5 shrink-0 touch-none cursor-grab rounded p-3.5 text-themed-muted hover:text-themed active:cursor-grabbing"
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
+        }
+      />
+    </li>
+  );
+}
+
+function StepRow({
+  step,
+  lessons,
+  onChange,
+  dragHandle,
+}: {
+  step: Step;
+  lessons: LessonOpt[];
+  onChange: () => void;
+  dragHandle: React.ReactNode;
+}) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(step.title);
   const [week, setWeek] = useState(step.week);
@@ -506,9 +900,17 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
   const [fieldDrafts, setFieldDrafts] = useState<FieldDraft[]>(
     (step.fields ?? []).map((f) => ({ ...f })),
   );
-  // Fields only make sense on a manually-checkable step — LESSON steps
-  // auto-complete via watch progress with zero input, so a required field
-  // would be unsatisfiable (server 400s this too; the UI just never offers it).
+  const [lessonIds, setLessonIds] = useState<string[]>((step.lessons ?? []).map((l) => l.id));
+  const isLessonStep = step.kind === "LESSON";
+  // H2 (owner 2026-07-24): fields only make sense on a step whose completion
+  // is SUBMITTED by the member through a form (TODO/MODULE). A LESSON step's
+  // completion is instead DERIVED from its linked lessons' finish state —
+  // there is no submission moment that could carry field values, so it never
+  // supports fields (server 400s this too; the UI just never offers it).
+  // This is the restriction's TRUE rationale — it is NOT because a lesson
+  // "auto-completes via watch progress with zero input" (that reasoning is
+  // dead: completion is now an explicit member click, gated on every linked
+  // lesson being finished). The restriction itself is unchanged.
   const supportsFields = step.kind === "TODO" || step.kind === "MODULE";
 
   function addField() {
@@ -534,6 +936,10 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
   }
 
   async function save() {
+    if (isLessonStep && lessonIds.length === 0) {
+      alert("A lesson step needs at least one linked lesson.");
+      return;
+    }
     const w = Math.max(1, week);
     const end = clampDay(dayEnd);
     const start = Math.min(clampDay(dayStart), end);
@@ -556,6 +962,7 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
               })),
           }
         : {}),
+      ...(isLessonStep ? { lessonIds } : {}),
     });
     setEditing(false);
     onChange();
@@ -568,11 +975,12 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
     setDayEnd(step.dueDayOffset + 1);
     setNotifyTeam(step.notifyTeamOnComplete);
     setFieldDrafts((step.fields ?? []).map((f) => ({ ...f })));
+    setLessonIds((step.lessons ?? []).map((l) => l.id));
   }
 
   if (editing) {
     return (
-      <li className="space-y-2 rounded-lg surface-card px-4 py-3">
+      <div className="space-y-2 rounded-lg surface-card px-4 py-3">
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -626,6 +1034,14 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
           />
           Email the whole team when a member completes this step
         </label>
+        {isLessonStep && (
+          <div className="space-y-2 rounded-md border border-themed p-2">
+            <p className="text-xs font-medium text-themed-muted">
+              Linked lessons ({lessonIds.length}) — ALL must be finished to complete this step
+            </p>
+            <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
+          </div>
+        )}
         {supportsFields && (
           <div className="space-y-2 rounded-md border border-themed p-2">
             <p className="text-xs font-medium text-themed-muted">
@@ -703,23 +1119,32 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
             Cancel
           </button>
         </div>
-      </li>
+      </div>
     );
   }
 
   return (
-    <li className="flex items-center justify-between gap-3 rounded-lg surface-card px-4 py-2.5">
-      <button onClick={() => setEditing(true)} className="min-w-0 text-left" title="Edit step">
+    <div className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5">
+      {dragHandle}
+      <button onClick={() => setEditing(true)} className="min-w-0 flex-1 text-left" title="Edit step">
         <span className="text-sm text-themed hover:underline">{step.title}</span>
         <span className="ml-2 text-xs text-themed-dim">
           {step.kind === "LESSON"
             ? "🎬 lesson"
             : step.kind === "MODULE"
               ? "📦 module"
-              : "✓ to-do"}{" "}
+              : /* U+2011 non-breaking hyphen — a plain "-" is a valid line-break
+                 point, which is exactly what split this into "to-" / "do" on
+                 narrow (mobile) widths. */
+                "✓ to‑do"}{" "}
           ·{" "}
           {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
         </span>
+        {isLessonStep && (step.lessons?.length ?? 0) > 0 && (
+          <span className="ml-2 text-xs text-themed-muted">
+            · {step.lessons!.length} lesson{step.lessons!.length === 1 ? "" : "s"}
+          </span>
+        )}
         {step.fields && step.fields.length > 0 && (
           <span className="ml-2 text-xs text-themed-dim">
             · {step.fields.length} field{step.fields.length === 1 ? "" : "s"}
@@ -735,9 +1160,11 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
         )}
       </button>
       <div className="flex shrink-0 items-center gap-1">
+        {/* -m-4 + p-4 enlarge each real tap target to 44×44+ (14px icon +
+            32px padding) without growing the visible row. */}
         <button
           onClick={() => setEditing(true)}
-          className="rounded p-1 text-themed-dim hover:text-themed"
+          className="-m-4 rounded p-4 text-themed-dim hover:text-themed"
           aria-label="Edit step"
         >
           <Pencil className="h-3.5 w-3.5" />
@@ -747,12 +1174,12 @@ function StepRow({ step, onChange }: { step: Step; onChange: () => void }) {
             await api(`/api/community/roadmap/steps/${step.id}`, "DELETE");
             onChange();
           }}
-          className="rounded p-1 text-red-400/60 hover:text-red-400"
+          className="-m-4 rounded p-4 text-red-400/60 hover:text-red-400"
           aria-label="Delete step"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
-    </li>
+    </div>
   );
 }

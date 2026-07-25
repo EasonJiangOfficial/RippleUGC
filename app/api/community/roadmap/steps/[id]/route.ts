@@ -9,8 +9,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
-import { findOwnedModule } from "@/lib/community/courses";
-import { canonicalStartOffset, findOwnedStep } from "@/lib/community/roadmap";
+import { findLinkableLessons, findOwnedModule } from "@/lib/community/courses";
+import {
+  canonicalStartOffset,
+  findOwnedStep,
+  recomputeStepsForAllMembers,
+} from "@/lib/community/roadmap";
 import { roadmapStepFieldsArraySchema } from "@/lib/community/roadmap-step-fields";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
@@ -23,12 +27,22 @@ const patchSchema = z
     dueDayOffset: z.number().int().min(0).max(6).optional(),
     // null clears the window back to a single day; a number sets the start.
     startDayOffset: z.number().int().min(0).max(6).nullable().optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    // NOTE: `sortOrder` is deliberately NOT accepted here. Ordering is owned
+    // wholly by PUT /api/community/roadmap/steps/reorder, which rewrites every
+    // row in one transaction. A per-item sortOrder write competing with that
+    // endpoint is exactly how two steps end up sharing [week, sortOrder] and
+    // rendering in an arbitrary order between reads.
     // Per-step "notify the whole team on completion" toggle.
     notifyTeamOnComplete: z.boolean().optional(),
     // Retarget (or clear, with null) the attached course module. Ownership-checked
     // below against the acting org (IDOR guard, same as the create route).
     moduleId: z.string().nullable().optional(),
+    // FULL-REPLACE the lessons a LESSON step requires. Same semantics as
+    // `fields`: whatever is sent becomes the complete set, in this order.
+    // Rejected on a non-LESSON step, and an EMPTY array is rejected too — a
+    // zero-lesson LESSON step is only ever meant to arise from a lesson being
+    // DELETED, never from a leader deliberately emptying it here.
+    lessonIds: z.array(z.string().min(1)).max(50).optional(),
     // Typed input fields — FULL-REPLACE semantics: present entries with an
     // `id` are updated, entries without an `id` are created, and any existing
     // field NOT present in this array is deleted (cascading its responses).
@@ -69,11 +83,45 @@ async function patchHandler(
     );
   }
 
+  // Enforcement site 2 of 3 for "no RoadmapStepField on a LESSON step" (see the
+  // rationale on RoadmapStep.fields in schema.prisma). A LESSON step's
+  // completion is DERIVED from its lessons' finish state, never submitted
+  // through a form, so a field here could never be answered by anyone.
   if (parsed.data.fields && parsed.data.fields.length > 0 && current.kind === "LESSON") {
     return NextResponse.json(
       { error: "Lesson steps can't have input fields" },
       { status: 400 },
     );
+  }
+
+  // Lesson links are meaningful only on a LESSON step.
+  if (parsed.data.lessonIds !== undefined) {
+    if (current.kind !== "LESSON") {
+      return NextResponse.json(
+        { error: "Only lesson steps can link lessons" },
+        { status: 400 },
+      );
+    }
+    if (parsed.data.lessonIds.length === 0) {
+      return NextResponse.json(
+        { error: "A lesson step must reference at least one lesson" },
+        { status: 400 },
+      );
+    }
+    // The lesson/module XOR, enforced on the REQUEST rather than resolved
+    // silently. Attaching a module below flips the step to kind=MODULE and drops
+    // every lesson link, so a PATCH asking for both would have had its
+    // `lessonIds` written and then immediately discarded — a caller told "200"
+    // for a change that did not survive its own request.
+    if (parsed.data.moduleId != null) {
+      return NextResponse.json(
+        {
+          error:
+            "A step links lessons or a module, not both. Send moduleId or lessonIds, not both.",
+        },
+        { status: 400 },
+      );
+    }
   }
 
   // Resolve the EFFECTIVE window (the incoming value or the stored one) so a
@@ -103,10 +151,38 @@ async function patchHandler(
     }
   }
 
-  // `fields` is a relation, not a scalar column — it's reconciled separately
-  // below (full-replace by id) and must never be passed straight into the
-  // roadmapStep.update `data` object.
-  const { fields, ...scalarPatch } = parsed.data;
+  // `fields` and `lessonIds` are relations, not scalar columns — both are
+  // reconciled separately below (full-replace) and must never be passed straight
+  // into the roadmapStep.update `data` object.
+  const { fields, lessonIds, ...scalarPatch } = parsed.data;
+
+  // Lesson links: IDOR + D8 content guard, and work out whether the required set
+  // SHRINKS. Both happen BEFORE any write, so a rejection here means zero writes
+  // anywhere in this PATCH — same all-or-nothing contract the fields reconcile
+  // established.
+  let lessonLinksToRemove: string[] = [];
+  let requestedLessonIds: string[] = [];
+  if (lessonIds !== undefined) {
+    const requested = [...new Set(lessonIds)];
+    requestedLessonIds = requested;
+    const linkable = await findLinkableLessons(orgId!, requested);
+    if (linkable.length !== requested.length) {
+      return NextResponse.json(
+        {
+          error:
+            "Every linked lesson must belong to this community and have video, PDF or text content.",
+        },
+        { status: 404 },
+      );
+    }
+    const existingLinks = await prisma.roadmapStepLesson.findMany({
+      where: { stepId: id },
+      select: { lessonId: true },
+    });
+    lessonLinksToRemove = existingLinks
+      .map((l) => l.lessonId)
+      .filter((lid) => !requested.includes(lid));
+  }
 
   const data = {
     ...scalarPatch,
@@ -118,6 +194,9 @@ async function patchHandler(
       ? { kind: "MODULE" as const, lessonId: null }
       : {}),
   };
+  // The same XOR: a step that becomes a MODULE step drops every lesson link too,
+  // otherwise it would keep a set of requirements nothing reads.
+  const clearingLessonLinks = scalarPatch.moduleId != null;
   // Recanonicalize the start whenever either end of the window moved — a single
   // day stores null, and moving the deadline can collapse a range to one day.
   if (
@@ -198,8 +277,41 @@ async function patchHandler(
               }),
         )
       : []),
+    // FULL-REPLACE the lesson links, in the SAME transaction as everything else.
+    ...(clearingLessonLinks
+      ? [prisma.roadmapStepLesson.deleteMany({ where: { stepId: id } })]
+      : lessonLinksToRemove.length > 0
+        ? [
+            prisma.roadmapStepLesson.deleteMany({
+              where: { stepId: id, lessonId: { in: lessonLinksToRemove } },
+            }),
+          ]
+        : []),
+    // Upsert, not create: re-sending an already-linked lesson must RENUMBER it,
+    // not collide with the [stepId, lessonId] unique index.
+    ...requestedLessonIds.map((lessonId, i) =>
+      prisma.roadmapStepLesson.upsert({
+        where: { stepId_lessonId: { stepId: id, lessonId } },
+        update: { sortOrder: i },
+        create: { stepId: id, lessonId, sortOrder: i },
+      }),
+    ),
   ]);
   const step = results[0] as Awaited<typeof stepUpdateOp>;
+
+  // Recompute on ANY requirement change, in BOTH directions.
+  //
+  // Shrinking is the obvious case: members who had already finished everything
+  // that REMAINS would be stranded, because their finish events fired in the
+  // past and never retry. But GROWTH needs it too — the earlier "growing can
+  // never complete anything" reasoning was wrong. It holds only when the added
+  // lessons are unfinished; a leader adding a lesson the member finished weeks
+  // ago (working through the already-published course) completes the step right
+  // now, and skipping the recompute would leave it showing "2 of 2" with
+  // completedAt null and no way for the member to fix it.
+  if (lessonIds !== undefined) {
+    await recomputeStepsForAllMembers([id]);
+  }
 
   // Fresh read (post-commit — reads don't need to be inside the write
   // transaction) so the response reflects the reconciled field set, including
@@ -211,8 +323,22 @@ async function patchHandler(
           orderBy: { sortOrder: "asc" },
         })
       : undefined;
+  const stepLessons =
+    lessonIds !== undefined || clearingLessonLinks
+      ? await prisma.roadmapStepLesson.findMany({
+          where: { stepId: id },
+          orderBy: { sortOrder: "asc" },
+          select: { lessonId: true, sortOrder: true },
+        })
+      : undefined;
 
-  return NextResponse.json({ step: stepFields !== undefined ? { ...step, fields: stepFields } : step });
+  return NextResponse.json({
+    step: {
+      ...step,
+      ...(stepFields !== undefined ? { fields: stepFields } : {}),
+      ...(stepLessons !== undefined ? { lessons: stepLessons } : {}),
+    },
+  });
 }
 
 export const PATCH = withJsonErrorBoundary("community/roadmap/steps/[id] PATCH", patchHandler);
