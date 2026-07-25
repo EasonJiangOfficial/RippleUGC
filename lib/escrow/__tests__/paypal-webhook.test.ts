@@ -96,7 +96,7 @@ describe("handlePlatformPayPalWebhookEvent", () => {
   });
 
   it.each(["DENIED", "RETURNED", "FAILED", "BLOCKED"])(
-    "%s: posts a PAYOUT_REVERSAL reopening the reservation and resets the Payment to PENDING for retry",
+    "%s: posts a PAYOUT_REVERSAL reopening the reservation and marks the Payment FAILED (never PENDING — an auto-retry could not be ledgered)",
     async (kind) => {
       await handlePlatformPayPalWebhookEvent({
         event_type: `PAYMENT.PAYOUTS-ITEM.${kind}`,
@@ -114,7 +114,7 @@ describe("handlePlatformPayPalWebhookEvent", () => {
       expect(mockPaymentUpdateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: "pay-1", status: { notIn: ["FAILED"] } },
-          data: expect.objectContaining({ status: "PENDING" }),
+          data: expect.objectContaining({ status: "FAILED", confirmedAt: null }),
         }),
       );
     },

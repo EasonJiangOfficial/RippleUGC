@@ -39,6 +39,7 @@ const mockCreatorPayoutInfoFindMany = vi.hoisted(() => vi.fn());
 const mockConnectedPayoutAccountFindMany = vi.hoisted(() => vi.fn());
 const mockConnectedPayoutAccountFindUnique = vi.hoisted(() => vi.fn());
 const mockPaymentTransactionUpsert = vi.hoisted(() => vi.fn());
+const mockLedgerEntryFindUnique = vi.hoisted(() => vi.fn());
 const mockTransaction = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
@@ -59,6 +60,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (...a: unknown[]) => mockConnectedPayoutAccountFindUnique(...a),
     },
     paymentTransaction: { upsert: (...a: unknown[]) => mockPaymentTransactionUpsert(...a) },
+    escrowLedgerEntry: { findUnique: (...a: unknown[]) => mockLedgerEntryFindUnique(...a) },
     payCycleEntry: { findMany: (...a: unknown[]) => mockPayCycleEntryFindMany(...a) },
     $transaction: (...a: unknown[]) => mockTransaction(...a),
   },
@@ -191,6 +193,9 @@ beforeEach(() => {
   mockConnectedPayoutAccountFindMany.mockResolvedValue([]);
   mockConnectedPayoutAccountFindUnique.mockResolvedValue(null);
   mockPaymentTransactionUpsert.mockResolvedValue({});
+  // Default: no PAYOUT has ever been ledgered for the candidate — the normal
+  // first-dispatch case, so the double-send guard is a no-op.
+  mockLedgerEntryFindUnique.mockResolvedValue(null);
   mockTransaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({}));
   mockRecordAlert.mockResolvedValue(undefined);
   mockPostLedgerEntry.mockResolvedValue({ entry: {}, account: {}, duplicate: false });
@@ -737,5 +742,192 @@ describe("disburseEscrowCycle — mixed-rail cycle: independent per-leg isolatio
 
     expect(connectLeg).toMatchObject({ paidCount: 1, held: null });
     expect(wiseLeg).toMatchObject({ paidCount: 0, held: expect.objectContaining({ reason: "SHORT" }) });
+  });
+});
+
+describe("disburseEscrowCycle — a reversed payout must never silently re-send", () => {
+  /**
+   * The trap this guards, reproduced end to end over TWO consecutive ticks:
+   *
+   *   tick 1  -> PayPal send #1, PAYOUT -2500 posted as `escrow-payout:pay-p1`
+   *   webhook -> PAYMENT.PAYOUTS-ITEM.RETURNED posts PAYOUT_REVERSAL +2500 and
+   *              settles the Payment (money is back in Ripple's balance)
+   *   tick 2  -> the Payment is claimable again, so the router re-sends...
+   *
+   * ...and `postPayoutLedgerEntries` reuses the SAME deterministic key, so the
+   * second, REAL send dedupes into `duplicate: true` and posts NOTHING. Net
+   * ledger: $0. Net cash: $25 out of Ripple's PayPal. The brand's escrow is
+   * credited back money Ripple actually spent.
+   *
+   * The ledger below is a real in-memory stand-in that dedupes on
+   * idempotencyKey exactly as lib/escrow/ledger.ts does, so the assertions are
+   * about the ROUTER's behaviour, not about a mock's opinion.
+   */
+  let ledger: Array<{ idempotencyKey: string; type: string; amountCents: number }>;
+
+  /** Sum of every entry the ledger actually accepted — the honest net. */
+  const netLedgerCents = () => ledger.reduce((sum, e) => sum + e.amountCents, 0);
+
+  beforeEach(() => {
+    ledger = [];
+
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-p1", amount: 25 })]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      { creatorId: "creator-1", method: "PAYPAL", details: JSON.stringify({ paypalEmail: "creator@example.com" }) },
+    ]);
+    // The whole point: the platform PayPal balance read now SUCCEEDS, so the
+    // leg dispatches instead of holding.
+    mockCheckPayPal.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockSendPayPal.mockResolvedValue({ ok: true, payoutBatchId: "batch-1" });
+
+    mockPostLedgerEntryInTx.mockImplementation(
+      async (_tx: unknown, input: { idempotencyKey: string; type: string; amountCents: number }) => {
+        const existing = ledger.find((e) => e.idempotencyKey === input.idempotencyKey);
+        if (existing) return { entry: existing, account: {}, duplicate: true };
+        const entry = {
+          idempotencyKey: input.idempotencyKey,
+          type: input.type,
+          amountCents: input.amountCents,
+        };
+        ledger.push(entry);
+        return { entry, account: {}, duplicate: false };
+      },
+    );
+    mockLedgerEntryFindUnique.mockImplementation(
+      async ({ where }: { where: { idempotencyKey: string } }) =>
+        ledger.find((e) => e.idempotencyKey === where.idempotencyKey) ?? null,
+    );
+  });
+
+  /** What lib/escrow/payout-reversal.ts posts when PayPal reports a return. */
+  function postReversal() {
+    const original = ledger.find((e) => e.idempotencyKey === "escrow-payout:pay-p1")!;
+    ledger.push({
+      idempotencyKey: `reversal:${original.idempotencyKey}`,
+      type: "PAYOUT_REVERSAL",
+      amountCents: Math.abs(original.amountCents),
+    });
+  }
+
+  it("tick 1 pays once and debits the ledger once", async () => {
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 1, paidCents: 2_500 });
+    expect(mockSendPayPal).toHaveBeenCalledTimes(1);
+    expect(ledger).toEqual([
+      { idempotencyKey: "escrow-payout:pay-p1", type: "PAYOUT", amountCents: -2_500 },
+    ]);
+    expect(netLedgerCents()).toBe(-2_500);
+  });
+
+  it("REFUSES the second send after a reversal reopened the Payment — the ledger can no longer go silent", async () => {
+    await disburseEscrowCycle("cycle-1");
+    expect(mockSendPayPal).toHaveBeenCalledTimes(1);
+
+    // PayPal returns the money; the reversal credits the reservation back.
+    postReversal();
+    expect(netLedgerCents()).toBe(0);
+
+    // Whatever reopened it — the reversal core, or a brand flipping FAILED ->
+    // PENDING through app/api/brand/payments/[id]/route.ts — the row is
+    // claimable again on the next tick.
+    const result = await disburseEscrowCycle("cycle-1");
+
+    // THE ASSERTION THAT MATTERS: no second send.
+    expect(mockSendPayPal).toHaveBeenCalledTimes(1);
+    expect(result.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 0, failedCount: 1 });
+
+    // And the ledger still tells the truth about the one send that happened
+    // and the one reversal that returned it.
+    expect(ledger.map((e) => e.type)).toEqual(["PAYOUT", "PAYOUT_REVERSAL"]);
+    expect(netLedgerCents()).toBe(0);
+
+    // Loud, not silent: FAILED with a CRITICAL alert for an operator.
+    expect(mockPaymentUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "pay-p1", status: "SENT" }),
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "CRITICAL",
+        code: "ESCROW_PAYOUT_HELD",
+        entityId: "pay-p1",
+        message: expect.stringContaining("REFUSED"),
+      }),
+    );
+  });
+
+  it("refuses a re-send even when the payout was NEVER reversed (plain duplicate dispatch)", async () => {
+    await disburseEscrowCycle("cycle-1");
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockSendPayPal).toHaveBeenCalledTimes(1);
+    expect(result.legs[0]).toMatchObject({ paidCount: 0, failedCount: 1 });
+    expect(netLedgerCents()).toBe(-2_500);
+  });
+
+  it("refuses on the WISE rail too — the guard is rail-agnostic", async () => {
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      { creatorId: "creator-1", method: "WISE", details: JSON.stringify({ wiseEmail: "creator@example.com" }) },
+    ]);
+    mockCheckWise.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockSendWise.mockResolvedValue({ ok: true, transferId: "wt-1", status: "outgoing_payment_sent" });
+
+    await disburseEscrowCycle("cycle-1");
+    expect(mockSendWise).toHaveBeenCalledTimes(1);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockSendWise).toHaveBeenCalledTimes(1);
+    expect(result.legs[0]).toMatchObject({ rail: "WISE", paidCount: 0, failedCount: 1 });
+  });
+
+  it("refuses on the CONNECT rail too", async () => {
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([{ userId: "creator-1" }]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_123",
+      status: "READY",
+    });
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_1" });
+
+    await disburseEscrowCycle("cycle-1");
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+    expect(result.legs[0]).toMatchObject({ rail: "CONNECT", paidCount: 0, failedCount: 1 });
+  });
+
+  it("still pays a DIFFERENT creator in the same cycle — the guard is per-payment", async () => {
+    await disburseEscrowCycle("cycle-1");
+
+    mockPaymentFindMany.mockResolvedValue([
+      payment({ id: "pay-p1", amount: 25 }),
+      payment({
+        id: "pay-p2",
+        amount: 40,
+        creatorId: "creator-2",
+        creator: { id: "creator-2", name: "Creator Two", email: "c2@example.com" },
+      }),
+    ]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      { creatorId: "creator-1", method: "PAYPAL", details: JSON.stringify({ paypalEmail: "creator@example.com" }) },
+      { creatorId: "creator-2", method: "PAYPAL", details: JSON.stringify({ paypalEmail: "c2@example.com" }) },
+    ]);
+    mockPayCycleEntryFindMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: 25 },
+      { creatorId: "creator-2", totalPay: 40 },
+    ]);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 1, failedCount: 1 });
+    expect(ledger.some((e) => e.idempotencyKey === "escrow-payout:pay-p2")).toBe(true);
+    expect(netLedgerCents()).toBe(-6_500);
   });
 });

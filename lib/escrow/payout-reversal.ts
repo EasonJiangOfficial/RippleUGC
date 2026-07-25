@@ -59,17 +59,31 @@ export interface PostEscrowPayoutReversalInput {
   /** Provider event that reported the reversal, e.g. `transfer.reversed`. */
   eventLabel: string;
   /**
-   * What the Payment becomes after a SUCCESSFUL reversal.
+   * What the Payment becomes after a SUCCESSFUL reversal. BOTH rails use
+   * `"FAILED"` today; the union keeps `"PENDING"` expressible for whichever
+   * rail first earns it back (see below).
    *
-   *   - `"PENDING"` (PayPal) — reopen for retry. Safe there because the PayPal
-   *     send derives a FRESH batch id per attempt, so a later tick genuinely
-   *     re-sends.
    *   - `"FAILED"` (Stripe Connect) — do NOT reopen. `createTransfer` uses a
    *     DETERMINISTIC idempotency key (`transferIdempotencyKey(payCycleId,
    *     creatorId)`), so a "retry" after a reversal would replay the ORIGINAL
    *     reversed transfer instead of creating a new one: the Payment would flip
    *     back to SENT while no new money moved. FAILED keeps the creator visibly
    *     unpaid and leaves the re-pay decision to an operator.
+   *   - `"FAILED"` (PayPal) — this used to be `"PENDING"`, on the reasoning
+   *     that PayPal derives a FRESH batch id per attempt so a later tick
+   *     genuinely re-sends. The send half of that is true; the LEDGER half is
+   *     not. `postPayoutLedgerEntries` keys the PAYOUT deterministically on the
+   *     paymentId, so the genuine second send would dedupe to `duplicate: true`
+   *     and record NOTHING — PAYOUT + PAYOUT_REVERSAL + a successful retry nets
+   *     to $0 debited while real cash left Ripple's PayPal twice and returned
+   *     once. Reopening to PENDING armed exactly that; it was unreachable only
+   *     because the platform PayPal balance check could never succeed, which is
+   *     no longer true.
+   *
+   * This is defence in depth, not the load-bearing guard: `disburse.ts` also
+   * REFUSES to dispatch any Payment that already has a PAYOUT entry, on every
+   * rail, because a brand can move a FAILED payment back to PENDING through
+   * `app/api/brand/payments/[id]/route.ts` without ever passing through here.
    */
   paymentStatusAfter: "PENDING" | "FAILED";
 }

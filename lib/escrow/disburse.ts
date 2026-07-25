@@ -476,6 +476,47 @@ async function postPayoutLedgerEntries(params: {
   }
 }
 
+/**
+ * The refusal reason a re-send is failed with. Deliberately explicit: an
+ * operator reading a FAILED payment must be able to tell this apart from a
+ * provider rejection.
+ */
+const ALREADY_LEDGERED_REFUSAL =
+  "A PAYOUT ledger entry already exists for this payment — refusing a second send the ledger could not record";
+
+/**
+ * REFUSE to dispatch a Payment that already has a PAYOUT ledger entry.
+ *
+ * `postPayoutLedgerEntries` keys the PAYOUT deterministically on the paymentId
+ * (`escrow-payout:<paymentId>`). That key is exactly what makes a retry of the
+ * LEDGER POST safe — and exactly what makes a retry of the SEND unsafe: a
+ * second dispatch of the same Payment moves real provider money and then
+ * dedupes into `duplicate: true`, inserting NOTHING. Net effect of
+ * PAYOUT + PAYOUT_REVERSAL + a successful re-send is a ledger that says $0 was
+ * spent while cash really did leave Ripple's balance, so the brand's escrow is
+ * credited back money Ripple paid out. Silent, and in Ripple's disfavour.
+ *
+ * A Payment genuinely CAN come back around to a claimable status:
+ * `postEscrowPayoutReversal` (lib/escrow/payout-reversal.ts) reopens a reversed
+ * payout, and `app/api/brand/payments/[id]/route.ts` lets a brand move a FAILED
+ * payment back to PENDING. Neither path knows anything about ledger keys, and
+ * neither should have to — so the check belongs HERE, at the last point before
+ * money moves, on every rail, however the row was reopened.
+ *
+ * Fails CLOSED and LOUD: FAILED plus a CRITICAL alert, rather than paying
+ * twice quietly. Re-paying a creator whose payout was reversed stays an
+ * operator decision until the ledger can represent a second attempt — see the
+ * follow-up noted in the PR description (attempt-indexed payout keys, plus a
+ * per-send identity on the reversal so redelivery cannot mis-target).
+ */
+async function payoutAlreadyLedgered(paymentId: string): Promise<boolean> {
+  const existing = await prisma.escrowLedgerEntry.findUnique({
+    where: { idempotencyKey: paymentPayoutKey(paymentId) },
+    select: { id: true },
+  });
+  return existing !== null;
+}
+
 /** Claim: PENDING/APPROVED -> SENT, atomically, so two concurrent ticks can
  * never both dispatch the same Payment. Returns false if already claimed. */
 async function claimPayment(paymentId: string, provider: string): Promise<boolean> {
@@ -701,6 +742,21 @@ async function dispatchConnectLeg(
     const claimed = await claimPayment(c.id, CONNECT_PAYMENT_PROVIDER);
     if (!claimed) continue; // already handled by a concurrent run
 
+    if (await payoutAlreadyLedgered(c.id)) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: ALREADY_LEDGERED_REFUSAL });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow Connect payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${ALREADY_LEDGERED_REFUSAL}. Left FAILED for an operator to reconcile — nobody was paid twice.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
+
     const account = await prisma.connectedPayoutAccount.findUnique({
       where: { userId: c.creatorId },
       select: { stripeAccountId: true, status: true },
@@ -874,6 +930,21 @@ async function dispatchWiseLeg(
     }
     const claimed = await claimPayment(c.id, "WISE");
     if (!claimed) continue;
+
+    if (await payoutAlreadyLedgered(c.id)) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: ALREADY_LEDGERED_REFUSAL });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${ALREADY_LEDGERED_REFUSAL}. Left FAILED for an operator to reconcile — nobody was paid twice.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
 
     // H13: pay exactly the destination frozen on first dispatch; reject a
     // changed destination rather than silently sending to the new one.
@@ -1094,9 +1165,11 @@ async function dispatchPayPalLeg(
       return { proceed: false, held };
     }
 
-    // Unreachable in practice (checkPlatformPayPalBalance never returns
-    // ok:true — see its doc comment) — defense-in-depth only, so this file
-    // never silently sends if that policy ever changes without updating here.
+    // Reachable now. This used to be dead code because
+    // `checkPlatformPayPalBalance` was a stub that could never return ok:true;
+    // it performs a real balance read as of this change, so the reservation
+    // headroom check below is a live guard on the PayPal rail, exactly as it
+    // already was on Connect and Wise.
     const remaining = await getReservationRemaining(reservationId);
     if (remaining < required) {
       const held: LegHoldInfo = {
@@ -1185,6 +1258,21 @@ async function dispatchPayPalLeg(
     }
     const claimed = await claimPayment(c.id, "PAYPAL");
     if (!claimed) continue;
+
+    if (await payoutAlreadyLedgered(c.id)) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: ALREADY_LEDGERED_REFUSAL });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow PayPal payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${ALREADY_LEDGERED_REFUSAL}. Left FAILED for an operator to reconcile — nobody was paid twice.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
 
     // H13: pay exactly the destination frozen on first dispatch; reject a
     // changed destination rather than silently sending to the new one.
