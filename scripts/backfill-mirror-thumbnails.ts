@@ -69,7 +69,10 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
-import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnailToStorage,
+  isPersistableMediaUrl,
+} from "@/lib/inspiration/thumbnail-mirror";
 import {
   recoverFreshThumbnailUrl,
   classifyInstagramRecoveryAttempt,
@@ -111,6 +114,19 @@ export interface Stats {
   healedAndMirrored: number;
   needsRescrape: number;
   skippedNoThumbnail: number;
+  /**
+   * CORRUPTION DETECTOR — scanned rows whose STORED `thumbnailUrl` is not a
+   * parseable absolute URL (see {@link isPersistableMediaUrl}).
+   *
+   * Distinct from every other counter here: those describe an EXPIRED source
+   * (a normal, expected condition). This one can only be produced by a bad
+   * WRITE — a misconfigured media env var, or a producer that bypassed the
+   * `*Fields` helpers. It is counted, not acted on, because the existing heal
+   * path already repairs these rows; the point is that a non-zero count is
+   * SHOUTED once per sweep instead of being inferred a week later from a user
+   * screenshot. Costs one `new URL()` per already-loaded row.
+   */
+  malformedUrl: number;
 }
 
 /** Options for {@link runBackfillMirrorThumbnails} — the callable core, used
@@ -130,6 +146,9 @@ export interface BackfillMirrorThumbnailsSummary {
   example: Stats;
   totalRepaired: number;
   totalNeedsRescrape: number;
+  /** Sum of {@link Stats.malformedUrl} across all three models. Non-zero means
+   *  a WRITE-path bug corrupted rows — see the loud log in the summary. */
+  totalMalformedUrl: number;
 }
 
 function emptyStats(): Stats {
@@ -140,6 +159,7 @@ function emptyStats(): Stats {
     healedAndMirrored: 0,
     needsRescrape: 0,
     skippedNoThumbnail: 0,
+    malformedUrl: 0,
   };
 }
 
@@ -220,6 +240,12 @@ async function backfillModel(
         const i = next++;
         if (i >= rows.length) return;
         const row = rows[i];
+        // CORRUPTION DETECTOR (see Stats.malformedUrl). Runs BEFORE any
+        // repair so the count reflects what was actually stored when the
+        // sweep found it, not what the sweep left behind.
+        if (row.thumbnailUrl && !isPersistableMediaUrl(row.thumbnailUrl)) {
+          stats.malformedUrl++;
+        }
         // Captured PER ROW (not hoisted to the whole batch) — the worker
         // pool runs CONCURRENCY rows in flight, so this must never be shared
         // state across rows.
@@ -386,7 +412,28 @@ export async function runBackfillMirrorThumbnails(
     console.log(
       `[backfill-mirror-thumbnails] ${label}: scanned=${s.scanned} mirrored=${s.mirrored} ` +
         `healed+mirrored=${s.healedAndMirrored} already-durable=${s.alreadyDurable} ` +
-        `needs-rescrape=${s.needsRescrape} no-thumbnail=${s.skippedNoThumbnail}`,
+        `needs-rescrape=${s.needsRescrape} no-thumbnail=${s.skippedNoThumbnail} ` +
+        `malformed-url=${s.malformedUrl}`,
+    );
+  }
+  const totalMalformedUrl =
+    trendStats.malformedUrl + creatorStats.malformedUrl + exampleStats.malformedUrl;
+  if (totalMalformedUrl > 0) {
+    // LOUD, and console.ERROR — this is the detector that would have caught
+    // the 2026-07-18 `MEDIA_CDN_URL=[SENSITIVE]` corruption within one 6h
+    // cron tick instead of one week of user screenshots. Every other counter
+    // above describes an expired SOURCE (routine); this one can only come
+    // from a bad WRITE.
+    console.error(
+      `[backfill-mirror-thumbnails] MALFORMED-URL ALERT: ${totalMalformedUrl} scanned ` +
+        `row(s) store a thumbnailUrl that is NOT a parseable absolute URL ` +
+        `(TrendVideo=${trendStats.malformedUrl} ` +
+        `PublicCreatorVideo=${creatorStats.malformedUrl} ` +
+        `TrendingFormatExampleVideo=${exampleStats.malformedUrl}). ` +
+        `This is a WRITE-PATH bug, not an expired CDN signature — the usual cause ` +
+        `is a misconfigured media env var (MEDIA_CDN_URL) on a producer service, ` +
+        `or a producer bypassing thumbnailMirrorFields(). Check the scraper/worker ` +
+        `env NOW; every row written while it is wrong is corrupt.`,
     );
   }
   const totalRepaired =
@@ -410,6 +457,7 @@ export async function runBackfillMirrorThumbnails(
     example: exampleStats,
     totalRepaired,
     totalNeedsRescrape,
+    totalMalformedUrl,
   };
 }
 

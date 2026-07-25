@@ -130,6 +130,83 @@ function fallbackResult(
 }
 
 /**
+ * True when `url` is safe to PERSIST into a media column — i.e. it is a
+ * parseable ABSOLUTE `http(s)` URL with a hostname.
+ *
+ * INCIDENT THIS EXISTS FOR (2026-07-18 → 2026-07-25): a misconfigured
+ * `MEDIA_CDN_URL` (`lib/storage.ts`) made `getPublicUrl` emit
+ * `[SENSITIVE]/inspiration/example-videos/<key>.jpg`, and 1,018
+ * `PublicCreatorVideo` rows were written with that as their `thumbnailUrl` —
+ * AND stamped `thumbnailMirroredAt`, which made every heal and re-mirror sweep
+ * consider them healthy and skip them forever. `lib/storage.ts` now refuses to
+ * produce such a value; this is the independent second gate, because the URL a
+ * producer persists is NOT always ours (a non-durable result carries the
+ * platform's own CDN URL straight through).
+ *
+ * Deliberately NOT as strict as `isValidMediaCdnOrigin`: no dotted-host
+ * requirement, because this validates a URL we were HANDED (including test and
+ * self-hosted hosts), not an origin an operator typed into an env var.
+ *
+ * Pure string ops — safe in hot loops.
+ */
+export function isPersistableMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    // Relative, scheme-less, or garbage (`[SENSITIVE]/inspiration/x.jpg`).
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  return parsed.hostname.length > 0;
+}
+
+/**
+ * The single enforcement point behind both `*Fields` helpers: reduce a mirror
+ * result to a value that is SAFE to write, and a stamp that CANNOT lie.
+ *
+ * Two invariants, both learned the hard way:
+ *
+ *  1. A value that is not a persistable URL is never written. We store `null`
+ *     instead of the garbage — null makes the row findable by the existing
+ *     "never mirrored" sweep (`thumbnailMirroredAt IS NULL` /
+ *     `thumbnailUrl IS NULL`), whereas an unparseable string POISONS that
+ *     sweep: it looks like a stored thumbnail to every predicate while being
+ *     renderable by nothing.
+ *  2. `durable` only survives when there IS a valid URL to be durable ABOUT.
+ *     A stamp beside a null or malformed URL is a lie, and it is exactly the
+ *     lie that hid 1,018 rows for a week.
+ *
+ * Loud on refusal: `console.error` (not `warn`) — a malformed URL reaching a
+ * write is always a bug or a misconfigured env var, never routine.
+ */
+function persistableThumbnailWrite(
+  result: ThumbnailMirrorResult,
+  column: string,
+): { url: string | null; durable: boolean } {
+  const url = result.url;
+  if (url === null || url === undefined) {
+    // Invariant 2: `durable: true` with no url would stamp a lie.
+    return { url: null, durable: false };
+  }
+  if (!isPersistableMediaUrl(url)) {
+    console.error(
+      `[thumbnail-mirror] REFUSING to persist a malformed media url into ` +
+        `${column}: ${JSON.stringify(url.slice(0, 120))} is not a parseable ` +
+        `absolute http(s) URL. Storing null (and NO thumbnailMirroredAt stamp) ` +
+        `so the row stays findable by the never-mirrored sweep instead of ` +
+        `poisoning it. This almost always means a media env var — most likely ` +
+        `MEDIA_CDN_URL — is misconfigured on this service.`,
+    );
+    return { url: null, durable: false };
+  }
+  return { url, durable: result.durable };
+}
+
+/**
  * Prisma `data` fragment for the models whose thumbnail lives on
  * `thumbnailUrl` (TrendVideo, PublicCreatorVideo, TrendingFormatExampleVideo).
  *
@@ -139,14 +216,19 @@ function fallbackResult(
  * isn't. `thumbnailMirroredAt` is nullable and additive — a null means "the
  * durable mirror never landed for the URL currently stored", which is exactly
  * the sweep predicate for finding blank-tile candidates.
+ *
+ * It is also the enforcement point for "nothing persists a non-URL": a value
+ * that does not parse as an absolute http(s) URL is written as `null` with no
+ * stamp (see {@link isPersistableMediaUrl}).
  */
 export function thumbnailMirrorFields(result: ThumbnailMirrorResult): {
   thumbnailUrl: string | null;
   thumbnailMirroredAt: Date | null;
 } {
+  const safe = persistableThumbnailWrite(result, "thumbnailUrl");
   return {
-    thumbnailUrl: result.url,
-    thumbnailMirroredAt: result.durable ? new Date() : null,
+    thumbnailUrl: safe.url,
+    thumbnailMirroredAt: safe.durable ? new Date() : null,
   };
 }
 
@@ -154,15 +236,16 @@ export function thumbnailMirrorFields(result: ThumbnailMirrorResult): {
  * Prisma `data` fragment for `PlatformPost`, whose thumbnail lives on
  * `mediaUrl` rather than `thumbnailUrl` (see lib/inspiration/heal-thumbnail.ts
  * — the heal core special-cases exactly this). Same contract as
- * {@link thumbnailMirrorFields}.
+ * {@link thumbnailMirrorFields}, including the malformed-URL refusal.
  */
 export function platformPostThumbnailFields(result: ThumbnailMirrorResult): {
   mediaUrl: string | null;
   thumbnailMirroredAt: Date | null;
 } {
+  const safe = persistableThumbnailWrite(result, "mediaUrl");
   return {
-    mediaUrl: result.url,
-    thumbnailMirroredAt: result.durable ? new Date() : null,
+    mediaUrl: safe.url,
+    thumbnailMirroredAt: safe.durable ? new Date() : null,
   };
 }
 
