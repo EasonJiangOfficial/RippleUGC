@@ -183,6 +183,54 @@ function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
   });
 }
 
+/**
+ * Thrown when a lock-requiring escrow write runs in a transaction that never
+ * acquired the matching `escrow-account:<id>` advisory lock.
+ *
+ * This is the whole point of the lock-discipline layer below. Before it, the
+ * fake's `$executeRaw` was a bare `return 0` that recorded nothing, so
+ * `acquireEscrowAccountLock` was a silent no-op in EVERY escrow test — deleting
+ * the lock acquisition outright would have left the entire suite green. A money
+ * path whose concurrency guard cannot be observed by any test is a guard
+ * nobody is actually testing.
+ */
+export class UnlockedEscrowWriteError extends Error {
+  constructor(operation: string, expectedKey: string, held: readonly string[]) {
+    super(
+      `[fake-prisma] LOCK DISCIPLINE VIOLATION: ${operation} ran WITHOUT the advisory lock ` +
+        `${expectedKey}. Locks held by this transaction: ${
+          held.length ? held.join(", ") : "(none)"
+        }. Every bucket-mutating escrow write must run inside a transaction whose FIRST ` +
+        `statement is acquireEscrowAccountLock(tx, escrowAccountId) — see lib/escrow/tx.ts.`,
+    );
+    this.name = "UnlockedEscrowWriteError";
+    Object.setPrototypeOf(this, UnlockedEscrowWriteError.prototype);
+  }
+}
+
+/**
+ * Extract the advisory-lock KEY from the `Prisma.sql` template that
+ * lib/escrow/tx.ts / disburse-lock.ts pass to `$executeRaw`:
+ *
+ *   Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
+ *
+ * The key is the single interpolated value. Returns null for any other raw
+ * statement, so a non-lock `$executeRaw` is recorded as nothing rather than
+ * being mistaken for a lock.
+ */
+function extractLockKey(arg: unknown): string | null {
+  if (!arg || typeof arg !== "object") return null;
+  const sql = arg as { strings?: readonly string[]; values?: readonly unknown[] };
+  const text = Array.isArray(sql.strings) ? sql.strings.join("") : "";
+  if (!text.includes("pg_advisory_xact_lock")) return null;
+  const key = sql.values?.[0];
+  return typeof key === "string" ? key : null;
+}
+
+function escrowAccountLockKey(escrowAccountId: string): string {
+  return `escrow-account:${escrowAccountId}`;
+}
+
 /** Generic CAS predicate check: every key in `where` (besides `id`) must
  * strictly equal the CURRENT row's value. Supports any combination of guard
  * fields (version, status, consumedCents, releasedCents, ...) uniformly, plus a

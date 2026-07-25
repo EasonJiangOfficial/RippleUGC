@@ -6381,3 +6381,48 @@ model EscrowAdjustmentProposal {
   @@index([brandId])
   @@index([status, createdAt])
 }
+
+/// EMERGENCY STOP for every escrow payout dispatch — the disburse router's
+/// three rails (Connect / Wise / PayPal) AND the escrow-backed maturity
+/// "Pay Now" path. Read at the POINT OF DISPATCH, immediately before each
+/// individual send, so an in-flight tick stops paying rather than draining.
+///
+/// SINGLETON: exactly one row, `id = "default"`. There is deliberately NO
+/// seed migration — an ABSENT row means NOT ENGAGED (payouts flow normally),
+/// which is the only sane default for an emergency brake: merely deploying
+/// this feature must never halt escrow. `lib/escrow/kill-switch.ts` upserts
+/// the row when an operator first engages it.
+///
+/// Why a table and not an env var: `process.env` needs a Railway + Vercel
+/// redeploy to change, which is exactly what you cannot afford mid-incident.
+/// Why not Redis: the disburse path ALREADY requires this same Postgres for
+/// every claim/ledger/reservation write, so a table shares fate with the
+/// money path — a store outage cannot leave payouts running blind past a
+/// brake it can no longer read. See lib/escrow/kill-switch.ts's header.
+///
+/// Attribution columns are the CURRENT state only; the append-only history
+/// lives in the Alert feed (ESCROW_KILL_SWITCH_ENGAGED), which is written on
+/// every engage/disengage.
+model EscrowKillSwitch {
+  id String @id @default("default")
+
+  /// true = REFUSE every escrow payout dispatch. Default false so a
+  /// freshly-migrated database pays normally.
+  engaged Boolean @default(false)
+
+  /// Free-text incident note ("PayPal double-send suspected, ticket #123").
+  /// Surfaced verbatim in the CRITICAL alert and in the refusal reason.
+  reason String? @db.Text
+
+  /// WHO engaged it — an admin User.id, or a non-human actor label such as
+  /// "cli:escrow-kill-switch". A plain unconstrained string (no FK) so an
+  /// operator running the CLI against a break-glass shell is still recorded.
+  engagedBy String?
+
+  /// WHEN it was last ENGAGED (not cleared on disengage — it is the "last
+  /// engaged at" marker, and doubles as the identity of one engagement
+  /// episode for per-process alert de-duplication).
+  engagedAt DateTime?
+
+  updatedAt DateTime @updatedAt
+}

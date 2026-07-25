@@ -15,6 +15,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { disburseEscrowCycle, type DisburseEscrowCycleResult } from "@/lib/escrow/disburse";
 import { checkPlatformCredentialModeCoherence } from "@/lib/escrow/treasury";
+import { checkEscrowKillSwitch } from "@/lib/escrow/kill-switch";
 
 export interface EscrowDisburseTickResult {
   scanned: number;
@@ -23,6 +24,9 @@ export interface EscrowDisburseTickResult {
   /** true when this tick refused to run at all due to an incoherent
    * live/sandbox platform-credential config (H11/M16 boot assertion). */
   haltedByCoherenceCheck: boolean;
+  /** true when the escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts)
+   * was engaged at the top of this tick, so no cycle was even scanned. */
+  haltedByKillSwitch: boolean;
 }
 
 /**
@@ -33,6 +37,29 @@ export interface EscrowDisburseTickResult {
 const MAX_PER_TICK = 50;
 
 export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult> {
+  // ── EMERGENCY STOP, tick-level early-out ────────────────────────────────
+  // An OPTIMIZATION, never the guarantee. The real enforcement lives at the
+  // point of dispatch inside every rail's per-candidate loop
+  // (lib/escrow/disburse.ts), because a check ONLY here would let a tick that
+  // is already in flight keep paying every one of its 50 reservations after
+  // the switch was flipped. This one exists so an engaged switch costs a
+  // single indexed read per tick instead of a full scan + partition, and so
+  // the alert feed keeps showing that payouts are still stopped.
+  const stopped = await checkEscrowKillSwitch({
+    rail: "ALL",
+    entityType: "worker",
+    entityId: "escrow-disburse-tick",
+  });
+  if (stopped) {
+    return {
+      scanned: 0,
+      processed: 0,
+      results: [],
+      haltedByCoherenceCheck: false,
+      haltedByKillSwitch: true,
+    };
+  }
+
   // H11/M16: assert platform-credential live/sandbox coherence at the start
   // of every tick (this worker's "boot" for each processing pass). An
   // incoherent config would otherwise silently route every real
@@ -53,7 +80,13 @@ export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult>
       entityId: "escrow-disburse-tick",
       context: coherence,
     });
-    return { scanned: 0, processed: 0, results: [], haltedByCoherenceCheck: true };
+    return {
+      scanned: 0,
+      processed: 0,
+      results: [],
+      haltedByCoherenceCheck: true,
+      haltedByKillSwitch: false,
+    };
   }
 
   const openReservations = await prisma.escrowReservation.findMany({
@@ -90,5 +123,6 @@ export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult>
     processed: results.length,
     results,
     haltedByCoherenceCheck: false,
+    haltedByKillSwitch: false,
   };
 }

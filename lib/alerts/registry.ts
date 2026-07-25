@@ -576,6 +576,21 @@ export const ALERT_CODES = {
   // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
   // { rail, reason }. Entity-scoped per (payCycleId, rail).
   ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
+  // Escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is ENGAGED and
+  // has REFUSED a dispatch, or an operator has just engaged/disengaged it.
+  // ALWAYS CRITICAL, in BOTH directions — a kill switch nobody can see in the
+  // feed is its own outage, and "who restarted payouts" matters as much as
+  // "who stopped them". `context` carries { engaged, actor/engagedBy,
+  // engagedAt, killSwitchReason, rail }. Refusal alerts are entity-scoped per
+  // (payCycleId, rail) so repeated 5-minute ticks dedupe through the
+  // fingerprint throttle rather than flooding; engage/disengage alerts are
+  // scoped to the singleton switch row.
+  ESCROW_KILL_SWITCH_ENGAGED: "ESCROW_KILL_SWITCH_ENGAGED",
+  // The kill-switch STORE could not be read at dispatch time. CRITICAL
+  // regardless of which way it failed safe: an unreadable emergency brake is
+  // an incident even when payouts correctly continued. `context.failingClosed`
+  // distinguishes the latched (refusing) case from the default fail-open one.
+  ESCROW_KILL_SWITCH_UNREADABLE: "ESCROW_KILL_SWITCH_UNREADABLE",
   // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
   // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
   // Always recorded (WARN — audited-but-expected, not a failure) so every

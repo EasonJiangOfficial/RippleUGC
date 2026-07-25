@@ -58,6 +58,7 @@ import {
   reopenMaturityEscrowOnFailure,
   consumeMaturityEscrowOnRetrySuccess,
   upsertMaturityPaymentTransaction,
+  assertEscrowMaturityDispatchAllowed,
 } from "@/lib/escrow/maturity-dispatch";
 
 interface WisePayoutDetails {
@@ -201,6 +202,27 @@ async function dispatchEscrowBackedWise(p: {
   amountUsd: number;
   escrow: NonNullable<Awaited<ReturnType<typeof getMaturityEscrowContext>>>;
 }): Promise<NextResponse> {
+  // ── EMERGENCY STOP ── This route moves RIPPLE'S OWN money on a brand's
+  // click, bypassing the Railway worker entirely, so it must consult the same
+  // switch the disburse router does — a kill switch the brand UI can route
+  // around is not a kill switch. Asked BEFORE the claim (and before the
+  // balance probe), so a refusal leaves the row PENDING and the reservation
+  // untouched; it pays normally once the switch is lifted.
+  const stopped = await assertEscrowMaturityDispatchAllowed({
+    maturityPaymentId: p.maturityPaymentId,
+    rail: "WISE",
+  });
+  if (stopped) {
+    return NextResponse.json(
+      {
+        error:
+          "Payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it will be paid once payouts resume.",
+        reason: "ESCROW_KILL_SWITCH",
+      },
+      { status: 503 },
+    );
+  }
+
   // Physical platform-balance pre-check under the SAME "WISE" treasury lock the
   // escrow disburse router serializes on — never send unless Ripple's own Wise
   // cash covers it. Unknown/short balance HOLDS: no claim, payment stays
