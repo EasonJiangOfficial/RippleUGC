@@ -55,6 +55,12 @@ const mockPrisma = vi.hoisted(() => {
     },
     // Consumed by the Connect double-pay guard (isConnectManagedPayout).
     payoutTransfer: { findUnique: vi.fn() },
+    // The PayPal emergency stop's store. `@/lib/site-settings` is deliberately
+    // NOT module-mocked (see below): the REAL getPayPalAllSendsEnabled policy
+    // runs in every test in this file and only the single row read it depends
+    // on is stubbed, so flipping this flips real policy. The engaged/refusal
+    // cases live in route.kill-switch.test.ts.
+    siteSettings: { findUnique: vi.fn() },
     $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<unknown>) => fn(tx)),
   };
 });
@@ -154,6 +160,14 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     // See the launch-gate mock above: these tests exercise the paths BEYOND the
     // gate, so they run with PayPal allowed.
     mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+    // Production's normal state: the PayPal emergency stop is DISENGAGED
+    // (schema default true), so every pre-existing case below behaves exactly
+    // as it did before the switch. Engaged/refusal cases live in
+    // route.kill-switch.test.ts.
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      paypalAllSendsEnabled: true,
+    });
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
     mockPrisma.payment.update.mockResolvedValue({});
@@ -462,6 +476,14 @@ describe("POST /api/brand/payments/[id]/payout/paypal — self-payment + detache
     // See the launch-gate mock above: these tests exercise the paths BEYOND the
     // gate, so they run with PayPal allowed.
     mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+    // Production's normal state: the PayPal emergency stop is DISENGAGED
+    // (schema default true), so every pre-existing case below behaves exactly
+    // as it did before the switch. Engaged/refusal cases live in
+    // route.kill-switch.test.ts.
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      paypalAllSendsEnabled: true,
+    });
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.update.mockResolvedValue({});
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
@@ -532,6 +554,10 @@ describe("POST /api/brand/payments/[id]/payout/paypal — payout launch gate", (
   beforeEach(() => {
     vi.clearAllMocks();
     mockGuardImpersonation.mockResolvedValue(null);
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      paypalAllSendsEnabled: true,
+    });
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
     mockPrisma.payment.update.mockResolvedValue({});
