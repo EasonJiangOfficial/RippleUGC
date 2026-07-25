@@ -111,6 +111,13 @@ vi.mock("@/lib/prisma", () => {
     user: {
       findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
     },
+    // Consumed by the PayPal emergency stop (getPayPalAllSendsEnabled). Kept at
+    // its schema default (true, sends allowed) — this suite is about atomic-claim
+    // idempotency, not the kill switch's own gating behaviour (covered in
+    // app/api/brand/payments/[id]/payout/paypal/__tests__/route.kill-switch.test.ts).
+    siteSettings: {
+      findUnique: vi.fn(async () => ({ id: "default", paypalAllSendsEnabled: true })),
+    },
     // The settle claim now runs inside prisma.$transaction (under the campaign
     // boundary lock). Pass the SAME store-backed client as the tx so the atomic
     // conditional updateMany is unchanged — the interleaving semantics this

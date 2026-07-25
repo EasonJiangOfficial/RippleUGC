@@ -823,6 +823,39 @@ export default function AdminSettingsTab({
                 </p>
               </div>
             </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-indigo-500/10"
+              iconColor="text-indigo-600 dark:text-indigo-400"
+              title="PayPal payouts (emergency stop)"
+              hint="Global kill switch for every brand-credentialed PayPal send"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.paypalAllSendsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    paypalAllSendsEnabled: next,
+                  })
+                }
+                label="Allow PayPal sends (emergency stop)"
+                description={
+                  settingsForm.paypalAllSendsEnabled
+                    ? "ON — PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
+                    : "OFF — EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Global kill switch for brand-credentialed PayPal money movement
+                only — Ripple&apos;s own escrow PayPal sends are stopped
+                separately by the escrow kill switch. Unlike the Wise switch
+                above, this one is seeded ON: PayPal payouts are live today, so
+                turning this off is a deliberate brake, not restoring a safe
+                default.
+              </p>
+            </SettingsGroup>
           </div>
 
           {/* Save action */}
