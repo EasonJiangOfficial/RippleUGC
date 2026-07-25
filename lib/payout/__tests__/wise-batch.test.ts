@@ -112,6 +112,12 @@ interface RowSpec {
   method?: string; // CreatorPayoutInfo.method; undefined => no info row
   wiseEmail?: string;
   name?: string;
+  /**
+   * The creator's chosen DELIVERY currency. Undefined — the default for every
+   * spec in this suite — writes NO key into the details blob, which is exactly
+   * the shape every pre-existing creator has stored.
+   */
+  payoutCurrency?: string;
 }
 
 function makeRow(spec: RowSpec) {
@@ -135,7 +141,10 @@ function wireRows(specs: RowSpec[]) {
       if (!s || s.method === undefined) return null;
       return {
         method: s.method,
-        details: JSON.stringify(s.wiseEmail ? { wiseEmail: s.wiseEmail } : {}),
+        details: JSON.stringify({
+          ...(s.wiseEmail ? { wiseEmail: s.wiseEmail } : {}),
+          ...(s.payoutCurrency ? { wisePayoutCurrency: s.payoutCurrency } : {}),
+        }),
       };
     },
   );
@@ -1111,5 +1120,86 @@ describe("runWiseBatchPayout — DB-failure isolation at the send seams", () => 
     expect(
       (mockSendWisePayout.mock.calls[0][1] as { paymentId: string }).paymentId,
     ).toBe("pOk");
+  });
+});
+
+/**
+ * The automatic batch lane, like the manual one, must hand the rail each
+ * creator's own delivery currency — otherwise a creator who set one still gets
+ * paid USD whenever their cycle closes automatically, which is most of the time.
+ */
+describe("wise-batch — per-creator payout currency", () => {
+  /** The `WisePayoutInput` the batch built for a given payment id. */
+  function inputFor(paymentId: string): Record<string, unknown> | undefined {
+    const call = mockSendWisePayout.mock.calls.find(
+      (c) => (c[1] as { paymentId?: string }).paymentId === paymentId,
+    );
+    return call?.[1] as Record<string, unknown> | undefined;
+  }
+
+  it("passes each creator's stored currency, independently, in one batch", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100", method: "WISE", wiseEmail: "a@w.com", payoutCurrency: "PHP" },
+      { id: "p2", creatorId: "c2", amount: "200", method: "WISE", wiseEmail: "b@w.com", payoutCurrency: "JPY" },
+      // No currency: the creator everyone is today.
+      { id: "p3", creatorId: "c3", amount: "300", method: "WISE", wiseEmail: "c@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(inputFor("p1")?.targetCurrency).toBe("PHP");
+    expect(inputFor("p2")?.targetCurrency).toBe("JPY");
+    // One creator's choice must never leak onto another's send.
+    expect(inputFor("p3")?.targetCurrency).toBeUndefined();
+  });
+
+  it("a creator with no stored currency gets the byte-identical legacy input", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100", method: "WISE", wiseEmail: "a@w.com", name: "Ana" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // Exact equality — a stray key or a defaulted "USD" would fail here.
+    expect(inputFor("p1")).toEqual({
+      paymentId: "p1",
+      recipientEmail: "a@w.com",
+      recipientName: "Ana",
+      amount: 100,
+      currency: "USD",
+      targetCurrency: undefined,
+    });
+  });
+
+  it("keeps the USD debit — and therefore the balance pre-flight — unchanged", async () => {
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100", method: "WISE", wiseEmail: "a@w.com", payoutCurrency: "PHP" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    // The obligation is the USD amount: a non-USD delivery currency must not
+    // change what we debit, nor what the all-or-nothing reservation reserves.
+    expect(inputFor("p1")?.currency).toBe("USD");
+    expect(inputFor("p1")?.amount).toBe(100);
+    expect(mockAcquireReservation.mock.calls[0][0]).toMatchObject({
+      amountCents: 10_000,
+    });
+  });
+
+  it("a currency choice does not change WHO the batch considers eligible", async () => {
+    // Eligibility feeds the close-confirm digest; making it currency-dependent
+    // would silently change which rows an already-previewed close may pay.
+    wireRows([
+      { id: "p1", creatorId: "c1", amount: "100", method: "WISE", wiseEmail: "a@w.com", payoutCurrency: "EUR" },
+      { id: "p2", creatorId: "c2", amount: "200", method: "WISE", wiseEmail: "b@w.com" },
+    ]);
+
+    await runWiseBatchPayout({ payCycleId: "cycle-1" });
+
+    expect(mockSendWisePayout).toHaveBeenCalledTimes(2);
+    // EUR is refused at save time and, if it somehow persisted, by the rail's
+    // live account-requirements probe — never by silently dropping the creator.
+    expect(inputFor("p1")?.targetCurrency).toBe("EUR");
   });
 });

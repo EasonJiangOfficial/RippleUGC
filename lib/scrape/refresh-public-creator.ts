@@ -17,7 +17,10 @@ import { TikTokApi23BudgetExhaustedError } from "./tiktok-api23-budget";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
 import { Looter2RateLimitError } from "./looter2";
-import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  thumbnailMirrorFields,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
@@ -269,7 +272,7 @@ export async function refreshPublicCreator(
         );
         continue;
       }
-      const thumbnailUrl = mirroredThumbnails[i];
+      const thumbnail = mirroredThumbnails[i];
       const wasExisting = knownPlatformPostIds.has(video.platformVideoId);
       const row = await prisma.publicCreatorVideo.upsert({
         where: {
@@ -282,7 +285,7 @@ export async function refreshPublicCreator(
           creatorId: creator.id,
           platformVideoId: video.platformVideoId,
           caption: video.caption,
-          thumbnailUrl,
+          ...thumbnailMirrorFields(thumbnail),
           mediaUrl: video.mediaUrl ?? null,
           postUrl: video.postUrl,
           viewCount: video.viewCount,
@@ -292,7 +295,7 @@ export async function refreshPublicCreator(
         },
         update: {
           caption: video.caption,
-          thumbnailUrl,
+          ...thumbnailMirrorFields(thumbnail),
           mediaUrl: video.mediaUrl ?? undefined,
           viewCount: video.viewCount,
           likeCount: video.likeCount,

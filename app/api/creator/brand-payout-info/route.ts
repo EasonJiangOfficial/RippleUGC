@@ -13,6 +13,11 @@ import {
   fingerprintDestination,
   recordPayoutInfoChange,
 } from "@/lib/payout/creator-payout-info-audit";
+import {
+  DEFAULT_PAYOUT_CURRENCY,
+  classifyPayoutCurrency,
+  isBlankPayoutCurrency,
+} from "@/lib/payout/payout-currencies";
 
 // ─── Shared types ──────────────────────────────────────────────────────────
 
@@ -20,6 +25,20 @@ type PayoutDetails = {
   paypalEmail?: string;
   wiseEmail?: string;
   wisePaymentLink?: string;
+  /**
+   * The DELIVERY currency the creator wants their Wise payouts in (uppercase
+   * ISO-4217). Optional and ABSENT BY DEFAULT: omitted ⇒ USD ⇒ the exact
+   * pre-multi-currency send path.
+   *
+   * Stored inside the already-encrypted `CreatorPayoutInfo.details` JSON blob
+   * rather than as a new column — the blob is a free-form encrypted document, so
+   * an added optional key is purely additive: no migration, and every existing
+   * blob (which has no such key) decrypts and round-trips byte-for-byte
+   * unchanged. It is NOT a payout secret, but it lives beside `wiseEmail`
+   * because it is part of the same destination record and inherits its
+   * AES-256-GCM protection for free.
+   */
+  wisePayoutCurrency?: string;
 };
 
 const WISE_LINK_REGEX = /^https:\/\/wise\.com\/pay\/me\/[A-Za-z0-9._-]+\/?$/;
@@ -32,6 +51,14 @@ const detailsSchema = z
       .string()
       .regex(WISE_LINK_REGEX, "Must be a valid wise.com/pay/me link")
       .optional(),
+    /**
+     * The schema is `.strict()`, so this key MUST be declared here or the whole
+     * request 400s on an unknown key and the UI field becomes impossible to
+     * submit. Shape only (a string) — the real decision (is this a currency Wise
+     * can pay to an EMAIL recipient?) is made by `classifyPayoutCurrency` in the
+     * superRefine below, so one table governs both the API and the form.
+     */
+    wisePayoutCurrency: z.string().optional(),
   })
   .strict();
 
@@ -60,6 +87,24 @@ const postSchema = z
           message: "Wise requires an email or a payment link",
         });
       }
+      // The currency is OPTIONAL — absent means USD, which is what every
+      // pre-existing creator sends and must keep sending. Only a currency that
+      // was actually SUPPLIED is validated, and it is refused here (at save)
+      // rather than stored to fail at payout time: a creator who picks a
+      // corridor Wise only pays against an IBAN/sort code/IFSC must find out
+      // now, while they can still choose USD, not weeks later via a FAILED
+      // payout. The send-time account-requirements probe remains the authority
+      // (lib/payout/wise-payouts.ts) — this check can only be stricter.
+      if (!isBlankPayoutCurrency(val.details.wisePayoutCurrency)) {
+        const verdict = classifyPayoutCurrency(val.details.wisePayoutCurrency);
+        if (!verdict.ok) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["details", "wisePayoutCurrency"],
+            message: verdict.message,
+          });
+        }
+      }
     }
   });
 
@@ -73,6 +118,22 @@ function sanitizeDetails(method: "PAYPAL" | "WISE", input: PayoutDetails): Payou
   const out: PayoutDetails = {};
   if (input.wiseEmail) out.wiseEmail = input.wiseEmail;
   if (input.wisePaymentLink) out.wisePaymentLink = input.wisePaymentLink;
+  // Persist the delivery currency ONLY when it is a real, accepted, NON-USD
+  // choice. USD is the default, so storing it would be pure noise — and worse,
+  // it would mutate the stored blob of every existing creator the first time
+  // they re-save anything, purely as a side effect of this feature shipping.
+  // Dropping it HERE (server-side) rather than trusting the client to omit it
+  // means the "an existing USD creator's blob is byte-identical" invariant holds
+  // no matter what any caller sends. A currency that reaches this point has
+  // already been accepted by `classifyPayoutCurrency` in the schema above; we
+  // re-run it rather than re-deriving the normalization, so what we store is
+  // always the canonical uppercase code.
+  if (!isBlankPayoutCurrency(input.wisePayoutCurrency)) {
+    const verdict = classifyPayoutCurrency(input.wisePayoutCurrency);
+    if (verdict.ok && verdict.code !== DEFAULT_PAYOUT_CURRENCY) {
+      out.wisePayoutCurrency = verdict.code;
+    }
+  }
   return out;
 }
 

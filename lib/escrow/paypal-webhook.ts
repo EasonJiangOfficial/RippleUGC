@@ -28,9 +28,10 @@
  *     fail after the batch itself was created). Posts a `PAYOUT_REVERSAL`
  *     against the SAME reservation (idempotency key deterministic on the
  *     paymentId, so a redelivered webhook is a safe no-op replay, never a
- *     double-reversal) and reverts the Payment to `PENDING` so a future
- *     disbursement tick retries this exact creator against the
- *     now-reopened reservation.
+ *     double-reversal) and marks the Payment `FAILED`. NOT `PENDING`: the
+ *     reservation reopens, but an automatic retry could not have been
+ *     ledgered (the PAYOUT key is deterministic on the paymentId, so the
+ *     second send would post nothing) — re-paying is an operator decision.
  *   - `PAYMENT.PAYOUTS-ITEM.UNCLAIMED` — alert only (ERROR). A full 30-day
  *     strand observer (auto-return after unclaimed) is EXPLICITLY NOT
  *     built in this unit (documented scope cut, see the PR description) —
@@ -125,19 +126,23 @@ export async function handlePlatformPayPalWebhookEvent(
 
     if (!payment.payCycleId) return; // detached row — nothing to reverse against
 
-    // Posts the PAYOUT_REVERSAL and reopens the Payment to PENDING for retry —
-    // via the SHARED core (lib/escrow/payout-reversal.ts) that the Stripe
-    // Connect `transfer.reversed` path also uses, so both rails reverse with
-    // one shape. PENDING (not FAILED) is correct for PayPal: each send derives
-    // a fresh batch id, so a future disbursement tick re-partitions and
-    // genuinely re-attempts this exact creator against the reopened
-    // reservation. Every failure mode is alerted inside the helper.
+    // Posts the PAYOUT_REVERSAL and settles the Payment FAILED — via the
+    // SHARED core (lib/escrow/payout-reversal.ts) that the Stripe Connect
+    // `transfer.reversed` path also uses, so both rails reverse with one shape.
+    //
+    // FAILED, not PENDING. Reopening for automatic retry looked safe because
+    // each PayPal send derives a fresh batch id, so a later tick really would
+    // re-send — but `postPayoutLedgerEntries` keys the PAYOUT on the paymentId,
+    // so that real second send would have posted NOTHING to the ledger, netting
+    // PAYOUT + PAYOUT_REVERSAL + retry to $0 debited against cash that actually
+    // left twice. See the `paymentStatusAfter` doc in the reversal core.
+    // Every failure mode is alerted inside the helper.
     const reversal = await postEscrowPayoutReversal({
       paymentId,
       payCycleId: payment.payCycleId,
       railLabel: "PayPal",
       eventLabel: eventType,
-      paymentStatusAfter: "PENDING",
+      paymentStatusAfter: "FAILED",
     });
     if (!reversal.posted) return;
 
@@ -145,7 +150,7 @@ export async function handlePlatformPayPalWebhookEvent(
       severity: "ERROR",
       source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
       code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-      message: `Escrow PayPal payout for payment ${paymentId} was reversed (${eventType}) after already being sent — reopened the reservation via PAYOUT_REVERSAL and reset to PENDING for retry.`,
+      message: `Escrow PayPal payout for payment ${paymentId} was reversed (${eventType}) after already being sent — reopened the reservation via PAYOUT_REVERSAL and marked the payment FAILED. The creator is unpaid: re-paying is an operator decision, not an automatic retry.`,
       entityType: "payment",
       entityId: paymentId,
     });

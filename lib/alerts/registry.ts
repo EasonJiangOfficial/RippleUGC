@@ -185,6 +185,14 @@ export const ALERT_CODES = {
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
   PUBLISH_VIDEO_MISSING: "PUBLISH_VIDEO_MISSING",
   PUBLISH_PROVIDER_INELIGIBLE: "PUBLISH_PROVIDER_INELIGIBLE",
+  // The post went live and providerPostId was stored, but minting its
+  // PlatformPost row failed (lib/sync/track-published-post.ts). NOT a publish
+  // failure — the post is on the platform. The consequence is silent: without
+  // that row the post gets no view-count or earnings tracking at all. Every
+  // caller treats tracking as best-effort and swallows the throw, so this
+  // alert is the only durable signal. Reconcile with
+  // scripts/backfill-platform-post-mints.ts.
+  PUBLISH_PLATFORM_POST_MINT_FAILED: "PUBLISH_PLATFORM_POST_MINT_FAILED",
   // Generic worker
   WORKER_UNHANDLED_ERROR: "WORKER_UNHANDLED_ERROR",
   WORKER_STALLED: "WORKER_STALLED",
@@ -586,6 +594,21 @@ export const ALERT_CODES = {
   // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
   // { rail, reason }. Entity-scoped per (payCycleId, rail).
   ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
+  // Escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is ENGAGED and
+  // has REFUSED a dispatch, or an operator has just engaged/disengaged it.
+  // ALWAYS CRITICAL, in BOTH directions — a kill switch nobody can see in the
+  // feed is its own outage, and "who restarted payouts" matters as much as
+  // "who stopped them". `context` carries { engaged, actor/engagedBy,
+  // engagedAt, killSwitchReason, rail }. Refusal alerts are entity-scoped per
+  // (payCycleId, rail) so repeated 5-minute ticks dedupe through the
+  // fingerprint throttle rather than flooding; engage/disengage alerts are
+  // scoped to the singleton switch row.
+  ESCROW_KILL_SWITCH_ENGAGED: "ESCROW_KILL_SWITCH_ENGAGED",
+  // The kill-switch STORE could not be read at dispatch time. CRITICAL
+  // regardless of which way it failed safe: an unreadable emergency brake is
+  // an incident even when payouts correctly continued. `context.failingClosed`
+  // distinguishes the latched (refusing) case from the default fail-open one.
+  ESCROW_KILL_SWITCH_UNREADABLE: "ESCROW_KILL_SWITCH_UNREADABLE",
   // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
   // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
   // Always recorded (WARN — audited-but-expected, not a failure) so every

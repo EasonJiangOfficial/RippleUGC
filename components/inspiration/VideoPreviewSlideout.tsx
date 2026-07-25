@@ -19,9 +19,12 @@
  * exhausted, post deleted, etc.) — owner's follow-up ruling once that
  * happened in practice: a failure must not be a dead end, since the tile
  * itself no longer offers its own escape hatch. So InlineVideoPlayer's
- * failed state renders an "Open on Instagram" fallback link built from
- * `item.postUrl`, ONLY in that failed state, ONLY for INSTAGRAM — see
- * InlineVideoPlayer.tsx's doc comment for the mechanics.
+ * failed state renders an "Open on <Platform>" fallback link built from
+ * `item.postUrl`, ONLY in that failed state. In practice only INSTAGRAM
+ * items ever reach this slide-out (see above), but the fallback itself is
+ * not INSTAGRAM-specific in InlineVideoPlayer — it renders for any platform
+ * whose failure is permanent (today: every platform except INSTAGRAM) —
+ * see InlineVideoPlayer.tsx's doc comment for the mechanics.
  *
  * Deliberately NOT a reuse of AddToPlannerSlideout (transcribe + campaign
  * picker + "Add to Auto Poster"): that flow is scoped to Trending Now's "pick

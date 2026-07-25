@@ -76,12 +76,21 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
 }));
 
 // Pass thumbnails straight through (no S3 round-trip in unit tests).
-vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
-  mirrorThumbnails: vi.fn(
-    async (items: Array<{ url: string | null }>) =>
-      items.map((i) => i.url),
-  ),
-}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)
+  // and stub ONLY the network+S3 call, so the durable/ephemeral distinction
+  // this suite relies on is computed by production code, not re-implemented
+  // here. The stub reports every non-null url as successfully mirrored.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: async (
+      items: ReadonlyArray<{ key: string; url: string | null }>,
+    ) => items.map((it) => ({ url: it.url, durable: it.url != null })),
+  };
+});
 
 import { syncCreator } from "@/lib/popular-creator-sync";
 

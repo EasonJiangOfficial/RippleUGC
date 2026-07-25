@@ -16,7 +16,12 @@ import {
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
-import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
@@ -188,7 +193,7 @@ export async function syncInstagramPosts(
       url: item.thumbnail_url ?? item.media_url ?? null,
     })),
   );
-  const mirroredThumbnailById = new Map<string, string | null>(
+  const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
     media.map((item, i) => [item.id, mirroredThumbnails[i]]),
   );
 
@@ -238,7 +243,9 @@ export async function syncInstagramPosts(
           platformPostId: item.id,
           platform: "INSTAGRAM",
           caption: item.caption ?? null,
-          mediaUrl: mirroredThumbnailById.get(item.id) ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(item.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           permalinkUrl: item.permalink ?? null,
           mediaType: item.media_type,
           viewCount,
@@ -264,7 +271,9 @@ export async function syncInstagramPosts(
         },
         update: {
           caption: item.caption ?? null,
-          mediaUrl: mirroredThumbnailById.get(item.id) ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(item.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           // Refresh ONLY when the API returned one — never null out a stored
           // permalink because a degraded payload omitted the field. This is
           // also the legacy-row backfill: pre-permalink rows heal on their

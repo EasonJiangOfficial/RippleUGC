@@ -113,8 +113,11 @@ beforeEach(async () => {
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
       items.map((it) =>
         it.url
-          ? `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`
-          : it.url,
+          ? {
+              url: `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`,
+              durable: true,
+            }
+          : { url: null, durable: false, reason: "no-url" as const },
       ),
   );
 });
@@ -196,7 +199,11 @@ describe("refreshPublicCreator — thumbnail mirroring (Bug A)", () => {
     // (never throws). Simulate that contract.
     mirrorThumbnailsMock.mockImplementation(
       async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
-        items.map((it) => it.url),
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
     );
     tiktokMock.mockResolvedValueOnce([tiktokVideo("t1", "https://t/thumb.jpg")]);
 

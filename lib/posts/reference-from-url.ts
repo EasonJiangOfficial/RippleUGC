@@ -35,8 +35,8 @@ import {
   type VideoPlatform,
 } from "@/lib/scrape/fetch-single-video";
 import {
-  mirrorThumbnailToStorage,
-  isDurableThumbnailUrl,
+  mirrorThumbnails,
+  thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -210,16 +210,13 @@ export async function resolvePublicCreatorVideoFromUrl(
   // storage so a pasted reference's card stays renderable after the signature
   // expires. /api/proxy/thumbnail does NOT re-sign these, so a stored signed
   // URL renders blank once it expires. Skip re-mirroring when the URL is null
-  // or already durable (no network). Best-effort: mirrorThumbnailToStorage
-  // returns the original URL on any failure and never throws, so a storage
-  // hiccup can never abort the reference resolution.
-  const durableThumbnail =
-    metadata.thumbnailUrl && !isDurableThumbnailUrl(metadata.thumbnailUrl)
-      ? await mirrorThumbnailToStorage(
-          `reference-${platformVideoId}`,
-          metadata.thumbnailUrl,
-        )
-      : metadata.thumbnailUrl;
+  // or already durable (no network). Best-effort: the mirror never throws and
+  // reports `durable: false` (carrying the original URL) on any failure, so a
+  // storage hiccup can never abort the reference resolution — the failure is
+  // recorded as a null `thumbnailMirroredAt` rather than vanishing.
+  const [thumbnail] = await mirrorThumbnails([
+    { key: `reference-${platformVideoId}`, url: metadata.thumbnailUrl },
+  ]);
 
   const video = await prisma.publicCreatorVideo.upsert({
     where: {
@@ -232,7 +229,7 @@ export async function resolvePublicCreatorVideoFromUrl(
       creatorId: creator.id,
       platformVideoId,
       caption: metadata.caption,
-      thumbnailUrl: durableThumbnail,
+      ...thumbnailMirrorFields(thumbnail),
       // No direct CDN URL from the single-video fetch — leave null. The
       // viewer falls back to the post-URL embed via the snapshot.
       mediaUrl: null,
@@ -246,7 +243,7 @@ export async function resolvePublicCreatorVideoFromUrl(
     },
     update: {
       caption: metadata.caption,
-      thumbnailUrl: durableThumbnail,
+      ...thumbnailMirrorFields(thumbnail),
       viewCount: metadata.viewCount,
       likeCount: metadata.likeCount,
       commentCount: metadata.commentCount,
