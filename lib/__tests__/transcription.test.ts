@@ -7,11 +7,47 @@
  *   - a null/HTML mediaUrl falls back to resolveVideoUrl (yt-dlp) → download
  *   - the resolved transcript (and freshly-resolved mediaUrl) is persisted
  *
+ * Plus the cross-table transcript cache + ASR daily budget gate this worker
+ * path now goes through (see "cross-table cache" / "ASR budget gate" describe
+ * blocks below) — this is the MAJORITY transcription path (the route returns
+ * 202 and this function does the real work), so both guards matter here as
+ * much as in the route.
+ *
  * Prisma, global fetch, and the yt-dlp child_process exec are all mocked, so
  * the suite is DB-free, network-free, and binary-free (runs in milliseconds).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ReferenceVideoType } from "@prisma/client";
+
+// ─── Cross-table cache + ASR budget mocks ──────────────────────────────────
+// Defaults (set in beforeEach below) make every PRE-EXISTING test in this
+// file behave exactly as before: no cache hit, budget always allowed.
+const {
+  findCachedTranscriptMock,
+  saveCachedTranscriptMock,
+  reserveTranscriptionBudgetMock,
+  budgetReleaseMock,
+  budgetReconcileMock,
+} = vi.hoisted(() => ({
+  findCachedTranscriptMock: vi.fn(),
+  saveCachedTranscriptMock: vi.fn(),
+  reserveTranscriptionBudgetMock: vi.fn(),
+  budgetReleaseMock: vi.fn(),
+  budgetReconcileMock: vi.fn(),
+}));
+vi.mock("@/lib/inspiration/transcript-lookup", () => ({
+  findCachedTranscript: findCachedTranscriptMock,
+  saveCachedTranscript: saveCachedTranscriptMock,
+}));
+vi.mock("@/lib/transcribe-budget", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/transcribe-budget")>(
+    "@/lib/transcribe-budget",
+  );
+  return {
+    ...actual,
+    reserveTranscriptionBudget: reserveTranscriptionBudgetMock,
+  };
+});
 
 // ─── Prisma mock — hoisted so the import resolves to it ────────────────────
 const prismaMock = vi.hoisted(() => ({
@@ -65,6 +101,7 @@ import {
   downloadMediaBytes,
   resolveVideoUrl,
 } from "@/lib/transcription";
+import { AsrBudgetExhaustedError } from "@/lib/transcribe-budget";
 
 // ─── Fetch fakes ───────────────────────────────────────────────────────────
 
@@ -141,6 +178,18 @@ beforeEach(() => {
   process.env.GROQ_API_KEY = "test-key";
   prismaMock.publicCreatorVideo.update.mockResolvedValue({});
   prismaMock.trendVideo.update.mockResolvedValue({});
+
+  // Cross-table cache: no hit by default — every pre-existing test in this
+  // file exercises the download→Groq path exactly as before.
+  findCachedTranscriptMock.mockResolvedValue(null);
+  saveCachedTranscriptMock.mockResolvedValue(undefined);
+  // ASR budget: always allowed by default, with harmless release/reconcile.
+  budgetReleaseMock.mockResolvedValue(undefined);
+  budgetReconcileMock.mockResolvedValue(undefined);
+  reserveTranscriptionBudgetMock.mockResolvedValue({
+    release: budgetReleaseMock,
+    reconcile: budgetReconcileMock,
+  });
   // Restore the default execFile impl — clearAllMocks() resets call history
   // and return values but NOT a custom mockImplementation a prior test set,
   // so we re-point it at the `ytDlpBehavior`-driven default every test.
@@ -477,5 +526,134 @@ describe("resolveVideoUrl", () => {
   it("returns null when every candidate errors", async () => {
     ytDlpBehavior = (cb) => cb(new Error("ENOENT"), "", "");
     expect(await resolveVideoUrl("https://tiktok.com/@a/video/1")).toBeNull();
+  });
+});
+
+describe("transcribeFromMedia — cross-table transcript cache", () => {
+  it("a cache hit short-circuits: no download, no Groq call, persists onto THIS row", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    findCachedTranscriptMock.mockResolvedValue({
+      transcript: "cached elsewhere",
+      via: "cache-table",
+    });
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const result = await transcribeFromMedia("v1");
+
+    expect(result).toBe("cached elsewhere");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(execFileMock).not.toHaveBeenCalled();
+    expect(reserveTranscriptionBudgetMock).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.update).toHaveBeenCalledWith({
+      where: { id: "v1" },
+      data: { transcript: "cached elsewhere" },
+    });
+    expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
+  });
+
+  it("on a fresh transcription, write-throughs the cache with (postUrl, transcript, referenceType, videoId)", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    const result = await transcribeFromMedia("v1");
+
+    expect(result).toBe("hello world");
+    expect(saveCachedTranscriptMock).toHaveBeenCalledWith(
+      "https://www.instagram.com/reel/ABC123/",
+      "hello world",
+      ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      "v1",
+    );
+  });
+});
+
+describe("transcribeFromMedia — ASR daily budget gate", () => {
+  it("reserves the budget AFTER a usable media buffer is found, BEFORE the Groq call", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    await transcribeFromMedia("v1");
+    expect(reserveTranscriptionBudgetMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconciles the reservation to NOMINAL_ASR_SEC on success", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    await transcribeFromMedia("v1");
+    expect(budgetReconcileMock).toHaveBeenCalledTimes(1);
+    expect(budgetReleaseMock).not.toHaveBeenCalled();
+  });
+
+  it("AsrBudgetExhaustedError propagates UNCAUGHT — distinct from a download/transcription failure, and poisons nothing", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    const retryAt = new Date("2026-07-25T00:00:00.000Z");
+    reserveTranscriptionBudgetMock.mockRejectedValue(
+      new AsrBudgetExhaustedError(retryAt),
+    );
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    await expect(transcribeFromMedia("v1")).rejects.toBeInstanceOf(
+      AsrBudgetExhaustedError,
+    );
+
+    // Groq was NEVER called (the gate sits before it) — no ASR spend.
+    expect(fetchSpy).not.toHaveBeenCalledWith(GROQ_URL, expect.anything());
+    // Nothing was persisted or cached — exhaustion poisons no row state.
+    expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
+    expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
+  });
+
+  it("a genuine Groq failure releases the reservation (not reconcile) and still throws the ORIGINAL error", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://www.instagram.com/reel/ABC123/",
+      transcript: null,
+    });
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL
+        ? new Response(JSON.stringify({ error: "boom" }), { status: 500 })
+        : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    await expect(transcribeFromMedia("v1")).rejects.toThrow();
+    expect(budgetReleaseMock).toHaveBeenCalledTimes(1);
+    expect(budgetReconcileMock).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
+    expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
   });
 });

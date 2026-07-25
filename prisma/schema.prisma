@@ -1874,6 +1874,32 @@ model PublicCreatorVideo {
   /// retention cutoff for soft-retire (`creatorId`, `retiredAt: null`,
   /// `postedAt < cutoff`).
   @@index([creatorId, retiredAt, postedAt])
+  /// The cross-table transcript-cache harvest probe (see
+  /// lib/inspiration/transcript-lookup.ts) does an exact `postUrl IN (...)`
+  /// candidate lookup across this large table — index it so that scan stays
+  /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
+  @@index([postUrl])
+}
+
+/// Cross-table transcript cache keyed by NORMALIZED MEDIA IDENTITY (see
+/// lib/inspiration/media-key.ts), not by row id. The same reel exists as rows
+/// in TrendVideo and PublicCreatorVideo — and duplicated within each — so a
+/// row-keyed cache pays for identical audio repeatedly.
+model TranscriptCache {
+  id         String   @id @default(cuid())
+  /// `${Platform}:${urlDerivedVideoId}` — e.g. "INSTAGRAM:DFa1b2C3d4e".
+  /// Derived from postUrl, NOT from the platformVideoId column (that column
+  /// holds IG's 19-digit numeric media id, which lost precision on ingest).
+  mediaKey   String   @unique
+  platform   Platform
+  transcript String   @db.Text
+  /// Provenance only — which row first produced this transcript.
+  sourceType String
+  sourceId   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([platform])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
@@ -2149,6 +2175,11 @@ model TrendVideo {
   /// Composite index for the enrich worker's WHERE filter
   /// `(unEnrichable: false, enrichedAt: null)`.
   @@index([unEnrichable, enrichedAt])
+  /// The cross-table transcript-cache harvest probe (see
+  /// lib/inspiration/transcript-lookup.ts) does an exact `postUrl IN (...)`
+  /// candidate lookup across this large table — index it so that scan stays
+  /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
+  @@index([postUrl])
 }
 
 /// Engagement timeseries — one row appended per ingestion refresh of a

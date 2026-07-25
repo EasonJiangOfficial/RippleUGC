@@ -23,6 +23,12 @@ import { join } from "path";
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requestGroqTranscription } from "@/lib/groq-transcription";
+import {
+  findCachedTranscript,
+  saveCachedTranscript,
+} from "@/lib/inspiration/transcript-lookup";
+import { reserveTranscriptionBudget } from "@/lib/transcribe-budget";
+import { NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
 
 /**
  * Browser-like UA so platform CDNs return the actual media bytes rather than
@@ -261,11 +267,22 @@ export async function persistTranscript(
  *
  * 1. Load the reference video (PublicCreatorVideo or TrendVideo, per
  *    `referenceType`). Missing row → throw (404-equivalent).
- * 2. Cached transcript → short-circuit, return it.
+ * 2. Cached transcript (this row) → short-circuit, return it.
+ * 2b. Cross-table transcript cache (lib/inspiration/transcript-lookup.ts) →
+ *     short-circuit, persist onto this row, return it. Zero ASR calls. This
+ *     is the MAJORITY transcription path (the route returns 202 and this
+ *     function does the real work) — skipping this check here would bypass
+ *     the cache for most requests.
  * 3. Resolve media: use mediaUrl if it downloads to real (non-HTML) bytes;
  *    otherwise resolve the direct URL from postUrl via yt-dlp and download.
- * 4. Send bytes to Groq Whisper.
- * 5. Persist the transcript on the SAME row it was loaded from.
+ * 3b. Reserve the shared daily ASR budget (lib/transcribe-budget.ts).
+ *     `AsrBudgetExhaustedError` propagates UNCAUGHT — it is a distinct,
+ *     retryable throw, never treated as a transcription failure, and (since
+ *     it fires before any Groq call or persist) poisons no row state.
+ * 4. Send bytes to Groq Whisper. Reconcile the reservation on success, or
+ *    release() it on a genuine ASR failure.
+ * 5. Persist the transcript on the SAME row it was loaded from, then
+ *    write-through the cross-table cache (best-effort) for future requests.
  *
  * `referenceType` defaults to PUBLIC_CREATOR_VIDEO. That default is
  * load-bearing twice over: (a) existing callers (and lib/__tests__/
@@ -275,8 +292,9 @@ export async function persistTranscript(
  * PublicCreatorVideo rather than throwing on an undefined type.
  *
  * Returns the transcript, or throws on any hard failure (no media, download
- * failure, Groq error). The worker wrapper turns a throw into a BullMQ retry
- * + alert; the next POST poll then sees either the cached transcript (200) or
+ * failure, Groq error, ASR budget exhausted). The worker wrapper
+ * (worker/scrape.ts's withWorkerAlerts) turns a throw into a BullMQ retry +
+ * alert; the next POST poll then sees either the cached transcript (200) or
  * another processing window.
  */
 export async function transcribeFromMedia(
@@ -292,6 +310,17 @@ export async function transcribeFromMedia(
   // Cached transcript — nothing to do.
   if (video.transcript) {
     return video.transcript;
+  }
+
+  // Cross-table transcript cache — this is the MAJORITY transcription path
+  // (the route returns 202 and this worker function does the real work), so
+  // skipping this check here would bypass the cache for most requests. Same
+  // underlying-media identity check as the route's inline path — see
+  // lib/inspiration/media-key.ts. Zero ASR calls on a hit.
+  const cacheHit = await findCachedTranscript(video.postUrl);
+  if (cacheHit) {
+    await persistTranscript(videoId, referenceType, cacheHit.transcript);
+    return cacheHit.transcript;
   }
 
   let videoBuffer: ArrayBuffer | null = null;
@@ -319,10 +348,37 @@ export async function transcribeFromMedia(
     );
   }
 
-  const transcript = await transcribeBufferWithGroq(
-    videoBuffer,
-    attributionReasonForReferenceType(referenceType),
-  );
+  // Shared daily ASR budget gate (lib/transcribe-budget.ts) — reserved
+  // immediately before the real Groq call, the layer that actually meters ASR
+  // spend for this (majority) worker path. `AsrBudgetExhaustedError` is
+  // DELIBERATELY let through uncaught: it must reach the BullMQ processor as
+  // a distinct, retryable throw — NEVER treated as a download/transcription
+  // failure. It writes nothing (no TranscriptCache row, no persistTranscript
+  // call) before this point, so a budget denial here poisons no row state;
+  // BullMQ's normal retry (attempts: 2, fixed 5s backoff — see
+  // lib/queue.ts's transcribeQueue) picks the job back up rather than any
+  // special-cased "permanently failed" handling.
+  const reservation = await reserveTranscriptionBudget();
+
+  let transcript: string;
+  try {
+    transcript = await transcribeBufferWithGroq(
+      videoBuffer,
+      attributionReasonForReferenceType(referenceType),
+    );
+  } catch (err) {
+    // Genuine ASR failure (not a budget denial — that throw happens above,
+    // before this try block) — refund the reservation, nothing was
+    // transcribed.
+    await reservation.release();
+    throw err;
+  }
+
+  // transcribeBufferWithGroq's tested contract returns only the transcript
+  // text (no duration) — reconcile to the reserved nominal seconds rather
+  // than fabricating a "real" duration we don't have (mirrors
+  // asr-budget.ts's own documented fallback for an unknown duration).
+  await reservation.reconcile(NOMINAL_ASR_SEC);
 
   // Persist the transcript so future polls short-circuit. This is NOT
   // best-effort: the polling client only ever reads the transcript back from
@@ -331,6 +387,11 @@ export async function transcribeFromMedia(
   // producing a transcript no one can see. The transcript is returned only
   // after a successful write.
   await persistTranscript(videoId, referenceType, transcript);
+
+  // Write-through the cross-table cache so the next request for the same
+  // underlying media (any table, any row) is a free hit. Best-effort
+  // internally — never throws.
+  await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
 
   return transcript;
 }
