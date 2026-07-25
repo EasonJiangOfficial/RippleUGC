@@ -53,6 +53,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     stripeConnectEnabled: true,
     wiseAutoBatchEnabled: true,
     wiseAllSendsEnabled: false,
+    paypalAllSendsEnabled: true,
     payoutLaunchAllowlist: [],
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
