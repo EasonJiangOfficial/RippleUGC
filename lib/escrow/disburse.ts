@@ -103,6 +103,7 @@ import { createTransfer, transferIdempotencyKey } from "@/lib/stripe/connect";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 import { payoutFeeCents } from "@/lib/stripe/connect-payouts-worker";
 import { withTreasuryCheckLock } from "@/lib/escrow/disburse-lock";
+import { checkEscrowKillSwitch } from "@/lib/escrow/kill-switch";
 import {
   assertPayoutLaunchAllowed,
   PayoutLaunchBlockedError,
@@ -129,7 +130,13 @@ export interface LegHoldInfo {
     | "RESERVATION_HEADROOM"
     /** The payout launch gate (lib/payout/launch-gate.ts) refuses this rail for
      *  this brand — see `gateReason` for the gate's own machine-readable code. */
-    | "LAUNCH_BLOCKED";
+    | "LAUNCH_BLOCKED"
+    /** The escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is engaged,
+     *  so at least one candidate on this leg was refused at the point of
+     *  dispatch. Distinct from every other hold reason: nothing is wrong with
+     *  the treasury, the reservation or the destination — an operator
+     *  deliberately stopped payouts. See `killSwitchRefusedCount`. */
+    | "KILL_SWITCH";
   requiredCents: number;
   availableCents: number | null;
   shortfallCents: number | null;
@@ -156,6 +163,16 @@ export interface LegDispatchResult {
   feeCents: number;
   failedCount: number;
   held: LegHoldInfo | null;
+  /**
+   * How many candidates the EMERGENCY STOP refused at the point of dispatch.
+   *
+   * Deliberately NOT folded into `failedCount`: nothing failed. A refused
+   * payment was never claimed, never sent and never ledgered — it is still
+   * PENDING/APPROVED with its cents still reserved, and the next tick after
+   * the switch is lifted pays it with no operator action. Counting it as a
+   * failure would misreport a clean, intentional stop as a money incident.
+   */
+  killSwitchRefusedCount: number;
 }
 
 export interface DisburseEscrowCycleResult {
@@ -350,6 +367,47 @@ async function alertLegHeld(
     availableCents: check.availableCents,
     shortfallCents,
   };
+}
+
+/**
+ * The leg-level hold reported when the EMERGENCY STOP refused at least one
+ * candidate on this leg (lib/escrow/kill-switch.ts).
+ *
+ * One alert per (payCycle, rail) — NOT one per refused payment. Each refusal
+ * is individually correct but a 50-creator leg would otherwise write 50
+ * CRITICALs every 5 minutes for as long as the switch stays engaged. Scoping
+ * the entity per (payCycleId, rail) is the same convention
+ * ESCROW_TREASURY_SHORT uses, so repeated ticks dedupe through recordAlert's
+ * fingerprint throttle instead of flooding the feed.
+ */
+async function alertLegKillSwitched(
+  payCycleId: string,
+  rail: EscrowRail,
+  requiredCents: number,
+  refusedCount: number,
+  refusalReason: string,
+): Promise<LegHoldInfo> {
+  const held: LegHoldInfo = {
+    rail,
+    reason: "KILL_SWITCH",
+    requiredCents,
+    availableCents: null,
+    shortfallCents: null,
+  };
+  await recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+    code: ALERT_CODES.ESCROW_KILL_SWITCH_ENGAGED,
+    message:
+      `Escrow disbursement REFUSED for cycle ${payCycleId}, rail ${rail}: ${refusalReason}. ` +
+      `${refusedCount} payment(s) were refused at the point of dispatch — none was claimed, ` +
+      `sent or ledgered, so every one is still PENDING with its cents still reserved and will ` +
+      `pay on the next tick once the switch is disengaged.`,
+    entityType: "payCycle",
+    entityId: payCycleId,
+    context: { payCycleId, rail, refusedCount, requiredCents, reason: "KILL_SWITCH" },
+  });
+  return held;
 }
 
 /**
@@ -766,6 +824,7 @@ async function dispatchConnectLeg(
       feeCents: 0,
       failedCount: 0,
       held: decision.held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -773,6 +832,8 @@ async function dispatchConnectLeg(
   let paidCents = 0;
   let feeCents = 0;
   let failedCount = 0;
+  let killSwitchRefusedCount = 0;
+  let killSwitchReason = "";
   // H10 (within-leg mitigation): decrement the locked snapshot as each send
   // succeeds so THIS leg run can never assume more of Ripple's balance than
   // it originally observed, even though the lock itself only covered the
@@ -780,6 +841,23 @@ async function dispatchConnectLeg(
   let assumedRemainingCents = decision.assumedAvailableCents;
 
   for (const c of candidates) {
+    // ── EMERGENCY STOP ── read FRESH for EVERY candidate, before the claim.
+    // Per-candidate (not per-leg) so a flip lands within ONE payment rather
+    // than letting a 50-creator leg drain; before the claim so a refusal
+    // leaves the row completely untouched (still PENDING, reservation still
+    // OPEN) and it pays on the next tick with no operator cleanup.
+    const stop = await checkEscrowKillSwitch({
+      rail: "CONNECT",
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, paymentId: c.id },
+    });
+    if (stop) {
+      killSwitchRefusedCount += 1;
+      killSwitchReason = stop.reason;
+      continue;
+    }
+
     const projectedFee = payoutFeeCents(c.amountCents);
     if (assumedRemainingCents < c.amountCents + projectedFee) {
       failedCount += 1;
@@ -877,7 +955,17 @@ async function dispatchConnectLeg(
     paidCents,
     feeCents,
     failedCount,
-    held: null,
+    held:
+      killSwitchRefusedCount > 0
+        ? await alertLegKillSwitched(
+            payCycleId,
+            "CONNECT",
+            required,
+            killSwitchRefusedCount,
+            killSwitchReason,
+          )
+        : null,
+    killSwitchRefusedCount,
   };
 }
 
@@ -929,6 +1017,7 @@ async function dispatchWiseLeg(
       feeCents: 0,
       failedCount: 0,
       held: decision.held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -952,6 +1041,7 @@ async function dispatchWiseLeg(
       feeCents: 0,
       failedCount: 0,
       held,
+      killSwitchRefusedCount: 0,
     };
   }
   const creds: WiseCredentials = {
@@ -963,10 +1053,26 @@ async function dispatchWiseLeg(
   let paidCount = 0;
   let paidCents = 0;
   let failedCount = 0;
+  let killSwitchRefusedCount = 0;
+  let killSwitchReason = "";
   // H10 (within-leg mitigation) — see dispatchConnectLeg's comment.
   let assumedRemainingCents = decision.assumedAvailableCents;
 
   for (const c of candidates) {
+    // ── EMERGENCY STOP ── see dispatchConnectLeg's comment: FRESH read per
+    // candidate, before the claim, so a refusal is clean and resumable.
+    const stop = await checkEscrowKillSwitch({
+      rail: "WISE",
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, paymentId: c.id },
+    });
+    if (stop) {
+      killSwitchRefusedCount += 1;
+      killSwitchReason = stop.reason;
+      continue;
+    }
+
     if (!c.wiseEmail) {
       failedCount += 1;
       continue;
@@ -1131,7 +1237,17 @@ async function dispatchWiseLeg(
     paidCents,
     feeCents: 0,
     failedCount,
-    held: null,
+    held:
+      killSwitchRefusedCount > 0
+        ? await alertLegKillSwitched(
+            payCycleId,
+            "WISE",
+            required,
+            killSwitchRefusedCount,
+            killSwitchReason,
+          )
+        : null,
+    killSwitchRefusedCount,
   };
 }
 
@@ -1225,6 +1341,7 @@ async function dispatchPayPalLeg(
       feeCents: 0,
       failedCount: 0,
       held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -1301,6 +1418,7 @@ async function dispatchPayPalLeg(
       feeCents: 0,
       failedCount: 0,
       held: decision.held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -1322,6 +1440,7 @@ async function dispatchPayPalLeg(
       feeCents: 0,
       failedCount: 0,
       held,
+      killSwitchRefusedCount: 0,
     };
   }
   const creds: PayPalCredentials = {
@@ -1333,10 +1452,26 @@ async function dispatchPayPalLeg(
   let paidCount = 0;
   let paidCents = 0;
   let failedCount = 0;
+  let killSwitchRefusedCount = 0;
+  let killSwitchReason = "";
   // H10 (within-leg mitigation) — see dispatchConnectLeg's comment.
   let assumedRemainingCents = decision.assumedAvailableCents;
 
   for (const c of candidates) {
+    // ── EMERGENCY STOP ── see dispatchConnectLeg's comment: FRESH read per
+    // candidate, before the claim, so a refusal is clean and resumable.
+    const stop = await checkEscrowKillSwitch({
+      rail: "PAYPAL",
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, paymentId: c.id },
+    });
+    if (stop) {
+      killSwitchRefusedCount += 1;
+      killSwitchReason = stop.reason;
+      continue;
+    }
+
     if (!c.paypalEmail) {
       failedCount += 1;
       continue;
@@ -1443,7 +1578,17 @@ async function dispatchPayPalLeg(
     paidCents,
     feeCents: 0,
     failedCount,
-    held: null,
+    held:
+      killSwitchRefusedCount > 0
+        ? await alertLegKillSwitched(
+            payCycleId,
+            "PAYPAL",
+            required,
+            killSwitchRefusedCount,
+            killSwitchReason,
+          )
+        : null,
+    killSwitchRefusedCount,
   };
 }
 

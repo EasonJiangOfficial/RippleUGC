@@ -40,6 +40,7 @@ const mockConnectedPayoutAccountFindMany = vi.hoisted(() => vi.fn());
 const mockConnectedPayoutAccountFindUnique = vi.hoisted(() => vi.fn());
 const mockPaymentTransactionUpsert = vi.hoisted(() => vi.fn());
 const mockLedgerEntryFindUnique = vi.hoisted(() => vi.fn());
+const mockKillSwitchFindUnique = vi.hoisted(() => vi.fn());
 const mockTransaction = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
@@ -62,6 +63,11 @@ vi.mock("@/lib/prisma", () => ({
     paymentTransaction: { upsert: (...a: unknown[]) => mockPaymentTransactionUpsert(...a) },
     escrowLedgerEntry: { findUnique: (...a: unknown[]) => mockLedgerEntryFindUnique(...a) },
     payCycleEntry: { findMany: (...a: unknown[]) => mockPayCycleEntryFindMany(...a) },
+    // The kill switch is NOT stubbed out — the REAL lib/escrow/kill-switch.ts
+    // runs in every test here, and only the single store read it depends on is
+    // mocked (same convention as the launch gate above). Flipping this flips
+    // real policy, not a test double's opinion.
+    escrowKillSwitch: { findUnique: (...a: unknown[]) => mockKillSwitchFindUnique(...a) },
     $transaction: (...a: unknown[]) => mockTransaction(...a),
   },
 }));
@@ -147,6 +153,7 @@ vi.mock("@/lib/stripe/connect-payouts-worker", () => ({
 }));
 
 import { disburseEscrowCycle } from "@/lib/escrow/disburse";
+import { __resetEscrowKillSwitchStateForTests } from "@/lib/escrow/kill-switch";
 
 function reservation(overrides: Record<string, unknown> = {}) {
   return {
@@ -223,6 +230,10 @@ beforeEach(() => {
   // Default = production's actual configuration: an EMPTY launch allowlist,
   // which the real gate treats as "every brand allowed on every rail".
   mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+  // Default: no kill-switch row at all — production's normal state, in which
+  // the switch is DISENGAGED and every rail pays as before.
+  mockKillSwitchFindUnique.mockResolvedValue(null);
+  __resetEscrowKillSwitchStateForTests();
 });
 
 describe("disburseEscrowCycle — legacy / no-op safety", () => {
@@ -1111,5 +1122,262 @@ describe("disburseEscrowCycle — a reversed payout must never silently re-send"
     expect(result.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 1, failedCount: 1 });
     expect(ledger.some((e) => e.idempotencyKey === "escrow-payout:pay-p2")).toBe(true);
     expect(netLedgerCents()).toBe(-6_500);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// EMERGENCY STOP — the kill switch, enforced at the POINT OF DISPATCH.
+//
+// The real lib/escrow/kill-switch.ts runs here; only its single store read is
+// mocked. Each rail is proved INDEPENDENTLY, because a switch wired into two
+// of three rails is not a kill switch — and the resumability case proves a
+// refusal leaves nothing to clean up.
+// ─────────────────────────────────────────────────────────────────────────
+const ENGAGED_SWITCH = {
+  id: "default",
+  engaged: true,
+  reason: "incident 123",
+  engagedBy: "eason",
+  engagedAt: new Date("2026-07-24T12:00:00.000Z"),
+  updatedAt: new Date("2026-07-24T12:00:00.000Z"),
+};
+
+describe("disburseEscrowCycle — kill switch refuses on the CONNECT rail", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-c1", amount: 100 })]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([{ userId: "creator-1" }]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_123",
+      status: "READY",
+    });
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+  });
+
+  it("REFUSES before createTransfer — no money leaves Stripe", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(result.legs[0]).toMatchObject({
+      rail: "CONNECT",
+      paidCount: 0,
+      failedCount: 0,
+      killSwitchRefusedCount: 1,
+    });
+    expect(result.legs[0].held).toMatchObject({ reason: "KILL_SWITCH" });
+  });
+
+  it("leaves the payment CLEAN — never claimed, never ledgered, reservation untouched", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+
+    await disburseEscrowCycle("cycle-1");
+
+    // The whole "resumable, not half-claimed" guarantee in three assertions:
+    // no status write at all, no ledger entry, no reservation release.
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalled();
+    expect(mockPostLedgerEntryInTx).not.toHaveBeenCalled();
+    expect(mockPostLedgerEntry).not.toHaveBeenCalled();
+    expect(mockReleaseReservation).not.toHaveBeenCalled();
+  });
+
+  it("raises a CRITICAL alert naming who engaged it", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+
+    await disburseEscrowCycle("cycle-1");
+
+    const alerts = mockRecordAlert.mock.calls.map((c) => c[0]);
+    const engaged = alerts.filter((a) => a.code === "ESCROW_KILL_SWITCH_ENGAGED");
+    expect(engaged.length).toBeGreaterThan(0);
+    expect(engaged.every((a) => a.severity === "CRITICAL")).toBe(true);
+    expect(engaged.some((a) => String(a.message).includes("eason"))).toBe(true);
+  });
+
+  it("PAYS NORMALLY once disengaged — the refused payment needs no operator action", async () => {
+    // Tick 1: switch engaged.
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+    const held = await disburseEscrowCycle("cycle-1");
+    expect(held.legs[0].killSwitchRefusedCount).toBe(1);
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+
+    // Tick 2: operator disengages. Nothing else changes — same PENDING row,
+    // same OPEN reservation. This is the whole point of refusing pre-claim.
+    mockKillSwitchFindUnique.mockResolvedValue({ ...ENGAGED_SWITCH, engaged: false });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_1" });
+
+    const paid = await disburseEscrowCycle("cycle-1");
+
+    expect(mockCreateTransfer).toHaveBeenCalledTimes(1);
+    expect(paid.legs[0]).toMatchObject({
+      rail: "CONNECT",
+      paidCount: 1,
+      paidCents: 10_000,
+      killSwitchRefusedCount: 0,
+    });
+    expect(paid.legs[0].held).toBeNull();
+  });
+});
+
+describe("disburseEscrowCycle — kill switch refuses on the WISE rail", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-w1", amount: 50 })]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      {
+        creatorId: "creator-1",
+        method: "WISE",
+        details: JSON.stringify({ wiseEmail: "creator@example.com" }),
+      },
+    ]);
+    mockCheckWise.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+  });
+
+  it("REFUSES before sendWisePayoutWithCredentials — no Wise transfer is created", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockSendWise).not.toHaveBeenCalled();
+    expect(result.legs[0]).toMatchObject({
+      rail: "WISE",
+      paidCount: 0,
+      failedCount: 0,
+      killSwitchRefusedCount: 1,
+    });
+    expect(result.legs[0].held).toMatchObject({ reason: "KILL_SWITCH" });
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("PAYS NORMALLY once disengaged", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+    await disburseEscrowCycle("cycle-1");
+    expect(mockSendWise).not.toHaveBeenCalled();
+
+    mockKillSwitchFindUnique.mockResolvedValue({ ...ENGAGED_SWITCH, engaged: false });
+    mockSendWise.mockResolvedValue({ ok: true, transferId: 999, fundingOutcome: "COMPLETED" });
+
+    const paid = await disburseEscrowCycle("cycle-1");
+
+    expect(mockSendWise).toHaveBeenCalledTimes(1);
+    expect(paid.legs[0]).toMatchObject({ rail: "WISE", paidCount: 1, paidCents: 5_000 });
+  });
+});
+
+describe("disburseEscrowCycle — kill switch refuses on the PAYPAL rail", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-p1", amount: 25 })]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      {
+        creatorId: "creator-1",
+        method: "PAYPAL",
+        details: JSON.stringify({ paypalEmail: "creator@example.com" }),
+      },
+    ]);
+    mockCheckPayPal.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+  });
+
+  it("REFUSES before sendPayPalPayoutWithCredentials — no payout batch is created", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockSendPayPal).not.toHaveBeenCalled();
+    expect(result.legs[0]).toMatchObject({
+      rail: "PAYPAL",
+      paidCount: 0,
+      failedCount: 0,
+      killSwitchRefusedCount: 1,
+    });
+    expect(result.legs[0].held).toMatchObject({ reason: "KILL_SWITCH" });
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("PAYS NORMALLY once disengaged", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+    await disburseEscrowCycle("cycle-1");
+    expect(mockSendPayPal).not.toHaveBeenCalled();
+
+    mockKillSwitchFindUnique.mockResolvedValue({ ...ENGAGED_SWITCH, engaged: false });
+    mockSendPayPal.mockResolvedValue({ ok: true, payoutBatchId: "pb_1" });
+
+    const paid = await disburseEscrowCycle("cycle-1");
+
+    expect(mockSendPayPal).toHaveBeenCalledTimes(1);
+    expect(paid.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 1, paidCents: 2_500 });
+  });
+});
+
+describe("disburseEscrowCycle — kill switch: store unreachable", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-c1", amount: 100 })]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([{ userId: "creator-1" }]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_123",
+      status: "READY",
+    });
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockCreateTransfer.mockResolvedValue({ id: "tr_1" });
+  });
+
+  it("FAILS OPEN — a store blip does not freeze creator payments — but alerts CRITICAL", async () => {
+    mockKillSwitchFindUnique.mockRejectedValue(new Error("pool timeout"));
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0].paidCount).toBe(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "CRITICAL",
+        code: "ESCROW_KILL_SWITCH_UNREADABLE",
+      }),
+    );
+  });
+
+  it("FAILS CLOSED once this process has already observed the switch engaged", async () => {
+    // Tick 1: engaged, observed. Latches.
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+    await disburseEscrowCycle("cycle-1");
+
+    // Tick 2: store falls over. The brake must NOT silently release.
+    mockKillSwitchFindUnique.mockRejectedValue(new Error("connection reset"));
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(result.legs[0].killSwitchRefusedCount).toBe(1);
+  });
+});
+
+describe("disburseEscrowCycle — kill switch is per-candidate, not per-leg", () => {
+  it("refuses EVERY candidate in a multi-creator leg", async () => {
+    mockPaymentFindMany.mockResolvedValue([
+      payment({ id: "pay-c1", creatorId: "creator-1", amount: 100 }),
+      payment({
+        id: "pay-c2",
+        creatorId: "creator-2",
+        amount: 100,
+        creator: { id: "creator-2", name: "Creator Two", email: "c2@example.com" },
+      }),
+    ]);
+    mockPayCycleEntryFindMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: 100 },
+      { creatorId: "creator-2", totalPay: 100 },
+    ]);
+    mockConnectedPayoutAccountFindMany.mockResolvedValue([
+      { userId: "creator-1" },
+      { userId: "creator-2" },
+    ]);
+    mockConnectedPayoutAccountFindUnique.mockResolvedValue({
+      stripeAccountId: "acct_123",
+      status: "READY",
+    });
+    mockCheckStripe.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+    mockKillSwitchFindUnique.mockResolvedValue(ENGAGED_SWITCH);
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+    expect(result.legs[0].killSwitchRefusedCount).toBe(2);
+    // Re-read per candidate: 2 candidates => 2 store reads. This is what
+    // bounds the delay to ONE payment rather than a whole leg.
+    expect(mockKillSwitchFindUnique).toHaveBeenCalledTimes(2);
   });
 });

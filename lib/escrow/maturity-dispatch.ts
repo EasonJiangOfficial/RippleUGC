@@ -79,11 +79,46 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import { acquireEscrowAccountLock, ESCROW_TX_OPTIONS, type PrismaTx } from "@/lib/escrow/tx";
+import { checkEscrowKillSwitch, type EscrowKillSwitchRefusal } from "@/lib/escrow/kill-switch";
 import {
   DuplicateMaturityLedgerEntryError,
   postMaturityPayoutLedgerEntryInTx,
   postMaturityPayoutReversalLedgerEntryInTx,
 } from "@/lib/escrow/maturity-reservation";
+
+/**
+ * EMERGENCY STOP for the ESCROW-BACKED maturity dispatch path.
+ *
+ * Why this exists separately from the disburse router's per-candidate check:
+ * `app/api/brand/maturity-payments/[id]/payout/wise/route.ts` dispatches a
+ * REAL platform-credentialed Wise transfer directly from a brand's "Pay Now"
+ * click — Ripple's own money, moved on a Vercel request, never touching the
+ * Railway worker. A kill switch the brand UI can walk around is not a kill
+ * switch, so that route asks this before its atomic claim.
+ *
+ * SCOPE — escrow-backed dispatch ONLY, deliberately. A NON-escrow maturity
+ * payout draws on the BRAND'S own Wise balance, not Ripple's treasury, and
+ * already has its own global emergency stop (`getWiseAllSendsEnabled`,
+ * checked fresh by that branch and again before funding). Widening THIS
+ * switch over brand-funded money would make one control mean two different
+ * things and would stop payouts an escrow incident has no business stopping.
+ *
+ * Call it BEFORE `claimMaturityPayment`, for the same reason the disburse
+ * router checks before its claim: a refusal must leave the row untouched
+ * (still PENDING/APPROVED, reservation untouched) so it pays normally once
+ * the switch is lifted, with no half-claimed state to unwind.
+ */
+export async function assertEscrowMaturityDispatchAllowed(params: {
+  maturityPaymentId: string;
+  rail: "WISE" | "PAYPAL";
+}): Promise<EscrowKillSwitchRefusal | null> {
+  return checkEscrowKillSwitch({
+    rail: `MATURITY_${params.rail}`,
+    entityType: "payment",
+    entityId: params.maturityPaymentId,
+    context: { maturityPaymentId: params.maturityPaymentId, path: "maturity-dispatch" },
+  });
+}
 
 /** `refType` every PER-PAYMENT escrow leg is stamped with. The settle-time
  * consume uses "PayCycleMaturitySettlement" instead, which is exactly what
