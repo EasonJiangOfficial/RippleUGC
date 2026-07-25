@@ -133,7 +133,11 @@ beforeEach(() => {
   // Identity mirror: echo each item's url back (keeps index alignment honest).
   mirrorThumbnailsMock.mockImplementation(
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
-      items.map((it) => it.url),
+      items.map((it) => ({
+        url: it.url,
+        durable: false,
+        reason: "upstream-not-ok" as const,
+      })),
   );
 });
 

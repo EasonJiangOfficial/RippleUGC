@@ -76,31 +76,57 @@ export interface HealableThumbnailRow {
 const CACHE_SECONDS = 3600; // cache proxied images for 1 hour
 
 /**
- * Repoint a row at a (durable) thumbnail URL. Best-effort — a write failure
- * must never block the image response. Routes to the correct model by source.
+ * Repoint a row at a thumbnail URL. Best-effort — a write failure must never
+ * block the image response. Routes to the correct model by source.
+ *
+ * `durable` MUST be passed explicitly, never inferred, because this helper is
+ * called from BOTH kinds of write:
+ *   - the "immediate improvement" recovery writes, which store a fresh but
+ *     still-EPHEMERAL platform CDN url (durable: false), and
+ *   - {@link persistDurable}, which stores a url `mirrorThumbnailBytes` just
+ *     produced on our own storage (durable: true).
+ *
+ * Getting this wrong in either direction defeats the column: stamping an
+ * ephemeral write would HIDE exactly the rows the sweep exists to find, and
+ * failing to stamp a durable write would make a successfully healed row look
+ * never-mirrored and get re-processed forever.
  */
 async function updateRowThumbnail(
   id: string,
   source: ThumbnailSource,
   url: string,
+  durable: boolean,
 ): Promise<void> {
+  const mirroredAt = durable ? new Date() : null;
   try {
     if (source === "TREND_VIDEO") {
       await prisma.trendVideo
-        .update({ where: { id }, data: { thumbnailUrl: url } })
+        .update({
+          where: { id },
+          data: { thumbnailUrl: url, thumbnailMirroredAt: mirroredAt },
+        })
         .catch(() => {});
     } else if (source === "TRENDING_FORMAT_EXAMPLE") {
       await prisma.trendingFormatExampleVideo
-        .update({ where: { id }, data: { thumbnailUrl: url } })
+        .update({
+          where: { id },
+          data: { thumbnailUrl: url, thumbnailMirroredAt: mirroredAt },
+        })
         .catch(() => {});
     } else if (source === "PLATFORM_POST") {
       // The PlatformPost thumbnail lives on `mediaUrl`, not `thumbnailUrl`.
       await prisma.platformPost
-        .update({ where: { id }, data: { mediaUrl: url } })
+        .update({
+          where: { id },
+          data: { mediaUrl: url, thumbnailMirroredAt: mirroredAt },
+        })
         .catch(() => {});
     } else {
       await prisma.publicCreatorVideo
-        .update({ where: { id }, data: { thumbnailUrl: url } })
+        .update({
+          where: { id },
+          data: { thumbnailUrl: url, thumbnailMirroredAt: mirroredAt },
+        })
         .catch(() => {});
     }
   } catch {
@@ -137,7 +163,7 @@ async function persistDurable(
       contentType,
     );
     if (durable) {
-      await updateRowThumbnail(id, source, durable);
+      await updateRowThumbnail(id, source, durable, true);
     }
   } catch {
     /* best-effort — never block the image response */
@@ -347,7 +373,7 @@ async function recoverThumbnailViaTikTokOEmbed(
     if (!freshUrl) return null;
 
     // Immediate improvement: store the fresh (still-ephemeral) URL.
-    await updateRowThumbnail(id, source, freshUrl);
+    await updateRowThumbnail(id, source, freshUrl, false);
 
     const imgRes = await axios.get(freshUrl, {
       responseType: "arraybuffer",
@@ -389,7 +415,7 @@ async function recoverThumbnailViaScraper(
     if (!freshUrl) return null;
 
     // Immediate improvement: store the fresh (still-ephemeral) URL.
-    await updateRowThumbnail(id, source, freshUrl);
+    await updateRowThumbnail(id, source, freshUrl, false);
 
     const imgRes = await axios.get(freshUrl, {
       responseType: "arraybuffer",
@@ -460,7 +486,7 @@ async function recoverYouTubeThumbnail(
   const freshUrl = recoverFreshYouTubeUrl(postUrl);
   if (!freshUrl) return null;
   try {
-    await updateRowThumbnail(id, source, freshUrl);
+    await updateRowThumbnail(id, source, freshUrl, false);
     const imgRes = await axios.get(freshUrl, {
       responseType: "arraybuffer",
       timeout: 8_000,

@@ -1515,6 +1515,16 @@ model PlatformPost {
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK
   caption             String?  @db.Text
   mediaUrl            String? // thumbnail or video URL
+  /// When `mediaUrl` was last confirmed to live on OUR durable storage
+  /// (media.rippleugc.com / S3), stamped by lib/inspiration/thumbnail-mirror.ts
+  /// via `platformPostThumbnailFields`. NULL means the durable mirror never
+  /// landed for the URL currently stored — either the row predates ingest-time
+  /// mirroring, or the mirror FAILED and we fell back to persisting the
+  /// expiring platform CDN URL. That fallback used to be completely invisible;
+  /// this column is what makes those rows findable in one cheap sweep
+  /// (`WHERE "mediaUrl" IS NOT NULL AND "thumbnailMirroredAt" IS NULL`)
+  /// instead of only surfacing as a blank tile in the UI.
+  thumbnailMirroredAt DateTime?
   // Canonical public URL of the post on its platform, captured at sync time
   // when the source exposes one (IG Graph `permalink`, PFM `platform_url`).
   // Instagram NEEDS it: its platformPostId is the Graph NUMERIC media id,
@@ -1780,6 +1790,10 @@ model PublicCreatorVideo {
   platformVideoId       String // IG media ID or TikTok video ID
   caption               String?                      @db.Text
   thumbnailUrl          String?                      @db.Text
+  /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
+  /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
+  /// the durable mirror never landed for the URL currently stored.
+  thumbnailMirroredAt   DateTime?
   mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
   postUrl               String                       @db.Text // direct link to the post
   viewCount             Int                          @default(0)
@@ -2026,6 +2040,10 @@ model TrendingFormatExampleVideo {
   platformVideoId String?
   caption         String?   @db.Text
   thumbnailUrl    String?   @db.Text
+  /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
+  /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
+  /// the durable mirror never landed for the URL currently stored.
+  thumbnailMirroredAt DateTime?
   /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
   /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
   /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
@@ -2066,6 +2084,10 @@ model TrendVideo {
   creatorHandle   String // public account username (without @)
   caption         String?  @db.Text
   thumbnailUrl    String?  @db.Text
+  /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
+  /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
+  /// the durable mirror never landed for the URL currently stored.
+  thumbnailMirroredAt DateTime?
   mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
   viewCount       Int      @default(0)

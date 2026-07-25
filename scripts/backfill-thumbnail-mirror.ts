@@ -77,6 +77,8 @@ async function backfillModel(
     cursor: string | undefined,
     take: number,
   ) => Promise<Array<{ id: string; thumbnailUrl: string | null }>>,
+  // Only ever invoked with a CONFIRMED-durable url (see the call site), so
+  // every implementation stamps `thumbnailMirroredAt` unconditionally.
   update: (id: string, thumbnailUrl: string) => Promise<void>,
 ): Promise<BackfillStats> {
   const stats: BackfillStats = {
@@ -115,10 +117,12 @@ async function backfillModel(
     for (let i = 0; i < work.length; i++) {
       const row = work[i];
       const next = mirrored[i];
-      // Only write when the mirror actually produced a NEW (durable) url.
-      // An unchanged url means the source expired → leave it for re-scrape.
-      if (next && next !== row.thumbnailUrl) {
-        await update(row.id, next);
+      // Only write when the mirror actually produced a durable url. A
+      // non-durable result means the source expired → leave it for re-scrape.
+      // `durable` is now reported explicitly instead of being inferred from
+      // "the url came back changed".
+      if (next.durable && next.url) {
+        await update(row.id, next.url);
         stats.mirrored++;
       } else {
         stats.needsReScrape++;
@@ -163,7 +167,7 @@ async function main(): Promise<void> {
     async (id, thumbnailUrl) => {
       await prisma.publicCreatorVideo.update({
         where: { id },
-        data: { thumbnailUrl },
+        data: { thumbnailUrl, thumbnailMirroredAt: new Date() },
       });
     },
   );
@@ -190,7 +194,7 @@ async function main(): Promise<void> {
     async (id, thumbnailUrl) => {
       await prisma.trendingFormatExampleVideo.update({
         where: { id },
-        data: { thumbnailUrl },
+        data: { thumbnailUrl, thumbnailMirroredAt: new Date() },
       });
     },
   );
@@ -219,7 +223,7 @@ async function main(): Promise<void> {
     async (id, thumbnailUrl) => {
       await prisma.trendVideo.update({
         where: { id },
-        data: { thumbnailUrl },
+        data: { thumbnailUrl, thumbnailMirroredAt: new Date() },
       });
     },
   );

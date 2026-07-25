@@ -23,8 +23,8 @@ import {
   type DiscoveredVideo,
 } from "@/lib/scrape/hashtag-discovery";
 import {
-  mirrorThumbnailToStorage,
-  isDurableThumbnailUrl,
+  mirrorThumbnails,
+  thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
 
 /** Per-niche, per-refresh cap on how many videos we ingest — controls cost. */
@@ -157,18 +157,19 @@ async function upsertTrendVideo(
   });
 
   // Mirror the (signed, soon-to-expire) IG/TikTok CDN thumbnail to durable
-  // storage so the card stays renderable after the signature expires. Skip
-  // re-mirroring when the URL is null or already durable — idempotent so a
-  // re-discovery on a later refresh costs no extra download. Best-effort:
-  // mirrorThumbnailToStorage returns the original URL on any failure and never
-  // throws, so ingest is never blocked by a storage hiccup.
-  const durableThumbnail =
-    video.thumbnailUrl && !isDurableThumbnailUrl(video.thumbnailUrl)
-      ? await mirrorThumbnailToStorage(
-          `trend-${platform}-${video.platformVideoId}`,
-          video.thumbnailUrl,
-        )
-      : video.thumbnailUrl;
+  // storage so the card stays renderable after the signature expires.
+  // `mirrorThumbnails` skips null and already-durable URLs with NO network
+  // call, so a re-discovery on a later refresh costs no extra download.
+  // Best-effort: it never throws, and reports `durable: false` (carrying the
+  // original URL) on any failure, so ingest is never blocked by a storage
+  // hiccup — the failure is recorded as a null `thumbnailMirroredAt` instead
+  // of vanishing.
+  const [thumbnail] = await mirrorThumbnails([
+    {
+      key: `trend-${platform}-${video.platformVideoId}`,
+      url: video.thumbnailUrl,
+    },
+  ]);
 
   if (existing) {
     // Update engagement counts; only overwrite metadata when we have a value.
@@ -179,7 +180,12 @@ async function upsertTrendVideo(
         likeCount: video.likeCount,
         commentCount: video.commentCount,
         caption: video.caption ?? existing.caption,
-        thumbnailUrl: durableThumbnail ?? existing.thumbnailUrl,
+        // A pass that produced NO thumbnail keeps the stored one — and must
+        // leave `thumbnailMirroredAt` alone (field omitted → Prisma no-op),
+        // because the stored URL's durability is unchanged by a pass that
+        // never replaced it. Nulling the stamp here would flag a perfectly
+        // good mirrored row as needing a re-mirror on every sweep.
+        ...(thumbnail.url ? thumbnailMirrorFields(thumbnail) : {}),
         mediaUrl: video.mediaUrl ?? existing.mediaUrl,
       },
     });
@@ -201,7 +207,7 @@ async function upsertTrendVideo(
       platformVideoId: video.platformVideoId,
       creatorHandle: video.creatorHandle || "unknown",
       caption: video.caption,
-      thumbnailUrl: durableThumbnail,
+      ...thumbnailMirrorFields(thumbnail),
       mediaUrl: video.mediaUrl ?? null,
       postUrl: video.postUrl,
       viewCount: video.viewCount,
