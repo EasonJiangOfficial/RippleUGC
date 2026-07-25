@@ -875,3 +875,116 @@ describe("POST /api/brand/payments/[id]/payout/wise — self-payment + detached 
     expect(mockSendWisePayout).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * The creator's DELIVERY currency reaching the rail.
+ *
+ * #1040 gave `sendWisePayout` a `targetCurrency`, but this route — the manual
+ * "Pay Now" lane — never passed one, so every send resolved to USD. These tests
+ * assert the exact INPUT OBJECT the route hands the rail, because that object is
+ * the whole difference between a working uncap and dead code.
+ */
+describe("POST /api/brand/payments/[id]/payout/wise — creator payout currency", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null);
+    mockAssertLaunchAllowed.mockResolvedValue(undefined);
+    mockGetWiseAllSendsEnabled.mockResolvedValue(true);
+    mockGetWiseAvailableBalance.mockResolvedValue({ ok: true, availableUsd: 100_000 });
+    mockAcquireManualReservation.mockResolvedValue({
+      ok: true,
+      reservationId: "resv-1",
+      availableCents: 10_000_000,
+      reservedByOthersCents: 0,
+    });
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockSendWisePayout.mockResolvedValue({
+      ok: true,
+      transferId: 999,
+      quoteId: "q-1",
+      recipientId: 7,
+      providerEnvironment: "SANDBOX",
+      fundingOutcome: "COMPLETED",
+    });
+  });
+
+  /** The `WisePayoutInput` the route built for the rail. */
+  function sentInput(): Record<string, unknown> {
+    return mockSendWisePayout.mock.calls[0][1] as Record<string, unknown>;
+  }
+
+  /** Point the route's decrypt at a specific stored details blob. */
+  function storedDetails(details: Record<string, unknown>) {
+    mockDecrypt.mockImplementation(() => JSON.stringify(details));
+  }
+
+  it("passes the creator's stored currency through as targetCurrency", async () => {
+    storedDetails({ wiseEmail: "jane@example.com", wisePayoutCurrency: "PHP" });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(200);
+    expect(sentInput().targetCurrency).toBe("PHP");
+    // The DEBIT side is untouched — the USD amount remains the obligation.
+    expect(sentInput().currency).toBe("USD");
+    expect(sentInput().amount).toBe(150);
+  });
+
+  it("a creator with NO stored currency produces the byte-identical legacy input", async () => {
+    // THE regression test. Every creator alive today is in this state.
+    storedDetails({ wiseEmail: "jane@example.com" });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(200);
+    // Exact payload equality, not a subset match: a stray key would fail here.
+    expect(sentInput()).toEqual({
+      paymentId: "pay-1",
+      recipientEmail: "jane@example.com",
+      recipientWiseLink: undefined,
+      recipientName: "Jane Creator",
+      amount: 150,
+      currency: "USD",
+      targetCurrency: undefined,
+    });
+  });
+
+  it("a blank stored currency is treated as no choice, not as an error", async () => {
+    storedDetails({ wiseEmail: "jane@example.com", wisePayoutCurrency: "   " });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(200);
+    expect(sentInput().targetCurrency).toBeUndefined();
+  });
+
+  it("refuses a legacy unsupported currency BEFORE claiming the row or reserving spend", async () => {
+    // Save-time validation blocks this now, so reaching here means legacy or
+    // side-channel data. It must not cost a SENT claim we then walk back.
+    storedDetails({ wiseEmail: "jane@example.com", wisePayoutCurrency: "EUR" });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(422);
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockAcquireManualReservation).not.toHaveBeenCalled();
+
+    const body = await res.json();
+    expect(body.error).toContain("IBAN");
+    expect(body.error).toContain("US Dollar");
+  });
+
+  it("refuses a malformed legacy currency the same way", async () => {
+    storedDetails({ wiseEmail: "jane@example.com", wisePayoutCurrency: "EUROS" });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(422);
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+  });
+});
