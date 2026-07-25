@@ -222,3 +222,78 @@ export async function saveCachedTranscript(
     // call, never the current caller's success.
   }
 }
+
+/**
+ * Evict a single cached transcript by its exact `mediaKey`, so the next
+ * `findCachedTranscript` for that media MISSES and re-harvests/re-
+ * transcribes instead of continuing to serve the evicted text.
+ *
+ * There is no automatic detector for "this cached transcript is wrong" —
+ * TranscriptCache only ever gets a WRITE from a fresh ASR result or a
+ * re-verified harvest match (see `saveCachedTranscript` / `findCachedTranscript`
+ * above), so absent an explicit eviction the table is a correct-once,
+ * append-only store forever. Two real reasons to call this:
+ *
+ *   1. The row it was harvested FROM (or produced by) is deleted — see
+ *      `invalidateCachedTranscriptsForSource` below, wired into
+ *      `DELETE /api/admin/inspiration`'s creator-deletion branch. A cached
+ *      transcript should not outlive the content it came from.
+ *   2. An operator manually confirms a specific cached transcript is wrong
+ *      (mis-transcribed audio, wrong language, garbled ASR output) and needs
+ *      the next lookup to re-harvest/re-transcribe rather than keep serving
+ *      the bad text. No admin UI surfaces this today — reach for this
+ *      function directly (e.g. a one-off script) rather than building one;
+ *      see the module-level "don't over-build" note in the PR that added
+ *      this (transcript-cache invalidation).
+ *
+ * Idempotent: evicting an absent key is a no-op (`false`), not an error —
+ * Prisma's delete throws P2025 ("record not found") when the row is already
+ * gone, which is exactly the case a caller like a bulk cleanup path hits
+ * constantly (most deleted videos never had a cache entry).
+ */
+export async function invalidateCachedTranscript(mediaKey: string): Promise<boolean> {
+  try {
+    await prisma.transcriptCache.delete({ where: { mediaKey } });
+    return true;
+  } catch {
+    // Not found (already evicted / never cached) or a transient DB error —
+    // either way there is nothing more this caller can do; treat as a no-op
+    // rather than propagating a delete failure into an unrelated flow (e.g.
+    // an admin deleting a creator's videos should not fail on this).
+    return false;
+  }
+}
+
+/**
+ * Evict every TranscriptCache row that was produced BY (or harvested from)
+ * one of the given source rows — e.g. a batch of PublicCreatorVideo ids about
+ * to be deleted. Unlike {@link invalidateCachedTranscript}, this doesn't need
+ * the media key recomputed per row: TranscriptCache already carries
+ * `sourceType`/`sourceId` as provenance (see the column comment on the
+ * model), so a single `deleteMany` covers the whole batch.
+ *
+ * Returns the number of rows evicted (0 when none of the sources ever
+ * produced a cache entry — the common case, since most videos are never
+ * harvested/transcribed). Best-effort: a DB error is swallowed so a caller
+ * deleting the SOURCE content (which is the real intent) never fails on the
+ * cache cleanup being merely best-effort tidiness, not correctness-critical
+ * (a dangling TranscriptCache row pointing at a deleted source is inert; it
+ * only actually returns to a client if ANOTHER live row shares its mediaKey
+ * and would still have to pass `verifyHarvestCandidate`-equivalent scrutiny
+ * on the write side — the eviction just closes that window, it never opens
+ * one that wasn't already there before this function existed).
+ */
+export async function invalidateCachedTranscriptsForSource(
+  sourceType: TranscriptCacheSourceType,
+  sourceIds: readonly string[],
+): Promise<number> {
+  if (sourceIds.length === 0) return 0;
+  try {
+    const result = await prisma.transcriptCache.deleteMany({
+      where: { sourceType, sourceId: { in: [...sourceIds] } },
+    });
+    return result.count;
+  } catch {
+    return 0;
+  }
+}

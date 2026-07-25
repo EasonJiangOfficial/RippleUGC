@@ -22,6 +22,8 @@ const prismaMock = vi.hoisted(() => ({
   transcriptCache: {
     findUnique: vi.fn(),
     upsert: vi.fn(),
+    delete: vi.fn(),
+    deleteMany: vi.fn(),
   },
   trendVideo: {
     findFirst: vi.fn(),
@@ -35,6 +37,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import {
   findCachedTranscript,
   saveCachedTranscript,
+  invalidateCachedTranscript,
+  invalidateCachedTranscriptsForSource,
 } from "@/lib/inspiration/transcript-lookup";
 
 const IG_URL = "https://www.instagram.com/reel/ABC123/";
@@ -46,6 +50,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.transcriptCache.findUnique.mockResolvedValue(null);
   prismaMock.transcriptCache.upsert.mockResolvedValue({});
+  prismaMock.transcriptCache.delete.mockResolvedValue({});
+  prismaMock.transcriptCache.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.trendVideo.findFirst.mockResolvedValue(null);
   prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
 });
@@ -322,5 +328,77 @@ describe("saveCachedTranscript", () => {
     await expect(
       saveCachedTranscript(IG_URL, "the transcript", "TREND_VIDEO", "id-1"),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("invalidateCachedTranscript", () => {
+  it("deletes the row by mediaKey and returns true", async () => {
+    prismaMock.transcriptCache.delete.mockResolvedValue({ mediaKey: IG_KEY });
+    const result = await invalidateCachedTranscript(IG_KEY);
+    expect(result).toBe(true);
+    expect(prismaMock.transcriptCache.delete).toHaveBeenCalledWith({
+      where: { mediaKey: IG_KEY },
+    });
+  });
+
+  it("is idempotent — deleting an absent key returns false, never throws", async () => {
+    prismaMock.transcriptCache.delete.mockRejectedValue(
+      Object.assign(new Error("Record to delete does not exist."), { code: "P2025" }),
+    );
+    await expect(invalidateCachedTranscript(IG_KEY)).resolves.toBe(false);
+  });
+
+  it("a cache miss after invalidation re-fetches (harvest) rather than reusing the evicted value", async () => {
+    // Seed a cache-table hit, confirm it short-circuits the harvest probe...
+    prismaMock.transcriptCache.findUnique.mockResolvedValueOnce({
+      transcript: "stale transcript",
+    });
+    const before = await findCachedTranscript(IG_URL);
+    expect(before).toEqual({ transcript: "stale transcript", via: "cache-table" });
+    expect(prismaMock.trendVideo.findFirst).not.toHaveBeenCalled();
+
+    // ...evict it...
+    await invalidateCachedTranscript(IG_KEY);
+
+    // ...and the NEXT lookup, now a cache miss, falls through to the harvest
+    // probe and picks up a fresh value instead of the evicted one.
+    prismaMock.transcriptCache.findUnique.mockResolvedValueOnce(null);
+    prismaMock.trendVideo.findFirst.mockResolvedValueOnce({
+      id: "trend-fresh",
+      postUrl: IG_URL,
+      transcript: "fresh transcript",
+    });
+    const after = await findCachedTranscript(IG_URL);
+    expect(after).toEqual({ transcript: "fresh transcript", via: "harvest" });
+  });
+});
+
+describe("invalidateCachedTranscriptsForSource", () => {
+  it("no-ops (touches no table) for an empty id list", async () => {
+    const count = await invalidateCachedTranscriptsForSource("PUBLIC_CREATOR_VIDEO", []);
+    expect(count).toBe(0);
+    expect(prismaMock.transcriptCache.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("deletes every TranscriptCache row sourced from the given ids and returns the count", async () => {
+    prismaMock.transcriptCache.deleteMany.mockResolvedValue({ count: 2 });
+    const count = await invalidateCachedTranscriptsForSource(
+      "PUBLIC_CREATOR_VIDEO",
+      ["pcv-1", "pcv-2"],
+    );
+    expect(count).toBe(2);
+    expect(prismaMock.transcriptCache.deleteMany).toHaveBeenCalledWith({
+      where: {
+        sourceType: "PUBLIC_CREATOR_VIDEO",
+        sourceId: { in: ["pcv-1", "pcv-2"] },
+      },
+    });
+  });
+
+  it("is best-effort — a Prisma failure returns 0 rather than throwing", async () => {
+    prismaMock.transcriptCache.deleteMany.mockRejectedValue(new Error("db down"));
+    await expect(
+      invalidateCachedTranscriptsForSource("TREND_VIDEO", ["trend-1"]),
+    ).resolves.toBe(0);
   });
 });
