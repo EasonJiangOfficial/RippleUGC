@@ -122,7 +122,45 @@ export interface PayPalPayoutResult {
   requestPayload?: Record<string, unknown>;
   responsePayload?: Record<string, unknown>;
   error?: string;
+  /**
+   * The `beforeSend` emergency-stop hook refused (or threw), so NO PayPal
+   * request was made at all. Distinct from every other `ok:false` on this type:
+   * those mean PayPal was asked and something went wrong, this means PayPal was
+   * never asked. Money definitively did NOT move and there is no batch id and
+   * nothing to reconcile — the caller can safely walk the row back and retry
+   * once the stop is lifted.
+   */
+  haltedBeforeSend?: boolean;
 }
+
+export interface SendPayPalPayoutOptions {
+  /**
+   * FINAL emergency-stop gate, re-read immediately before the provider call and
+   * AFTER the caller's claim/fingerprint work. Return `false` to abort: nothing
+   * is sent and the result carries `haltedBeforeSend: true`.
+   *
+   * A THROWING hook FAILS CLOSED (treated as `false`) — a kill switch that
+   * cannot be read must never be interpreted as permission to send. This
+   * mirrors `SendWisePayoutOptions.beforeFund`.
+   *
+   * Wise needs this hook because it creates a transfer and funds it in two
+   * calls, leaving a window in which money is half-committed. PayPal has no such
+   * window — the send is a single POST — so here the hook's job is narrower but
+   * still real: it closes the gap between a route's pre-dispatch check and the
+   * actual dispatch, which spans the atomic claim, the recipient-fingerprint
+   * freeze/verify and their DB round-trips.
+   *
+   * Optional and absent by default: every existing caller is byte-identical.
+   */
+  beforeSend?: () => Promise<boolean>;
+}
+
+/**
+ * The error surfaced when `beforeSend` refuses. Deliberately explicit so an
+ * operator can tell a deliberate stop apart from a PayPal rejection at a glance.
+ */
+export const PAYPAL_SEND_HALTED_ERROR =
+  "PayPal sending is halted by the emergency stop — no payout was sent";
 
 interface PayPalPayoutResponse {
   batch_header?: {
@@ -154,6 +192,7 @@ interface PayPalIntegrationRow {
 export async function sendPayPalPayout(
   brandId: string,
   input: PayPalPayoutInput,
+  opts: SendPayPalPayoutOptions = {},
 ): Promise<PayPalPayoutResult> {
   try {
     const integration = (await prisma.paymentIntegration.findUnique({
@@ -171,6 +210,32 @@ export async function sendPayPalPayout(
 
     if (!integration || integration.status !== "CONNECTED") {
       return { ok: false, error: "Brand hasn't connected PayPal" };
+    }
+
+    // ── FINAL EMERGENCY STOP, immediately before the provider call chain ─────
+    // Placed HERE — above the flow branch — rather than deeper inside
+    // `sendPayPalPayoutCore`, because `sendPayPalPayout` has TWO provider paths
+    // (the Partner/OAuth flow and the legacy manual-credential flow) and only
+    // one of them goes through the core. A gate on the core alone would leave
+    // the Partner flow — the one live brands actually onboard onto — completely
+    // unstopped, which is not a kill switch. From this point nothing but
+    // in-memory work separates us from the first PayPal HTTP request.
+    //
+    // Fails CLOSED on throw: an unreadable stop is never permission to send.
+    if (opts.beforeSend) {
+      let proceed: boolean;
+      try {
+        proceed = await opts.beforeSend();
+      } catch {
+        proceed = false;
+      }
+      if (!proceed) {
+        return {
+          ok: false,
+          error: PAYPAL_SEND_HALTED_ERROR,
+          haltedBeforeSend: true,
+        };
+      }
     }
 
     // ── OAuth / Partner flow ────────────────────────────────────────────────

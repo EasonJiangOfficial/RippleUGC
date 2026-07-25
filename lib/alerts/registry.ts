@@ -104,6 +104,10 @@ export const ALERT_SOURCES = {
   API_OAUTH_YOUTUBE: "api/oauth/youtube/callback",
   API_POSTS_CREATE: "api/posts (POST)",
   API_POSTS_UPDATE: "api/posts/[id] (PATCH)",
+  // Cross-table transcript cache + ASR daily budget gate (lib/transcribe-budget.ts),
+  // wired into POST /api/transcribe. Distinct from PROVIDER_GROQ (genuine ASR
+  // call failures) — this source is specifically the cost-guard denial path.
+  API_TRANSCRIBE: "api/transcribe",
   API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
   API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
   // ULTRA admin ops (Inc 9) — the Ultra-approve route cancels the creator's
@@ -198,6 +202,12 @@ export const ALERT_CODES = {
   // transcription stack consolidated onto Groq — historical SystemAlert rows
   // keep the old string; only newly-recorded alerts use this code.
   ASR_FAILED: "ASR_FAILED",
+  // The shared daily ASR minutes budget (lib/inspiration/asr-budget.ts) is
+  // fully spent — lib/transcribe-budget.ts's reserveTranscriptionBudget threw
+  // AsrBudgetExhaustedError. Cost-guard denial, NOT a provider failure: fires
+  // at most once per UTC day (Redis SET NX EX dedupe). `context` carries
+  // { spentMinutes, limitMinutes, retryAt }.
+  ASR_BUDGET_EXHAUSTED: "ASR_BUDGET_EXHAUSTED",
   OPENAI_FAILED: "OPENAI_FAILED",
   EMBEDDING_FAILED: "EMBEDDING_FAILED",
   ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",

@@ -64,6 +64,18 @@ function dailyLimitMinutes(): number {
   );
 }
 
+/**
+ * Exported read-only accessor for the resolved daily cap — lets callers that
+ * need to REPORT the ceiling (e.g. lib/transcribe-budget.ts's exhaustion
+ * alert) reuse the exact same env-parsing precedence as the enforcement path
+ * above, instead of re-deriving it and risking the two silently disagreeing.
+ * Never used to gate the reserve/allow decision itself — that stays in
+ * {@link reserveDailyAsrBudget}.
+ */
+export function resolvedDailyLimitMinutes(): number {
+  return dailyLimitMinutes();
+}
+
 /** UTC YYYY-MM-DD bucket — matches the capacity watcher's per-day window. */
 function todayBucket(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
@@ -215,6 +227,30 @@ export async function reserveDailyAsrBudget(
       err instanceof Error ? err.message : String(err),
     );
     return noop;
+  }
+}
+
+/**
+ * Best-effort PEEK at today's total reserved minutes, WITHOUT reserving
+ * anything. Returns `null` on any Redis error (fail open — this is
+ * observability only, for an exhaustion alert's context; it must never block
+ * or gate the actual reserve/allow decision, which stays in
+ * {@link reserveDailyAsrBudget}).
+ */
+export async function currentAsrMinutesSpent(
+  now: Date = new Date(),
+): Promise<number | null> {
+  try {
+    const redis = getPublisher();
+    const totals = await redis.zrange(asrBudgetKey(now), 0, -1, "WITHSCORES");
+    let totalMinutes = 0;
+    for (let i = 1; i < totals.length; i += 2) {
+      const n = Number(totals[i]);
+      if (Number.isFinite(n)) totalMinutes += n;
+    }
+    return totalMinutes;
+  } catch {
+    return null;
   }
 }
 
