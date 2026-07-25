@@ -52,6 +52,21 @@ import { getPublisher } from "@/lib/redis-pubsub";
  * recognize across module-registry boundaries — {@link isAsrBudgetExhausted}
  * checks the `kind` discriminant instead, so it works everywhere.
  */
+/**
+ * Stable machine token embedded in {@link AsrBudgetExhaustedError}'s message.
+ *
+ * Why a string marker when we already have the `kind` discriminant: BullMQ
+ * persists only `failedReason` — the error's MESSAGE TEXT — not the Error
+ * object. So when the worker path (lib/transcription.ts) is denied budget,
+ * the typed error is gone by the time POST /api/transcribe inspects the dead
+ * job; all that survives is a string. Without this marker the route could
+ * only distinguish a budget denial from a genuine transcription failure by
+ * matching PROSE, which silently breaks the moment someone rewords the
+ * message. This token is the contract — never change it without updating
+ * {@link isAsrBudgetExhaustedReason} and its tests.
+ */
+export const ASR_BUDGET_EXHAUSTED_MARKER = "[asr-budget-exhausted]";
+
 export class AsrBudgetExhaustedError extends Error {
   readonly name = "AsrBudgetExhaustedError";
   /** Discriminant — lets any layer tell budget-denial from genuine failure
@@ -62,8 +77,8 @@ export class AsrBudgetExhaustedError extends Error {
 
   constructor(retryAt: Date) {
     super(
-      `Transcription is temporarily at capacity — the daily ASR budget is exhausted. ` +
-        `Retry after ${retryAt.toISOString()}.`,
+      `${ASR_BUDGET_EXHAUSTED_MARKER} Transcription is temporarily at capacity — ` +
+        `the daily ASR budget is exhausted. Retry after ${retryAt.toISOString()}.`,
     );
     this.retryAt = retryAt;
   }
@@ -78,6 +93,25 @@ export function isAsrBudgetExhausted(
     e !== null &&
     (e as { kind?: unknown }).kind === "asr-budget-exhausted"
   );
+}
+
+/**
+ * Recognize a budget denial that reaches us as a bare STRING rather than a
+ * typed error — specifically BullMQ's persisted `failedReason`.
+ *
+ * This is the last layer of the "exhaustion must never look like a genuine
+ * failure" contract. The worker throws {@link AsrBudgetExhaustedError}; BullMQ
+ * retries (transcribeQueue is `attempts: 2`) and, since the budget is still
+ * spent seconds later, lands the job in `failed` with only the message text
+ * retained. POST /api/transcribe's dead-job branch would otherwise report
+ * that as a 502 "transcription failed — stop polling", which is EXACTLY the
+ * looter2 bug this module exists to avoid: a recoverable, retry-tomorrow
+ * budget denial recorded identically to permanent, terminal failure.
+ */
+export function isAsrBudgetExhaustedReason(
+  reason: string | null | undefined,
+): boolean {
+  return typeof reason === "string" && reason.includes(ASR_BUDGET_EXHAUSTED_MARKER);
 }
 
 /** The handle callers use to refund (failure) or reconcile (success). */

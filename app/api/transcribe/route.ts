@@ -68,9 +68,13 @@ import {
 import {
   reserveTranscriptionBudget,
   isAsrBudgetExhausted,
+  isAsrBudgetExhaustedReason,
   type TranscriptionBudgetReservation,
 } from "@/lib/transcribe-budget";
-import { NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
+import {
+  NOMINAL_ASR_SEC,
+  nextAsrBudgetResetAt,
+} from "@/lib/inspiration/asr-budget";
 
 const bodySchema = z.object({
   videoId: z.string().min(1, "videoId is required"),
@@ -141,11 +145,33 @@ export async function POST(req: NextRequest) {
   if (existingJob) {
     const state = await existingJob.getState();
     if (state === "failed") {
-      // Terminal failure — report it and clear the dead job so a later POST
-      // can retry from scratch (the deterministic jobId would otherwise pin a
-      // permanently-failed job and make every poll a silent no-op).
+      // Clear the dead job either way so a later POST can retry from scratch
+      // (the deterministic jobId would otherwise pin a permanently-failed job
+      // and make every poll a silent no-op).
       const reason = existingJob.failedReason || "Transcription failed";
       await existingJob.remove().catch(() => {});
+
+      // A job that died because the WORKER was denied ASR budget is NOT a
+      // terminal failure — it is the same recoverable "try later" condition
+      // the pre-flight gate below returns 429 for, and it must be reported
+      // identically. Reporting it as a 502 would tell the client to STOP
+      // POLLING on content that is perfectly transcribable tomorrow — which
+      // is precisely the looter2 bug (a budget denial recorded as "this is
+      // permanently gone"). BullMQ persists only the message string, hence
+      // the marker-token check. See lib/transcribe-budget.ts.
+      if (isAsrBudgetExhaustedReason(reason)) {
+        return NextResponse.json(
+          {
+            error:
+              "Transcription is temporarily at capacity. Please try again later.",
+            code: "asr_budget_exhausted",
+            retryAt: nextAsrBudgetResetAt().toISOString(),
+          },
+          { status: 429 },
+        );
+      }
+
+      // Genuine terminal failure — unchanged 502 contract.
       return NextResponse.json({ error: reason }, { status: 502 });
     }
     if (state !== "completed") {
@@ -262,12 +288,21 @@ export async function POST(req: NextRequest) {
 
   // No inline bytes — hand the heavy resolve(yt-dlp) → download → Whisper path
   // to the worker (which has the binary) and tell the caller to poll. The
-  // deterministic jobId makes repeated polls idempotent (no job pile-up). The
-  // reservation made above deliberately stays booked (not released/reconciled
-  // here) as a conservative hold against this queued attempt — the worker
-  // (lib/transcription.ts's transcribeFromMedia) reserves its OWN budget
-  // immediately before its real Groq call, which is the layer that actually
-  // gates/meters the ASR spend when the job runs.
+  // deterministic jobId makes repeated polls idempotent (no job pile-up).
+  //
+  // Budget accounting across the two layers: the reservation taken above acts
+  // as an ADMISSION CHECK — it fails fast with a 429 rather than queueing work
+  // that provably can't run — but the worker (lib/transcription.ts's
+  // transcribeFromMedia) books its OWN minutes immediately before the real
+  // Groq call, and that is the authoritative meter. So we RELEASE the hold
+  // once the job is safely queued; keeping both booked would charge the day
+  // TWICE (2 × NOMINAL_ASR_SEC) for one transcription, tripping the shared
+  // ceiling at roughly half the real spend and denying users transcripts that
+  // are comfortably within budget. Double-counting a cost guard is not
+  // "conservative" — it manufactures capacity denials out of an accounting
+  // error. The gap between release and the worker's own reservation is safe:
+  // enqueueing is not itself ASR spend, and the worker re-checks the budget
+  // at execution time.
   try {
     await enqueueTranscription(videoId, referenceType);
   } catch (err) {
@@ -275,5 +310,6 @@ export async function POST(req: NextRequest) {
     await reservation.release();
     throw err;
   }
+  await reservation.release();
   return NextResponse.json({ status: "processing" }, { status: 202 });
 }

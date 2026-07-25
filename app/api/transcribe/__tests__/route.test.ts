@@ -238,12 +238,19 @@ describe("POST /api/transcribe — inline success reconciles + caches", () => {
 });
 
 describe("POST /api/transcribe — enqueue path", () => {
-  it("enqueues and returns 202 without releasing the reservation on success", async () => {
+  it("enqueues, returns 202, and RELEASES the admission hold so the worker's own reservation isn't double-counted", async () => {
     downloadMediaBytesMock.mockResolvedValue(null); // no inline bytes
     const res = await POST(makeReq({ videoId: "v1" }));
     expect(res.status).toBe(202);
     expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
-    expect(releaseMock).not.toHaveBeenCalled();
+
+    // The route's reservation is only an ADMISSION CHECK (fail fast with 429
+    // instead of queueing work that provably can't run). The worker books the
+    // authoritative minutes right before its real Groq call, so holding the
+    // route's reservation too would charge the day TWICE for one
+    // transcription — halving the effective ceiling and manufacturing
+    // "temporarily at capacity" denials out of an accounting error.
+    expect(releaseMock).toHaveBeenCalledTimes(1);
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
@@ -252,5 +259,59 @@ describe("POST /api/transcribe — enqueue path", () => {
     enqueueTranscriptionMock.mockRejectedValue(new Error("redis down"));
     await expect(POST(makeReq({ videoId: "v1" }))).rejects.toThrow("redis down");
     expect(releaseMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * The dead-job branch is where the looter2 bug would otherwise reappear: the
+ * WORKER is denied ASR budget, throws, BullMQ exhausts `attempts: 2` (both
+ * retries hit the same exhausted budget), and the job lands in `failed`. All
+ * that survives into this route is BullMQ's `failedReason` STRING — the typed
+ * error is long gone — so without the marker token a budget denial would be
+ * reported through the generic 502 "stop polling" contract, i.e. recorded
+ * identically to "this video is permanently untranscribable".
+ */
+describe("POST /api/transcribe — a worker job that died on BUDGET is not a terminal failure", () => {
+  function deadJob(failedReason: string) {
+    return {
+      getState: vi.fn().mockResolvedValue("failed"),
+      failedReason,
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  it("reports a budget-exhausted dead job as 429 asr_budget_exhausted, NOT 502", async () => {
+    const retryAt = new Date(Date.UTC(2026, 6, 25));
+    const job = deadJob(new AsrBudgetExhaustedError(retryAt).message);
+    transcribeQueueGetJobMock.mockResolvedValue(job);
+
+    const res = await POST(makeReq({ videoId: "v1" }));
+
+    expect(res.status).toBe(429);
+    expect(res.status).not.toBe(502); // the whole point
+    const json = await res.json();
+    expect(json.code).toBe("asr_budget_exhausted");
+    expect(json.retryAt).toBeTruthy();
+    // Never the language of permanent failure.
+    expect(json.error).toContain("temporarily at capacity");
+    expect(json.error).not.toMatch(/failed|unavailable/i);
+    // The dead job is still cleared so a later POST can retry from scratch.
+    expect(job.remove).toHaveBeenCalled();
+    // And nothing was poisoned: no transcript written, no ASR attempted.
+    expect(persistTranscriptMock).not.toHaveBeenCalled();
+    expect(saveCachedTranscriptMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqMock).not.toHaveBeenCalled();
+  });
+
+  it("still reports a GENUINE terminal failure as 502 with its reason", async () => {
+    const job = deadJob("yt-dlp could not download the video");
+    transcribeQueueGetJobMock.mockResolvedValue(job);
+
+    const res = await POST(makeReq({ videoId: "v1" }));
+
+    expect(res.status).toBe(502);
+    const json = await res.json();
+    expect(json.error).toBe("yt-dlp could not download the video");
+    expect(json.code).toBeUndefined();
   });
 });
