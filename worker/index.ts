@@ -2025,6 +2025,17 @@ if (roles.has("housekeeping")) cron.schedule("0 */6 * * *", () => {
       `[cron] thumbnail-dead-confirmation: ${summary.totalRepaired} thumbnail(s) durable, ` +
         `${summary.totalNeedsRescrape} row(s) still need a fresh scrape`,
     );
+    // Corruption detector (see Stats.malformedUrl in the backfill core). The
+    // core already console.errors its own detail line; this re-states it at
+    // the cron boundary so the alert is visible in the `[cron]` log stream a
+    // human actually watches, not only in the script's verbose output.
+    if (summary.totalMalformedUrl > 0) {
+      console.error(
+        `[cron] thumbnail-dead-confirmation: ${summary.totalMalformedUrl} row(s) store a ` +
+          `MALFORMED thumbnail url — a write-path bug (check MEDIA_CDN_URL on the ` +
+          `producer services). See the [backfill-mirror-thumbnails] MALFORMED-URL ALERT above.`,
+      );
+    }
   });
 });
 if (roles.has("housekeeping")) console.log("[thumbnail-dead-confirmation] cron registered (every 6h)");
