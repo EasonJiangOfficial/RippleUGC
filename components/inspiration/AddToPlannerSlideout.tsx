@@ -7,9 +7,14 @@
  *   1. Preview — InlineVideoPlayer plays the video ON RIPPLEUGC (native
  *      <video>, resolved server-side via /api/inspiration/video/[id]/play —
  *      see lib/inspiration/media-proxy.ts). No "View on Instagram/TikTok"
- *      link — the owner's explicit ask is that a viewer never has to leave
- *      the app to watch it. No view/save/comment/like metrics are shown here
- *      either (this slide-out never rendered them).
+ *      link alongside a WORKING player — the owner's explicit ask is that a
+ *      viewer never has to leave the app to watch it. A playback FAILURE is
+ *      different: `postUrl` is passed through so InlineVideoPlayer's failed
+ *      state can offer a platform-appropriate "Open on <Platform>" fallback
+ *      rather than a dead end (see InlineVideoPlayer.tsx's module doc — this
+ *      applies to any platform, not just INSTAGRAM, since TikTok/YouTube
+ *      failures here are permanent, not transient). No view/save/comment/like
+ *      metrics are shown here either (this slide-out never rendered them).
  *   2. Transcribe — shared useReferenceTranscript hook, on-demand for BOTH
  *      TrendVideo and PublicCreatorVideo references (the route dispatches on
  *      referenceType to the matching table).
@@ -310,13 +315,17 @@ function AddToPlannerBody({
 
   return (
     <div className="space-y-5">
-      {/* Playback — plays ON RippleUGC; never a "View on <platform>" link out. */}
+      {/* Playback — plays ON RippleUGC; never a "View on <platform>" link
+          alongside a WORKING player. postUrl is passed so a playback FAILURE
+          (permanent for TikTok/YouTube, transient for Instagram) isn't a dead
+          end — see InlineVideoPlayer.tsx's module doc. */}
       <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
         <InlineVideoPlayer
           id={item.id}
           source={refType}
           posterUrl={snapshot.thumbnailUrl}
           platform={item.platform}
+          postUrl={item.postUrl}
         />
       </div>
 
