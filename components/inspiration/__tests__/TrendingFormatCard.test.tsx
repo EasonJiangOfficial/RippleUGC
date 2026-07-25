@@ -215,12 +215,15 @@ describe("TrendingFormatCard example videos play on RippleUGC for INSTAGRAM exam
   });
 });
 
-describe("TrendingFormatCard P0: TikTok/YouTube example tiles fall back to the external link, never a dead slide-out", () => {
-  // Same reasoning as PopularCreatorCard: no scraper in this codebase ever
-  // populates a playable mediaUrl for TIKTOK/YOUTUBE, and the single-post
-  // recovery fallback only supports INSTAGRAM. Routing these platforms into
-  // the on-RippleUGC slide-out would open a panel that can never play
-  // anything.
+describe("TrendingFormatCard P0: TikTok now plays inline like Instagram; only YouTube still links out", () => {
+  // TikTok inspiration videos are now downloaded on first play and mirrored
+  // to our own storage (lib/inspiration/video-mirror.ts) rather than linked
+  // out — see InlineVideoPlayer.tsx's module doc + `canPlayInline`. YouTube
+  // still has no playable-media resolution path anywhere in this codebase
+  // (no YouTube scraper at all, and the single-post recovery fallback only
+  // supports INSTAGRAM), so that tile alone keeps the original external link
+  // — routing it into the on-RippleUGC slide-out would open a panel that can
+  // never play anything.
   const exampleVideoOf = (
     id: string,
     platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
@@ -254,7 +257,7 @@ describe("TrendingFormatCard P0: TikTok/YouTube example tiles fall back to the e
     expect(onOpenVideo).toHaveBeenCalledTimes(1);
   });
 
-  it("renders a TIKTOK example tile as an <a> to postUrl and opens NO slide-out", () => {
+  it("renders a TIKTOK example tile as a <button> that opens the slide-out — never an external <a> anymore", () => {
     const onOpenVideo = vi.fn();
     const { container } = render(
       <TrendingFormatCard
@@ -270,19 +273,25 @@ describe("TrendingFormatCard P0: TikTok/YouTube example tiles fall back to the e
       />,
     );
     const tile = container.querySelector(
-      '[aria-label^="Open example video with"]',
+      '[aria-label^="Play example video with"]',
     );
     expect(tile).toBeTruthy();
-    expect(tile!.tagName).toBe("A");
-    expect(tile!.getAttribute("href")).toBe(
-      "https://www.tiktok.com/@creator/video/123",
-    );
-    expect(tile!.getAttribute("target")).toBe("_blank");
-    expect(tile!.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(tile!.tagName).toBe("BUTTON");
     fireEvent.click(tile!);
-    expect(onOpenVideo).not.toHaveBeenCalled();
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenCalledWith({
+      id: "ev1",
+      platform: "TIKTOK",
+      source: "TRENDING_FORMAT_EXAMPLE",
+      thumbnailUrl: null,
+      title: "caption",
+      subtitle: "Example — Talking head hook",
+      postUrl: "https://www.tiktok.com/@creator/video/123",
+    });
+    // No "Open example video with" external-link tile exists for TikTok
+    // anymore.
     expect(
-      container.querySelector('button[aria-label^="Play example video with"]'),
+      container.querySelector('a[aria-label^="Open example video with"]'),
     ).toBeNull();
   });
 

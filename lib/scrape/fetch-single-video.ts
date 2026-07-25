@@ -188,8 +188,17 @@ async function fetchViaOEmbed(
 
 // ─── yt-dlp ─────────────────────────────────────────────────────────────────
 
-/** First configured proxy URL (if any) — passed to yt-dlp's --proxy flag. */
-function getYtDlpProxyArg(): string[] {
+/**
+ * First configured proxy URL (if any) — passed to yt-dlp's --proxy flag.
+ *
+ * Exported so the inspiration video mirror
+ * (`lib/inspiration/tiktok-video-source.ts`) reuses the SAME env convention
+ * rather than re-deriving it. That matters more for the mirror than it does
+ * here: the Railway worker is a datacenter IP, and TikTok blocks those far
+ * harder than the residential IP this path was originally proven against, so
+ * the two call sites must never drift on which proxy they use.
+ */
+export function getYtDlpProxyArg(): string[] {
   const single = process.env.SCRAPE_PROXY_URL?.trim();
   const multi = process.env.SCRAPE_PROXY_URLS?.trim();
   const proxy = single || multi?.split(",")[0]?.trim();

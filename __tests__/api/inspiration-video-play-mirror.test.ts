@@ -8,7 +8,12 @@
  *   - a play already served from S3 (`origin: "mirror"`) enqueues nothing;
  *   - a row inside the failure cooldown enqueues nothing;
  *   - a failed / impossible enqueue never degrades the response;
- *   - TikTok still 501s and never enqueues a mirror.
+ *   - a genuinely unsupported platform still 501s and never enqueues a mirror;
+ *   - TikTok's NEW `preparing` path: a never-attempted row enqueues exactly
+ *     one yt-dlp mirror job and answers 202, while a row inside the 24h
+ *     failure cooldown enqueues NOTHING and answers `unavailable` instead of
+ *     `preparing` forever (the owner's "don't retry a dead post forever"
+ *     requirement).
  *
  * `resolvePlayableVideoUrl` is mocked here on purpose: the resolution logic
  * itself is covered in lib/inspiration/__tests__/media-proxy-mirror.test.ts,
@@ -39,6 +44,22 @@ vi.mock("@/lib/queue", () => ({
   enqueueVideoMirror: (...args: unknown[]) => enqueueVideoMirrorMock(...args),
 }));
 
+// `videoMirrorJobId` is exercised for REAL below (the route's mocked enqueue
+// cannot observe de-dup, which is the whole point of the cooldown test). Import
+// -ing the real lib/queue constructs Queues at module scope, so bullmq and the
+// Redis connection are stubbed to keep that free of I/O — same shape as
+// lib/__tests__/video-mirror-queue.test.ts.
+vi.mock("bullmq", () => {
+  function Queue() {}
+  Queue.prototype.add = vi.fn(async () => ({ id: "x" }));
+  Queue.prototype.getJob = vi.fn();
+  return { Queue };
+});
+
+vi.mock("@/lib/redis-connection", () => ({
+  getRedisConnection: vi.fn().mockReturnValue({}),
+}));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendVideo: { findUnique: (...a: unknown[]) => trendVideoFindUniqueMock(...a), update: vi.fn() },
@@ -48,6 +69,11 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const { GET } = await import("@/app/api/inspiration/video/[id]/play/route");
+const { videoMirrorJobId } =
+  await vi.importActual<typeof import("@/lib/queue")>("@/lib/queue");
+const { MIRROR_FAILURE_COOLDOWN_MS, shouldEnqueueVideoMirror } = await import(
+  "@/lib/inspiration/video-mirror"
+);
 
 const LIVE_CDN_URL = "https://scontent.cdninstagram.com/v/fresh.mp4";
 const PRESIGNED = "https://bucket.s3.us-east-1.amazonaws.com/obj?X-Amz-Signature=x";
@@ -175,11 +201,11 @@ describe("the mirror is a side-effect — it can never break playback", () => {
   });
 });
 
-describe("TikTok stays honestly unsupported", () => {
+describe("a genuinely unsupported platform (e.g. YouTube) stays honestly unsupported", () => {
   it("returns 501 and enqueues no mirror", async () => {
     resolvePlayableVideoUrlMock.mockResolvedValue({
       status: "unsupported",
-      reason: "no-playable-media-for-TIKTOK",
+      reason: "no-playable-media-for-YOUTUBE",
     });
 
     const res = await GET(req(), params());
@@ -198,5 +224,136 @@ describe("TikTok stays honestly unsupported", () => {
 
     expect(res.status).toBe(503);
     expect(enqueueVideoMirrorMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("TikTok `preparing` — the route kicks off the yt-dlp mirror", () => {
+  /** A never-mirrored, never-attempted TikTok row. */
+  function tiktokRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "vid-1",
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/123456",
+      mediaUrl: null,
+      platformVideoId: "tt-1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+      ...overrides,
+    };
+  }
+
+  it("enqueues exactly one yt-dlp job carrying pageUrl, and answers 202", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(tiktokRow());
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(body).toEqual({ state: "preparing", reason: "tiktok-mirror-pending" });
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledWith({
+      videoId: "vid-1",
+      source: "TREND_VIDEO",
+      pageUrl: "https://www.tiktok.com/@creator/video/123456",
+      strategy: "yt-dlp",
+    });
+  });
+
+  it("does NOT retry forever: a row inside the 24h failure cooldown enqueues nothing and answers unavailable", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ videoMirrorAttemptedAt: new Date(Date.now() - 60_000) }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.reason).toBe("tiktok-mirror-failed");
+    expect(enqueueVideoMirrorMock).not.toHaveBeenCalled();
+  });
+
+  it("re-arms after the cooldown expires: a row whose failed attempt is OLDER than 24h enqueues again", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ videoMirrorAttemptedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(202);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a postUrl that is not a TikTok page url instead of handing it to yt-dlp", async () => {
+    // `pageUrl` becomes an argument to a subprocess on the worker. A row whose
+    // postUrl points anywhere else must never become a job — yt-dlp would
+    // happily extract from it (or from an internal host).
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ postUrl: "https://evil.example.com/@x/video/1" }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).reason).toBe("unmirrorable-post-url");
+    expect(enqueueVideoMirrorMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The route half of the cooldown is covered above, but "the route called the
+ * enqueue mock" says NOTHING about whether the enqueue does any work — and the
+ * defect was precisely that it did not. `removeOnFail: { count: 500 }` retains
+ * a failed job's key, and bullmq's `add()` on an existing key is a silent
+ * no-op, so the STATIC jobId this route used to produce meant every post-
+ * cooldown play enqueued nothing at all: the row was never re-stamped, so it
+ * stayed retry-eligible and answered `preparing` on every play forever. For
+ * TikTok, whose only byte path is the mirror, that is a permanent spinner.
+ *
+ * These assertions therefore run the REAL `videoMirrorJobId` around the same
+ * boundary `shouldEnqueueVideoMirror` uses, which is the only thing that can
+ * observe the de-dup the route's mock hides.
+ */
+describe("the enqueue the route makes is a real one — jobId rotates with the cooldown", () => {
+  const AT = 1_800_000_000_000;
+
+  it("is unchanged while the row is still inside its cooldown (burst de-dup survives)", () => {
+    const first = videoMirrorJobId("vid-1", "TREND_VIDEO", AT);
+    // Ten concurrent first-plays a few seconds apart collapse into one job.
+    for (const offset of [0, 1, 250, 3_000, 59_000]) {
+      expect(videoMirrorJobId("vid-1", "TREND_VIDEO", AT + offset)).toBe(first);
+    }
+  });
+
+  it("CHANGES once the row becomes retry-eligible again, so the re-enqueue actually runs", () => {
+    const atFailure = AT;
+    const afterCooldown = AT + MIRROR_FAILURE_COOLDOWN_MS;
+
+    // Sanity: this is the same clock the route's predicate uses to decide.
+    expect(
+      shouldEnqueueVideoMirror(
+        { mirroredVideoKey: null, videoMirrorAttemptedAt: new Date(atFailure) },
+        afterCooldown,
+      ),
+    ).toBe(true);
+
+    expect(videoMirrorJobId("vid-1", "TREND_VIDEO", afterCooldown)).not.toBe(
+      videoMirrorJobId("vid-1", "TREND_VIDEO", atFailure),
+    );
   });
 });
