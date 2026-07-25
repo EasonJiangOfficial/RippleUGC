@@ -54,7 +54,14 @@
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
 import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
-import { recoverFreshThumbnailUrl } from "@/lib/inspiration/heal-thumbnail";
+import {
+  recoverFreshThumbnailUrl,
+  classifyInstagramRecoveryAttempt,
+  classifyTikTokRecoveryAttempt,
+  type ThumbnailSource,
+  type RecoveryAttemptOutcome,
+} from "@/lib/inspiration/heal-thumbnail";
+import { recordRecoveryAttempt } from "@/lib/inspiration/thumbnail-dead-state";
 import {
   resolveBackfillThumbnail,
   type BackfillCandidateRow,
@@ -102,6 +109,40 @@ function emptyStats(): Stats {
 }
 
 /**
+ * Attempt recovery for one row AND classify the outcome for dead-state
+ * tracking, in exactly ONE provider call — reused as `resolveBackfillThumbnail`'s
+ * `recoverFreshUrl` dependency so the existing lazy "only heal when the
+ * direct mirror fails" control flow is completely unchanged. The
+ * classification is captured via `onClassified` (a side-channel callback)
+ * rather than returned directly, because `resolveBackfillThumbnail`'s
+ * `recoverFreshUrl` contract is `(platform, postUrl) => Promise<string|null>`
+ * — unchanged so its own well-tested decision logic never has to move.
+ *
+ * Instagram and TikTok are the only platforms with a defined confirmed-dead
+ * signal (see heal-thumbnail.ts); YouTube (deterministic reconstruction, no
+ * provider call) and any other platform fall through to the ORIGINAL
+ * `recoverFreshThumbnailUrl` unchanged, with no dead-state classification —
+ * `onClassified` is simply never invoked for those.
+ */
+function makeClassifyingRecoverFreshUrl(
+  onClassified: (outcome: RecoveryAttemptOutcome) => void,
+): (platform: string, postUrl: string | null | undefined) => Promise<string | null> {
+  return async (platform, postUrl) => {
+    if (!postUrl) return null;
+    let outcome: RecoveryAttemptOutcome;
+    if (platform === "INSTAGRAM") {
+      outcome = await classifyInstagramRecoveryAttempt(postUrl);
+    } else if (platform === "TIKTOK") {
+      outcome = await classifyTikTokRecoveryAttempt(postUrl);
+    } else {
+      return recoverFreshThumbnailUrl(platform, postUrl);
+    }
+    onClassified(outcome);
+    return outcome.kind === "healed" ? outcome.url : null;
+  };
+}
+
+/**
  * Generic backfill for one thumbnail-bearing model. `loadPage` returns the
  * next page of candidate rows after `cursor`; `update` writes the final
  * durable url back. Keyset pagination (`id asc`) so concurrent inserts can't
@@ -110,6 +151,7 @@ function emptyStats(): Stats {
 async function backfillModel(
   label: string,
   keyPrefix: string,
+  source: ThumbnailSource,
   limit: number | null,
   dryRun: boolean,
   loadPage: (
@@ -143,10 +185,19 @@ async function backfillModel(
         const i = next++;
         if (i >= rows.length) return;
         const row = rows[i];
+        // Captured PER ROW (not hoisted to the whole batch) — the worker
+        // pool runs CONCURRENCY rows in flight, so this must never be shared
+        // state across rows.
+        let classifiedOutcome: RecoveryAttemptOutcome | null = null;
         const result = await resolveBackfillThumbnail(
           row,
           `${keyPrefix}-${row.id}`,
-          { mirror: mirrorThumbnailToStorage, recoverFreshUrl: recoverFreshThumbnailUrl },
+          {
+            mirror: mirrorThumbnailToStorage,
+            recoverFreshUrl: makeClassifyingRecoverFreshUrl((outcome) => {
+              classifiedOutcome = outcome;
+            }),
+          },
         );
         switch (result.outcome) {
           case "already-durable":
@@ -166,6 +217,11 @@ async function backfillModel(
               await update(row.id, result.finalUrl);
             }
             break;
+        }
+        // Dead-state bookkeeping — best-effort, never blocks the batch loop.
+        // Skipped entirely in --dry-run so a dry run never mutates anything.
+        if (!dryRun && classifiedOutcome) {
+          await recordRecoveryAttempt(row.id, source, classifiedOutcome);
         }
       }
     }
@@ -192,6 +248,7 @@ async function main(): Promise<void> {
   const trendStats = await backfillModel(
     "TrendVideo",
     "trend-backfill",
+    "TREND_VIDEO",
     limit,
     dryRun,
     (cursor, take) =>
@@ -215,6 +272,7 @@ async function main(): Promise<void> {
   const creatorStats = await backfillModel(
     "PublicCreatorVideo",
     "creator-backfill",
+    "PUBLIC_CREATOR_VIDEO",
     limit,
     dryRun,
     async (cursor, take) => {
@@ -252,6 +310,7 @@ async function main(): Promise<void> {
   const exampleStats = await backfillModel(
     "TrendingFormatExampleVideo",
     "example-backfill",
+    "TRENDING_FORMAT_EXAMPLE",
     limit,
     dryRun,
     (cursor, take) =>

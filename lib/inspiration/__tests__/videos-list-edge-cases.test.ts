@@ -363,7 +363,7 @@ describe("pagination — nextCursor + slice", () => {
     expect(JSON.stringify(trendWhere)).toContain("createdAt");
   });
 
-  it("a malformed cursor is ignored — first page returned, WHERE is undefined", async () => {
+  it("a malformed cursor is ignored — first page returned, WHERE has only the dead-row filter", async () => {
     prismaMock.trendVideo.findMany.mockResolvedValue([
       trendRow("t1", iso("2026-05-03T00:00:00.000Z")),
     ]);
@@ -372,7 +372,20 @@ describe("pagination — nextCursor + slice", () => {
     const where = (prismaMock.trendVideo.findMany.mock.calls[0][0] as {
       where: unknown;
     }).where;
-    expect(where).toBeUndefined();
+    // No cursor-derived clause survives a malformed cursor — the only
+    // condition left is the always-on dead-row exclusion.
+    expect(where).toEqual({ thumbnailDeadAt: null });
+  });
+
+  it("excludes rows with thumbnailDeadAt set from BOTH source tables (2026-07-24)", async () => {
+    await listInspirationVideos({ limit: 10 });
+
+    expect(prismaMock.trendVideo.findMany.mock.calls[0][0].where).toMatchObject({
+      thumbnailDeadAt: null,
+    });
+    expect(
+      prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where,
+    ).toMatchObject({ thumbnailDeadAt: null });
   });
 });
 
