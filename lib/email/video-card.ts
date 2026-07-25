@@ -15,6 +15,10 @@
  * Money-free by construction: the card carries platform/caption/views only.
  */
 import { EMAIL_BRAND } from "./brand";
+import {
+  isDurableStorageHost,
+  normalizeStoredMediaUrl,
+} from "@/lib/storage-url";
 
 /** Escape user-controlled text for safe inline-HTML interpolation. */
 export function escapeHtml(value: string): string {
@@ -47,8 +51,9 @@ export function isEmailSafeThumbnailUrl(
   if (parsed.protocol !== "https:") return false;
   const host = parsed.hostname.toLowerCase();
   return (
-    host === "media.rippleugc.com" ||
-    host.endsWith(".amazonaws.com") ||
+    // Storage we own — CDN host or any S3 host. Shared with the mirror and the
+    // thumbnail proxy via lib/storage-url.ts so the three cannot drift.
+    isDurableStorageHost(host) ||
     host === "i.ytimg.com" ||
     host === "img.youtube.com"
   );
@@ -88,9 +93,15 @@ export interface EmailVideoCardInput {
  * <img> appears at all (graceful degradation, never a broken image).
  */
 export function emailVideoCard(input: EmailVideoCardInput): string {
-  const showThumb = isEmailSafeThumbnailUrl(input.thumbnailUrl);
+  // Host-swap a bare-bucket S3 URL onto the CDN BEFORE rendering. An email
+  // <img> is fetched by the recipient's mail client, potentially days later and
+  // with no proxy or heal route available to it — so a bare-bucket src is the
+  // one place a private bucket produces a permanently broken image with no
+  // recovery path at all. No-ops when MEDIA_CDN_URL is unset.
+  const thumbnailUrl = normalizeStoredMediaUrl(input.thumbnailUrl);
+  const showThumb = isEmailSafeThumbnailUrl(thumbnailUrl);
   const thumbCell = showThumb
-    ? `<td width="84" valign="top" style="padding:14px 0 14px 14px;"><img src="${escapeHtml(input.thumbnailUrl as string)}" width="72" height="72" alt="Post thumbnail" style="display:block;width:72px;height:72px;border-radius:10px;object-fit:cover;border:1px solid ${EMAIL_BRAND.border};"/></td>`
+    ? `<td width="84" valign="top" style="padding:14px 0 14px 14px;"><img src="${escapeHtml(thumbnailUrl as string)}" width="72" height="72" alt="Post thumbnail" style="display:block;width:72px;height:72px;border-radius:10px;object-fit:cover;border:1px solid ${EMAIL_BRAND.border};"/></td>`
     : "";
   const views = input.viewCount.toLocaleString("en-US");
   const chip = `<span style="display:inline-block;padding:2px 9px;border-radius:999px;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.faint};font-size:11px;font-weight:600;letter-spacing:0.4px;">${escapeHtml(platformLabel(input.platform))}</span>`;

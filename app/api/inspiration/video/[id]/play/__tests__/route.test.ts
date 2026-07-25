@@ -2,9 +2,14 @@
  * Route tests for GET /api/inspiration/video/[id]/play — auth/rate-limit
  * gating, dual-table row loading, and translating
  * lib/inspiration/media-proxy.ts's PlaybackResolution into the right HTTP
- * response (302 redirect on playable, 501/503 on the two failure classes,
- * 404/400 on bad input). The resolver itself is mocked here — its own
- * decision matrix is covered by lib/inspiration/__tests__/media-proxy.test.ts.
+ * response (302 redirect on playable, 202 on preparing, 501/503 on the two
+ * failure classes, 404/400 on bad input) as well as the `?probe=1` variant
+ * (always 200 JSON, never a redirect). The resolver itself is mocked here —
+ * its own decision matrix is covered by
+ * lib/inspiration/__tests__/media-proxy.test.ts and
+ * lib/inspiration/__tests__/media-proxy-mirror.test.ts; the TikTok mirror
+ * enqueue side-effect is covered by
+ * __tests__/api/inspiration-video-play-mirror.test.ts.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -344,5 +349,174 @@ describe("GET /api/inspiration/video/[id]/play — resolution -> HTTP response",
     });
     expect(trendVideoUpdateMock).not.toHaveBeenCalled();
     expect(publicCreatorVideoUpdateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/inspiration/video/[id]/play — `preparing` (TikTok, no mirror yet)", () => {
+  beforeEach(() => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/123",
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+    });
+  });
+
+  it("202s with the preparing JSON body (not a redirect)", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(body).toEqual({ state: "preparing", reason: "tiktok-mirror-pending" });
+  });
+
+  it("503s with tiktok-mirror-failed (not preparing forever) when a prior mirror attempt is inside the 24h cooldown", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/123",
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: new Date(Date.now() - 60_000),
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.reason).toBe("tiktok-mirror-failed");
+  });
+
+  it("503s with missing-post-url rather than enqueuing a yt-dlp job it cannot run", async () => {
+    // A yt-dlp job needs the page url; without it the worker could only reject
+    // the job as `missing-source` AFTER the user had polled for the full 60s.
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: null,
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.reason).toBe("missing-post-url");
+  });
+
+  it("probe reports missing-post-url as a 200 JSON unavailable state", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: null,
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      state: "unavailable",
+      reason: "missing-post-url",
+    });
+  });
+});
+
+describe("GET /api/inspiration/video/[id]/play?probe=1 — always 200 JSON, never a redirect", () => {
+  beforeEach(() => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/123",
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+    });
+  });
+
+  it("200s with state=playable instead of redirecting", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "playable",
+      url: "https://bucket.s3.us-east-1.amazonaws.com/signed?X-Amz-Signature=x",
+      origin: "mirror",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+    const body = await res.json();
+    expect(body).toEqual({ state: "playable", reason: "mirror" });
+  });
+
+  it("200s with state=preparing", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ state: "preparing", reason: "tiktok-mirror-pending" });
+  });
+
+  it("200s with state=unavailable (cooldown-failed) instead of preparing forever", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      id: "v1",
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/123",
+      mediaUrl: null,
+      platformVideoId: "pv1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: new Date(Date.now() - 60_000),
+    });
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ state: "unavailable", reason: "tiktok-mirror-failed" });
+  });
+
+  it("200s with state=unsupported", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "unsupported",
+      reason: "no-playable-media-for-YOUTUBE",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ state: "unsupported", reason: "no-playable-media-for-YOUTUBE" });
+  });
+
+  it("200s with state=unavailable (generic Instagram failure)", async () => {
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "unavailable",
+      reason: "dead",
+    });
+    const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ state: "unavailable", reason: "dead" });
   });
 });

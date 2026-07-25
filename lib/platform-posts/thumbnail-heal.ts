@@ -48,6 +48,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { getPlatformPostUrl } from "@/lib/platform-display";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 import {
   mirrorThumbnails,
   mirrorThumbnailBytes,
@@ -341,8 +342,13 @@ export async function servePlatformPostThumbnail(
   }
 
   // 1. Stored URL first — fast path while the signature is still valid.
-  if (post.mediaUrl) {
-    const stored = await fetchImage(post.mediaUrl);
+  //    Host-swapped onto the CDN when the row holds a bare-bucket S3 URL, so
+  //    this fast path keeps working after the bucket stops allowing anonymous
+  //    reads instead of falling through to the paid recovery ladder. No-ops
+  //    when MEDIA_CDN_URL is unset. See lib/storage-url.ts.
+  const storedMediaUrl = normalizeStoredMediaUrl(post.mediaUrl);
+  if (storedMediaUrl) {
+    const stored = await fetchImage(storedMediaUrl);
     if (stored) {
       healFailureUntil.delete(post.id);
       return imageResponse(stored);
@@ -386,10 +392,14 @@ export async function resolvePublicThumbnailUrl(
 ): Promise<string | null> {
   try {
     // 1. Stored URL first — return it only if it still loads (a dead signed
-    //    CDN URL handed to Discord would just render an empty frame).
-    if (post.mediaUrl && /^https:\/\//i.test(post.mediaUrl)) {
-      const stored = await fetchImage(post.mediaUrl);
-      if (stored) return post.mediaUrl;
+    //    CDN URL handed to Discord would just render an empty frame). The
+    //    bare-bucket → CDN host swap happens BEFORE the probe, so the URL we
+    //    hand to Discord is the one that survives the bucket lockdown, not the
+    //    one that is about to start 403ing in Discord's own cache refetch.
+    const storedMediaUrl = normalizeStoredMediaUrl(post.mediaUrl);
+    if (storedMediaUrl && /^https:\/\//i.test(storedMediaUrl)) {
+      const stored = await fetchImage(storedMediaUrl);
+      if (stored) return storedMediaUrl;
     }
 
     // 2. Recover a fresh URL via the free per-platform strategies, MIRROR it
