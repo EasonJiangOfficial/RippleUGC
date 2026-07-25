@@ -18,7 +18,7 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import RoadmapBuilderPage, { computeStepReorder, reorderPayload } from "../page";
+import RoadmapBuilderPage, { computeStepReorder, reorderPayload, announcementsFor } from "../page";
 
 // ── Pure reorder math ──────────────────────────────────────────────────────
 
@@ -94,6 +94,37 @@ describe("reorderPayload", () => {
   });
 });
 
+describe("announcementsFor", () => {
+  const steps = [
+    { ...step("s1", 1, 0), title: "Post your first video" },
+    { ...step("s2", 1, 1), title: "Watch onboarding" },
+  ];
+
+  it("speaks step TITLES, never raw ids", () => {
+    const a = announcementsFor(steps as never);
+    const start = a.onDragStart!({ active: { id: "s1" } } as never);
+    expect(start).toContain("Post your first video");
+    expect(start).not.toMatch(/\bs1\b/);
+
+    const over = a.onDragOver!({ active: { id: "s1" }, over: { id: "s2" } } as never);
+    expect(over).toContain("Post your first video");
+    expect(over).toContain("Watch onboarding");
+    expect(over).not.toMatch(/\bs1\b|\bs2\b/);
+
+    const end = a.onDragEnd!({ active: { id: "s1" }, over: { id: "s2" } } as never);
+    expect(end).toContain("Post your first video");
+    expect(end).toContain("Watch onboarding");
+
+    const cancel = a.onDragCancel!({ active: { id: "s1" } } as never);
+    expect(cancel).toContain("Post your first video");
+  });
+
+  it("falls back gracefully for an id no longer in the list (stale event)", () => {
+    const a = announcementsFor(steps as never);
+    expect(a.onDragStart!({ active: { id: "gone" } } as never)).toContain("step");
+  });
+});
+
 // ── Rendered component: drag-reorder + multi-lesson picker ─────────────────
 
 function makeStep(overrides: Partial<Record<string, unknown>> = {}) {
@@ -165,10 +196,14 @@ function fetchRouter(opts: {
   }) as unknown as typeof fetch;
 }
 
-/** Rows carry `data-dnd-id={step.id}` — extracting these in DOM order gives
- *  the CURRENT visible order directly, with no text matching needed. */
+/** Rows (the sortable `<li>`) carry `data-dnd-id={step.id}` — extracting
+ *  these in DOM order gives the CURRENT visible order directly, with no
+ *  text matching needed. Scoped to `li` specifically because `StepDragPreview`
+ *  (rendered inside `DragOverlay` while dragging) ALSO carries the same
+ *  `data-dnd-id` on its own `div`, so an unscoped query would double-count
+ *  the active id while a drag is in flight. */
 function domOrder(): string[] {
-  return Array.from(document.querySelectorAll("[data-dnd-id]")).map(
+  return Array.from(document.querySelectorAll("li[data-dnd-id]")).map(
     (el) => el.getAttribute("data-dnd-id")!,
   );
 }
@@ -177,7 +212,10 @@ function domOrder(): string[] {
  *  is all-zeros, which breaks dnd-kit's keyboard coordinate math (it filters
  *  neighbors by comparing rect.top values). Mock it to reflect each sortable
  *  row's CURRENT position in `domOrder()`, recomputed on every call so it
- *  stays correct as dnd-kit re-renders mid-drag. */
+ *  stays correct as dnd-kit re-renders mid-drag. The `DragOverlay`'s own
+ *  `StepDragPreview` carries the SAME `data-dnd-id` as the row it previews,
+ *  so it transparently gets the same measured rect as that row (its real
+ *  position doesn't matter for the sensor math dnd-kit needs to move focus). */
 function installRectMock(rowHeight = 60) {
   const original = Element.prototype.getBoundingClientRect;
   Element.prototype.getBoundingClientRect = function (this: Element) {

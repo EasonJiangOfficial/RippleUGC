@@ -348,4 +348,72 @@ describe("CourseBuilderPage — lesson content slots (multi-format, no segmented
       ).toBe(true),
     );
   });
+
+  /**
+   * Visual-verifier nit (round 2): opening the pencil used to swap the whole
+   * row for a title/description/text form ONLY — the video/PDF/text slot
+   * pills vanished entirely, so a leader editing a lesson couldn't see (or
+   * touch) its video/PDF, and an empty lesson lost its "Needs content" cue
+   * until they hit Cancel. The pill row (and the badge) must now survive
+   * entering edit mode.
+   */
+  it("keeps the content-slot pills AND the Needs-content badge visible while editing (does not blind the leader to what the lesson contains)", async () => {
+    const l = lesson({ pdfPath: "n.pdf", hasPdf: true, isEmpty: false });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ courses: [course([l])] }) }) as Response),
+    );
+
+    render(<CourseBuilderPage />);
+
+    fireEvent.click(await screen.findByTitle("Edit lesson"));
+
+    // Still editing (title is now an input, not the read-only button)…
+    expect(await screen.findByPlaceholderText("Lesson title")).toBeTruthy();
+    // …but the pills are still right there.
+    expect(screen.getByText("PDF ✓")).toBeTruthy();
+    expect(screen.getByText("No video")).toBeTruthy();
+    expect(screen.getByText("No text")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove PDF" })).toBeTruthy();
+  });
+
+  it("keeps the Needs-content badge visible for an empty lesson while editing", async () => {
+    const empty = lesson();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => ({ ok: true, json: async () => ({ courses: [course([empty])] }) }) as Response,
+      ),
+    );
+
+    render(<CourseBuilderPage />);
+
+    fireEvent.click(await screen.findByTitle("Edit lesson"));
+
+    expect(await screen.findByPlaceholderText("Lesson title")).toBeTruthy();
+    expect(screen.getByText("Needs content")).toBeTruthy();
+  });
+
+  /**
+   * Visual-verifier nit (round 2): at narrow widths the lesson title used to
+   * truncate down to a handful of characters ("Pick your ni…") because it sat
+   * in a single fixed row alongside the badge and two 44px action buttons. The
+   * title button no longer truncates — it wraps instead.
+   */
+  it("does not truncate the lesson title (wraps instead, so it reads fully at narrow widths)", async () => {
+    const l = lesson({
+      title: "A genuinely long lesson title that would previously be crushed down to a few characters",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ courses: [course([l])] }) }) as Response),
+    );
+
+    render(<CourseBuilderPage />);
+
+    const titleButton = await screen.findByTitle("Edit lesson");
+    expect(titleButton.className).not.toContain("truncate");
+    expect(titleButton.className).toContain("break-words");
+    expect(titleButton.textContent).toBe(l.title);
+  });
 });

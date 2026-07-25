@@ -251,6 +251,122 @@ describe("MemberCourseView — Finish gating (D2: video governs whenever present
   });
 });
 
+describe("MemberCourseView — Finish reachability + single-submit guard (round-2 UX fixes)", () => {
+  /**
+   * Coordinator escalation: on an all-three-formats lesson the Finish button
+   * used to sit ~1,900px below the video that unlocked it — the member
+   * finishes the video and sees nothing happen. Fix: the Finish control lives
+   * in a sticky footer (always reachable near the player, wherever the member
+   * has scrolled) AND receives focus on the false→true `canFinish` edge, so
+   * the unlock is perceptible immediately rather than a silent state flip.
+   * Hard constraint: exactly ONE Finish control/handler — never a second
+   * competing one that could double-submit.
+   */
+  it("moves focus to the single Finish button the instant canFinish flips true (perceptible unlock), and does NOT steal focus on initial mount when already finishable", async () => {
+    // PDF-only lesson: canFinish is true from the very first render — no
+    // "unlock" transition occurs, so focus must NOT jump to it on mount.
+    const immediate = lesson({ id: "lesson-1", hasPdf: true, canFinish: true });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/community/member/course")) {
+          return { ok: true, json: async () => ({ courses: courseTree([immediate]) }) } as Response;
+        }
+        if (url.includes("/play?asset=pdf")) {
+          return { ok: true, json: async () => ({ url: "https://cdn.example/doc.pdf", asset: "pdf" }) } as Response;
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    render(<MemberCourseView communityId="community-1" />);
+
+    const finishBtn = await screen.findByRole("button", { name: /finish/i });
+    expect(document.activeElement).not.toBe(finishBtn);
+  });
+
+  it("focuses Finish on the false→true edge (video-end unlock)", async () => {
+    const l = lesson({ hasVideo: true, hasPdf: true, hasText: true, textContent: "notes", canFinish: false, durationSec: 120 });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.startsWith("/api/community/member/course")) {
+        return { ok: true, json: async () => ({ courses: courseTree([l]) }) } as Response;
+      }
+      if (url.includes("/play?asset=video")) {
+        return { ok: true, json: async () => ({ url: "https://cdn.example/video.mp4", asset: "video" }) } as Response;
+      }
+      if (url.includes("/play?asset=pdf")) {
+        return { ok: true, json: async () => ({ url: "https://cdn.example/doc.pdf", asset: "pdf" }) } as Response;
+      }
+      if (url.includes("/progress") && method === "POST") {
+        return {
+          ok: true,
+          json: async () => ({ finished: false, lastPositionSec: 120, maxPositionSec: 120, canFinish: true }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MemberCourseView communityId="community-1" />);
+
+    // Before the unlock: no Finish button exists at all yet to steal focus.
+    await screen.findByText(/Watch to the end of the video/i);
+    expect(document.activeElement).toBe(document.body);
+
+    const video = await findEl<HTMLVideoElement>("video");
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+    fireEvent.ended(video);
+
+    const finishBtn = await screen.findByRole("button", { name: /finish/i });
+    await waitFor(() => expect(document.activeElement).toBe(finishBtn));
+  });
+
+  it("guards against double-submit — rapid repeat clicks while a Finish request is in flight send exactly ONE POST, via ONE control/handler", async () => {
+    const l = lesson({ hasPdf: true, canFinish: true });
+    let finishCalls = 0;
+    let resolveFinish: (() => void) | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.startsWith("/api/community/member/course")) {
+        return { ok: true, json: async () => ({ courses: courseTree([l]) }) } as Response;
+      }
+      if (url.includes("/play?asset=pdf")) {
+        return { ok: true, json: async () => ({ url: "https://cdn.example/doc.pdf", asset: "pdf" }) } as Response;
+      }
+      if (url.includes("/finish") && method === "POST") {
+        finishCalls += 1;
+        return new Promise<Response>((resolve) => {
+          resolveFinish = () =>
+            resolve({
+              ok: true,
+              json: async () => ({ finished: true, alreadyFinished: false, completedSteps: [] }),
+            } as Response);
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MemberCourseView communityId="community-1" />);
+
+    // Exactly one Finish control exists in the DOM at any time.
+    expect(screen.getAllByRole("button", { name: /finish/i })).toHaveLength(1);
+
+    const btn = await screen.findByRole("button", { name: /finish/i });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+
+    expect(finishCalls).toBe(1);
+    resolveFinish?.();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /finish/i })).toBeNull());
+  });
+});
+
 describe("MemberCourseView — ?lesson= deep-link (the roadmap tab depends on this)", () => {
   it("still honors the ?lesson=<id> deep-link selection once lessons load", async () => {
     searchParams.lesson = "lesson-2";

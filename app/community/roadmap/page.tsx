@@ -25,7 +25,7 @@
  * id (D8), so filtering it out client-side means a leader can never trigger
  * that 404 from this builder.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil, GripVertical, X } from "lucide-react";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
@@ -259,7 +259,10 @@ export function announcementsFor(steps: Step[]): Announcements {
  *  as a dimmed placeholder (see `SortableStepRow`'s `isDragging` opacity). */
 function StepDragPreview({ step }: { step: Step }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5 shadow-2xl ring-1 ring-[var(--color-primary)]/50">
+    <div
+      data-dnd-id={step.id}
+      className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5 shadow-2xl ring-1 ring-[var(--color-primary)]/50"
+    >
       <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
       <div className="min-w-0 flex-1">
         <span className="text-sm text-themed">{step.title}</span>
@@ -391,6 +394,13 @@ export default function RoadmapBuilderPage() {
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+  // Stable across a drag's own internal re-renders (e.g. `activeDragId`
+  // flipping for the DragOverlay) — keyed on `steps`, not the freshly-sorted
+  // `sorted` array below, so identity only changes when the DATA actually
+  // does. A fresh `announcements` object every render was observed to
+  // interrupt an in-progress KeyboardSensor drag (dnd-kit re-runs internal
+  // effects on prop-identity change), so this isn't just tidiness.
+  const announcements = useMemo(() => announcementsFor(steps), [steps]);
 
   if (loading) {
     return (
@@ -617,7 +627,7 @@ export default function RoadmapBuilderPage() {
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
-        accessibility={{ announcements: announcementsFor(sorted) }}
+        accessibility={{ announcements }}
       >
         <SortableContext items={sorted.map((s) => s.id)} strategy={verticalListSortingStrategy}>
           <div className="space-y-6">

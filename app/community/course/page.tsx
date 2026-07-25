@@ -416,76 +416,52 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
     }
   }
 
-  if (editing) {
-    return (
-      <li className="space-y-2 rounded-lg surface-secondary p-3">
-        {error && (
-          <p role="alert" className="rounded-md bg-red-500/10 px-2.5 py-1.5 text-xs text-red-400">
-            {error}
-          </p>
-        )}
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Lesson title"
-          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
-        />
-        <textarea
-          value={desc}
-          onChange={(e) => setDesc(e.target.value)}
-          placeholder="Description (shown to members with the lesson)"
-          rows={2}
-          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
-        />
-        {/* Text is always editable now — it is one of three independent
-            slots, not exclusive with video/PDF. */}
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Written lesson content (shown to members alongside any video/PDF)…"
-          rows={8}
-          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
-        />
-        <div className="flex gap-2">
-          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
-            Save
-          </button>
-          <button
-            onClick={cancelEdit}
-            className="rounded-md surface-card px-3 py-1 text-xs text-themed-muted hover:text-themed"
-          >
-            Cancel
-          </button>
-        </div>
-      </li>
-    );
-  }
-
+  // NOTE: editing and non-editing share ONE return below. Previously, opening
+  // the pencil replaced this whole row with a title/description/text form
+  // ONLY — the video/PDF/text slot pills disappeared entirely, so a leader
+  // editing a lesson couldn't see (or touch) its video/PDF, and an empty
+  // lesson lost its "Needs content" cue until they hit Cancel. The slot pill
+  // row is now ALWAYS rendered; `editing` only toggles the title input and
+  // the description/text fields + Save/Cancel underneath it.
   return (
-    <li className="space-y-2 rounded-lg surface-secondary px-3 py-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            onClick={() => setEditing(true)}
-            className="truncate text-left text-sm text-themed hover:underline"
-            title="Edit lesson"
-          >
-            {lesson.title}
-          </button>
+    <li className="space-y-2 rounded-lg surface-secondary p-3">
+      {/* flex-wrap (not a single fixed row): at narrow widths the title,
+          badge, and action icons can each take their own line instead of
+          crushing the title down to a handful of characters via `truncate`. */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          {editing ? (
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Lesson title"
+              className="min-w-0 flex-1 rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
+            />
+          ) : (
+            <button
+              onClick={() => setEditing(true)}
+              className="min-w-0 break-words text-left text-sm text-themed hover:underline"
+              title="Edit lesson"
+            >
+              {lesson.title}
+            </button>
+          )}
           {lesson.isEmpty && (
             <span className="shrink-0 rounded-full border border-themed px-2 py-0.5 text-[11px] font-medium text-themed-muted">
               Needs content
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            onClick={() => setEditing(true)}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-themed-muted hover:text-themed"
-            aria-label="Edit lesson"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {!editing && (
+            <button
+              onClick={() => setEditing(true)}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-themed-muted hover:text-themed"
+              aria-label="Edit lesson"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             onClick={async () => {
               if (!confirm("Delete this lesson?")) return;
@@ -506,9 +482,31 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
         </p>
       )}
 
+      {editing && (
+        <>
+          <textarea
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            placeholder="Description (shown to members with the lesson)"
+            rows={2}
+            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+          />
+          {/* Text is always editable now — it is one of three independent
+              slots, not exclusive with video/PDF. */}
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Written lesson content (shown to members alongside any video/PDF)…"
+            rows={8}
+            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
+          />
+        </>
+      )}
+
       {/* Three independent content slots — a lesson may carry any combination
           of video, PDF, and text; each is filled, replaced, and removed on
-          its own (never a mutually-exclusive switch). */}
+          its own (never a mutually-exclusive switch). ALWAYS visible, even
+          while editing title/description/text (see note above). */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
           <span className="font-medium text-themed-muted">{lesson.hasVideo ? "Video ✓" : "No video"}</span>
@@ -591,6 +589,20 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
           )}
         </div>
       </div>
+
+      {editing && (
+        <div className="flex gap-2">
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
+            Save
+          </button>
+          <button
+            onClick={cancelEdit}
+            className="rounded-md surface-card px-3 py-1 text-xs text-themed-muted hover:text-themed"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
     </li>
   );
 }
