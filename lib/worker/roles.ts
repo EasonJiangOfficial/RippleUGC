@@ -121,8 +121,15 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
   // effectively unwritten before this cleanup).
   warmup: [],
   // drive-watch worker (index.ts :3411) + scrape.ts (scrape-creator,
-  // transcribe-video) loaded via the role-gated `require("./scrape")`.
-  scrape: ["drive-watch", "scrape-creator", "transcribe-video"],
+  // transcribe-video) loaded via the role-gated `require("./scrape")`, plus
+  // video-mirror.ts (inspiration-video-mirror) — a platform-CDN byte fetch,
+  // the same class of outbound work as scrape, so it shares the role.
+  scrape: [
+    "drive-watch",
+    "scrape-creator",
+    "transcribe-video",
+    "inspiration-video-mirror",
+  ],
   // Eight side-effect modules required under the enrich role.
   enrich: [
     "fetch-example-video",

@@ -285,6 +285,9 @@ if (roles.has("enrich")) require("./format-discover");           // Phase 3 form
 // scrape modules (scrape-creator + transcribe-video) — without this NO process
 // on the railway.toml start command runs the scrape worker.
 if (roles.has("scrape")) require("./scrape");
+// Lazy play-triggered video mirror — an Instagram CDN byte fetch, so it belongs
+// with the other platform-network work rather than on Vercel.
+if (roles.has("scrape")) require("./video-mirror");
 // enrich (kept in original file order):
 if (roles.has("enrich")) require("./inspiration-ask");
 // housekeeping modules:

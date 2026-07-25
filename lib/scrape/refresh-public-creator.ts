@@ -22,6 +22,7 @@ import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
+import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 
 interface RefreshResult {
   creatorId: string;
@@ -311,10 +312,51 @@ export async function refreshPublicCreator(
       if (!wasExisting) newVideoIds.push(row.id);
     }
 
-    // Mark success
+    // Mark success — and recompute the popular-corpus standing in the SAME
+    // write (auto-promotion gap, 2026-07-24).
+    //
+    // This engine is the ONLY thing that ever scrapes a "stray" creator:
+    // syncCreator() refuses them outright with skipReason
+    // "not-popular-or-linked" (neither isPopular, nor linked into an active
+    // campaign, nor PLATFORM+autoActive), and the hourly rotation
+    // (STRAY_ROTATION_WHERE in worker/refresh-orchestrator-tick.ts) exists
+    // precisely to cover that complement. But recomputeAutoPopularity was
+    // wired ONLY into syncCreator's two success paths, so the rotation
+    // refreshed a stray's videos and then left `maxVideoViews` frozen at
+    // whatever it was — usually 0, since a stray has never been through
+    // syncCreator at all.
+    //
+    // Two consequences, both fixed by recomputing here:
+    //   1. The denormalized `maxVideoViews` that drives the "most viral"
+    //      sort (listPopularCreators) went stale for every rotation-covered
+    //      creator — a 2026-07-24 production probe found 116 of 212 strays
+    //      disagreeing with a live MAX(viewCount) over their own videos, and
+    //      67 strays whose best video is already past POPULAR_VIEW_THRESHOLD
+    //      while their stored value read under it.
+    //   2. A PLATFORM-sourced stray could never auto-promote, because the
+    //      scrape that would have qualified it never re-derived isPopular.
+    //
+    // Cost: ZERO additional external API calls. The rotation already paid
+    // for this creator's scrape; this is one extra MAX() aggregate over rows
+    // we just wrote, folded into the update that was happening anyway.
+    //
+    // `isPopular` stays undefined for ADMIN rows — deriveAutoIsPopular keeps
+    // admin curation exclusively manual (owner ruling 2026-07-23), so the
+    // spread below writes maxVideoViews only for those. Same conditional
+    // shape as syncCreator's two call sites.
+    const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
+      creator.id,
+      creator.source,
+      creator.excludedByAdmin,
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { lastScrapedAt: new Date(), scrapeError: null },
+      data: {
+        lastScrapedAt: new Date(),
+        scrapeError: null,
+        maxVideoViews,
+        ...(isPopular !== undefined ? { isPopular } : {}),
+      },
     });
 
     console.log(
