@@ -651,6 +651,139 @@ export interface MediaUrlBackfillJobData {
   dryRun?: boolean;
 }
 
+// ─── Inspiration video mirror queue (lazy play-triggered byte mirror) ───────
+// The play route (app/api/inspiration/video/[id]/play/route.ts) resolves a live
+// Instagram CDN URL, serves playback immediately, and enqueues ONE job here to
+// copy the bytes into S3 in the background. Every later play of that video is
+// then served from S3 with zero RapidAPI cost and no expiry. Runs on the
+// Railway worker for the same reason scrapeQueue does: Instagram CDN fetches
+// from Vercel IPs get blocked, and a 100 MB download has no business inside a
+// serverless request. See lib/inspiration/video-mirror.ts for the full design.
+
+export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // Two attempts: the payload carries a signed CDN URL that is alive right
+    // now, so a retry is only worth it for a transient network/S3 blip — and
+    // a slow backoff would just let the URL expire. More attempts would burn
+    // bandwidth re-downloading for a URL that is already gone.
+    attempts: 2,
+    backoff: { type: "fixed", delay: 10_000 },
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface VideoMirrorJobData {
+  /** Row id in the table named by `source`. */
+  videoId: string;
+  source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+  /**
+   * The CDN URL the route JUST resolved and verified as alive. Passed in
+   * deliberately so the worker never has to re-resolve — a re-resolve would
+   * mean a second paid RapidAPI single-post scrape and would defeat the whole
+   * point of mirroring. Re-validated against the host allowlist worker-side
+   * before any fetch (lib/inspiration/video-mirror.ts#isMirrorableSourceUrl).
+   */
+  sourceUrl: string;
+}
+
+/**
+ * Deterministic jobId — THE single-flight primitive for mirroring.
+ *
+ * BullMQ treats `add()` with an existing jobId as a no-op, so ten people
+ * clicking the same video within a minute produce exactly ONE download: the
+ * first enqueue creates the job, the other nine collapse into it. Namespaced by
+ * source because cuids are not scoped per table (same reasoning as
+ * `transcribeJobId` above — an un-namespaced id could pin one table's video to
+ * another's job).
+ *
+ * Static rather than time-bucketed (unlike `matchJobId`): once the mirror
+ * SUCCEEDS the row carries `mirroredVideoKey`, so the route stops enqueuing
+ * entirely and a stale completed job in the retention set can never block a
+ * needed re-run. On FAILURE the row's `videoMirrorAttemptedAt` cooldown
+ * (lib/inspiration/video-mirror.ts#MIRROR_FAILURE_COOLDOWN_MS) is what governs
+ * the retry, not job retention.
+ */
+export function videoMirrorJobId(
+  videoId: string,
+  source: VideoMirrorJobData["source"],
+): string {
+  return `video-mirror-${source}-${videoId}`;
+}
+
+/**
+ * Hard cap on how long a playback request will wait for the mirror enqueue.
+ *
+ * This is NOT a latency budget we expect to spend — a warm Redis `add()` is a
+ * single round trip (low single-digit ms), so in the healthy path this timer
+ * never fires. It exists because the producer connection deliberately does NOT
+ * set `maxRetriesPerRequest` and leaves ioredis's offline queue enabled (see
+ * lib/redis-connection.ts): when Redis is unreachable, `add()` does not reject,
+ * it stays PENDING across reconnect attempts. Awaiting that unbounded would
+ * hold the playback response open for as long as the outage lasts.
+ */
+const VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS = 1_000;
+
+/**
+ * Fire-and-forget enqueue of a background mirror. NEVER throws and never blocks
+ * playback for more than {@link VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS}: a Redis outage
+ * must not turn a working playback response into an error OR into a slow one —
+ * the mirror is a side-effect, playback is the product.
+ *
+ * Returns true only when Redis actually accepted the job. A `false` return is
+ * not a failure worth surfacing to the user: the row still has no
+ * `mirroredVideoKey` and no `videoMirrorAttemptedAt` stamp, so the very next
+ * play simply tries again.
+ *
+ * If the timeout wins the race the underlying `add()` is left running — it may
+ * still land after we stop waiting, which is harmless and in fact desirable:
+ * the jobId is deterministic, so a late arrival is still exactly one job.
+ */
+export async function enqueueVideoMirror(
+  data: VideoMirrorJobData,
+): Promise<boolean> {
+  try {
+    // `.catch` here (rather than relying on the outer try) guarantees the race
+    // can never reject, and consumes a late rejection so a Redis error arriving
+    // after the timeout can't surface as an unhandled rejection — which in this
+    // repo means a green suite that still exits 1 (the `Errors N error` class).
+    const accepted = videoMirrorQueue
+      .add("inspiration-video-mirror", data, {
+        jobId: videoMirrorJobId(data.videoId, data.source),
+      })
+      .then(() => true)
+      .catch((err: unknown) => {
+        console.warn(
+          `[video-mirror] enqueue failed for ${data.source}/${data.videoId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        return false;
+      });
+
+    const timedOut = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(
+        () => resolve(false),
+        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
+      );
+      // Don't hold the process (or a serverless invocation) open on this timer
+      // once the response has been sent.
+      if (typeof timer === "object" && typeof timer.unref === "function") {
+        timer.unref();
+      }
+    });
+
+    return await Promise.race([accepted, timedOut]);
+  } catch (err) {
+    // Only reachable if `.add()` throws synchronously (e.g. a closed queue).
+    console.warn(
+      `[video-mirror] enqueue failed for ${data.source}/${data.videoId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
+}
+
 // ─── Email outbox queue (post-mortem #12) ───────────────────────────────────
 // A repeatable scheduler job ticks every 60 s and drains the EmailOutbox
 // table. Producers (lib/notifications.ts senders) enqueue rows; the worker
