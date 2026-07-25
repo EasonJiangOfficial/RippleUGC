@@ -26,6 +26,29 @@
  * (StripeEventLedger / the PayPal route's own dedupe) are a faster outer layer,
  * not the authority.
  *
+ * THE RAIL FEE IS REVERSED TOO. `dispatchConnectLeg` debits the reservation
+ * TWICE for one payout: the payout itself (`escrow-payout:<paymentId>`) and the
+ * modeled Stripe payout fee (`escrow-payout-fee:<paymentId>`, `payoutFeeCents`).
+ * This module used to read back only the first, so a reversed Connect payout
+ * returned the principal and left the FEE permanently consumed — the brand's
+ * escrow stayed debited for a fee on a payout that no longer exists, and
+ * `EscrowAccount.reservedCents` never came back whole. Both entries are now
+ * read back and reversed, in ONE transaction, so the account is restored
+ * EXACTLY to its pre-payout state or not at all. (Wise and PayPal post no fee
+ * entry at all; for them the fee half is a clean no-op — see below.)
+ *
+ * The fee reversal's key is `reversal-fee:<feeEntryId>` — derived from the FEE
+ * entry's own id exactly as the payout reversal is derived from the PAYOUT
+ * entry's, so it is deterministic (a redelivered webhook de-dupes to a no-op)
+ * and cannot collide with the payout reversal: the two ids are distinct cuids,
+ * and a cuid contains no ":" so the two prefixes can never alias each other.
+ *
+ * Policy note: the fee is a MODELED cost line (0.25% + $0.25), charged against
+ * the reservation for a payout that has now been undone, so it returns with the
+ * principal. If Stripe genuinely retained a fee on the reversed transfer, that
+ * residual is a real cost to Ripple and belongs in an AUDITED `ADJUSTMENT` by an
+ * operator — never in a silent, unexplained drain on the brand's escrow.
+ *
  * SCOPE — FULL reversals only. A PARTIAL reversal would need a per-event
  * idempotency key (two partials against one payout are two distinct, legitimate
  * reversals, and the single `reversal:<entryId>` key would collapse them into
@@ -37,10 +60,18 @@
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { postLedgerEntry } from "@/lib/escrow/ledger";
+import { postLedgerEntryInTx } from "@/lib/escrow/ledger";
+import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
 
 export type EscrowPayoutReversalResult =
-  | { posted: true; reversedCents: number; reservationId: string }
+  | {
+      posted: true;
+      reversedCents: number;
+      /** Cents returned by reversing the rail FEE entry — 0 when the rail
+       * posted no fee (Wise/PayPal) or the fee was already reversed. */
+      reversedFeeCents: number;
+      reservationId: string;
+    }
   | {
       posted: false;
       reason:
@@ -129,24 +160,55 @@ export async function postEscrowPayoutReversal(
     return { posted: false, reason: "NO_ORIGINAL_PAYOUT" };
   }
 
+  // The rail FEE entry is a SECOND consuming debit against the same
+  // reservation, posted atomically with the payout by `postPayoutLedgerEntries`
+  // (Connect only). Read it back the same way — by its deterministic key — so a
+  // reversal returns the account to EXACTLY its pre-payout state. Absent for
+  // Wise/PayPal, which post no fee: a clean no-op, never an error.
+  const feeEntry = await prisma.escrowLedgerEntry.findUnique({
+    where: { idempotencyKey: `escrow-payout-fee:${paymentId}` },
+    select: { id: true, amountCents: true },
+  });
+
   const reverseCents = Math.abs(originalEntry.amountCents);
+  // A zero-cent fee entry cannot exist (`postPayoutLedgerEntries` only posts a
+  // fee when feeCents > 0, and the ledger rejects amountCents === 0), but guard
+  // anyway rather than let a corrupt row throw inside the reversal transaction.
+  const reverseFeeCents = feeEntry ? Math.abs(feeEntry.amountCents) : 0;
   try {
-    await postLedgerEntry({
-      escrowAccountId: reservation.escrowAccountId,
-      type: "PAYOUT_REVERSAL",
-      amountCents: reverseCents,
-      refType: "PAYOUT_TRANSFER",
-      refId: paymentId,
-      idempotencyKey: `reversal:${originalEntry.id}`,
-      memo: `Escrow ${railLabel} payout reversed (${eventLabel}) — pay cycle ${payCycleId}`,
-      reservationId: reservation.id,
-    });
+    // ONE transaction: the payout and its fee are restored together or not at
+    // all. A partial reversal would leave the account short by exactly the fee
+    // with no record of why.
+    await prisma.$transaction(async (tx) => {
+      await postLedgerEntryInTx(tx, {
+        escrowAccountId: reservation.escrowAccountId,
+        type: "PAYOUT_REVERSAL",
+        amountCents: reverseCents,
+        refType: "PAYOUT_TRANSFER",
+        refId: paymentId,
+        idempotencyKey: `reversal:${originalEntry.id}`,
+        memo: `Escrow ${railLabel} payout reversed (${eventLabel}) — pay cycle ${payCycleId}`,
+        reservationId: reservation.id,
+      });
+      if (feeEntry && reverseFeeCents > 0) {
+        await postLedgerEntryInTx(tx, {
+          escrowAccountId: reservation.escrowAccountId,
+          type: "PAYOUT_REVERSAL",
+          amountCents: reverseFeeCents,
+          refType: "PAYOUT_TRANSFER",
+          refId: paymentId,
+          idempotencyKey: `reversal-fee:${feeEntry.id}`,
+          memo: `Escrow ${railLabel} payout rail fee reversed (${eventLabel}) — pay cycle ${payCycleId}`,
+          reservationId: reservation.id,
+        });
+      }
+    }, ESCROW_TX_OPTIONS);
   } catch (err: unknown) {
     await recordAlert({
       severity: "CRITICAL",
       source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
       code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-      message: `Escrow ${railLabel} PAYOUT_REVERSAL failed to post for payment ${paymentId} (${eventLabel}). MUST reconcile by hand: ${
+      message: `Escrow ${railLabel} PAYOUT_REVERSAL failed to post for payment ${paymentId} (${eventLabel}). Nothing was posted — the payout reversal and its ${reverseFeeCents}c rail-fee reversal share ONE transaction, so the account is unchanged. MUST reconcile by hand: ${
         err instanceof Error ? err.message : String(err)
       }`,
       entityType: "payment",
@@ -168,5 +230,10 @@ export async function postEscrowPayoutReversal(
     },
   });
 
-  return { posted: true, reversedCents: reverseCents, reservationId: reservation.id };
+  return {
+    posted: true,
+    reversedCents: reverseCents,
+    reversedFeeCents: reverseFeeCents,
+    reservationId: reservation.id,
+  };
 }

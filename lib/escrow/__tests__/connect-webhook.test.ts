@@ -21,6 +21,21 @@ vi.mock("@/lib/prisma", () => ({
     },
     escrowReservation: { findUnique: (...a: unknown[]) => mockReservationFindUnique(...a) },
     escrowLedgerEntry: { findUnique: (...a: unknown[]) => mockLedgerEntryFindUnique(...a) },
+    // The reversal posts the payout and its rail fee in ONE transaction, so the
+    // account is restored whole or not at all. This stand-in really ROLLS BACK
+    // the in-memory ledger on a throw — otherwise an "atomicity" test would be
+    // asserting nothing.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const keysBefore = [...ledgerWrites.keys];
+      const insertedBefore = [...ledgerWrites.inserted];
+      try {
+        return await fn({});
+      } catch (err) {
+        ledgerWrites.keys = keysBefore;
+        ledgerWrites.inserted = insertedBefore;
+        throw err;
+      }
+    },
   },
 }));
 
@@ -38,6 +53,7 @@ const ledgerWrites = vi.hoisted(() => ({ keys: [] as string[], inserted: [] as u
 const mockPostLedgerEntry = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/escrow/ledger", () => ({
   postLedgerEntry: (...a: unknown[]) => mockPostLedgerEntry(...a),
+  postLedgerEntryInTx: (_tx: unknown, input: unknown) => mockPostLedgerEntry(input),
 }));
 
 import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
@@ -54,14 +70,43 @@ function escrowTransfer(overrides: Partial<Stripe.Transfer> = {}): Stripe.Transf
   } as unknown as Stripe.Transfer;
 }
 
+/** The `escrow-payout-fee:pay-1` entry, or null for a rail that posts no fee. */
+let feeEntry: { id: string; amountCents: number } | null = null;
+
+/**
+ * Net cents the escrow account has been moved by the entries this run posted:
+ * PAYOUT/PAYOUT_FEE debit (negative), PAYOUT_REVERSAL credits back (positive).
+ * Seeded with the original payout's two debits so "restored whole" is a real
+ * balance assertion (net back to 0), not a count of mock calls.
+ */
+function netCentsAfterReversal(): number {
+  const original = -5_000 + (feeEntry?.amountCents ?? 0);
+  const credited = ledgerWrites.inserted.reduce<number>(
+    (sum, e) => sum + (e as { amountCents: number }).amountCents,
+    0,
+  );
+  return original + credited;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   ledgerWrites.keys = [];
   ledgerWrites.inserted = [];
   mockPaymentFindUnique.mockResolvedValue({ id: "pay-1", payCycleId: "cycle-1" });
   mockReservationFindUnique.mockResolvedValue({ id: "resv-1", escrowAccountId: "acct-1" });
-  // The original PAYOUT entry disburse.ts posted (`escrow-payout:pay-1`).
-  mockLedgerEntryFindUnique.mockResolvedValue({ id: "led-1", amountCents: -5_000 });
+  // The TWO entries disburse.ts's Connect leg actually posts for one payout:
+  // `escrow-payout:pay-1` (5000c) and `escrow-payout-fee:pay-1`
+  // (payoutFeeCents(5000) = 13 + 25 = 38c). Both consume the reservation.
+  feeEntry = { id: "led-fee-1", amountCents: -38 };
+  mockLedgerEntryFindUnique.mockImplementation(
+    async (args: { where: { idempotencyKey: string } }) => {
+      if (args.where.idempotencyKey === "escrow-payout:pay-1") {
+        return { id: "led-1", amountCents: -5_000 };
+      }
+      if (args.where.idempotencyKey === "escrow-payout-fee:pay-1") return feeEntry;
+      return null;
+    },
+  );
   mockPaymentUpdateMany.mockResolvedValue({ count: 1 });
   mockRecordAlert.mockResolvedValue(undefined);
   mockPostLedgerEntry.mockImplementation(async (input: { idempotencyKey: string }) => {
@@ -75,14 +120,14 @@ beforeEach(() => {
 });
 
 describe("handleEscrowConnectTransferReversed", () => {
-  it("posts exactly ONE PAYOUT_REVERSAL for a reversed escrow Connect transfer", async () => {
+  it("posts a PAYOUT_REVERSAL for the payout AND one for its rail fee — the account is restored WHOLE", async () => {
     const result = await handleEscrowConnectTransferReversed(
       escrowTransfer(),
       "transfer.reversed",
     );
 
     expect(result).toEqual({ matched: true, reversed: true });
-    expect(ledgerWrites.inserted).toHaveLength(1);
+    expect(ledgerWrites.inserted).toHaveLength(2);
     expect(ledgerWrites.inserted[0]).toMatchObject({
       escrowAccountId: "acct-1",
       type: "PAYOUT_REVERSAL",
@@ -92,22 +137,103 @@ describe("handleEscrowConnectTransferReversed", () => {
       refType: "PAYOUT_TRANSFER",
       refId: "pay-1",
       reservationId: "resv-1",
+      idempotencyKey: "reversal:led-1",
     });
+    expect(ledgerWrites.inserted[1]).toMatchObject({
+      escrowAccountId: "acct-1",
+      type: "PAYOUT_REVERSAL",
+      amountCents: 38,
+      refType: "PAYOUT_TRANSFER",
+      refId: "pay-1",
+      reservationId: "resv-1",
+      idempotencyKey: "reversal-fee:led-fee-1",
+    });
+    // THE assertion this gap is about: 5000 + 38 out, 5000 + 38 back.
+    expect(netCentsAfterReversal()).toBe(0);
   });
 
-  it("a DUPLICATE delivery of the same event posts NO second reversal", async () => {
+  it("without the fee reversal the account would stay short by exactly the fee (regression pin)", async () => {
+    await handleEscrowConnectTransferReversed(escrowTransfer(), "transfer.reversed");
+    const feeReversals = ledgerWrites.inserted.filter((e) =>
+      String((e as { idempotencyKey: string }).idempotencyKey).startsWith("reversal-fee:"),
+    );
+    expect(feeReversals).toHaveLength(1);
+    expect((feeReversals[0] as { amountCents: number }).amountCents).toBe(38);
+  });
+
+  it("a DUPLICATE delivery of the same event posts NO second reversal — of either entry", async () => {
     await handleEscrowConnectTransferReversed(escrowTransfer(), "transfer.reversed");
     const second = await handleEscrowConnectTransferReversed(
       escrowTransfer(),
       "transfer.reversed",
     );
 
-    // Both deliveries derived the SAME key, so the ledger collapsed the replay.
-    expect(ledgerWrites.inserted).toHaveLength(1);
-    expect(mockPostLedgerEntry).toHaveBeenCalledTimes(2);
-    expect(ledgerWrites.keys).toEqual(["reversal:led-1"]);
+    // Both deliveries derived the SAME keys, so the ledger collapsed the replay.
+    expect(ledgerWrites.inserted).toHaveLength(2);
+    expect(mockPostLedgerEntry).toHaveBeenCalledTimes(4);
+    expect(ledgerWrites.keys).toEqual(["reversal:led-1", "reversal-fee:led-fee-1"]);
+    // A double reversal must not over-credit the account.
+    expect(netCentsAfterReversal()).toBe(0);
     // Still reports "handled" — a replay is a success, not a failure.
     expect(second).toEqual({ matched: true, reversed: true });
+  });
+
+  it("is a clean no-op on the fee half for a rail that posts no fee (Wise / PayPal)", async () => {
+    feeEntry = null;
+
+    const result = await handleEscrowConnectTransferReversed(
+      escrowTransfer(),
+      "transfer.reversed",
+    );
+
+    expect(result).toEqual({ matched: true, reversed: true });
+    expect(ledgerWrites.inserted).toHaveLength(1);
+    expect(ledgerWrites.keys).toEqual(["reversal:led-1"]);
+    expect(netCentsAfterReversal()).toBe(0);
+    // A missing fee entry is a normal rail shape, NOT a failure: the handler's
+    // usual informational reversal alert fires, but nothing CRITICAL.
+    expect(mockRecordAlert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL" }),
+    );
+  });
+
+  it("heals a payout reversed BEFORE this fix: the payout reversal replays, the missing fee reversal posts", async () => {
+    // Simulate history: `reversal:led-1` already exists, `reversal-fee:` does not.
+    ledgerWrites.keys.push("reversal:led-1");
+
+    await handleEscrowConnectTransferReversed(escrowTransfer(), "transfer.reversed");
+
+    expect(ledgerWrites.keys).toEqual(["reversal:led-1", "reversal-fee:led-fee-1"]);
+    expect(ledgerWrites.inserted).toHaveLength(1);
+    expect(ledgerWrites.inserted[0]).toMatchObject({
+      amountCents: 38,
+      idempotencyKey: "reversal-fee:led-fee-1",
+    });
+  });
+
+  it("is ATOMIC: a failing fee reversal rolls back the payout reversal and leaves the Payment untouched", async () => {
+    mockPostLedgerEntry.mockImplementation(async (input: { idempotencyKey: string }) => {
+      if (input.idempotencyKey.startsWith("reversal-fee:")) {
+        throw new Error("reservation reversal exceeds consumed");
+      }
+      ledgerWrites.keys.push(input.idempotencyKey);
+      ledgerWrites.inserted.push(input);
+      return { entry: {}, account: {}, duplicate: false };
+    });
+
+    const result = await handleEscrowConnectTransferReversed(
+      escrowTransfer(),
+      "transfer.reversed",
+    );
+
+    expect(result).toEqual({ matched: true, reversed: false });
+    // Neither entry survived — a partial reversal is worse than none.
+    expect(ledgerWrites.inserted).toHaveLength(0);
+    expect(ledgerWrites.keys).toEqual([]);
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL" }),
+    );
   });
 
   it("keys the reversal off the ORIGINAL payout entry, so the key is stable across deliveries", async () => {
@@ -116,6 +242,14 @@ describe("handleEscrowConnectTransferReversed", () => {
     expect(mockLedgerEntryFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { idempotencyKey: "escrow-payout:pay-1" } }),
     );
+    // The fee reversal is keyed off the FEE entry's own id, by the same rule —
+    // distinct cuids under distinct prefixes, so the two can never collide.
+    expect(mockLedgerEntryFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { idempotencyKey: "escrow-payout-fee:pay-1" } }),
+    );
+    expect(ledgerWrites.inserted[1]).toMatchObject({
+      idempotencyKey: "reversal-fee:led-fee-1",
+    });
   });
 
   it("marks the Payment FAILED (not PENDING) — the deterministic transfer idempotency key makes an auto-retry a no-op", async () => {

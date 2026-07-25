@@ -196,7 +196,14 @@ beforeEach(() => {
   // Default: no PAYOUT has ever been ledgered for the candidate — the normal
   // first-dispatch case, so the double-send guard is a no-op.
   mockLedgerEntryFindUnique.mockResolvedValue(null);
-  mockTransaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({}));
+  // The tx handle must expose the models used INSIDE a transaction — the Wise
+  // pre-fund persist writes Payment + PaymentTransaction together.
+  mockTransaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+    fn({
+      payment: { update: (...a: unknown[]) => mockPaymentUpdate(...a) },
+      paymentTransaction: { upsert: (...a: unknown[]) => mockPaymentTransactionUpsert(...a) },
+    }),
+  );
   mockRecordAlert.mockResolvedValue(undefined);
   mockPostLedgerEntry.mockResolvedValue({ entry: {}, account: {}, duplicate: false });
   mockPostLedgerEntryInTx.mockResolvedValue({ entry: {}, account: {}, duplicate: false });
@@ -384,6 +391,7 @@ describe("disburseEscrowCycle — Wise leg (repointed to Ripple's platform crede
     expect(mockSendWise).toHaveBeenCalledWith(
       { token: "tok", profileId: 42, live: true },
       expect.objectContaining({ recipientEmail: "creator@example.com", amount: 50 }),
+      expect.objectContaining({ onTransferCreated: expect.any(Function) }),
     );
     expect(mockPostLedgerEntryInTx).toHaveBeenCalledWith(
       expect.anything(),
@@ -465,6 +473,180 @@ describe("disburseEscrowCycle — Wise leg (repointed to Ripple's platform crede
 
     expect(result.legs[0]).toMatchObject({ paidCount: 1 });
     expect(mockPaymentUpdate).not.toHaveBeenCalled(); // already frozen; no re-write
+  });
+});
+
+/**
+ * Gap 2, first half — this was the ONLY Wise send in the repo that passed no
+ * `onTransferCreated` hook, so a kill in the ~40s create->fund window left a
+ * SENT row with no provider id anywhere and lib/escrow/wise-reconcile.ts had
+ * nothing to poll.
+ */
+describe("disburseEscrowCycle — Wise leg persists the transferId BEFORE funding", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-w1", amount: 50 })]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      {
+        creatorId: "creator-1",
+        method: "WISE",
+        details: JSON.stringify({ wiseEmail: "creator@example.com" }),
+      },
+    ]);
+    mockCheckWise.mockResolvedValue({ ok: true, availableCents: 1_000_000 });
+  });
+
+  /** Drives the REAL hook the router passed, exactly as the Wise client does. */
+  async function driveHook(transferId: number, env: "SANDBOX" | "LIVE" = "LIVE"): Promise<void> {
+    const opts = mockSendWise.mock.calls[0]![2] as {
+      onTransferCreated?: (id: number, e: string) => Promise<void>;
+    };
+    await opts.onTransferCreated!(transferId, env);
+  }
+
+  it("passes an onTransferCreated hook that writes the id to BOTH the Payment and its PaymentTransaction", async () => {
+    mockSendWise.mockImplementation(
+      async (
+        _creds: unknown,
+        _input: unknown,
+        opts: { onTransferCreated?: (id: number, e: string) => Promise<void> },
+      ) => {
+        // Real client order: create -> persist -> fund.
+        await opts.onTransferCreated!(4242, "LIVE");
+        return { ok: true, transferId: 4242, fundingOutcome: "COMPLETED" };
+      },
+    );
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockPaymentUpdate).toHaveBeenCalledWith({
+      where: { id: "pay-w1" },
+      data: { providerPayoutId: "4242", providerEnvironment: "LIVE" },
+    });
+    expect(mockPaymentTransactionUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { paymentId: "pay-w1" },
+        create: expect.objectContaining({
+          provider: "WISE",
+          providerPayoutId: "4242",
+          providerEnvironment: "LIVE",
+        }),
+        update: expect.objectContaining({ providerPayoutId: "4242" }),
+      }),
+    );
+  });
+
+  it("persists BEFORE the ledger debit — the id is durable even if funding never resolves", async () => {
+    const order: string[] = [];
+    // payment.update is ALSO used to freeze the recipient fingerprint, so match
+    // on the payload rather than the call count.
+    mockPaymentUpdate.mockImplementation(async (args: { data?: Record<string, unknown> }) => {
+      if (args?.data && "providerPayoutId" in args.data) order.push("persist");
+      return {};
+    });
+    mockPostLedgerEntryInTx.mockImplementation(async () => {
+      order.push("ledger");
+      return { entry: {}, account: {}, duplicate: false };
+    });
+    mockSendWise.mockImplementation(
+      async (
+        _c: unknown,
+        _i: unknown,
+        opts: { onTransferCreated?: (id: number, e: string) => Promise<void> },
+      ) => {
+        await opts.onTransferCreated!(4242, "LIVE");
+        return { ok: true, transferId: 4242, fundingOutcome: "COMPLETED" };
+      },
+    );
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(order).toEqual(["persist", "ledger"]);
+  });
+
+  it("stamps the SANDBOX environment the client reports, never a hardcoded LIVE", async () => {
+    mockSendWise.mockResolvedValue({ ok: true, transferId: 7, fundingOutcome: "COMPLETED" });
+    await disburseEscrowCycle("cycle-1");
+    await driveHook(7, "SANDBOX");
+
+    expect(mockPaymentUpdate).toHaveBeenCalledWith({
+      where: { id: "pay-w1" },
+      data: { providerPayoutId: "7", providerEnvironment: "SANDBOX" },
+    });
+  });
+
+  it("AMBIGUOUS outcome: persists the transferId the client handed back, so the reconciler has something to poll", async () => {
+    mockSendWise.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "AMBIGUOUS",
+      transferId: 555,
+      providerEnvironment: "LIVE",
+      error: "timeout",
+    });
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ failedCount: 1, paidCount: 0 });
+    expect(mockPaymentUpdate).toHaveBeenCalledWith({
+      where: { id: "pay-w1" },
+      data: { providerPayoutId: "555", providerEnvironment: "LIVE" },
+    });
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({ transferId: 555, transferIdPersisted: true }),
+      }),
+    );
+    // Still no ledger entry — an unknown outcome is never ledgered.
+    expect(mockPostLedgerEntryInTx).not.toHaveBeenCalled();
+  });
+
+  it("AMBIGUOUS with a FAILING persist: never throws, and the alert says the id could not be saved", async () => {
+    mockSendWise.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "AMBIGUOUS",
+      transferId: 556,
+      error: "timeout",
+    });
+    // Fail the write INSIDE the persist transaction (the fingerprint freeze
+    // uses payment.update too, so failing that would change the path taken).
+    mockPaymentTransactionUpsert.mockRejectedValue(new Error("db down"));
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ failedCount: 1 });
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("could NOT be persisted"),
+        context: expect.objectContaining({ transferIdPersisted: false }),
+      }),
+    );
+  });
+
+  it("AMBIGUOUS with NO transferId at all: says so explicitly rather than implying the row is pollable", async () => {
+    mockSendWise.mockResolvedValue({ ok: false, fundingOutcome: "AMBIGUOUS", error: "timeout" });
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockPaymentUpdate).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ providerPayoutId: expect.anything() }) }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("NO Wise transferId was returned"),
+        context: expect.objectContaining({ transferId: null, transferIdPersisted: false }),
+      }),
+    );
+  });
+
+  it("a definitive REJECTED persists nothing — money never left, so there is no transfer to reconcile", async () => {
+    mockSendWise.mockResolvedValue({
+      ok: false,
+      fundingOutcome: "REJECTED",
+      error: "insufficient_funds",
+    });
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockPaymentTransactionUpsert).not.toHaveBeenCalled();
   });
 });
 

@@ -43,17 +43,22 @@
  *      (lib/escrow/ledger.ts, which internally delegates to
  *      `consumeEscrowReservationInTx`) — this file never calls any
  *      standalone reservation-consuming primitive directly.
- *   6. The payout LAUNCH GATE (lib/payout/launch-gate.ts) is enforced at the
- *      POINT OF DISPATCH, not only at the route edge. It used to be consulted
- *      ONLY by the Wise/config routes, so this router — reached every 4 minutes
- *      by worker/escrow-disburse.ts over OPEN reservations — never asked it at
- *      all. That is a landmine regardless of which way the gate currently votes:
- *      an operator flipping the allowlist to a canary list DURING an incident
- *      would have kept seeing this tick pay brands the gate had just stopped
- *      authorizing. A blocked rail is a clean SKIP (a `LAUNCH_BLOCKED` leg
- *      hold), never a throw, so it cannot abort the other reservations in the
- *      same tick, and the reservation is left OPEN so a later tick pays the
- *      moment the gate re-opens.
+ *   6. The payout LAUNCH GATE (lib/payout/launch-gate.ts) is consulted by the
+ *      PAYPAL leg ONLY. `dispatchPayPalLeg` calls `resolveLaunchGateBlock`
+ *      before any credential read or provider call; `dispatchConnectLeg`,
+ *      `dispatchWiseLeg` and `partitionByRail` never call it and never have.
+ *      This asymmetry is DELIBERATE, not an oversight: the owner has ruled that
+ *      the Wise and Connect rails ship UNCAPPED and UNGATED, so for those two
+ *      the launch gate is vestigial — do not "restore symmetry" by extending it
+ *      to them. Where the gate does run, a block is a clean SKIP (a
+ *      `LAUNCH_BLOCKED` leg hold), never a throw, so it cannot abort the other
+ *      reservations in the same tick, and the reservation is left OPEN so a
+ *      later tick pays the moment the gate re-opens.
+ *
+ *      (This slot previously claimed the gate was "enforced at the POINT OF
+ *      DISPATCH" for the router as a whole. That was false for two of three
+ *      rails. A wrong invariant in a money-path header is worse than none —
+ *      the next reader trusts it — so it is corrected rather than deleted.)
  *
  * This router does NOT gate on `User.escrowEnabled` / the escrow allowlist
  * itself — it only ever runs against a PayCycle that already has an OPEN
@@ -76,6 +81,7 @@ import { computePayoutDestinationDigest } from "@/lib/escrow/cycle-close";
 import {
   sendWisePayoutWithCredentials,
   type WiseCredentials,
+  type WiseProviderEnvironment,
 } from "@/lib/payout/wise-payouts";
 import {
   sendPayPalPayoutWithCredentials,
@@ -647,6 +653,56 @@ async function upsertPaymentTransaction(params: {
   });
 }
 
+/**
+ * Persists a Wise transferId on BOTH the Payment and its PaymentTransaction,
+ * atomically — the escrow twin of the hook `lib/payout/wise-batch.ts` and the
+ * manual Wise route already pass.
+ *
+ * Why both rows: the reconcilers and webhook backstops do not agree on where to
+ * look. `lib/escrow/wise-reconcile.ts` joins through `transaction`, the
+ * brand-scoped track backstop joins on `Payment.providerPayoutId`. Writing one
+ * and not the other leaves a transfer visible to only half of them.
+ *
+ * Called from `onTransferCreated`, i.e. BEFORE funding. The ~40s create->fund
+ * window used to be the escrow Wise leg's blind spot: this was the ONLY Wise
+ * send in the repo that passed no hook, so a worker kill in that window left a
+ * SENT row with NO provider id anywhere — real money in flight that no
+ * reconciler could ever join back to. Transfer creation is idempotent on a
+ * customerTransactionId derived deterministically from the paymentId, so
+ * persisting early can never cause a double send.
+ */
+async function persistWiseTransferId(
+  paymentId: string,
+  transferId: number,
+  environment: WiseProviderEnvironment,
+): Promise<void> {
+  const idStr = String(transferId);
+  await prisma.$transaction(async (db) => {
+    await db.payment.update({
+      where: { id: paymentId },
+      data: { providerPayoutId: idStr, providerEnvironment: environment },
+    });
+    await db.paymentTransaction.upsert({
+      where: { paymentId },
+      create: {
+        paymentId,
+        provider: "WISE",
+        providerPayoutId: idStr,
+        providerStatus: "CREATED",
+        providerEnvironment: environment,
+        currency: "USD",
+        responsePayload: { transferId } as unknown as object,
+      },
+      update: {
+        providerPayoutId: idStr,
+        providerStatus: "CREATED",
+        providerEnvironment: environment,
+        currency: "USD",
+      },
+    });
+  });
+}
+
 // ─── Leg dispatchers ─────────────────────────────────────────────────────
 
 /** Result of the locked balance+headroom decision, common to every rail. */
@@ -968,13 +1024,27 @@ async function dispatchWiseLeg(
       continue;
     }
 
-    const result = await sendWisePayoutWithCredentials(creds, {
-      paymentId: c.id,
-      recipientEmail: c.wiseEmail,
-      recipientName: c.recipientName,
-      amount: c.amountCents / 100,
-      currency: "USD",
-    });
+    const result = await sendWisePayoutWithCredentials(
+      creds,
+      {
+        paymentId: c.id,
+        recipientEmail: c.wiseEmail,
+        recipientName: c.recipientName,
+        amount: c.amountCents / 100,
+        currency: "USD",
+      },
+      {
+        // Persist the transferId the INSTANT Wise creates it, BEFORE funding.
+        // Every other Wise call site in the repo passes this; this one did not,
+        // which is what made an escrow Wise send the only one that could strand
+        // real money with no provider id to reconcile against. A THROW here
+        // makes the client skip funding and return the transferId on the
+        // failure — the AMBIGUOUS branch below persists it as a second chance.
+        onTransferCreated: async (transferId, environment) => {
+          await persistWiseTransferId(c.id, transferId, environment);
+        },
+      },
+    );
 
     if (result.ok) {
       await upsertPaymentTransaction({
@@ -1005,14 +1075,42 @@ async function dispatchWiseLeg(
     // no transferId at all) is "money never left".
     failedCount += 1;
     if (result.fundingOutcome === "AMBIGUOUS" || result.transferId != null) {
+      // SECOND chance to make the row reconcilable. The pre-fund hook above is
+      // the primary persist, but it can itself throw (that is exactly why the
+      // client hands the transferId back on the failure result), and a
+      // `haltedBeforeFund` result arrives the same way. Without this, the id
+      // Wise just handed us was dropped into an alert context and the row went
+      // to the reconciler with nothing to poll.
+      let persistError: string | null = null;
+      if (result.transferId != null) {
+        try {
+          await persistWiseTransferId(
+            c.id,
+            result.transferId,
+            result.providerEnvironment ?? "SANDBOX",
+          );
+        } catch (err: unknown) {
+          persistError = err instanceof Error ? err.message : "unknown persist error";
+        }
+      }
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
         code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-        message: `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) has an INDETERMINATE outcome (${result.error ?? "unknown"}). Left SENT for reconciliation — no ledger entry posted yet.`,
+        message:
+          `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) has an INDETERMINATE outcome (${result.error ?? "unknown"}). Left SENT for reconciliation — no ledger entry posted yet.` +
+          (result.transferId == null
+            ? " NO Wise transferId was returned, so this row cannot be polled by id — see wise-reconcile.ts's stranded-row handling."
+            : persistError !== null
+              ? ` The transferId ${result.transferId} could NOT be persisted (${persistError}) — reconcile by hand.`
+              : ` Wise transferId ${result.transferId} persisted for the reconciler.`),
         entityType: "payment",
         entityId: c.id,
-        context: { payCycleId, transferId: result.transferId ?? null },
+        context: {
+          payCycleId,
+          transferId: result.transferId ?? null,
+          transferIdPersisted: result.transferId != null && persistError === null,
+        },
       });
       continue;
     }
