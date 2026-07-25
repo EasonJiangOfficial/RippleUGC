@@ -37,6 +37,7 @@ import {
   decideDeadStateUpdate,
   recordRecoveryAttempt,
   THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED,
+  THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS,
   type DeadStateSnapshot,
 } from "@/lib/inspiration/thumbnail-dead-state";
 import type { RecoveryAttemptOutcome } from "@/lib/inspiration/heal-thumbnail";
@@ -49,6 +50,7 @@ const ALIVE: DeadStateSnapshot = {
   thumbnailDeadAt: null,
   thumbnailDeadReason: null,
   thumbnailDeadConfirmedCount: 0,
+  thumbnailDeadLastAttemptAt: null,
 };
 
 const CONFIRMED_GONE: RecoveryAttemptOutcome = {
@@ -72,18 +74,90 @@ describe("decideDeadStateUpdate — pure decision logic", () => {
     expect(update.thumbnailDeadConfirmedCount).toBe(1);
   });
 
-  it(`exactly ${THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED} CONSECUTIVE confirmed-gone signals marks the row dead`, () => {
+  it(`exactly ${THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED} CONSECUTIVE confirmed-gone signals, properly SPACED in time, marks the row dead`, () => {
     let snapshot: DeadStateSnapshot = ALIVE;
-    const now = new Date("2026-07-24T12:00:00.000Z");
+    let now = new Date("2026-07-24T12:00:00.000Z");
+    // Each attempt lands just past the spacing guard so it actually counts —
+    // this is the "3 SEPARATE occasions" happy path.
+    const STEP_MS = THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS + 60_000;
     for (let i = 1; i < THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED; i++) {
       const update = decideDeadStateUpdate(snapshot, CONFIRMED_GONE, now);
       expect(update.thumbnailDeadAt).toBeNull(); // not yet at threshold
       snapshot = update;
+      now = new Date(now.getTime() + STEP_MS);
     }
     const final = decideDeadStateUpdate(snapshot, CONFIRMED_GONE, now);
     expect(final.thumbnailDeadAt).toEqual(now);
     expect(final.thumbnailDeadReason).toBe("instagram-status-false");
     expect(final.thumbnailDeadConfirmedCount).toBe(THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED);
+  });
+
+  describe("time-separation guard — THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS", () => {
+    it("a second confirmed-gone signal arriving BEFORE the spacing window elapses does not advance the streak", () => {
+      const t0 = new Date("2026-07-24T12:00:00.000Z");
+      const afterFirst = decideDeadStateUpdate(ALIVE, CONFIRMED_GONE, t0);
+      expect(afterFirst.thumbnailDeadConfirmedCount).toBe(1);
+      expect(afterFirst.thumbnailDeadLastAttemptAt).toEqual(t0);
+
+      // One millisecond short of the guard — must NOT count.
+      const tooSoon = new Date(
+        t0.getTime() + THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS - 1,
+      );
+      const afterSecond = decideDeadStateUpdate(afterFirst, CONFIRMED_GONE, tooSoon);
+
+      expect(afterSecond.thumbnailDeadConfirmedCount).toBe(1); // unchanged
+      expect(afterSecond.thumbnailDeadLastAttemptAt).toEqual(t0); // unchanged
+      expect(afterSecond.thumbnailDeadAt).toBeNull();
+      expect(afterSecond.changed).toBe(false);
+    });
+
+    it("a confirmed-gone signal arriving EXACTLY at the spacing boundary DOES advance the streak (not off-by-one)", () => {
+      const t0 = new Date("2026-07-24T12:00:00.000Z");
+      const afterFirst = decideDeadStateUpdate(ALIVE, CONFIRMED_GONE, t0);
+
+      const atBoundary = new Date(
+        t0.getTime() + THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS,
+      );
+      const afterSecond = decideDeadStateUpdate(afterFirst, CONFIRMED_GONE, atBoundary);
+
+      expect(afterSecond.thumbnailDeadConfirmedCount).toBe(2);
+      expect(afterSecond.thumbnailDeadLastAttemptAt).toEqual(atBoundary);
+      expect(afterSecond.changed).toBe(true);
+    });
+
+    it("repeated confirmed-gone signals inside the SAME instant (a cron misfiring, or a manual re-run in a tight loop) NEVER reach the threshold no matter how many times it runs", () => {
+      let snapshot: DeadStateSnapshot = ALIVE;
+      const now = new Date("2026-07-24T12:00:00.000Z");
+      // Simulate 50 rapid-fire "separate invocations" that are NOT separated
+      // in real time — e.g. a misconfigured cron with no gate, or someone
+      // running the backfill script in a shell loop.
+      for (let i = 0; i < 50; i++) {
+        snapshot = decideDeadStateUpdate(snapshot, CONFIRMED_GONE, now);
+      }
+      expect(snapshot.thumbnailDeadConfirmedCount).toBe(1); // only the FIRST ever counted
+      expect(snapshot.thumbnailDeadAt).toBeNull();
+    });
+
+    it("the guard does not block the FIRST confirmed-gone signal of a fresh streak (thumbnailDeadLastAttemptAt null)", () => {
+      expect(ALIVE.thumbnailDeadLastAttemptAt).toBeNull();
+      const update = decideDeadStateUpdate(ALIVE, CONFIRMED_GONE, new Date());
+      expect(update.thumbnailDeadConfirmedCount).toBe(1);
+      expect(update.changed).toBe(true);
+    });
+
+    it("a healed signal resets thumbnailDeadLastAttemptAt, so the NEXT streak's first confirmation is not blocked by an old timestamp", () => {
+      const t0 = new Date("2026-07-24T12:00:00.000Z");
+      const afterFirst = decideDeadStateUpdate(ALIVE, CONFIRMED_GONE, t0);
+      const afterHeal = decideDeadStateUpdate(afterFirst, HEALED, t0);
+      expect(afterHeal.thumbnailDeadLastAttemptAt).toBeNull();
+
+      // One millisecond later — would have been "too soon" against t0, but
+      // the streak reset means there is no "last attempt" to compare against.
+      const justAfter = new Date(t0.getTime() + 1);
+      const freshStreak = decideDeadStateUpdate(afterHeal, CONFIRMED_GONE, justAfter);
+      expect(freshStreak.thumbnailDeadConfirmedCount).toBe(1);
+      expect(freshStreak.changed).toBe(true);
+    });
   });
 
   it("an indeterminate (transient) result resets the confirmation streak to 0 without marking anything", () => {
@@ -128,6 +202,7 @@ describe("decideDeadStateUpdate — pure decision logic", () => {
       thumbnailDeadAt: new Date("2026-06-01T00:00:00.000Z"),
       thumbnailDeadReason: "instagram-status-false",
       thumbnailDeadConfirmedCount: THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED,
+      thumbnailDeadLastAttemptAt: new Date("2026-06-01T00:00:00.000Z"),
     };
 
     const update = decideDeadStateUpdate(dead, HEALED);
@@ -135,6 +210,7 @@ describe("decideDeadStateUpdate — pure decision logic", () => {
     expect(update.thumbnailDeadAt).toBeNull();
     expect(update.thumbnailDeadReason).toBeNull();
     expect(update.thumbnailDeadConfirmedCount).toBe(0);
+    expect(update.thumbnailDeadLastAttemptAt).toBeNull();
     expect(update.changed).toBe(true);
   });
 
@@ -143,12 +219,14 @@ describe("decideDeadStateUpdate — pure decision logic", () => {
       thumbnailDeadAt: new Date("2026-06-01T00:00:00.000Z"),
       thumbnailDeadReason: "instagram-status-false",
       thumbnailDeadConfirmedCount: THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED,
+      thumbnailDeadLastAttemptAt: new Date("2026-06-01T00:00:00.000Z"),
     };
 
     const update = decideDeadStateUpdate(dead, INDETERMINATE);
 
     expect(update.thumbnailDeadAt).toEqual(dead.thumbnailDeadAt);
     expect(update.thumbnailDeadConfirmedCount).toBe(0); // streak still resets
+    expect(update.thumbnailDeadLastAttemptAt).toBeNull(); // guard timer resets too
   });
 
   it("an already-dead row keeps its ORIGINAL thumbnailDeadAt timestamp on further confirmations (but refreshes the reason)", () => {
@@ -156,6 +234,9 @@ describe("decideDeadStateUpdate — pure decision logic", () => {
       thumbnailDeadAt: new Date("2026-06-01T00:00:00.000Z"),
       thumbnailDeadReason: "old-reason",
       thumbnailDeadConfirmedCount: THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED,
+      // Far enough in the past that the spacing guard doesn't interfere with
+      // this test's own concern (the timestamp/reason-refresh behavior).
+      thumbnailDeadLastAttemptAt: new Date("2026-01-01T00:00:00.000Z"),
     };
     const laterConfirmation: RecoveryAttemptOutcome = {
       kind: "confirmed-gone",
@@ -184,6 +265,9 @@ describe("recordRecoveryAttempt — best-effort DB wiring", () => {
       thumbnailDeadAt: null,
       thumbnailDeadReason: null,
       thumbnailDeadConfirmedCount: THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED - 1,
+      // Far enough in the past that the spacing guard doesn't block this
+      // confirmation — this test is about the threshold crossing, not the guard.
+      thumbnailDeadLastAttemptAt: new Date("2026-01-01T00:00:00.000Z"),
     });
 
     await recordRecoveryAttempt("tv1", "TREND_VIDEO", CONFIRMED_GONE);
@@ -209,6 +293,7 @@ describe("recordRecoveryAttempt — best-effort DB wiring", () => {
       thumbnailDeadAt: null,
       thumbnailDeadReason: null,
       thumbnailDeadConfirmedCount: 0,
+      thumbnailDeadLastAttemptAt: null,
     });
 
     await recordRecoveryAttempt("pcv1", "PUBLIC_CREATOR_VIDEO", CONFIRMED_GONE);
@@ -229,6 +314,7 @@ describe("recordRecoveryAttempt — best-effort DB wiring", () => {
       thumbnailDeadAt: null,
       thumbnailDeadReason: null,
       thumbnailDeadConfirmedCount: 0,
+      thumbnailDeadLastAttemptAt: null,
     });
 
     await recordRecoveryAttempt("ev1", "TRENDING_FORMAT_EXAMPLE", CONFIRMED_GONE);
@@ -264,6 +350,7 @@ describe("recordRecoveryAttempt — best-effort DB wiring", () => {
       thumbnailDeadAt: null,
       thumbnailDeadReason: null,
       thumbnailDeadConfirmedCount: 0,
+      thumbnailDeadLastAttemptAt: null,
     });
 
     await recordRecoveryAttempt("tv1", "TREND_VIDEO", INDETERMINATE);
@@ -295,6 +382,7 @@ describe("recordRecoveryAttempt — best-effort DB wiring", () => {
       thumbnailDeadAt: new Date("2026-06-01T00:00:00.000Z"),
       thumbnailDeadReason: "instagram-status-false",
       thumbnailDeadConfirmedCount: THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED,
+      thumbnailDeadLastAttemptAt: new Date("2026-06-01T00:00:00.000Z"),
     });
 
     await recordRecoveryAttempt("tv1", "TREND_VIDEO", HEALED);
@@ -306,6 +394,7 @@ describe("recordRecoveryAttempt — best-effort DB wiring", () => {
           thumbnailDeadAt: null,
           thumbnailDeadReason: null,
           thumbnailDeadConfirmedCount: 0,
+          thumbnailDeadLastAttemptAt: null,
         },
       }),
     );

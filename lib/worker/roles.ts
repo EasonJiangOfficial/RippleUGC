@@ -5,8 +5,16 @@
  *
  * `worker/index.ts` runs the FULL worker: 19 BullMQ workers + 38 crons. On
  * Railway the same `railway.toml` start command boots that file on every
- * service that does NOT set `WORKER_ROLE=portfolio` (Scheduler-Poster,
- * Inspiration-Scraper, prepost-warmup), so all three run the entire worker.
+ * service that does NOT set `WORKER_ROLE=portfolio`. Today that is exactly
+ * two services — Scheduler-Poster (`WORKER_ROLES=publish,housekeeping,
+ * warmup`) and Inspiration-Scraper (`WORKER_ROLES=scrape,enrich`) — so both
+ * run the entire worker file, gated down to their own role subset by
+ * `parseWorkerRoles` below. (STALE PRIOR STATE, corrected 2026-07-24: this
+ * doc used to also name a third `prepost-warmup` service — that service no
+ * longer exists and had already been removed by the time this was fixed; a
+ * stale reference here caused a false outage diagnosis earlier this
+ * session. Verify against Railway's actual service list — this comment,
+ * not just runtime code — if the two names above ever look wrong.)
  *
  * `WORKER_ROLES` (plural, comma-list) lets an operator assign each service a
  * SUBSET of roles, gating REGISTRATION (construction) of the matching worker /

@@ -1826,6 +1826,9 @@ model PublicCreatorVideo {
   /// does thumbnailDeadAt actually get stamped — see that module's docstring
   /// for why a single failure must never be enough.
   thumbnailDeadConfirmedCount Int                     @default(0)
+  /// Time-separation guard for thumbnailDeadConfirmedCount — see
+  /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
+  thumbnailDeadLastAttemptAt DateTime?
   mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
   postUrl               String                       @db.Text // direct link to the post
   /// ─── Lazy playback mirror (see lib/inspiration/video-mirror.ts) ──────────
@@ -2141,6 +2144,9 @@ model TrendingFormatExampleVideo {
   /// Consecutive confirmed-gone recovery attempts — see
   /// TrendVideo.thumbnailDeadConfirmedCount for the full rationale.
   thumbnailDeadConfirmedCount Int                    @default(0)
+  /// Time-separation guard for thumbnailDeadConfirmedCount — see
+  /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
+  thumbnailDeadLastAttemptAt DateTime?
   /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
   /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
   /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
@@ -2221,6 +2227,23 @@ model TrendVideo {
   /// once this reaches THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED does
   /// thumbnailDeadAt actually get stamped.
   thumbnailDeadConfirmedCount Int                    @default(0)
+  /// Timestamp of the last COUNTED confirmed-gone recovery attempt within the
+  /// CURRENT confirmation streak (i.e. since thumbnailDeadConfirmedCount last
+  /// reset to 0 via a healed/indeterminate signal). NULL at the start of a
+  /// fresh streak (the guard does not apply to the first confirmed-gone
+  /// signal after a reset) and reset back to NULL whenever the streak itself
+  /// resets.
+  ///
+  /// Enforces separation IN TIME between confirmations — not merely separate
+  /// invocations of the backfill: a confirmed-gone signal arriving less than
+  /// THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS after this timestamp does NOT
+  /// advance thumbnailDeadConfirmedCount (see decideDeadStateUpdate). Without
+  /// this, the confirmation cron (or a manually re-run backfill script)
+  /// firing 3 times in quick succession could confirm a multi-hour transient
+  /// outage as PERMANENT death — defeating the entire point of requiring
+  /// multiple SEPARATE recovery attempts (see
+  /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED's own doc comment).
+  thumbnailDeadLastAttemptAt DateTime?
   mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
   /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the

@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 46 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 47 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -178,7 +178,13 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // 45 -> 46: Pay stack 3 added the "maturity-settlement-sweep" daily cron
     // ("20 5 * * *", gated on roles.has("housekeeping")) to schedule
     // sweepMaturitySettlements().
-    expect(cronLineIdxs.length).toBe(46);
+    // 46 -> 47: wired the "thumbnail-dead-confirmation" cron
+    // ("0 */6 * * *", gated on roles.has("housekeeping")) so
+    // scripts/backfill-mirror-thumbnails.ts's callable core actually runs —
+    // previously nothing in the repo ever triggered it, so
+    // thumbnailDeadConfirmedCount never advanced and no row was ever marked
+    // dead.
+    expect(cronLineIdxs.length).toBe(47);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
@@ -203,6 +209,65 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
         gated,
         `worker/index.ts:${idx + 1} — cron.schedule( site has no roles.has(...)/publishActive gate on its own line or within ${LOOKBACK} preceding lines`,
       ).toBe(true);
+    }
+  });
+});
+
+// ─── 2b. thumbnail-dead-confirmation cron — registered under housekeeping,  ──
+//         and under housekeeping ONLY ────────────────────────────────────────
+//
+// The generic check above only proves SOME role gates each cron.schedule(
+// site — not that it's the CORRECT role. This is the class of gap Unit 1's
+// brief called out by name ("a job assigned to a role no service owns
+// silently never runs"), so this cron gets its own dedicated, name-anchored
+// assertion rather than relying on the generic scan alone.
+describe("worker/index.ts — thumbnail-dead-confirmation cron is gated on housekeeping, and ONLY housekeeping", () => {
+  // Anchored on the cron-lock NAME (unique, stable) rather than a line
+  // number so this survives unrelated reordering elsewhere in the file.
+  const nameRe = /safeWithCronLock\("thumbnail-dead-confirmation"/;
+
+  it("the cron-lock name appears exactly once in worker/index.ts", () => {
+    const matches = src.match(new RegExp(nameRe.source, "g")) ?? [];
+    expect(matches.length).toBe(1);
+  });
+
+  it("its registration line and the immediately preceding `if (roles.has(...))` are gated on housekeeping — and no other role token appears in either", () => {
+    const lockLineIdx = lines.findIndex((l) => nameRe.test(l));
+    expect(lockLineIdx, "could not find the thumbnail-dead-confirmation cron-lock line").toBeGreaterThanOrEqual(0);
+
+    // Walk upward to the `cron.schedule(` site that owns this lock call,
+    // then confirm ITS line carries the housekeeping gate (inline, per this
+    // cron's actual registration style: `if (roles.has("housekeeping")) cron.schedule(...)`).
+    let scheduleLineIdx = -1;
+    for (let i = lockLineIdx; i >= Math.max(0, lockLineIdx - 10); i--) {
+      if (/cron\.schedule\(/.test(lines[i])) {
+        scheduleLineIdx = i;
+        break;
+      }
+    }
+    expect(scheduleLineIdx, "could not find the owning cron.schedule( site above the lock call").toBeGreaterThanOrEqual(0);
+
+    const scheduleLine = lines[scheduleLineIdx];
+    expect(scheduleLine).toContain('roles.has("housekeeping")');
+
+    for (const otherRole of EVERY_ROLE) {
+      if (otherRole === "housekeeping") continue;
+      expect(
+        scheduleLine.includes(`roles.has("${otherRole}")`),
+        `thumbnail-dead-confirmation's cron.schedule( line references the WRONG role token roles.has("${otherRole}") — got: ${JSON.stringify(scheduleLine)}`,
+      ).toBe(false);
+    }
+  });
+
+  it("the registration-confirmation console.log line is also gated on housekeeping only", () => {
+    const logLineIdx = lines.findIndex((l) =>
+      l.includes('console.log("[thumbnail-dead-confirmation] cron registered'),
+    );
+    expect(logLineIdx).toBeGreaterThanOrEqual(0);
+    expect(lines[logLineIdx]).toContain('roles.has("housekeeping")');
+    for (const otherRole of EVERY_ROLE) {
+      if (otherRole === "housekeeping") continue;
+      expect(lines[logLineIdx].includes(`roles.has("${otherRole}")`)).toBe(false);
     }
   });
 });
