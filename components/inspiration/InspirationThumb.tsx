@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
 import { cn } from "@/lib/utils";
@@ -34,6 +34,17 @@ type ThumbState = "loading" | "loaded" | "unavailable";
  * media independently of the thumbnail, so a missing preview says nothing
  * about whether the video is watchable. Do not reword this to imply the
  * video is gone.
+ *
+ * ONLOAD RACE — the reason this file has a `useLayoutEffect`: `onLoad` only
+ * fires for a load that COMPLETES after React attaches the listener. A cached
+ * image (or one the CDN answers fast enough) can already have
+ * `img.complete === true` at the moment the <img> mounts — for a browser
+ * that's not a corner case, it's routine on any grid with 2+ concurrent
+ * thumbnail requests. When that happens `onLoad` never fires again and the
+ * tile is stuck on the shimmer forever, even though the image genuinely
+ * loaded. The layout effect below re-checks `.complete` synchronously right
+ * after mount (and after every `src` change) so an already-finished image
+ * still gets promoted.
  */
 export function InspirationThumb({
   src,
@@ -49,6 +60,35 @@ export function InspirationThumb({
   // No src at all is terminal from the first paint — never flash a shimmer for
   // an image that is never going to arrive.
   const [state, setState] = useState<ThumbState>(src ? "loading" : "unavailable");
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  // `src` can change on a live component (e.g. a background heal job hands
+  // back a new URL for the same row) — reset to a fresh state during render
+  // rather than in an effect, so a stale "loaded" from the PREVIOUS image
+  // never lingers behind the new <img>'s (unloaded) src even for one paint.
+  // This is the React-endorsed "adjust state when a prop changes" pattern:
+  // calling setState here bails out and re-renders before anything commits.
+  const [prevSrc, setPrevSrc] = useState(src);
+  if (src !== prevSrc) {
+    setPrevSrc(src);
+    setState(src ? "loading" : "unavailable");
+  }
+
+  // The onLoad-race fix: `onLoad` only fires for a load that finishes AFTER
+  // React attaches the listener. Cached images (or a fast CDN response) can
+  // already be `complete` the instant the <img> mounts, in which case onLoad
+  // never fires again and the tile is stuck on the shimmer forever despite
+  // having genuinely loaded. Re-check `.complete` synchronously post-commit —
+  // on mount, and again whenever `src` changes (the ref keeps pointing at the
+  // same DOM node across a src change, so this also promotes/demotes a tile
+  // whose new image was already cached).
+  useLayoutEffect(() => {
+    if (!src) return;
+    const img = imgRef.current;
+    if (img && img.complete) {
+      setState(loadedTerminalThumbPixel(img) ? "unavailable" : "loaded");
+    }
+  }, [src]);
 
   return (
     <>
@@ -71,6 +111,7 @@ export function InspirationThumb({
       {src && state !== "unavailable" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
           loading="lazy"
