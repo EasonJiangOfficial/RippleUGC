@@ -4,6 +4,10 @@ import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
+  platformShortLabel,
+  isScrapablePlatform,
+} from "@/lib/platform-display";
+import {
   AreaChart,
   Area,
   LineChart,
@@ -1024,7 +1028,7 @@ export default function AdminStatsTab({
                         {inspirationStats.creators.map((c) => (
                           <div key={c.id} className="flex items-center gap-3 text-sm py-1.5">
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-[var(--surface-secondary)] border border-themed text-themed-muted">
-                              {c.platform === "INSTAGRAM" ? "IG" : "TT"}
+                              {platformShortLabel(c.platform)}
                             </span>
                             <span className="text-themed flex-1 truncate">@{c.username}</span>
                             <span className="text-themed-muted font-mono tabular-nums text-xs">{c.videoCount} videos</span>
@@ -1038,12 +1042,21 @@ export default function AdminStatsTab({
                             ) : (
                               <span className="w-3.5 h-3.5 rounded-full bg-zinc-600 flex-shrink-0" />
                             )}
-                            {/* Sync button */}
+                            {/* Sync button — disabled for platforms the worker
+                                has no scraper for (YouTube/Facebook), which
+                                otherwise 501 on every click. */}
                             <button
                               onClick={() => onSyncCreator(c.id)}
-                              disabled={syncingCreatorId === c.id}
+                              disabled={
+                                syncingCreatorId === c.id ||
+                                !isScrapablePlatform(c.platform)
+                              }
                               className="p-1 rounded hover:bg-[var(--surface-secondary)] text-themed-muted hover:text-blue-400 transition-colors disabled:opacity-50"
-                              title="Sync this creator"
+                              title={
+                                isScrapablePlatform(c.platform)
+                                  ? "Sync this creator"
+                                  : `No ${platformShortLabel(c.platform)} scraper yet — this creator can't be refreshed`
+                              }
                             >
                               {syncingCreatorId === c.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
