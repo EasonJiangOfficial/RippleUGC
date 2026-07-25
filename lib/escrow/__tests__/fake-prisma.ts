@@ -321,6 +321,40 @@ export function createFakePrisma() {
       if (!row) throw new Error("fake escrowLedgerEntry.findUniqueOrThrow: not found");
       return row;
     },
+    /**
+     * Provenance scan — `{ refType, refId, type: { in: [...] } }`. Backs
+     * lib/escrow/maturity-dispatch.ts's per-payment leg count, which derives a
+     * maturity payment's CURRENT escrow-funded state (and its next
+     * attempt-scoped idempotency key) from the ledger itself rather than from
+     * a fixed key. Deliberately key-AGNOSTIC, exactly like production: legacy
+     * un-suffixed entries carry the same refType/refId and must still count.
+     */
+    async findMany({
+      where,
+    }: {
+      where?: {
+        escrowAccountId?: string;
+        refType?: string | null;
+        refId?: string | null;
+        type?: { in: string[] } | string;
+      };
+      select?: unknown;
+      orderBy?: unknown;
+    } = {}) {
+      const out: FakeEscrowLedgerEntryRow[] = [];
+      for (const e of ledgerEntries.values()) {
+        if (where?.escrowAccountId && e.escrowAccountId !== where.escrowAccountId) continue;
+        if (where?.refType !== undefined && e.refType !== where.refType) continue;
+        if (where?.refId !== undefined && e.refId !== where.refId) continue;
+        if (typeof where?.type === "string" && e.type !== where.type) continue;
+        if (where?.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
+          continue;
+        }
+        out.push({ ...e });
+      }
+      out.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      return out;
+    },
     async create({
       data,
     }: {

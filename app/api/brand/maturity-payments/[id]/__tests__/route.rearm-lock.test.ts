@@ -55,6 +55,12 @@ const mockPrisma = vi.hoisted(() => {
       findMany: vi.fn(),
       updateMany: vi.fn(),
     },
+    // The escrow HEADROOM half of the guard. It must run under the SAME lock as
+    // the owed half — reading the reservation outside it would re-open the
+    // TOCTOU on the escrow side that the owed side closes on the ledger side —
+    // so both delegates are logged and pinned in the ordered shape below.
+    escrowLedgerEntry: { findMany: vi.fn() },
+    escrowMaturityReservation: { findUnique: vi.fn() },
     // The REAL acquirePayCycleBoundaryLock routes through this. Record the
     // interpolated lock KEY, which is what makes a wrong campaignId visible.
     $executeRaw: vi.fn(),
@@ -142,6 +148,18 @@ beforeEach(() => {
     txCalls.push("write:payment.updateMany");
     return { count: 1 };
   });
+  // No per-payment legs → the row is still FUNDED by the settle-time consume,
+  // so the headroom check short-circuits without reading the reservation. The
+  // reservation delegate is stubbed anyway (a legs fixture would reach it) and
+  // its absence from the ordered log below is therefore meaningful, not luck.
+  mockPrisma.__tx.escrowLedgerEntry.findMany.mockImplementation(async () => {
+    txCalls.push("read:escrowLedgerEntry.findMany");
+    return [];
+  });
+  mockPrisma.__tx.escrowMaturityReservation.findUnique.mockImplementation(async () => {
+    txCalls.push("read:escrowMaturityReservation.findUnique");
+    return null;
+  });
   mockPrisma.__tx.$executeRaw.mockImplementation(async (sql: { values?: unknown[] }) => {
     txCalls.push(`lock:${String(sql?.values?.[0] ?? "<no-key>")}`);
     return 0;
@@ -176,14 +194,20 @@ describe("PATCH re-arm — boundary lock (round 3, M1)", () => {
       txCalls.indexOf("owed:computeMaturitySettlementOwedCentsForCreator"),
     ).toBeGreaterThan(0);
     expect(txCalls.indexOf("read:payment.findMany")).toBeGreaterThan(0);
+    expect(txCalls.indexOf("read:escrowLedgerEntry.findMany")).toBeGreaterThan(0);
     expect(txCalls.indexOf("write:payment.updateMany")).toBeGreaterThan(0);
 
-    // Full expected shape of one guarded re-arm, in order.
+    // Full expected shape of one guarded re-arm, in order. The escrow headroom
+    // read sits between the owed comparison and the flip — inside this one
+    // lock, and taking NO lock of its own (there is no second `lock:` entry),
+    // which is what keeps the repo-wide boundary → escrow-account ordering
+    // impossible to invert from this route.
     expect(txCalls).toEqual([
       `lock:${payCycleBoundaryLockKey(CAMPAIGN_ID)}`,
       "read:payment.findFirst",
       "owed:computeMaturitySettlementOwedCentsForCreator",
       "read:payment.findMany",
+      "read:escrowLedgerEntry.findMany",
       "write:payment.updateMany",
     ]);
   });

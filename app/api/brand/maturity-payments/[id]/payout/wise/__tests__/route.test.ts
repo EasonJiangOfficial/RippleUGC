@@ -50,7 +50,7 @@ type EscrowCtx = {
   escrowAccountId: string;
   settlementId: string;
   amountCents: number;
-  alreadyReversed: boolean;
+  needsConsume: boolean;
 };
 
 const mockSendWisePayout = vi.hoisted(() => vi.fn());
@@ -160,7 +160,7 @@ vi.mock("@/lib/escrow/maturity-dispatch", () => ({
   revertMaturityClaim: (...a: unknown[]) => mockRevertMaturityClaim(...a),
   freezeOrVerifyMaturityRecipientFingerprint: (...a: unknown[]) => mockFreezeOrVerifyFingerprint(...a),
   reopenMaturityEscrowOnFailure: (...a: unknown[]) => mockReopenOnFailure(...a),
-  consumeMaturityEscrowOnRetrySuccess: (...a: unknown[]) => mockConsumeOnRetry(...a),
+  consumeMaturityEscrowForRetryDispatch: (...a: unknown[]) => mockConsumeOnRetry(...a),
   upsertMaturityPaymentTransaction: (...a: unknown[]) => mockUpsertTransaction(...a),
 }));
 
@@ -201,7 +201,7 @@ function escrowContext(overrides: Record<string, unknown> = {}) {
     escrowAccountId: "acct-1",
     settlementId: "settle-1",
     amountCents: 25_000,
-    alreadyReversed: false,
+    needsConsume: false,
     ...overrides,
   };
 }
@@ -311,9 +311,15 @@ describe("escrow-backed Wise lane", () => {
     );
   });
 
-  it("SUCCESS after a prior reversal (alreadyReversed) RE-CONSUMES the reopened reservation", async () => {
-    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ alreadyReversed: true }));
-    mockSendWisePayoutWithCredentials.mockResolvedValue({ ok: true, transferId: 6001 });
+  it("RETRY after a prior reversal RE-CONSUMES the reopened reservation BEFORE it sends", async () => {
+    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ needsConsume: true }));
+    // Record whether the escrow debit was already posted at the instant the
+    // provider call is made. Money must never move before the debit exists.
+    let consumedBeforeSend = false;
+    mockSendWisePayoutWithCredentials.mockImplementation(async () => {
+      consumedBeforeSend = mockConsumeOnRetry.mock.calls.length > 0;
+      return { ok: true, transferId: 6001 };
+    });
 
     const res = await POST(makeRequest(), makeParams("mp-1"));
     expect(res.status).toBe(200);
@@ -325,6 +331,46 @@ describe("escrow-backed Wise lane", () => {
         amountCents: 25_000,
       }),
     );
+    expect(consumedBeforeSend).toBe(true);
+  });
+
+  it("RETRY whose re-consume THROWS never sends: 409 ESCROW_UNFUNDED, claim reverted, no reversal", async () => {
+    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ needsConsume: true }));
+    // `Once` — vi.clearAllMocks() in beforeEach clears CALLS, not queued
+    // implementations, so a persistent rejection would leak into later tests.
+    mockConsumeOnRetry.mockRejectedValueOnce(
+      new Error("EscrowMaturityReservation mresv_1 is CONSUMED, not OPEN"),
+    );
+
+    const res = await POST(makeRequest(), makeParams("mp-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.reason).toBe("ESCROW_UNFUNDED");
+    // THE point of the fix: the provider was never called.
+    expect(mockSendWisePayoutWithCredentials).not.toHaveBeenCalled();
+    expect(mockSendWisePayout).not.toHaveBeenCalled();
+    // The claim is handed back so the row does not sit SENT against nothing…
+    expect(mockRevertMaturityClaim).toHaveBeenCalledWith(
+      expect.objectContaining({ maturityPaymentId: "mp-1" }),
+    );
+    // …and NO reversal is posted: the consume rolled back, there is nothing to
+    // give back, and a reversal here would credit cents this payment never held.
+    expect(mockReopenOnFailure).not.toHaveBeenCalled();
+  });
+
+  it("a send that THROWS is treated as a definitive failure — reversal posted, row FAILED", async () => {
+    mockGetMaturityEscrowContext.mockResolvedValue(escrowContext({ needsConsume: true }));
+    mockSendWisePayoutWithCredentials.mockRejectedValue(new Error("socket hang up"));
+
+    const res = await POST(makeRequest(), makeParams("mp-1"));
+    expect(res.status).toBe(502);
+    // The pre-send consume stands until it is explicitly reversed — symmetric.
+    expect(mockConsumeOnRetry).toHaveBeenCalledTimes(1);
+    expect(mockReopenOnFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ maturityPaymentId: "mp-1", amountCents: 25_000 }),
+    );
+    expect(mockRevertMaturityClaim).toHaveBeenCalled();
   });
 
   it("AMBIGUOUS funding → 202, row STAYS SENT, NO reversal, NO revert", async () => {

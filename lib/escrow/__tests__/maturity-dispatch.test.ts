@@ -11,8 +11,11 @@
  *     revert (SENT → FAILED) that no-ops off a non-SENT row;
  *   - recipient-fingerprint FREEZE-on-first / VERIFY-on-retry, including the
  *     fail-closed path when ENCRYPTION_KEY is absent and the drift 409;
- *   - the reopen-on-failure / re-consume-on-retry escrow wrappers and the
- *     alreadyReversed signal getMaturityEscrowContext derives from the ledger.
+ *   - the reopen-on-failure / re-consume-before-send escrow wrappers, the
+ *     `needsConsume` signal getMaturityEscrowContext derives from the ledger,
+ *     the ATTEMPT-SCOPED idempotency keys that let a payment fail and retry
+ *     more than once without a key collision, and the re-arm headroom read the
+ *     PATCH recovery route uses.
  *
  * Uses a REAL recipientFingerprint (deterministic HMAC over a stubbed
  * ENCRYPTION_KEY) rather than a stand-in, so the freeze/verify math is the
@@ -43,7 +46,8 @@ import {
   revertMaturityClaim,
   freezeOrVerifyMaturityRecipientFingerprint,
   reopenMaturityEscrowOnFailure,
-  consumeMaturityEscrowOnRetrySuccess,
+  consumeMaturityEscrowForRetryDispatch,
+  checkMaturityRearmEscrowHeadroomInTx,
   upsertMaturityPaymentTransaction,
   maturityReversalKey,
   maturityRetryConsumeKey,
@@ -170,11 +174,11 @@ describe("getMaturityEscrowContext", () => {
       escrowAccountId: accountId,
       settlementId: "settle_1",
       amountCents: 100_000,
-      alreadyReversed: false,
+      needsConsume: false,
     });
   });
 
-  it("returns the escrow context with this payment's own cents and alreadyReversed=false before any reversal", async () => {
+  it("returns the escrow context with this payment's own cents and needsConsume=false before any reversal", async () => {
     await seedPayment({ amount: 1_000 });
     const accountId = await seedSettledEscrow("settle_1", 100_000);
 
@@ -183,11 +187,11 @@ describe("getMaturityEscrowContext", () => {
       escrowAccountId: accountId,
       settlementId: "settle_1",
       amountCents: 100_000,
-      alreadyReversed: false,
+      needsConsume: false,
     });
   });
 
-  it("reports alreadyReversed=true once a reversal ledger entry exists for the payment", async () => {
+  it("reports needsConsume=true once a reversal ledger entry exists for the payment", async () => {
     await seedPayment({ amount: 1_000 });
     const accountId = await seedSettledEscrow("settle_1", 100_000);
 
@@ -199,11 +203,12 @@ describe("getMaturityEscrowContext", () => {
     });
 
     const ctx = await getMaturityEscrowContext("mp_1");
-    expect(ctx?.alreadyReversed).toBe(true);
-    // The reversal entry is keyed exactly maturity-reversal:<id>.
+    expect(ctx?.needsConsume).toBe(true);
+    // The reversal entry is keyed with the ATTEMPT INDEX — the first reversal
+    // is :1, so the second can never collide with it.
     expect(
       await fp.client.escrowLedgerEntry.findUnique({
-        where: { idempotencyKey: maturityReversalKey("mp_1") },
+        where: { idempotencyKey: maturityReversalKey("mp_1", 1) },
       }),
     ).not.toBeNull();
   });
@@ -339,8 +344,8 @@ describe("reopen-on-failure / re-consume-on-retry wrappers", () => {
     account = await fp.client.escrowAccount.findUnique({ where: { id: accountId } });
     expect(account!.reservedCents).toBe(100_000);
 
-    // A successful retry re-consumes under the fresh retry key.
-    await consumeMaturityEscrowOnRetrySuccess({
+    // A retry re-consumes under the fresh ATTEMPT-1 retry key, BEFORE its send.
+    await consumeMaturityEscrowForRetryDispatch({
       maturityPaymentId: "mp_1",
       escrowAccountId: accountId,
       settlementId: "settle_1",
@@ -350,9 +355,208 @@ describe("reopen-on-failure / re-consume-on-retry wrappers", () => {
     expect(account!.reservedCents).toBe(0);
     expect(
       await fp.client.escrowLedgerEntry.findUnique({
-        where: { idempotencyKey: maturityRetryConsumeKey("mp_1") },
+        where: { idempotencyKey: maturityRetryConsumeKey("mp_1", 1) },
       }),
     ).not.toBeNull();
+  });
+
+  it("a SECOND failure/retry cycle pairs its own keys — reversal #2 really posts instead of no-opping", async () => {
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+
+    // ── attempt 1: fail → reverse, re-arm → consume before send.
+    await reopenMaturityEscrowOnFailure({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    await consumeMaturityEscrowForRetryDispatch({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    expect(
+      (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!.reservedCents,
+    ).toBe(0);
+
+    // ── attempt 2 fails too. Under the OLD fixed keys this reversal re-used the
+    // already-spent `maturity-reversal:mp_1` and silently no-opped, stranding
+    // the cents CONSUMED forever (reservedCents stuck at 0) — and the NEXT
+    // retry's consume would then have re-used the spent retry key and no-opped
+    // too, letting a send proceed against a debit that never happened.
+    const posted = await reopenMaturityEscrowOnFailure({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    expect(posted).toEqual({ posted: true });
+    expect(
+      (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!.reservedCents,
+    ).toBe(100_000);
+
+    // ── attempt 2's re-arm consumes again, under ITS own index.
+    await consumeMaturityEscrowForRetryDispatch({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    expect(
+      (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!.reservedCents,
+    ).toBe(0);
+
+    // Four DISTINCT per-payment legs, strictly alternating, each under the
+    // attempt index derived from the ledger at the moment it was written.
+    const legs = await fp.client.escrowLedgerEntry.findMany({
+      where: { refType: "PayCycleMaturityPayment", refId: "mp_1" },
+    });
+    expect(legs.map((l: { idempotencyKey: string }) => l.idempotencyKey)).toEqual([
+      maturityReversalKey("mp_1", 1),
+      maturityRetryConsumeKey("mp_1", 1),
+      maturityReversalKey("mp_1", 2),
+      maturityRetryConsumeKey("mp_1", 2),
+    ]);
+    expect(legs.map((l: { type: string }) => l.type)).toEqual([
+      "MATURITY_PAYOUT_REVERSAL",
+      "MATURITY_PAYOUT",
+      "MATURITY_PAYOUT_REVERSAL",
+      "MATURITY_PAYOUT",
+    ]);
+  });
+
+  it("both wrappers are STATE-guarded, not key-guarded: a redundant move writes nothing", async () => {
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+
+    // Consuming a payment that is ALREADY funded (the settle-time consume
+    // stands) must not draw a second time — this is what a crash between
+    // revertMaturityClaim and the reversal leaves behind, and the retry must
+    // send against the standing debit rather than double-debit the brand.
+    expect(
+      await consumeMaturityEscrowForRetryDispatch({
+        maturityPaymentId: "mp_1",
+        escrowAccountId: accountId,
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ posted: false });
+
+    // Reversing a payment whose cents are already back must not double-credit.
+    await reopenMaturityEscrowOnFailure({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    expect(
+      await reopenMaturityEscrowOnFailure({
+        maturityPaymentId: "mp_1",
+        escrowAccountId: accountId,
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ posted: false });
+
+    expect(
+      (await fp.client.escrowAccount.findUnique({ where: { id: accountId } }))!.reservedCents,
+    ).toBe(100_000);
+    expect(
+      (await fp.client.escrowLedgerEntry.findMany({
+        where: { refType: "PayCycleMaturityPayment", refId: "mp_1" },
+      })).length,
+    ).toBe(1);
+  });
+});
+
+describe("checkMaturityRearmEscrowHeadroomInTx — the PATCH re-arm's escrow read", () => {
+  it("FUNDED: a payment whose escrow debit still stands needs no headroom at all", async () => {
+    await seedPayment();
+    await seedSettledEscrow("settle_1", 100_000);
+    // Reservation is fully CONSUMED — zero remaining — yet the row's own debit
+    // stands, so its retry consumes nothing and the guard must not refuse it.
+    expect(
+      await checkMaturityRearmEscrowHeadroomInTx(fp.tx, {
+        maturityPaymentId: "mp_1",
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ ok: true, reason: "FUNDED" });
+  });
+
+  it("HEADROOM: after the reversal, the re-opened cents cover the row", async () => {
+    await seedPayment();
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+    await reopenMaturityEscrowOnFailure({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    expect(
+      await checkMaturityRearmEscrowHeadroomInTx(fp.tx, {
+        maturityPaymentId: "mp_1",
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ ok: true, reason: "HEADROOM" });
+  });
+
+  it("REFUSES when a later wave has absorbed the re-opened cents", async () => {
+    await seedPayment();
+    const accountId = await seedSettledEscrow("settle_1", 100_000);
+    await reopenMaturityEscrowOnFailure({
+      maturityPaymentId: "mp_1",
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+    });
+    // A later wave consumes the reservation's whole remaining balance — which
+    // includes exactly the cents this FAILED payment gave back.
+    await postMaturityPayoutLedgerEntryInTx(fp.tx, {
+      escrowAccountId: accountId,
+      settlementId: "settle_1",
+      amountCents: 100_000,
+      idempotencyKey: "maturity-settle:settle_1:2",
+    });
+
+    expect(
+      await checkMaturityRearmEscrowHeadroomInTx(fp.tx, {
+        maturityPaymentId: "mp_1",
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ ok: false, remainingCents: 0, requiredCents: 100_000 });
+  });
+
+  it("NO_RESERVATION: an unfunded row on a settlement that has no reservation is never refused", async () => {
+    await seedPayment();
+    // Reversed (so NOT funded) but there is no reservation to read a balance
+    // from — a legacy/off-escrow shape. Dispatch would take the non-escrow lane
+    // and write no ledger at all, so the guard must not invent a refusal.
+    await fp.client.escrowLedgerEntry.create({
+      data: {
+        escrowAccountId: "acct_x",
+        brandId: "brand_1",
+        type: "MATURITY_PAYOUT_REVERSAL",
+        amountCents: 100_000,
+        currency: "USD",
+        providerEnvironment: "LIVE" as const,
+        balanceAfterCents: 0,
+        idempotencyKey: maturityReversalKey("mp_1", 1),
+        refType: "PayCycleMaturityPayment",
+        refId: "mp_1",
+        memo: null,
+        createdById: null,
+      },
+    });
+    expect(
+      await checkMaturityRearmEscrowHeadroomInTx(fp.tx, {
+        maturityPaymentId: "mp_1",
+        settlementId: "settle_1",
+        amountCents: 100_000,
+      }),
+    ).toEqual({ ok: true, reason: "NO_RESERVATION" });
   });
 });
 

@@ -31,6 +31,12 @@ const mockPrisma = vi.hoisted(() => {
       findUniqueOrThrow: vi.fn(),
     },
     creatorPayoutInfo: { findUnique: vi.fn() },
+    // The guard's ESCROW HEADROOM half, in the same transaction. Defaults are
+    // the benign shape: no per-payment legs → the row's settle-time consume
+    // still stands → FUNDED, no headroom needed, reservation never read. The
+    // escrow-specific tests below drive these to concrete states.
+    escrowLedgerEntry: { findMany: vi.fn<(...a: unknown[]) => Promise<unknown[]>>(async () => []) },
+    escrowMaturityReservation: { findUnique: vi.fn(async () => null) },
     // Round 1 (M1): the re-arm guard runs its owed recompute + live-total sum +
     // FAILED→PENDING flip inside one $transaction. The unit mock runs the
     // callback against itself (single-connection fake); the boundary lock is
@@ -115,6 +121,10 @@ beforeEach(() => {
   // ceiling → the over-commit guard is a pass-through unless a test opts in.
   mockPrisma.payCycleMaturityPayment.findMany.mockResolvedValue([]);
   mockCreatorOwedCents.mockResolvedValue(Number.MAX_SAFE_INTEGER);
+  // Default: no per-payment escrow legs → the settle-time consume still funds
+  // this row → the headroom half is a pass-through too.
+  mockPrisma.escrowLedgerEntry.findMany.mockResolvedValue([]);
+  mockPrisma.escrowMaturityReservation.findUnique.mockResolvedValue(null);
   mockPrisma.payCycleMaturityPayment.findFirst.mockResolvedValue(existingRow());
   mockPrisma.payCycleMaturityPayment.updateMany.mockResolvedValue({ count: 1 });
   mockPrisma.payCycleMaturityPayment.findUniqueOrThrow.mockResolvedValue({

@@ -786,6 +786,172 @@ describe("settleCycleMaturity", () => {
     expect(account.reservedCents).toBe(0);
   });
 
+  it("rolling escrow: a wave whose owed FITS the reservation's un-consumed remainder does NOT grow it (topUpCents === 0)", async () => {
+    // COVERAGE GAP (verifier F2): every other rolling fixture seeds a FULLY
+    // consumed reservation (consumedCents === amountCents), so `remaining` is
+    // always 0, `topUpCents` is always positive, and cycle-close.ts's early
+    // `topUpCents === 0 → PROCEED without growing` branch never executed. The
+    // ONLY way remaining > 0 arises in production is the one this whole change
+    // is about: a dispatch failure posted a MATURITY_PAYOUT_REVERSAL that handed
+    // a payment's cents back into the reservation. So seed exactly that state.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    // Wave 1 reserved $10 out of $100 and consumed it; the payout then FAILED and
+    // its reversal credited the $10 back — so the cents sit RESERVED and OPEN.
+    seedAccount({ availableCents: 9_000, reservedCents: 1_000, version: 0 });
+    seedSettlement({
+      id: "settle-1",
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.__escrowMaturityReservations.push({
+      id: "mresv_1",
+      escrowAccountId: "acct-mat-1",
+      brandId: "brand-mat-1",
+      settlementId: "settle-1",
+      amountCents: 1_000,
+      consumedCents: 0, // ← reversed back out. remaining = 1000.
+      releasedCents: 0,
+      status: "OPEN",
+      resolvedAt: null,
+      createdAt: new Date(),
+    });
+    mockPrisma.__escrowLedgerEntries.push({
+      id: "ledger_seed_1",
+      escrowAccountId: "acct-mat-1",
+      type: "MATURITY_PAYOUT",
+      amountCents: -1_000,
+      idempotencyKey: "maturity-settle:settle-1:1",
+      createdAt: new Date(),
+    });
+    // Wave 1's payment is FAILED → excluded from the baseline by design, so the
+    // baseline is the persisted $25 alone.
+    mockPrisma.__maturityPayments.push({
+      id: "mpay-wave1",
+      settlementId: "settle-1",
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "FAILED",
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 7 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // baseline 25, current 25 + 7 = 32 → this wave owes $7 (700c) ≤ remaining 1000.
+    expect(result.settlement.status).toBe("PARTIAL");
+    expect(String(result.payments[0].amount)).toBe("7");
+
+    // NOT grown — the reservation's ceiling is untouched…
+    const reservation = mockPrisma.__escrowMaturityReservations[0];
+    expect(reservation.amountCents).toBe(1_000);
+    // …and the wave drew from what was already there. THIS is the bug's
+    // mechanism, asserted as behaviour: the 700c consumed here are literally the
+    // cents the FAILED payment's reversal gave back.
+    expect(reservation.consumedCents).toBe(700);
+    expect(reservation.status).toBe("OPEN"); // 300c still un-consumed
+
+    // No reserve happened, so free balance is untouched; reserved falls by the
+    // consumed 700 alone.
+    const account = mockPrisma.__escrowAccounts[0];
+    expect(account.availableCents).toBe(9_000);
+    expect(account.reservedCents).toBe(300);
+
+    // Still a wave-scoped consume, under wave 2.
+    const wave2 = mockPrisma.__escrowLedgerEntries.find(
+      (e: Record<string, unknown>) => e.idempotencyKey === "maturity-settle:settle-1:2",
+    );
+    expect(wave2).toBeTruthy();
+    expect(wave2!.amountCents).toBe(-700);
+  });
+
+  it("rolling escrow: a wave that EXCEEDS the un-consumed remainder tops up only the SHORTFALL", async () => {
+    // The other half of the same branch: remaining > 0 but not enough, so the
+    // grow is `owed - remaining`, not `owed`. Reversal-re-opened cents are being
+    // spent by a later wave here — a partial-absorption version of the blocker.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    seedAccount({ availableCents: 9_000, reservedCents: 1_000, version: 0 });
+    seedSettlement({
+      id: "settle-1",
+      status: "PARTIAL",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    mockPrisma.__escrowMaturityReservations.push({
+      id: "mresv_1",
+      escrowAccountId: "acct-mat-1",
+      brandId: "brand-mat-1",
+      settlementId: "settle-1",
+      amountCents: 1_000,
+      consumedCents: 0, // remaining = 1000
+      releasedCents: 0,
+      status: "OPEN",
+      resolvedAt: null,
+      createdAt: new Date(),
+    });
+    mockPrisma.__escrowLedgerEntries.push({
+      id: "ledger_seed_1",
+      escrowAccountId: "acct-mat-1",
+      type: "MATURITY_PAYOUT",
+      amountCents: -1_000,
+      idempotencyKey: "maturity-settle:settle-1:1",
+      createdAt: new Date(),
+    });
+    mockPrisma.__maturityPayments.push({
+      id: "mpay-wave1",
+      settlementId: "settle-1",
+      creatorId: "creator-1",
+      amount: dec("10.00"),
+      status: "FAILED",
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 20 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    // baseline 25, current 45 → owed $20 (2000c); remaining 1000 → top up 1000.
+    expect(result.settlement.status).toBe("PARTIAL");
+    expect(String(result.payments[0].amount)).toBe("20");
+
+    const reservation = mockPrisma.__escrowMaturityReservations[0];
+    expect(reservation.amountCents).toBe(2_000); // grown by the SHORTFALL only
+    expect(reservation.consumedCents).toBe(2_000);
+    expect(reservation.status).toBe("CONSUMED");
+
+    // Only the 1000c top-up came out of free balance (9000 → 8000); the other
+    // 1000c was already reserved. Everything is then consumed.
+    const account = mockPrisma.__escrowAccounts[0];
+    expect(account.availableCents).toBe(8_000);
+    expect(account.reservedCents).toBe(0);
+
+    const wave2 = mockPrisma.__escrowLedgerEntries.find(
+      (e: Record<string, unknown>) => e.idempotencyKey === "maturity-settle:settle-1:2",
+    );
+    expect(wave2!.amountCents).toBe(-2_000);
+  });
+
   it("rolling escrow HELD: a GROW wave the balance can't fund → HELD with COHERENT numbers (available + shortfall == owed)", async () => {
     // Round 1 (M2): the grow test above, but the account is now too thin to fund
     // the SECOND wave's growth. The wave gate's HELD branch reports availableCents

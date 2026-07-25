@@ -16,7 +16,10 @@
  *     disburse router uses. The money was pre-consumed from the reservation at
  *     settle time, so a first-attempt success posts NO ledger entry; a
  *     definitive failure posts a MATURITY_PAYOUT_REVERSAL that reopens the
- *     reservation; a successful RETRY (after a reversal) re-consumes it.
+ *     reservation; a RETRY (after a reversal) re-consumes it BEFORE the
+ *     provider call — see FUND BEFORE SEND in `dispatchEscrowBackedWise`. The
+ *     escrow debit always exists before the money can move, and a send that
+ *     definitively fails reverses it back out.
  *   - NON-ESCROW: paid from the BRAND'S OWN Wise credentials exactly like the
  *     legacy per-Payment manual lane (launch gate, kill-switch, per-brand
  *     manual spend reservation). ZERO escrow ledger writes.
@@ -56,7 +59,7 @@ import {
   revertMaturityClaim,
   freezeOrVerifyMaturityRecipientFingerprint,
   reopenMaturityEscrowOnFailure,
-  consumeMaturityEscrowOnRetrySuccess,
+  consumeMaturityEscrowForRetryDispatch,
   upsertMaturityPaymentTransaction,
 } from "@/lib/escrow/maturity-dispatch";
 
@@ -266,8 +269,11 @@ async function dispatchEscrowBackedWise(p: {
       maturityPaymentId: p.maturityPaymentId,
       failureReason: fingerprintCheck.reason,
     });
-    // Money never left, but the settle-time consume still stands — reopen the
-    // reservation (idempotent) so the ledger un-commits this creator's cents.
+    // Money never left. If a consume still stands for this payment (the
+    // settle-time one, on a first attempt), reopen the reservation so the
+    // ledger un-commits this creator's cents. On a retry the reversal already
+    // outnumbers the consumes and this is a state-guarded no-op — we bail out
+    // above the pre-send consume, so there is nothing new to give back.
     await reopenMaturityEscrowOnFailure({
       maturityPaymentId: p.maturityPaymentId,
       escrowAccountId: p.escrow.escrowAccountId,
@@ -277,13 +283,93 @@ async function dispatchEscrowBackedWise(p: {
     return NextResponse.json({ error: fingerprintCheck.reason }, { status: 409 });
   }
 
-  const result = await sendWisePayoutWithCredentials(creds, {
-    paymentId: p.maturityPaymentId,
-    recipientEmail: p.wiseEmail,
-    recipientName: p.recipientName,
-    amount: p.amountUsd,
-    currency: "USD",
-  });
+  // ── FUND BEFORE SEND ──────────────────────────────────────────────────────
+  // A retry after a reversal has NO standing escrow debit: the reversal handed
+  // this payment's cents back to the reservation. Draw them again HERE, before
+  // the provider call.
+  //
+  // This used to happen after the send, on the premise that a reversal's cents
+  // could only ever be re-consumed by the retry of the payment they belonged
+  // to. Rolling settlement broke that premise: `evaluateMaturityWaveGate` tops
+  // up only the shortfall between a new wave's owedCents and the reservation's
+  // un-consumed `remaining`, and reversal-re-opened cents look exactly like
+  // free headroom to it — so a LATER WAVE can consume this payment's funding
+  // first. When it had, the consume threw AFTER the Wise transfer had already
+  // left Ripple's balance: a SENT row with a real providerPayoutId, no
+  // MATURITY_PAYOUT ledger entry, and a brand escrow account that was never
+  // debited. Ripple paid unbacked cash and the books did not record it.
+  //
+  // Consuming first turns that into a clean refusal: the throw now happens with
+  // zero money moved, and the reservation is provably able to cover the send
+  // the moment it is authorised.
+  if (p.escrow.needsConsume) {
+    try {
+      await consumeMaturityEscrowForRetryDispatch({
+        maturityPaymentId: p.maturityPaymentId,
+        escrowAccountId: p.escrow.escrowAccountId,
+        settlementId: p.escrow.settlementId,
+        amountCents: p.escrow.amountCents,
+      });
+    } catch (err: unknown) {
+      // MaturityReservationNotOpenError (a later wave consumed the row
+      // outright) / MaturityReservationOverdrawError (it left less than this
+      // payment needs) / a frozen account. Nothing was written — the escrow tx
+      // rolled back — and nothing was sent.
+      const reason = err instanceof Error ? err.message : "Escrow reservation unavailable";
+      await revertMaturityClaim({
+        maturityPaymentId: p.maturityPaymentId,
+        failureReason: `Escrow reservation could not fund this retry: ${reason}`,
+      });
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow-backed maturity Wise payout ${p.maturityPaymentId} HELD: the settlement's escrow reservation could no longer fund its ${p.amountCents}c (${reason}). NO money moved; row left FAILED.`,
+        entityType: "payment",
+        entityId: p.maturityPaymentId,
+        context: {
+          maturityPaymentId: p.maturityPaymentId,
+          settlementId: p.escrow.settlementId,
+          amountCents: p.escrow.amountCents,
+          reason,
+        },
+      });
+      return NextResponse.json(
+        {
+          error:
+            "This payout could not be sent — the escrow funds reserved for it were already " +
+            "drawn down by a later settlement wave, so this settlement's escrow reservation " +
+            "no longer covers it. No money was sent. Top the brand's escrow balance up so a " +
+            "later settlement wave can re-cover this amount.",
+          reason: "ESCROW_UNFUNDED",
+          detail: reason,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  // `sendWisePayoutCore` is a total function — its own last-resort catch turns
+  // any unexpected throw into `{ ok: false }` with NO transferId, which the
+  // definitive-failure branch below already handles. This catch is
+  // defense-in-depth for a throw that escapes it anyway (and it is what keeps a
+  // consume from standing against a send that never happened): classify it the
+  // same way, as a pre-transfer failure with no transferId.
+  let result: Awaited<ReturnType<typeof sendWisePayoutWithCredentials>>;
+  try {
+    result = await sendWisePayoutWithCredentials(creds, {
+      paymentId: p.maturityPaymentId,
+      recipientEmail: p.wiseEmail,
+      recipientName: p.recipientName,
+      amount: p.amountUsd,
+      currency: "USD",
+    });
+  } catch (err: unknown) {
+    result = {
+      ok: false,
+      error: err instanceof Error ? err.message : "Unknown Wise error",
+    };
+  }
 
   if (result.ok) {
     const transferIdStr = result.transferId != null ? String(result.transferId) : "";
@@ -302,16 +388,9 @@ async function dispatchEscrowBackedWise(p: {
         recipientId: result.recipientId,
       },
     });
-    // First-attempt success needs NO ledger op (money consumed at settle). A
-    // success AFTER a prior reversal must RE-CONSUME the reopened reservation.
-    if (p.escrow.alreadyReversed) {
-      await consumeMaturityEscrowOnRetrySuccess({
-        maturityPaymentId: p.maturityPaymentId,
-        escrowAccountId: p.escrow.escrowAccountId,
-        settlementId: p.escrow.settlementId,
-        amountCents: p.escrow.amountCents,
-      });
-    }
+    // NO ledger op here. The escrow debit for this attempt is already durable:
+    // either the settle-time consume (first attempt) or the pre-send consume
+    // above (retry after a reversal). Success only records the provider result.
     await createNotification({
       userId: p.creatorId,
       type: "PAYOUT_SENT",

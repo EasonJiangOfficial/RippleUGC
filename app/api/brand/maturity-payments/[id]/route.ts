@@ -11,7 +11,7 @@
  *     through the atomic-claim dispatch route, never a manual hand-flip.
  *   - No APPROVED lane — maturity payments are dispatched straight from PENDING.
  *
- * Three invariants protect the money path:
+ * Four invariants protect the money path:
  *   1. FORWARD-ONLY status CAS: the flip is an `updateMany` guarded on
  *      `status = "FAILED"`, so a SENT/PENDING row (or a row that changed under a
  *      concurrent request) matches 0 rows → 409. A SENT row can NEVER be flipped
@@ -135,10 +135,37 @@
  *            i.e. zero headroom, so any positive re-arm 409s. Deliberate: a legacy row
  *            cannot prove what it settled, and guessing high on a money path re-opens B1.
  *
- * Escrow reservation state is intentionally untouched here: a definitive
- * escrow-backed failure already reopened the reservation (via the reversal
- * ledger entry) in the dispatch route, and a successful retry re-consumes it
- * there. The PATCH only moves the payment row.
+ *   4. ESCROW HEADROOM GUARD (rolling settlement). This route WRITES no escrow
+ *      state — the reversal that returned a failed payout's cents to the
+ *      reservation was posted by the dispatch route, and the retry re-consumes
+ *      them there (BEFORE its send). But it must READ that state, because being
+ *      OWED the money and the reservation still HOLDING it are two different
+ *      facts, and rolling settlement pulled them apart.
+ *
+ *      The old comment here claimed reservation state could be ignored outright,
+ *      on the premise that reversed cents had exactly one possible consumer: the
+ *      retry of the payment they belonged to. That was true while a settlement
+ *      settled in ONE wave. Now `evaluateMaturityWaveGate` tops up only the
+ *      shortfall between a new wave's owed and the reservation's un-consumed
+ *      `remaining`, and reversal-re-opened cents are indistinguishable from free
+ *      headroom — so a LATER WAVE can consume a FAILED payment's funding. Owed
+ *      says yes (the ceiling grew with the creator's metrics); the reservation
+ *      says there is nothing left. Invariant 3 alone would re-arm such a row and
+ *      hand the owner a PENDING payment that can only ever be refused at
+ *      dispatch. So the guard ALSO reads the settlement's reservation, inside the
+ *      SAME boundary-locked transaction (no second lock, no escrow-account lock —
+ *      the repo-wide boundary → escrow-account ordering is never exercised, let
+ *      alone inverted, from here) and refuses when the un-consumed balance cannot
+ *      cover this row. A row whose escrow debit still STANDS (nothing reversed
+ *      it) needs no headroom and is unaffected; so is any `escrowBacked: false`
+ *      row.
+ *
+ *      NOT the safety boundary — an EARLINESS one. The money-safe refusal is the
+ *      dispatch route's pre-send consume, which aborts with zero money moved.
+ *      This guard exists so the refusal happens where the owner asked, with a
+ *      message that says what to do about it. Being read-only and lock-light, it
+ *      can go stale against a concurrent retry of a DIFFERENT payment on the same
+ *      settlement; that costs a late 409, never a payout.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -152,6 +179,7 @@ import { blockIfCommunityOrg } from "@/lib/community";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import { computeMaturitySettlementOwedCentsForCreator } from "@/lib/pay-cycle-service";
+import { checkMaturityRearmEscrowHeadroomInTx } from "@/lib/escrow/maturity-dispatch";
 
 const patchSchema = z.object({
   // Recovery-only: PENDING is the sole legal target on this route.
@@ -328,7 +356,13 @@ export async function PATCH(
       // the pre-lock reads above.
       const locked = await tx.payCycleMaturityPayment.findFirst({
         where: { id, brandId: brandId! },
-        select: { status: true, settlementId: true, amount: true, creatorId: true },
+        select: {
+          status: true,
+          settlementId: true,
+          amount: true,
+          creatorId: true,
+          escrowBacked: true,
+        },
       });
       if (!locked) return { kind: "notfound" as const };
       if (locked.status !== "FAILED") return { kind: "not_failed" as const };
@@ -366,6 +400,43 @@ export async function PATCH(
         return { kind: "over_commit" as const, owedCents, projectedCents };
       }
 
+      // ── ESCROW HEADROOM GUARD ──────────────────────────────────────────────
+      // Being OWED the money is not the same as the escrow reservation still
+      // HOLDING it. `escrowBacked === false` is off-escrow and never touches a
+      // reservation; `true` or NULL (legacy) probes, exactly as
+      // `getMaturityEscrowContext` routes the dispatch.
+      //
+      // Rolling settlement is what makes this reachable: a definitive failure
+      // credits the payment's cents back into the settlement's reservation, and
+      // `evaluateMaturityWaveGate` cannot tell those re-opened cents from free
+      // headroom — so a LATER WAVE can consume them, leaving a row that is still
+      // owed but no longer funded. Re-arming it would produce a PENDING row whose
+      // retry is refused at dispatch (fail-closed, before any send). Refuse HERE
+      // instead, where the owner is actually asking and can be told why.
+      //
+      // Read-only and INSIDE this same boundary-locked transaction — no second
+      // lock, and no escrow-account lock, so the repo-wide boundary → escrow
+      // ordering cannot be inverted from here. That makes it advisory against a
+      // concurrent retry of a DIFFERENT payment on the same settlement; the
+      // pre-send consume remains the authoritative, money-safe refusal.
+      if (locked.escrowBacked !== false) {
+        const headroom = await checkMaturityRearmEscrowHeadroomInTx(tx, {
+          maturityPaymentId: id,
+          settlementId: locked.settlementId,
+          amountCents: new Prisma.Decimal(locked.amount)
+            .mul(100)
+            .toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+            .toNumber(),
+        });
+        if (!headroom.ok) {
+          return {
+            kind: "escrow_unfunded" as const,
+            remainingCents: headroom.remainingCents,
+            requiredCents: headroom.requiredCents,
+          };
+        }
+      }
+
       const recovered = await tx.payCycleMaturityPayment.updateMany({
         where: { id, brandId: brandId!, status: "FAILED" },
         data: { status: "PENDING", failureReason: null },
@@ -394,6 +465,22 @@ export async function PATCH(
         // (that creator's owed, and that creator's live total incl. this row).
         owedCents: outcome.owedCents,
         liveTotalCents: outcome.projectedCents,
+      },
+      { status: 409 },
+    );
+  }
+  if (outcome.kind === "escrow_unfunded") {
+    return NextResponse.json(
+      {
+        error:
+          "This maturity payment cannot be re-armed — the escrow funds reserved for it were " +
+          "released back when it failed and have since been drawn down by a later settlement " +
+          "wave, so this settlement's escrow reservation no longer covers it. No money can be " +
+          "sent against it. Add escrow funds for this campaign and a later settlement wave " +
+          "will re-cover this amount.",
+        reason: "ESCROW_UNFUNDED",
+        reservationRemainingCents: outcome.remainingCents,
+        requiredCents: outcome.requiredCents,
       },
       { status: 409 },
     );

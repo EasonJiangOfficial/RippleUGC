@@ -2870,10 +2870,18 @@ export interface MaturitySettlementSweepResult {
  *    (it is transaction-scoped, so COMMIT releases it). The sweep never holds
  *    one campaign's lock while processing another campaign's settlement, and
  *    never holds a lock across the whole scan.
- *  - NO NESTED-LOCK DEADLOCK — every party to this lock (`closePayCycle`,
- *    `cancelHeldPayCycle`, `settleCycleMaturity`, the PATCH re-arm guard, and
- *    now this sweep) acquires EXACTLY ONE advisory lock and holds no other
- *    while it does, so no two-lock ordering exists to invert. In particular
+ *  - NO NESTED-LOCK DEADLOCK — not because only one lock is ever held (that
+ *    was the old claim here, and it was simply wrong: `closePayCycle` and
+ *    `settleCycleMaturity` both go on to take the per-account escrow lock
+ *    inside this same transaction, via `createEscrowReservationInTx` /
+ *    `evaluateMaturityWaveGate`'s create-or-grow). Two locks ARE held. The
+ *    reason there is no deadlock is that the ORDER is fixed repo-wide:
+ *    BOUNDARY LOCK → ESCROW-ACCOUNT LOCK, never the reverse. Every party to
+ *    the boundary lock (`closePayCycle`, `cancelHeldPayCycle`,
+ *    `settleCycleMaturity`, the PATCH re-arm guard — which takes the boundary
+ *    lock alone — and now this sweep) either takes it alone or takes it FIRST,
+ *    and nothing that holds an escrow-account lock ever reaches for a boundary
+ *    lock. Preserve that direction in anything added here. In particular
  *    `settleMaturityOnClose` runs its per-origin `settleCycleMaturity` waves
  *    AFTER `closePayCycle`'s transaction has committed and released, one
  *    independent locked transaction at a time — it never nests, and this sweep
