@@ -15,6 +15,9 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   mirrorVideoToStorage,
+  mirrorTikTokVideoToStorage,
+  runVideoMirrorJob,
+  isTerminalMirrorFailure,
   videoMirrorObjectKey,
   shouldEnqueueVideoMirror,
   isMirrorableSourceUrl,
@@ -23,6 +26,7 @@ import {
   MIRROR_MAX_BYTES,
   MIRROR_FAILURE_COOLDOWN_MS,
   type VideoMirrorDb,
+  type VideoMirrorResult,
 } from "@/lib/inspiration/video-mirror";
 
 const CDN_URL = "https://scontent.cdninstagram.com/v/clip.mp4";
@@ -352,5 +356,295 @@ describe("isFinalMirrorAttempt", () => {
 
   it("treats an undefined attempts config as a single attempt", () => {
     expect(isFinalMirrorAttempt(0, undefined)).toBe(true);
+  });
+});
+
+// ─── TikTok (yt-dlp) mirror ─────────────────────────────────────────────────
+
+const TIKTOK_PAGE_URL = "https://www.tiktok.com/@creator/video/7123456789012345678";
+
+/**
+ * The byte source is injected, so nothing here spawns yt-dlp. The property
+ * under test is that a TikTok mirror is INDISTINGUISHABLE from an Instagram one
+ * downstream: same key scheme, same upload call, same result shape.
+ */
+function tiktokDeps(download: unknown) {
+  const upload = vi.fn().mockResolvedValue(undefined);
+  return {
+    upload,
+    download: vi.fn(async () => download) as never,
+    logger: silentLogger,
+  };
+}
+
+describe("mirrorTikTokVideoToStorage", () => {
+  it("uploads the downloaded bytes under the EXISTING Instagram key scheme", async () => {
+    const d = tiktokDeps({
+      status: "downloaded",
+      buffer: Buffer.alloc(2_108_452),
+      contentType: "video/mp4",
+    });
+    const res = await mirrorTikTokVideoToStorage(
+      "TREND_VIDEO",
+      "vid-1",
+      TIKTOK_PAGE_URL,
+      d,
+    );
+
+    expect(res).toEqual({
+      status: "mirrored",
+      key: "inspiration/videos/TREND_VIDEO/vid-1.mp4",
+      bytes: 2_108_452,
+      contentType: "video/mp4",
+    });
+    // Byte-identical key to what mirrorVideoToStorage produces for the same row,
+    // which is what lets the play route presign one shape for both platforms.
+    expect(res.status === "mirrored" && res.key).toBe(
+      videoMirrorObjectKey("TREND_VIDEO", "vid-1", "video/mp4"),
+    );
+    expect(d.upload).toHaveBeenCalledTimes(1);
+    expect(d.upload).toHaveBeenCalledWith(
+      "inspiration/videos/TREND_VIDEO/vid-1.mp4",
+      expect.any(Buffer),
+      "video/mp4",
+    );
+  });
+
+  it("uploads NOTHING when the download failed", async () => {
+    const d = tiktokDeps({ status: "failed", reason: "too-large", detail: "999" });
+    const res = await mirrorTikTokVideoToStorage(
+      "TREND_VIDEO",
+      "vid-1",
+      TIKTOK_PAGE_URL,
+      d,
+    );
+
+    expect(res).toEqual({ status: "failed", reason: "too-large", detail: "999" });
+    expect(d.upload).not.toHaveBeenCalled();
+  });
+
+  it("propagates the terminal no-video-stream reason unchanged", async () => {
+    const d = tiktokDeps({ status: "failed", reason: "no-video-stream" });
+    const res = await mirrorTikTokVideoToStorage(
+      "PUBLIC_CREATOR_VIDEO",
+      "vid-9",
+      TIKTOK_PAGE_URL,
+      d,
+    );
+
+    expect(res).toEqual({ status: "failed", reason: "no-video-stream" });
+    expect(d.upload).not.toHaveBeenCalled();
+  });
+
+  it("reports an upload failure without throwing", async () => {
+    const d = tiktokDeps({
+      status: "downloaded",
+      buffer: Buffer.alloc(16),
+      contentType: "video/mp4",
+    });
+    d.upload.mockRejectedValueOnce(new Error("S3 down"));
+
+    await expect(
+      mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d),
+    ).resolves.toMatchObject({ status: "failed", reason: "upload-failed" });
+  });
+});
+
+describe("isTerminalMirrorFailure", () => {
+  it.each([
+    ["no-video-stream", true],
+    ["missing-source", true],
+    // The one that matters: yt-dlp reports a deleted post and an IP-blocked one
+    // with the byte-identical message, so this can NEVER be terminal.
+    ["extract-failed", false],
+    ["timeout", false],
+    ["download-failed", false],
+    ["binary-missing", false],
+    ["too-large", false],
+    ["upstream-error", false],
+    ["fetch-failed", false],
+    ["upload-failed", false],
+  ] as const)("%s → terminal=%s", (reason, expected) => {
+    expect(isTerminalMirrorFailure(reason)).toBe(expected);
+  });
+});
+
+describe("runVideoMirrorJob — strategy dispatch", () => {
+  const MIRRORED: VideoMirrorResult = {
+    status: "mirrored",
+    key: "inspiration/videos/TREND_VIDEO/vid-1.mp4",
+    bytes: 1024,
+    contentType: "video/mp4",
+  };
+
+  function jobDeps(overrides: Partial<Record<"direct" | "tiktok", VideoMirrorResult>> = {}) {
+    const db = {
+      trendVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      publicCreatorVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      trendingFormatExampleVideo: { update: vi.fn().mockResolvedValue(undefined) },
+    } satisfies VideoMirrorDb;
+    const mirrorDirect = vi.fn(async () => overrides.direct ?? MIRRORED);
+    const mirrorTikTok = vi.fn(async () => overrides.tiktok ?? MIRRORED);
+    return { db, mirrorDirect, mirrorTikTok, logger: silentLogger };
+  }
+
+  it("routes strategy 'yt-dlp' to the TikTok path with the PAGE url", async () => {
+    const d = jobDeps();
+    const out = await runVideoMirrorJob(
+      {
+        videoId: "vid-1",
+        source: "TREND_VIDEO",
+        pageUrl: TIKTOK_PAGE_URL,
+        strategy: "yt-dlp",
+      },
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+
+    expect(d.mirrorTikTok).toHaveBeenCalledWith("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL);
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
+    expect(out).toEqual({ status: "mirrored", key: MIRRORED.key, bytes: 1024 });
+  });
+
+  it("routes an ABSENT strategy to the untouched Instagram path", async () => {
+    // Jobs enqueued before `strategy` existed are still sitting in Redis. If
+    // this ever routes anywhere else, every in-flight Instagram mirror breaks.
+    const d = jobDeps();
+    await runVideoMirrorJob(
+      { videoId: "vid-1", source: "TREND_VIDEO", sourceUrl: CDN_URL },
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+
+    expect(d.mirrorDirect).toHaveBeenCalledWith("TREND_VIDEO", "vid-1", CDN_URL);
+    expect(d.mirrorTikTok).not.toHaveBeenCalled();
+  });
+
+  it("routes an explicit 'direct-fetch' to the Instagram path", async () => {
+    const d = jobDeps();
+    await runVideoMirrorJob(
+      {
+        videoId: "vid-1",
+        source: "TREND_VIDEO",
+        sourceUrl: CDN_URL,
+        strategy: "direct-fetch",
+      },
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+
+    expect(d.mirrorDirect).toHaveBeenCalledWith("TREND_VIDEO", "vid-1", CDN_URL);
+  });
+
+  it("records the key on success", async () => {
+    const d = jobDeps();
+    await runVideoMirrorJob(
+      { videoId: "vid-1", source: "TREND_VIDEO", pageUrl: TIKTOK_PAGE_URL, strategy: "yt-dlp" },
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+
+    expect(d.db.trendVideo.update).toHaveBeenCalledWith({
+      where: { id: "vid-1" },
+      data: expect.objectContaining({ mirroredVideoKey: MIRRORED.key }),
+    });
+  });
+
+  it("fails a malformed job (yt-dlp strategy with no pageUrl) terminally, without dispatching", async () => {
+    const d = jobDeps();
+    const out = await runVideoMirrorJob(
+      { videoId: "vid-1", source: "TREND_VIDEO", strategy: "yt-dlp" },
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+
+    expect(out).toEqual({ status: "skipped", reason: "missing-source" });
+    expect(d.mirrorTikTok).not.toHaveBeenCalled();
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
+  });
+});
+
+describe("runVideoMirrorJob — retry posture", () => {
+  function jobDeps(result: VideoMirrorResult) {
+    const db = {
+      trendVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      publicCreatorVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      trendingFormatExampleVideo: { update: vi.fn().mockResolvedValue(undefined) },
+    } satisfies VideoMirrorDb;
+    return {
+      db,
+      mirrorTikTok: vi.fn(async () => result),
+      mirrorDirect: vi.fn(async () => result),
+      logger: silentLogger,
+    };
+  }
+
+  const TIKTOK_JOB = {
+    videoId: "vid-1",
+    source: "TREND_VIDEO",
+    pageUrl: TIKTOK_PAGE_URL,
+    strategy: "yt-dlp",
+  } as const;
+
+  it("does NOT throw on a photo post, and arms the cooldown exactly once", async () => {
+    // Throwing would burn both BullMQ attempts and raise a WORKER_JOB_FAILED
+    // alert for a post that is simply not a video. It is not an incident.
+    const d = jobDeps({ status: "failed", reason: "no-video-stream" });
+    const out = await runVideoMirrorJob(
+      TIKTOK_JOB,
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+
+    expect(out).toEqual({ status: "skipped", reason: "no-video-stream" });
+    expect(d.db.trendVideo.update).toHaveBeenCalledTimes(1);
+    expect(d.db.trendVideo.update).toHaveBeenCalledWith({
+      where: { id: "vid-1" },
+      data: { videoMirrorAttemptedAt: expect.any(Date) },
+    });
+  });
+
+  it("DOES throw on extract-failed so BullMQ retries the ambiguous case", async () => {
+    const d = jobDeps({ status: "failed", reason: "extract-failed", detail: "IP blocked" });
+
+    await expect(
+      runVideoMirrorJob(TIKTOK_JOB, { attemptsMade: 0, configuredAttempts: 2 }, d),
+    ).rejects.toThrow(/extract-failed/);
+  });
+
+  it("does not arm the cooldown on a non-final ambiguous attempt", async () => {
+    const d = jobDeps({ status: "failed", reason: "extract-failed" });
+
+    await expect(
+      runVideoMirrorJob(TIKTOK_JOB, { attemptsMade: 0, configuredAttempts: 2 }, d),
+    ).rejects.toThrow();
+    expect(d.db.trendVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("arms the cooldown on the FINAL ambiguous attempt, then still throws", async () => {
+    const d = jobDeps({ status: "failed", reason: "extract-failed" });
+
+    await expect(
+      runVideoMirrorJob(TIKTOK_JOB, { attemptsMade: 1, configuredAttempts: 2 }, d),
+    ).rejects.toThrow();
+    expect(d.db.trendVideo.update).toHaveBeenCalledWith({
+      where: { id: "vid-1" },
+      data: { videoMirrorAttemptedAt: expect.any(Date) },
+    });
+  });
+
+  it("keeps the Instagram path's throw behaviour byte-identical", async () => {
+    const d = jobDeps({ status: "failed", reason: "upstream-error", detail: "403" });
+
+    await expect(
+      runVideoMirrorJob(
+        { videoId: "vid-1", source: "TREND_VIDEO", sourceUrl: CDN_URL },
+        { attemptsMade: 1, configuredAttempts: 2 },
+        d,
+      ),
+    ).rejects.toThrow(
+      "video mirror failed for TREND_VIDEO/vid-1: upstream-error (403)",
+    );
+    expect(d.db.trendVideo.update).toHaveBeenCalledTimes(1);
   });
 });

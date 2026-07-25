@@ -674,18 +674,47 @@ export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
   },
 });
 
+/**
+ * One mirror job. Carries a STRATEGY because the two platforms need
+ * fundamentally different byte sources:
+ *
+ *   - **Instagram** (`direct-fetch`) hands over a CDN URL the route just
+ *     resolved and verified as alive; the worker simply GETs it.
+ *   - **TikTok** (`yt-dlp`) hands over the post PAGE url instead, because
+ *     TikTok's resolved play address returns HTTP 403 / `text/html` to anyone
+ *     but yt-dlp's own session — there is no URL we are allowed to fetch, so
+ *     the subprocess has to download the bytes itself. See
+ *     lib/inspiration/tiktok-video-source.ts.
+ *
+ * `strategy` is OPTIONAL and absence means `"direct-fetch"`. That is not
+ * cosmetic: jobs enqueued before this field existed are still sitting in Redis,
+ * and they must keep running the Instagram path unchanged.
+ */
 export interface VideoMirrorJobData {
   /** Row id in the table named by `source`. */
-  videoId: string;
-  source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+  readonly videoId: string;
+  readonly source:
+    | "TREND_VIDEO"
+    | "PUBLIC_CREATOR_VIDEO"
+    | "TRENDING_FORMAT_EXAMPLE";
   /**
-   * The CDN URL the route JUST resolved and verified as alive. Passed in
+   * Direct CDN URL (Instagram). Present iff strategy is "direct-fetch".
+   *
+   * The URL the route JUST resolved and verified as alive. Passed in
    * deliberately so the worker never has to re-resolve — a re-resolve would
    * mean a second paid RapidAPI single-post scrape and would defeat the whole
    * point of mirroring. Re-validated against the host allowlist worker-side
    * before any fetch (lib/inspiration/video-mirror.ts#isMirrorableSourceUrl).
    */
-  sourceUrl: string;
+  readonly sourceUrl?: string;
+  /**
+   * Platform PAGE url (e.g. https://www.tiktok.com/@u/video/123). Present iff
+   * strategy is "yt-dlp". Never fetched directly — handed to yt-dlp as the
+   * extraction target.
+   */
+  readonly pageUrl?: string;
+  /** Absent === "direct-fetch" (backward compatible with jobs already in Redis). */
+  readonly strategy?: "direct-fetch" | "yt-dlp";
 }
 
 /**
