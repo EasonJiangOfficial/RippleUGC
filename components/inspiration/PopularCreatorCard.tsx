@@ -11,6 +11,7 @@ import {
 import { CopyLinkButton } from "./CopyLinkButton";
 import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
+import { canPlayInline } from "./InlineVideoPlayer";
 import type { VideoPreviewItem } from "./VideoPreviewSlideout";
 
 export interface PopularCreatorCardData {
@@ -48,12 +49,12 @@ export function PopularCreatorCard({
 }: {
   creator: PopularCreatorCardData;
   /**
-   * INSTAGRAM tile click → open the on-RippleUGC video preview slide-out
-   * (owner: videos must play on RippleUGC, never link out for a platform
-   * that can play here). TIKTOK/YOUTUBE tiles link out instead — see
-   * VideoThumb's doc comment below for why. Optional so this component
-   * still renders standalone in tests/callers that don't need the
-   * interaction wired up.
+   * INSTAGRAM/TIKTOK tile click → open the on-RippleUGC video preview
+   * slide-out (owner: videos must play on RippleUGC, never link out for a
+   * platform that can play here — see `canPlayInline`). YOUTUBE tiles link
+   * out instead — see VideoThumb's doc comment below for why. Optional so
+   * this component still renders standalone in tests/callers that don't
+   * need the interaction wired up.
    */
   onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
@@ -166,19 +167,24 @@ export function PopularCreatorCard({
  * Instagram/TikTok signed URL is recovered via free IG oEmbed and mirrored to
  * durable storage instead of 410ing. Swaps to a generic icon on hard failure.
  *
- * Clicking an INSTAGRAM tile opens the on-RippleUGC video preview slide-out —
- * never a link to Instagram (owner: videos must play on RippleUGC, no button
- * to leave the app). TIKTOK and YOUTUBE tiles fall back to the ORIGINAL
- * external-link behavior instead: no scraper in this codebase ever populates
- * `mediaUrl` for either platform (TikTok's `PublicCreatorVideo.mediaUrl` is
- * declared but never assigned in lib/scrape/tiktok-inspiration.ts; there is
- * no per-account YouTube scraper at all — lib/scrape/refresh-public-creator.ts
- * skips YOUTUBE gracefully), and the single-post recovery fallback
- * (lib/inspiration/transcript-recovery.ts) only supports INSTAGRAM. Routing
- * these platforms into the slide-out would open a panel that can never play
- * anything — a dead end where a working external link used to be. A platform
- * value that's absent/unknown at runtime is treated as NOT-Instagram (fails
- * toward the working link, never toward a dead panel).
+ * Clicking an INSTAGRAM or TIKTOK tile opens the on-RippleUGC video preview
+ * slide-out — never a link out (owner: videos must play on RippleUGC, no
+ * button to leave the app; "why isn't this available for trending posts, I
+ * don't care what the source is you just need to download it and display it
+ * on Ripple"). TikTok inspiration videos are now downloaded on first play and
+ * mirrored to our own storage (`lib/inspiration/video-mirror.ts`) rather than
+ * linked out — `InlineVideoPlayer` resolves them via a probe/poll state
+ * machine, see its module doc. YOUTUBE tiles still fall back to the ORIGINAL
+ * external-link behavior: there is no YouTube scraper anywhere in this
+ * codebase that ever captures playable media
+ * (lib/scrape/refresh-public-creator.ts skips YOUTUBE gracefully), and the
+ * single-post recovery fallback (lib/inspiration/transcript-recovery.ts) only
+ * supports INSTAGRAM. Routing a YOUTUBE tile into the slide-out would open a
+ * panel that can never play anything — a dead end where a working external
+ * link used to be. `canPlayInline` (imported from InlineVideoPlayer.tsx, the
+ * single source of truth for which platforms play inline) treats an
+ * absent/unknown platform value as NOT-playable (fails toward the working
+ * link, never toward a dead panel).
  */
 function VideoThumb({
   video,
@@ -194,7 +200,7 @@ function VideoThumb({
     "PUBLIC_CREATOR_VIDEO",
     video.thumbnailUrl,
   );
-  const isInstagram = creator.platform === "INSTAGRAM";
+  const playsInline = canPlayInline(creator.platform);
   const thumbBody = (
     <>
       <InspirationThumb
@@ -224,7 +230,7 @@ function VideoThumb({
           className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
-      {isInstagram ? (
+      {playsInline ? (
         <button
           type="button"
           onClick={() =>
