@@ -1517,6 +1517,21 @@ model SiteSettings {
   // money moves until an admin turns this on. Read via getWiseAllSendsEnabled.
   wiseAllSendsEnabled Boolean @default(false)
 
+  // EMERGENCY STOP for every BRAND-CREDENTIALED PayPal payout send — the PayPal
+  // analogue of wiseAllSendsEnabled, and the half of the PayPal rails that
+  // EscrowKillSwitch does NOT cover (that one stops Ripple's OWN money; this one
+  // stops sends made with a brand's PayPal credentials).
+  //
+  // ⚠️ DEFAULT true, unlike EVERY other payout switch on this model. This is a
+  // KILL SWITCH, not a launch gate: the owner explicitly uncapped PayPal and
+  // asked for a brake that can be pulled without a deploy, NOT a new thing to
+  // turn on. Shipping it must not stop a single send that works today, so the
+  // default is ALLOW and only an operator flipping it to false refuses. See
+  // lib/site-settings.ts:getPayPalAllSendsEnabled for the read semantics
+  // (fresh, uncached at every money seam) and the deliberate decision to leave
+  // it ALLOWING on an absent settings row.
+  paypalAllSendsEnabled Boolean @default(true)
+
   // Per-brand Wise-launch allowlist (spec 3.1). A brand may use any Wise rail ONLY
   // when its id is present here — an EMPTY allowlist (the seeded default) means
   // NOBODY is launched (fail-closed). Consulted by lib/payout/launch-gate.ts. PayPal
@@ -1961,6 +1976,32 @@ model PublicCreatorVideo {
   /// retention cutoff for soft-retire (`creatorId`, `retiredAt: null`,
   /// `postedAt < cutoff`).
   @@index([creatorId, retiredAt, postedAt])
+  /// The cross-table transcript-cache harvest probe (see
+  /// lib/inspiration/transcript-lookup.ts) does an exact `postUrl IN (...)`
+  /// candidate lookup across this large table — index it so that scan stays
+  /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
+  @@index([postUrl])
+}
+
+/// Cross-table transcript cache keyed by NORMALIZED MEDIA IDENTITY (see
+/// lib/inspiration/media-key.ts), not by row id. The same reel exists as rows
+/// in TrendVideo and PublicCreatorVideo — and duplicated within each — so a
+/// row-keyed cache pays for identical audio repeatedly.
+model TranscriptCache {
+  id         String   @id @default(cuid())
+  /// `${Platform}:${urlDerivedVideoId}` — e.g. "INSTAGRAM:DFa1b2C3d4e".
+  /// Derived from postUrl, NOT from the platformVideoId column (that column
+  /// holds IG's 19-digit numeric media id, which lost precision on ingest).
+  mediaKey   String   @unique
+  platform   Platform
+  transcript String   @db.Text
+  /// Provenance only — which row first produced this transcript.
+  sourceType String
+  sourceId   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([platform])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
@@ -2287,6 +2328,11 @@ model TrendVideo {
   /// Composite index for the enrich worker's WHERE filter
   /// `(unEnrichable: false, enrichedAt: null)`.
   @@index([unEnrichable, enrichedAt])
+  /// The cross-table transcript-cache harvest probe (see
+  /// lib/inspiration/transcript-lookup.ts) does an exact `postUrl IN (...)`
+  /// candidate lookup across this large table — index it so that scan stays
+  /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
+  @@index([postUrl])
 }
 
 /// Engagement timeseries — one row appended per ingestion refresh of a

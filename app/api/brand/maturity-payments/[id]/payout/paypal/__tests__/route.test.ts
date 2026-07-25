@@ -27,6 +27,12 @@ const mockPrisma = vi.hoisted(() => ({
     update: vi.fn(async () => ({})),
   },
   creatorPayoutInfo: { findUnique: vi.fn() },
+  // The PayPal emergency stop's store. `@/lib/site-settings` is deliberately
+  // NOT module-mocked: the REAL getPayPalAllSendsEnabled policy runs in every
+  // test here and only the single row read it depends on is stubbed, so
+  // flipping this flips real policy rather than a test double's opinion. The
+  // engaged/refusal cases live in route.kill-switch.test.ts.
+  siteSettings: { findUnique: vi.fn() },
 }));
 type Anon<T> = (...a: unknown[]) => Promise<T>;
 type FingerprintCheck = { ok: true } | { ok: false; reason: string };
@@ -97,6 +103,12 @@ beforeEach(() => {
   mockGuardImpersonation.mockResolvedValue(null);
   mockBlockCommunity.mockResolvedValue(null);
   mockPrisma.payCycleMaturityPayment.findFirst.mockResolvedValue(validPayment());
+  // Production's normal state: the stop is DISENGAGED (schema default true), so
+  // every pre-existing case below behaves exactly as it did before the switch.
+  mockPrisma.siteSettings.findUnique.mockResolvedValue({
+    id: "default",
+    paypalAllSendsEnabled: true,
+  });
   mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
     creatorId: "creator-1",
     brandId: "brand-1",

@@ -7,17 +7,28 @@
  *   that only ever sent `videoId` keep working unchanged.
  *
  * Response contract:
- *   200 { transcript: string }     — ready (cached, or produced inline from a
- *                                     working mediaUrl that downloads on Vercel)
+ *   200 { transcript: string }     — ready (cached — same row, cross-table
+ *                                     cache, or worker-produced between polls
+ *                                     — or produced inline from a working
+ *                                     mediaUrl that downloads on Vercel)
  *   202 { status: "processing" }   — no transcript yet; a worker job is in
  *                                     flight (idempotent jobId). Poll this
  *                                     endpoint every 5s (~24 tries / 2 min)
  *                                     until it returns 200 { transcript }.
+ *   429 { error, code: "rate_limited" }         — per-user hourly rate limit.
+ *   429 { error, code: "asr_budget_exhausted",
+ *         retryAt }                             — the SHARED daily ASR budget
+ *                                     (lib/transcribe-budget.ts) is spent. The
+ *                                     `code` is what makes this machine-
+ *                                     distinguishable from the rate limit
+ *                                     above AND from the 502 below — a budget
+ *                                     denial is NOT a transcription failure.
  *   502 { error: string }          — the worker job FAILED terminally (its
- *                                     failedReason); the dead job is cleared so
+ *                                     failedReason), or the inline Groq call
+ *                                     itself failed. The dead job is cleared so
  *                                     a later POST can retry. Stop polling.
- *   4xx/5xx { error: string }      — hard failure (auth, rate limit, bad body,
- *                                     missing video, missing key) — stop polling.
+ *   4xx/5xx { error: string }      — hard failure (auth, bad body, missing
+ *                                     video, missing key) — stop polling.
  *
  * The heavy path — resolving a pasted-link's direct URL via the yt-dlp BINARY
  * (absent on Vercel serverless), downloading, and running Whisper — is done on
@@ -26,10 +37,12 @@
  * that path can't produce bytes (mediaUrl null or returns HTML), it enqueues a
  * worker job and returns 202.
  *
- * Ordering matters: cheap, free-of-charge checks (cached transcript, existing
- * job state) run BEFORE the rate limit, so a client polling every 5s for an
- * in-flight job never burns its hourly budget — the limit gates only NEW work
- * (inline transcription or a fresh enqueue).
+ * Ordering matters: cheap, free-of-charge checks (cached transcript, the
+ * cross-table transcript cache, existing job state) run BEFORE the rate
+ * limit, so a client polling every 5s for an in-flight job never burns its
+ * hourly budget — the limit gates only NEW work (inline transcription or a
+ * fresh enqueue), and the shared ASR daily budget gate sits just inside that,
+ * immediately before any actual ASR call/enqueue.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -38,7 +51,7 @@ import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   downloadMediaBytes,
-  transcribeBufferWithGroq,
+  transcribeBufferWithGroqDetailed,
   attributionReasonForReferenceType,
   loadReferenceVideoMedia,
   persistTranscript,
@@ -48,6 +61,20 @@ import {
   transcribeQueue,
   transcribeJobId,
 } from "@/lib/queue";
+import {
+  findCachedTranscript,
+  saveCachedTranscript,
+} from "@/lib/inspiration/transcript-lookup";
+import {
+  reserveTranscriptionBudget,
+  isAsrBudgetExhausted,
+  isAsrBudgetExhaustedReason,
+  type TranscriptionBudgetReservation,
+} from "@/lib/transcribe-budget";
+import {
+  NOMINAL_ASR_SEC,
+  nextAsrBudgetResetAt,
+} from "@/lib/inspiration/asr-budget";
 
 const bodySchema = z.object({
   videoId: z.string().min(1, "videoId is required"),
@@ -91,6 +118,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ transcript: video.transcript });
   }
 
+  // (1b) Cross-table transcript cache — the SAME underlying media may already
+  // have a transcript on a DIFFERENT row (a different table, or a duplicate
+  // row within the same table — see lib/inspiration/media-key.ts for why the
+  // URL-derived identity, not the stored platformVideoId column, is what's
+  // trustworthy here). Free, not rate-limited, and — the whole point — ZERO
+  // ASR calls. Must run BEFORE the existing-job check and the rate limit, same
+  // as (1) above.
+  const cacheHit = await findCachedTranscript(video.postUrl);
+  if (cacheHit) {
+    // Best-effort: this response already carries the transcript, so a write
+    // failure doesn't hide it from the client.
+    await persistTranscript(videoId, referenceType, cacheHit.transcript).catch(
+      () => {},
+    );
+    return NextResponse.json({ transcript: cacheHit.transcript });
+  }
+
   // (2) Reflect the state of any existing worker job BEFORE doing (or charging
   // for) new work. A client polls this endpoint every ~5s; those polls must
   // not consume the rate budget and MUST surface a terminal failure rather
@@ -101,11 +145,33 @@ export async function POST(req: NextRequest) {
   if (existingJob) {
     const state = await existingJob.getState();
     if (state === "failed") {
-      // Terminal failure — report it and clear the dead job so a later POST
-      // can retry from scratch (the deterministic jobId would otherwise pin a
-      // permanently-failed job and make every poll a silent no-op).
+      // Clear the dead job either way so a later POST can retry from scratch
+      // (the deterministic jobId would otherwise pin a permanently-failed job
+      // and make every poll a silent no-op).
       const reason = existingJob.failedReason || "Transcription failed";
       await existingJob.remove().catch(() => {});
+
+      // A job that died because the WORKER was denied ASR budget is NOT a
+      // terminal failure — it is the same recoverable "try later" condition
+      // the pre-flight gate below returns 429 for, and it must be reported
+      // identically. Reporting it as a 502 would tell the client to STOP
+      // POLLING on content that is perfectly transcribable tomorrow — which
+      // is precisely the looter2 bug (a budget denial recorded as "this is
+      // permanently gone"). BullMQ persists only the message string, hence
+      // the marker-token check. See lib/transcribe-budget.ts.
+      if (isAsrBudgetExhaustedReason(reason)) {
+        return NextResponse.json(
+          {
+            error:
+              "Transcription is temporarily at capacity. Please try again later.",
+            code: "asr_budget_exhausted",
+            retryAt: nextAsrBudgetResetAt().toISOString(),
+          },
+          { status: 429 },
+        );
+      }
+
+      // Genuine terminal failure — unchanged 502 contract.
       return NextResponse.json({ error: reason }, { status: 502 });
     }
     if (state !== "completed") {
@@ -136,9 +202,34 @@ export async function POST(req: NextRequest) {
   });
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Transcription rate limit reached. Try again later." },
+      {
+        error: "Transcription rate limit reached. Try again later.",
+        code: "rate_limited",
+      },
       { status: 429 },
     );
+  }
+
+  // Shared daily ASR budget gate (lib/transcribe-budget.ts) — the LAST guard
+  // before any actual ASR work, whether that work happens right here (inline)
+  // or on the worker (enqueue below). A denial here is NOT a transcription
+  // failure: it gets its own `code` so the client can tell it apart from both
+  // the rate limit above and the 502 below.
+  let reservation: TranscriptionBudgetReservation;
+  try {
+    reservation = await reserveTranscriptionBudget();
+  } catch (err) {
+    if (isAsrBudgetExhausted(err)) {
+      return NextResponse.json(
+        {
+          error: "Transcription is temporarily at capacity. Please try again later.",
+          code: "asr_budget_exhausted",
+          retryAt: err.retryAt.toISOString(),
+        },
+        { status: 429 },
+      );
+    }
+    throw err;
   }
 
   // Inline fast path — preserves today's working inspiration-library case.
@@ -151,10 +242,11 @@ export async function POST(req: NextRequest) {
     const videoBuffer = await downloadMediaBytes(video.mediaUrl);
     if (videoBuffer) {
       try {
-        const transcript = await transcribeBufferWithGroq(
-          videoBuffer,
-          attributionReasonForReferenceType(referenceType),
-        );
+        const { text: transcript, durationSec } =
+          await transcribeBufferWithGroqDetailed(
+            videoBuffer,
+            attributionReasonForReferenceType(referenceType),
+          );
 
         // Cache transcript in DB — genuinely best-effort here: this response
         // already carries the transcript to the client, so a write failure
@@ -162,9 +254,34 @@ export async function POST(req: NextRequest) {
         await persistTranscript(videoId, referenceType, transcript).catch(
           () => {},
         );
+        // Write-through the cross-table cache so the NEXT request for the
+        // same underlying media (any table, any row) is a free hit. Already
+        // best-effort internally — never throws.
+        await saveCachedTranscript(
+          video.postUrl,
+          transcript,
+          referenceType,
+          videoId,
+        );
+
+        // Reconcile to Groq's REAL reported duration (F5) instead of
+        // rewriting the same nominal placeholder that was already reserved
+        // (a no-op that made the daily budget meter call COUNT, not real
+        // minutes). A missing/non-positive duration (Groq omitted it) falls
+        // back to the reserved nominal seconds — never fabricates a "real"
+        // duration we don't have — mirroring asr-budget.ts's own documented
+        // fallback for an unknown/omitted duration.
+        const actualSec =
+          typeof durationSec === "number" && durationSec > 0
+            ? durationSec
+            : NOMINAL_ASR_SEC;
+        await reservation.reconcile(actualSec);
 
         return NextResponse.json({ transcript });
       } catch (err: unknown) {
+        // Genuine ASR failure — refund the reservation (nothing was
+        // transcribed) and keep today's 502 shape UNCHANGED.
+        await reservation.release();
         const message =
           err instanceof Error ? err.message : "Unknown transcription error";
         return NextResponse.json(
@@ -178,6 +295,27 @@ export async function POST(req: NextRequest) {
   // No inline bytes — hand the heavy resolve(yt-dlp) → download → Whisper path
   // to the worker (which has the binary) and tell the caller to poll. The
   // deterministic jobId makes repeated polls idempotent (no job pile-up).
-  await enqueueTranscription(videoId, referenceType);
+  //
+  // Budget accounting across the two layers: the reservation taken above acts
+  // as an ADMISSION CHECK — it fails fast with a 429 rather than queueing work
+  // that provably can't run — but the worker (lib/transcription.ts's
+  // transcribeFromMedia) books its OWN minutes immediately before the real
+  // Groq call, and that is the authoritative meter. So we RELEASE the hold
+  // once the job is safely queued; keeping both booked would charge the day
+  // TWICE (2 × NOMINAL_ASR_SEC) for one transcription, tripping the shared
+  // ceiling at roughly half the real spend and denying users transcripts that
+  // are comfortably within budget. Double-counting a cost guard is not
+  // "conservative" — it manufactures capacity denials out of an accounting
+  // error. The gap between release and the worker's own reservation is safe:
+  // enqueueing is not itself ASR spend, and the worker re-checks the budget
+  // at execution time.
+  try {
+    await enqueueTranscription(videoId, referenceType);
+  } catch (err) {
+    // The job never got queued — refund so this attempt doesn't leak a hold.
+    await reservation.release();
+    throw err;
+  }
+  await reservation.release();
   return NextResponse.json({ status: "processing" }, { status: 202 });
 }
