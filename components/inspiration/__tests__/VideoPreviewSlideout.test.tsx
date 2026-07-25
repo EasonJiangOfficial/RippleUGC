@@ -36,21 +36,6 @@ import {
   type VideoPreviewItem,
 } from "@/components/inspiration/VideoPreviewSlideout";
 
-let fetchMock: ReturnType<typeof vi.fn>;
-beforeEach(() => {
-  // Default: insights fetch "fails" (VideoInsightsPanel shows its own
-  // ErrorRetry state) — keeps this file's assertions about the player/panel
-  // shell unaffected by insights content unless a test opts into real data.
-  fetchMock = vi.fn(
-    async () =>
-      new Response(JSON.stringify({ error: "not mocked" }), { status: 500 }),
-  );
-  vi.stubGlobal("fetch", fetchMock);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 // framer-motion passthrough (SlideoutPanel). Cached per tag — an uncached
 // Proxy mock returns a new component identity every render, which would
 // remount the subtree and reset InlineVideoPlayer's internal state under
@@ -98,10 +83,32 @@ let fetchMock: ReturnType<typeof vi.fn>;
 // the network. Default: resolve straight to "playable" so most tests reach
 // the working <video>, exactly like the old synchronous-mount player did;
 // individual tests override this to exercise a degraded state instead.
+// ONE stub serving both consumers this panel now mounts, routed by URL:
+//   - InlineVideoPlayer's `?probe=1` → "playable", so most tests reach the
+//     working <video> (individual tests override to exercise a degraded state);
+//   - VideoInsightsPanel's insights fetch → 500, so it renders its own
+//     ErrorRetry state and this file's player/shell assertions stay unaffected
+//     by insights content. Panel content itself is covered by
+//     VideoInsightsPanel.test.tsx; the point here is only that mounting it
+//     never makes a real network call.
+// Per-test overrides set these rather than replacing `fetchMock` wholesale:
+// this panel now issues TWO different fetches (the player's probe and the
+// insights payload), so a blanket `mockResolvedValue` would hand a
+// probe-shaped body to VideoInsightsPanel and blow it up.
+let probeBody: { state: string; reason?: string };
+let insightsBody: unknown | null;
+
 beforeEach(() => {
-  fetchMock = vi
-    .fn()
-    .mockResolvedValue(probeResponse({ state: "playable", reason: "mirror" }));
+  probeBody = { state: "playable", reason: "mirror" };
+  insightsBody = null; // null ⇒ 500 ⇒ the panel's own ErrorRetry state
+  fetchMock = vi.fn(async (input: unknown) => {
+    if (String(input).includes("/insights")) {
+      return insightsBody === null
+        ? new Response(JSON.stringify({ error: "not mocked" }), { status: 500 })
+        : new Response(JSON.stringify(insightsBody), { status: 200 });
+    }
+    return probeResponse(probeBody);
+  });
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -176,9 +183,7 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
       platform: "TIKTOK",
       postUrl: "https://www.tiktok.com/@creator/video/1",
     };
-    fetchMock.mockResolvedValue(
-      probeResponse({ state: "unavailable", reason: "tiktok-mirror-failed" }),
-    );
+    probeBody = { state: "unavailable", reason: "tiktok-mirror-failed" };
     render(<VideoPreviewSlideout item={tiktokItem} onClose={() => {}} />);
     const unavailable = await screen.findByTestId("inline-video-player-unavailable");
     expect(unavailable).toHaveTextContent(
@@ -199,9 +204,7 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
       platform: "YOUTUBE",
       postUrl: "https://www.youtube.com/watch?v=1",
     };
-    fetchMock.mockResolvedValue(
-      probeResponse({ state: "unsupported", reason: "no-playable-media-for-YOUTUBE" }),
-    );
+    probeBody = { state: "unsupported", reason: "no-playable-media-for-YOUTUBE" };
     render(<VideoPreviewSlideout item={youtubeItem} onClose={() => {}} />);
     await screen.findByTestId("inline-video-player-unavailable");
 
@@ -211,25 +214,20 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
   });
 
   it("never overlays metrics on the video frame itself — they render in VideoInsightsPanel beside it instead", async () => {
-    fetchMock.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          viewCount: 42000,
-          likeCount: 1200,
-          commentCount: 34,
-          viewsPerHour: 900,
-          engagementRate: 0.03,
-          rank: null,
-          caption: null,
-          hashtags: [],
-          postedAt: null,
-          creatorHandle: null,
-          followerCount: null,
-          transcript: null,
-        }),
-        { status: 200 },
-      ),
-    );
+    insightsBody = {
+      viewCount: 42000,
+      likeCount: 1200,
+      commentCount: 34,
+      viewsPerHour: 900,
+      engagementRate: 0.03,
+      rank: null,
+      caption: null,
+      hashtags: [],
+      postedAt: null,
+      creatorHandle: null,
+      followerCount: null,
+      transcript: null,
+    };
     render(<VideoPreviewSlideout item={ITEM} onClose={() => {}} />);
     const video = await screen.findByTestId("inline-video-player");
     // The player's own frame (its immediate parent — see the wrapper div in
