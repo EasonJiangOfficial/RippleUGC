@@ -58,6 +58,15 @@
  */
 import { uploadBuffer, extensionForVideoMime } from "@/lib/storage";
 import { isAllowlistedThumbnailHost } from "@/lib/inspiration/thumbnail-proxy";
+// TYPE-ONLY on purpose. `tiktok-video-source.ts` spawns a subprocess, and this
+// module is imported by the Next.js app for its pure key/predicate helpers — a
+// value import would drag `child_process` into the app's bundle graph. The real
+// implementation is reached through a lazy `await import()` inside
+// `mirrorTikTokVideoToStorage`, which only ever runs on the Railway worker.
+import type {
+  TikTokFetchDeps,
+  TikTokFetchResult,
+} from "@/lib/inspiration/tiktok-video-source";
 
 /** Which table a mirrored row lives in. Mirrors the play route's `source`. */
 export type VideoMirrorSource =
@@ -157,7 +166,15 @@ export function shouldEnqueueVideoMirror(
   return now - row.videoMirrorAttemptedAt.getTime() >= MIRROR_FAILURE_COOLDOWN_MS;
 }
 
-/** Why a mirror attempt did not produce an object. */
+/**
+ * Why a mirror attempt did not produce an object.
+ *
+ * One union across BOTH byte sources rather than a parallel TikTok type: the
+ * worker, the row bookkeeping and the alerting all speak this vocabulary, and a
+ * second enum would mean every one of them needs a second code path. The first
+ * block is the direct-fetch (Instagram) vocabulary; the second comes from the
+ * yt-dlp (TikTok) source — see lib/inspiration/tiktok-video-source.ts.
+ */
 export type VideoMirrorFailureReason =
   | "url-off-allowlist"
   | "upstream-error"
@@ -165,7 +182,20 @@ export type VideoMirrorFailureReason =
   | "empty-body"
   | "too-large"
   | "fetch-failed"
-  | "upload-failed";
+  | "upload-failed"
+  // ── yt-dlp source ──
+  | "no-video-stream"
+  | "extract-failed"
+  | "timeout"
+  | "download-failed"
+  | "binary-missing"
+  /**
+   * The job said `strategy: "yt-dlp"` but carried no USABLE `pageUrl` (or vice
+   * versa) — either absent, or present but not an https tiktok.com url we are
+   * willing to hand to a subprocess (see {@link isMirrorableTikTokPageUrl}).
+   * Terminal: a malformed payload cannot become well-formed on attempt 2.
+   */
+  | "missing-source";
 
 export type VideoMirrorResult =
   | { readonly status: "mirrored"; readonly key: string; readonly bytes: number; readonly contentType: string }
@@ -321,6 +351,137 @@ export async function mirrorVideoToStorage(
   };
 }
 
+// ─── TikTok (yt-dlp) mirror ─────────────────────────────────────────────────
+
+/**
+ * True when `url` is a TikTok post page URL we are willing to hand to a
+ * subprocess as an extraction target.
+ *
+ * The TikTok counterpart of {@link isMirrorableSourceUrl}, and deliberately
+ * NOT the same allowlist: that one gates a URL we intend to `fetch()` and is
+ * keyed on the thumbnail CDN hosts, whereas this gates a URL we intend to hand
+ * to yt-dlp, whose extractor set spans hundreds of sites. Without a host gate,
+ * a tampered or replayed job payload turns our worker into an arbitrary-URL
+ * downloader pointed at anything yt-dlp can reach — including internal hosts.
+ *
+ * `https:` only (no `http:`, unlike the Instagram allowlist): every real TikTok
+ * post url is https, so accepting plaintext would only ever widen the hole.
+ */
+export function isMirrorableTikTokPageUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return host === "tiktok.com" || host.endsWith(".tiktok.com");
+}
+
+/** The `downloadTikTokVideo` signature, expressed without importing the value. */
+type TikTokDownloader = (
+  pageUrl: string,
+  deps?: TikTokFetchDeps,
+) => Promise<TikTokFetchResult>;
+
+export interface MirrorTikTokVideoDeps {
+  /** Injectable byte source so tests never spawn yt-dlp. */
+  readonly download?: TikTokDownloader;
+  /** Injectable S3 PUT so tests never touch the production bucket. */
+  readonly upload?: (key: string, body: Buffer, contentType: string) => Promise<void>;
+  readonly logger?: { warn: (msg: string) => void; log: (msg: string) => void };
+}
+
+/**
+ * Mirror one TikTok post's video bytes to S3 under the SAME deterministic key
+ * scheme the Instagram mirror uses.
+ *
+ * Deliberately a sibling of {@link mirrorVideoToStorage} rather than a branch
+ * inside it: the two share nothing but the tail (key + upload). Instagram has a
+ * URL we may GET; TikTok does not — its resolved play address 403s for anyone
+ * but yt-dlp, so the bytes arrive from a subprocess and there is no `Response`,
+ * no `content-type` header and no allowlist check to make. Forcing that through
+ * one function would mean a `fetchImpl` that isn't a fetch.
+ *
+ * What IS shared is deliberate: {@link videoMirrorObjectKey} and `uploadBuffer`,
+ * so a TikTok mirror is indistinguishable from an Instagram one downstream —
+ * the play route presigns exactly the same key shape either way.
+ *
+ * `pageUrl` is RE-VALIDATED here even though the enqueuing route already
+ * checked it, for exactly the reason {@link mirrorVideoToStorage} re-checks
+ * `sourceUrl`: the value crosses a Redis job payload in between, so re-checking
+ * at the point of use is cheap defense-in-depth against anything that could
+ * tamper with or replay a job. The stakes are higher on this side — the URL is
+ * about to become an argument to a subprocess, not an argument to `fetch()` —
+ * so the check is a fail-closed host allowlist and it is the LAST thing between
+ * a job payload and a spawn.
+ *
+ * Never throws. The caller decides what a given failure means for retries; see
+ * {@link runVideoMirrorJob}.
+ */
+export async function mirrorTikTokVideoToStorage(
+  source: VideoMirrorSource,
+  id: string,
+  pageUrl: string,
+  deps: MirrorTikTokVideoDeps = {},
+): Promise<VideoMirrorResult> {
+  const logger = deps.logger ?? CONSOLE_LOGGER;
+  const doUpload =
+    deps.upload ?? ((key: string, body: Buffer, ct: string) => uploadBuffer(key, body, ct));
+  const doDownload: TikTokDownloader =
+    deps.download ??
+    (async (url, downloadDeps) => {
+      const mod = await import("@/lib/inspiration/tiktok-video-source");
+      return mod.downloadTikTokVideo(url, downloadDeps);
+    });
+
+  if (!isMirrorableTikTokPageUrl(pageUrl)) {
+    // Fail CLOSED, and terminally: nothing about a payload carrying a
+    // non-TikTok url gets better on attempt 2, and `missing-source` is already
+    // the vocabulary for "this job is malformed" (see isTerminalMirrorFailure).
+    // Logged loudly because the enqueuing route applies the same gate — a hit
+    // here means a job was tampered with, replayed, or predates the gate.
+    logger.warn(
+      `[video-mirror] refusing to run yt-dlp for ${source}/${id}: pageUrl is not an https tiktok.com url`,
+    );
+    return {
+      status: "failed",
+      reason: "missing-source",
+      detail: "pageUrl is not an https tiktok.com url",
+    };
+  }
+
+  const fetched = await doDownload(pageUrl, { logger });
+  if (fetched.status === "failed") {
+    logger.warn(
+      `[video-mirror] tiktok download failed (${fetched.reason}) for ${source}/${id}`,
+    );
+    return fetched.detail
+      ? { status: "failed", reason: fetched.reason, detail: fetched.detail }
+      : { status: "failed", reason: fetched.reason };
+  }
+
+  const key = videoMirrorObjectKey(source, id, fetched.contentType);
+  try {
+    await doUpload(key, fetched.buffer, fetched.contentType);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    logger.warn(`[video-mirror] upload failed for ${source}/${id}: ${detail}`);
+    return { status: "failed", reason: "upload-failed", detail: detail.slice(0, 200) };
+  }
+
+  logger.log(
+    `[video-mirror] mirrored ${source}/${id} → ${key} (${fetched.buffer.length} bytes, via yt-dlp)`,
+  );
+  return {
+    status: "mirrored",
+    key,
+    bytes: fetched.buffer.length,
+    contentType: fetched.contentType,
+  };
+}
+
 // ─── Outcome bookkeeping (worker-side, but kept here so it is testable) ──────
 
 /** The three mirrorable tables, as a Prisma-shaped structural seam. */
@@ -387,6 +548,140 @@ export function isFinalMirrorAttempt(
   configuredAttempts: number | undefined,
 ): boolean {
   return attemptsMade + 1 >= (configuredAttempts ?? 1);
+}
+
+/**
+ * Is this failure one that a retry can NEVER fix?
+ *
+ * Only two qualify, and both are statements about the INPUT rather than about
+ * the network:
+ *
+ *   - `no-video-stream` — a TikTok photo/slideshow post. There are no video
+ *     bytes to mirror and there never will be.
+ *   - `missing-source` — the job payload named a strategy but carried no URL
+ *     for it. A malformed job cannot become well-formed on attempt 2.
+ *
+ * Everything else — INCLUDING `extract-failed` — is retryable on purpose.
+ * yt-dlp reports a deleted TikTok post and a genuinely IP-blocked one with the
+ * byte-identical message "Your IP address is blocked from accessing this post",
+ * so `extract-failed` simply cannot be read as "permanently dead" (measured
+ * 2026-07-24). Mirrors `isTerminalTikTokFailure` in
+ * lib/inspiration/tiktok-video-source.ts, which owns the same call for the
+ * narrower TikTok reason set.
+ */
+export function isTerminalMirrorFailure(
+  reason: VideoMirrorFailureReason,
+): boolean {
+  return reason === "no-video-stream" || reason === "missing-source";
+}
+
+/** The subset of a BullMQ `VideoMirrorJobData` payload this handler reads. */
+export interface VideoMirrorJobPayload {
+  readonly videoId: string;
+  readonly source: VideoMirrorSource;
+  readonly sourceUrl?: string;
+  readonly pageUrl?: string;
+  readonly strategy?: "direct-fetch" | "yt-dlp";
+}
+
+export interface RunVideoMirrorJobDeps {
+  readonly db: VideoMirrorDb;
+  /** Injectable so the dispatch is testable without a fetch or a subprocess. */
+  readonly mirrorDirect?: (
+    source: VideoMirrorSource,
+    id: string,
+    sourceUrl: string,
+  ) => Promise<VideoMirrorResult>;
+  readonly mirrorTikTok?: (
+    source: VideoMirrorSource,
+    id: string,
+    pageUrl: string,
+  ) => Promise<VideoMirrorResult>;
+  readonly logger?: { warn: (msg: string) => void; log: (msg: string) => void };
+}
+
+export type VideoMirrorJobOutcome =
+  | { readonly status: "mirrored"; readonly key: string; readonly bytes: number }
+  /** Terminal failure: recorded, and NOT thrown — retrying cannot help. */
+  | { readonly status: "skipped"; readonly reason: VideoMirrorFailureReason };
+
+/**
+ * The whole body of the mirror worker, minus the BullMQ plumbing.
+ *
+ * Lives here for the same reason {@link recordVideoMirrorOutcome} does:
+ * `worker/video-mirror.ts` cannot be imported by a test, because constructing a
+ * `Worker` opens a Redis connection at import time. Keeping the dispatch and the
+ * throw/no-throw decision in `lib/` is what makes "a photo post must not burn
+ * BullMQ retries" an asserted property instead of a hope.
+ *
+ * ## Contract with BullMQ
+ *
+ *   - success            → returns; job completes.
+ *   - TERMINAL failure   → stamps the cooldown IMMEDIATELY and returns. No
+ *     throw, so no retry and no `WORKER_JOB_FAILED` alert. A TikTok photo post
+ *     is not an incident.
+ *   - AMBIGUOUS failure  → stamps the cooldown only on the FINAL attempt, then
+ *     THROWS, exactly as before this function existed. That is what preserves
+ *     BullMQ's retry for the deleted-vs-IP-blocked case we cannot tell apart.
+ */
+export async function runVideoMirrorJob(
+  data: VideoMirrorJobPayload,
+  attempt: { attemptsMade: number; configuredAttempts?: number },
+  deps: RunVideoMirrorJobDeps,
+): Promise<VideoMirrorJobOutcome> {
+  const logger = deps.logger ?? CONSOLE_LOGGER;
+  const { videoId, source } = data;
+  // Absent strategy === "direct-fetch": jobs enqueued before the field existed
+  // are still in Redis and must keep taking the Instagram path untouched.
+  const strategy = data.strategy ?? "direct-fetch";
+
+  let result: VideoMirrorResult;
+  if (strategy === "yt-dlp") {
+    if (!data.pageUrl) {
+      result = { status: "failed", reason: "missing-source", detail: "no pageUrl" };
+    } else {
+      const run = deps.mirrorTikTok ?? mirrorTikTokVideoToStorage;
+      result = await run(source, videoId, data.pageUrl);
+    }
+  } else {
+    if (!data.sourceUrl) {
+      result = { status: "failed", reason: "missing-source", detail: "no sourceUrl" };
+    } else {
+      const run = deps.mirrorDirect ?? mirrorVideoToStorage;
+      result = await run(source, videoId, data.sourceUrl);
+    }
+  }
+
+  if (result.status === "mirrored") {
+    await recordVideoMirrorOutcome(
+      source,
+      videoId,
+      { status: "mirrored", key: result.key },
+      deps.db,
+    );
+    return { status: "mirrored", key: result.key, bytes: result.bytes };
+  }
+
+  if (isTerminalMirrorFailure(result.reason)) {
+    // Arm the cooldown NOW rather than waiting for a final attempt that will
+    // never come — without this stamp every play would re-enqueue the same
+    // doomed job forever.
+    await recordVideoMirrorOutcome(source, videoId, { status: "failed" }, deps.db);
+    logger.log(
+      `[video-mirror] ${source}/${videoId} is permanently unmirrorable (${result.reason}) — not retrying`,
+    );
+    return { status: "skipped", reason: result.reason };
+  }
+
+  if (isFinalMirrorAttempt(attempt.attemptsMade, attempt.configuredAttempts)) {
+    await recordVideoMirrorOutcome(source, videoId, { status: "failed" }, deps.db);
+  }
+
+  throw new Error(
+    `video mirror failed for ${source}/${videoId}: ${result.reason}${
+      result.detail ? ` (${result.detail})` : ""
+    }`,
+  );
 }
 
 /**
