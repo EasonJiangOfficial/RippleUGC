@@ -181,6 +181,14 @@ export const ALERT_CODES = {
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
   PUBLISH_VIDEO_MISSING: "PUBLISH_VIDEO_MISSING",
   PUBLISH_PROVIDER_INELIGIBLE: "PUBLISH_PROVIDER_INELIGIBLE",
+  // The post went live and providerPostId was stored, but minting its
+  // PlatformPost row failed (lib/sync/track-published-post.ts). NOT a publish
+  // failure — the post is on the platform. The consequence is silent: without
+  // that row the post gets no view-count or earnings tracking at all. Every
+  // caller treats tracking as best-effort and swallows the throw, so this
+  // alert is the only durable signal. Reconcile with
+  // scripts/backfill-platform-post-mints.ts.
+  PUBLISH_PLATFORM_POST_MINT_FAILED: "PUBLISH_PLATFORM_POST_MINT_FAILED",
   // Generic worker
   WORKER_UNHANDLED_ERROR: "WORKER_UNHANDLED_ERROR",
   WORKER_STALLED: "WORKER_STALLED",
