@@ -118,6 +118,16 @@ export function classifyRoute(pathname: string): RouteClassification {
   // shell-less (they carry their own nav + footer).
   const isFableShowcase =
     pathname === "/fable" || pathname.startsWith("/fable/");
+  // The ANONYMOUS public review link surface, /review/[token]. Public AND
+  // shell-less, for the same reason as isRetryResult above: the whole point is
+  // that a brand's reviewer — who has no Ripple account and never will — opens
+  // a URL and can act. Without this classification AppLayout bounces the
+  // visitor to /login and the feature is unreachable.
+  //
+  // It lives at /review/* (NOT /posts/*, which is a guarded creator prefix in
+  // middleware.ts) precisely so it CAN be public — the same path-choice
+  // reasoning the retry-result page documents.
+  const isPublicReview = pathname.startsWith("/review/");
   const isOnboarding =
     pathname === "/onboarding" || pathname === "/onboarding/brand";
   // The editor dashboard — always shell-less (see isEditor doc above).
@@ -139,6 +149,7 @@ export function classifyRoute(pathname: string): RouteClassification {
     isMarketplace ||
     isRetryResult ||
     isFableShowcase ||
+    isPublicReview ||
     isEnableCreatorBridge;
 
   return {

@@ -24,6 +24,7 @@ import { GlobalNotificationBell } from "@/components/layout/GlobalNotificationBe
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
 import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
+import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
@@ -214,6 +215,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             mount it (no session → no act-as session possible). */}
         {status === "authenticated" && <AdminImpersonationBanner />}
         {status === "authenticated" && <PreviewRoleBanner />}
+        {status === "authenticated" && <StudentViewBanner />}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -228,6 +230,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       {canResolvePendingInvite && <PendingInviteResolver />}
       <AdminImpersonationBanner />
       <PreviewRoleBanner />
+      <StudentViewBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
         {/* Global notification bell — see GlobalNotificationBell.tsx for the

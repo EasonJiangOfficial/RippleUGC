@@ -501,14 +501,31 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     (isCommunity ||
       coachOnlyNav === communityNavigation ||
       (isHybridCoach && hasCommunityMembership(teamMemberships)));
-  // Creator program dropdown (leader-UX item 5): shown whenever THIS session's
-  // own creator nav section renders — a bare creator OR the "Creator" section
-  // of a hybrid creator+coach. NEVER for an org owner (isBrand/isCommunity, no
-  // creator nav at all), a coach-ONLY session (coachOnlyNav, same reason), or
-  // while impersonating (the impersonating branch below renders the plain
-  // creatorNavigation with no program group — /api/creator/programs also
-  // fails closed to an empty list for that case as a server-side backstop).
-  const showsCreatorNav = !impersonating && !isBrand && !isCommunity && !coachOnlyNav;
+  // Community program group (leader-UX item 5, extended to OWNED communities).
+  //
+  // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
+  // below) — no other nav section depends on it. WHAT appears is decided by the
+  // server (GET /api/creator/programs returns joined + owned + staffed rows,
+  // each tagged with a `relation`) and by CreatorProgramNav (which renders
+  // MEMBER and OWNER rows and drops STAFF ones). The component self-hides when
+  // the resulting list is empty, so mounting it is never a visual commitment.
+  //
+  // It excludes exactly two session shapes:
+  //  - `impersonating` — the View-as branch below renders the plain
+  //    creatorNavigation with no program group, and /api/creator/programs also
+  //    fails closed to an empty list for that case (server-side backstop).
+  //  - `coachOnlyNav` — a provisioned coaching account IS "part of the team",
+  //    and the owner's rule is that a community you merely staff must not
+  //    clutter the sidebar. Such an account has no creator life of its own, so
+  //    it gets no group at all rather than an empty one.
+  //
+  // The old gate ALSO excluded `isBrand` / `isCommunity`, which is precisely why
+  // a community founder could never see the community they created ("I don't
+  // see my own community that I've created as a creator"). Note `!isBrand`
+  // already implied `!isCommunity` (isCommunity is defined as isBrand && …), so
+  // dropping `!isCommunity` alone would have changed nothing — the real gate was
+  // `!isBrand`, and both are gone now.
+  const showsCommunityProgramNav = !impersonating && !coachOnlyNav;
   // Org feature flags (Roadmap/Alerts master toggles): fetched from the same
   // settings endpoint the logo fetch already uses, but on its OWN trigger —
   // showsBrandNav/showsCommunityNav (below) already capture EXACTLY when
@@ -924,13 +941,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           ))}
         </LayoutGroup>
 
-        {/* Creator program dropdown (leader-UX item 5): a labeled collapsible
-            group per community program the creator belongs to, deep-linking
-            into that community's member view tabs. Hidden in the icon rail
-            (no room for per-program text labels, mirrors the plan CTAs/Join
-            Discord card below). See showsCreatorNav above + CreatorProgramNav's
-            own docstring for why brand-org memberships aren't rendered here. */}
-        {!collapsed && showsCreatorNav && <CreatorProgramNav onNavigate={onNavigate} />}
+        {/* Community program group (leader-UX item 5): a labeled collapsible
+            group per community the user has JOINED (deep-linking into that
+            community's member-view tabs) or OWNS (leader dashboard + student
+            view). Hidden in the icon rail (no room for per-program text labels,
+            mirrors the plan CTAs/Join Discord card below). See
+            showsCommunityProgramNav above + CreatorProgramNav's own docstring
+            for why brand-org rows and staff-only rows aren't rendered here. */}
+        {!collapsed && showsCommunityProgramNav && (
+          <CreatorProgramNav onNavigate={onNavigate} />
+        )}
 
         {/* Dual-account opt-in (round-3): an org owner / community leader who
             has NOT yet added a creator account gets this button. Clicking it
