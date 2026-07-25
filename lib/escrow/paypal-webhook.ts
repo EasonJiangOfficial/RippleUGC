@@ -42,7 +42,7 @@
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-import { postLedgerEntry } from "@/lib/escrow/ledger";
+import { postEscrowPayoutReversal } from "@/lib/escrow/payout-reversal";
 
 export interface PlatformPayPalWebhookResource {
   payout_item_id?: string;
@@ -125,69 +125,21 @@ export async function handlePlatformPayPalWebhookEvent(
 
     if (!payment.payCycleId) return; // detached row — nothing to reverse against
 
-    const reservation = await prisma.escrowReservation.findUnique({
-      where: { payCycleId: payment.payCycleId },
-      select: { id: true, escrowAccountId: true },
+    // Posts the PAYOUT_REVERSAL and reopens the Payment to PENDING for retry —
+    // via the SHARED core (lib/escrow/payout-reversal.ts) that the Stripe
+    // Connect `transfer.reversed` path also uses, so both rails reverse with
+    // one shape. PENDING (not FAILED) is correct for PayPal: each send derives
+    // a fresh batch id, so a future disbursement tick re-partitions and
+    // genuinely re-attempts this exact creator against the reopened
+    // reservation. Every failure mode is alerted inside the helper.
+    const reversal = await postEscrowPayoutReversal({
+      paymentId,
+      payCycleId: payment.payCycleId,
+      railLabel: "PayPal",
+      eventLabel: eventType,
+      paymentStatusAfter: "PENDING",
     });
-    if (!reservation) return;
-
-    // The ORIGINAL PAYOUT entry's idempotencyKey is deterministic
-    // (`escrow-payout:<paymentId>`, disburse.ts) — the amount to reverse is
-    // therefore whatever that entry originally debited. We don't have it in
-    // hand here, so read it back from the ledger rather than recomputing
-    // from Payment.amount (which could theoretically drift) — the safest,
-    // most auditable source of truth for "how much did we actually pay".
-    const originalEntry = await prisma.escrowLedgerEntry.findUnique({
-      where: { idempotencyKey: `escrow-payout:${paymentId}` },
-      select: { id: true, amountCents: true },
-    });
-    if (!originalEntry) {
-      // No PAYOUT was ever posted for this payment (e.g. it failed BEFORE
-      // ledgering, or this is a legacy/non-escrow row) — nothing to
-      // reverse. Just alert so the reported reversal isn't silently lost.
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
-        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-        message: `Escrow PayPal webhook reported a reversal (${eventType}) for payment ${paymentId}, but no PAYOUT ledger entry was ever posted for it — nothing to reverse.`,
-        entityType: "payment",
-        entityId: paymentId,
-      });
-      return;
-    }
-
-    const reverseCents = Math.abs(originalEntry.amountCents);
-    try {
-      await postLedgerEntry({
-        escrowAccountId: reservation.escrowAccountId,
-        type: "PAYOUT_REVERSAL",
-        amountCents: reverseCents,
-        refType: "PAYOUT_TRANSFER",
-        refId: paymentId,
-        idempotencyKey: `reversal:${originalEntry.id}`,
-        memo: `Escrow PayPal payout reversed (${eventType}) — pay cycle ${payment.payCycleId}`,
-        reservationId: reservation.id,
-      });
-    } catch (err: unknown) {
-      await recordAlert({
-        severity: "CRITICAL",
-        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
-        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-        message: `Escrow PayPal PAYOUT_REVERSAL failed to post for payment ${paymentId} (${eventType}). MUST reconcile by hand: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-        entityType: "payment",
-        entityId: paymentId,
-      });
-      return; // do not revert status without a successful reversal
-    }
-
-    // Reopen for retry — a future disbursement tick re-partitions and
-    // re-attempts this exact creator against the now-reopened reservation.
-    await prisma.payment.updateMany({
-      where: { id: paymentId, status: { notIn: ["FAILED"] } },
-      data: { status: "PENDING", failureReason: `PayPal reversal: ${eventType}` },
-    });
+    if (!reversal.posted) return;
 
     await recordAlert({
       severity: "ERROR",

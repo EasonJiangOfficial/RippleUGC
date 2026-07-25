@@ -176,6 +176,25 @@ vi.mock("@/lib/payout/paypal-payouts", () => ({
   }),
 }));
 
+// The manual PayPal route now consults the payout launch gate BEFORE doing any
+// work. Run the REAL gate (lib/payout/launch-gate.ts) and mock only the
+// SiteSettings read it depends on — an EMPTY allowlist, which is production's
+// actual configuration and allows every brand. This suite is about the atomic
+// claim and provider-call idempotency DOWNSTREAM of the gate; the gate's own
+// allow/refuse behaviour is covered against the real policy in
+// app/api/brand/payments/[id]/payout/paypal/__tests__/route.test.ts.
+const mockGetPayoutLaunchAllowlist = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => [] as string[]),
+);
+vi.mock("@/lib/site-settings", async () => {
+  const actual =
+    await vi.importActual<typeof import("@/lib/site-settings")>("@/lib/site-settings");
+  return {
+    ...actual,
+    getPayoutLaunchAllowlist: (...a: unknown[]) => mockGetPayoutLaunchAllowlist(...a),
+  };
+});
+
 // ─── Imports AFTER mocks ────────────────────────────────────────────────────
 const paypalRoute = await import(
   "@/app/api/brand/payments/[id]/payout/paypal/route"
