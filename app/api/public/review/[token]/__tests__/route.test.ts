@@ -1,0 +1,382 @@
+/**
+ * The three ANONYMOUS endpoints end-to-end: GET, approve, feedback.
+ *
+ * Focus is the public contract and its guards:
+ *  - a valid token returns exactly the intended fields (exact equality again,
+ *    at the WIRE boundary this time — the pure-mapper test covers the shape,
+ *    this covers the response the world actually receives)
+ *  - bad / revoked / expired / not-enabled tokens
+ *  - approve works, is idempotent, and refuses ineligible states
+ *  - feedback is recorded
+ *  - the RATE LIMIT engages on both writes and the read
+ *  - the token is never logged
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  checkRateLimit: vi.fn(),
+  getClientIp: vi.fn(() => "203.0.113.9"),
+  resolveReviewLink: vi.fn(),
+  applyReviewLinkDecision: vi.fn(),
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: mocks.checkRateLimit,
+  getClientIp: mocks.getClientIp,
+}));
+vi.mock("@/lib/review-link/resolve", () => ({
+  resolveReviewLink: mocks.resolveReviewLink,
+}));
+vi.mock("@/lib/review-link/actions", () => ({
+  applyReviewLinkDecision: mocks.applyReviewLinkDecision,
+}));
+vi.mock("@/lib/storage", () => ({
+  getPublicUrl: (p: string) => `https://media.rippleugc.com/${p}`,
+}));
+
+import { GET } from "@/app/api/public/review/[token]/route";
+import { POST as APPROVE } from "@/app/api/public/review/[token]/approve/route";
+import { POST as FEEDBACK } from "@/app/api/public/review/[token]/feedback/route";
+import { NextRequest } from "next/server";
+
+const TOKEN = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6";
+
+function okRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "post-1",
+    status: "PENDING_APPROVAL",
+    description: "A caption",
+    videoId: "vid-1",
+    rejectionReason: null,
+    reviewDecidedVia: null,
+    reviewLinkExpiresAt: new Date("2026-08-01T00:00:00.000Z"),
+    reviewLinkRevokedAt: null,
+    autoFeedbackOverride: null,
+    user: { name: "Ava Chen", autoFeedbackEnabled: true },
+    campaign: {
+      name: "Summer Glow",
+      brandId: "brand-1",
+      brand: { autoFeedbackEnabled: true },
+    },
+    video: { storagePath: "v.webm", thumbnailPath: null },
+    ...overrides,
+  };
+}
+
+const params = (token = TOKEN) => ({ params: Promise.resolve({ token }) });
+
+function getReq(token = TOKEN) {
+  return new NextRequest(`http://localhost/api/public/review/${token}`);
+}
+function postReq(token = TOKEN, body: unknown = {}) {
+  return new NextRequest(
+    `http://localhost/api/public/review/${token}/approve`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.checkRateLimit.mockResolvedValue({
+    allowed: true,
+    remaining: 9,
+    retryAfterSec: 0,
+  });
+});
+
+describe("GET — the public payload", () => {
+  it("returns EXACTLY the intended fields on the wire", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+
+    const res = await GET(getReq(), params());
+    expect(res.status).toBe(200);
+
+    // Exact equality at the wire boundary — a field added anywhere in the
+    // chain (select, mapper, route) fails here.
+    expect(await res.json()).toEqual({
+      state: "OK",
+      review: {
+        status: "PENDING",
+        availableActions: ["APPROVE", "FEEDBACK"],
+        campaignName: "Summer Glow",
+        caption: "A caption",
+        creatorName: "Ava Chen",
+        videoUrl: "https://media.rippleugc.com/v.webm",
+        thumbnailUrl: null,
+        submittedFeedback: null,
+        expiresAt: "2026-08-01T00:00:00.000Z",
+      },
+    });
+  });
+
+  it("is never cached", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    const res = await GET(getReq(), params());
+    // A cached payload would show "still pending" after an approval, and a
+    // cached 404 would keep a freshly-minted link dead.
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("sets an HttpOnly soft-bind cookie", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    const res = await GET(getReq(), params());
+    const cookie = res.headers.get("set-cookie") ?? "";
+    expect(cookie).toMatch(/rugc_review_visitor=/);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=lax/i);
+  });
+
+  it("404s an unknown/invalid token with a generic body", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "NOT_FOUND" });
+    const res = await GET(getReq("z".repeat(32)), params("z".repeat(32)));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Not found" });
+  });
+
+  it.each(["EXPIRED", "REVOKED", "NOT_ENABLED"])(
+    "reports %s with the reason and NO post data",
+    async (state) => {
+      mocks.resolveReviewLink.mockResolvedValue({ kind: "UNAVAILABLE", state });
+
+      const res = await GET(getReq(), params());
+      const body = await res.json();
+
+      expect(body).toEqual({ state });
+      // A dead link must leak nothing about the video it used to show.
+      expect(body).not.toHaveProperty("review");
+      expect(JSON.stringify(body)).not.toContain("Summer Glow");
+    },
+  );
+});
+
+describe("rate limiting — the anonymous surface is bounded", () => {
+  it("429s the READ when the limit trips", async () => {
+    mocks.checkRateLimit.mockResolvedValue({
+      allowed: false,
+      remaining: 0,
+      retryAfterSec: 42,
+    });
+
+    const res = await GET(getReq(), params());
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("42");
+    // The limit must engage BEFORE any lookup happens.
+    expect(mocks.resolveReviewLink).not.toHaveBeenCalled();
+  });
+
+  it("429s APPROVE before resolving the token or touching any state", async () => {
+    mocks.checkRateLimit.mockResolvedValue({
+      allowed: false,
+      remaining: 0,
+      retryAfterSec: 30,
+    });
+
+    const res = await APPROVE(postReq(), params());
+
+    expect(res.status).toBe(429);
+    expect(mocks.resolveReviewLink).not.toHaveBeenCalled();
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("429s FEEDBACK before touching any state", async () => {
+    mocks.checkRateLimit.mockResolvedValue({
+      allowed: false,
+      remaining: 0,
+      retryAfterSec: 30,
+    });
+
+    const res = await FEEDBACK(postReq(TOKEN, { feedback: "x" }), params());
+
+    expect(res.status).toBe(429);
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("keys the limit on the client IP, not a forgeable header", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: true, status: "APPROVED",
+    });
+
+    await APPROVE(postReq(), params());
+
+    expect(mocks.getClientIp).toHaveBeenCalled();
+    expect(mocks.checkRateLimit).toHaveBeenCalledWith(
+      "review:approve:203.0.113.9",
+      { maxRequests: 10, windowSec: 60 },
+    );
+  });
+
+  it("uses a TIGHTER limit for writes than for reads", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    await GET(getReq(), params());
+    const readOpts = mocks.checkRateLimit.mock.calls[0][1];
+
+    mocks.checkRateLimit.mockClear();
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: true, status: "APPROVED",
+    });
+    await APPROVE(postReq(), params());
+    const writeOpts = mocks.checkRateLimit.mock.calls[0][1];
+
+    expect(writeOpts.maxRequests).toBeLessThan(readOpts.maxRequests);
+  });
+});
+
+describe("APPROVE", () => {
+  beforeEach(() => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+  });
+
+  it("approves and reports the resulting status", async () => {
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: true, status: "APPROVED",
+    });
+
+    const res = await APPROVE(postReq(), params());
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true, status: "APPROVED", applied: true,
+    });
+    // Resolved from the TOKEN — the post id is never client-supplied.
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1", "brand-1", "APPROVED", null,
+    );
+  });
+
+  it("reports an idempotent replay as success", async () => {
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: false, status: "APPROVED",
+    });
+
+    const res = await APPROVE(postReq(), params());
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).applied).toBe(false);
+  });
+
+  it("passes through a clean 409 for an ineligible state", async () => {
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: false, status: 409, error: "This video is no longer awaiting review.",
+    });
+
+    const res = await APPROVE(postReq(), params());
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/no longer awaiting review/);
+  });
+
+  it("403s a revoked link — the write path enforces revocation too", async () => {
+    // The guard cannot exist on the read path but go missing on the write path:
+    // both use the same resolver.
+    mocks.resolveReviewLink.mockResolvedValue({
+      kind: "UNAVAILABLE", state: "REVOKED",
+    });
+
+    const res = await APPROVE(postReq(), params());
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ state: "REVOKED" });
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it.each(["EXPIRED", "NOT_ENABLED"])("403s a %s link", async (state) => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "UNAVAILABLE", state });
+    const res = await APPROVE(postReq(), params());
+    expect(res.status).toBe(403);
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("404s an unknown token", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "NOT_FOUND" });
+    const res = await APPROVE(postReq(), params());
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("FEEDBACK", () => {
+  beforeEach(() => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: true, status: "CHANGES_REQUESTED",
+    });
+  });
+
+  it("records the feedback", async () => {
+    const res = await FEEDBACK(
+      postReq(TOKEN, { feedback: "Please cut the intro." }),
+      params(),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true, status: "CHANGES_REQUESTED", applied: true,
+    });
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1", "brand-1", "REJECTED", "Please cut the intro.",
+    );
+  });
+
+  it("400s empty or whitespace-only feedback", async () => {
+    for (const feedback of ["", "   ", "\n\t"]) {
+      const res = await FEEDBACK(postReq(TOKEN, { feedback }), params());
+      expect(res.status).toBe(400);
+    }
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("400s a missing body field", async () => {
+    const res = await FEEDBACK(postReq(TOKEN, {}), params());
+    expect(res.status).toBe(400);
+  });
+
+  it("400s feedback beyond the shared max length", async () => {
+    const res = await FEEDBACK(
+      postReq(TOKEN, { feedback: "x".repeat(1001) }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("403s a revoked link", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({
+      kind: "UNAVAILABLE", state: "REVOKED",
+    });
+    const res = await FEEDBACK(postReq(TOKEN, { feedback: "hi" }), params());
+    expect(res.status).toBe(403);
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+});
+
+describe("the token is never logged", () => {
+  it("keeps the token out of console output on every path", async () => {
+    // A logged token is a leaked token — logs reach Vercel, error trackers,
+    // and support tickets.
+    const spies = [
+      vi.spyOn(console, "log").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+      vi.spyOn(console, "info").mockImplementation(() => {}),
+    ];
+
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "NOT_FOUND" });
+    await GET(getReq(), params());
+    mocks.resolveReviewLink.mockResolvedValue({
+      kind: "UNAVAILABLE", state: "REVOKED",
+    });
+    await APPROVE(postReq(), params());
+    await FEEDBACK(postReq(TOKEN, { feedback: "hi" }), params());
+
+    for (const spy of spies) {
+      for (const call of spy.mock.calls) {
+        expect(JSON.stringify(call)).not.toContain(TOKEN);
+      }
+      spy.mockRestore();
+    }
+  });
+});

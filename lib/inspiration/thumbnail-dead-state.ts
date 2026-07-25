@@ -27,6 +27,18 @@
  * cleared, confirmed count reset to 0) the moment a LATER attempt actually
  * recovers a thumbnail — Instagram posts are known to come back from
  * "temporarily unavailable".
+ *
+ * Separation IN TIME, not just separate invocations: requiring 3 CONSECUTIVE
+ * confirmed-gone signals only guards against a single bad attempt if those
+ * attempts are actually spread out in real time. Once a scheduler actually
+ * runs `scripts/backfill-mirror-thumbnails.ts` on a cadence
+ * (worker/index.ts, housekeeping role), nothing about "separate invocations"
+ * alone stops 3 ticks (or a manually re-run backfill) landing within minutes
+ * of each other — which would confirm a transient multi-hour outage as
+ * PERMANENT death. {@link THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS} is that
+ * guard: a confirmed-gone signal arriving too soon after the current
+ * streak's last COUNTED attempt does not advance
+ * `thumbnailDeadConfirmedCount` at all.
  */
 import { prisma } from "@/lib/prisma";
 import type { ThumbnailSource } from "@/lib/inspiration/heal-thumbnail";
@@ -44,11 +56,33 @@ import type { RecoveryAttemptOutcome } from "@/lib/inspiration/heal-thumbnail";
  */
 export const THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED = 3;
 
+/**
+ * Minimum real-world time that must separate two COUNTED confirmed-gone
+ * signals within one confirmation streak. A correctness property, not a
+ * preference: the confirmation cron's cadence (worker/index.ts, every 6h) is
+ * independent of this value on purpose — cadence controls how promptly a
+ * genuinely-recoverable tile gets repaired, while this guard controls how
+ * fast a streak can complete regardless of how the cron is configured (or
+ * how many times someone manually re-runs
+ * `scripts/backfill-mirror-thumbnails.ts` in a row). 20h is deliberately
+ * LESS than 24h (so the intended ~6h-cadence cron always clears it on its
+ * next eligible tick — no stall) but comfortably longer than any transient
+ * outage observed this session (CDN blips, provider hiccups all resolved
+ * within the same session) — 3 confirmations therefore take a minimum of
+ * ~40h of real elapsed time, which is "separate occasions" by construction,
+ * not by trusting the caller not to hammer the endpoint.
+ */
+export const THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS = 20 * 60 * 60 * 1000;
+
 /** The dead-state columns as currently stored on a row, read before deciding. */
 export interface DeadStateSnapshot {
   thumbnailDeadAt: Date | null;
   thumbnailDeadReason: string | null;
   thumbnailDeadConfirmedCount: number;
+  /** See {@link THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS} — timestamp of the
+   *  current streak's last COUNTED confirmed-gone signal, or null if the
+   *  streak hasn't counted one yet (never confirmed, or just reset). */
+  thumbnailDeadLastAttemptAt: Date | null;
 }
 
 /** The dead-state columns to persist after applying one attempt's outcome. */
@@ -56,6 +90,7 @@ export interface DeadStateUpdate {
   thumbnailDeadAt: Date | null;
   thumbnailDeadReason: string | null;
   thumbnailDeadConfirmedCount: number;
+  thumbnailDeadLastAttemptAt: Date | null;
   /** False when nothing about the row's dead-state actually changes — lets
    *  the caller skip a needless write. */
   changed: boolean;
@@ -78,7 +113,12 @@ export interface DeadStateUpdate {
  *     confirmed count to 0 (breaks any in-progress streak) but do NOT touch
  *     an already-set thumbnailDeadAt — an ambiguous result later must never
  *     undo a row that was already properly confirmed dead.
- *   - "confirmed-gone" → increment the confirmed count by 1. Only once it
+ *   - "confirmed-gone" → increment the confirmed count by 1, UNLESS this
+ *     signal arrives less than {@link THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS}
+ *     after the streak's last counted attempt — in that case it is a total
+ *     no-op (see the time-separation guard below): the streak neither
+ *     advances nor resets, so a too-frequent retry can't manufacture extra
+ *     progress but also can't erase real progress. Only once the count
  *     reaches {@link THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED} does
  *     thumbnailDeadAt actually get stamped (with `now`, only on the attempt
  *     that FIRST crosses the threshold — an already-dead row keeps its
@@ -98,26 +138,45 @@ export function decideDeadStateUpdate(
     const changed =
       current.thumbnailDeadAt !== null ||
       current.thumbnailDeadReason !== null ||
-      current.thumbnailDeadConfirmedCount !== 0;
+      current.thumbnailDeadConfirmedCount !== 0 ||
+      current.thumbnailDeadLastAttemptAt !== null;
     return {
       thumbnailDeadAt: null,
       thumbnailDeadReason: null,
       thumbnailDeadConfirmedCount: 0,
+      thumbnailDeadLastAttemptAt: null,
       changed,
     };
   }
 
   if (outcome.kind === "indeterminate") {
-    const changed = current.thumbnailDeadConfirmedCount !== 0;
+    const changed =
+      current.thumbnailDeadConfirmedCount !== 0 ||
+      current.thumbnailDeadLastAttemptAt !== null;
     return {
       thumbnailDeadAt: current.thumbnailDeadAt,
       thumbnailDeadReason: current.thumbnailDeadReason,
       thumbnailDeadConfirmedCount: 0,
+      thumbnailDeadLastAttemptAt: null,
       changed,
     };
   }
 
   // outcome.kind === "confirmed-gone"
+  //
+  // Time-separation guard: a signal too close (in real elapsed time) to the
+  // streak's last COUNTED attempt is dropped entirely — neither advancing
+  // nor resetting the streak. This is what makes "3 SEPARATE occasions" a
+  // property of the data, not of how disciplined the caller's schedule is —
+  // see THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS's doc comment.
+  const lastAttempt = current.thumbnailDeadLastAttemptAt;
+  const tooSoon =
+    lastAttempt !== null &&
+    now.getTime() - lastAttempt.getTime() < THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS;
+  if (tooSoon) {
+    return { ...current, changed: false };
+  }
+
   const nextCount = current.thumbnailDeadConfirmedCount + 1;
   const crossesThreshold = nextCount >= THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED;
   const alreadyDead = current.thumbnailDeadAt !== null;
@@ -126,6 +185,7 @@ export function decideDeadStateUpdate(
     thumbnailDeadReason:
       alreadyDead || crossesThreshold ? outcome.reason : current.thumbnailDeadReason,
     thumbnailDeadConfirmedCount: nextCount,
+    thumbnailDeadLastAttemptAt: now,
     changed: true,
   };
 }
@@ -138,6 +198,7 @@ async function loadDeadStateSnapshot(
     thumbnailDeadAt: true,
     thumbnailDeadReason: true,
     thumbnailDeadConfirmedCount: true,
+    thumbnailDeadLastAttemptAt: true,
   } as const;
   try {
     if (source === "TREND_VIDEO") {
@@ -169,6 +230,7 @@ async function writeDeadStateUpdate(
     thumbnailDeadAt: update.thumbnailDeadAt,
     thumbnailDeadReason: update.thumbnailDeadReason,
     thumbnailDeadConfirmedCount: update.thumbnailDeadConfirmedCount,
+    thumbnailDeadLastAttemptAt: update.thumbnailDeadLastAttemptAt,
   };
   try {
     if (source === "TREND_VIDEO") {

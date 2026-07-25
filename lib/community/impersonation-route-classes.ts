@@ -230,6 +230,8 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/brand/posts/[id]/irrelevant/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/posts/[id]/match/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/posts/[id]/override/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/brand/posts/[id]/review-link/cancel/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/brand/posts/[id]/review-link/route.ts": "mutation-only (middleware-blocked)", // no GET handler (POST mint/rotate + DELETE revoke); middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/posts/[id]/thumbnail/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/brand/posts/[id]/unmatch/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/brand/refresh/route.ts": "exempt: brand-portal real session (requireBrandSession; not view-as acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
@@ -407,6 +409,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/inspiration/search/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/inspiration/trending-formats/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/inspiration/trending/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/inspiration/video/[id]/insights/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves performance/trending/post-detail/transcript metrics for an already-public inspiration row, scoped to the SESSION user's own request; cannot widen to the impersonated creator
   "app/api/inspiration/video/[id]/play/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> resolves+redirects to a playable CDN url for the SESSION user's own request, scoped to already-public inspiration rows; cannot widen to the impersonated creator
   "app/api/inspiration/videos/route.ts": "exempt: inspiration library (session; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/invite/[code]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
@@ -467,6 +470,9 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/portfolio/status/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/submit/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/public/review/[token]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link approve, authorized solely by the capability token — never calls resolveActingUserId
+  "app/api/public/review/[token]/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link feedback, authorized solely by the capability token — never calls resolveActingUserId
+  "app/api/public/review/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> fully anonymous, resolved from the 32-hex token alone; returns a narrow allowlisted projection with no connected-account data
   "app/api/posts/[id]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/comments/route.ts": "no-account-data", // scheduled-post comments; no connected-account identity
   "app/api/posts/[id]/events/route.ts": "no-account-data", // scheduled-post lifecycle events; no connected-account identity
