@@ -242,7 +242,7 @@ export default function PublicReviewPage({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
-      <div className="mx-auto w-full max-w-2xl px-4 py-8 sm:py-12">
+      <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:py-12">
         {/* Minimal header — a wordmark, deliberately NOT app nav. */}
         <header className="mb-6">
           <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
@@ -258,9 +258,25 @@ export default function PublicReviewPage({
           )}
         </header>
 
-        {/* ── Video ─────────────────────────────────────────────────────── */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-black shadow-sm dark:border-slate-800">
+        {/* ── Video ─────────────────────────────────────────────────────────
+            No fixed aspect box. UGC is usually 9:16 but not always, and a
+            hard-coded portrait frame pillarboxes a portrait video inside a
+            672px-wide card (wide black bars either side). Letting the element
+            size to its own intrinsic ratio — capped by max-h/max-w and centred
+            — fits portrait AND landscape with no bars. min-h keeps the card
+            from collapsing before metadata loads. */}
+        {/* Two columns on desktop, stacked on mobile. A 9:16 video is narrow
+            (~300px), so a single column wastes the whole right-hand side AND
+            pushes Approve / Request changes below the fold on a 900px-tall
+            viewport — the reviewer would have to scroll to find the only two
+            things this page exists for. */}
+        <div className="grid gap-6 md:grid-cols-[minmax(0,320px)_1fr] md:items-start">
+        <div className="flex justify-center md:sticky md:top-8">
           {review.videoUrl ? (
+            /* The VIDEO is the card. An outer wrapper with its own background
+               would show through beside a portrait video as false pillarbox
+               bars (a 9:16 clip is ~330px wide inside a 672px column), which
+               reads as a broken player rather than a deliberate frame. */
             <video
               key={review.videoUrl}
               src={review.videoUrl}
@@ -268,10 +284,10 @@ export default function PublicReviewPage({
               controls
               playsInline
               preload="metadata"
-              className="aspect-[9/16] max-h-[65vh] w-full bg-black object-contain"
+              className="max-h-[65vh] w-auto max-w-full rounded-2xl border border-slate-200 bg-black shadow-sm dark:border-slate-800"
             />
           ) : (
-            <div className="flex aspect-[9/16] max-h-[65vh] w-full flex-col items-center justify-center gap-3 bg-slate-100 text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+            <div className="flex min-h-[280px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-slate-100 py-16 text-slate-500 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
               <VideoOff className="h-8 w-8" />
               <p className="px-6 text-center text-sm">
                 This video isn&apos;t available to play right now.
@@ -280,9 +296,11 @@ export default function PublicReviewPage({
           )}
         </div>
 
+        {/* ── Right column: caption + outcome/actions ───────────────────── */}
+        <div className="min-w-0">
         {/* ── Caption ───────────────────────────────────────────────────── */}
         {review.caption.trim() && (
-          <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Caption
             </h2>
@@ -416,6 +434,8 @@ export default function PublicReviewPage({
             </div>
           )}
         </section>
+        </div>
+        </div>
 
         <p className="mt-6 text-center text-xs text-slate-400 dark:text-slate-500">
           Anyone with this link can respond. It expires{" "}
