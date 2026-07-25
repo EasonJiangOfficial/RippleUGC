@@ -299,6 +299,8 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
   it("a 429 asr_budget_exhausted denial shows the honest capacity message and disables Get transcript (no guaranteed-no-op retry)", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
+      const probed = probeBranch(url);
+      if (probed) return probed;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
