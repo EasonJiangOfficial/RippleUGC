@@ -63,6 +63,12 @@ const tiktokMock = vi.hoisted(() =>
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: tiktokMock,
 }));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is video thumbnail mirroring, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
+}));
 
 // ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
 // refresh-public-creator imports the BATCH helper `mirrorThumbnails`; mock it.

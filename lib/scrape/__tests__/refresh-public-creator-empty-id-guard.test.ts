@@ -66,6 +66,12 @@ const tiktokMock = vi.hoisted(() =>
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: tiktokMock,
 }));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is the empty-platformVideoId guard, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
+}));
 
 // Mirror the BATCH helper (refresh-public-creator imports `mirrorThumbnails`).
 // Identity-ish stub: return the original url per item so we can assert the

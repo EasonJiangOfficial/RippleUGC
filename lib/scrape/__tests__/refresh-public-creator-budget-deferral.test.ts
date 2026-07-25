@@ -61,6 +61,12 @@ const tiktokScrapeMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is budget deferral on the video-scrape path).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
+}));
 
 vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
   // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)

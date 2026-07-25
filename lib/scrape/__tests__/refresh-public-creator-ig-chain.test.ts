@@ -46,6 +46,12 @@ vi.mock("@/lib/scrape/instagram-inspiration", () => ({
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: vi.fn(async () => []),
 }));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is the IG feed/reels chain, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
+}));
 
 vi.mock("@/lib/redis-pubsub", () => ({
   getPublisher: () => ({
