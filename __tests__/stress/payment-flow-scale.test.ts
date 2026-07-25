@@ -126,11 +126,20 @@ vi.mock("@/lib/prisma", () => {
     findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
   };
 
+  // Consumed by the PayPal emergency stop (getPayPalAllSendsEnabled). Kept at
+  // its schema default (true, sends allowed) — this suite is about atomic-claim
+  // idempotency, not the kill switch's own gating behaviour (covered in
+  // app/api/brand/payments/[id]/payout/paypal/__tests__/route.kill-switch.test.ts).
+  const siteSettings = {
+    findUnique: vi.fn(async () => ({ id: "default", paypalAllSendsEnabled: true })),
+  };
+
   const prisma = {
     payment,
     creatorPayoutInfo,
     paymentTransaction,
     user,
+    siteSettings,
     $transaction: vi.fn(async (fnOrArr: unknown) => {
       if (typeof fnOrArr === "function") {
         return serialize(() => (fnOrArr as (p: unknown) => Promise<unknown>)(prisma));
