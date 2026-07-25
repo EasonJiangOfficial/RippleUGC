@@ -175,6 +175,26 @@ interface MaturityAccrual {
   originCycle: { periodStart: Date; periodEnd: Date };
 }
 
+/**
+ * Bounded concurrency for the maturity-accrual fan-out below. Each unit runs
+ * a full `computeMaturitySettlementDelta` (itself a `computePayCycleEntryValues`
+ * — several DB round trips, including a join-heavy `scheduledPost.findMany`).
+ * Under rolling settlement (#1031) a settlement stays PENDING/PARTIAL for the
+ * WHOLE maturity window instead of terminalizing on the first wave, so this
+ * set grows with cycles-per-window rather than staying near-empty — an
+ * unbounded `Promise.all` here turns into unbounded DB fan-out on a
+ * user-facing GET. Exported only so tests can assert against the real cap
+ * instead of a duplicated literal.
+ *
+ * Sized like the bounded-worker pattern already used elsewhere in the repo
+ * (`lib/inspiration/ask-links.ts`'s `LINK_RESOLVE_CONCURRENCY`,
+ * `lib/inspiration/thumbnail-mirror.ts`'s `mirrorThumbnails` default) rather
+ * than a new dependency: small enough to bound worst-case load, large enough
+ * that the common (near-empty, today: zero in production) case stays fully
+ * parallel and no slower than before.
+ */
+export const MATURITY_ACCRUAL_FANOUT_CONCURRENCY = 4;
+
 // Reject strings that don't parse to a real date — an Invalid Date sneaking
 // past zod used to surface as a Prisma 500 instead of a clean 400.
 const dateString = z
@@ -312,42 +332,61 @@ export async function GET(req: NextRequest) {
   // attributed to this origin cycle's window. Terminal/READY/HELD settlements
   // carry their own persisted snapshot and are skipped here.
   const maturityAccrualByCycle = new Map<string, MaturityAccrual>();
-  await Promise.all(
-    payCycles
-      .filter(
-        (c) =>
-          c.maturitySettlement != null &&
-          (c.maturitySettlement.status === "PENDING" ||
-            c.maturitySettlement.status === "PARTIAL"),
-      )
-      .map(async (cycle) => {
-        try {
-          const delta = await computeMaturitySettlementDelta(cycle.id);
-          if (delta.totalDeltaCents <= 0) return;
-          const nameByCreator = new Map<string, string | null>();
-          for (const e of cycle.entries) {
-            if (e.creatorId) nameByCreator.set(e.creatorId, e.creator?.name ?? null);
-          }
-          maturityAccrualByCycle.set(cycle.id, {
-            totalDeltaCents: delta.totalDeltaCents,
-            entries: delta.entries.map((d) => ({
-              creatorId: d.creatorId,
-              name: nameByCreator.get(d.creatorId) ?? null,
-              deltaCents: d.deltaCents,
-            })),
-            originCycle: {
-              periodStart: cycle.periodStart,
-              periodEnd: cycle.periodEnd,
-            },
-          });
-        } catch (err) {
-          // Fail-soft: a compute hiccup on one cycle must not blank the list.
-          console.error(
-            `[pay-cycles] maturity accrual compute failed for cycle ${cycle.id}:`,
-            err,
-          );
+  const cyclesNeedingAccrual = payCycles.filter(
+    (c) =>
+      c.maturitySettlement != null &&
+      (c.maturitySettlement.status === "PENDING" ||
+        c.maturitySettlement.status === "PARTIAL"),
+  );
+
+  // Bounded-concurrency worker pool (see MATURITY_ACCRUAL_FANOUT_CONCURRENCY
+  // above) instead of an unbounded Promise.all over every open settlement —
+  // same shared-cursor pattern as mirrorThumbnails/resolveUserVideoLinks.
+  // Each worker pulls the next unclaimed index until the queue is drained,
+  // capping in-flight computeMaturitySettlementDelta calls without a library.
+  let nextAccrualIndex = 0;
+  async function maturityAccrualWorker(): Promise<void> {
+    for (;;) {
+      const i = nextAccrualIndex++;
+      if (i >= cyclesNeedingAccrual.length) return;
+      const cycle = cyclesNeedingAccrual[i];
+      try {
+        const delta = await computeMaturitySettlementDelta(cycle.id);
+        if (delta.totalDeltaCents <= 0) continue;
+        const nameByCreator = new Map<string, string | null>();
+        for (const e of cycle.entries) {
+          if (e.creatorId) nameByCreator.set(e.creatorId, e.creator?.name ?? null);
         }
-      }),
+        maturityAccrualByCycle.set(cycle.id, {
+          totalDeltaCents: delta.totalDeltaCents,
+          entries: delta.entries.map((d) => ({
+            creatorId: d.creatorId,
+            name: nameByCreator.get(d.creatorId) ?? null,
+            deltaCents: d.deltaCents,
+          })),
+          originCycle: {
+            periodStart: cycle.periodStart,
+            periodEnd: cycle.periodEnd,
+          },
+        });
+      } catch (err) {
+        // Fail-soft: a compute hiccup on one cycle must not blank the list.
+        console.error(
+          `[pay-cycles] maturity accrual compute failed for cycle ${cycle.id}:`,
+          err,
+        );
+      }
+    }
+  }
+
+  const maturityAccrualConcurrency = Math.min(
+    MATURITY_ACCRUAL_FANOUT_CONCURRENCY,
+    cyclesNeedingAccrual.length,
+  );
+  await Promise.all(
+    Array.from({ length: maturityAccrualConcurrency }, () =>
+      maturityAccrualWorker(),
+    ),
   );
 
   // Rolling settlement — ONE batched query for the cumulative cents every

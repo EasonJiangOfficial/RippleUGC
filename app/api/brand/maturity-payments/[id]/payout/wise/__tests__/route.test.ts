@@ -93,6 +93,11 @@ const mockGetPlatformWiseCredentials = vi.hoisted(() =>
 );
 
 // maturity-dispatch helpers.
+// The escrow payout EMERGENCY STOP guard. Defaults to null = "may dispatch",
+// so every pre-existing case behaves exactly as it did before the switch.
+const mockAssertKillSwitch = vi.hoisted(() =>
+  vi.fn<Anon<{ reason: string } | null>>(async () => null),
+);
 const mockGetMaturityEscrowContext = vi.hoisted(() => vi.fn<Anon<EscrowCtx | null>>(async () => null));
 const mockClaimMaturityPayment = vi.hoisted(() => vi.fn<Anon<boolean>>(async () => true));
 const mockRevertMaturityClaim = vi.hoisted(() => vi.fn<Anon<void>>(async () => {}));
@@ -161,6 +166,7 @@ vi.mock("@/lib/payout/platform-credentials", () => ({
   getPlatformWiseCredentials: (...a: unknown[]) => mockGetPlatformWiseCredentials(...a),
 }));
 vi.mock("@/lib/escrow/maturity-dispatch", () => ({
+  assertEscrowMaturityDispatchAllowed: (...a: unknown[]) => mockAssertKillSwitch(...a),
   getMaturityEscrowContext: (...a: unknown[]) => mockGetMaturityEscrowContext(...a),
   claimMaturityPayment: (...a: unknown[]) => mockClaimMaturityPayment(...a),
   revertMaturityClaim: (...a: unknown[]) => mockRevertMaturityClaim(...a),
@@ -523,5 +529,63 @@ describe("non-escrow Wise lane", () => {
     expect(res.status).toBe(409);
     expect(mockClaimMaturityPayment).not.toHaveBeenCalled();
     expect(mockSendWisePayout).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// EMERGENCY STOP — the brand "Pay Now" path must not route around it.
+// ─────────────────────────────────────────────────────────────────────────
+describe("escrow payout kill switch — brand-initiated escrow-backed dispatch", () => {
+  beforeEach(() => {
+    mockGetMaturityEscrowContext.mockResolvedValue({
+      escrowAccountId: "acct-1",
+      settlementId: "settle-1",
+      amountCents: 100_000,
+    } as EscrowCtx);
+  });
+
+  it("returns 503 and sends NOTHING when the switch is engaged", async () => {
+    mockAssertKillSwitch.mockResolvedValue({ reason: "kill switch is ENGAGED (engaged by eason)" });
+
+    const res = await POST(makeRequest(), { params: Promise.resolve({ id: "mp-1" }) });
+
+    expect(res.status).toBe(503);
+    await expect(res.json()).resolves.toMatchObject({ reason: "ESCROW_KILL_SWITCH" });
+    expect(mockSendWisePayoutWithCredentials).not.toHaveBeenCalled();
+  });
+
+  it("refuses BEFORE the claim — the row is left untouched and stays payable", async () => {
+    mockAssertKillSwitch.mockResolvedValue({ reason: "kill switch is ENGAGED" });
+
+    await POST(makeRequest(), { params: Promise.resolve({ id: "mp-1" }) });
+
+    // No claim, no fingerprint freeze, no reversal, no re-consume: nothing to
+    // unwind when the switch is lifted.
+    expect(mockClaimMaturityPayment).not.toHaveBeenCalled();
+    expect(mockFreezeOrVerifyFingerprint).not.toHaveBeenCalled();
+    expect(mockReopenOnFailure).not.toHaveBeenCalled();
+    expect(mockConsumeOnRetry).not.toHaveBeenCalled();
+  });
+
+  it("is consulted BEFORE the treasury balance probe — the stop short-circuits everything", async () => {
+    mockAssertKillSwitch.mockResolvedValue({ reason: "kill switch is ENGAGED" });
+
+    await POST(makeRequest(), { params: Promise.resolve({ id: "mp-1" }) });
+
+    expect(mockCheckPlatformWiseBalance).not.toHaveBeenCalled();
+  });
+
+  it("dispatches normally once disengaged", async () => {
+    mockAssertKillSwitch.mockResolvedValue(null);
+    mockSendWisePayoutWithCredentials.mockResolvedValue({
+      ok: true,
+      transferId: 777,
+      fundingOutcome: "COMPLETED",
+    });
+
+    const res = await POST(makeRequest(), { params: Promise.resolve({ id: "mp-1" }) });
+
+    expect(res.status).toBe(200);
+    expect(mockSendWisePayoutWithCredentials).toHaveBeenCalledTimes(1);
   });
 });

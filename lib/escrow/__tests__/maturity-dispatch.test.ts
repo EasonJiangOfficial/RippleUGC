@@ -45,7 +45,9 @@ import {
   postMaturityPayoutLedgerEntryInTx,
   DuplicateMaturityLedgerEntryError,
 } from "@/lib/escrow/maturity-reservation";
+import { __resetEscrowKillSwitchStateForTests } from "@/lib/escrow/kill-switch";
 import {
+  assertEscrowMaturityDispatchAllowed,
   isEscrowBackedMaturityPayment,
   getMaturityEscrowContext,
   claimMaturityPayment,
@@ -67,6 +69,7 @@ beforeEach(() => {
   fp = createFakePrisma();
   fake.current = fp.client;
   vi.stubEnv("ENCRYPTION_KEY", ENCRYPTION_KEY);
+  __resetEscrowKillSwitchStateForTests();
 });
 
 afterEach(() => {
@@ -692,5 +695,79 @@ describe("upsertMaturityPaymentTransaction — 1:1 audit row", () => {
       where: { maturityPaymentId: "mp_1" },
     });
     expect(row!.providerStatus).toBe("SENT");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// EMERGENCY STOP on the maturity "Pay Now" path.
+//
+// app/api/brand/maturity-payments/[id]/payout/wise/route.ts dispatches a real
+// platform-credentialed Wise transfer straight from a brand's click — Ripple's
+// own money, on a Vercel request, never touching the Railway worker. A kill
+// switch that path can walk around is not a kill switch.
+// ─────────────────────────────────────────────────────────────────────────
+describe("assertEscrowMaturityDispatchAllowed — the brand 'Pay Now' bypass", () => {
+  it("ALLOWS dispatch when the switch is disengaged (no row at all)", async () => {
+    fp.setKillSwitch(null);
+    await expect(
+      assertEscrowMaturityDispatchAllowed({ maturityPaymentId: "mp_1", rail: "WISE" }),
+    ).resolves.toBeNull();
+  });
+
+  it("REFUSES dispatch when engaged, carrying who/why", async () => {
+    fp.setKillSwitch({
+      engaged: true,
+      engagedBy: "eason",
+      reason: "incident 123",
+      engagedAt: new Date("2026-07-24T12:00:00.000Z"),
+    });
+
+    const refusal = await assertEscrowMaturityDispatchAllowed({
+      maturityPaymentId: "mp_1",
+      rail: "WISE",
+    });
+
+    expect(refusal).not.toBeNull();
+    expect(refusal!.reason).toContain("kill switch is ENGAGED");
+    expect(refusal!.reason).toContain("eason");
+    expect(refusal!.reason).toContain("incident 123");
+  });
+
+  it("leaves the payment row COMPLETELY untouched — refusal happens before any claim", async () => {
+    await seedPayment();
+    fp.setKillSwitch({ engaged: true, engagedBy: "eason", engagedAt: new Date() });
+
+    await assertEscrowMaturityDispatchAllowed({ maturityPaymentId: "mp_1", rail: "WISE" });
+
+    // Still PENDING, never claimed, no fingerprint frozen, no ledger entry.
+    const row = fp.maturityPayments.get("mp_1")!;
+    expect(row.status).toBe("PENDING");
+    expect(row.sentAt).toBeNull();
+    expect(row.recipientFingerprint).toBeNull();
+    expect(fp.ledgerEntries.size).toBe(0);
+  });
+
+  it("resumes cleanly once disengaged — the same payment is claimable and pays", async () => {
+    await seedPayment();
+    fp.setKillSwitch({ engaged: true, engagedBy: "eason", engagedAt: new Date() });
+    expect(
+      await assertEscrowMaturityDispatchAllowed({ maturityPaymentId: "mp_1", rail: "WISE" }),
+    ).not.toBeNull();
+
+    fp.setKillSwitch({ engaged: false });
+    expect(
+      await assertEscrowMaturityDispatchAllowed({ maturityPaymentId: "mp_1", rail: "WISE" }),
+    ).toBeNull();
+
+    // And the row the switch refused is still in a claimable state.
+    expect(await claimMaturityPayment("mp_1", "WISE")).toBe(true);
+    expect(fp.maturityPayments.get("mp_1")!.status).toBe("SENT");
+  });
+
+  it("covers the PAYPAL rail label too", async () => {
+    fp.setKillSwitch({ engaged: true, engagedBy: "eason", engagedAt: new Date() });
+    await expect(
+      assertEscrowMaturityDispatchAllowed({ maturityPaymentId: "mp_1", rail: "PAYPAL" }),
+    ).resolves.not.toBeNull();
   });
 });
