@@ -2838,6 +2838,15 @@ export async function settleCycleMaturity(
             where: { id: current.id },
             data: {
               status: "HELD",
+              // Provenance, recorded in the SAME write that sets HELD so the
+              // two can never disagree. The gate already knows exactly why it
+              // refused; this used to be written only into the transient WARN
+              // alert below and then discarded, leaving a queue of holds that
+              // could not be triaged from the rows — FROZEN (needs an owner
+              // unfreeze) was indistinguishable from INSUFFICIENT (needs a
+              // brand top-up). See lib/escrow/maturity-held-reason.ts.
+              heldReason: reservationOutcome.reason,
+              heldAt: new Date(),
               entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
               totalDeltaCents: delta.totalDeltaCents,
             },
@@ -2948,6 +2957,11 @@ export async function settleCycleMaturity(
         where: { id: current.id },
         data: {
           status: nextStatus,
+          // Leaving HELD — clear the provenance in the SAME write, so a stale
+          // reason can never outlive the hold it explained. `heldAt != null`
+          // therefore means "currently held", not "was held once".
+          heldReason: null,
+          heldAt: null,
           ...(isFinal ? { settledAt: new Date() } : {}),
           entriesJson: delta.entries as unknown as Prisma.InputJsonValue,
           // THIS WAVE'S INCREMENTAL DELTA, never the settlement's running total

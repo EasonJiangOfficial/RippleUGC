@@ -1107,11 +1107,55 @@ describe("settleCycleMaturity", () => {
       }),
     );
 
+    // PROVENANCE is persisted ON THE ROW, not just in the transient alert —
+    // otherwise a queue of holds cannot be triaged (an INSUFFICIENT hold that
+    // wants a brand top-up is indistinguishable from a FROZEN one that wants an
+    // owner unfreeze).
+    expect(result.settlement.heldReason).toBe("INSUFFICIENT");
+    expect(result.settlement.heldAt).toBeInstanceOf(Date);
+
     // Retry after a top-up un-holds it (HELD is a valid re-settle starting state).
     mockPrisma.__escrowAccounts[0].availableCents = 10_000;
     const retried = await settleCycleMaturity("pc-mat-1");
     expect(retried.settlement.status).toBe("SETTLED");
     expect(retried.payments).toHaveLength(1);
+    // ...and the provenance is CLEARED on the way out, so a stale reason can
+    // never outlive the hold it explained.
+    expect(retried.settlement.heldReason).toBeNull();
+    expect(retried.settlement.heldAt).toBeNull();
+  });
+
+  it("a FROZEN account records heldReason FROZEN — distinguishable from an unfunded hold", async () => {
+    // The triage case the row could not previously express: this hold needs an
+    // OWNER UNFREEZE, and no brand top-up will ever release it. Before
+    // provenance both wrote a bare `status: "HELD"`.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    seedAccount({ availableCents: 100_000, status: "FROZEN" });
+    seedSettlement();
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+
+    const result = await settleCycleMaturity("pc-mat-1");
+
+    expect(result.settlement.status).toBe("HELD");
+    expect(result.held?.reason).toBe("FROZEN");
+    expect(result.settlement.heldReason).toBe("FROZEN");
+    // The distinction is the entire point — a FROZEN hold must not be
+    // recorded the same way an unfunded one is.
+    expect(result.settlement.heldReason).not.toBe("INSUFFICIENT");
+    expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
   });
 
   it("double-settle idempotency: an already-SETTLED settlement short-circuits and returns its existing payments verbatim, no new writes", async () => {

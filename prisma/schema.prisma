@@ -3502,6 +3502,37 @@ model PayCycleMaturitySettlement {
   /// this column existed — and the guard fails CLOSED on it (see
   /// `computeMaturitySettlementOwedCentsForCreator`).
   settledOwedByCreatorJson Json?
+  /// WHY this settlement is `HELD`, recorded at the MOMENT it is held.
+  ///
+  /// A HELD row is an operational problem someone has to fix, but the fix
+  /// differs completely by cause: `INSUFFICIENT` wants a brand top-up,
+  /// `FROZEN` wants an OWNER UNFREEZE and no amount of topping up will help,
+  /// and `NO_ACCOUNT` means the brand never onboarded escrow at all. Until
+  /// this column existed the reason was computed in
+  /// `evaluateMaturityWaveGate`, written ONLY into a transient WARN alert by
+  /// `settleCycleMaturity`, and then discarded — so a queue of holds could not
+  /// be triaged from the rows themselves, and the brand-facing copy hardcoded
+  /// the "fund your balance" wording for all three.
+  ///
+  /// Deliberately a PLAIN `String?`, not an enum and not an FK — the same
+  /// shape and the same reason as `ApprovalRecord.decidedBy`: it must be able
+  /// to carry SENTINEL provenance values that are not rows in any table. Today
+  /// every hold is machine-set by the unfunded wave gate, so the only values
+  /// written are the three `MaturityHeldReason` machine causes; a future
+  /// human/brand-initiated hold can add its own sentinel without a migration
+  /// or an enum widening.
+  ///
+  /// NULL is a FIRST-CLASS, LEGIBLE state meaning "unknown provenance" — a row
+  /// held before this column existed. It is NEVER defaulted to a concrete
+  /// reason: guessing wrong here tells an operator to top up an account that
+  /// actually needs unfreezing. Consumers must render unknown as unknown (see
+  /// `describeMaturityHeldReason`). CLEARED back to NULL whenever the
+  /// settlement leaves HELD, so a stale reason can never outlive its hold.
+  heldReason      String?
+  /// When the settlement most recently entered HELD. Cleared alongside
+  /// `heldReason` on exit, so `heldAt != null` iff the row is currently held
+  /// with recorded provenance. Lets a triage queue age its holds.
+  heldAt          DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -6436,12 +6467,34 @@ model EscrowReservationReleaseEvent {
  * can have both a close-time EscrowReservation and, independently, a later
  * EscrowMaturityReservation once its maturity window resolves).
  *
- * Reserve-then-settle is a SINGLE synchronous action here (the brand's
- * maturity-settle confirm POST), unlike the multi-day/multi-tick main
- * disbursement router — so this does not need EscrowReservation's own
- * release-event idempotency table; a settlement only ever transitions
- * PENDING/READY -> SETTLED once (settleCycleMaturity is itself idempotent on
- * settlement.status). See lib/escrow/maturity-reservation.ts.
+ * ── WHY THIS ROW CAN OUTLIVE ITS SETTLEMENT (and why it now HAS a release
+ * path). This comment used to read: "Reserve-then-settle is a SINGLE
+ * synchronous action here (the brand's maturity-settle confirm POST), unlike
+ * the multi-day/multi-tick main disbursement router — so this does not need
+ * EscrowReservation's own release-event idempotency table; a settlement only
+ * ever transitions PENDING/READY -> SETTLED once."
+ *
+ * BOTH halves of that stopped being true, and the row was left holding money
+ * with no way to give it back:
+ *   - ROLLING SETTLEMENT made a settlement settle in successive WAVES against
+ *     this one (settlementId-unique) row — `growEscrowMaturityReservationInTx`
+ *     reserves more onto it and reopens it OPEN — so it is no longer a single
+ *     synchronous reserve-then-consume.
+ *   - The MATURITY DISPATCH path added `reopenMaturityEscrowOnFailure`, which
+ *     posts a MATURITY_PAYOUT_REVERSAL when a payout fails definitively. That
+ *     CREDITS the payment's cents back into this reservation and flips it back
+ *     to OPEN. If that payment is then never retried and the settlement has
+ *     already gone terminal (SETTLED/SKIPPED — no future wave will ever mint
+ *     or consume again), those cents sit in `reservedCents` permanently:
+ *     nothing consumes them and, until now, nothing could release them.
+ *
+ * `releasedCents` was always replayed by `computeDerivedBalances`
+ * (lib/escrow/ledger.ts) into the SAME available/reserved accumulators as the
+ * close-time table — the reconciler was ready for a release the whole time;
+ * only the WRITER was missing. See `releaseEscrowMaturityReservationInTx` in
+ * lib/escrow/maturity-reservation.ts, the claimability classifier in
+ * lib/escrow/maturity-leftover.ts, and the hygiene check
+ * `findStaleMaturityReservations` in worker/escrow-reconcile.ts.
  */
 model EscrowMaturityReservation {
   id              String @id @default(cuid())
@@ -6460,9 +6513,41 @@ model EscrowMaturityReservation {
 
   account    EscrowAccount              @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
   settlement PayCycleMaturitySettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  releaseEvents EscrowMaturityReservationReleaseEvent[]
 
   @@index([escrowAccountId, status])
   @@index([brandId])
+}
+
+/// The maturity-table twin of `EscrowReservationReleaseEvent`, and it exists
+/// for the identical reason: a release has NO ledger entry by design (spec
+/// §2.3 — the money never left the account), so it has no natural home for an
+/// idempotency check the way a ledger post does. This table IS that home: one
+/// immutable row per applied release call, unique on `idempotencyKey`, so a
+/// retried release can never double-credit `availableCents` for the same
+/// intent. See lib/escrow/maturity-reservation.ts
+/// `releaseEscrowMaturityReservationInTx`.
+///
+/// Kept as its own table rather than widening `EscrowReservationReleaseEvent`
+/// with a nullable second FK: that table's `reservationId` is a NOT NULL
+/// `Restrict` FK to the close-time `EscrowReservation`, and making it nullable
+/// to host a second parent would weaken a live money table's referential
+/// guarantee for every existing row. Parallel tables mirror how
+/// EscrowMaturityReservation already parallels EscrowReservation.
+model EscrowMaturityReservationReleaseEvent {
+  id                    String   @id @default(cuid())
+  maturityReservationId String
+  idempotencyKey        String   @unique
+  amountCents           Int
+  /// Per-leg provenance, mirroring EscrowLedgerEntry.refType/refId — e.g. the
+  /// settlement or maturity payment whose abandonment this release resolved.
+  refType               String?
+  refId                 String?
+  createdAt             DateTime @default(now())
+
+  reservation EscrowMaturityReservation @relation(fields: [maturityReservationId], references: [id], onDelete: Restrict)
+
+  @@index([maturityReservationId])
 }
 
 /// Round-2 hardening (H4): a brand's outstanding receivable to Ripple — see

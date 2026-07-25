@@ -42,6 +42,7 @@ import {
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { MaturityHeldNotice } from "@/components/brand/MaturityHeldNotice";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import {
   PayNowModal,
@@ -232,6 +233,13 @@ interface PayCycleData {
      * still owed this. Non-zero here is what stops the terminal zero-state from
      * claiming "nothing additional owed" over an unpaid debt. */
     failedCents: number;
+    /** WHY this settlement is HELD — "NO_ACCOUNT" | "FROZEN" | "INSUFFICIENT",
+     * or null for a hold recorded before provenance existed. Rendered via
+     * `describeMaturityHeldReason`, which maps null/unrecognised to an explicit
+     * unknown state rather than assuming the common cause. NEVER branch on this
+     * with a bare `=== "FROZEN"` style check that silently treats null as
+     * "insufficient" — that is the exact bug this field exists to fix. */
+    heldReason: string | null;
   } | null;
   /**
    * Rolling settlement — live extra earnings accrued on this closed cycle's
@@ -2179,19 +2187,22 @@ export default function BrandCreatorPaymentsPage() {
                                   </span>
                                 </>
                               )}
+                              {/* HELD copy is driven by the recorded reason, not
+                                  assumed. This block used to hardcode "not enough
+                                  escrow to cover it. Fund your balance and retry."
+                                  for EVERY hold — actively wrong for a FROZEN
+                                  account, where the alert simultaneously said
+                                  "Requires owner unfreeze, not a top-up", and for
+                                  NO_ACCOUNT, where there is no balance to fund
+                                  yet. An unrecorded/legacy reason renders as an
+                                  explicit unknown rather than defaulting to
+                                  either real cause. */}
                               {cycle.maturitySettlement.status === "HELD" && (
-                                <>
-                                  <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                                  <span className="text-themed-muted">
-                                    Maturity top-up of{" "}
-                                    <span className="font-semibold text-themed">
-                                      {fmtMoneyShort(
-                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
-                                      )}
-                                    </span>{" "}
-                                    HELD — not enough escrow to cover it. Fund your balance and retry.
-                                  </span>
-                                </>
+                                <MaturityHeldNotice
+                                  totalDeltaCents={cycle.maturitySettlement.totalDeltaCents}
+                                  heldReason={cycle.maturitySettlement.heldReason}
+                                  formatMoney={fmtMoneyShort}
+                                />
                               )}
                               {/* SETTLED never reads totalDeltaCents: that is the
                                   last wave's incremental remainder, which is 0 by
