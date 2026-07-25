@@ -328,27 +328,33 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
       },
     ]);
     mocks.prisma.payment.findMany.mockResolvedValue([]);
-    // Wave 1 paid $50, wave 2 paid $30; a FAILED row was reversed and must not
-    // count — the service helper filters it, so it is not seeded here (the
-    // filter itself is asserted in lib/__tests__/pay-cycle-maturity-settlement).
+    // Wave 1 minted $50 that nobody has dispatched yet (PENDING — the state every
+    // maturity payment is born in), wave 2's $30 was actually SENT, and a $20 row
+    // FAILED and was reversed. Round 6: all three are returned, split by where the
+    // money actually is, because one "not FAILED" total let the UI print "$80.00
+    // settled" over $50 that had not moved and $20 that was still owed.
     mocks.prisma.payCycleMaturityPayment.findMany.mockResolvedValue([
-      { settlementId: "settle-1", amount: 50 },
-      { settlementId: "settle-1", amount: 30 },
+      { settlementId: "settle-1", amount: 50, status: "PENDING" },
+      { settlementId: "settle-1", amount: 30, status: "SENT" },
+      { settlementId: "settle-1", amount: 20, status: "FAILED" },
     ]);
 
     const res = await GET(req());
     expect(res.status).toBe(200);
     const body = await res.json();
 
-    expect(body[0].maturitySettlement.totalPaidCents).toBe(8_000);
+    expect(body[0].maturitySettlement.paidOutCents).toBe(3_000); // SENT only
+    expect(body[0].maturitySettlement.awaitingPayoutCents).toBe(5_000); // minted, undispatched
+    expect(body[0].maturitySettlement.failedCents).toBe(2_000); // reversed, still owed
     // The per-wave delta is still carried through untouched — READY/HELD
     // prompts ("confirm this much") depend on it.
     expect(body[0].maturitySettlement.totalDeltaCents).toBe(0);
-    // Batched: ONE lookup for every settlement on the page.
+    // Batched: ONE lookup for every settlement on the page. No status filter —
+    // FAILED rows are now reported rather than dropped.
     expect(mocks.prisma.payCycleMaturityPayment.findMany).toHaveBeenCalledTimes(1);
     expect(mocks.prisma.payCycleMaturityPayment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { settlementId: { in: ["settle-1"] }, status: { not: "FAILED" } },
+        where: { settlementId: { in: ["settle-1"] } },
       }),
     );
   });

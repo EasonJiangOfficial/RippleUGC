@@ -2422,8 +2422,34 @@ export async function computeMaturitySettlementOwedCentsForCreator(
 }
 
 /**
- * CUMULATIVE cents a maturity settlement has actually paid out, summed across
- * EVERY wave, keyed by settlementId (round 5, FIX 2).
+ * A maturity settlement's cumulative top-up cents across EVERY wave, split by
+ * WHERE THE MONEY ACTUALLY IS. Round 6 — this used to be a single
+ * `Map<string, number>` counting every non-FAILED row, which the brand payments
+ * page rendered under the label "Maturity top-up settled: $X". That conflated
+ * three materially different things and told the brand money was paid when it
+ * was not: a freshly-minted `PENDING` row is an obligation nobody has dispatched
+ * yet, and on this table `PENDING` is the state EVERY row is born in
+ * (`settleCycleMaturity` mints them all `PENDING`; dispatch is a separate,
+ * brand-initiated action). So a settlement that had minted $80 and paid out
+ * nothing at all displayed "$80.00 settled".
+ */
+export interface MaturitySettlementPaidTotals {
+  /** SENT + CONFIRMED — the payout left Ripple (escrow-backed) or the brand's
+   * own rail (non-escrow). This, and only this, may be labelled "paid". */
+  paidOutCents: number;
+  /** PENDING + APPROVED — minted and owed, but no payout has been dispatched.
+   * Real money the brand is committed to; NOT money that has moved. */
+  awaitingPayoutCents: number;
+  /** FAILED — dispatch failed definitively, so the cents were reversed back into
+   * the reservation. The creator is STILL OWED. Zero here is what lets the UI
+   * tell "nothing owed" apart from "owed, but we failed to pay it". */
+  failedCents: number;
+}
+
+/**
+ * CUMULATIVE cents a maturity settlement has moved, summed across
+ * EVERY wave, keyed by settlementId (round 5, FIX 2; split by disbursement
+ * state in round 6 — see {@link MaturitySettlementPaidTotals}).
  *
  * ── WHY THIS EXISTS, AND WHY IT IS DERIVED RATHER THAN STORED ───────────────
  * `PayCycleMaturitySettlement.totalDeltaCents` is the LAST WAVE'S INCREMENTAL
@@ -2445,9 +2471,14 @@ export async function computeMaturitySettlementOwedCentsForCreator(
  *   3. It needs no migration, and the payment rows are already the audit record
  *      the per-payment UI list renders from — one source of truth, not two.
  *
- * FAILED rows are excluded: a definitive dispatch failure reverses its cents
- * back into the reservation, so that money did not leave. This matches
- * `sweepMaturitySettlements`'s own "were any top-ups paid?" test exactly.
+ * FAILED rows are reported SEPARATELY rather than dropped: a definitive dispatch
+ * failure reverses its cents back into the reservation, so that money did not
+ * leave — but the creator is still owed it, and a UI that simply omits it ends
+ * up announcing "nothing additional owed" over an unpaid debt. Note the engine's
+ * baseline (`computeMaturitySettlementDelta`) independently nets out non-FAILED
+ * top-ups so a later wave re-mints failed ones; that logic is unchanged and must
+ * stay `not: FAILED` — this split is a REPORTING concern only and no money
+ * decision reads it.
  *
  * Cents are rounded PER ROW before summing (each `amount` is a Decimal(12,2), so
  * per-row rounding is exact) — never sum the floats and round once.
@@ -2455,16 +2486,27 @@ export async function computeMaturitySettlementOwedCentsForCreator(
 export async function sumMaturityPaidCentsBySettlement(
   settlementIds: string[],
   db: Prisma.TransactionClient = prisma,
-): Promise<Map<string, number>> {
-  const byId = new Map<string, number>();
+): Promise<Map<string, MaturitySettlementPaidTotals>> {
+  const byId = new Map<string, MaturitySettlementPaidTotals>();
   if (settlementIds.length === 0) return byId;
   const rows = await db.payCycleMaturityPayment.findMany({
-    where: { settlementId: { in: settlementIds }, status: { not: "FAILED" } },
-    select: { settlementId: true, amount: true },
+    where: { settlementId: { in: settlementIds } },
+    select: { settlementId: true, amount: true, status: true },
   });
   for (const row of rows) {
     const cents = Math.round(toNum(row.amount as Parameters<typeof toNum>[0]) * 100);
-    byId.set(row.settlementId, (byId.get(row.settlementId) ?? 0) + cents);
+    const totals =
+      byId.get(row.settlementId) ??
+      { paidOutCents: 0, awaitingPayoutCents: 0, failedCents: 0 };
+    // PaymentStatus: PENDING | APPROVED | SENT | CONFIRMED | FAILED.
+    if (row.status === "SENT" || row.status === "CONFIRMED") {
+      totals.paidOutCents += cents;
+    } else if (row.status === "FAILED") {
+      totals.failedCents += cents;
+    } else {
+      totals.awaitingPayoutCents += cents;
+    }
+    byId.set(row.settlementId, totals);
   }
   return byId;
 }
@@ -2476,6 +2518,117 @@ export class MaturitySettlementNotFoundError extends Error {
         `campaign was not on MATURITY_WINDOW mode when it closed, or it hasn't closed yet.`,
     );
     this.name = "MaturitySettlementNotFoundError";
+  }
+}
+
+/**
+ * The statuses a settlement may be in when a **FINAL** (terminal) maturity wave
+ * executes against it — i.e. the states in which the brand has already consented
+ * to the money moving.
+ *
+ * ── WHY THE CONSENT GATE IS WINDOW-SHAPED, NOT STATUS-SHAPED (round 6) ───────
+ * `settleMaturityOnClose` filters its candidate set on STATUS
+ * (`PENDING`/`PARTIAL`/`HELD`, deliberately excluding `READY`), which reads like
+ * a consent gate but is not one: **finality is decided by the WINDOW, not by the
+ * status.** `settleCycleMaturity` computes `isFinal` from `windowEndsAt <= now`
+ * alone, so a settlement whose window has ENDED but which is still
+ * `PENDING`/`PARTIAL` — because the nightly sweep has not visited it yet —
+ * passed that status filter and was driven straight to `SETTLED`: payment rows
+ * minted and escrow drawn with ZERO brand consent, never passing through
+ * `READY` at all. Whether consent was required therefore depended on which of
+ * two jobs won a race (reproduced: a 10,000c account went to 9,000c on a
+ * settlement the brand never approved).
+ *
+ * `sweepMaturitySettlements` is the ONLY writer of `READY`, so an
+ * ended-but-unswept settlement is exactly the UN-CONSENTED case. The gate below
+ * therefore checks finality and consent TOGETHER, inside the same boundary-
+ * locked read that decides finality — it is not a query filter, so no caller
+ * (close driver, nightly sweep, the brand's own POST, or anything added later)
+ * can route around it.
+ *
+ * ── THE RULE THIS ENCODES, AND THE EVIDENCE FOR IT ──────────────────────────
+ * The consent model in this system is window-shaped and **escrow-AGNOSTIC**:
+ *
+ *   1. While the window is OPEN, incremental top-up waves auto-pay with no brand
+ *      click, for escrow and non-escrow brands alike (owner ruling 1: extra
+ *      earnings "pay out as later cycles close"). Consent is standing, granted
+ *      by the campaign terms.
+ *   2. Once the window has ENDED, the TERMINAL wave requires the brand's
+ *      explicit confirm. The sweep publishes the authoritative figure as
+ *      `READY`; the payments page renders "Confirm top-up" against it; that
+ *      click is the consent.
+ *
+ * It would have been tempting to exempt escrow-backed brands ("the money is
+ * already deposited, the per-cycle click is vestigial"). The code says
+ * otherwise, in three independent places:
+ *
+ *   (a) `settleMaturityOnClose`'s `READY` exclusion carries NO escrow predicate.
+ *       Were escrow-backed brands meant to auto-confirm, the exclusion would be
+ *       conditional on `escrowEnabled`. A `READY` settlement is inert for every
+ *       brand.
+ *   (b) The rationale recorded on that exclusion names the escrow draw ITSELF as
+ *       the harm — a brand disputing the figure "would have had the next
+ *       scheduled close mint the payment rows, DRAW THE $400 FROM ESCROW, and
+ *       flip the settlement SETTLED anyway". Escrow is the gate's motivating
+ *       example, not its exemption.
+ *   (c) The regression test pinning that property deliberately seeds
+ *       `escrowEnabled: true` so the "no cents drawn" assertion is non-vacuous.
+ *       The consent property is pinned ON the escrow path.
+ *
+ * And the money asymmetry runs OPPOSITE to the intuition. For an ESCROW-backed
+ * brand `settleCycleMaturity` itself moves money (`postMaturityPayoutLedger-
+ * EntryInTx` debits `availableCents`/`lifetimePaidOutCents` at wave time). For a
+ * NON-escrow brand it writes ZERO escrow entries and only mints `PENDING` rows;
+ * every actual disbursement needs the brand to POST
+ * `/api/brand/maturity-payments/[id]/payout/{wise,paypal}` themselves with their
+ * OWN credentials, and no cron dispatches them (the only maturity cron is the
+ * sweep, which is documented NO-MINTING / NO-MONEY-MOVEMENT). So "charging a
+ * payment method without a click" cannot happen off-escrow — the un-consented
+ * money movement is precisely the ESCROW case.
+ *
+ * `HELD` counts as consented: it is the state an ALREADY-AUTHORIZED wave lands
+ * in when the escrow balance was short, and retrying it finishes an authorized
+ * instruction rather than starting an unauthorized one. See the caveat recorded
+ * on {@link MaturityFinalWaveNotConsentedError}.
+ */
+export const CONSENTED_FINAL_MATURITY_WAVE_STATUSES = ["READY", "HELD"] as const;
+
+/**
+ * A wave that would be FINAL (its window has ended, so it terminalises the
+ * settlement) was attempted against a settlement the brand has not consented to
+ * — `PENDING` or `PARTIAL`, i.e. the nightly sweep has not yet published it as
+ * `READY` for the brand to confirm.
+ *
+ * Refusing is SELF-HEALING, not a dead end: the only way to be ended-and-
+ * `PENDING`/`PARTIAL` is "the sweep has not run yet", and
+ * `sweepMaturitySettlements` scans exactly `PENDING`/`PARTIAL` with
+ * `windowEndsAt <= now`. It will move the row to `READY` (brand confirms),
+ * `SETTLED` (earlier waves already covered it) or `SKIPPED` (nothing was ever
+ * owed) on its next run. Nothing is stranded and no money is lost — the top-up
+ * simply waits for the consent step it was always supposed to pass through.
+ *
+ * KNOWN RESIDUE (deliberately NOT changed here, flagged for the owner): a `HELD`
+ * settlement whose window has since ended IS still auto-advanced to `SETTLED` by
+ * the close driver. When that `HELD` came from a brand's own "Retry top-up"
+ * click, or from a wave the brand confirmed, it is genuinely consented. When it
+ * came from an OPEN-window auto-wave that could not be funded, the brand never
+ * clicked anything — and the amount recomputed at retry time may exceed what was
+ * originally held. Distinguishing those two would need provenance the row does
+ * not currently carry, and auto-retry-on-close is `HELD`'s documented purpose,
+ * so this change leaves it alone rather than silently altering it.
+ */
+export class MaturityFinalWaveNotConsentedError extends Error {
+  constructor(payCycleId: string, actualStatus: string) {
+    super(
+      `Pay cycle ${payCycleId}'s maturity window has ENDED, so this wave would be ` +
+        `FINAL — but the settlement is ${actualStatus}, not one of ` +
+        `${CONSENTED_FINAL_MATURITY_WAVE_STATUSES.join("/")}. A final wave mints payment ` +
+        `rows and draws escrow, so it may only run against a settlement the brand has ` +
+        `consented to. The nightly sweep (sweepMaturitySettlements) is the only writer ` +
+        `of READY; it will publish this settlement for the brand to confirm (or ` +
+        `terminalise it as SETTLED/SKIPPED if nothing is left) on its next run.`,
+    );
+    this.name = "MaturityFinalWaveNotConsentedError";
   }
 }
 
@@ -2519,8 +2672,12 @@ export interface SettleCycleMaturityResult {
  * READY and HELD are both acceptable starting states (mirrors closePayCycle's
  * OPEN-or-HELD dual acceptance) — a HELD settlement (a previous attempt found
  * insufficient escrow) is exactly what a brand's top-up + retry un-holds.
- * PENDING (window hasn't closed / cron hasn't run yet) and SKIPPED (the cron
- * found nothing owed) both throw {@link MaturitySettlementNotReadyError}.
+ * SKIPPED (the sweep found nothing was ever owed) throws
+ * {@link MaturitySettlementNotReadyError}. PENDING/PARTIAL are valid entry
+ * points ONLY while the window is still open: once it has ended, a wave would be
+ * FINAL and the consent gate refuses them with
+ * {@link MaturityFinalWaveNotConsentedError} — see
+ * {@link CONSENTED_FINAL_MATURITY_WAVE_STATUSES}.
  *
  * Recomputes the delta FRESH under this same lock via
  * `computeMaturitySettlementDelta` — the authoritative figure this settle
@@ -2579,11 +2736,14 @@ export async function settleCycleMaturity(
     });
     return { settlement, payments, held: null };
   }
-  // SKIPPED is the ONLY genuinely-terminal reject: the sweep already found the
-  // window closed with nothing ever owed. Every other non-terminal state —
-  // PENDING/PARTIAL (window still open) and READY/HELD (window ended) — is a
-  // valid wave entry point. (The close-triggered and sweep paths never pass a
-  // SKIPPED row here; only a stray manual confirm can, and it gets a 400.)
+  // SKIPPED is the only reject decidable WITHOUT the window: the sweep already
+  // found the window closed with nothing ever owed. PENDING/PARTIAL/READY/HELD
+  // are all potentially-valid wave entry points from here, but PENDING/PARTIAL
+  // are additionally subject to the window-shaped consent gate inside the
+  // transaction below — which is where they are refused once the window has
+  // ended, since that is the read that decides finality. (The close-triggered
+  // and sweep paths never pass a SKIPPED row here; only a stray manual confirm
+  // can, and it gets a 400.)
   if (settlement.status === "SKIPPED") {
     throw new MaturitySettlementNotReadyError(payCycleId, settlement.status);
   }
@@ -2614,6 +2774,35 @@ export async function settleCycleMaturity(
       // top-up (materialise what is owed NOW, stay non-terminal, so the next
       // cycle's close keeps settling this same settlement forward).
       const isFinal = current.windowEndsAt.getTime() <= Date.now();
+
+      // ── CONSENT GATE (round 6 blocker) ──────────────────────────────────────
+      // Finality and consent are checked TOGETHER, from the same locked read, and
+      // BEFORE any computation, minting or escrow draw. A wave that would be
+      // FINAL terminalises the settlement — it mints payment rows, consumes the
+      // escrow reservation, and freezes `settledOwedByCreatorJson` (itself a
+      // money-guard input the PATCH re-arm route reads). None of that may happen
+      // against a settlement the brand has not consented to.
+      //
+      // The status filter in `settleMaturityOnClose` is NOT this gate: it is
+      // status-shaped, while finality is window-shaped, so an ended-window
+      // PENDING/PARTIAL row (sweep hasn't visited it yet) sailed through it and
+      // was paid without ever passing through READY. See
+      // CONSENTED_FINAL_MATURITY_WAVE_STATUSES for the full rule and evidence.
+      //
+      // Applies to EVERY caller, including the brand's own POST route. That is
+      // deliberate and costs no user-facing flow: the payments page only renders
+      // "Confirm top-up"/"Retry top-up" for READY/HELD, so there is no button
+      // that reaches an ended-window PENDING/PARTIAL settlement. A direct POST in
+      // that state would be a blind confirm of a figure the brand was never
+      // shown, which is exactly what READY exists to prevent.
+      if (
+        isFinal &&
+        !(CONSENTED_FINAL_MATURITY_WAVE_STATUSES as readonly string[]).includes(
+          current.status,
+        )
+      ) {
+        throw new MaturityFinalWaveNotConsentedError(payCycleId, current.status);
+      }
 
       const delta = await computeMaturitySettlementDelta(payCycleId, tx);
       const owedCents = delta.totalDeltaCents;
@@ -2835,6 +3024,13 @@ export interface SettleMaturityOnCloseResult {
   paid: string[];
   /** subset that came back HELD (unfunded) — left for a retry/next close. */
   held: string[];
+  /** Round 6 — subset REFUSED by the consent gate: the window has ended, so a
+   * wave here would be FINAL, but the settlement is still PENDING/PARTIAL
+   * because the nightly sweep has not published it as READY for the brand to
+   * confirm. Not an error and not a failure: the sweep resolves these on its
+   * next run. Reported separately so "we deliberately did not pay this" is
+   * never confused with "we tried and it blew up". */
+  deferred: string[];
 }
 
 /**
@@ -2849,6 +3045,14 @@ export interface SettleMaturityOnCloseResult {
  *   - window already ENDED and HELD → the FINAL wave, marking it SETTLED. HELD
  *     is the "we tried and the escrow balance was short" state; re-attempting it
  *     on the next close is the whole point of the state.
+ *   - window already ENDED and still PENDING/PARTIAL → REFUSED, reported as
+ *     `deferred` (round 6). The status filter below cannot express this: it is
+ *     status-shaped, and finality is window-shaped. `settleCycleMaturity`'s
+ *     consent gate is what actually enforces it, from the same locked read that
+ *     decides finality — see CONSENTED_FINAL_MATURITY_WAVE_STATUSES. Before that
+ *     gate existed, such a row was driven straight to SETTLED here, minting
+ *     payment rows and drawing escrow WITHOUT the brand ever confirming, purely
+ *     because this driver reached it before the nightly sweep did.
  *
  * ── WHY `READY` IS NOT IN THAT SET (round 5, FIX 1) ────────────────────────
  * READY is an AUTHORIZATION state, not a retry state. The sweep sets it when a
@@ -2895,6 +3099,7 @@ export async function settleMaturityOnClose(
   const attempted: string[] = [];
   const paid: string[] = [];
   const held: string[] = [];
+  const deferred: string[] = [];
 
   for (const row of priorSettlements) {
     attempted.push(row.payCycleId);
@@ -2906,6 +3111,16 @@ export async function settleMaturityOnClose(
         paid.push(row.payCycleId);
       }
     } catch (err) {
+      // Round 6 — the consent gate refusing a FINAL wave is EXPECTED FLOW, not a
+      // failure. The status filter above is status-shaped while finality is
+      // window-shaped, so this candidate set legitimately contains rows whose
+      // window has since ended and which the nightly sweep has not yet published
+      // as READY. Those must not be paid here (that was the blocker), and must
+      // not be logged as errors either — the sweep resolves them.
+      if (err instanceof MaturityFinalWaveNotConsentedError) {
+        deferred.push(row.payCycleId);
+        continue;
+      }
       // Isolated per origin cycle — a bad prior settlement (deleted cycle,
       // transient escrow error) must not abort the remaining waves or bubble
       // into the close that triggered this. The next close / nightly sweep
@@ -2918,7 +3133,7 @@ export async function settleMaturityOnClose(
     }
   }
 
-  return { attempted, paid, held };
+  return { attempted, paid, held, deferred };
 }
 
 export interface MaturitySettlementSweepResult {
@@ -2955,13 +3170,23 @@ export interface MaturitySettlementSweepResult {
  *      "Confirm top-up" / "Retry top-up" click.
  *   2. `settleMaturityOnClose`, run after every cycle close of the campaign.
  *
- * Which statuses each may advance:
- *   - PENDING / PARTIAL (window still open) — advanced by BOTH. The window is
- *     open, nothing is awaiting authorization, and a wave here only pays what
- *     has newly accrued.
+ * Which statuses each may advance — note this is now decided by the WINDOW as
+ * well as the status (round 6), because finality is what makes consent matter:
+ *   - PENDING / PARTIAL, window still OPEN — advanced by BOTH. Nothing is
+ *     awaiting authorization, and a wave here only pays what has newly accrued
+ *     while leaving the settlement non-terminal.
+ *   - PENDING / PARTIAL, window ENDED — advanced by NEITHER. A wave here would
+ *     be FINAL, and this settlement has never been published for the brand to
+ *     confirm. `settleCycleMaturity`'s consent gate refuses it
+ *     ({@link MaturityFinalWaveNotConsentedError}) and THIS sweep is the thing
+ *     that resolves it, by moving it to READY/SETTLED/SKIPPED below. Until round
+ *     6 the close driver paid these outright whenever it got there first — the
+ *     race that decided whether consent was required at all.
  *   - HELD — advanced by BOTH. HELD means an earlier wave was authorized but the
  *     escrow balance was short; retrying it is the intended, expected behavior,
- *     which is exactly why a close re-attempts it automatically.
+ *     which is exactly why a close re-attempts it automatically. (Caveat on
+ *     HELD reached from an open-window auto-wave: see
+ *     {@link MaturityFinalWaveNotConsentedError}'s KNOWN RESIDUE note.)
  *   - READY — advanced ONLY by caller 1. This is the state a window ends in when
  *     it owes a positive top-up, and the payments page renders a "Confirm
  *     top-up" button against it. It is an AUTHORIZATION state: a READY
@@ -2969,8 +3194,9 @@ export interface MaturitySettlementSweepResult {
  *     `settleMaturityOnClose` deliberately excludes it — until the brand clicks.
  *   - SETTLED / SKIPPED — terminal, advanced by nobody.
  *
- * So "there is no auto-confirm" holds for READY specifically, NOT as a blanket
- * claim about `settleCycleMaturity`: HELD genuinely does auto-advance on close.
+ * So "there is no auto-confirm" holds for every FINAL wave except the HELD
+ * retry, NOT as a blanket claim about `settleCycleMaturity`: waves on an OPEN
+ * window auto-pay by design, and HELD genuinely does auto-advance on close.
  *
  * It is NOT, however, "read + persist a status only" (round 4, MAJOR-1): on a
  * TERMINAL outcome it also writes `settledOwedByCreatorJson`, which is a MONEY-

@@ -619,8 +619,17 @@ const CREATOR_1 = "creator-1";
 
 /** ONE creator on the tiered campaign: closed at $100.00 persisted. 13k live
  *  views → $130 (owed $30); 20k → $200 (owed $100). `windowEndsAt` is caller-
- *  controlled so a wave can be made FINAL (terminal) on demand. */
-function seedTerminalityWorld(windowEndsAt: Date) {
+ *  controlled so a wave can be made FINAL (terminal) on demand.
+ *
+ *  `status` too, because a FINAL wave is now gated on consent (round 6): an
+ *  ended window that is still PENDING/PARTIAL has not been published for the
+ *  brand to confirm, and `settleCycleMaturity` refuses it. A flow that drives
+ *  the engine to terminality THROUGH `settleCycleMaturity` therefore has to seed
+ *  the consented state the brand's confirm click arrives in (READY) — the sweep
+ *  is what puts a real settlement there. Flows that let the SWEEP terminalise
+ *  keep the PARTIAL default, since PARTIAL + ended window is exactly what the
+ *  sweep scans for. */
+function seedTerminalityWorld(windowEndsAt: Date, status = "PARTIAL") {
   mockPrisma.payCycle.findUnique.mockResolvedValue({
     id: PAY_CYCLE_ID,
     campaignId: CAMPAIGN_ID,
@@ -638,7 +647,7 @@ function seedTerminalityWorld(windowEndsAt: Date) {
     payCycleId: PAY_CYCLE_ID,
     campaignId: CAMPAIGN_ID,
     windowEndsAt,
-    status: "PARTIAL",
+    status,
     settledAt: null,
     entriesJson: null,
     totalDeltaCents: null,
@@ -689,6 +698,10 @@ describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", 
     //    settlement goes TERMINAL with its books closed at $30 owed.
     const settlement = mockPrisma.__settlements[0];
     settlement.windowEndsAt = PAST();
+    // The sweep publishes an ended window for the brand to confirm; the confirm
+    // click is what reaches `settleCycleMaturity` for the final wave. Without
+    // that consented state the round-6 gate refuses the wave outright.
+    settlement.status = "READY";
     const finalWave = await settleCycleMaturity(PAY_CYCLE_ID);
     expect(finalWave.payments).toEqual([]);
     expect(settlement.status).toBe("SETTLED");
@@ -737,7 +750,9 @@ describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", 
     // Same terminal settlement, opposite history: nothing was ever paid before
     // the final wave, so the failed row is the settlement's ONLY coverage of a
     // real $30 debt. Freezing the ceiling must not turn this into a dead-end.
-    seedTerminalityWorld(PAST()); // window already over → the first wave is FINAL
+    // Ended window AND consented (READY): a FINAL wave may only run against a
+    // settlement the brand has confirmed (round 6). PARTIAL here would be refused.
+    seedTerminalityWorld(PAST(), "READY"); // window already over → the first wave is FINAL
     setCreator1Views(13_000); // owed $30
 
     const finalWave = await settleCycleMaturity(PAY_CYCLE_ID);
@@ -774,7 +789,9 @@ describe("PATCH re-arm ↔ settlement TERMINALITY (real engine, round 3 / B1)", 
     // favour of the creator. Views drop after terminality (a platform view
     // correction, or a video excluded from earnings), so a LIVE ceiling would
     // shrink BELOW money the books already committed and strand a genuine debt.
-    seedTerminalityWorld(PAST()); // window already over → the first wave is FINAL
+    // Ended window AND consented (READY): a FINAL wave may only run against a
+    // settlement the brand has confirmed (round 6). PARTIAL here would be refused.
+    seedTerminalityWorld(PAST(), "READY"); // window already over → the first wave is FINAL
     setCreator1Views(20_000); // current $200 vs persisted $100 → owed $100
 
     const finalWave = await settleCycleMaturity(PAY_CYCLE_ID);

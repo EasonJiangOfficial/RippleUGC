@@ -368,9 +368,11 @@ import {
   settleMaturityOnClose,
   sumMaturityPaidCentsBySettlement,
   sweepMaturitySettlements,
+  MaturityFinalWaveNotConsentedError,
   MaturitySettlementNotFoundError,
   MaturitySettlementNotReadyError,
 } from "@/lib/pay-cycle-service";
+import { DuplicateMaturityLedgerEntryError } from "@/lib/escrow/maturity-reservation";
 
 function makeCampaign(overrides: Record<string, unknown> = {}) {
   return {
@@ -1212,6 +1214,124 @@ describe("settleCycleMaturity", () => {
       MaturitySettlementNotFoundError,
     );
   });
+
+  // ── Round 6: the consent gate applies to the DIRECT path too ──────────────
+  // The close driver is not the only way in — the brand's own POST route calls
+  // this function. The payments page renders no button for an ended-window
+  // PENDING/PARTIAL settlement, so a POST in that state is a blind confirm of a
+  // figure the brand was never shown, which is what READY exists to prevent.
+  // Gating here rather than in the caller means no entry point can route around
+  // it, including the human-driven ones.
+  for (const startStatus of ["PENDING", "PARTIAL"] as const) {
+    it(`refuses a FINAL wave on a ${startStatus} settlement even when called directly, and moves no money`, async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        brandPayoutMethod: "STRIPE_CONNECT",
+        escrowEnabled: true,
+      });
+      const account = seedAccount({ availableCents: 10_000, reservedCents: 0, version: 0 });
+      const settlement = seedSettlement({
+        status: startStatus,
+        windowEndsAt: new Date(Date.now() - 1000),
+      });
+      mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+        { creatorId: "creator-1", totalPay: dec("25.00") },
+      ]);
+      mockPrisma.scheduledPost.findMany.mockResolvedValue([
+        scheduledPostFixture("creator-1", 15_000),
+      ]);
+      mockPrisma.payCycle.findUnique.mockResolvedValue(
+        makePayCycle({
+          campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+        }),
+      );
+
+      await expect(settleCycleMaturity("pc-mat-1")).rejects.toThrow(
+        MaturityFinalWaveNotConsentedError,
+      );
+
+      expect(settlement.status).toBe(startStatus);
+      expect(mockPrisma.__maturityPayments).toEqual([]);
+      expect(account.availableCents).toBe(10_000);
+      expect(mockPrisma.__escrowLedgerEntries).toEqual([]);
+    });
+  }
+
+  // ── Round 6, finding #6: the settle-wave duplicate-throw site ─────────────
+  //
+  // `settleCycleMaturity` derives its wave number from a LIVE count of this
+  // settlement's prior `maturity-settle:<id>:` keys and then writes the key that
+  // count implies, so a duplicate is unreachable while those two agree — which
+  // is precisely why swallowing the flag would be dangerous rather than
+  // harmless. The FIRST time the key space and its counter diverged, a swallowed
+  // duplicate would return "success" from a post that debited NOTHING, and the
+  // wave would go on to mint payment rows and flip the settlement SETTLED
+  // against a draw that never happened: payouts with no escrow debit behind
+  // them. This forces exactly that divergence (a stale counter reading 0 while
+  // wave 1's key is already spent) and pins the fail-closed behaviour.
+  //
+  // The happy path — count and key agreeing, so wave 2 mints `:2` and no
+  // duplicate arises — is covered by "rolling escrow: a SECOND wave GROWS the
+  // single settlement reservation and consumes under a wave-scoped ledger key".
+  it("a settle wave whose ledger key is already spent RAISES rather than settling against a draw that never happened", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    const account = seedAccount({ availableCents: 10_000, reservedCents: 0, version: 0 });
+    const settlement = seedSettlement({
+      status: "READY", // consented — this test is about the ledger, not consent
+      windowEndsAt: new Date(Date.now() - 1000),
+    });
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-1", totalPay: dec("25.00") },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      scheduledPostFixture("creator-1", 15_000),
+    ]);
+    mockPrisma.payCycle.findUnique.mockResolvedValue(
+      makePayCycle({
+        campaign: makeCampaign({ viewBonuses: [{ views: 10_000, bonus: 10 }] }),
+      }),
+    );
+
+    // Wave 1's key is ALREADY SPENT on this account…
+    mockPrisma.__escrowLedgerEntries.push({
+      id: "ledger-preexisting",
+      escrowAccountId: account.id,
+      idempotencyKey: `maturity-settle:${settlement.id}:1`,
+      type: "MATURITY_PAYOUT",
+      amountCents: 1_000,
+    });
+    // …but the counter this wave derives its key from does not see it. This is
+    // the divergence the guard exists for, and the only way to reach the site.
+    mockPrisma.escrowLedgerEntry.count.mockResolvedValueOnce(0);
+
+    // ONE call only: the forced divergence is single-shot, and a second call
+    // would see the first's side effects and settle normally — asserting twice
+    // would silently be asserting about a different scenario.
+    const raised = await settleCycleMaturity("pc-mat-1").then(
+      (ok) => ok as never,
+      (err: unknown) => err,
+    );
+    expect(raised).toBeInstanceOf(DuplicateMaturityLedgerEntryError);
+    expect((raised as Error).message).toContain(
+      `maturity-settle:${settlement.id}:1`,
+    );
+
+    // The settlement was NOT terminalised: the status flip is downstream of the
+    // throw, so the books never recorded a settled window behind a phantom draw.
+    expect(settlement.status).toBe("READY");
+    expect(settlement.settledAt ?? null).toBeNull();
+    // And no SECOND ledger entry was appended — the pre-seeded one is all there
+    // is, i.e. nothing was posted as if it had drawn.
+    expect(mockPrisma.__escrowLedgerEntries).toHaveLength(1);
+    // NOTE: this mock's `$transaction` runs the callback WITHOUT rollback, so
+    // rows written before the throw (the reservation, the payment rows) survive
+    // here in a way they never would against Postgres. The assertions above are
+    // deliberately confined to what the throw itself guarantees — that the wave
+    // never reached its terminal write — rather than to rollback, which is the
+    // database's job and is asserted in the integration suites.
+  });
 });
 
 // ─── 4. sweepMaturitySettlements ───────────────────────────────────────────
@@ -1589,7 +1709,7 @@ describe("settleMaturityOnClose", () => {
     return row;
   }
 
-  it("settles every prior non-terminal settlement of the SAME campaign: OPEN windows PARTIAL, ended windows SETTLED; excludes the just-closed cycle, other campaigns, and terminals", async () => {
+  it("settles every prior non-terminal settlement of the SAME campaign: OPEN windows PARTIAL, ended-but-unconsented windows DEFERRED; excludes the just-closed cycle, other campaigns, and terminals", async () => {
     const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const past = new Date(Date.now() - 1000);
     // Prior, same campaign, window OPEN → PARTIAL wave.
@@ -1600,7 +1720,10 @@ describe("settleMaturityOnClose", () => {
       status: "PENDING",
       createdAt: new Date(1),
     });
-    // Prior, same campaign, window ENDED → final SETTLED wave.
+    // Prior, same campaign, window ENDED and still PENDING → a wave here would be
+    // FINAL against a settlement the brand has never confirmed. REFUSED (round 6);
+    // the nightly sweep publishes it as READY first. This assertion previously
+    // read `SETTLED` and was the blocker.
     seedPriorSettlement({
       payCycleId: "pc-ended",
       campaignId: "camp-X",
@@ -1633,8 +1756,9 @@ describe("settleMaturityOnClose", () => {
     const result = await settleMaturityOnClose("camp-X", "pc-closing");
 
     expect(result.attempted).toEqual(["pc-open", "pc-ended"]); // createdAt asc
-    expect(result.paid).toEqual(["pc-open", "pc-ended"]);
+    expect(result.paid).toEqual(["pc-open"]);
     expect(result.held).toEqual([]);
+    expect(result.deferred).toEqual(["pc-ended"]);
 
     const open = mockPrisma.__maturitySettlements.find(
       (s: Record<string, unknown>) => s.payCycleId === "pc-open",
@@ -1643,7 +1767,12 @@ describe("settleMaturityOnClose", () => {
       (s: Record<string, unknown>) => s.payCycleId === "pc-ended",
     );
     expect(open!.status).toBe("PARTIAL"); // window open → keeps rolling
-    expect(ended!.status).toBe("SETTLED"); // window ended → terminal
+    expect(ended!.status).toBe("PENDING"); // window ended, unconsented → untouched
+    expect(
+      mockPrisma.__maturityPayments.filter(
+        (p: Record<string, unknown>) => p.settlementId === "settle-pc-ended",
+      ),
+    ).toEqual([]); // and nothing minted against it
     // Untouched:
     expect(other.status).toBe("PENDING");
     expect(own.status).toBe("PENDING");
@@ -1686,6 +1815,132 @@ describe("settleMaturityOnClose", () => {
       (s: Record<string, unknown>) => s.payCycleId === "pc-bad",
     );
     expect(bad!.status).toBe("PENDING"); // never flipped
+  });
+
+  // ── Round 6 blocker: the consent gate is WINDOW-shaped, not STATUS-shaped ──
+  //
+  // The status filter (`PENDING`/`PARTIAL`/`HELD`, excluding `READY`) reads like
+  // a consent gate but is not one, because finality is decided by the WINDOW.
+  // A settlement whose window has ENDED but which the nightly sweep has not yet
+  // visited is still PENDING/PARTIAL, so it passed the filter, was computed as
+  // `isFinal`, and was driven straight to SETTLED — minting payment rows and
+  // drawing escrow with zero brand consent, never passing through READY. Whether
+  // consent was required at all came down to which job won the race.
+  //
+  // These assert on the ESCROW BALANCE and the MINTED-PAYMENT SET, not just on
+  // status: the original reproduction showed a settlement can be left looking
+  // untouched by one measure while 1,000c has already left the account.
+  // `escrowEnabled: true` throughout, so "not a cent moved" is a real assertion
+  // and not an artifact of a non-escrow fixture.
+  for (const startStatus of ["PENDING", "PARTIAL"] as const) {
+    it(`an ENDED window still ${startStatus} is REFUSED on close: no SETTLED, no payment rows, not a cent of escrow drawn`, async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        brandPayoutMethod: "STRIPE_CONNECT",
+        escrowEnabled: true,
+      });
+      const account = seedAccount({ availableCents: 10_000, reservedCents: 0, version: 0 });
+
+      const ended = seedPriorSettlement({
+        payCycleId: "pc-ended-unconsented",
+        campaignId: "camp-X",
+        windowEndsAt: new Date(Date.now() - 1000), // window CLOSED
+        status: startStatus,
+        totalDeltaCents: 1_000,
+        createdAt: new Date(1),
+      });
+
+      const result = await settleMaturityOnClose("camp-X", "pc-closing");
+
+      // It IS a candidate (the status filter cannot see the window) — and is
+      // then refused by the gate rather than paid.
+      expect(result.attempted).toEqual(["pc-ended-unconsented"]);
+      expect(result.paid).toEqual([]);
+      expect(result.held).toEqual([]);
+      expect(result.deferred).toEqual(["pc-ended-unconsented"]);
+
+      // Status: never terminalised, and never silently advanced either.
+      expect(ended.status).toBe(startStatus);
+      expect(ended.settledAt ?? null).toBeNull();
+      // `settledOwedByCreatorJson` is a money-guard input the PATCH re-arm route
+      // reads; freezing it is part of terminalising and must not have happened.
+      expect(
+        (ended as Record<string, unknown>).settledOwedByCreatorJson ?? null,
+      ).toBeNull();
+
+      // Minted-payment set: EMPTY. The probe that found this bug showed
+      // `paymentsMinted: ["10"]` here.
+      expect(
+        mockPrisma.__maturityPayments.filter(
+          (p: Record<string, unknown>) => p.settlementId === ended.id,
+        ),
+      ).toEqual([]);
+
+      // Escrow: untouched. The probe showed 10000 -> 9000 on a settlement the
+      // brand never approved.
+      expect(account.availableCents).toBe(10_000);
+      expect(account.reservedCents).toBe(0);
+      expect(account.lifetimePaidOutCents).toBe(BigInt(0));
+      expect(mockPrisma.__escrowLedgerEntries).toEqual([]);
+      expect(mockPrisma.__escrowMaturityReservations).toEqual([]);
+    });
+  }
+
+  it("the refusal is DEFERRAL, not failure: the sweep then publishes the same row as READY for the brand to confirm", async () => {
+    // Proves the gate is self-healing rather than a dead end — the money is not
+    // stranded, it is routed through the consent step it was meant to pass.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    seedAccount({ availableCents: 10_000, reservedCents: 0, version: 0 });
+    const ended = seedPriorSettlement({
+      payCycleId: "pc-ended-unconsented",
+      campaignId: "camp-X",
+      windowEndsAt: new Date(Date.now() - 1000),
+      status: "PENDING",
+      createdAt: new Date(1),
+    });
+
+    const onClose = await settleMaturityOnClose("camp-X", "pc-closing");
+    expect(onClose.deferred).toEqual(["pc-ended-unconsented"]);
+    expect(ended.status).toBe("PENDING");
+
+    const sweep = await sweepMaturitySettlements();
+
+    expect(sweep.readyCount).toBe(1);
+    expect(ended.status).toBe("READY"); // now awaiting the brand's click
+    // Still nothing minted and nothing drawn — READY is an authorization state.
+    expect(mockPrisma.__maturityPayments).toEqual([]);
+    expect(mockPrisma.__escrowAccounts[0].availableCents).toBe(10_000);
+  });
+
+  it("a wave whose window is still OPEN is unaffected by the gate — PARTIAL top-ups keep auto-paying", async () => {
+    // Guards against over-correcting: consent is required for the FINAL wave
+    // only. Open-window waves auto-pay by owner ruling, escrow included.
+    mockPrisma.user.findUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      escrowEnabled: true,
+    });
+    const account = seedAccount({ availableCents: 10_000, reservedCents: 0, version: 0 });
+    const open = seedPriorSettlement({
+      payCycleId: "pc-open-partial",
+      campaignId: "camp-X",
+      windowEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      status: "PARTIAL",
+      createdAt: new Date(1),
+    });
+
+    const result = await settleMaturityOnClose("camp-X", "pc-closing");
+
+    expect(result.paid).toEqual(["pc-open-partial"]);
+    expect(result.deferred).toEqual([]);
+    expect(open.status).toBe("PARTIAL");
+    expect(
+      mockPrisma.__maturityPayments.filter(
+        (p: Record<string, unknown>) => p.settlementId === open.id,
+      ),
+    ).toHaveLength(1);
+    expect(account.availableCents).toBe(9_000); // the draw DID happen here
   });
 
   it("READY is INERT on close — no wave, no payments, no escrow movement; HELD IS retried (round 5, FIX 1)", async () => {
@@ -1791,11 +2046,15 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
         status: "SENT",
       },
     );
-    // Window has ENDED → the next wave is FINAL and terminalises the row.
+    // Window has ENDED → the next wave is FINAL and terminalises the row. READY
+    // (not PARTIAL) because a FINAL wave may only run against a settlement the
+    // brand has consented to — the sweep publishes the ended window as READY and
+    // the brand's confirm click is what reaches here. See
+    // CONSENTED_FINAL_MATURITY_WAVE_STATUSES.
     mockPrisma.__maturitySettlements.push({
       id: "settle-cum",
       payCycleId: "pc-mat-1",
-      status: "PARTIAL",
+      status: "READY",
       windowEndsAt: new Date(Date.now() - 1000),
       settledAt: null,
       entriesJson: null,
@@ -1825,16 +2084,33 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
     // summary rendered, and it is why it said "$0.00" after paying $80.
     expect(result.settlement.totalDeltaCents).toBe(0);
 
-    // The cumulative figure the summary now renders instead.
+    // The cumulative figure the summary now renders instead. $50 of it is still
+    // PENDING (nobody dispatched it) and $30 was actually SENT — the split is
+    // the point, see the disbursement-state test below.
     const paid = await sumMaturityPaidCentsBySettlement(["settle-cum"]);
-    expect(paid.get("settle-cum")).toBe(8_000);
+    expect(paid.get("settle-cum")).toEqual({
+      paidOutCents: 3_000,
+      awaitingPayoutCents: 5_000,
+      failedCents: 0,
+    });
   });
 
-  it("excludes FAILED rows (their cents were reversed back), sums per settlement, and omits settlements with nothing paid", async () => {
+  // ── Round 6, finding #3 ──────────────────────────────────────────────────
+  // This used to return ONE number counting every non-FAILED row, which the
+  // payments page rendered as "Maturity top-up settled: $X". Every maturity
+  // payment row is born PENDING (settleCycleMaturity mints them all PENDING and
+  // dispatch is a separate, brand-initiated action), so that figure reported
+  // money as paid before a cent had moved. The split below is what makes the
+  // label honest — and what lets the UI tell "nothing owed" apart from "owed,
+  // but every payout failed".
+  it("splits by disbursement state: SENT/CONFIRMED are paid out, PENDING/APPROVED only committed, FAILED still owed", async () => {
     mockPrisma.__maturityPayments.push(
       { id: "a1", settlementId: "s-a", creatorId: "c1", amount: dec("12.34"), status: "SENT" },
+      { id: "a1b", settlementId: "s-a", creatorId: "c5", amount: dec("1.00"), status: "CONFIRMED" },
+      // Minted, owed, NOT dispatched — must never be labelled "paid".
       { id: "a2", settlementId: "s-a", creatorId: "c2", amount: dec("0.66"), status: "PENDING" },
-      // Reversed — never left the account, must not be counted.
+      { id: "a2b", settlementId: "s-a", creatorId: "c6", amount: dec("2.00"), status: "APPROVED" },
+      // Reversed — the money never left, but the creator is STILL OWED it.
       { id: "a3", settlementId: "s-a", creatorId: "c3", amount: dec("99.00"), status: "FAILED" },
       { id: "b1", settlementId: "s-b", creatorId: "c1", amount: dec("5.00"), status: "SENT" },
       // Belongs to a settlement nobody asked about.
@@ -1843,10 +2119,36 @@ describe("sumMaturityPaidCentsBySettlement (round 5, FIX 2)", () => {
 
     const paid = await sumMaturityPaidCentsBySettlement(["s-a", "s-b", "s-none"]);
 
-    expect(paid.get("s-a")).toBe(1_300); // 12.34 + 0.66, per-row rounded
-    expect(paid.get("s-b")).toBe(500);
-    expect(paid.has("s-none")).toBe(false); // absent, so the caller's ?? 0 applies
+    expect(paid.get("s-a")).toEqual({
+      paidOutCents: 1_334, // 12.34 SENT + 1.00 CONFIRMED, per-row rounded
+      awaitingPayoutCents: 266, // 0.66 PENDING + 2.00 APPROVED — committed, not paid
+      failedCents: 9_900, // reversed, still owed
+    });
+    expect(paid.get("s-b")).toEqual({
+      paidOutCents: 500,
+      awaitingPayoutCents: 0,
+      failedCents: 0,
+    });
+    expect(paid.has("s-none")).toBe(false); // absent, so the caller's ?? default applies
     expect(paid.has("s-z")).toBe(false);
+  });
+
+  it("a settlement whose payouts ALL FAILED reports $0 paid AND $0 committed — the zero that must not read as \"nothing owed\"", async () => {
+    mockPrisma.__maturityPayments.push(
+      { id: "f1", settlementId: "s-f", creatorId: "c1", amount: dec("40.00"), status: "FAILED" },
+      { id: "f2", settlementId: "s-f", creatorId: "c2", amount: dec("40.00"), status: "FAILED" },
+    );
+
+    const paid = await sumMaturityPaidCentsBySettlement(["s-f"]);
+
+    // Both "money figures" are 0 — which is exactly why the old single number
+    // could not distinguish this from a window that never owed anything. Only
+    // `failedCents` separates them.
+    expect(paid.get("s-f")).toEqual({
+      paidOutCents: 0,
+      awaitingPayoutCents: 0,
+      failedCents: 8_000,
+    });
   });
 
   it("short-circuits on an empty id list without touching the database", async () => {

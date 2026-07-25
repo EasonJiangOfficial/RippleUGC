@@ -218,11 +218,20 @@ interface PayCycleData {
      * brand to confirm, or what a HELD wave could not fund. It is NOT a running
      * total: a settlement that paid $50 then $30 terminalises with 0 here. */
     totalDeltaCents: number | null;
-    /** CUMULATIVE cents actually paid across every wave of this settlement
-     * (server-derived from the non-FAILED payment rows). The only field a
-     * "settled" summary may render — reading `totalDeltaCents` there printed
-     * "$0.00" for windows that had paid real money. */
-    totalPaidCents: number;
+    /** CUMULATIVE cents whose payout has actually been SENT/CONFIRMED across
+     * every wave of this settlement. The ONLY field that may be labelled
+     * "paid" — reading `totalDeltaCents` there printed "$0.00" for windows that
+     * had paid real money, and the earlier "every non-FAILED row" figure went
+     * the other way, printing "$80.00 settled" over rows nobody had dispatched
+     * yet (every maturity payment is born PENDING). */
+    paidOutCents: number;
+    /** Minted and owed but not yet dispatched (PENDING/APPROVED). Real money the
+     * brand is committed to — shown as "awaiting payout", never as paid. */
+    awaitingPayoutCents: number;
+    /** Cents whose payout FAILED definitively and was reversed. The creator is
+     * still owed this. Non-zero here is what stops the terminal zero-state from
+     * claiming "nothing additional owed" over an unpaid debt. */
+    failedCents: number;
   } | null;
   /**
    * Rolling settlement — live extra earnings accrued on this closed cycle's
@@ -1532,14 +1541,23 @@ export default function BrandCreatorPaymentsPage() {
         toast.error(
           "Not enough escrow to cover the top-up yet — fund your balance and retry.",
         );
-      } else {
+      } else if (data.totalDeltaCents > 0) {
+        // "Confirmed / queued", never "paid": this wave mints PENDING rows, and
+        // dispatching them to the creator is a separate action. Saying "settled"
+        // here told the brand money had moved when none had.
         toast.success(
-          data.totalDeltaCents > 0
-            ? data.status === "PARTIAL"
-              ? `Top-up paid: ${fmtMoneyShort(data.totalDeltaCents / 100)} — window still open, more may follow`
-              : `Maturity top-up settled: ${fmtMoneyShort(data.totalDeltaCents / 100)}`
-            : "Maturity window closed — nothing additional owed",
+          data.status === "PARTIAL"
+            ? `Top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout — window still open, more may follow`
+            : `Maturity top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout`,
         );
+      } else if (data.failedCents > 0) {
+        // A zero delta with failed rows is NOT "nothing owed" — the failures were
+        // reversed and re-entered the baseline, so the creators are still owed.
+        toast.error(
+          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out — creators are still owed it. Retry those payouts.`,
+        );
+      } else {
+        toast.success("Maturity window closed — nothing additional owed");
       }
       fetchPayCycles();
     } catch {
@@ -2798,33 +2816,56 @@ export default function BrandCreatorPaymentsPage() {
                                   </span>
                                 </>
                               )}
-                              {/* SETTLED reads totalPaidCents — the CUMULATIVE
-                                  sum of every wave this settlement actually
-                                  paid. It must never read totalDeltaCents:
-                                  that is the last wave's incremental
-                                  remainder, which is 0 by construction on a
-                                  settlement whose earlier waves already covered
-                                  it, so this line announced "$0.00" for a
-                                  window that had paid $80. A genuinely $0
-                                  settlement (terminal, nothing ever owed)
-                                  states that in words rather than printing a
-                                  money figure nobody was paid. */}
+                              {/* SETTLED never reads totalDeltaCents: that is the
+                                  last wave's incremental remainder, which is 0 by
+                                  construction on a settlement whose earlier waves
+                                  already covered it, so this line announced
+                                  "$0.00" for a window that had paid $80.
+
+                                  Round 6 — it does not read a single "not FAILED"
+                                  total either. Every maturity payment row is born
+                                  PENDING (dispatch is a separate brand action), so
+                                  that figure labelled money as "settled" before a
+                                  cent had moved, and its being 0 could equally mean
+                                  "nothing was owed" or "every payout failed". The
+                                  three states are now rendered as three distinct
+                                  sentences: paid out, still awaiting payout, and
+                                  failed-and-still-owed. */}
                               {cycle.maturitySettlement.status === "SETTLED" && (
                                 <>
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  {cycle.maturitySettlement.failedCents > 0 ? (
+                                    <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  )}
                                   <span className="text-themed-dim">
-                                    {cycle.maturitySettlement.totalPaidCents > 0 ? (
+                                    {cycle.maturitySettlement.paidOutCents > 0 && (
                                       <>
-                                        Maturity top-up settled:{" "}
+                                        Maturity top-up paid out:{" "}
                                         <span className="font-medium text-themed-muted">
                                           {fmtMoneyShort(
-                                            cycle.maturitySettlement.totalPaidCents / 100,
+                                            cycle.maturitySettlement.paidOutCents / 100,
                                           )}
                                         </span>
+                                        .{" "}
                                       </>
-                                    ) : (
-                                      <>Maturity window closed — nothing additional owed.</>
                                     )}
+                                    {cycle.maturitySettlement.awaitingPayoutCents > 0 && (
+                                      <>
+                                        <span className="font-medium text-themed-muted">
+                                          {fmtMoneyShort(
+                                            cycle.maturitySettlement.awaitingPayoutCents /
+                                              100,
+                                          )}
+                                        </span>{" "}
+                                        awaiting payout.{" "}
+                                      </>
+                                    )}
+                                    {cycle.maturitySettlement.paidOutCents === 0 &&
+                                      cycle.maturitySettlement.awaitingPayoutCents === 0 &&
+                                      cycle.maturitySettlement.failedCents === 0 && (
+                                        <>Maturity window closed — nothing additional owed.</>
+                                      )}
                                   </span>
                                 </>
                               )}
@@ -2851,6 +2892,39 @@ export default function BrandCreatorPaymentsPage() {
                                   ? "Retry top-up"
                                   : "Confirm top-up"}
                               </Button>
+                            )}
+                            {/* Round 6 — "owed, but we failed to pay it". A
+                                definitive dispatch failure reverses the cents back
+                                into the reservation, so the creator is STILL OWED
+                                while every "paid" figure correctly reads zero. The
+                                terminal copy used to render "nothing additional
+                                owed" in exactly that situation, which is the state
+                                a missing payout credential or unconfigured treasury
+                                produces — i.e. it lies precisely when it matters.
+                                Rendered for ANY status (a PARTIAL settlement can
+                                carry failed rows too), full-width and in the error
+                                palette, and it names the action rather than just
+                                reporting a number. */}
+                            {cycle.maturitySettlement.failedCents > 0 && (
+                              <div className="w-full mt-1 rounded-lg border border-red-500/30 dark:border-red-400/25 bg-red-500/[0.07] dark:bg-red-400/[0.06] px-3.5 py-3">
+                                <div className="flex items-start gap-2">
+                                  <AlertOctagon className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                                      {fmtMoneyShort(
+                                        cycle.maturitySettlement.failedCents / 100,
+                                      )}{" "}
+                                      of maturity top-ups failed to pay out — creators
+                                      are still owed it
+                                    </p>
+                                    <p className="text-[11px] text-themed-muted mt-0.5">
+                                      These payouts were reversed, so the money never
+                                      reached the creator. Open the payment below and
+                                      use Retry to send it again.
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
                             )}
                             {/* Rolling live-accrual — owner ruling: an old post that
                                 keeps earning (view bonus / CPM) after close must SHOW

@@ -10,6 +10,7 @@ import {
   payCycleEarningsCampaignSelect,
   sumMaturityPaidCentsBySettlement,
   type LivePayCycleOwedEntry,
+  type MaturitySettlementPaidTotals,
 } from "@/lib/pay-cycle-service";
 import {
   CUSTOM_CYCLE_MAX_DAYS,
@@ -67,7 +68,7 @@ function serializePayCycle<
   paymentStatusByCreator: Map<string, string>,
   liveEntries?: LivePayCycleOwedEntry[],
   maturityAccrual?: MaturityAccrual,
-  maturityPaidCentsBySettlement?: Map<string, number>,
+  maturityPaidCentsBySettlement?: Map<string, MaturitySettlementPaidTotals>,
 ) {
   const entries = pc.entries
     ? pc.entries.map((e) => {
@@ -130,19 +131,28 @@ function serializePayCycle<
     latestViewSnapshot,
     ...(entries ? { entries } : {}),
     // Rolling settlement — the settlement row plus the CUMULATIVE cents it has
-    // actually paid across every wave (round 5, FIX 2). `totalDeltaCents` on the
-    // row is only the LAST wave's incremental remainder — 0 on a settlement that
+    // moved across every wave (round 5, FIX 2). `totalDeltaCents` on the row is
+    // only the LAST wave's incremental remainder — 0 on a settlement that
     // terminalised with nothing left — so a "settled: $X" summary that read it
-    // announced $0.00 for windows that paid real money. `totalPaidCents` is the
-    // figure any terminal/settled summary must render; `totalDeltaCents` stays
+    // announced $0.00 for windows that paid real money. `totalDeltaCents` stays
     // correct for the READY ("confirm this much") and HELD ("this much could not
     // be funded") prompts, which are about the OUTSTANDING wave, not the total.
+    //
+    // Round 6 — the cumulative figure is now SPLIT by disbursement state instead
+    // of being one "not FAILED" number. Every maturity payment row is born
+    // PENDING (dispatch is a separate brand action), so the old single figure
+    // labelled "settled" counted money that had not been paid to anyone, and its
+    // being 0 could equally mean "nothing was owed" or "every payout failed".
+    // The UI needs all three to say something true.
     ...(pc.maturitySettlement
       ? {
           maturitySettlement: {
             ...pc.maturitySettlement,
-            totalPaidCents:
-              maturityPaidCentsBySettlement?.get(pc.maturitySettlement.id) ?? 0,
+            ...(maturityPaidCentsBySettlement?.get(pc.maturitySettlement.id) ?? {
+              paidOutCents: 0,
+              awaitingPayoutCents: 0,
+              failedCents: 0,
+            }),
           },
         }
       : {}),
