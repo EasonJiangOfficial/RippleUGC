@@ -160,6 +160,9 @@ export interface FakeMaturityPaymentRow {
   recipientFingerprint: string | null;
   failureReason: string | null;
   sentAt: Date | null;
+  // Rolling-settlement provenance marker (Boolean?): true = escrow-funded at
+  // materialisation, false = off-escrow, null = legacy pre-marker row.
+  escrowBacked: boolean | null;
   createdAt: Date;
 }
 
@@ -173,6 +176,16 @@ export interface FakeMaturityPaymentTransactionRow {
   providerStatus: string;
   responsePayload: object | null;
   createdAt: Date;
+  updatedAt: Date;
+}
+
+/** The escrow payout EMERGENCY STOP singleton row (id is always "default"). */
+export interface FakeEscrowKillSwitchRow {
+  id: string;
+  engaged: boolean;
+  reason: string | null;
+  engagedBy: string | null;
+  engagedAt: Date | null;
   updatedAt: Date;
 }
 
@@ -275,6 +288,39 @@ export function createFakePrisma() {
     return `${prefix}_${idCounter}`;
   };
 
+  // ─── Advisory-lock observability (see `$executeRaw` below) ─────────────
+  /** Every advisory-lock key acquired, in order, across the whole fake. */
+  const lockLog: string[] = [];
+  /** One entry per transaction: the keys that transaction acquired, in order. */
+  const txLockScopes: string[][] = [];
+  /** Locks held by the transaction currently executing; null outside a tx. */
+  let currentTxLocks: string[] | null = null;
+  /**
+   * When true, a bucket-mutating escrow write that runs without the matching
+   * `escrow-account:<id>` lock THROWS `UnlockedEscrowWriteError`.
+   *
+   * OPT-IN (default off) on purpose. Turning it on globally would fail suites
+   * for reasons that are about TEST SETUP rather than production lock
+   * discipline — several existing suites drive `postLedgerEntryInTx` with a
+   * hand-rolled tx double, or seed rows through the delegates directly,
+   * neither of which goes anywhere near `acquireEscrowAccountLock`. Those are
+   * not lock bugs, and making them fail would say nothing true. The suite that
+   * DOES exercise the real entrypoints (advisory-lock.test.ts) turns it on, so
+   * the enforcement is real where it is meaningful.
+   */
+  let lockEnforcement = false;
+
+  /** Assert the current tx holds `escrow-account:<escrowAccountId>`. */
+  const requireAccountLock = (operation: string, escrowAccountId: string | undefined): void => {
+    if (!lockEnforcement) return;
+    if (!escrowAccountId) return;
+    const expected = escrowAccountLockKey(escrowAccountId);
+    const held = currentTxLocks ?? [];
+    if (!held.includes(expected)) {
+      throw new UnlockedEscrowWriteError(operation, expected, held);
+    }
+  };
+
   const accounts = new Map<string, FakeEscrowAccountRow>();
   const accountsByBrand = new Map<string, string>();
   const ledgerEntries = new Map<string, FakeEscrowLedgerEntryRow>();
@@ -292,6 +338,7 @@ export function createFakePrisma() {
   const maturityPayments = new Map<string, FakeMaturityPaymentRow>();
   const maturityPaymentTransactions = new Map<string, FakeMaturityPaymentTransactionRow>();
   const maturityPaymentTransactionsByPayment = new Map<string, string>();
+  const killSwitchRows = new Map<string, FakeEscrowKillSwitchRow>();
 
   const escrowAccount = {
     async findUnique({ where }: { where: { id?: string; brandId?: string } }) {
@@ -344,6 +391,10 @@ export function createFakePrisma() {
       where: { id: string } & Record<string, unknown>;
       data: Record<string, unknown>;
     }) {
+      // THE bucket-mutating write — availableCents / reservedCents /
+      // pendingCents / lifetime* / status / version all land here. This is
+      // exactly what acquireEscrowAccountLock exists to serialize.
+      requireAccountLock("escrowAccount.updateMany", where.id);
       const row = accounts.get(where.id);
       if (!row) return { count: 0 };
       if (!matchesWhere(row, where)) return { count: 0 };
@@ -366,11 +417,49 @@ export function createFakePrisma() {
       if (!row) throw new Error("fake escrowLedgerEntry.findUniqueOrThrow: not found");
       return row;
     },
+    /**
+     * Provenance scan — `{ refType, refId, type: { in: [...] } }`. Backs
+     * lib/escrow/maturity-dispatch.ts's per-payment leg count, which derives a
+     * maturity payment's CURRENT escrow-funded state (and its next
+     * attempt-scoped idempotency key) from the ledger itself rather than from
+     * a fixed key. Deliberately key-AGNOSTIC, exactly like production: legacy
+     * un-suffixed entries carry the same refType/refId and must still count.
+     */
+    async findMany({
+      where,
+    }: {
+      where?: {
+        escrowAccountId?: string;
+        refType?: string | null;
+        refId?: string | null;
+        type?: { in: string[] } | string;
+      };
+      select?: unknown;
+      orderBy?: unknown;
+    } = {}) {
+      const out: FakeEscrowLedgerEntryRow[] = [];
+      for (const e of ledgerEntries.values()) {
+        if (where?.escrowAccountId && e.escrowAccountId !== where.escrowAccountId) continue;
+        if (where?.refType !== undefined && e.refType !== where.refType) continue;
+        if (where?.refId !== undefined && e.refId !== where.refId) continue;
+        if (typeof where?.type === "string" && e.type !== where.type) continue;
+        if (where?.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
+          continue;
+        }
+        out.push({ ...e });
+      }
+      out.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      return out;
+    },
     async create({
       data,
     }: {
       data: Omit<FakeEscrowLedgerEntryRow, "id" | "createdAt">;
     }): Promise<FakeEscrowLedgerEntryRow> {
+      // The ledger append. postLedgerEntryInTx reads the account, computes
+      // balanceAfterCents from it, and writes both — a count-and-write that is
+      // only safe under the account lock.
+      requireAccountLock("escrowLedgerEntry.create", data.escrowAccountId);
       if (ledgerByIdemKey.has(data.idempotencyKey)) throw uniqueConstraintError();
       const row: FakeEscrowLedgerEntryRow = { id: nextId("led"), createdAt: new Date(), ...data };
       ledgerEntries.set(row.id, row);
@@ -739,6 +828,8 @@ export function createFakePrisma() {
         recipientFingerprint: data.recipientFingerprint ?? null,
         failureReason: data.failureReason ?? null,
         sentAt: data.sentAt ?? null,
+        // Preserve an explicit false; default to null (legacy) when unspecified.
+        escrowBacked: data.escrowBacked ?? null,
         createdAt: now,
       };
       maturityPayments.set(row.id, row);
@@ -789,6 +880,44 @@ export function createFakePrisma() {
     },
   };
 
+  /** The escrow payout EMERGENCY STOP singleton (lib/escrow/kill-switch.ts).
+   *  Absent by default — which the production module reads as DISENGAGED, so
+   *  every existing suite behaves exactly as it did before the switch existed.
+   *  Seed via `setKillSwitch(...)` below. */
+  const escrowKillSwitch = {
+    async findUnique({ where }: { where: { id: string } }) {
+      const row = killSwitchRows.get(where.id);
+      return row ? { ...row } : null;
+    },
+    async upsert({
+      where,
+      create,
+      update,
+    }: {
+      where: { id: string };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) {
+      const existing = killSwitchRows.get(where.id);
+      if (existing) {
+        applyUpdateData(existing, update);
+        existing.updatedAt = new Date();
+        return { ...existing };
+      }
+      const row = {
+        id: where.id,
+        engaged: false,
+        reason: null,
+        engagedBy: null,
+        engagedAt: null,
+        updatedAt: new Date(),
+        ...create,
+      } as FakeEscrowKillSwitchRow;
+      killSwitchRows.set(row.id, row);
+      return { ...row };
+    },
+  };
+
   // Named separately (rather than `typeof client` inline below) to avoid the
   // classic circular-self-reference TS error for an object literal whose own
   // method signature refers to the literal's own type.
@@ -802,6 +931,7 @@ export function createFakePrisma() {
     escrowMaturityReservation: typeof escrowMaturityReservation;
     payCycleMaturityPayment: typeof payCycleMaturityPayment;
     payCycleMaturityPaymentTransaction: typeof payCycleMaturityPaymentTransaction;
+    escrowKillSwitch: typeof escrowKillSwitch;
     $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
     $executeRaw(...args: unknown[]): Promise<number>;
   }
@@ -816,19 +946,46 @@ export function createFakePrisma() {
     escrowMaturityReservation,
     payCycleMaturityPayment,
     payCycleMaturityPaymentTransaction,
+    escrowKillSwitch,
     async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
       // The `options` (maxWait/timeout/isolationLevel — round 2, M6/M7) arg
       // is accepted and ignored: the fake is single-process/in-memory, so
       // there is nothing for isolation-level semantics to act on, and no
       // real wait/timeout ever occurs.
-      return fn(client);
+      //
+      // LOCK SCOPE: a nested $transaction REUSES the enclosing scope rather
+      // than opening a new one, mirroring `pg_advisory_xact_lock`'s real
+      // semantics — locks stack within one transaction and all release
+      // together at COMMIT/ROLLBACK.
+      if (currentTxLocks !== null) return fn(client);
+      const locks: string[] = [];
+      currentTxLocks = locks;
+      txLockScopes.push(locks);
+      try {
+        return await fn(client);
+      } finally {
+        currentTxLocks = null;
+      }
     },
-    // Present (so lib/escrow/tx.ts's $executeRaw feature-detect takes the
-    // "real Postgres" branch) but a no-op — the fake is single-process/
-    // single-threaded, so the advisory lock has nothing to serialize against;
-    // tests that need genuine interleaving hook a `findUnique`/`updateMany`
-    // call directly (see ledger.test.ts).
-    async $executeRaw() {
+    // Records advisory-lock acquisitions instead of silently swallowing them.
+    //
+    // This used to be a bare `return 0`, which made `acquireEscrowAccountLock`
+    // an unobservable no-op in EVERY escrow suite: deleting the lock entirely
+    // left the whole suite green, so no test could tell "locked" from "not
+    // locked" — precisely the class of bug that only ever shows up under real
+    // contention, in a money path. Now the key and its ORDER are facts a test
+    // can assert (`lockLog`, `txLockScopes`), and `lockEnforcement` turns a
+    // bucket write that skipped its lock into a loud failure.
+    //
+    // Still a no-op in the SERIALIZATION sense — the fake is single-process, so
+    // there is nothing to actually block on. Genuine serialization is proved
+    // against real Postgres in integration/escrow-advisory-lock.integration.test.ts.
+    async $executeRaw(...args: unknown[]) {
+      const key = extractLockKey(args[0]);
+      if (key !== null) {
+        lockLog.push(key);
+        if (currentTxLocks) currentTxLocks.push(key);
+      }
       return 0;
     },
   };
@@ -845,6 +1002,34 @@ export function createFakePrisma() {
     // Reassigning a method on `client` (the interleaving-hook tests) is
     // reassigning the SAME object `tx` points at, so both stay in sync.
     tx: client as unknown as PrismaTx,
+    // ─── Advisory-lock observability ───────────────────────────────────
+    /** Every advisory-lock key acquired, in order. Assert BOTH the key and
+     *  its position — a lock taken after the read it is meant to protect is
+     *  as broken as no lock at all. */
+    lockLog,
+    /** Per-transaction lock keys, in acquisition order. */
+    txLockScopes,
+    /** Turn the fail-loud unlocked-write guard on/off (default off). */
+    setLockEnforcement(on: boolean) {
+      lockEnforcement = on;
+    },
+    /** Seed the EMERGENCY STOP singleton. Pass null to remove the row (which
+     *  the production module reads as DISENGAGED). */
+    setKillSwitch(state: Partial<FakeEscrowKillSwitchRow> | null) {
+      if (state === null) {
+        killSwitchRows.clear();
+        return;
+      }
+      killSwitchRows.set("default", {
+        id: "default",
+        engaged: false,
+        reason: null,
+        engagedBy: null,
+        engagedAt: null,
+        updatedAt: new Date(),
+        ...state,
+      });
+    },
     // Raw store access for test setup/assertions beyond the public API.
     accounts,
     ledgerEntries,
@@ -875,6 +1060,11 @@ export function createFakePrisma() {
       maturityPayments.clear();
       maturityPaymentTransactions.clear();
       maturityPaymentTransactionsByPayment.clear();
+      killSwitchRows.clear();
+      lockLog.length = 0;
+      txLockScopes.length = 0;
+      currentTxLocks = null;
+      lockEnforcement = false;
       idCounter = 0;
     },
   };
