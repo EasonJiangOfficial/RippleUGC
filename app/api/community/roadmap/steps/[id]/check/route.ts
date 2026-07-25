@@ -59,9 +59,24 @@ async function postHandler(
     return NextResponse.json({ error: "Step not found" }, { status: 404 });
   }
 
-  if (step.kind === "LESSON") {
+  // A LESSON step completes only when every lesson it requires has been marked
+  // finished in the course tab — the member can't tick it here.
+  //
+  // EXCEPTION (D5 empty-set rule): a LESSON step whose linked-lesson set has
+  // become EMPTY — because the leader unlinked everything, or the lessons were
+  // deleted — has no derivable completion source at all. Refusing it here as
+  // well would strand it as permanently incomplete for every member, so it falls
+  // back to being manually checkable. "0 of 0" means "tick this yourself", never
+  // "impossible forever".
+  // `step.lessons` is already scoped to PUBLISHED courses by getStepForMember,
+  // so a step whose only lessons live in a course the leader has since
+  // unpublished counts as zero here and stays checkable rather than stranding.
+  const isLessonStep = step.kind === "LESSON";
+  if (isLessonStep && step.lessons.length > 0) {
     return NextResponse.json(
-      { error: "Lesson steps complete automatically when you watch the lesson." },
+      {
+        error: "Lesson steps complete when you finish every lesson they require.",
+      },
       { status: 409 },
     );
   }
@@ -69,6 +84,19 @@ async function postHandler(
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid input" }, { status: 400 });
+  }
+
+  // Enforcement site 3 of 3 for "no RoadmapStepField on a LESSON step" (see the
+  // rationale on RoadmapStep.fields in schema.prisma). A LESSON step's
+  // completion is DERIVED, never SUBMITTED, so there is no submission moment
+  // that could legitimately carry field values. Rejecting explicitly — rather
+  // than silently dropping them — means a client that somehow attached fields to
+  // a LESSON step finds out here instead of believing its answers were saved.
+  if (isLessonStep && parsed.data.fieldResponses && parsed.data.fieldResponses.length > 0) {
+    return NextResponse.json(
+      { error: "Lesson steps can't have input fields" },
+      { status: 400 },
+    );
   }
 
   if (parsed.data.completed) {
