@@ -163,14 +163,22 @@ export async function uploadBuffer(
  *      once the app passes audit. Using a subdomain of an already-verified
  *      Domain property (rippleugc.com) means TikTok auto-trusts it; no
  *      extra dashboard config needed beyond the existing Domain entry.
- *      Lets us lock the underlying S3 bucket to "no public access" (only
- *      CloudFront fetches via OAC).
+ *      CloudFront reaches the bucket through an Origin Access Control grant,
+ *      so this branch will keep working after the bucket stops allowing
+ *      anonymous reads — which is why it is the one to prefer.
  *
- *   2. Direct S3 public URL — fallback for local dev / before CloudFront
- *      is set up. Works for unaudited TikTok posts (forced SELF_ONLY) and
- *      for Instagram, but will fail TikTok audit reviews. This branch depends
- *      on the bucket allowing anonymous `s3:GetObject`, so it is DEV-ONLY
- *      once the bucket is locked down.
+ *   2. Direct S3 public URL — used when `MEDIA_CDN_URL` is unset or unusable.
+ *      Works for unaudited TikTok posts (forced SELF_ONLY) and for Instagram,
+ *      but will fail TikTok audit reviews.
+ *
+ * BUCKET ACCESS, AS OF 2026-07-25 — stated plainly because earlier versions of
+ * this comment claimed the opposite: the bucket policy still carries an
+ * UNCONDITIONAL public-read grant to `Principal: "*"`, and 60/60 sampled
+ * objects answer 200 on the bare-bucket host with no credentials. Branch 2
+ * therefore resolves in production TODAY; it is NOT yet dev-only, and the
+ * bucket is NOT yet locked to "no public access". Removing that grant so only
+ * the CloudFront OAC path can read is PLANNED. Until it lands, treat "the
+ * bucket is private" as false.
  *
  * Both branches accept paths with or without a leading slash.
  *
@@ -183,6 +191,7 @@ export async function uploadBuffer(
 export {
   getPublicUrl,
   getMediaCdnOrigin,
+  isValidMediaCdnOrigin,
   normalizeStoredMediaUrl,
   isBareBucketUrl,
   isDurableStorageHost,
