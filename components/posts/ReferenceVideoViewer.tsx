@@ -92,6 +92,7 @@ export function ReferenceVideoViewer({
     transcribing,
     transcriptError,
     transcriptStatus,
+    budgetExhausted,
     requestTranscript,
   } = useReferenceTranscript({ referenceType, referenceVideoId });
 
@@ -243,7 +244,10 @@ export function ReferenceVideoViewer({
               type="button"
               variant="secondary"
               onClick={handleGenerateTranscript}
-              disabled={transcribing}
+              // Budget-exhausted denials must not offer a retry that's a
+              // guaranteed no-op until the daily counter resets — same
+              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+              disabled={transcribing || budgetExhausted}
             >
               {transcribing ? (
                 <span className="inline-flex items-center gap-2">

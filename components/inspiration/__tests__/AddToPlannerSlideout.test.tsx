@@ -226,6 +226,46 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
     const el = await screen.findByTestId("transcript-text");
     expect(el.textContent).toBe("Hello world.\nThis is a test.");
   });
+
+  it("a 429 asr_budget_exhausted denial shows the honest capacity message and disables Get transcript (no guaranteed-no-op retry)", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      if (url.includes("/api/transcribe")) {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({
+            error: "Transcription is temporarily at capacity. Please try again later.",
+            code: "asr_budget_exhausted",
+          }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    // A distinct item id — the module-level transcriptCache is shared across
+    // tests in this file, and an earlier test already cached a transcript for
+    // ITEM's id, which would otherwise render "Show transcript" instead.
+    renderSlideout({ item: { ...ITEM, id: "budget-exhausted-1" } });
+    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    fireEvent.click(btn);
+
+    expect(
+      await screen.findByText(
+        /transcription is temporarily at capacity\. please try again later\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /get transcript/i }),
+    ).toBeDisabled();
+  });
 });
 
 /**

@@ -12,7 +12,21 @@
  *   202 { status: "processing" }  → a worker job is in flight; re-POST the
  *                                    same endpoint every 5s (idempotent jobId)
  *                                    until it returns 200 (~2 min ceiling).
- *   4xx/5xx { error }             → surface the error, stop.
+ *   429 { error, code:
+ *     "asr_budget_exhausted" }     → the shared daily ASR budget is spent —
+ *                                    NOT a transcription failure. `transcript
+ *                                    Error` carries the route's own honest
+ *                                    "temporarily at capacity" message
+ *                                    unchanged, and `budgetExhausted` flips
+ *                                    true so callers can withdraw the
+ *                                    "Transcribe" affordance instead of
+ *                                    inviting an immediate re-click that is
+ *                                    guaranteed to fail identically until the
+ *                                    daily counter resets (same reasoning as
+ *                                    InlineVideoPlayer's isPermanentlyUnsupported
+ *                                    — a retry with zero chance of succeeding
+ *                                    right now shouldn't be offered as one).
+ *   4xx/5xx { error }             → surface the error, stop (retry stays on).
  *
  * Transcription is supported for BOTH reference types — PublicCreatorVideo
  * and TrendVideo both carry mediaUrl/postUrl/transcript columns, and the
@@ -46,6 +60,14 @@ export interface ReferenceTranscriptState {
   readonly transcriptError: string | null;
   /** Progress / timeout helper line shown while a worker job is in flight. */
   readonly transcriptStatus: string | null;
+  /**
+   * True when `transcriptError` is specifically the shared daily ASR budget
+   * denial (429 `code: "asr_budget_exhausted"`), never a genuine
+   * transcription failure. Callers should disable their "Transcribe"/"Retry"
+   * control while this is true — a re-click before the daily counter resets
+   * is a guaranteed no-op, not a real retry.
+   */
+  readonly budgetExhausted: boolean;
   readonly requestTranscript: () => Promise<void>;
 }
 
@@ -59,6 +81,7 @@ export function useReferenceTranscript({
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [transcriptStatus, setTranscriptStatus] = useState<string | null>(null);
+  const [budgetExhausted, setBudgetExhausted] = useState(false);
 
   // Holds the timer for the next scheduled poll and a generation counter that
   // invalidates any in-flight poll loop. Bumping `pollGenerationRef` makes a
@@ -83,6 +106,7 @@ export function useReferenceTranscript({
     setTranscriptError(null);
     setTranscriptStatus(null);
     setTranscribing(false);
+    setBudgetExhausted(false);
     setTranscript(
       transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null,
     );
@@ -109,6 +133,7 @@ export function useReferenceTranscript({
     setTranscribing(true);
     setTranscriptError(null);
     setTranscriptStatus(null);
+    setBudgetExhausted(false);
 
     // POST once and act on the shared response contract. Returns true when the
     // loop is finished (success or hard failure), false when a poll is queued.
@@ -129,7 +154,12 @@ export function useReferenceTranscript({
       }
       if (!isCurrent()) return true;
 
-      let body: { transcript?: string; status?: string; error?: string } = {};
+      let body: {
+        transcript?: string;
+        status?: string;
+        error?: string;
+        code?: string;
+      } = {};
       try {
         body = (await res.json()) as typeof body;
       } catch {
@@ -153,6 +183,12 @@ export function useReferenceTranscript({
 
       if (!res.ok) {
         setTranscriptError(body?.error ?? "Transcript service error.");
+        // A budget denial is NOT a transcription failure — see the module
+        // doc. Distinguishing on the route's `code` (never on message text,
+        // which is free to be reworded) is what lets the UI withdraw the
+        // retry affordance ONLY for the guaranteed-no-op case, while a
+        // genuine failure (502, etc.) keeps the button live.
+        setBudgetExhausted(body?.code === "asr_budget_exhausted");
         return true;
       }
 
@@ -187,6 +223,7 @@ export function useReferenceTranscript({
     transcribing,
     transcriptError,
     transcriptStatus,
+    budgetExhausted,
     requestTranscript,
   };
 }

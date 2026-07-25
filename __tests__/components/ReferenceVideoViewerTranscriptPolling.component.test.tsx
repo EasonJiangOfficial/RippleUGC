@@ -198,6 +198,66 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('a 429 asr_budget_exhausted denial shows the honest capacity message and disables the button (no guaranteed-no-op retry)', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      jsonResponse(429, {
+        error: 'Transcription is temporarily at capacity. Please try again later.',
+        code: 'asr_budget_exhausted',
+        retryAt: '2026-07-26T00:00:00.000Z',
+      }),
+    );
+
+    renderViewer('creator-budget-1');
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: /transcribe.*script/i }),
+      );
+    });
+
+    // The route's own honest message, never a generic failure string.
+    expect(
+      screen.getByText(
+        /transcription is temporarily at capacity\. please try again later\./i,
+      ),
+    ).toBeInTheDocument();
+
+    // The button must be disabled — a re-click before the daily counter
+    // resets is a guaranteed no-op, exactly the reasoning that removed
+    // Retry from InlineVideoPlayer's permanently-unsupported states.
+    const btn = screen.getByRole('button', { name: /transcribe.*script/i });
+    expect(btn).toBeDisabled();
+    fireEvent.click(btn);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a genuine 4xx failure (not budget-exhausted) leaves the button enabled for a real retry', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse(415, { error: 'Unsupported media type.' }))
+      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'second try' }))
+      .mockResolvedValue(jsonResponse(200, {}));
+
+    renderViewer('creator-genuine-fail-1');
+
+    const btn = screen.getByRole('button', { name: /transcribe.*script/i });
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+
+    expect(screen.getByText(/unsupported media type/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /transcribe.*script/i }),
+    ).not.toBeDisabled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /transcribe.*script/i }));
+    });
+    // Second transcribe POST + the auto-fill PATCH that writes the newly
+    // generated transcript into the post's Script field.
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('second try')).toBeInTheDocument();
+  });
+
   it('clears the pending poll when the video changes (no leaked timer / stale write)', async () => {
     // First video: 202 then a (never-reached) 200. The poll is scheduled but
     // we swap the videoId before it fires.
