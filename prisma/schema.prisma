@@ -452,6 +452,12 @@ model User {
   previewRolesAsOrg    PreviewRoleSession[] @relation("PreviewRoleOrg")
   previewRolesAsTarget PreviewRoleSession[] @relation("PreviewRoleTarget")
 
+  // "Student view" audit — a community owner/staffer previewing the MEMBER
+  // shell of their OWN community. Self-scoped (the acting identity never
+  // changes) and read-only. See lib/community/student-view.ts.
+  studentViewsAsCommunity CommunityStudentViewSession[] @relation("StudentViewCommunity")
+  studentViewsAsViewer    CommunityStudentViewSession[] @relation("StudentViewViewer")
+
   // Admin "Log in as" (full act-as) audit — platform admins only. Kept fully
   // distinct from ImpersonationSession: different cookie, different validator,
   // different middleware semantics (mutations allowed, guardrails enforced).
@@ -3013,6 +3019,38 @@ model PreviewRoleSession {
   @@index([orgId])
   @@index([targetUserId])
   @@index([orgId, endedAt]) // fast "is there a live preview for this org?"
+}
+
+// ─── "Student view" audit ───────────────────────────────────────────────────
+// A community OWNER (or staffer) previews the MEMBER surface of their OWN
+// community — the founder question "what does a student actually see?".
+//
+// SELF-SCOPED, never an identity swap: `viewerUserId` is the viewer's own id and
+// stays the acting id for the whole preview, so per-member surfaces return the
+// VIEWER's own (empty) data and no other member's private data is reachable.
+// Read-only via the middleware non-GET wall. Distinct from every other session
+// audit here: View-as swaps identity to a real member (and refuses
+// self-targeting); PreviewRoleSession only caps a teamRole and unlocks no member
+// route. See lib/community/student-view.ts for the enforced invariants.
+model CommunityStudentViewSession {
+  id           String    @id @default(cuid())
+  /// The community org being previewed. A preview unlocks EXACTLY this one.
+  communityId  String
+  /// The viewer's own user id — re-checked against the live session on every
+  /// read, so a stolen cookie is inert in anyone else's browser.
+  viewerUserId String
+  /// The viewer's standing when the preview started: OWNER | STAFF (never
+  /// MEMBER — a real member needs no preview). Re-read live on every read.
+  relation     String
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  community User @relation("StudentViewCommunity", fields: [communityId], references: [id], onDelete: Cascade)
+  viewer    User @relation("StudentViewViewer", fields: [viewerUserId], references: [id], onDelete: Cascade)
+
+  @@index([communityId])
+  @@index([viewerUserId])
+  @@index([viewerUserId, endedAt]) // fast "is there a live preview for this viewer?"
 }
 
 // ─── Admin impersonation audit ───────────────────────────────────────────────
