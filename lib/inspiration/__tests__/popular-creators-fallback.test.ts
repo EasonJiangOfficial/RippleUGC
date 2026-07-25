@@ -91,6 +91,22 @@ beforeEach(() => {
   );
 });
 
+describe("listPopularCreators — dead-thumbnail exclusion (2026-07-24)", () => {
+  it("the recency-window nested videos query excludes rows with thumbnailDeadAt set", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      creator({ id: "a", _count: { videos: 2 }, videos: [video("v1", "a", 500)] }),
+    ]);
+
+    await listPopularCreators();
+
+    const call = prismaMock.publicCreator.findMany.mock.calls[0][0];
+    expect(call.include.videos.where).toMatchObject({ thumbnailDeadAt: null });
+    expect(call.include._count.select.videos.where).toMatchObject({
+      thumbnailDeadAt: null,
+    });
+  });
+});
+
 describe("listPopularCreators — recency-window fallback", () => {
   it("window-hit: unchanged behavior, no fallback query issued", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValue([
@@ -129,7 +145,9 @@ describe("listPopularCreators — recency-window fallback", () => {
     expect(result[0].topVideos.map((v) => v.id)).toEqual(["v1", "v2", "v3"]);
     expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
     expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { creatorId: { in: ["b"] } } }),
+      expect.objectContaining({
+        where: { creatorId: { in: ["b"] }, thumbnailDeadAt: null },
+      }),
     );
   });
 

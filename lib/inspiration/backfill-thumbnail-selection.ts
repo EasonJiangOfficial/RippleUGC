@@ -18,7 +18,10 @@
  * request-time recovery) as a fallback when the direct mirror fails, so the
  * backfill can systematically repair rows whose source has already expired.
  */
-import { isDurableThumbnailUrl } from "./thumbnail-mirror";
+import {
+  isDurableThumbnailUrl,
+  type ThumbnailMirrorResult,
+} from "./thumbnail-mirror";
 
 /** The subset of row fields the backfill decision needs — model-agnostic. */
 export interface BackfillCandidateRow {
@@ -72,9 +75,10 @@ export interface BackfillResult {
 }
 
 export interface BackfillDeps {
-  /** `mirrorThumbnailToStorage` — best-effort: never throws, returns the
-   *  original url unchanged on failure. Injected so tests don't hit S3. */
-  mirror: (key: string, url: string | null) => Promise<string | null>;
+  /** `mirrorThumbnailToStorage` — best-effort: never throws, reports
+   *  `durable: false` (carrying the original url) on failure. Injected so
+   *  tests don't hit S3. */
+  mirror: (key: string, url: string | null) => Promise<ThumbnailMirrorResult>;
   /** `recoverFreshThumbnailUrl` — the shared heal core. Injected so tests
    *  don't hit IG/TikTok's oEmbed endpoints. */
   recoverFreshUrl: (
@@ -118,17 +122,19 @@ export async function resolveBackfillThumbnail(
   }
 
   try {
+    // `durable` is now reported directly by the mirror, so this no longer has
+    // to re-derive success by sniffing the returned url's host.
     const direct = await deps.mirror(key, row.thumbnailUrl);
-    if (direct && isDurableThumbnailUrl(direct)) {
-      return { outcome: "mirrored", finalUrl: direct };
+    if (direct.durable && direct.url) {
+      return { outcome: "mirrored", finalUrl: direct.url };
     }
 
     if (plan.healable) {
       const fresh = await deps.recoverFreshUrl(row.platform, row.postUrl);
       if (fresh) {
         const healedMirror = await deps.mirror(key, fresh);
-        if (healedMirror && isDurableThumbnailUrl(healedMirror)) {
-          return { outcome: "healed-and-mirrored", finalUrl: healedMirror };
+        if (healedMirror.durable && healedMirror.url) {
+          return { outcome: "healed-and-mirrored", finalUrl: healedMirror.url };
         }
       }
     }

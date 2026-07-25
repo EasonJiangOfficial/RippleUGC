@@ -66,6 +66,11 @@ import {
   Looter2BudgetExhaustedError,
   type Looter2Tier,
 } from "./looter2-budget";
+// Instagram media ids (`pk`) are 19-digit 64-bit integers that a plain
+// `JSON.parse` — axios's default response transform — silently rounds to a
+// float64. Every looter2 call below therefore parses with the
+// precision-preserving transform instead. See lib/scrape/lossless-json.ts.
+import { LOSSLESS_JSON_TRANSFORM } from "./lossless-json";
 
 /** The single canonical RapidAPI host string for this integration. */
 export const LOOTER2_HOST = "instagram-looter2.p.rapidapi.com";
@@ -430,6 +435,7 @@ export async function resolveInstagramUserId(
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -538,22 +544,65 @@ export async function resolveInstagramUserId(
  *     edge_media_preview_like.count, edge_media_to_caption.edges[0].node.text,
  *     taken_at_timestamp, is_video, owner, … }
  */
-export async function fetchLooter2Post(
+/**
+ * Discriminated outcome of a single /post lookup, exposing WHY a lookup
+ * failed when it does. `fetchLooter2Post` below is a thin adapter over this
+ * that discards the distinction for its existing (deliberately unspecific)
+ * null contract — 100% unchanged for its 5 existing callers.
+ *
+ * Introduced for lib/inspiration/thumbnail-dead-state.ts: a genuine
+ * "Instagram says this post is gone" signal (`status: false`) carries
+ * fundamentally different information than every other failure mode
+ * (network hiccup, empty payload, generic error envelope, missing key) —
+ * only the former is evidence toward marking a row permanently dead. Budget
+ * exhaustion ({@link Looter2BudgetExhaustedError}) still THROWS exactly as
+ * before (not part of this union) — it carries zero information about the
+ * post either way.
+ */
+export type Looter2PostFetchOutcome =
+  | { kind: "ok"; payload: Record<string, unknown> }
+  | { kind: "confirmed-gone"; detail: string }
+  | { kind: "indeterminate"; detail: string };
+
+/**
+ * Fetch + classify a single Instagram post / reel by URL via GET /post?url=…
+ *
+ * Returns `{ kind: "ok", payload }` on success, `{ kind: "confirmed-gone" }`
+ * ONLY for the verified-live `{ status: false, errorMessage }` error
+ * envelope (Instagram explicitly reporting the post doesn't exist), and
+ * `{ kind: "indeterminate" }` for every other failure (missing RAPIDAPI_KEY,
+ * network/non-2xx, generic error envelope, empty payload, payload-level
+ * error echo). Throws {@link Looter2BudgetExhaustedError} unchanged — the
+ * one case that must NOT collapse into "indeterminate" for callers that
+ * still need to special-case a budget denial (see
+ * lib/inspiration/heal-thumbnail.ts's negative-cache guard).
+ *
+ * The mapper in {@link fetchInstagramPostViaRapidApi} (instagram-inspiration.ts)
+ * is responsible for translating a `kind: "ok"` payload into
+ * {@link RapidApiSinglePostResult}.
+ *
+ * Wire shape (verified live)
+ *   { status: true, __typename, id, shortcode, thumbnail_src, display_url,
+ *     video_play_count, video_view_count, edge_media_to_parent_comment.count,
+ *     edge_media_preview_like.count, edge_media_to_caption.edges[0].node.text,
+ *     taken_at_timestamp, is_video, owner, … }
+ */
+export async function classifyLooter2PostFetch(
   postUrl: string,
   options: { tier?: Looter2Tier } = {},
-): Promise<Record<string, unknown> | null> {
+): Promise<Looter2PostFetchOutcome> {
   let headers: Record<string, string>;
   try {
     headers = await looter2RequestHeaders(options.tier);
   } catch (err) {
     // Budget exhaustion is the one "soft" failure that must surface as the
     // typed error (callers' fallback chains catch it and degrade to
-    // oEmbed / yt-dlp); a missing key keeps the legacy null contract.
+    // oEmbed / yt-dlp); a missing key keeps the legacy null-ish contract.
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     console.warn(
       `[Looter2 /post] RAPIDAPI_KEY not set — skipping (${postUrl})`,
     );
-    return null;
+    return { kind: "indeterminate", detail: "no-api-key" };
   }
 
   let res;
@@ -562,6 +611,7 @@ export async function fetchLooter2Post(
       params: { url: postUrl },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     recordLooter2Success();
   } catch (err) {
@@ -575,7 +625,7 @@ export async function fetchLooter2Post(
     console.warn(
       `[Looter2 /post] request failed (status=${status ?? "n/a"}): ${message} for ${postUrl}`,
     );
-    return null;
+    return { kind: "indeterminate", detail: `request-failed:${status ?? "n/a"}` };
   }
 
   const data = res.data ?? {};
@@ -584,7 +634,8 @@ export async function fetchLooter2Post(
   // Error envelope: `{ status: false, errorMessage: "…" }`.
   // Verified live: this is the actual shape /post returns when the post
   // doesn't exist (or the URL is malformed). The legacy field name
-  // `error`/`message` is still checked as a defensive fallback.
+  // `error`/`message` is still checked as a defensive fallback. This is the
+  // ONE branch that is a REAL negative answer from the provider.
   if (data.status === false) {
     const errSnippet = truncateForLog(
       data.errorMessage ?? data.error ?? data.message ?? "<no error message>",
@@ -592,7 +643,7 @@ export async function fetchLooter2Post(
     console.warn(
       `[Looter2 /post] bail=status-false (${errSnippet}) for ${postUrl}`,
     );
-    return null;
+    return { kind: "confirmed-gone", detail: errSnippet };
   }
 
   // Legacy/generic error envelope at top-level (unwrapped layout).
@@ -601,7 +652,7 @@ export async function fetchLooter2Post(
     console.warn(
       `[Looter2 /post] bail=error-envelope (${apiErr}) for ${postUrl}`,
     );
-    return null;
+    return { kind: "indeterminate", detail: `error-envelope:${apiErr}` };
   }
 
   // Unwrap — handles both FLAT and body-wrapped shapes.
@@ -620,7 +671,7 @@ export async function fetchLooter2Post(
     console.warn(
       `[Looter2 /post] bail=empty-payload for ${postUrl} (topLevelKeys=[${topLevelKeys.join(",")}])`,
     );
-    return null;
+    return { kind: "indeterminate", detail: "empty-payload" };
   }
 
   // Some looter2 deployments echo errors inside the payload itself.
@@ -629,10 +680,33 @@ export async function fetchLooter2Post(
     console.warn(
       `[Looter2 /post] bail=payload-error (${bodyErr}) for ${postUrl}`,
     );
-    return null;
+    return { kind: "indeterminate", detail: `payload-error:${bodyErr}` };
   }
 
-  return payload;
+  return { kind: "ok", payload };
+}
+
+/**
+ * Fetch a single Instagram post / reel by URL via GET /post?url=…
+ *
+ * Returns the raw payload object on success, or `null` on:
+ *   - `RAPIDAPI_KEY` missing (caller handles fallback)
+ *   - The endpoint returns an error envelope (`{ status: false, errorMessage }`)
+ *   - Network / non-2xx response
+ *
+ * Thin adapter over {@link classifyLooter2PostFetch} — unchanged behavior
+ * (same console logs, same thrown {@link Looter2BudgetExhaustedError}, same
+ * null-on-any-failure contract) for this function's 5 existing callers.
+ *
+ * The mapper in {@link fetchInstagramPostViaRapidApi} (instagram-inspiration.ts)
+ * is responsible for translating the payload into {@link RapidApiSinglePostResult}.
+ */
+export async function fetchLooter2Post(
+  postUrl: string,
+  options: { tier?: Looter2Tier } = {},
+): Promise<Record<string, unknown> | null> {
+  const outcome = await classifyLooter2PostFetch(postUrl, options);
+  return outcome.kind === "ok" ? outcome.payload : null;
 }
 
 /**
@@ -683,6 +757,7 @@ export async function fetchLooter2Profile(
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     // Capture RapidAPI rate-limit headers — authoritative usage when present.
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -774,6 +849,7 @@ export async function fetchLooter2UserFeed(
         params,
         headers,
         timeout: TIMEOUT_MS,
+        transformResponse: LOSSLESS_JSON_TRANSFORM,
       },
     );
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
@@ -861,6 +937,7 @@ export async function fetchLooter2Reels(
       params,
       headers,
       timeout: TIMEOUT_MS,
+      transformResponse: LOSSLESS_JSON_TRANSFORM,
     });
     captureRapidApiHeaders(LOOTER2_HOST, res.headers);
     recordLooter2Success();

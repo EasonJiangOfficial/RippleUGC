@@ -47,9 +47,14 @@ vi.mock("../openai", () => ({
 const { mirrorThumbnailMock } = vi.hoisted(() => ({
   mirrorThumbnailMock: vi.fn(),
 }));
-vi.mock("../thumbnail-mirror", () => ({
-  mirrorThumbnailToStorage: mirrorThumbnailMock,
-}));
+vi.mock("../thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields) so the field mapping
+  // under test is production code, not a re-implementation.
+  const actual = await vi.importActual<
+    typeof import("../thumbnail-mirror")
+  >("../thumbnail-mirror");
+  return { ...actual, mirrorThumbnails: mirrorThumbnailMock };
+});
 
 // ─── Imports after vi.mock ──────────────────────────────────────────────────
 
@@ -95,8 +100,16 @@ beforeEach(() => {
   txMock.$executeRaw.mockResolvedValue(1);
   prismaMock.trendingFormat.findUnique.mockResolvedValue({ id: "fmt_existing" });
   // Default: mirror returns a durable URL for whatever raw URL it's given.
-  mirrorThumbnailMock.mockImplementation(async (_key: string, url: string | null) =>
-    url ? `https://media.rippleugc.com/mirror/${encodeURIComponent(url)}` : null,
+  mirrorThumbnailMock.mockImplementation(
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map((it) =>
+        it.url
+          ? {
+              url: `https://media.rippleugc.com/mirror/${encodeURIComponent(it.url)}`,
+              durable: true,
+            }
+          : { url: null, durable: false, reason: "no-url" as const },
+      ),
   );
 });
 
@@ -145,10 +158,12 @@ describe("publishFormatCandidate — durable thumbnail mirroring (Bug A)", () =>
     expect(result).toEqual({ ok: true, formatId: "fmt_new" });
 
     // The raw expiring CDN URL must have been handed to the mirror...
-    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
-      expect.stringMatching(/^auto-[0-9a-f]{32}-0$/),
-      rawCdnUrl,
-    );
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith([
+      {
+        key: expect.stringMatching(/^auto-[0-9a-f]{32}-0$/),
+        url: rawCdnUrl,
+      },
+    ]);
 
     // ...and the row that gets inserted must carry the DURABLE mirrored URL,
     // never the raw expiring CDN URL.

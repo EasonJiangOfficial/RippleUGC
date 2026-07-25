@@ -18,6 +18,12 @@ import {
   resolveViewFreezeDaysForAccount,
 } from "@/lib/view-freeze";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
@@ -238,6 +244,28 @@ export async function syncYouTubePosts(
   const videos = await fetchVideoDetails(videoIds, accessToken);
   console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
 
+  // Mirror each video's YouTube-hosted thumbnail to durable storage BEFORE the
+  // upsert loop — same bounded-concurrency batch pattern as instagram-sync /
+  // tiktok-sync. Unlike IG/TikTok, `i.ytimg.com` URLs are NOT signed and do
+  // not expire, so this is not fixing a live rot bug here; it is closing the
+  // last PlatformPost producer that stored a third-party URL, so the invariant
+  // "every stored thumbnail lives on OUR storage" holds for the whole model
+  // rather than three quarters of it. Cost is bounded to ONE download per
+  // video ever: the first sync mirrors it, and from then on the stored URL is
+  // durable so mirrorThumbnails' isDurableThumbnailUrl guard short-circuits
+  // with zero network calls. Best-effort — a failure falls back to the
+  // (perfectly serviceable, non-expiring) ytimg URL and is recorded as a null
+  // `thumbnailMirroredAt`.
+  const mirroredThumbnails = await mirrorThumbnails(
+    videos.map((video) => ({
+      key: `platformpost-youtube-${video.id}`,
+      url: pickThumbnailUrl(video.snippet),
+    })),
+  );
+  const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
+    videos.map((video, i) => [video.id, mirroredThumbnails[i]]),
+  );
+
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot — mirrors tiktok-sync / instagram-sync / track-published-post.
   // Without this a YouTube post is created snapshotless and reprices to the
@@ -280,7 +308,9 @@ export async function syncYouTubePosts(
           platformPostId: video.id,
           platform: "YOUTUBE",
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
-          mediaUrl: pickThumbnailUrl(video.snippet),
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           mediaType: "VIDEO",
           viewCount,
           likeCount,
@@ -303,7 +333,9 @@ export async function syncYouTubePosts(
         },
         update: {
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
-          mediaUrl: pickThumbnailUrl(video.snippet),
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           likeCount,
           commentCount,
           // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;

@@ -7,7 +7,15 @@
  *
  * Server-safe (pure string ops) — also imported by the proxy route itself for
  * allowlist parity, so any future host changes live in ONE file.
+ *
+ * Imports ONLY the dependency-free `@/lib/storage-url`, never `@/lib/storage`:
+ * this file is pulled into `"use client"` components (PopularCreatorCard,
+ * TrendingFormatCard, CitationCard, …) and `package.json` declares no
+ * `sideEffects: false`, so an AWS-SDK import here could not be tree-shaken and
+ * would ship the S3 client to the browser. Only the ENV-FREE predicates are
+ * used below, for the same reason.
  */
+import { isDurableStorageHost, MEDIA_CDN_HOST } from "@/lib/storage-url";
 
 /**
  * Hosts whose images we are willing to re-serve. Subdomains are matched via
@@ -20,7 +28,7 @@ export const THUMBNAIL_HOST_ALLOWLIST: readonly string[] = [
   // other internally-stored thumbnails live behind this domain (Supabase
   // Storage public bucket aliased through the rippleugc.com zone). Must
   // be allowed first so admin-managed content always renders.
-  "media.rippleugc.com",
+  MEDIA_CDN_HOST,
   "rippleugc.com",
   "cdninstagram.com",
   "scontent.cdninstagram.com",
@@ -52,6 +60,63 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
   return THUMBNAIL_HOST_ALLOWLIST.some(
     (allowed) => host === allowed || host.endsWith(`.${allowed}`),
   );
+}
+
+/**
+ * True when `url` lives on durable storage we own AND is a host the browser is
+ * already trusted to load directly (see `THUMBNAIL_HOST_ALLOWLIST`).
+ *
+ * Both halves are required, and they do NOT fully overlap:
+ *
+ *  - `media.rippleugc.com` is durable AND allowlisted → direct-servable. This
+ *    is what `getPublicUrl` emits in production (MEDIA_CDN_URL is set), so it
+ *    covers effectively every already-mirrored row.
+ *  - a raw `<bucket>.s3.<region>.amazonaws.com` URL is durable but is
+ *    deliberately NOT on the allowlist (see the note there about
+ *    general-purpose hosts), so it is never handed straight to a browser.
+ *
+ *    ⚠️ CORRECTION (2026-07-25): an earlier version of this comment claimed the
+ *    bucket was "locked to no public access behind CloudFront OAC, so handing
+ *    such a URL to a browser could 403". That was FALSE as written — the bucket
+ *    policy carries an unconditional `Allow s3:GetObject` to `Principal: "*"`,
+ *    all four public-access-block flags are `false`, and sampled objects return
+ *    200 on the bare host today. The real justification is FORWARD-looking and
+ *    still holds: that anonymous grant is scheduled for removal, at which point
+ *    every bare-bucket URL 403s, and CloudFront (OAC) becomes the only read
+ *    path that survives. So we refuse to hand a browser a URL whose continued
+ *    readability we are actively planning to revoke — and, because
+ *    `getPublicUrl` only emits that host when MEDIA_CDN_URL is unset, a row
+ *    holding one also tells us nothing about whether the CDN is reachable from
+ *    the environment that wrote it.
+ *
+ *    Server-side readers do NOT have to settle for this: they call
+ *    `normalizeStoredMediaUrl` (lib/storage-url.ts) to host-swap such a URL
+ *    onto the CDN before fetching it. This helper cannot, because it also runs
+ *    inside `"use client"` components where `MEDIA_CDN_URL` is undefined and an
+ *    env-dependent result would differ between the SSR pass and hydration.
+ *    Those rows therefore keep the healing proxy, which IS server-side.
+ *
+ * Taking the INTERSECTION means we never point a browser at a host we have not
+ * already decided to trust, and never at an object it may not be allowed to
+ * read. Widening it is a deliberate act: add the host to the allowlist.
+ */
+export function isDirectServableThumbnailUrl(
+  url: string | null | undefined,
+): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    // Relative / malformed — not something we can serve straight from a CDN.
+    return false;
+  }
+  // https only: a durable http:// URL would trip mixed-content blocking.
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return isDurableStorageHost(host) && isAllowlistedThumbnailHost(host);
 }
 
 /**
@@ -107,6 +172,21 @@ export type SelfHealingThumbSource =
  * Returns null when `rawThumbnailUrl` is null/empty so callers can render a
  * "no preview" placeholder instead of an endpoint that only ever returns a 1x1
  * pixel.
+ *
+ * FAST PATH: a row whose stored URL is ALREADY on our own durable storage has
+ * nothing left to heal, so it is returned VERBATIM and the browser fetches it
+ * straight from the CDN. Routing it through `/api/thumbnail` cost a full
+ * serverless invocation per tile — `requireSession()` (auth + a DB round trip),
+ * `checkRateLimit()` (a cross-cloud Redis EVAL), a Prisma `findUnique`, and
+ * then re-streaming bytes we already own — purely to hand back the same image
+ * the CDN would have served. On a grid where the large majority of rows are
+ * already mirrored that is the dominant cost of "thumbnails take a while to
+ * load in", and it also let one slow tile consume the per-user rate-limit
+ * budget that the still-expiring tiles actually need.
+ *
+ * The heal path is preserved for exactly the rows that need it: anything
+ * ephemeral (signed IG/TikTok CDN URLs), anything not yet mirrored, and any
+ * durable-but-not-browser-trusted host (see `isDirectServableThumbnailUrl`).
  */
 export function selfHealingThumbUrl(
   id: string,
@@ -114,7 +194,9 @@ export function selfHealingThumbUrl(
   rawThumbnailUrl: string | null | undefined,
 ): string | null {
   if (!rawThumbnailUrl) return null;
-  if (!rawThumbnailUrl.trim()) return null;
+  const trimmed = rawThumbnailUrl.trim();
+  if (!trimmed) return null;
+  if (isDirectServableThumbnailUrl(trimmed)) return trimmed;
   return `/api/thumbnail?id=${encodeURIComponent(id)}&type=${type}`;
 }
 

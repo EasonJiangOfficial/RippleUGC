@@ -49,6 +49,9 @@ function todoStep() {
     id: STEP_ID,
     kind: "TODO",
     roadmap: { published: true, brandId: BRAND_ID },
+    // The lessons a LESSON step requires, already scoped to PUBLISHED courses by
+    // getStepForMember. Only meaningful for kind=LESSON; a TODO never has any.
+    lessons: [],
   };
 }
 
@@ -210,10 +213,53 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     });
   });
 
-  it("returns 409 for a LESSON-kind step — those auto-complete, never manually toggleable", async () => {
-    mocks.getStepForMember.mockResolvedValue({ ...todoStep(), kind: "LESSON" });
+  it("returns 409 for a LESSON-kind step that REQUIRES lessons — it completes off finishing them, never a manual toggle", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      kind: "LESSON",
+      lessons: [{ lessonId: "l1" }, { lessonId: "l2" }],
+    });
     const res = await POST(req({ completed: true }), params());
     expect(res.status).toBe(409);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+  });
+
+  // D5 empty-set rule: a LESSON step whose links all went away (leader unlinked
+  // them, or the lessons were deleted) has NO derivable completion source. If it
+  // kept 409-ing it would be permanently incomplete for every member, so it
+  // falls back to being manually checkable — "0 of 0" means "tick it yourself".
+  it("ALLOWS a manual check on a LESSON step whose linked-lesson set is EMPTY (never stranded)", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      kind: "LESSON",
+      lessons: [],
+    });
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+      STEP_ID,
+      MEMBER_ID,
+      undefined,
+      [],
+    );
+  });
+
+  // Enforcement site 3 of 3 for "no RoadmapStepField on a LESSON step": a LESSON
+  // step's completion is DERIVED, never SUBMITTED, so there is no submission
+  // moment that could carry field values. Rejected explicitly rather than
+  // silently dropped.
+  it("400s fieldResponses submitted against a LESSON step, and writes nothing", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      kind: "LESSON",
+      lessons: [],
+    });
+    const res = await POST(
+      req({ completed: true, fieldResponses: [{ fieldId: "f1", value: "x" }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Lesson steps can't have input fields" });
     expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
   });
 

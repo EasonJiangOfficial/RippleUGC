@@ -66,7 +66,10 @@ import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
-import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  thumbnailMirrorFields,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { qualifiesAsPopular } from "@/lib/inspiration/popular-view-threshold";
 
 /**
@@ -754,7 +757,7 @@ export async function syncCreator(
 
   for (let i = 0; i < candidates.length; i++) {
     const v = candidates[i];
-    const thumbnailUrl = mirroredThumbnails[i];
+    const thumbnail = mirroredThumbnails[i];
     const wasExisting = existingIds.has(v.platformVideoId);
     const row = await prisma.publicCreatorVideo.upsert({
       where: {
@@ -767,7 +770,7 @@ export async function syncCreator(
         creatorId: creator.id,
         platformVideoId: v.platformVideoId,
         caption: v.caption,
-        thumbnailUrl,
+        ...thumbnailMirrorFields(thumbnail),
         mediaUrl: v.mediaUrl ?? null,
         postUrl: v.postUrl,
         viewCount: v.viewCount,
@@ -777,7 +780,7 @@ export async function syncCreator(
       },
       update: {
         caption: v.caption,
-        thumbnailUrl,
+        ...thumbnailMirrorFields(thumbnail),
         // Don't overwrite a known mediaUrl with null — the IG scraper
         // sometimes omits it on second pass, and a null wipe here would
         // break enrichment retries.

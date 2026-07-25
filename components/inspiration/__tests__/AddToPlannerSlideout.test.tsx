@@ -43,9 +43,22 @@ const ITEM: TrendingItem = {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+/** InlineVideoPlayer's probe route (see InlineVideoPlayer.tsx's module doc) —
+ *  resolved to "playable" by default so the player reaches its working
+ *  <video> state exactly like the old synchronous-mount player did; tests
+ *  exercising a degraded state override this response. */
+function probeBranch(url: string): Response | undefined {
+  if (url.includes("/api/inspiration/video/") && url.includes("probe=1")) {
+    return { ok: true, status: 200, json: async () => ({ state: "playable", reason: "mirror" }) } as Response;
+  }
+  return undefined;
+}
+
 beforeEach(() => {
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
+    const probed = probeBranch(url);
+    if (probed) return probed;
     if (url.includes("/api/campaigns")) {
       return {
         ok: true,
@@ -148,21 +161,105 @@ describe("AddToPlannerSlideout — playable on RippleUGC (no metrics, no externa
     // <video> — assert the property directly rather than hasAttribute.
     expect((video as HTMLVideoElement).muted).toBe(true);
   });
+});
 
-  it("degrades to a poster + retry state (never a link) when inline playback errors", async () => {
+/**
+ * The fixture's ITEM is TIKTOK. TikTok inspiration videos are now lazily
+ * mirrored to our own storage on first play (see InlineVideoPlayer.tsx's
+ * module doc), so a TikTok mirror failure is RETRYABLE, not permanent — a
+ * fresh Retry might succeed even after a prior failure. What must ALSO be
+ * offered is the "Open on TikTok" escape hatch, which only renders if
+ * AddToPlannerSlideout passes `item.postUrl` through to InlineVideoPlayer's
+ * `postUrl` prop.
+ */
+describe("AddToPlannerSlideout — degraded (playback-failed) state passes postUrl through", () => {
+  it("shows the honest 'couldn't be downloaded' message, DOES offer Retry, and offers a working 'Open on TikTok' link when the TikTok mirror fails", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/inspiration/video/") && url.includes("probe=1")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ state: "unavailable", reason: "tiktok-mirror-failed" }),
+        } as Response;
+      }
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
     renderSlideout();
-    const video = await screen.findByTestId("inline-video-player");
-    fireEvent.error(video);
-
     const fallback = await screen.findByTestId(
       "inline-video-player-unavailable",
     );
-    expect(fallback).toBeInTheDocument();
+    expect(fallback).toHaveTextContent(
+      "This TikTok couldn't be downloaded — it may have been deleted or made private.",
+    );
+
+    // Retryable — TikTok mirroring failures are no longer permanently
+    // unsupported.
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+
+    const link = await screen.findByRole("link", { name: /open on tiktok/i });
+    expect(link).toHaveAttribute("href", ITEM.postUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("still renders Retry (plus the fallback link) for an INSTAGRAM item — that platform's failures are transient and Retry genuinely re-scrapes", async () => {
+    const igItem: TrendingItem = {
+      ...ITEM,
+      platform: "INSTAGRAM",
+      postUrl: "https://www.instagram.com/p/abc/",
+    };
+    renderSlideout({ item: igItem });
+    const video = await screen.findByTestId("inline-video-player");
+    fireEvent.error(video);
+    await screen.findByTestId("inline-video-player-unavailable");
+
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /open on instagram/i });
+    expect(link).toHaveAttribute("href", igItem.postUrl);
+  });
+
+  it("withholds Retry for a genuinely-unsupported platform (YouTube), offering only the fallback link", async () => {
+    const youtubeItem: TrendingItem = {
+      ...ITEM,
+      platform: "YOUTUBE",
+      postUrl: "https://www.youtube.com/watch?v=1",
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/inspiration/video/") && url.includes("probe=1")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ state: "unsupported", reason: "no-playable-media-for-YOUTUBE" }),
+        } as Response;
+      }
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    renderSlideout({ item: youtubeItem });
+    await screen.findByTestId("inline-video-player-unavailable");
+
     expect(
-      screen.getByRole("button", { name: /retry/i }),
-    ).toBeInTheDocument();
-    // Still no external link anywhere, even in the degraded state.
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      screen.queryByRole("button", { name: /retry/i }),
+    ).not.toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /open on youtube/i });
+    expect(link).toHaveAttribute("href", youtubeItem.postUrl);
   });
 });
 
@@ -170,6 +267,8 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
   it("renders a multi-sentence transcript one sentence per line (display-only reflow)", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
+      const probed = probeBranch(url);
+      if (probed) return probed;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
@@ -195,6 +294,48 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
     // collapse this back to a single space-joined sentence and fail here.
     const el = await screen.findByTestId("transcript-text");
     expect(el.textContent).toBe("Hello world.\nThis is a test.");
+  });
+
+  it("a 429 asr_budget_exhausted denial shows the honest capacity message and disables Get transcript (no guaranteed-no-op retry)", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const probed = probeBranch(url);
+      if (probed) return probed;
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      if (url.includes("/api/transcribe")) {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({
+            error: "Transcription is temporarily at capacity. Please try again later.",
+            code: "asr_budget_exhausted",
+          }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    // A distinct item id — the module-level transcriptCache is shared across
+    // tests in this file, and an earlier test already cached a transcript for
+    // ITEM's id, which would otherwise render "Show transcript" instead.
+    renderSlideout({ item: { ...ITEM, id: "budget-exhausted-1" } });
+    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    fireEvent.click(btn);
+
+    expect(
+      await screen.findByText(
+        /transcription is temporarily at capacity\. please try again later\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /get transcript/i }),
+    ).toBeDisabled();
   });
 });
 
@@ -224,6 +365,8 @@ describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
   it("POSTs referenceType TREND_VIDEO and renders the returned transcript", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
+      const probed = probeBranch(url);
+      if (probed) return probed;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,

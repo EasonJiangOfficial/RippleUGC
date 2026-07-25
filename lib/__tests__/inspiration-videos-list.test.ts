@@ -26,11 +26,21 @@ vi.mock("@/lib/prisma", () => {
   // Apply the tuple-cursor where-clause manually so we exercise the same
   // semantics the real DB would: rows strictly before (cursorDate, cursorId)
   // in (createdAt DESC, id DESC) ordering.
+  //
+  // `where` is no longer ever fully `undefined` (2026-07-24) — the service
+  // now always ANDs in `thumbnailDeadAt: null` (a dead-row exclusion this
+  // fixture's FakeRow doesn't model), so a cursor-less call now produces
+  // `where = { thumbnailDeadAt: null }` with no `.OR` key rather than
+  // `where = undefined`. This fixture only needs to emulate the CURSOR
+  // semantics (dead-row filtering is covered directly in
+  // lib/inspiration/__tests__/videos-list-edge-cases.test.ts), so treat
+  // "no `.OR` key" the same as the old "no where at all" — pass every row
+  // through untouched.
   function applyCursorWhere(
     rows: FakeRow[],
     where: any | undefined,
   ): FakeRow[] {
-    if (!where) return rows;
+    if (!where || !where.OR) return rows;
     const or = where.OR as Array<any>;
     return rows.filter((r) => {
       return or.some((clause) => {

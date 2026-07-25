@@ -160,7 +160,13 @@ type PopularVideoPreview = PopularCreator["topVideos"][number];
 export async function listPopularCreators(
   nicheId?: string,
 ): Promise<PopularCreator[]> {
-  const recentOnly = { postedAt: { gte: recentVideoCutoff() } };
+  // thumbnailDeadAt: null — exclude videos CONFIRMED permanently
+  // unrecoverable (see lib/inspiration/thumbnail-dead-state.ts) from the
+  // Creator Card previews.
+  const recentOnly = {
+    postedAt: { gte: recentVideoCutoff() },
+    thumbnailDeadAt: null,
+  };
   const creators = await prisma.publicCreator.findMany({
     where: {
       isPopular: true,
@@ -239,7 +245,9 @@ async function fetchAllTimeTopVideos(
   creatorIds: string[],
 ): Promise<Map<string, { count: number; topVideos: PopularVideoPreview[] }>> {
   const videos = await prisma.publicCreatorVideo.findMany({
-    where: { creatorId: { in: creatorIds } },
+    // thumbnailDeadAt: null — same dead-row exclusion as the recency-window
+    // query above.
+    where: { creatorId: { in: creatorIds }, thumbnailDeadAt: null },
     orderBy: { viewCount: "desc" },
     select: {
       id: true,

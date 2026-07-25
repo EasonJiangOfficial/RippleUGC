@@ -6,7 +6,8 @@
  *     restriction, not a required opt-in list;
  *   • non-empty list   — restricts the Wise rails to the listed brand ids only (an
  *     optional canary tool); a brand NOT in a non-empty list is NOT_ALLOWLISTED;
- *   • PayPal ALWAYS blocked — regardless of allowlist, and WITHOUT any settings read;
+ *   • PayPal allowlist-governed — the blanket rail ban was removed (owner, 2026-07-24);
+ *     PayPal now passes/fails on exactly the same allowlist as the Wise rails;
  *   • fresh reads      — the gate reads the allowlist with { fresh: true } (money seam).
  * Plus: CONNECT is never launch-gated, and the throwing + non-throwing entry points
  * agree because they share one pure policy.
@@ -51,7 +52,7 @@ describe("empty allowlist — ALL brands allowed (the switches are the only gate
       wiseAllowed: true,
       manualWiseAllowed: true,
       connectAllowed: true,
-      paypalAllowed: false,
+      paypalAllowed: true,
     });
   });
 });
@@ -80,31 +81,50 @@ describe("non-empty allowlist — restricts the Wise rails to the listed brand i
       wiseAllowed: true,
       manualWiseAllowed: true,
       connectAllowed: true,
-      paypalAllowed: false,
+      paypalAllowed: true,
     });
   });
 });
 
-describe("PayPal is ALWAYS blocked — and without any settings read", () => {
-  it("throws PAYPAL_BLOCKED even when the brand is allowlisted", async () => {
-    getPayoutLaunchAllowlist.mockResolvedValue([BRAND]);
-    await expect(assertPayoutLaunchAllowed(BRAND, "PAYPAL")).rejects.toMatchObject({
-      rail: "PAYPAL",
-      reason: "PAYPAL_BLOCKED",
-    });
+describe("PayPal is NOT banned wholesale — it is allowlist-governed like Wise", () => {
+  // Owner decision 2026-07-24: the product is escrow — a brand deposits into
+  // Ripple and Ripple pays creators out over whichever rail each creator uses.
+  // The platform must not refuse a whole rail wholesale, so the blanket
+  // "PAYPAL ⇒ blocked" ban was removed. What remains is the SAME optional
+  // canary allowlist that governs the Wise rails.
+  it("RESOLVES for PayPal when the allowlist is empty (the default — every brand)", async () => {
+    getPayoutLaunchAllowlist.mockResolvedValue([]);
+    await expect(
+      assertPayoutLaunchAllowed(BRAND, "PAYPAL"),
+    ).resolves.toBeUndefined();
   });
 
-  it("short-circuits BEFORE reading the allowlist (zero settings/provider work)", async () => {
-    await expect(assertPayoutLaunchAllowed(BRAND, "PAYPAL")).rejects.toBeInstanceOf(
-      PayoutLaunchBlockedError,
-    );
-    expect(getPayoutLaunchAllowlist).not.toHaveBeenCalled();
+  it("RESOLVES for PayPal when the brand is in a non-empty allowlist", async () => {
+    getPayoutLaunchAllowlist.mockResolvedValue([BRAND, "brand_other"]);
+    await expect(
+      assertPayoutLaunchAllowed(BRAND, "PAYPAL"),
+    ).resolves.toBeUndefined();
   });
 
-  it("resolveEffectivePayoutGate always reports PayPal OFF", async () => {
+  it("still refuses PayPal for a brand a NON-EMPTY allowlist excludes — the canary control survives", async () => {
+    getPayoutLaunchAllowlist.mockResolvedValue(["brand_other"]);
+    const err = await assertPayoutLaunchAllowed(BRAND, "PAYPAL").catch((e) => e);
+    expect(err).toBeInstanceOf(PayoutLaunchBlockedError);
+    expect(err).toMatchObject({ rail: "PAYPAL", reason: "NOT_ALLOWLISTED" });
+  });
+
+  it("CONSULTS the allowlist for PayPal — it no longer short-circuits on the rail alone", async () => {
+    getPayoutLaunchAllowlist.mockResolvedValue([]);
+    await assertPayoutLaunchAllowed(BRAND, "PAYPAL");
+    expect(getPayoutLaunchAllowlist).toHaveBeenCalledWith({ fresh: true });
+  });
+
+  it("resolveEffectivePayoutGate reports PayPal ON, and agrees with the throwing gate", async () => {
     getPayoutLaunchAllowlist.mockResolvedValue([BRAND]);
-    const gate = await resolveEffectivePayoutGate(BRAND);
-    expect(gate.paypalAllowed).toBe(false);
+    expect((await resolveEffectivePayoutGate(BRAND)).paypalAllowed).toBe(true);
+
+    getPayoutLaunchAllowlist.mockResolvedValue(["brand_other"]);
+    expect((await resolveEffectivePayoutGate(BRAND)).paypalAllowed).toBe(false);
   });
 });
 

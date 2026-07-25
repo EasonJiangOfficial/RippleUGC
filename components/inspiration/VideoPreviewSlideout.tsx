@@ -1,27 +1,48 @@
 "use client";
 
 /**
- * VideoPreviewSlideout — minimal, playback-only right-side slide-out for
+ * VideoPreviewSlideout — right-side slide-out for
  * catalog-browsing surfaces (Popular Creators, Trending Formats) whose video
  * tiles used to be a bare `<a href={postUrl} target="_blank">` straight to
  * Instagram/TikTok. Owner's explicit ask: "the video should be playable on
  * RippleUGC ... you shouldn't have to go to Instagram or TikTok to watch a
- * video. There shouldn't be a button to do that." Honored for INSTAGRAM
- * tiles, which open THIS slide-out and play inline with NO link alongside a
- * working player. TIKTOK/YOUTUBE tiles link out directly instead of opening
- * this slide-out at all (see the VideoThumb / ExampleVideoThumb doc comments
- * in PopularCreatorCard.tsx / TrendingFormatCard.tsx): neither platform has a
- * playable media path anywhere in this codebase (see
- * lib/inspiration/media-proxy.ts), so routing them here would open a panel
- * that can never play anything.
+ * video. There shouldn't be a button to do that." Honored for both INSTAGRAM
+ * and TIKTOK tiles, which open THIS slide-out and play inline with NO link
+ * alongside a working player — TikTok's video is lazily mirrored to our own
+ * S3 storage on first play (fetched via yt-dlp on the Railway worker; see
+ * `lib/inspiration/video-mirror.ts` and InlineVideoPlayer.tsx's module doc)
+ * rather than played directly from TikTok. Only YOUTUBE tiles still link out
+ * directly instead of opening this slide-out at all (see the VideoThumb /
+ * ExampleVideoThumb doc comments in PopularCreatorCard.tsx /
+ * TrendingFormatCard.tsx): YouTube has no playable-media path anywhere in
+ * this codebase (see lib/inspiration/media-proxy.ts), so routing it here
+ * would open a panel that can never play anything.
  *
- * Playback CAN still fail for an INSTAGRAM video (RapidAPI budget/quota
- * exhausted, post deleted, etc.) — owner's follow-up ruling once that
- * happened in practice: a failure must not be a dead end, since the tile
- * itself no longer offers its own escape hatch. So InlineVideoPlayer's
- * failed state renders an "Open on Instagram" fallback link built from
- * `item.postUrl`, ONLY in that failed state, ONLY for INSTAGRAM — see
- * InlineVideoPlayer.tsx's doc comment for the mechanics.
+ * NOT playback-only. An earlier revision of this module doc described the
+ * panel that way and metrics were deliberately left out on that reading of
+ * an earlier owner instruction — the owner's direct follow-up reversed that:
+ * "where are the metrics on the side I wanted you to add to the slideout?"
+ * The space beside the video is filled by VideoInsightsPanel (performance
+ * numbers, why the video is trending, post details, transcript — see that
+ * component's module doc for the full per-field data-availability audit). Do
+ * NOT re-remove it on a future reading of "minimal" — the owner has now
+ * asked for it explicitly, twice.
+ *
+ * Playback CAN still fail for an INSTAGRAM or TIKTOK video (RapidAPI
+ * budget/quota exhausted, post deleted, a TikTok mirror fetch failing,
+ * etc.) — owner's follow-up ruling once that happened in practice: a
+ * failure must not be a dead end, since the tile itself no longer offers
+ * its own escape hatch. So InlineVideoPlayer's failed state renders an
+ * "Open on <Platform>" fallback link built from `item.postUrl`, ONLY in
+ * that failed state. In practice only INSTAGRAM and TIKTOK items ever reach
+ * this slide-out (see above), but the fallback itself is not
+ * platform-specific in InlineVideoPlayer — it renders for any platform in
+ * its failed state, regardless of whether Retry is also offered. Whether
+ * Retry is offered is driven by the server's probe response, not by a
+ * hardcoded platform list — a TikTok mirror failure is retryable, while a
+ * genuinely-unsupported platform (YouTube today) withholds Retry — see
+ * InlineVideoPlayer.tsx's doc comment (`isPermanentlyUnsupported`) for the
+ * mechanics.
  *
  * Deliberately NOT a reuse of AddToPlannerSlideout (transcribe + campaign
  * picker + "Add to Auto Poster"): that flow is scoped to Trending Now's "pick
@@ -45,6 +66,7 @@
 import { useEffect, useState } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
+import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 export interface VideoPreviewItem {
@@ -61,11 +83,12 @@ export interface VideoPreviewItem {
   /**
    * Original platform post URL. Required (not optional) — both current
    * construction sites (PopularCreatorCard's VideoThumb, TrendingFormatCard's
-   * ExampleVideoThumb) always have it. Used ONLY as the "Open on Instagram"
+   * ExampleVideoThumb) always have it. Used ONLY as the "Open on <Platform>"
    * fallback link InlineVideoPlayer renders in its failed/unavailable state
-   * (INSTAGRAM only, never alongside a working player) — owner's ruling: a
-   * playback failure (e.g. RapidAPI quota exhaustion) must not be a dead end
-   * now that the tile itself no longer links out on the working path.
+   * (never alongside a working player) — owner's ruling: a playback failure
+   * (e.g. RapidAPI quota exhaustion, a failed TikTok mirror fetch) must not
+   * be a dead end now that the tile itself no longer links out on the
+   * working path.
    */
   readonly postUrl: string;
 }
@@ -102,42 +125,59 @@ export function VideoPreviewSlideout({
   }, [open, onClose]);
 
   return (
-    <SlideoutPanel open={open} onClose={onClose} title="Preview" width="max-w-xl">
+    // Widened from max-w-xl: a single portrait video column at max-w-xl left
+    // roughly half the panel's width as dead space (see VideoInsightsPanel's
+    // module doc) — max-w-3xl gives the insights column beside it real room
+    // on desktop while `width` only ever caps `w-full`, so mobile is
+    // unaffected (SlideoutPanel is still the full viewport width below the
+    // lg breakpoint the layout switches on, right below).
+    <SlideoutPanel open={open} onClose={onClose} title="Preview" width="max-w-3xl">
       {renderedItem && (
         // Keyed by video id so switching videos resets InlineVideoPlayer's
         // internal retry/error state even if the panel never fully closed.
-        <div key={renderedItem.id} className="space-y-4">
-          {/* Plays ON RippleUGC; no link alongside a working player. On a
-              playback FAILURE, InlineVideoPlayer offers an "Open on
-              Instagram" fallback (INSTAGRAM only) built from postUrl below,
-              so a failure isn't a dead end — see its doc comment. */}
-          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
-            <InlineVideoPlayer
-              id={renderedItem.id}
-              source={renderedItem.source}
-              posterUrl={selfHealingThumbUrl(
-                renderedItem.id,
-                renderedItem.source,
-                renderedItem.thumbnailUrl,
-              )}
-              platform={renderedItem.platform}
-              postUrl={renderedItem.postUrl}
-            />
-          </div>
-          {(renderedItem.title || renderedItem.subtitle) && (
-            <div className="space-y-1">
-              {renderedItem.title && (
-                <div className="text-sm font-medium text-themed">
-                  {renderedItem.title}
-                </div>
-              )}
-              {renderedItem.subtitle && (
-                <div className="text-xs text-themed-dim">
-                  {renderedItem.subtitle}
-                </div>
-              )}
+        // Stacked (video, then insights) below lg; side-by-side at lg+ —
+        // "beside the video" only means something once there's a column to
+        // put it in, and a narrow viewport never has one.
+        <div
+          key={renderedItem.id}
+          className="flex flex-col gap-5 lg:flex-row lg:items-start"
+        >
+          <div className="space-y-4 lg:w-[280px] lg:shrink-0">
+            {/* Plays ON RippleUGC; no link alongside a working player. On a
+                playback FAILURE, InlineVideoPlayer offers an "Open on
+                <Platform>" fallback built from postUrl below, so a failure
+                isn't a dead end — see its doc comment. */}
+            <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
+              <InlineVideoPlayer
+                id={renderedItem.id}
+                source={renderedItem.source}
+                posterUrl={selfHealingThumbUrl(
+                  renderedItem.id,
+                  renderedItem.source,
+                  renderedItem.thumbnailUrl,
+                )}
+                platform={renderedItem.platform}
+                postUrl={renderedItem.postUrl}
+              />
             </div>
-          )}
+            {(renderedItem.title || renderedItem.subtitle) && (
+              <div className="space-y-1">
+                {renderedItem.title && (
+                  <div className="text-sm font-medium text-themed">
+                    {renderedItem.title}
+                  </div>
+                )}
+                {renderedItem.subtitle && (
+                  <div className="text-xs text-themed-dim">
+                    {renderedItem.subtitle}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <VideoInsightsPanel item={renderedItem} />
+          </div>
         </div>
       )}
     </SlideoutPanel>

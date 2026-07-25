@@ -12,7 +12,10 @@ import { execSync } from "child_process";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { fetchSingleVideo } from "@/lib/scrape/fetch-single-video";
-import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  thumbnailMirrorFields,
+} from "@/lib/inspiration/thumbnail-mirror";
 import type { ExampleVideoJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
@@ -99,10 +102,9 @@ const exampleVideoWorker = new Worker<ExampleVideoJobData>(
 
     try {
       const meta = await fetchSingleVideo(video.postUrl);
-      const durableThumbnail = await mirrorThumbnailToStorage(
-        exampleVideoId,
-        meta.thumbnailUrl,
-      );
+      const [thumbnail] = await mirrorThumbnails([
+        { key: exampleVideoId, url: meta.thumbnailUrl },
+      ]);
 
       await prisma.trendingFormatExampleVideo.update({
         where: { id: exampleVideoId },
@@ -110,7 +112,7 @@ const exampleVideoWorker = new Worker<ExampleVideoJobData>(
           platform: meta.platform,
           platformVideoId: meta.platformVideoId,
           caption: meta.caption,
-          thumbnailUrl: durableThumbnail,
+          ...thumbnailMirrorFields(thumbnail),
           viewCount: meta.viewCount,
           likeCount: meta.likeCount,
           commentCount: meta.commentCount,

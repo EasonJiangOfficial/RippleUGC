@@ -227,7 +227,10 @@ export async function listInspirationVideos(
   const [trendRows, pcvRows] = await Promise.all([
     wantTrend
       ? prisma.trendVideo.findMany({
-          where: buildWhere("TREND_VIDEO"),
+          // thumbnailDeadAt: null — exclude rows CONFIRMED permanently
+          // unrecoverable (see lib/inspiration/thumbnail-dead-state.ts) so
+          // the reference-video picker never shows a dead-tile card.
+          where: { ...buildWhere("TREND_VIDEO"), thumbnailDeadAt: null },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
           select: {
@@ -244,7 +247,8 @@ export async function listInspirationVideos(
       : Promise.resolve([]),
     wantPublicCreator
       ? prisma.publicCreatorVideo.findMany({
-          where: buildWhere("PUBLIC_CREATOR_VIDEO"),
+          // thumbnailDeadAt: null — same dead-row exclusion as TrendVideo above.
+          where: { ...buildWhere("PUBLIC_CREATOR_VIDEO"), thumbnailDeadAt: null },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
           select: {

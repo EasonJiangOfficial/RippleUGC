@@ -20,6 +20,7 @@ import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout, getWiseAvailableBalance } from "@/lib/payout/wise-payouts";
+import { classifyPayoutCurrency } from "@/lib/payout/payout-currencies";
 import {
   acquireManualSpendReservation,
   commitReservation,
@@ -41,6 +42,8 @@ interface WisePayoutDetails {
   wiseEmail?: string;
   wisePaymentLink?: string;
   paypalEmail?: string;
+  /** Optional creator-chosen DELIVERY currency; absent ⇒ USD (see below). */
+  wisePayoutCurrency?: string;
 }
 
 function parsePayoutDetails(json: string): WisePayoutDetails | null {
@@ -218,6 +221,27 @@ export async function POST(
 
   const recipientName = payment.creator.name?.trim() || payment.creator.email || "Creator";
 
+  // The creator's chosen DELIVERY currency, or undefined when they never chose
+  // one — which is every creator who predates this feature, and which resolves
+  // to the exact legacy USD→USD send inside sendWisePayout. Deliberately passed
+  // through as `undefined` rather than defaulted to "USD" here, so the no-choice
+  // case takes `resolveTargetCurrency`'s default branch untouched.
+  const wisePayoutCurrency = details?.wisePayoutCurrency?.trim() || undefined;
+
+  // Refuse a currency we already KNOW Wise won't pay to an email recipient
+  // BEFORE the balance probe, the spend reservation and the atomic SENT claim.
+  // The send-time account-requirements probe would also refuse it (and is still
+  // the authority — it catches corridors this table doesn't know about), but by
+  // then we'd have claimed the row SENT and have to walk it back to FAILED for a
+  // condition that was knowable up front. Stored currencies are validated at
+  // save time, so reaching this guard means legacy or side-channel data.
+  if (wisePayoutCurrency) {
+    const verdict = classifyPayoutCurrency(wisePayoutCurrency);
+    if (!verdict.ok) {
+      return NextResponse.json({ error: verdict.message }, { status: 422 });
+    }
+  }
+
   // C1 (spec 3.1/§5): the GLOBAL Wise emergency stop (`wiseAllSendsEnabled`), read FRESH as
   // the pre-send "before transfer create" gate. When OFF, NO manual send starts — no SENT
   // claim, no transfer created. The `beforeFund` hook below re-checks it immediately before
@@ -311,6 +335,12 @@ export async function POST(
       recipientName,
       amount: toNum(payment.amount),
       currency: "USD",
+      // The uncap, actually reaching a creator. `currency` (what we DEBIT) stays
+      // USD forever; this is what they RECEIVE. Undefined for a creator who
+      // chose nothing, which is byte-identical to the pre-uncap send. The USD
+      // amount remains the obligation either way — Payment.amount and the ledger
+      // are untouched by this (see the FX contract on WisePayoutInput).
+      targetCurrency: wisePayoutCurrency,
     },
     {
       // M1/M2 (spec 3.5, S4): 2-arg hook — persist the transfer id AND the IMMUTABLE

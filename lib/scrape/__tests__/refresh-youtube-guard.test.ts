@@ -58,6 +58,12 @@ const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: tiktokScrape,
 }));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is the platform guard, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
+}));
 
 
 vi.mock("@/lib/redis-pubsub", () => ({

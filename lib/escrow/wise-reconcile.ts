@@ -25,6 +25,36 @@
  *   - Still non-terminal (`bounced_back` / `processing` / etc.) -> no-op;
  *     re-checked next tick.
  *
+ * STRANDED ROWS WITH NO PROVIDER ID. The candidate query used to require
+ * `transaction.providerPayoutId != null`, which made this module structurally
+ * incapable of selecting the rows most in need of rescue: an escrow Wise send
+ * that left the row SENT with no id persisted anywhere. Those rows were
+ * invisible to the one job that exists to find them. They are now selected by a
+ * SECOND, separate query and reported — but NEVER acted on, because acting
+ * would mean guessing.
+ *
+ * Why guessing is not allowed here, and what the database can and cannot tell
+ * us. A SENT escrow Wise row with no provider id is one of two things:
+ *   (a) a transfer WAS created and we lost track of its outcome, or
+ *   (b) no transfer was ever created (the process died during recipient/quote
+ *       creation, before Wise had been asked for anything).
+ * (a) means real money may be in flight; (b) means none is. Treating (b) as (a)
+ * strands a payment forever; treating (a) as (b) FAILs a row whose money left.
+ * NOTHING PERSISTED IN THE DATABASE DISTINGUISHES THEM — the router's only
+ * record of intent is the `SENT` status itself, which both cases share.
+ *
+ * The distinction is nonetheless recoverable, and needs NO schema change: Wise
+ * transfers are created with a `customerTransactionId` that is a PURE
+ * DETERMINISTIC function of the paymentId (sha256 -> UUIDv4 shape, see
+ * `customerTransactionIdFor` in lib/payout/wise-payouts.ts). Asking Wise
+ * whether a transfer exists under that id answers (a)-vs-(b) authoritatively.
+ * Automating it needs two things that live in lib/payout/wise-payouts.ts — that
+ * private helper exported, and a find-by-customerTransactionId lookup — which
+ * is owned by another change in flight, so this module surfaces the derived key
+ * in its alert (see `escrowWiseCustomerTransactionId`) and leaves the lookup to
+ * an operator rather than shipping a guess. That export + lookup is the whole
+ * of the follow-up.
+ *
  * KNOWN GAP (documented, not hidden): a payout that Wise eventually
  * confirms COMPLETED here consumes the reservation via the SAME
  * `postLedgerEntry` PAYOUT path `dispatchWiseLeg` uses — if the
@@ -36,6 +66,7 @@
  * (reserving explicit AMBIGUOUS headroom) is a natural extension once U1's
  * round-2 reservation rework (reopen/un-consume primitives) lands.
  */
+import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import { toNum, type MaybeDecimal } from "@/lib/money";
 import { recordAlert } from "@/lib/alerts/record";
@@ -53,6 +84,13 @@ export interface WiseReconcileResult {
   confirmed: number;
   failed: number;
   stillPending: number;
+  /**
+   * SENT escrow Wise rows carrying NO provider transfer id anywhere — the
+   * strand this module used to be blind to. Counted and alerted, never acted
+   * on: see the file header for why the database cannot tell "created, outcome
+   * unknown" from "never created".
+   */
+  strandedNoProviderId: number;
   skippedNotConfigured: boolean;
 }
 
@@ -62,10 +100,45 @@ export interface WiseReconcileResult {
  */
 const MAX_PER_RUN = 100;
 
+/** Cap on how many stranded payment ids one alert enumerates. */
+const MAX_STRANDED_IDS_IN_ALERT = 20;
+
+/**
+ * Recomputes the `customerTransactionId` Wise's transfer-create call used for a
+ * payment, so an operator resolving a stranded row can search Wise for it.
+ *
+ * This MIRRORS the private `customerTransactionIdFor` in
+ * lib/payout/wise-payouts.ts (deterministic sha256(paymentId) reshaped as a
+ * UUID v4). It is duplicated rather than imported ONLY because that file is
+ * owned by another change in flight and cannot be edited to export it; the
+ * follow-up is to export the original and delete this copy. The duplication is
+ * pinned by a test that drives the REAL client with a mocked fetch and asserts
+ * the id it puts on the wire equals this function's output — so a divergence
+ * fails the suite instead of silently printing a key that finds nothing.
+ */
+export function escrowWiseCustomerTransactionId(paymentId: string): string {
+  const hash = crypto.createHash("sha256").update(paymentId).digest("hex");
+  const p1 = hash.slice(0, 8);
+  const p2 = hash.slice(8, 12);
+  const p3 = "4" + hash.slice(13, 16);
+  const yHexRaw = parseInt(hash.slice(16, 17), 16);
+  const yHex = ((yHexRaw & 0x3) | 0x8).toString(16);
+  const p4 = yHex + hash.slice(17, 20);
+  const p5 = hash.slice(20, 32);
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`;
+}
+
 export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconcileResult> {
   const platformCreds = getPlatformWiseCredentials();
   if (!platformCreds.configured) {
-    return { scanned: 0, confirmed: 0, failed: 0, stillPending: 0, skippedNotConfigured: true };
+    return {
+      scanned: 0,
+      confirmed: 0,
+      failed: 0,
+      stillPending: 0,
+      strandedNoProviderId: 0,
+      skippedNotConfigured: true,
+    };
   }
   const creds: WiseCredentials = {
     token: platformCreds.value.apiToken,
@@ -73,26 +146,52 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
     live: true,
   };
 
-  // Stranded rows: SENT via the escrow Wise leg, with a transfer id
-  // persisted (a transfer WAS created — AMBIGUOUS/create-then-lost-track),
-  // but no ledger PAYOUT was ever posted for them. escrowReservation is not
-  // null so this only ever touches escrow-router-dispatched Payments —
-  // never a legacy brand-scoped Wise send (a totally separate lane with
-  // its own hourly track backstop).
+  // Rows this run can RESOLVE: SENT via the escrow Wise leg with a transfer id
+  // persisted somewhere (a transfer WAS created — AMBIGUOUS/create-then-
+  // lost-track), and no ledger PAYOUT posted for them yet. escrowReservation is
+  // not null so this only ever touches escrow-router-dispatched Payments —
+  // never a legacy brand-scoped Wise send (a totally separate lane with its own
+  // hourly track backstop).
+  //
+  // The id is read from EITHER row: `dispatchWiseLeg`'s pre-fund hook writes
+  // both `Payment.providerPayoutId` and `PaymentTransaction.providerPayoutId`,
+  // but rows persisted before that hook existed carry only one of them, and a
+  // partially-applied write must not hide a live transfer from this poll.
+  const ID_PRESENT = [
+    { transaction: { providerPayoutId: { not: null } } },
+    { providerPayoutId: { not: null } },
+  ];
+  const ESCROW_WISE_SENT = {
+    status: "SENT" as const,
+    provider: "WISE",
+    payCycle: { escrowReservation: { isNot: null } },
+  };
+
   const candidates = await prisma.payment.findMany({
-    where: {
-      status: "SENT",
-      provider: "WISE",
-      payCycle: { escrowReservation: { isNot: null } },
-      transaction: { providerPayoutId: { not: null } },
-    },
+    where: { ...ESCROW_WISE_SENT, OR: ID_PRESENT },
     select: {
       id: true,
       brandId: true,
       payCycleId: true,
       amount: true,
+      providerPayoutId: true,
       transaction: { select: { providerPayoutId: true } },
     },
+    take: MAX_PER_RUN,
+  });
+
+  // Rows this run can only REPORT. Queried SEPARATELY, not merged into the
+  // scan above, for two reasons: a growing pile of unresolvable rows must never
+  // consume the MAX_PER_RUN budget that resolvable ones need, and keeping them
+  // in their own result set makes it structurally impossible for the resolve
+  // loop below to touch one by accident.
+  const stranded = await prisma.payment.findMany({
+    where: {
+      ...ESCROW_WISE_SENT,
+      providerPayoutId: null,
+      OR: [{ transaction: { is: null } }, { transaction: { providerPayoutId: null } }],
+    },
+    select: { id: true, payCycleId: true },
     take: MAX_PER_RUN,
   });
 
@@ -101,7 +200,7 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
   let stillPending = 0;
 
   for (const payment of candidates) {
-    const transferIdRaw = payment.transaction?.providerPayoutId;
+    const transferIdRaw = payment.transaction?.providerPayoutId ?? payment.providerPayoutId;
     const transferId = transferIdRaw ? Number(transferIdRaw) : NaN;
     if (!Number.isFinite(transferId)) {
       stillPending += 1;
@@ -126,11 +225,45 @@ export async function reconcileEscrowWiseAmbiguousPayouts(): Promise<WiseReconci
     }
   }
 
+  // ONE aggregate alert per run, not one per row: this job runs on the worker
+  // loop, so per-row alerting would emit the same CRITICAL every few minutes
+  // forever and train an operator to ignore it. No status is changed and no
+  // ledger entry is posted for ANY of these — see the file header.
+  if (stranded.length > 0) {
+    const shown = stranded.slice(0, MAX_STRANDED_IDS_IN_ALERT);
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message:
+        `${stranded.length} escrow Wise payment(s) are SENT with NO Wise transfer id persisted — ` +
+        `real money may be in flight with nothing to poll. This job CANNOT resolve them: the ` +
+        `database cannot tell a created-but-unknown-outcome transfer from one that was never ` +
+        `created, and guessing either way loses money or strands a creator. Resolve by hand: for ` +
+        `each payment, search Wise for the transfer whose customerTransactionId is listed below ` +
+        `(it is derived deterministically from the payment id). If Wise has it, poll its state ` +
+        `and settle the row; if Wise does not, the transfer was never created and the row is ` +
+        `safe to FAIL and retry.`,
+      entityType: "payment",
+      entityId: shown[0]!.id,
+      context: {
+        strandedCount: stranded.length,
+        shownCount: shown.length,
+        stranded: shown.map((p) => ({
+          paymentId: p.id,
+          payCycleId: p.payCycleId,
+          customerTransactionId: escrowWiseCustomerTransactionId(p.id),
+        })),
+      },
+    });
+  }
+
   return {
     scanned: candidates.length,
     confirmed,
     failed,
     stillPending,
+    strandedNoProviderId: stranded.length,
     skippedNotConfigured: false,
   };
 }

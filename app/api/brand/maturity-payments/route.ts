@@ -30,7 +30,13 @@ export async function GET(_req: NextRequest) {
       // non-unique reference). Two-level include, read-only.
       settlement: {
         select: {
-          payCycle: { select: { campaign: { select: { id: true, name: true } } } },
+          payCycle: {
+            select: {
+              periodStart: true,
+              periodEnd: true,
+              campaign: { select: { id: true, name: true } },
+            },
+          },
         },
       },
     },
@@ -51,6 +57,15 @@ export async function GET(_req: NextRequest) {
     createdAt: r.createdAt,
     creator: r.creator,
     campaign: r.settlement?.payCycle?.campaign ?? null,
+    // Rolling settlement — the ORIGIN cycle window this top-up was earned in,
+    // so the payments table can attribute it ("extra from Jun 1 – Jun 14") and
+    // render it visually distinct from a normal current-cycle payout.
+    originCycle: r.settlement?.payCycle
+      ? {
+          periodStart: r.settlement.payCycle.periodStart,
+          periodEnd: r.settlement.payCycle.periodEnd,
+        }
+      : null,
     deletedCreatorName: r.deletedCreatorName,
     deletedCreatorEmail: r.deletedCreatorEmail,
     deletedBrandName: r.deletedBrandName,
