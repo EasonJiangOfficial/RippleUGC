@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { AllCreatorsAdminPointer } from "@/components/inspiration/AllCreatorsSection";
 import {
   AreaChart,
   Area,
@@ -63,8 +64,6 @@ interface AdminStatsTabProps {
   addCreatorPlatform: "INSTAGRAM" | "TIKTOK";
   addCreatorUsername: string;
   addingCreator: boolean;
-  syncingCreatorId: string | null;
-  deletingCreatorId: string | null;
   deletingId: string | null;
   togglingPlanId: string | null;
   togglingAdminRoleId: string | null;
@@ -75,8 +74,6 @@ interface AdminStatsTabProps {
   onSetAddCreatorUsername: (username: string) => void;
   onBulkRefresh: () => void;
   onAddCreator: () => void;
-  onSyncCreator: (id: string) => void;
-  onDeleteCreator: (id: string) => void;
   onDeleteBrand: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
   onToggleAdminRole: (userId: string, currentRole: string) => void;
@@ -96,8 +93,6 @@ export default function AdminStatsTab({
   addCreatorPlatform,
   addCreatorUsername,
   addingCreator,
-  syncingCreatorId,
-  deletingCreatorId,
   deletingId,
   togglingPlanId,
   togglingAdminRoleId,
@@ -108,8 +103,6 @@ export default function AdminStatsTab({
   onSetAddCreatorUsername,
   onBulkRefresh,
   onAddCreator,
-  onSyncCreator,
-  onDeleteCreator,
   onDeleteBrand,
   onTogglePlan,
   onToggleAdminRole,
@@ -1008,72 +1001,19 @@ export default function AdminStatsTab({
                   <StatCard label="Campaigns Using" value={inspirationStats.stats.campaignsUsingInspiration} icon={BarChart3} color="green" />
                 </div>
 
-                {/* Creator list */}
-                {inspirationStats.creators.length > 0 && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.65 }}
-                    className="mt-4"
-                  >
-                    <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-                      <h3 className="text-sm font-medium text-themed-muted mb-3">
-                        Public Creators ({inspirationStats.creators.length})
-                      </h3>
-                      <div className="space-y-2 max-h-80 overflow-y-auto">
-                        {inspirationStats.creators.map((c) => (
-                          <div key={c.id} className="flex items-center gap-3 text-sm py-1.5">
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-[var(--surface-secondary)] border border-themed text-themed-muted">
-                              {c.platform === "INSTAGRAM" ? "IG" : "TT"}
-                            </span>
-                            <span className="text-themed flex-1 truncate">@{c.username}</span>
-                            <span className="text-themed-muted font-mono tabular-nums text-xs">{c.videoCount} videos</span>
-                            <span className="text-themed-dim text-xs">{c.usedByCampaigns} campaign{c.usedByCampaigns !== 1 ? "s" : ""}</span>
-                            {c.scrapeError ? (
-                              <span title={c.scrapeError ?? undefined}>
-                                <AlertTriangle className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />
-                              </span>
-                            ) : c.lastScrapedAt ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                            ) : (
-                              <span className="w-3.5 h-3.5 rounded-full bg-zinc-600 flex-shrink-0" />
-                            )}
-                            {/* Sync button */}
-                            <button
-                              onClick={() => onSyncCreator(c.id)}
-                              disabled={syncingCreatorId === c.id}
-                              className="p-1 rounded hover:bg-[var(--surface-secondary)] text-themed-muted hover:text-blue-400 transition-colors disabled:opacity-50"
-                              title="Sync this creator"
-                            >
-                              {syncingCreatorId === c.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <RefreshCw className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            {/* Delete button */}
-                            <button
-                              onClick={() => {
-                                if (confirm(`Delete @${c.username} (${c.platform})? This will remove all their videos and inspiration links.`)) {
-                                  onDeleteCreator(c.id);
-                                }
-                              }}
-                              disabled={deletingCreatorId === c.id}
-                              className="p-1 rounded hover:bg-[var(--surface-secondary)] text-themed-muted hover:text-red-400 transition-colors disabled:opacity-50"
-                              title="Delete this creator"
-                            >
-                              {deletingCreatorId === c.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
+                {/* The per-creator list that used to live here has MOVED to
+                    the consolidated "All creators" hub on /inspiration (owner
+                    ask 2026-07-24: the two surfaces "are basically the same …
+                    it should not be on two separate pages"). The hub carries
+                    the same refresh/delete tools and adds what this list could
+                    not do: every creator instead of the 50 most recently
+                    scraped, a connected-vs-external split, derived tags, and
+                    sort options that set the refresh order. The stat cards and
+                    the add-creator form stay here — they are authoring tools,
+                    not the duplicated list. */}
+                <div className="mt-4 rounded-xl border border-themed bg-[var(--surface)] p-4">
+                  <AllCreatorsAdminPointer />
+                </div>
               </>
             ) : (
               <div className="text-sm text-themed-muted">
