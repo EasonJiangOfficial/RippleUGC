@@ -15,6 +15,7 @@
 import axios, { isAxiosError } from "axios";
 import type { AxiosResponse } from "axios";
 import type { Readable } from "stream";
+import { isMediaCdnHost, normalizeStoredMediaUrl } from "@/lib/storage-url";
 
 const YT_RESUMABLE_INIT_URL =
   "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
@@ -62,14 +63,20 @@ export async function publishToYouTube(
   const safeTitle = (title ?? "").trim().slice(0, TITLE_MAX_LEN) || "Untitled";
   const safeDescription = ensureShortsTag(description ?? "");
 
-  // SSRF guard: only allow video URLs from our own S3 bucket. Strips any
+  // Host-swap a bare-bucket S3 URL onto the CDN so the byte stream below keeps
+  // working after the bucket blocks anonymous reads. No-ops when MEDIA_CDN_URL
+  // is unset. Done BEFORE the SSRF guard so the guard validates what we will
+  // actually fetch.
+  const sourceUrl = normalizeStoredMediaUrl(videoUrl) ?? videoUrl;
+
+  // SSRF guard: only allow video URLs from storage we own. Strips any
   // user-influenced path before it reaches axios.get(stream).
-  assertAllowedVideoHost(videoUrl);
+  assertAllowedVideoHost(sourceUrl);
 
   // Log only origin + path — never the query string (signed URLs embed credentials).
   const safeVideoLocation = (() => {
     try {
-      const u = new URL(videoUrl);
+      const u = new URL(sourceUrl);
       return u.origin + u.pathname;
     } catch {
       return "[invalid-url]";
@@ -87,7 +94,9 @@ export async function publishToYouTube(
   );
 
   // Step 2: Stream the video bytes from the source URL into the upload URL.
-  const result = await withRetry(() => streamVideoToUploadUrl(uploadUrl, videoUrl));
+  // `sourceUrl`, NOT `videoUrl` — this must be the exact URL the SSRF guard
+  // above validated, and the CDN-normalised one that survives bucket lockdown.
+  const result = await withRetry(() => streamVideoToUploadUrl(uploadUrl, sourceUrl));
 
   const videoId: string | undefined = result.data?.id;
   if (!videoId) {
@@ -99,8 +108,25 @@ export async function publishToYouTube(
 }
 
 /**
- * Reject any videoUrl whose host is not our S3 bucket. Defense-in-depth against
- * a future bug or injection that lets a non-trusted URL reach the stream call.
+ * Reject any videoUrl whose host is not storage we own. Defense-in-depth
+ * against a future bug or injection that lets a non-trusted URL reach the
+ * stream call.
+ *
+ * ── BUG FIXED HERE (2026-07-25) ───────────────────────────────────────────
+ * This guard previously allowed ONLY `<bucket>.s3.<region>.amazonaws.com`. But
+ * the caller passes `getPublicUrl(storagePath)`, and in every environment where
+ * publishing actually runs `MEDIA_CDN_URL` is set — so `getPublicUrl` emits
+ * `https://media.rippleugc.com/…` and this guard threw
+ * "blocked SSRF" on the app's OWN, correct URL. The path is dormant rather than
+ * observed-broken only because production has 0 YOUTUBE_DIRECT connected
+ * accounts (verified: 402 rows, all POST_FOR_ME or META_DIRECT); a reviewer
+ * connecting a YouTube channel routes here (`resolveDirectProviderFor`) and
+ * would have hit it immediately.
+ *
+ * Both hosts are accepted now. The bare-bucket host stays allowed so a
+ * MEDIA_CDN_URL-less environment (local dev) is not broken by this guard —
+ * though such a URL will stop being *fetchable* once the bucket blocks
+ * anonymous reads, which is why the caller normalises it onto the CDN first.
  */
 function assertAllowedVideoHost(videoUrl: string): void {
   let parsed: URL;
@@ -112,15 +138,20 @@ function assertAllowedVideoHost(videoUrl: string): void {
   if (parsed.protocol !== "https:") {
     throw new Error(`YouTube publish: videoUrl must be https (got ${parsed.protocol})`);
   }
-  // Bucket-style host: `<bucket>.s3.<region>.amazonaws.com` (matches getPublicUrl).
-  const bucket = process.env.S3_BUCKET_NAME;
+  const host = parsed.hostname.toLowerCase();
+  // 1. The media CDN — what getPublicUrl emits whenever MEDIA_CDN_URL is set.
+  if (isMediaCdnHost(host)) return;
+  // 2. Bucket-style host: `<bucket>.s3.<region>.amazonaws.com`. Still pinned to
+  //    OUR bucket name rather than any `*.amazonaws.com`, so the SSRF guard
+  //    stays as tight as it was.
+  const bucket = process.env.S3_BUCKET_NAME?.trim();
   const region = process.env.AWS_REGION ?? "us-east-1";
-  const allowedHosts = bucket ? [`${bucket}.s3.${region}.amazonaws.com`] : [];
-  if (!allowedHosts.includes(parsed.hostname)) {
-    throw new Error(
-      `YouTube publish: blocked SSRF — videoUrl host not allowed (${parsed.hostname})`,
-    );
+  if (bucket && host === `${bucket}.s3.${region}.amazonaws.com`.toLowerCase()) {
+    return;
   }
+  throw new Error(
+    `YouTube publish: blocked SSRF — videoUrl host not allowed (${parsed.hostname})`,
+  );
 }
 
 /**
