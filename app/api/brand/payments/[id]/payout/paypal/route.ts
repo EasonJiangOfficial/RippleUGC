@@ -20,6 +20,28 @@
  *
  * On failure: updates Payment to FAILED with failureReason, notifies
  * the brand, and returns 500 with the error message.
+ *
+ * ─── EMERGENCY STOP (SiteSettings.paypalAllSendsEnabled) ────────────────────
+ * This route dispatches real brand-credentialed PayPal money and, until now,
+ * had NO runtime stop of any kind — halting it required a deploy, even though
+ * the sibling maturity-payments PayPal route (and the sibling wise/ route's
+ * own `wiseAllSendsEnabled`) were already gated. It is now gated by
+ * `paypalAllSendsEnabled` at the SAME two points those routes enforce their
+ * own stop:
+ *   1. a PRE-DISPATCH check, before the payout-info read, the claim and the
+ *      send — a refusal leaves the row completely untouched (still
+ *      PENDING/APPROVED) and it pays normally once the stop is lifted; and
+ *   2. a `beforeSend` hook re-read immediately before the provider call, which
+ *      closes the window the claim round-trip opens, and which FAILS CLOSED
+ *      if the read throws. A halt at this second point has already flipped
+ *      the row to SENT via the atomic claim below, so it is walked back to
+ *      its pre-claim status/provider rather than left SENT (PayPal's send is
+ *      a single POST with no partial-commit window, unlike Wise's
+ *      create-then-fund — nothing was ever attempted at the provider).
+ *
+ * It is a BRAKE, not a launch gate — it DEFAULTS TO ALLOWING sends (schema
+ * `@default(true)`), so shipping it does not stop a single send that works
+ * today.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
@@ -28,6 +50,7 @@ import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
+import { getPayPalAllSendsEnabled } from "@/lib/site-settings";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { isConnectManagedPayout } from "@/lib/stripe/connect-guard";
@@ -181,6 +204,25 @@ export async function POST(
     );
   }
 
+  // ── EMERGENCY STOP (pre-dispatch) ─────────────────────────────────────────
+  // Everything below this line can move real brand money. Asked BEFORE the
+  // payout-info read, the decrypt and the atomic claim, so a refusal does zero
+  // work and leaves the row exactly as it was — still PENDING/APPROVED — and
+  // it pays normally once the stop is lifted, with no operator cleanup.
+  //
+  // Read FRESH (never the 30 s cache): an operator pulling this must halt
+  // sends within one payment.
+  if (!(await getPayPalAllSendsEnabled({ fresh: true }))) {
+    return NextResponse.json(
+      {
+        error:
+          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it can be paid once payouts resume.",
+        reason: "PAYPAL_SENDS_HALTED",
+      },
+      { status: 403 },
+    );
+  }
+
   const payoutInfo = await prisma.creatorPayoutInfo.findUnique({
     where: {
       creatorId_brandId: { creatorId: payment.creatorId, brandId: brandId! },
@@ -247,15 +289,52 @@ export async function POST(
   // payout triggered for a payment whose campaign was removed still works.
   const campaignName = payment.campaign?.name ?? "your campaign";
 
-  const result = await sendPayPalPayout(brandId!, {
-    paymentId: payment.id,
-    recipientEmail: paypalEmail,
-    amount: toNum(payment.amount),
-    currency: "USD",
-    note: `Payout for ${campaignName}`,
-    emailSubject: "You got paid!",
-    emailMessage: `${brandDisplayName} sent you a payout via RippleUGC.`,
-  });
+  const result = await sendPayPalPayout(
+    brandId!,
+    {
+      paymentId: payment.id,
+      recipientEmail: paypalEmail,
+      amount: toNum(payment.amount),
+      currency: "USD",
+      note: `Payout for ${campaignName}`,
+      emailSubject: "You got paid!",
+      emailMessage: `${brandDisplayName} sent you a payout via RippleUGC.`,
+    },
+    {
+      // The SECOND enforcement point: re-read the stop immediately before the
+      // provider call, closing the window the claim round-trip opened after
+      // the pre-dispatch check above. Fails CLOSED inside sendPayPalPayout if
+      // this read throws.
+      beforeSend: () => getPayPalAllSendsEnabled({ fresh: true }),
+    },
+  );
+
+  // The stop was pulled mid-dispatch: NO PayPal request was made, so money
+  // definitively did not move and there is no batch id to reconcile. Walk the
+  // atomic claim back to its pre-claim status/provider so the row is
+  // retryable the moment the stop is lifted, and stay OFF the failure path
+  // below — no PaymentTransaction row (nothing was attempted at the
+  // provider) and no "Payout failed" notification to the brand, because
+  // nothing failed. 503, not 500: this is Ripple pausing, not PayPal
+  // rejecting.
+  if (result.haltedBeforeSend) {
+    await prisma.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: payment.status,
+        provider: payment.provider,
+        sentAt: null,
+      },
+    });
+    return NextResponse.json(
+      {
+        error:
+          "PayPal payouts are temporarily paused by Ripple. No money was sent — this payment can be paid once payouts resume.",
+        reason: "PAYPAL_SENDS_HALTED",
+      },
+      { status: 503 },
+    );
+  }
 
   if (!result.ok) {
     const failureReason = (result.error ?? "PayPal payout failed").slice(0, 500);
