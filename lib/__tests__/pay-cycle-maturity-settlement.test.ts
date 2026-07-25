@@ -1187,7 +1187,17 @@ describe("settleCycleMaturity", () => {
     expect(result.settlement.status).toBe("PARTIAL"); // unchanged
     expect(result.payments).toEqual([]);
     expect(mockPrisma.payCycleMaturityPayment.create).not.toHaveBeenCalled();
-    expect(settlement.status).toBe("PARTIAL"); // the in-store row was never written
+    expect(settlement.status).toBe("PARTIAL");
+    // "No write" has to be asserted DIRECTLY. Reading the status back cannot
+    // prove it: the fall-through path recomputes `nextStatus` as PARTIAL for an
+    // open window, so deleting the early return above leaves the status
+    // assertion green while `entriesJson` and `totalDeltaCents` are silently
+    // overwritten with this no-op wave's empty snapshot. (Round 5 vacuity
+    // spot-check: deleting `if (owedCents === 0 && !isFinal) return …` used to
+    // pass this whole file.)
+    expect(mockPrisma.payCycleMaturitySettlement.update).not.toHaveBeenCalled();
+    expect(settlement.entriesJson).toBeNull();
+    expect(settlement.totalDeltaCents).toBeNull();
   });
 
   it("SKIPPED (the nightly sweep found nothing owed) throws MaturitySettlementNotReadyError", async () => {
