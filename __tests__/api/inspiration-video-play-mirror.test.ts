@@ -8,7 +8,12 @@
  *   - a play already served from S3 (`origin: "mirror"`) enqueues nothing;
  *   - a row inside the failure cooldown enqueues nothing;
  *   - a failed / impossible enqueue never degrades the response;
- *   - TikTok still 501s and never enqueues a mirror.
+ *   - a genuinely unsupported platform still 501s and never enqueues a mirror;
+ *   - TikTok's NEW `preparing` path: a never-attempted row enqueues exactly
+ *     one yt-dlp mirror job and answers 202, while a row inside the 24h
+ *     failure cooldown enqueues NOTHING and answers `unavailable` instead of
+ *     `preparing` forever (the owner's "don't retry a dead post forever"
+ *     requirement).
  *
  * `resolvePlayableVideoUrl` is mocked here on purpose: the resolution logic
  * itself is covered in lib/inspiration/__tests__/media-proxy-mirror.test.ts,
@@ -175,11 +180,11 @@ describe("the mirror is a side-effect — it can never break playback", () => {
   });
 });
 
-describe("TikTok stays honestly unsupported", () => {
+describe("a genuinely unsupported platform (e.g. YouTube) stays honestly unsupported", () => {
   it("returns 501 and enqueues no mirror", async () => {
     resolvePlayableVideoUrlMock.mockResolvedValue({
       status: "unsupported",
-      reason: "no-playable-media-for-TIKTOK",
+      reason: "no-playable-media-for-YOUTUBE",
     });
 
     const res = await GET(req(), params());
@@ -198,5 +203,74 @@ describe("TikTok stays honestly unsupported", () => {
 
     expect(res.status).toBe(503);
     expect(enqueueVideoMirrorMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("TikTok `preparing` — the route kicks off the yt-dlp mirror", () => {
+  /** A never-mirrored, never-attempted TikTok row. */
+  function tiktokRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "vid-1",
+      platform: "TIKTOK",
+      postUrl: "https://www.tiktok.com/@creator/video/123456",
+      mediaUrl: null,
+      platformVideoId: "tt-1",
+      mirroredVideoKey: null,
+      videoMirrorAttemptedAt: null,
+      ...overrides,
+    };
+  }
+
+  it("enqueues exactly one yt-dlp job carrying pageUrl, and answers 202", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(tiktokRow());
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(202);
+    const body = await res.json();
+    expect(body).toEqual({ state: "preparing", reason: "tiktok-mirror-pending" });
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledWith({
+      videoId: "vid-1",
+      source: "TREND_VIDEO",
+      pageUrl: "https://www.tiktok.com/@creator/video/123456",
+      strategy: "yt-dlp",
+    });
+  });
+
+  it("does NOT retry forever: a row inside the 24h failure cooldown enqueues nothing and answers unavailable", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ videoMirrorAttemptedAt: new Date(Date.now() - 60_000) }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.reason).toBe("tiktok-mirror-failed");
+    expect(enqueueVideoMirrorMock).not.toHaveBeenCalled();
+  });
+
+  it("re-arms after the cooldown expires: a row whose failed attempt is OLDER than 24h enqueues again", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ videoMirrorAttemptedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(req(), params());
+
+    expect(res.status).toBe(202);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
   });
 });
