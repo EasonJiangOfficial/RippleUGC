@@ -21,6 +21,7 @@ import {
 } from "@/lib/sapient/client";
 import { settleScanById } from "@/lib/sapient/settle";
 import { resolveScanVideoUrl } from "@/lib/sapient/resolve-video-url";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 
 export const maxDuration = 60;
 
@@ -86,6 +87,17 @@ export async function POST(req: NextRequest) {
       );
     }
   }
+
+  // SAPIENT FETCHES THIS URL ITSELF, from its own infrastructure — there is no
+  // proxy, heal route or retry we control in that path. A `source: "MY_POST"`
+  // scan passes `PlatformPost.mediaUrl` straight through (see
+  // app/api/sapient/my-videos), and thousands of those rows still hold a
+  // bare-bucket S3 URL, which 403s for an anonymous fetcher the moment the
+  // bucket blocks public access. Host-swap onto the CDN before BOTH the submit
+  // and the `SapientScan.videoUrl` write, so the persisted scan record is also
+  // durable. No-ops for every non-bucket URL (IG/TikTok CDN, Drive, pasted
+  // links) and when MEDIA_CDN_URL is unset.
+  scanUrl = normalizeStoredMediaUrl(scanUrl) ?? scanUrl;
 
   try {
     const { scanId } = await submitScan({

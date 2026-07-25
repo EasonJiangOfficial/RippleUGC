@@ -23,6 +23,7 @@ import { join } from "path";
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requestGroqTranscription } from "@/lib/groq-transcription";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 import {
   findCachedTranscript,
   saveCachedTranscript,
@@ -104,7 +105,13 @@ export async function downloadMediaBytes(
   maxBytes: number = MAX_MEDIA_BYTES,
 ): Promise<ArrayBuffer | null> {
   try {
-    const response = await fetch(url, {
+    // Host-swap a bare-bucket S3 URL onto the CDN. Callers pass a PERSISTED
+    // media URL (e.g. an inspiration row's mirrored `mediaUrl`), and this is an
+    // anonymous GET — it 403s once the bucket blocks public access, and the
+    // failure is indistinguishable here from "no usable bytes" (returns null),
+    // so it would silently degrade transcription rather than raise. No-ops for
+    // every non-bucket URL and when MEDIA_CDN_URL is unset.
+    const response = await fetch(normalizeStoredMediaUrl(url) ?? url, {
       headers: { "User-Agent": BROWSER_USER_AGENT },
       redirect: "follow",
     });

@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { RefreshCw, ArrowUpRight } from "lucide-react";
+import { useEffect, useState } from "react";
+import { RefreshCw, ArrowUpRight, Loader2 } from "lucide-react";
 
 export interface InlineVideoPlayerProps {
   readonly id: string;
@@ -10,28 +10,30 @@ export interface InlineVideoPlayerProps {
   readonly platform: string;
   /**
    * Original platform post URL — rendered as an "Open on <Platform>" fallback
-   * link ONLY in the failed/unavailable state below. Optional: a caller that
-   * omits it simply gets no fallback link (no URL is ever invented here).
+   * link ONLY in the unavailable state below. Optional: a caller that omits
+   * it simply gets no fallback link (no URL is ever invented here).
    */
   readonly postUrl?: string;
 }
 
 /**
- * Platforms with literally no playable-media resolution path — Retry can
- * never succeed for these, so offering it would be dishonest (zero cost,
- * zero chance of ever recovering). This mirrors the platform gate in
- * `lib/inspiration/media-proxy.ts:139` —
- * `if (platform !== "INSTAGRAM") return { status: "unsupported", ... }` —
- * which runs BEFORE any liveness probe or re-scrape and is the actual source
- * of truth for what the server can ever resolve. That module is server-only
- * (it pulls in `lib/inspiration/transcript-recovery.ts`'s RapidAPI client)
- * and can't be imported into this `"use client"` component, so this
- * predicate duplicates the rule ONCE, here, rather than hardcoding a second
- * platform list elsewhere. If the media-proxy.ts gate ever changes, this
- * must change with it.
+ * Whether a tile for this platform can play INLINE via InlineVideoPlayer
+ * (open the on-RippleUGC slide-out) vs. must still link out to the original
+ * platform. TRUE for INSTAGRAM and TIKTOK — TikTok inspiration videos are now
+ * downloaded on first play and mirrored to our own storage (see this file's
+ * module doc + `lib/inspiration/video-mirror.ts`), so a TikTok tile reaching
+ * this player is no longer a guaranteed dead end. FALSE for YOUTUBE (no
+ * scraper in this codebase ever captures playable media for it — see the
+ * `no-playable-media-for-*` server reason below) and for any unknown/absent
+ * platform value (fails toward the safe external link, never toward a dead
+ * panel). `PopularCreatorCard.tsx` and `TrendingFormatCard.tsx` both import
+ * this instead of re-deriving their own platform list, so the two tile
+ * surfaces and the player itself can never drift out of sync on which
+ * platforms are considered playable.
  */
-function isPermanentlyUnsupported(platform: string): boolean {
-  return platform.toUpperCase() !== "INSTAGRAM";
+export function canPlayInline(platform: string): boolean {
+  const p = platform.toUpperCase();
+  return p === "INSTAGRAM" || p === "TIKTOK";
 }
 
 /** Display name for the "Open on <platform>" fallback link and message copy. */
@@ -48,127 +50,364 @@ function platformLabel(platform: string): string {
   }
 }
 
+/** The server's `?probe=1` answer shape — see the play route's module doc:
+ *  GET /api/inspiration/video/[id]/play?source=<S>&probe=1 -> 200 JSON
+ *  ALWAYS, never a redirect: `{ state, reason? }`. The SAME url WITHOUT
+ *  `probe=1` is what the <video> below points at once `state === "playable"`:
+ *  it 302-redirects to real bytes, or answers a non-2xx status. */
+type ProbeState = "playable" | "preparing" | "unavailable" | "unsupported";
+
+interface ProbeResult {
+  state: ProbeState;
+  reason?: string;
+}
+
+/**
+ * What THIS component renders — a superset of `ProbeState`. "probing" covers
+ * the brief window before the first probe answer lands (there is no server
+ * concept of this — it's the client's own "haven't heard back yet" state).
+ * "playing" and "unavailable" fold the server's "playable" / "unavailable" /
+ * "unsupported" (plus locally-detected terminal conditions: a poll that timed
+ * out, a probe request that itself failed, a <video> playback error after a
+ * "playable" answer) into the two states that actually have distinct UI —
+ * the difference between "unavailable" and "unsupported" only matters for
+ * whether Retry is offered (see `isPermanentlyUnsupported` below), not for
+ * which shell renders.
+ */
+type PlayerState = "probing" | "preparing" | "playing" | "unavailable";
+
+/** Poll cadence for the "preparing" (TikTok mirror-in-progress) state — see
+ *  this component's module doc, C5 in the play-route contract. */
+const POLL_INTERVAL_MS = 3000;
+/** 20 polls * 3s = a 60s ceiling before giving up and showing a retryable
+ *  "preparing-timeout" state instead of spinning forever. */
+const MAX_POLLS = 20;
+
+/**
+ * Hard ceiling on ONE probe request.
+ *
+ * Without it the `probing` state is unbounded: `fetch` has no default timeout,
+ * so a play route that hangs (a stalled DB read, a wedged presign, a proxy that
+ * accepts the connection and never answers) leaves this component spinning with
+ * no Retry and no way out for as long as the tab stays open. Every OTHER state
+ * in this machine is already bounded — `preparing` by MAX_POLLS, `playing` by
+ * the <video> error handler — so this was the last unbounded one. 10s is far
+ * above the route's real p99 (a DB read plus, at worst, one presign) and well
+ * below a user's patience for a dead panel.
+ *
+ * The abort lands in the same retryable `unavailable` state a network failure
+ * does, which is what guarantees words + a Retry button rather than a spinner.
+ */
+const PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * Whether Retry can ever succeed, given the last known state/reason reported
+ * by (or synthesized on behalf of) the server. ONLY the server's
+ * "unsupported" state (today: YouTube — no playable-media resolution path
+ * exists anywhere in this codebase, see the `no-playable-media-for-*` reason
+ * family in `lib/inspiration/media-proxy.ts`) is a guaranteed, zero-chance
+ * no-op: re-probing would be refused the exact same way every time before any
+ * work is attempted. Every other terminal reason — a failed TikTok mirror
+ * fetch, a poll that timed out, a raw network/probe-request failure, a
+ * transient Instagram hiccup, a <video> playback error — is at least
+ * plausibly recoverable on a fresh request, so Retry stays offered for those.
+ *
+ * This is intentionally driven off the SERVER's reported state/reason rather
+ * than a hardcoded platform list: the previous version of this predicate
+ * (`platform !== "INSTAGRAM"`) duplicated the server's platform gate by hand,
+ * and broke the moment TikTok mirroring shipped and TikTok stopped being
+ * permanently unsupported. `reason` is checked as defense-in-depth alongside
+ * `state`, since it's the more granular signal the play route documents (C4).
+ */
+function isPermanentlyUnsupported(state: ProbeState | null, reason: string | undefined): boolean {
+  if (state === "unsupported") return true;
+  return !!reason && reason.startsWith("no-playable-media-for-");
+}
+
+/** Terminal (failed/unsupported) state copy — one honest, state-specific
+ *  message per reason. TikTok must NEVER again show the old blanket
+ *  "TikTok playback isn't available on RippleUGC yet." dead end. */
+function unavailableMessage(platform: string, reason: string | undefined): string {
+  if (reason === "tiktok-mirror-failed") {
+    return "This TikTok couldn't be downloaded — it may have been deleted or made private.";
+  }
+  if (reason === "preparing-timeout") {
+    return "Still preparing this video. Check back in a minute.";
+  }
+  if (reason === "probe-timeout") {
+    return "This is taking longer than expected. Try again.";
+  }
+  if (reason && reason.startsWith("no-playable-media-for-")) {
+    return `${platformLabel(platform)} playback isn't available on RippleUGC yet.`;
+  }
+  return "Playback isn't available for this video right now.";
+}
+
+/** Secondary "preparing" line — honest about WHY it's slow, only when we
+ *  actually know (the TikTok-mirror-in-progress reason); a generic line
+ *  otherwise rather than inventing a platform-specific claim. */
+function preparingSecondaryMessage(reason: string | undefined): string {
+  if (reason === "tiktok-mirror-pending") {
+    return "Fetching it from TikTok — this only happens once.";
+  }
+  return "This only takes a moment.";
+}
+
 /**
  * Inline, on-RippleUGC playback for a trending/popular inspiration video —
  * the owner's explicit ask: "the video should be playable on RippleUGC ...
  * you shouldn't have to go to Instagram or TikTok to watch it. There
- * shouldn't be a button to do that." That holds for the WORKING player: no
- * link ever renders alongside a video that's actually playing, for any
- * platform.
+ * shouldn't be a button to do that. why isn't this available for trending
+ * posts, I don't care what the source is you just need to download it and
+ * display it on Ripple." TikTok inspiration videos are now downloaded (lazily
+ * mirrored to our own storage on first play, see `lib/inspiration/
+ * video-mirror.ts`) rather than links out — see `canPlayInline` above.
  *
- * It does NOT hold for a playback FAILURE, which splits into two genuinely
- * different cases (owner's direct question: "for the retry button is it
- * rescraping when I hit retry?" — the answer depends entirely on which of
- * these two a failure is):
+ * That "plays here" holds for the WORKING player: no link ever renders
+ * alongside a video that's actually playing, for any platform.
  *
- *   - TRANSIENT (INSTAGRAM only, today): the stored CDN url expired, or the
- *     RapidAPI recovery scrape hit a budget/quota hiccup. Retry re-issues the
- *     play request, which re-runs `resolvePlayableVideoUrl` server-side and
- *     genuinely attempts a fresh `recoverFreshMediaUrl` re-scrape — this can
- *     recover. Retry stays.
- *   - PERMANENT (everything else — TIKTOK, YOUTUBE, anything not INSTAGRAM):
- *     `resolvePlayableVideoUrl` refuses at the platform gate
- *     (`lib/inspiration/media-proxy.ts:139`) BEFORE any scrape is attempted.
- *     Retry would re-issue a request that is refused the exact same way every
- *     time — zero cost, zero chance of ever succeeding. Offering it would be
- *     dishonest, so it isn't offered; see `isPermanentlyUnsupported` above.
+ * It does NOT hold for a playback FAILURE, which is never a dead end
+ * (owner's direct question: "for the retry button is it rescraping when I
+ * hit retry?" — the answer depends entirely on the reported reason, see
+ * `isPermanentlyUnsupported`'s doc comment above). Genuinely-unsupported
+ * platforms (YouTube today) withhold Retry; everything else offers it.
  *
- * Both cases are dead ends without an escape hatch (once the tile itself
- * stopped being a working `<a>`), so the failed state below renders an
- * "Open on <Platform>" fallback built from the caller-supplied `postUrl` —
- * in EITHER case, since every platform today is one or the other — ONLY in
- * the failed state and ONLY when a `postUrl` was actually supplied (no URL is
- * ever invented/reconstructed here).
+ * STATE MACHINE (probe-driven, never relies on a <video>'s opaque `error`
+ * event to distinguish failure modes — see C4/C5 in the play-route contract):
  *
- * Points a native <video> at the server-side resolve+redirect route
- * (app/api/inspiration/video/[id]/play/route.ts), which redirects to a
- * freshly-resolved playable CDN url when one can be obtained, or answers a
- * non-2xx status when it can't — see lib/inspiration/media-proxy.ts for why
- * (short answer: TikTok has no playable-media path anywhere in this codebase
- * today; Instagram's stored CDN url is signed and expires within hours, so
- * it's resolved fresh server-side instead of served as-is).
+ *   probing -> preparing (polling, TikTok mirror fetch in progress)
+ *           -> playing (mount <video src={playUrl}>)
+ *           -> unavailable (terminal: mirror failed, poll timed out,
+ *              network/probe failure, or server-reported unsupported)
  *
- * A <video>'s `error` event can't read the failed response's HTTP status, so
- * both failure modes land in the same degraded UI shell: poster + a short,
- * honest, platform-aware message + (transient only) Retry + the fallback
- * link described above.
+ * On mount (and whenever `id`, `source`, or a manual Retry changes), this
+ * fetches `?probe=1` against the play route. A "preparing" answer polls again
+ * every `POLL_INTERVAL_MS` up to `MAX_POLLS` times before giving up with a
+ * retryable "preparing-timeout". A "playable" answer mounts a real <video>
+ * pointed at the SAME url without `probe=1`, which redirects to the resolved
+ * CDN bytes. Both "unavailable" and "unsupported" server states land in the
+ * same degraded shell below; `isPermanentlyUnsupported` decides whether that
+ * shell offers Retry.
+ *
+ * EVERY state is bounded and captioned, which is a hard requirement rather than
+ * a nicety: `probing` by `PROBE_TIMEOUT_MS` on each request, `preparing` by
+ * `MAX_POLLS`, `playing` by the <video> error handler. There is no path through
+ * this machine that renders a wordless spinner that never resolves — a hung
+ * route degrades to the retryable unavailable shell like any other failure.
+ *
+ * Both terminal cases render poster + a short, honest, state-aware message +
+ * (when retryable) a Retry button + (when `postUrl` was supplied) an
+ * "Open on <Platform>" fallback link — the same escape hatch this component
+ * has always offered once the tile itself stopped being a working `<a>`.
  */
 export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: InlineVideoPlayerProps) {
+  const [playerState, setPlayerState] = useState<PlayerState>("probing");
+  const [probeState, setProbeState] = useState<ProbeState | null>(null);
+  const [reason, setReason] = useState<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
 
-  const src = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}&attempt=${attempt}`;
+  // `id`/`source` can change on a live component (the slide-out is keyed by
+  // video id, but guard here too rather than relying solely on the parent to
+  // remount). Reset to a fresh probing state DURING render — React's
+  // documented "adjust state when a prop changes" pattern — so a stale
+  // unavailable/playing shell from the PREVIOUS video never lingers behind
+  // the new one, even for one paint. Mirrors InspirationThumb's src-change
+  // reset (see components/inspiration/InspirationThumb.tsx).
+  const [prevKey, setPrevKey] = useState(`${id}:${source}`);
+  const key = `${id}:${source}`;
+  if (key !== prevKey) {
+    setPrevKey(key);
+    setPlayerState("probing");
+    setProbeState(null);
+    setReason(undefined);
+    setAttempt(0);
+  }
 
-  // Retry only has a chance of working for INSTAGRAM (see this file's module
-  // doc + isPermanentlyUnsupported's doc comment) — for every other platform
-  // it is a guaranteed no-op refused at the same server-side gate every time,
-  // so it must not be offered at all.
-  const permanentlyUnsupported = isPermanentlyUnsupported(platform);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pollsSoFar = 0;
 
-  const unavailableMessage = permanentlyUnsupported
-    ? `${platformLabel(platform)} playback isn't available on RippleUGC yet.`
-    : "Playback isn't available for this video right now.";
+    const probeUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}&probe=1`;
 
-  // Fallback escape hatch for a failed playback attempt — see this file's
-  // module doc. Never rendered alongside a working player (gated on
-  // `failed`), and never rendered without a caller-supplied postUrl (no URL
-  // is ever invented/reconstructed here). Every platform today is either
-  // INSTAGRAM (transient — Retry may recover it) or permanently unsupported
-  // (Retry can't), so once `failed && postUrl` holds there's always a
-  // platform-appropriate link worth offering.
-  const showFallbackLink = failed && !!postUrl;
+    async function probeOnce() {
+      let result: ProbeResult;
+      try {
+        const res = await fetch(probeUrl, {
+          cache: "no-store",
+          // Bounds BOTH the response headers and the body read — the signal
+          // stays live until the body is consumed, so a route that answers
+          // headers and then stalls on the JSON is aborted too.
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        });
+        if (cancelled) return;
+        if (!res.ok) {
+          // The probe endpoint itself failing (5xx) carries no server-
+          // asserted reason — treat it as transient, never as a permanent
+          // "unsupported" verdict the server never actually gave.
+          setPlayerState("unavailable");
+          setProbeState(null);
+          setReason("probe-request-failed");
+          return;
+        }
+        result = (await res.json()) as ProbeResult;
+      } catch (err) {
+        if (cancelled) return;
+        // Either the fetch rejected outright (network failure) or it blew past
+        // PROBE_TIMEOUT_MS and AbortSignal.timeout killed it. Both are
+        // genuinely retryable, and both MUST land somewhere that renders words
+        // and a Retry button — a hung route is otherwise a silent spinner that
+        // never resolves.
+        const name = err instanceof Error ? err.name : "";
+        const timedOut = name === "TimeoutError" || name === "AbortError";
+        setPlayerState("unavailable");
+        setProbeState(null);
+        setReason(timedOut ? "probe-timeout" : "network-error");
+        return;
+      }
+      if (cancelled) return;
 
-  if (failed) {
+      if (result.state === "playable") {
+        setPlayerState("playing");
+        setProbeState(result.state);
+        setReason(result.reason);
+        return;
+      }
+
+      if (result.state === "preparing") {
+        setPlayerState("preparing");
+        setProbeState(result.state);
+        setReason(result.reason);
+        pollsSoFar += 1;
+        if (pollsSoFar >= MAX_POLLS) {
+          setPlayerState("unavailable");
+          setProbeState(null);
+          setReason("preparing-timeout");
+          return;
+        }
+        timer = setTimeout(probeOnce, POLL_INTERVAL_MS);
+        return;
+      }
+
+      // "unavailable" or "unsupported" from the server — both terminal here;
+      // isPermanentlyUnsupported (below) decides whether Retry shows.
+      setPlayerState("unavailable");
+      setProbeState(result.state);
+      setReason(result.reason);
+    }
+
+    probeOnce();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `attempt` is a
+    // deliberate re-run trigger for manual Retry, not a value read below.
+  }, [id, source, attempt]);
+
+  function handleRetry() {
+    setPlayerState("probing");
+    setProbeState(null);
+    setReason(undefined);
+    setAttempt((n) => n + 1);
+  }
+
+  const playUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}`;
+  const permanentlyUnsupported = isPermanentlyUnsupported(probeState, reason);
+  const showFallbackLink = playerState === "unavailable" && !!postUrl;
+
+  if (playerState === "playing") {
     return (
-      <div className="relative h-full w-full" data-testid="inline-video-player-unavailable">
+      <video
+        key={attempt}
+        src={playUrl}
+        poster={posterUrl ?? undefined}
+        controls
+        autoPlay
+        muted
+        playsInline
+        className="h-full w-full object-contain"
+        onError={() => {
+          setPlayerState("unavailable");
+          setProbeState(null);
+          setReason("video-playback-error");
+        }}
+        data-testid="inline-video-player"
+      />
+    );
+  }
+
+  if (playerState === "probing" || playerState === "preparing") {
+    const isPreparing = playerState === "preparing";
+    return (
+      <div
+        className="relative h-full w-full"
+        data-testid={isPreparing ? "inline-video-player-preparing" : "inline-video-player-probing"}
+      >
         {posterUrl && (
-          // eslint-disable-next-line @next/next/no-img-element -- poster-only
-          // fallback for a failed inline player; no next/image size context here.
-          <img src={posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          // eslint-disable-next-line @next/next/no-img-element -- dimmed
+          // poster behind the probing/preparing spinner; no next/image size
+          // context here.
+          <img
+            src={posterUrl}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover opacity-40"
+          />
         )}
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
-          <span className="text-xs text-white/90">{unavailableMessage}</span>
-          {!permanentlyUnsupported && (
-            <button
-              type="button"
-              onClick={() => {
-                setFailed(false);
-                setAttempt((n) => n + 1);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-black shadow"
-            >
-              <RefreshCw className="h-3 w-3" />
-              Retry
-            </button>
-          )}
-          {showFallbackLink && (
-            <a
-              href={postUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-white/90 underline underline-offset-2 hover:text-white"
-            >
-              Open on {platformLabel(platform)}
-              <ArrowUpRight className="h-3 w-3" />
-            </a>
-          )}
+        {/* Both loading states are captioned. A bare spinner tells the user
+            nothing about what is happening or whether it will ever end, and
+            reads as nothing at all to a screen reader — so `probing` carries
+            its own copy rather than borrowing `preparing`'s or showing none. */}
+        <div
+          role="status"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center"
+        >
+          <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden />
+          <span className="text-xs font-medium text-white/95">
+            {isPreparing ? "Preparing this video…" : "Loading video…"}
+          </span>
+          <span className="text-[11px] text-white/70">
+            {isPreparing
+              ? preparingSecondaryMessage(reason)
+              : "Checking whether this video is ready to play."}
+          </span>
         </div>
       </div>
     );
   }
 
   return (
-    <video
-      key={attempt}
-      src={src}
-      poster={posterUrl ?? undefined}
-      controls
-      autoPlay
-      muted
-      playsInline
-      className="h-full w-full object-contain"
-      onError={() => setFailed(true)}
-      data-testid="inline-video-player"
-    />
+    <div className="relative h-full w-full" data-testid="inline-video-player-unavailable">
+      {posterUrl && (
+        // eslint-disable-next-line @next/next/no-img-element -- poster-only
+        // fallback for the unavailable state; no next/image size context here.
+        <img src={posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+      )}
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
+        <span className="text-xs text-white/90">{unavailableMessage(platform, reason)}</span>
+        {!permanentlyUnsupported && (
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-black shadow"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Retry
+          </button>
+        )}
+        {showFallbackLink && (
+          <a
+            href={postUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-white/90 underline underline-offset-2 hover:text-white"
+          >
+            Open on {platformLabel(platform)}
+            <ArrowUpRight className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+    </div>
   );
 }

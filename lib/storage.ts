@@ -168,10 +168,29 @@ export async function uploadBuffer(
  *
  *   2. Direct S3 public URL — fallback for local dev / before CloudFront
  *      is set up. Works for unaudited TikTok posts (forced SELF_ONLY) and
- *      for Instagram, but will fail TikTok audit reviews.
+ *      for Instagram, but will fail TikTok audit reviews. This branch depends
+ *      on the bucket allowing anonymous `s3:GetObject`, so it is DEV-ONLY
+ *      once the bucket is locked down.
  *
  * Both branches accept paths with or without a leading slash.
+ *
+ * The IMPLEMENTATION now lives in `lib/storage-url.ts` — a dependency-free
+ * module — so the Edge runtime (`app/api/videos/serve/route.ts`) and
+ * client-imported helpers (`lib/inspiration/thumbnail-proxy.ts`) can share the
+ * exact same URL shaping without pulling the AWS SDK in behind it. Re-exported
+ * here so the ~30 existing `@/lib/storage` call sites are unchanged.
  */
+export {
+  getPublicUrl,
+  getMediaCdnOrigin,
+  normalizeStoredMediaUrl,
+  isBareBucketUrl,
+  isDurableStorageHost,
+  isMediaCdnHost,
+  isS3StorageHost,
+  MEDIA_CDN_HOST,
+} from "./storage-url";
+
 const VIDEO_EXT_BY_MIME: Record<string, string> = {
   "video/mp4": ".mp4",
   "video/quicktime": ".mov",
@@ -200,127 +219,6 @@ export function ensureVideoStoragePath(
 ): string {
   if (storagePathHasFileExtension(path)) return path;
   return `${path}${extensionForVideoMime(mimeType)}`;
-}
-
-/**
- * True when `raw` is usable as the `MEDIA_CDN_URL` origin prefix.
- *
- * INCIDENT THIS EXISTS FOR (2026-07-18 → 2026-07-25): the Inspiration-Scraper
- * Railway service had `MEDIA_CDN_URL` set to the literal 11-character string
- * `[SENSITIVE]` — a redaction placeholder pasted where the hostname belonged.
- * `getPublicUrl` only checked TRUTHINESS, so that placeholder passed and 1,018
- * `PublicCreatorVideo` rows were persisted with a `thumbnailUrl` of
- * `[SENSITIVE]/inspiration/example-videos/<key>.jpg`. Those strings throw in
- * `new URL()`, so every downstream guard treated them as "not directly
- * servable" and fell through to `/api/thumbnail`, which then failed — a blank
- * tile on essentially every inspiration card. Nothing logged; the corruption
- * was only found a WEEK later from a user screenshot.
- *
- * The rule: an absolute `http(s)` URL whose hostname contains a dot. That
- * rejects the placeholder (unparseable), a bare word like `mediacdn`
- * (unparseable — no scheme), an empty string (see `resolveMediaCdnOrigin`),
- * a non-web scheme (`ftp:`, `javascript:`, `s3:`), and a dotless host
- * (`https://localhost`, `https://media`) which no public media fetcher —
- * browser, Instagram, TikTok — can resolve anyway.
- *
- * A trailing slash is FINE and is stripped by `resolveMediaCdnOrigin`; a path
- * prefix (`https://media.rippleugc.com/assets`) is also fine.
- *
- * Exported so tests and the env-consumer guard test can assert against the one
- * definition instead of re-implementing it.
- */
-export function isValidMediaCdnOrigin(raw: string | null | undefined): boolean {
-  const trimmed = raw?.trim();
-  if (!trimmed) return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-  const host = parsed.hostname;
-  if (!host) return false;
-  return host.includes(".");
-}
-
-/**
- * Distinct invalid values already reported, so a hot loop (a 50-video creator
- * sync calls `getPublicUrl` once per thumbnail) emits ONE line per process
- * rather than thousands. Env vars don't change mid-process, so this holds at
- * most one entry — but every fresh deploy/worker boot re-reports, which is
- * what makes the misconfiguration impossible to miss for a week.
- */
-const reportedInvalidCdnOrigins = new Set<string>();
-
-/**
- * The validated `MEDIA_CDN_URL` origin, or `null` to use the bucket URL.
- *
- * THROW vs. FALL BACK — deliberate, and the reasoning is load-bearing:
- *
- *  - A throw here is SWALLOWED where it matters most. `getPublicUrl` is called
- *    inside `mirrorThumbnailToStorage`'s own try/catch
- *    (lib/inspiration/thumbnail-mirror.ts) and inside `mirrorThumbnailBytes`'s.
- *    Both are best-effort by contract, so a throw would be caught, downgraded
- *    to `durable: false`, and the row would persist the EXPIRING platform URL
- *    instead — trading one silent corruption for a different one, with no more
- *    ops signal than before.
- *  - A throw would also 500 roughly a dozen request-path callers (dashboard,
- *    posts, campaigns, portfolio, review-link) that merely decorate a JSON
- *    response with a media URL. A bad CDN hostname would take the app DOWN
- *    rather than degrade it.
- *  - The fallback is not a guess: it is the SAME bare-bucket branch this
- *    function already takes in local dev, it is a genuinely valid absolute
- *    URL, and `isDurableThumbnailUrl` / `isDirectServableThumbnailUrl` already
- *    accept `*.amazonaws.com` — so a row written during a misconfiguration is
- *    correct-and-durable, not poison.
- *
- * Loudness is what actually closes the incident: `console.error` (not `warn`,
- * not silence) naming the variable, the bad value, and the fix. That is the
- * signal that was missing for a week.
- */
-function resolveMediaCdnOrigin(): string | null {
-  const raw = process.env.MEDIA_CDN_URL?.trim();
-  // Unset / blank is a SUPPORTED configuration (local dev, pre-CloudFront) —
-  // fall through to the bucket URL silently, exactly as before.
-  if (!raw) return null;
-  if (!isValidMediaCdnOrigin(raw)) {
-    if (!reportedInvalidCdnOrigins.has(raw)) {
-      reportedInvalidCdnOrigins.add(raw);
-      console.error(
-        `[storage] MEDIA_CDN_URL is MISCONFIGURED: ${JSON.stringify(raw)} is not an ` +
-          `absolute http(s) URL with a dotted hostname. IGNORING it and emitting ` +
-          `direct S3 bucket URLs instead. Every media URL produced by this process ` +
-          `until the variable is fixed will point at the bucket, not the CDN. ` +
-          `Set MEDIA_CDN_URL to e.g. "https://media.rippleugc.com" on this service.`,
-      );
-    }
-    return null;
-  }
-  return raw.replace(/\/+$/, "");
-}
-
-export function getPublicUrl(path: string): string {
-  // NEVER read process.env.MEDIA_CDN_URL directly here — see
-  // `resolveMediaCdnOrigin`. A bare truthiness check on the raw value is the
-  // exact line that corrupted 1,018 production rows.
-  const cdn = resolveMediaCdnOrigin();
-  const cleanPath = path.replace(/^\/+/, "");
-  // Percent-encode each path SEGMENT so an object key with spaces, `?`, `#`,
-  // `&`, etc. produces a VALID URL. Drive imports key the object by filename
-  // (e.g. "lowkey both??.mp4"), so without this the URL ends up as
-  // ".../lowkey both??.mp4" — the raw space + `?` make it malformed and
-  // Post for Me's media fetcher rejects it ("All media failed to process").
-  // The S3 object key keeps the raw characters; only the URL is encoded, and
-  // S3/CloudFront decode it back to the key. Slashes stay literal (segment
-  // separators); encodeURIComponent handles the rest.
-  const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
-  if (cdn) {
-    return `${cdn}/${encodedPath}`;
-  }
-  const bucket = getBucket();
-  const region = process.env.AWS_REGION ?? "us-east-1";
-  return `https://${bucket}.s3.${region}.amazonaws.com/${encodedPath}`;
 }
 
 /**

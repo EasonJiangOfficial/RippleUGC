@@ -32,6 +32,7 @@
  * never pulls side effects into the Next.js bundle.
  */
 import { uploadBuffer, getPublicUrl } from "@/lib/storage";
+import { isDurableStorageHost } from "@/lib/storage-url";
 
 /** Max thumbnail we'll mirror — IG/TikTok covers are well under this. */
 const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
@@ -362,18 +363,20 @@ export function isDurableThumbnailUrl(url: string | null | undefined): boolean {
   } catch {
     return false;
   }
-  // NOTE: this hardcoded `media.rippleugc.com` literal must stay in sync with
-  // the CDN host emitted by `getPublicUrl` (driven by process.env.MEDIA_CDN_URL
-  // in lib/storage.ts) AND the proxy allowlist in lib/inspiration/thumbnail-proxy.ts.
-  // If MEDIA_CDN_URL ever changes, update all three in lockstep — a mismatch
-  // would make this guard treat freshly-mirrored URLs as "not durable" and
-  // re-download them every run.
-  if (host === "media.rippleugc.com") return true;
-  // Any S3 bucket host — both virtual-hosted (`<bucket>.s3.<region>.amazonaws.com`)
-  // and path-style (`s3.<region>.amazonaws.com`). getPublicUrl only emits the
-  // former, but accept both so manually-seeded S3 URLs are also treated durable.
-  if (host === "amazonaws.com" || host.endsWith(".amazonaws.com")) return true;
-  return false;
+  // The host set (CDN exact-match + any `*.amazonaws.com`) now lives in the
+  // dependency-free `@/lib/storage-url`, which is ALSO what the client-safe
+  // `lib/inspiration/thumbnail-proxy.ts` and the email card import — so the
+  // three guards can no longer drift, and `MEDIA_CDN_HOST` has exactly one
+  // definition to update if the CDN host ever changes.
+  //
+  // NOTE ON SEMANTICS: a bare-bucket URL still counts as DURABLE here, and that
+  // is correct for this guard's job — the OBJECT is permanent, so re-mirroring
+  // it would be wasted bandwidth (download → re-upload) and could corrupt a
+  // good URL if the transient read 4xx'd. Durable does NOT mean "anonymously
+  // readable": once the bucket blocks public access a bare-bucket URL must be
+  // host-swapped onto the CDN before anything FETCHES it. That is
+  // `normalizeStoredMediaUrl`'s job, applied at the read sites.
+  return isDurableStorageHost(host);
 }
 
 /**

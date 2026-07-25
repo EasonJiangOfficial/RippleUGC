@@ -51,6 +51,7 @@ import {
   isDurableThumbnailUrl,
   mirrorThumbnailBytes,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 import { fetchInstagramPostViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError, type Looter2Tier } from "@/lib/scrape/looter2-budget";
 import { classifyLooter2PostFetch } from "@/lib/scrape/looter2";
@@ -684,9 +685,19 @@ export async function serveHealingThumbnail(
   row: HealableThumbnailRow,
 ): Promise<NextResponse> {
   // 1. Try fetching the stored thumbnail URL (fast if still valid).
-  if (row.thumbnailUrl) {
+  //
+  // The stored value is host-swapped onto the CDN first when it is a bare
+  // `<bucket>.s3.<region>.amazonaws.com` URL (thousands of rows were written
+  // while MEDIA_CDN_URL was unset). Without this, every one of those rows 403s
+  // the moment the bucket stops allowing anonymous reads and falls through to
+  // the PAID recovery ladder below — a RapidAPI scrape per Instagram tile —
+  // before finally serving a blank pixel. Only the host changes; CloudFront
+  // fronts the same bucket with the same keys via OAC. No-ops when
+  // MEDIA_CDN_URL is unset, so local dev keeps its current behaviour.
+  const storedThumbnailUrl = normalizeStoredMediaUrl(row.thumbnailUrl);
+  if (storedThumbnailUrl) {
     try {
-      const res = await axios.get(row.thumbnailUrl, {
+      const res = await axios.get(storedThumbnailUrl, {
         responseType: "arraybuffer",
         timeout: 8_000,
         headers: {
