@@ -11,6 +11,7 @@ import {
   fingerprintDestination,
   recordPayoutInfoChange,
 } from "@/lib/payout/creator-payout-info-audit";
+import { resolveBrandAcceptedPayoutMethods } from "@/lib/payout/creator-payout-methods";
 
 type PayoutDetails = {
   paypalEmail?: string;
@@ -73,16 +74,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
   const brandName = brand?.brandName ?? brand?.name ?? "Brand";
 
-  // Determine which payout methods the brand has connected via Payment Integrations.
-  // Creators should only be able to save info for methods the brand has an active
-  // payout provider for — otherwise the brand can't actually send them money.
-  const integrations = await prisma.paymentIntegration.findMany({
-    where: { brandId, status: "CONNECTED", provider: { in: ["PAYPAL", "WISE"] } },
-    select: { provider: true },
-  });
-  const acceptedMethods = Array.from(
-    new Set(integrations.map((i) => i.provider as "PAYPAL" | "WISE")),
-  );
+  // Which payout methods this brand can actually pay a creator over. Creators
+  // must only be offered destinations that can receive money — otherwise the
+  // brand is later sent to a "connect this provider" screen that, for PayPal,
+  // has had no connect control since 2026-07-22.
+  //
+  // Resolved through the SHARED predicate rather than a local
+  // `PaymentIntegration` query, because "the brand connected it" is only ONE of
+  // the two ways a rail is payable: an escrow-enabled brand connects nothing and
+  // is paid out of Ripple's own Wise/PayPal accounts. See
+  // lib/payout/creator-payout-methods.ts. The POST that persists the creator's
+  // choice enforces the SAME predicate, so this read and that write can never
+  // disagree about what is selectable.
+  const { methods: acceptedMethods } =
+    await resolveBrandAcceptedPayoutMethods(brandId);
   const defaultMethod: "PAYPAL" | "WISE" | null = acceptedMethods[0] ?? null;
 
   if (!record) {

@@ -241,3 +241,79 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
     expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// The missing-integration outcome must not offer a control that doesn't exist.
+//
+// A creator can be set up for PayPal while the brand has no PayPal connection.
+// The modal used to answer that with a "Connect PayPal" button linking to
+// `/brand/settings#integrations` — but the PayPal connect row and its modal were
+// commented out of PaymentIntegrationsCard on 2026-07-22 (owner request: the
+// provider isn't working). The button therefore led to a page with no PayPal
+// control on it: a dead end at the end of a money flow. Wise keeps its CTA,
+// because the Wise connect row is genuinely there.
+// ───────────────────────────────────────────────────────────────────────────
+describe("PayNowModal — missing integration has no dead-end CTA", () => {
+  const LIVE: PayNowPaymentRecord = {
+    ...BASE,
+    creator: { id: "cr-1", name: "Alice Creator", email: "alice@x.test" },
+    campaign: { id: "camp-1", name: "UGC Program" },
+    deletedCreatorName: null,
+    deletedCreatorEmail: null,
+  };
+
+  /** Loads the modal with `method` chosen by the creator and NOTHING connected. */
+  function stubDisconnected(method: "PAYPAL" | "WISE") {
+    const jsonRes = (status: number, body: unknown): Response =>
+      ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/payout-info")) {
+          return Promise.resolve(jsonRes(200, { method, paypalEmail: "alice@x.test" }));
+        }
+        if (url.includes("/api/brand/integrations")) {
+          // Neither provider connected → the modal's `missing-integration` state.
+          return Promise.resolve(jsonRes(200, {}));
+        }
+        return Promise.resolve(jsonRes(200, {}));
+      }),
+    );
+  }
+
+  function renderModal() {
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal payment={LIVE} onClose={vi.fn()} onPaid={vi.fn()} />
+      </ToastProvider>,
+    );
+  }
+
+  it("PAYPAL: states the truth and offers NO link to a page with no PayPal control", async () => {
+    stubDisconnected("PAYPAL");
+    renderModal();
+
+    expect(await screen.findByText("PayPal payouts aren't available")).toBeInTheDocument();
+    // The dead-end CTA is gone.
+    expect(screen.queryByRole("button", { name: /Connect PayPal/i })).not.toBeInTheDocument();
+    expect(
+      document.querySelector('a[href="/brand/settings#integrations"]'),
+    ).toBeNull();
+    // And it names the resolution that actually exists.
+    expect(screen.getByText(/switch their payout method to Wise/i)).toBeInTheDocument();
+  });
+
+  it("WISE: keeps its Connect CTA — that control really is on the settings page", async () => {
+    stubDisconnected("WISE");
+    renderModal();
+
+    expect(await screen.findByText("Wise not connected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect Wise/i })).toBeInTheDocument();
+    expect(
+      document.querySelector('a[href="/brand/settings#integrations"]'),
+    ).not.toBeNull();
+  });
+});

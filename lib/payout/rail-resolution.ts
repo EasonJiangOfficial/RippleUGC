@@ -42,7 +42,29 @@ import {
 import { resolveEffectivePayoutGate } from "@/lib/payout/launch-gate";
 import { brandHasUsableConnectFundingSource } from "@/lib/stripe/connect-funding";
 
-/** The brand-facing rail choice persisted on User/BrandMembership. */
+/**
+ * The brand-facing rail choice persisted on User/BrandMembership.
+ *
+ * PAYPAL IS ABSENT ON PURPOSE — it is not an omission (verified 2026-07-26).
+ * This type enumerates the rails that have an AUTOMATIC, close-time batch lane
+ * in the LEGACY (non-escrow) router, and PayPal has never had one: there is no
+ * PayPal analogue of the Wise batch lane or the Connect transfer lane for a
+ * brand paying from its own credentials. The creator settings card states the
+ * same rule from the other side — "PayPal has no automatic lane — choosing
+ * PayPal PATCHes rail:null" (components/creator/PayoutInfoCard.tsx) — so a
+ * creator on PayPal deliberately resolves LEGACY_MANUAL and is paid through the
+ * brand's manual "Pay Now" action.
+ *
+ * This says NOTHING about escrow. Escrow-enabled brands do not close through
+ * this resolver at all: `lib/escrow/disburse.ts` partitions candidates straight
+ * off `CreatorPayoutInfo` and dispatches a real PAYPAL leg from Ripple's
+ * PLATFORM credentials, gated by its own kill switch, launch gate and treasury
+ * balance pre-check. PayPal is automatic THERE and manual-only HERE.
+ *
+ * ⚠️ Do NOT "fix" this by adding "PAYPAL" to the union. Doing so would start
+ * routing real money down the brand-credentialed automatic path, which has no
+ * implementation behind it and which the owner disabled on the brand side.
+ */
 export type BrandRail = "STRIPE_CONNECT" | "WISE";
 
 /** The per-payment money lane a creator's payment resolves to at close. */

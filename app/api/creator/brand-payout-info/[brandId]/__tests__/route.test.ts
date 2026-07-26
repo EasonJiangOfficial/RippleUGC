@@ -199,6 +199,50 @@ describe("GET /api/creator/brand-payout-info/[brandId]", () => {
     expect(body.brandName).toBe("Acme");
     expect(mockDecrypt).toHaveBeenCalledWith(`enc(${plaintext})`);
   });
+
+  // ── acceptedMethods drives which rails the settings card offers ──────────
+  describe("acceptedMethods", () => {
+    it("lists only the providers a non-escrow brand has CONNECTED", async () => {
+      auth();
+      mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+      mockPrisma.user.findUnique.mockResolvedValue({
+        brandName: "Acme",
+        name: null,
+        escrowEnabled: false,
+      });
+      mockPrisma.paymentIntegration.findMany.mockResolvedValue([{ provider: "WISE" }]);
+
+      const body = await (await GET(req(), ctx("brand-A"))).json();
+
+      // PayPal is absent because this brand cannot pay it — and there is no
+      // PayPal connect control anywhere in the app for it to go and add one.
+      expect(body.acceptedMethods).toEqual(["WISE"]);
+      expect(body.defaultMethod).toBe("WISE");
+    });
+
+    it("an ESCROW brand offers BOTH rails despite connecting nothing itself", async () => {
+      // Escrow brands are paid out by Ripple from PLATFORM credentials
+      // (lib/escrow/disburse.ts dispatches real PAYPAL and WISE legs), so
+      // judging them by their own `PaymentIntegration` rows would tell their
+      // creators "this brand hasn't configured a payout method yet" about a
+      // brand that can pay both.
+      auth();
+      mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+      mockPrisma.user.findUnique.mockResolvedValue({
+        brandName: "Escrow Co",
+        name: null,
+        escrowEnabled: true,
+      });
+      mockPrisma.paymentIntegration.findMany.mockResolvedValue([]);
+
+      const body = await (await GET(req(), ctx("brand-A"))).json();
+
+      expect(body.acceptedMethods).toEqual(["PAYPAL", "WISE"]);
+      expect(mockPrisma.paymentIntegration.findMany).not.toHaveBeenCalled();
+    });
+  });
 });
 
 // ── DELETE tests ───────────────────────────────────────────────────────────
