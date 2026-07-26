@@ -537,6 +537,29 @@ function NoCreatorInfoBody({
   );
 }
 
+/**
+ * Shown when the creator's chosen rail has no usable provider on the brand side.
+ *
+ * The two rails get DIFFERENT answers, because only one of them has somewhere
+ * to send the brand:
+ *
+ *  - WISE — the Wise connect row exists on `/brand/settings#integrations`, so
+ *    "Connect Wise" is a real, actionable CTA. Unchanged.
+ *  - PAYPAL — there is NO PayPal connect control anywhere in the app. The row
+ *    and its modal were commented out of `PaymentIntegrationsCard` on
+ *    2026-07-22 (owner request: provider not working). The old code offered a
+ *    "Connect PayPal" button here anyway, pointing at that same settings
+ *    anchor — a button whose entire purpose was to reach a control that is not
+ *    on the page it opens. Brands clicked it, found Wise and Stripe, and had no
+ *    way to act. So this branch now states the situation plainly and names the
+ *    only resolution that actually exists (the creator switches rails), instead
+ *    of routing to a dead end.
+ *
+ * Note the PayPal copy is scoped to "this brand can't", NOT "Ripple can't":
+ * escrow-enabled brands are paid out of Ripple's own PayPal account by
+ * `lib/escrow/disburse.ts` with no brand connection involved, so a blanket
+ * "PayPal is unavailable" would be false.
+ */
 function MissingIntegrationBody({
   method,
   onClose,
@@ -544,6 +567,7 @@ function MissingIntegrationBody({
   method: "PAYPAL" | "WISE";
   onClose: () => void;
 }) {
+  const isPaypal = method === "PAYPAL";
   return (
     <div>
       <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
@@ -554,12 +578,24 @@ function MissingIntegrationBody({
           />
           <div>
             <h3 className="text-sm font-medium text-themed">
-              {methodLabel(method)} not connected
+              {isPaypal
+                ? "PayPal payouts aren't available"
+                : "Wise not connected"}
             </h3>
             <p className="mt-1 text-xs text-themed-muted leading-relaxed">
-              This creator is set up to receive payouts via {methodLabel(method)}.
-              Connect {methodLabel(method)} in your brand settings to enable
-              automatic payouts.
+              {isPaypal ? (
+                <>
+                  This creator is set up to receive payouts via PayPal, but
+                  PayPal isn&apos;t available for your account — there&apos;s no
+                  PayPal connection to set up in your settings. Ask them to
+                  switch their payout method to Wise, then pay this one again.
+                </>
+              ) : (
+                <>
+                  This creator is set up to receive payouts via Wise. Connect
+                  Wise in your brand settings to enable automatic payouts.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -568,12 +604,14 @@ function MissingIntegrationBody({
         <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
-        <Link href="/brand/settings#integrations">
-          <Button variant="primary">
-            <Settings className="h-4 w-4 mr-1.5" />
-            Connect {methodLabel(method)}
-          </Button>
-        </Link>
+        {!isPaypal && (
+          <Link href="/brand/settings#integrations">
+            <Button variant="primary">
+              <Settings className="h-4 w-4 mr-1.5" />
+              Connect Wise
+            </Button>
+          </Link>
+        )}
       </div>
     </div>
   );

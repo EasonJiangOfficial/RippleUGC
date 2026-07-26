@@ -2,10 +2,10 @@
  * POST /api/brand/maturity-payments/[id]/payout/paypal — dispatch branching.
  *
  * The maturity-window PayPal route:
- *   - ESCROW-BACKED payments are PERMANENTLY HELD (409, ESCROW_PAYPAL_UNSUPPORTED)
- *     BEFORE any claim or provider call — there is no platform PayPal
- *     balance-read, so a HIGH-RISK money router can't verify treasury coverage
- *     (brief item 9). No claim, no send, no ledger write.
+ *   - ESCROW-BACKED payments dispatch from RIPPLE'S OWN PayPal app under the
+ *     "PAYPAL" treasury lock and platform-balance pre-check. That lane has its
+ *     own suite (route.escrow.test.ts); here we only pin the BRANCH — an
+ *     escrow-backed row must never reach the brand-credential path.
  *   - NON-ESCROW payments pay from the BRAND'S OWN PayPal credentials
  *     (claim → freeze/verify → send), ZERO escrow writes.
  *
@@ -47,6 +47,24 @@ const mockRevertMaturityClaim = vi.hoisted(() => vi.fn<Anon<void>>(async () => {
 const mockFreezeOrVerifyFingerprint = vi.hoisted(() => vi.fn<Anon<FingerprintCheck>>(async () => ({ ok: true })));
 const mockUpsertTransaction = vi.hoisted(() => vi.fn<Anon<void>>(async () => {}));
 
+// ── Escrow-lane collaborators ──────────────────────────────────────────────
+// Stubbed only so the escrow branch is REACHABLE without touching Postgres or
+// PayPal. This suite asserts the BRANCH, not the lane's behaviour — the lane
+// itself is covered by route.escrow.test.ts. The platform balance is left
+// unconfigured here so the branch refuses cleanly instead of "sending".
+const mockSendWithCredentials = vi.hoisted(() =>
+  vi.fn<Anon<{ ok: boolean; error: string }>>(async () => ({ ok: false, error: "unused" })),
+);
+const mockGetEscrowContext = vi.hoisted(() =>
+  vi.fn<Anon<{ escrowAccountId: string; settlementId: string; amountCents: number } | null>>(
+    async () => ({ escrowAccountId: "esc-1", settlementId: "settle-1", amountCents: 25_000 }),
+  ),
+);
+const mockAssertKillSwitch = vi.hoisted(() => vi.fn<Anon<null>>(async () => null));
+const mockReopenOnFailure = vi.hoisted(() => vi.fn<Anon<void>>(async () => {}));
+const mockConsumeOnRetry = vi.hoisted(() => vi.fn<Anon<void>>(async () => {}));
+const mockRecordAlert = vi.hoisted(() => vi.fn<Anon<void>>(async () => {}));
+
 vi.mock("@/lib/brand-auth", () => ({ requireBrandSession: () => mockRequireBrandSession() }));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: () => mockGuardImpersonation(),
@@ -59,12 +77,32 @@ vi.mock("@/lib/encrypt", () => ({ decrypt: mockDecrypt, encrypt: vi.fn((v: strin
 vi.mock("@/lib/notification-service", () => ({ createNotification: mockCreateNotification }));
 vi.mock("@/lib/payout/paypal-payouts", () => ({
   sendPayPalPayout: (...a: unknown[]) => mockSendPayPalPayout(...a),
+  sendPayPalPayoutWithCredentials: (...a: unknown[]) => mockSendWithCredentials(...a),
+}));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRecordAlert(...a) }));
+vi.mock("@/lib/escrow/treasury", () => ({
+  checkPlatformPayPalBalance: async () => ({
+    ok: false,
+    reason: "NOT_CONFIGURED",
+    availableCents: null,
+  }),
+  checkPlatformCredentialModeCoherence: () => ({ coherent: true }),
+}));
+vi.mock("@/lib/escrow/disburse-lock", () => ({
+  withTreasuryCheckLock: async (_rail: string, fn: () => Promise<unknown>) => fn(),
+}));
+vi.mock("@/lib/payout/platform-credentials", () => ({
+  getPlatformPayPalCredentials: () => ({ configured: false }),
 }));
 vi.mock("@/lib/escrow/maturity-dispatch", () => ({
   isEscrowBackedMaturityPayment: (...a: unknown[]) => mockIsEscrowBacked(...a),
+  getMaturityEscrowContext: (...a: unknown[]) => mockGetEscrowContext(...a),
+  assertEscrowMaturityDispatchAllowed: (...a: unknown[]) => mockAssertKillSwitch(...a),
   claimMaturityPayment: (...a: unknown[]) => mockClaimMaturityPayment(...a),
   revertMaturityClaim: (...a: unknown[]) => mockRevertMaturityClaim(...a),
   freezeOrVerifyMaturityRecipientFingerprint: (...a: unknown[]) => mockFreezeOrVerifyFingerprint(...a),
+  reopenMaturityEscrowOnFailure: (...a: unknown[]) => mockReopenOnFailure(...a),
+  consumeMaturityEscrowForRetryDispatch: (...a: unknown[]) => mockConsumeOnRetry(...a),
   upsertMaturityPaymentTransaction: (...a: unknown[]) => mockUpsertTransaction(...a),
 }));
 
@@ -136,19 +174,19 @@ describe("access guards", () => {
   });
 });
 
-describe("escrow-backed PayPal is permanently held", () => {
-  it("409 ESCROW_PAYPAL_UNSUPPORTED BEFORE any claim, send, or CreatorPayoutInfo read", async () => {
+describe("escrow-backed rows take the ESCROW lane, never the brand lane", () => {
+  it("never sends from BRAND credentials, whatever the escrow lane decides", async () => {
     mockIsEscrowBacked.mockResolvedValue(true);
 
-    const res = await POST(makeRequest(), makeParams("mp-1"));
-    const body = await res.json();
+    await POST(makeRequest(), makeParams("mp-1"));
 
-    expect(res.status).toBe(409);
-    expect(body.reason).toBe("ESCROW_PAYPAL_UNSUPPORTED");
-    // Held before claim / provider / even the payout-info read.
-    expect(mockClaimMaturityPayment).not.toHaveBeenCalled();
+    // `sendPayPalPayout` is the BRAND-credential entry point. Paying an
+    // escrow-funded row out of the brand's own PayPal account would move the
+    // wrong party's money and strand the escrow reservation, so it must never
+    // be reached on this branch — this suite mocks the escrow lane's
+    // collaborators away, so the lane refuses, but the assertion that matters
+    // holds either way.
     expect(mockSendPayPalPayout).not.toHaveBeenCalled();
-    expect(mockPrisma.creatorPayoutInfo.findUnique).not.toHaveBeenCalled();
   });
 });
 
