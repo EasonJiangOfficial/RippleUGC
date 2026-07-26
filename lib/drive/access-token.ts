@@ -162,6 +162,20 @@ export function describeDriveTokenAuthFailure(err: DriveTokenAuthError): string 
 }
 
 /**
+ * Names (in fixed order) of Drive OAuth env vars that are missing, empty, or
+ * whitespace-only right now — `[]` when both are configured. Pure and
+ * side-effect-free so it can be unit-tested and also called at process
+ * startup (worker/index.ts), not just from the request-time preflight below,
+ * which uses this exact same absent/blank test on `GOOGLE_CLIENT_ID` /
+ * `GOOGLE_CLIENT_SECRET`.
+ */
+export function missingDriveOAuthEnvVars(): string[] {
+  return (["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const).filter(
+    (name) => !process.env[name]?.trim(),
+  );
+}
+
+/**
  * Raw Google refresh — exchanges an encrypted refresh token for a new access
  * token. Does NOT persist. Exported for tests and any future direct caller.
  *
