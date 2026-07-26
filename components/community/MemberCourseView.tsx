@@ -282,6 +282,107 @@ function LessonThumb({ lesson }: { lesson: Lesson }) {
 type MediaState = "idle" | "loading" | "ready" | "error";
 
 /**
+ * What became of one playhead ping. These are NOT interchangeable and must not
+ * read the same to the member:
+ *   - "transient" — no answer at all (offline, DNS, aborted) or a 5xx. Worth
+ *     another go, and only worth mentioning once it persists.
+ *   - "blocked"   — a 403. Something is refusing the write outright, so progress
+ *     genuinely CANNOT be recorded in this session. Retrying is pointless, and
+ *     telling the member to keep watching would be a lie.
+ *   - "rejected"  — any other 4xx: a real client/server disagreement. Also not
+ *     retryable, also not something more watching can fix.
+ */
+type PingOutcome = "ok" | "transient" | "blocked" | "rejected";
+type PingFailure = Exclude<PingOutcome, "ok">;
+
+/**
+ * What the member is told when pings are failing.
+ *
+ * None of these say "keep watching", which is the whole point: the gate copy
+ * ("Watch to the end of the video to unlock Finish.") is actively false once
+ * pings stop landing, because `canFinish` is re-read from the ping response and
+ * nothing the member does to the video can move it. A student hitting this used
+ * to get no feedback whatsoever and simply sat in front of a button that was
+ * never going to appear.
+ */
+const PING_ERROR_COPY: Record<PingFailure, string> = {
+  transient:
+    "We can’t reach the server to save your progress. Check your connection — Finish stays locked until it saves.",
+  blocked:
+    "Your progress isn’t being saved in this session, so Finish can’t unlock here. Try reloading the page.",
+  rejected: "We couldn’t save your progress on this lesson. Reload the page and try again.",
+};
+
+/**
+ * The ANCHOR ping's retry budget: at most this many requests, never closer
+ * together than ANCHOR_RETRY_GAP_SEC of playback, never two in flight at once.
+ *
+ * BOUNDED ON PURPOSE. `onTimeUpdate` fires roughly 4x/second, so "retry until it
+ * works" is a request storm — 4 POSTs every second for as long as the failure
+ * lasts, from every member watching. The budget below caps a total outage at 3
+ * anchor requests before the ordinary 15s throttle takes over.
+ *
+ * The interval is measured in PLAYHEAD seconds rather than wall-clock, and that
+ * is deliberate on three counts: the playhead is the same quantity the entire
+ * finish gate is denominated in; `onTimeUpdate` only fires while the video is
+ * genuinely playing, so a paused or backgrounded tab retries zero times instead
+ * of burning a timer; and it needs no timer at all, so nothing can outlive the
+ * component. 3 attempts across ~4s of playback rides out a dropped request or a
+ * server blip without eating meaningfully into the very allowance the anchor
+ * exists to protect — and past that the failure is not transient, so more
+ * requests would not fix it.
+ */
+const ANCHOR_MAX_ATTEMPTS = 3;
+const ANCHOR_RETRY_GAP_SEC = 2;
+
+/**
+ * How long a ping may stay in flight before it is abandoned as transient.
+ *
+ * This is what makes the anchor's in-flight guard SAFE. That guard suppresses
+ * further anchors (and, before the anchor latches, the throttled path too) for
+ * as long as a request is outstanding — which is correct, since piling requests
+ * onto a stalled connection helps nobody, but it means a request that never
+ * settles would silently end this lesson's pings altogether. A hung socket can
+ * stay open for minutes. Bounding it turns that deadlock into an ordinary
+ * transient failure, which the retry policy already knows how to handle.
+ */
+const PING_TIMEOUT_MS = 10_000;
+
+/**
+ * POST one playhead ping and CLASSIFY the result. Pure transport — it holds no
+ * component state, so the caller decides what the outcome means for the UI.
+ */
+async function deliverPing(
+  lessonId: string,
+  positionSec: number,
+): Promise<{ outcome: PingOutcome; data?: Record<string, unknown> }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PING_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`/api/community/courses/lessons/${lessonId}/progress`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ positionSec: Math.floor(positionSec) }),
+      signal: controller.signal,
+    });
+  } catch {
+    return { outcome: "transient" }; // never got an answer, or timed out
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) {
+    if (res.status === 403) return { outcome: "blocked" };
+    return { outcome: res.status >= 500 ? "transient" : "rejected" };
+  }
+  // A 2xx whose body will not parse still RECORDED the playhead; only the echoed
+  // gate state is missing. That is not a delivery failure and must not be
+  // reported as one.
+  const data = await res.json().catch(() => undefined);
+  return { outcome: "ok", data };
+}
+
+/**
  * The main pane for the active lesson. Renders EVERY format the lesson has —
  * video, then PDF, then text — together, never a switcher:
  *   1. Video first — it's the primary "watch" surface and what the D2 finish
@@ -305,10 +406,26 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
 
+  // Why the member's pings are failing, once it is worth saying so. Null while
+  // everything is landing (and reset the moment one does).
+  const [pingError, setPingError] = useState<PingFailure | null>(null);
+  const transientRun = useRef(0);
+
+  // The playhead at which a ping was last DISPATCHED. See onTimeUpdate: this is
+  // a rate limiter, not a record of what the server holds, and it advances on
+  // dispatch rather than on success on purpose.
   const lastSent = useRef(lesson.lastPositionSec);
-  // Has the FIRST ping of this playback gone out yet? See onTimeUpdate — that
-  // first one is an ANCHOR and is deliberately NOT throttled.
+  // Has the first ping of this playback been ACCEPTED yet? That first one is an
+  // ANCHOR and is deliberately NOT throttled — see onTimeUpdate. It latches on
+  // success, never on dispatch.
   const anchored = useRef(false);
+  const anchorAttempts = useRef(0);
+  const anchorLastTrySec = useRef(Number.NEGATIVE_INFINITY);
+  const anchorInFlight = useRef(false);
+  // Whether onLoadedMetadata has already issued the resume seek. Until it has,
+  // a timeupdate below the resume point is a pre-seek artifact; afterwards it is
+  // the member deliberately scrubbing, and must not be ignored.
+  const resumeSeekIssued = useRef(false);
   // The Finish affordance sits in a sticky footer INSIDE the lesson card, so on
   // a long lesson (video + PDF + text can run ~2000px) it stays reachable from
   // wherever the member actually is — the owner's rule is that a button
@@ -374,23 +491,40 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
     };
   }, [lesson.id, lesson.hasVideo, lesson.hasPdf]);
 
-  // Playhead pings — best-effort, throttled by the caller. Re-reads
-  // canFinish/finished off the response instead of guessing client-side.
+  // Playhead pings — throttled by the caller. Re-reads canFinish/finished off
+  // the response instead of guessing client-side, and REPORTS ITS OUTCOME back
+  // to the caller rather than swallowing failures. A ping that vanishes silently
+  // is exactly how a member ends up staring at "Watch to the end of the video to
+  // unlock Finish." on a lesson they just watched end to end.
   const reportProgress = useCallback(
-    async (positionSec: number) => {
-      try {
-        const res = await fetch(`/api/community/courses/lessons/${lesson.id}/progress`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ positionSec: Math.floor(positionSec) }),
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (typeof data.canFinish === "boolean") setCanFinish(data.canFinish);
-        if (typeof data.finished === "boolean") setFinished(data.finished);
-      } catch {
-        /* best-effort — a dropped ping just means resume/gate state lags */
+    async (positionSec: number, opts: { final?: boolean } = {}): Promise<PingOutcome> => {
+      const { outcome, data } = await deliverPing(lesson.id, positionSec);
+
+      if (outcome === "ok") {
+        if (typeof data?.canFinish === "boolean") setCanFinish(data.canFinish);
+        if (typeof data?.finished === "boolean") setFinished(data.finished);
+        transientRun.current = 0;
+        setPingError(null);
+        return outcome;
       }
+
+      if (outcome === "transient") {
+        transientRun.current += 1;
+        // One dropped ping is genuinely not worth a banner: the next one carries
+        // the same information, because the server keeps a MONOTONIC high-water
+        // mark and its allowance accrues from elapsed wall-clock time, not from
+        // how many pings arrived. Speak up once it has failed twice running — or
+        // at once on the FINAL ping, where there is no next one and staying
+        // quiet would leave the member waiting on an unlock that is never
+        // coming.
+        if (opts.final || transientRun.current >= 2) setPingError("transient");
+        return outcome;
+      }
+
+      // Blocked or rejected: the server made a DECISION, it did not have an
+      // accident. Say so immediately and stop implying that watching more helps.
+      setPingError(outcome);
+      return outcome;
     },
     [lesson.id],
   );
@@ -454,6 +588,15 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 if (lesson.lastPositionSec > 0) {
                   e.currentTarget.currentTime = lesson.lastPositionSec;
                 }
+                // The resume seek has now been issued, so every later timeupdate
+                // reports where the MEMBER is, not a pre-seek artifact. The
+                // anchor guard below keys off this instead of comparing the
+                // playhead to the resume point forever — that comparison never
+                // stops being true if the stored resume point is past the end of
+                // the media (a replaced or re-encoded video), or if the member
+                // scrubs back before the anchor lands, and the lesson would then
+                // never anchor at all.
+                resumeSeekIssued.current = true;
               }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
@@ -477,22 +620,75 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 // immediately starts the server's clock at the same moment the
                 // member's does. See the ping-schedule suite in
                 // app/api/community/courses/lessons/[id]/__tests__/finish-gate-bypass.test.ts.
+                //
+                // THE ANCHOR LATCHES ON SUCCESS, NEVER ON DISPATCH. Setting the
+                // latch before the request resolved meant one failed first ping
+                // — a blip, a 5xx, a 403 from a request-blocking middleware —
+                // silently consumed the anchor and was never retried. Pings then
+                // fell back to the 15s throttle, the server's first STORED ping
+                // landed at playhead ~15, the ceiling clamped it to 10, and the
+                // exact debt this anchor exists to prevent came straight back
+                // for that session, invisibly.
+                const t = v.currentTime;
                 if (!anchored.current) {
-                  // Wait for the resume seek (onLoadedMetadata) to land first,
-                  // so the anchor can never rewrite the resume point back to 0.
-                  if (v.currentTime + 0.5 < lesson.lastPositionSec) return;
-                  anchored.current = true;
-                  lastSent.current = v.currentTime;
-                  void reportProgress(v.currentTime);
+                  // Until onLoadedMetadata has issued the resume seek, a
+                  // playhead below the resume point is a pre-seek artifact:
+                  // anchoring on it would rewrite the resume point back to 0
+                  // (the server takes lastPositionSec verbatim, backwards
+                  // included). Once the seek HAS been issued, a low playhead is
+                  // the member scrubbing, and is anchored normally.
+                  if (!resumeSeekIssued.current && t + 0.5 < lesson.lastPositionSec) return;
+                  // Never two anchors in flight — onTimeUpdate fires ~4x/second,
+                  // so without this a single slow request becomes a pile-up.
+                  if (anchorInFlight.current) return;
+                  // A scrub backwards re-arms the interval: playhead time, unlike
+                  // wall-clock, can move backwards, and without this a rewind
+                  // would stall every remaining retry.
+                  if (t < anchorLastTrySec.current) {
+                    anchorLastTrySec.current = Number.NEGATIVE_INFINITY;
+                  }
+                  if (t - anchorLastTrySec.current < ANCHOR_RETRY_GAP_SEC) return;
+                  if (anchorAttempts.current >= ANCHOR_MAX_ATTEMPTS) {
+                    // Budget spent. Hand over to the throttled path rather than
+                    // hammering: a later ping may still get through, and the
+                    // member has already been told (see reportProgress).
+                    anchored.current = true;
+                    return;
+                  }
+                  anchorAttempts.current += 1;
+                  anchorLastTrySec.current = t;
+                  anchorInFlight.current = true;
+                  lastSent.current = t;
+                  void reportProgress(t).then((outcome) => {
+                    anchorInFlight.current = false;
+                    // Latch on success — or on a verdict that retrying cannot
+                    // change. A 403 or a 400 will fail identically every time,
+                    // so burning the remaining attempts on it buys nothing.
+                    if (outcome !== "transient") anchored.current = true;
+                  });
                   return;
                 }
                 // Thereafter, throttle progress pings to ~every 15s.
-                if (v.currentTime - lastSent.current >= 15) {
-                  lastSent.current = v.currentTime;
-                  void reportProgress(v.currentTime);
+                //
+                // `lastSent` advances on DISPATCH, not on success, and that is a
+                // deliberate decision rather than an oversight. It is a rate
+                // limiter, not a mirror of server state: latch it on success and
+                // a failing server turns this handler's ~4 events/second into 4
+                // POSTs per second for as long as the failure lasts. Nothing is
+                // actually lost by letting it advance — `maxPositionSec` is a
+                // monotonic high-water mark and `allowedMaxPosition` accrues on
+                // ELAPSED TIME rather than on ping count, so the next ping 15s
+                // later carries strictly more progress at no extra cost. The
+                // anchor above is the one exception, because it is the only ping
+                // whose TIMING is load-bearing: it starts the server's clock.
+                if (t - lastSent.current >= 15) {
+                  lastSent.current = t;
+                  void reportProgress(t);
                 }
               }}
-              onEnded={(e) => void reportProgress(e.currentTarget.duration)}
+              // `final` — nothing follows this one, so if it fails there is no
+              // later ping to quietly fix it and the member must be told now.
+              onEnded={(e) => void reportProgress(e.currentTarget.duration, { final: true })}
             />
           ) : videoState === "error" ? (
             <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-xl surface-secondary text-themed-muted">
@@ -638,6 +834,19 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 )}
                 {finishing ? "Finishing…" : "Finish"}
               </button>
+            ) : pingError ? (
+              // The gate copy is FALSE while pings are failing: `canFinish` only
+              // ever changes in a ping response, so no amount of further
+              // watching can unlock anything until one lands. Say what is
+              // actually wrong instead.
+              //
+              // amber-700 rather than the more obvious amber-600: this is 12px
+              // text, and amber-600 on the light card lands at ~3.2:1, under the
+              // 4.5:1 WCAG AA floor for body text. amber-700 is ~5:1. Dark mode
+              // keeps amber-400 (~11:1 on the dark card).
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                {PING_ERROR_COPY[pingError]}
+              </p>
             ) : (
               <p className="text-xs text-themed-muted">
                 Watch to the end of the video to unlock Finish.
