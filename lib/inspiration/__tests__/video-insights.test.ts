@@ -11,10 +11,14 @@ const {
   publicCreatorVideoFindUniqueMock,
   publicCreatorVideoCountMock,
   trendingFormatExampleVideoFindUniqueMock,
+  trendVideoFindUniqueMock,
+  trendVideoCountMock,
 } = vi.hoisted(() => ({
   publicCreatorVideoFindUniqueMock: vi.fn(),
   publicCreatorVideoCountMock: vi.fn(),
   trendingFormatExampleVideoFindUniqueMock: vi.fn(),
+  trendVideoFindUniqueMock: vi.fn(),
+  trendVideoCountMock: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -25,6 +29,10 @@ vi.mock("@/lib/prisma", () => ({
     },
     trendingFormatExampleVideo: {
       findUnique: trendingFormatExampleVideoFindUniqueMock,
+    },
+    trendVideo: {
+      findUnique: trendVideoFindUniqueMock,
+      count: trendVideoCountMock,
     },
   },
 }));
@@ -260,5 +268,117 @@ describe("getVideoInsights — TRENDING_FORMAT_EXAMPLE", () => {
     });
     const result = await getVideoInsights("fx2", "TRENDING_FORMAT_EXAMPLE");
     expect(result!.viewsPerHour).toBeNull();
+  });
+});
+
+describe("getVideoInsights — TREND_VIDEO", () => {
+  it("returns null when the row doesn't exist", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(null);
+    const result = await getVideoInsights("missing", "TREND_VIDEO");
+    expect(result).toBeNull();
+  });
+
+  it("maps a fully-populated row, including rank scoped by creatorHandle+platform and viewsPerHour", async () => {
+    const now = new Date("2026-07-25T12:00:00.000Z");
+    const postedAt = new Date("2026-07-25T02:00:00.000Z"); // 10h before `now`
+    trendVideoFindUniqueMock.mockResolvedValue({
+      viewCount: 200_000,
+      likeCount: 9000,
+      commentCount: 450,
+      postedAt,
+      caption: "the trend everyone's doing #trend #fyp",
+      transcript: "hook line then the rest",
+      creatorHandle: "trendcreator",
+      platform: "TIKTOK",
+    });
+    // totalForCreator, then higherViewed
+    trendVideoCountMock.mockResolvedValueOnce(12).mockResolvedValueOnce(1);
+
+    const result = await getVideoInsights("t1", "TREND_VIDEO", now);
+
+    expect(result).not.toBeNull();
+    expect(result!.viewCount).toBe(200_000);
+    expect(result!.likeCount).toBe(9000);
+    expect(result!.commentCount).toBe(450);
+    expect(result!.viewsPerHour).toBeCloseTo(20_000); // 200,000 / 10h
+    expect(result!.engagementRate).toBeCloseTo((9000 + 450) / 200_000);
+    expect(result!.rank).toEqual({ position: 2, of: 12 });
+    expect(result!.caption).toBe("the trend everyone's doing #trend #fyp");
+    expect(result!.hashtags).toEqual(["#trend", "#fyp"]);
+    expect(result!.postedAt).toBe(postedAt.toISOString());
+    expect(result!.creatorHandle).toBe("trendcreator");
+    // No creator RELATION on TrendVideo at all — always null, unlike
+    // PublicCreatorVideo where it's nullable-but-sometimes-populated.
+    expect(result!.followerCount).toBeNull();
+    expect(result!.transcript).toBe("hook line then the rest");
+
+    // Rank query is scoped by (creatorHandle, platform) — the model has no
+    // creatorId to key off of, only the plain string column.
+    expect(trendVideoCountMock).toHaveBeenNthCalledWith(1, {
+      where: { creatorHandle: "trendcreator", platform: "TIKTOK" },
+    });
+    expect(trendVideoCountMock).toHaveBeenNthCalledWith(2, {
+      where: {
+        creatorHandle: "trendcreator",
+        platform: "TIKTOK",
+        viewCount: { gt: 200_000 },
+      },
+    });
+  });
+
+  it("nulls likeCount/commentCount when the stored value is exactly 0 (treated as 'not captured')", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      viewCount: 1000,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: new Date(),
+      caption: null,
+      transcript: null,
+      creatorHandle: "someone",
+      platform: "INSTAGRAM",
+    });
+    trendVideoCountMock.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+
+    const result = await getVideoInsights("t2", "TREND_VIDEO");
+    expect(result!.likeCount).toBeNull();
+    expect(result!.commentCount).toBeNull();
+    expect(result!.engagementRate).toBeNull();
+  });
+
+  it("omits rank when this creatorHandle+platform has only this one video", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      viewCount: 1000,
+      likeCount: 10,
+      commentCount: 2,
+      postedAt: new Date(),
+      caption: null,
+      transcript: null,
+      creatorHandle: "solo",
+      platform: "INSTAGRAM",
+    });
+    trendVideoCountMock
+      .mockResolvedValueOnce(1) // totalForCreator
+      .mockResolvedValueOnce(0); // higherViewed
+
+    const result = await getVideoInsights("t3", "TREND_VIDEO");
+    expect(result!.rank).toBeNull();
+  });
+
+  it("always nulls followerCount — TrendVideo has no creator relation at all", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      viewCount: 5000,
+      likeCount: 100,
+      commentCount: 20,
+      postedAt: new Date(),
+      caption: null,
+      transcript: "a transcript",
+      creatorHandle: "handle",
+      platform: "YOUTUBE",
+    });
+    trendVideoCountMock.mockResolvedValueOnce(3).mockResolvedValueOnce(1);
+
+    const result = await getVideoInsights("t4", "TREND_VIDEO");
+    expect(result!.followerCount).toBeNull();
+    expect(result!.transcript).toBe("a transcript");
   });
 });

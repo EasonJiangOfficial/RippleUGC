@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { AllCreatorsAdminPointer } from "@/components/inspiration/AllCreatorsSection";
 import {
   AreaChart,
   Area,
@@ -1002,18 +1001,13 @@ export default function AdminStatsTab({
                 </div>
 
                 {/* The per-creator list that used to live here has MOVED to
-                    the consolidated "All creators" hub on /inspiration (owner
-                    ask 2026-07-24: the two surfaces "are basically the same …
-                    it should not be on two separate pages"). The hub carries
-                    the same refresh/delete tools and adds what this list could
-                    not do: every creator instead of the 50 most recently
-                    scraped, a connected-vs-external split, derived tags, and
-                    sort options that set the refresh order. The stat cards and
-                    the add-creator form stay here — they are authoring tools,
-                    not the duplicated list. */}
-                <div className="mt-4 rounded-xl border border-themed bg-[var(--surface)] p-4">
-                  <AllCreatorsAdminPointer />
-                </div>
+                    the consolidated "All Creators" sub-view of the admin
+                    Inspiration tab (`AdminInspirationTab`) — owner ask
+                    2026-07-24 was that the same creator list shouldn't live on
+                    two separate pages, and a follow-up (2026-07-25) clarified
+                    it belongs under admin tooling, not on a page Pro users
+                    visit. The stat cards and the add-creator form stay here —
+                    they are authoring tools, not the duplicated list. */}
               </>
             ) : (
               <div className="text-sm text-themed-muted">

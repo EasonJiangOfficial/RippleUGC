@@ -16,14 +16,29 @@
  * all, so it falls back to being a plain manually-checkable step, exactly
  * like a TODO.
  *
+ * TODO/MODULE lessons GATE the checkbox, they don't trip it (owner 2026-07-25,
+ * #79) — the asymmetry that's the whole feature. A TODO/MODULE step stays
+ * MANUALLY checkable (the member ticks it, and submits any input fields); if
+ * it links lessons, they're an OPTIONAL PREREQUISITE, so the checkbox is
+ * DISABLED with an inline reason (`lessonsGateOutstanding`) until every one is
+ * finished — never left clickable-but-guaranteed-to-409. Finishing the last
+ * one never auto-completes a TODO/MODULE step; the member still has to come
+ * back and tick it themselves.
+ *
  * Click semantics with N lessons (stated, not just implemented):
- *  - exactly ONE linked lesson → the whole row is a clickable deep-link into
- *    the Course tab with that lesson pre-selected (unchanged from before).
- *  - MORE THAN ONE → the row itself is not a single deep-link (there's no one
- *    lesson to jump to); instead each lesson in the per-lesson checklist
- *    below is its OWN deep-link, with its own finished checkmark.
- *  - ZERO (no-strand) → no lesson thumbnail/list at all; the row behaves like
- *    a plain TODO, toggled via the checkbox.
+ *  - LESSON, exactly ONE linked lesson → the whole row is a clickable
+ *    deep-link into the Course tab with that lesson pre-selected (unchanged
+ *    from before). TODO/MODULE never use this shortcut, even with exactly
+ *    one linked lesson — see the per-lesson checklist below instead.
+ *  - MORE THAN ONE (any kind) → the row itself is not a single deep-link
+ *    (there's no one lesson to jump to); instead each lesson in the
+ *    per-lesson checklist below is its OWN deep-link, with its own finished
+ *    checkmark. TODO/MODULE with exactly one also renders this checklist
+ *    (rather than the single-lesson shortcut) so there's always a way to
+ *    reach the lesson.
+ *  - ZERO (no-strand for LESSON; simply "no prerequisite" for TODO/MODULE) →
+ *    no lesson thumbnail/list at all; the row behaves like a plain TODO,
+ *    toggled via the checkbox.
  *
  * A MODULE step renders the module's published lesson list (each a
  * deep-link into the Course tab); the member marks the whole module done
@@ -32,7 +47,7 @@
  */
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Loader2, Circle, CheckCircle2, PlayCircle, Layers } from "lucide-react";
+import { Loader2, Circle, CheckCircle2, PlayCircle, Layers, Lock } from "lucide-react";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 import { Input } from "@/components/ui/Input";
 
@@ -94,8 +109,11 @@ interface Step {
   dueDate: string;
   completedAt: string | null;
   status: Status;
-  lessons: StepLesson[]; // every lesson this LESSON step requires — [] for TODO/MODULE
-  lessonsTotal: number; // for "2 of 3 lessons" — always 0 for TODO/MODULE
+  // Every lesson this step links. LESSON: the DERIVED completion source (all
+  // must be finished). TODO/MODULE (#79): an OPTIONAL manual-completion
+  // prerequisite — no longer always [] there.
+  lessons: StepLesson[];
+  lessonsTotal: number; // for "2 of 3 lessons" — no longer always 0 for TODO/MODULE
   lessonsFinished: number;
   module: StepModule | null; // set for MODULE steps whose module's course is published
   fields: StepField[]; // TODO/MODULE steps only — always [] for LESSON
@@ -136,6 +154,23 @@ const STATUS_COLOR: Record<Status, string> = {
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+/**
+ * #79: true for a TODO/MODULE step (never LESSON — that one derives
+ * completion differently, see `toggle`) that links at least one lesson this
+ * member hasn't finished yet. Both the checkbox and the fields-submit button
+ * (for a step that also carries input fields) stay disabled while this is
+ * true — a member must never be able to click something the server is
+ * guaranteed to 409.
+ */
+function lessonsGateOutstanding(step: Step): boolean {
+  return step.kind !== "LESSON" && step.lessonsTotal > 0 && step.lessonsFinished < step.lessonsTotal;
+}
+
+/** Verbatim copy of the server's 409 body for this gate (check route) — kept
+ *  in ONE place so the inline reason shown here never drifts from the actual
+ *  rejection a stale/racing client would hit. */
+const LESSONS_GATE_REASON = "Finish every linked lesson before you can check this off.";
 
 export function MemberRoadmapView({ communityId }: { communityId: string }) {
   const [steps, setSteps] = useState<Step[] | null>(null);
@@ -178,9 +213,15 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
    *  the member can't tick it here (the server 409s it too). The D5
    *  "no-strand" exception: a LESSON step whose linked-lesson set has become
    *  EMPTY (`lessonsTotal === 0`) has no derivable completion source at all,
-   *  so it falls back to being manually checkable exactly like a TODO. */
+   *  so it falls back to being manually checkable exactly like a TODO.
+   *
+   *  #79: a TODO/MODULE step with an OUTSTANDING lesson prerequisite is
+   *  blocked here too — mirrors the server's 409 so this never fires a
+   *  request that's guaranteed to fail (the UI also disables the button
+   *  itself; this is defense in depth). */
   async function toggle(step: Step) {
     if (step.kind === "LESSON" && step.lessonsTotal > 0) return;
+    if (lessonsGateOutstanding(step)) return;
     await fetch(`/api/community/roadmap/steps/${step.id}/check`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -276,17 +317,28 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
             </h3>
             <ul className="space-y-2">
               {ws.map((s) => {
+                // Every step's linked lessons (#79: no longer LESSON-only).
+                const stepLessons = s.lessons;
                 // Click semantics (see the module docblock): exactly ONE
-                // linked lesson → the whole row deep-links to it. More than
-                // one → the row itself isn't a single deep-link; each lesson
-                // in the checklist below is its own deep-link instead.
-                const stepLessons = s.kind === "LESSON" ? s.lessons : [];
-                const singleLesson = stepLessons.length === 1 ? stepLessons[0] : null;
+                // linked lesson on a LESSON step → the whole row deep-links to
+                // it (unchanged shortcut). TODO/MODULE never use this
+                // shortcut, even with exactly one — they fall through to the
+                // per-lesson checklist below instead, so there's always a way
+                // to reach the lesson (the shortcut's single-thumbnail layout
+                // has no room for the gate's progress/reason copy).
+                const singleLesson =
+                  s.kind === "LESSON" && stepLessons.length === 1 ? stepLessons[0] : null;
                 const linkable = !!singleLesson;
                 // A LESSON step normally auto-completes (409s a manual
                 // toggle); the D5 no-strand exception lifts that once its
                 // linked-lesson set is empty.
                 const lessonAutoCompletes = s.kind === "LESSON" && s.lessonsTotal > 0;
+                // #79: a TODO/MODULE step's linked lessons are a PREREQUISITE,
+                // not a trigger — the checkbox (and the fields-submit button
+                // below, if this step also carries fields) stays disabled
+                // with an inline reason until every one is finished. Finishing
+                // the last one never auto-completes the step, unlike LESSON.
+                const gateOutstanding = lessonsGateOutstanding(s);
                 // A MODULE step renders its published lesson list inline (each a
                 // deep-link into the Course tab); the whole row stays checkable.
                 const stepModule = s.kind === "MODULE" ? s.module : null;
@@ -318,24 +370,34 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                         // a naive checkbox click can't carry field values, and
                         // a required-unfilled step must never complete silently.
                         if (lessonAutoCompletes) return;
+                        if (gateOutstanding) return;
                         if (s.kind !== "LESSON" && s.fields.length > 0 && !s.completedAt) return;
                         void toggle(s);
                       }}
-                      disabled={lessonAutoCompletes || submittingStep === s.id}
+                      disabled={lessonAutoCompletes || gateOutstanding || submittingStep === s.id}
                       // -m-3 + p-3 enlarge the actual tap target to 44×44
                       // (20px icon + 24px padding) without shifting the icon's
                       // visible position or nudging the title/thumbnail over —
                       // the negative margin exactly cancels the padding's
                       // footprint in the flex row.
                       className={`-m-3 shrink-0 rounded-full p-3 ${
-                        lessonAutoCompletes || (s.fields.length > 0 && !s.completedAt)
+                        lessonAutoCompletes || gateOutstanding || (s.fields.length > 0 && !s.completedAt)
                           ? "cursor-default"
                           : ""
                       }`}
-                      aria-label={s.completedAt ? "Mark incomplete" : "Mark complete"}
+                      aria-label={
+                        gateOutstanding
+                          ? LESSONS_GATE_REASON
+                          : s.completedAt
+                            ? "Mark incomplete"
+                            : "Mark complete"
+                      }
+                      title={gateOutstanding ? LESSONS_GATE_REASON : undefined}
                     >
                       {s.completedAt ? (
                         <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                      ) : gateOutstanding ? (
+                        <Lock className="h-4 w-4 text-themed-dim" />
                       ) : (
                         <Circle className={`h-5 w-5 ${STATUS_COLOR[s.status]}`} />
                       )}
@@ -348,13 +410,29 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       {s.description && (
                         <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
                       )}
-                      {s.kind === "LESSON" && stepLessons.length > 0 && (
+                      {/* Not LESSON-gated any more (#79) — TODO/MODULE steps
+                          show the same "N of M lessons" progress + checklist
+                          for their gating prerequisite. */}
+                      {stepLessons.length > 0 && (
                         <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
                           <p className="text-xs font-medium text-themed-muted">
                             {s.lessonsFinished} of {s.lessonsTotal}{" "}
                             {s.lessonsTotal === 1 ? "lesson" : "lessons"}
                           </p>
-                          {stepLessons.length > 1 && (
+                          {gateOutstanding && (
+                            <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-500">
+                              <Lock className="h-3 w-3 shrink-0" />
+                              {LESSONS_GATE_REASON}
+                            </p>
+                          )}
+                          {/* `singleLesson` (LESSON-only, exactly one linked
+                              lesson) already renders as a whole-row deep-link
+                              via the thumbnail above — no separate checklist
+                              needed there. Every other case (any count on
+                              TODO/MODULE, or 2+ on LESSON) renders the
+                              checklist so there's always a way to reach each
+                              lesson. */}
+                          {!singleLesson && (
                             <ul className="mt-1 space-y-0.5">
                               {stepLessons.map((l) => (
                                 <li key={l.id}>
@@ -431,10 +509,19 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                           {!s.completedAt && (
                             <button
                               onClick={() => void submitStepWithFields(s)}
-                              disabled={submittingStep === s.id}
-                              className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-50"
+                              // #79: fields still can't submit ahead of an
+                              // outstanding lesson prerequisite — this button
+                              // is the OTHER path to the same 409 the plain
+                              // checkbox above is already disabled against.
+                              disabled={submittingStep === s.id || gateOutstanding}
+                              title={gateOutstanding ? LESSONS_GATE_REASON : undefined}
+                              className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                              {submittingStep === s.id ? "Saving…" : "Mark complete"}
+                              {submittingStep === s.id
+                                ? "Saving…"
+                                : gateOutstanding
+                                  ? "Finish linked lessons first"
+                                  : "Mark complete"}
                             </button>
                           )}
                         </div>

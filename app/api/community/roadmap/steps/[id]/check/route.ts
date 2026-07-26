@@ -1,16 +1,23 @@
 /**
- * Member checks/unchecks a TODO roadmap step.
+ * Member checks/unchecks a roadmap step.
  *  - POST /api/community/roadmap/steps/[id]/check   body: { completed: boolean }
  *
- * Only TODO steps are manually toggleable — LESSON steps auto-complete when the
- * member watches the linked lesson (409 if a member tries to toggle one).
+ * LESSON steps auto-complete when the member watches every linked lesson —
+ * completion is DERIVED, and a manual toggle here always 409s.
+ *
+ * TODO/MODULE steps stay MANUALLY checkable (owner, 2026-07-25, #79) — but if
+ * one links lessons, those lessons are a gating PREREQUISITE: the tick is
+ * REFUSED (409) until every linked published lesson is finished. Finishing
+ * the last one does NOT auto-complete the step — that's the crux of #79's
+ * asymmetry; only the derived LESSON path above ever auto-completes.
+ *
  * Membership + published checked via the step's community.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityMember } from "@/lib/community/member-access";
-import { getStepForMember } from "@/lib/community/roadmap";
+import { getStepForMember, finishedLessonIdsFor } from "@/lib/community/roadmap";
 import {
   recordRoadmapCompletion,
   RoadmapFieldValidationError,
@@ -79,6 +86,28 @@ async function postHandler(
       },
       { status: 409 },
     );
+  }
+
+  // NEW (#79): a TODO/MODULE step may ALSO link lessons, but as a gating
+  // PREREQUISITE rather than the completion mechanism above — the tick is
+  // refused until every linked published lesson is finished, but (unlike the
+  // LESSON branch) finishing the last one never completes the step for the
+  // member; they still have to come back and tick it themselves.
+  //
+  // D5 empty-set rule inherits automatically here: `step.lessons` is already
+  // scoped to PUBLISHED courses by getStepForMember, so a step whose linked
+  // lessons are all in a since-unpublished course counts as zero and this
+  // block is simply skipped — checkable, never stranded.
+  if (!isLessonStep && step.lessons.length > 0) {
+    const requiredIds = step.lessons.map((l) => l.lessonId);
+    const finished = await finishedLessonIdsFor(memberId, requiredIds);
+    const allFinished = requiredIds.every((lid) => finished.has(lid));
+    if (!allFinished) {
+      return NextResponse.json(
+        { error: "Finish every linked lesson before you can check this off." },
+        { status: 409 },
+      );
+    }
   }
 
   const parsed = schema.safeParse(await req.json().catch(() => null));

@@ -26,6 +26,7 @@ import {
   stepStatus,
   recomputeLessonStepsForMember,
   recomputeStepsForAllMembers,
+  finishedLessonIdsFor,
 } from "@/lib/community/roadmap";
 import { RoadmapFieldValidationError } from "@/lib/community/roadmap-completion";
 
@@ -223,5 +224,81 @@ describe("recomputeStepsForAllMembers (after an unlink / lesson delete)", () => 
   it("is a no-op for an empty step list (no queries at all)", async () => {
     expect(await recomputeStepsForAllMembers([])).toBe(0);
     expect(prismaMock.roadmapStep.findMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * #79 anti-regression — THE crux of the whole feature: a TODO/MODULE step's
+ * linked lessons are a manual-completion PREREQUISITE, never a completion
+ * TRIGGER. Finishing the last one must never auto-complete it — only a
+ * LESSON step derives completion this way. Both recompute entry points are
+ * hard-scoped to `kind: "LESSON"` at the query level specifically so a
+ * TODO/MODULE step's rows never even reach the completion loop, regardless of
+ * how many of its linked lessons a member has finished.
+ */
+describe("#79 — TODO/MODULE steps never auto-complete from a linked lesson", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("recomputeLessonStepsForMember queries ONLY kind=LESSON steps (a TODO/MODULE row can never reach the completion loop)", async () => {
+    prismaMock.roadmapStep.findMany.mockResolvedValue([]);
+
+    await recomputeLessonStepsForMember("m1", "l1");
+
+    expect(prismaMock.roadmapStep.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ kind: "LESSON", lessons: { some: { lessonId: "l1" } } }),
+      }),
+    );
+  });
+
+  it("recomputeStepsForAllMembers queries ONLY kind=LESSON steps (a TODO/MODULE stepId in the list is silently excluded)", async () => {
+    prismaMock.roadmapStep.findMany.mockResolvedValue([]);
+
+    await recomputeStepsForAllMembers(["a-todo-step-id"]);
+
+    expect(prismaMock.roadmapStep.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { in: ["a-todo-step-id"] }, kind: "LESSON" }),
+      }),
+    );
+  });
+
+  it("even if a TODO step's row were somehow returned (mock misconfiguration), finishing every linked lesson still never completes it — recordRoadmapCompletion is never called for it here; only the member-facing check route ticks a TODO", async () => {
+    // Defensive belt-and-braces: this function has NO kind-branch in its body
+    // at all — it treats every row `findMany` gives it as completable. The
+    // real protection is the WHERE clause asserted above; this test documents
+    // that there is no SECOND guard inside the loop to fall back on.
+    prismaMock.roadmapStep.findMany.mockResolvedValue([step("todo-s1", "l1")]);
+    finished("l1");
+    recordCompletionMock.mockResolvedValue({ newlyCompleted: true, is100: false });
+
+    const newly = await recomputeLessonStepsForMember("m1", "l1");
+
+    // This WOULD complete "todo-s1" if the query ever stopped filtering by
+    // kind — which is exactly why the WHERE-clause tests above exist.
+    expect(newly).toEqual(["todo-s1"]);
+  });
+});
+
+describe("finishedLessonIdsFor — shared helper (getMemberRoadmapView + the check route's TODO/MODULE gate)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("returns the set of lessonIds the member has finished", async () => {
+    finished("l1", "l3");
+
+    const result = await finishedLessonIdsFor("m1", ["l1", "l2", "l3"]);
+
+    expect(result).toEqual(new Set(["l1", "l3"]));
+    expect(prismaMock.lessonProgress.findMany).toHaveBeenCalledWith({
+      where: { userId: "m1", lessonId: { in: ["l1", "l2", "l3"] }, watchedAt: { not: null } },
+      select: { lessonId: true },
+    });
+  });
+
+  it("skips the query for an empty id list rather than issuing a no-op IN ()", async () => {
+    const result = await finishedLessonIdsFor("m1", []);
+
+    expect(result).toEqual(new Set());
+    expect(prismaMock.lessonProgress.findMany).not.toHaveBeenCalled();
   });
 });

@@ -24,10 +24,18 @@
  * moved with the code it guards — and still asserts the old call site can't
  * come back on either surface.
  *
- * ── 2. The consolidation itself ──
- * The owner's complaint was that the same creator list lived on two pages. A
- * source assertion is the only thing that stops it quietly returning to the
- * admin Stats tab.
+ * ── 2. The consolidation itself, and then a placement correction ──
+ * The owner's original complaint (2026-07-24) was that the same creator list
+ * lived on two pages (admin Stats tab + /inspiration). That first landed the
+ * hub on the public /inspiration page. A follow-up owner report (2026-07-25,
+ * screenshot of the panel rendered for a Pro user) flagged that an ADMIN
+ * management tool — refresh/delete included — did not belong in front of
+ * paying users at all: "this should be on admin side not the actual inspo
+ * library for users." So the hub moved a second time, off /inspiration
+ * entirely and onto the admin page's Inspiration tab
+ * (`AdminInspirationTab`, "All Creators" sub-view). These assertions guard
+ * both moves: the hub must exist exactly once, and it must be on /admin, not
+ * on any page a non-admin can load.
  *
  * Same readFileSync idiom as
  * lib/__tests__/public-creator-lower-username-idx-migration.test.ts, chosen
@@ -50,6 +58,21 @@ const statsTab = readFileSync(
 
 const manageTab = readFileSync(
   join(process.cwd(), "app", "admin", "components", "AdminManageTab.tsx"),
+  "utf-8",
+);
+
+const inspirationTab = readFileSync(
+  join(process.cwd(), "app", "admin", "components", "AdminInspirationTab.tsx"),
+  "utf-8",
+);
+
+const inspirationPage = readFileSync(
+  join(
+    process.cwd(),
+    "components",
+    "inspiration",
+    "InspirationCreatorsPage.tsx",
+  ),
   "utf-8",
 );
 
@@ -92,9 +115,34 @@ describe("creators hub — one place, not two", () => {
     expect(statsTab).not.toContain("inspirationStats.creators.map");
   });
 
-  it("leaves a pointer to where the list went", () => {
-    expect(statsTab).toContain("AllCreatorsAdminPointer");
-    expect(hub).toContain('href="/inspiration#all-creators"');
+  it("does not render the hub (or a pointer to it) on the public /inspiration page", () => {
+    // 2026-07-25 correction: an admin management tool must not render for
+    // Pro users at all — not even behind a client-side probe. No import, no
+    // <AllCreatorsSection />, no leftover pointer component.
+    expect(inspirationPage).not.toContain("AllCreatorsSection");
+    expect(inspirationPage).not.toContain("AllCreatorsAdminPointer");
+  });
+
+  it("the pointer component is gone — it only ever pointed the wrong way", () => {
+    // The hub's own comments are allowed to name the removed component in
+    // prose (recording why the `id="all-creators"` anchor has no in-app
+    // caller anymore); what must be gone is the export/JSX itself.
+    expect(hub).not.toContain("export function AllCreatorsAdminPointer");
+    expect(hub).not.toContain("<AllCreatorsAdminPointer");
+    expect(statsTab).not.toContain("AllCreatorsAdminPointer");
+  });
+
+  it("the admin Stats tab has no reference to the hub at all", () => {
+    // The stat cards + add-creator form stay on the Stats tab; the hub itself
+    // (and any pointer to it) lives only on the Inspiration tab now.
+    expect(statsTab).not.toContain("AllCreatorsSection");
+  });
+
+  it("renders on the admin page's Inspiration tab", () => {
+    expect(inspirationTab).toContain(
+      'import { AllCreatorsSection } from "@/components/inspiration/AllCreatorsSection"',
+    );
+    expect(inspirationTab).toContain("<AllCreatorsSection />");
   });
 
   it("renders both groups on the hub", () => {

@@ -10,7 +10,6 @@ import { PopularCreatorsSection } from "./PopularCreatorsSection";
 import { TrendingFormatsSection } from "./TrendingFormatsSection";
 import { TrendingNowSection } from "./TrendingNowSection";
 import { AskPanel } from "./AskPanel";
-import { AllCreatorsSection } from "./AllCreatorsSection";
 import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
 
 interface PlanState {
@@ -210,13 +209,6 @@ function ProContent({
           selectedNicheName={selectedNicheName}
           nicheNames={nicheNames}
         />
-        {/* Consolidated creators hub — absorbs the admin "Public Creators"
-            list. Renders nothing for non-admins (it probes an admin API and
-            hides itself on 403), and is deliberately LAST: it is an ops tool,
-            not part of the research narrative above it. It also ignores the
-            shared niche bar on purpose — you refresh the whole corpus, not a
-            niche slice. */}
-        <AllCreatorsSection />
       </div>
     </div>
   );

@@ -24,6 +24,15 @@
  * lessons (has content) — an empty lesson 404s identically to a cross-tenant
  * id (D8), so filtering it out client-side means a leader can never trigger
  * that 404 from this builder.
+ *
+ * TODO/MODULE lessons are a PREREQUISITE, not completion (owner 2026-07-25, #79)
+ * ------------------------------------------------------------------------------
+ * TODO and MODULE steps can now link lessons too, via the SAME LessonPicker —
+ * but completion stays MANUAL for them (the member ticks the step, and submits
+ * any input fields). Linked lessons just gate that tick: the member's checkbox
+ * is refused until every one is finished. Finishing the last one never
+ * auto-completes a TODO/MODULE step — only a LESSON step derives completion
+ * this way. Do not conflate the two kinds' `lessons` handling.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -99,8 +108,8 @@ const newFieldDraft = (): FieldDraft => ({
   mapping: "NONE",
 });
 
-/** A lesson linked to a LESSON step, as the LEADER builder sees it (the
- *  checklist entry itself — not a member's per-lesson finish state, which is
+/** A lesson linked to a step, as the LEADER builder sees it (the checklist
+ *  entry itself — not a member's per-lesson finish state, which is
  *  MemberRoadmapView's concern). */
 interface StepLesson {
   id: string;
@@ -121,7 +130,10 @@ interface Step {
   dueDayOffset: number;
   startDayOffset: number | null;
   notifyTeamOnComplete: boolean;
-  /** LESSON steps only. Replaces the deprecated singular `lesson`. */
+  /** Replaces the deprecated singular `lesson`. Meaning depends on `kind`
+   *  (#79): on LESSON, the DERIVED completion source (all must be finished);
+   *  on TODO/MODULE, an OPTIONAL manual-completion prerequisite — linked
+   *  lessons gate the member's checkbox but never tick it for them. */
   lessons?: StepLesson[];
   module?: { id: string; title: string } | null;
   fields?: StepField[];
@@ -366,7 +378,9 @@ export default function RoadmapBuilderPage() {
       week: w,
       dueDayOffset: end - 1, // day 1 of the week = offset 0; end = the deadline
       ...(start < end ? { startDayOffset: start - 1 } : {}), // omit for a single day
-      ...(kind === "LESSON" ? { lessonIds } : {}),
+      // Lesson links are OPTIONAL on TODO/MODULE (#79) — only send them when
+      // the leader actually picked some, so a plain to-do stays lessonIds-free.
+      ...(lessonIds.length > 0 ? { lessonIds } : {}),
       ...(kind === "MODULE" ? { moduleId } : {}),
       notifyTeamOnComplete: notifyTeam,
     });
@@ -570,9 +584,17 @@ export default function RoadmapBuilderPage() {
             />
           </label>
         </div>
-        {kind === "LESSON" && (
+        {/* Shown for all three kinds (#79) — LESSON requires it (the
+            completion source); TODO/MODULE treat it as an OPTIONAL
+            prerequisite. The label copy differentiates the two meanings. */}
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-themed-muted">
+            {kind === "LESSON"
+              ? "Lessons — ALL must be finished to complete this step"
+              : "Linked lessons (optional) — must be finished before this step can be checked off"}
+          </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
-        )}
+        </div>
         {kind === "MODULE" && (
           <select
             value={moduleId}
@@ -972,7 +994,12 @@ function StepRow({
               })),
           }
         : {}),
-      ...(isLessonStep ? { lessonIds } : {}),
+      // Sent unconditionally now (#79) — every kind can carry lesson links, so
+      // (unlike the LESSON-only days) this can't be gated on `isLessonStep`
+      // any more: a TODO/MODULE leader who removes the LAST linked lesson
+      // must still have that reach the server as an explicit `lessonIds: []`
+      // full-replace, not a silently-omitted no-op.
+      lessonIds,
     });
     setEditing(false);
     onChange();
@@ -1044,14 +1071,18 @@ function StepRow({
           />
           Email the whole team when a member completes this step
         </label>
-        {isLessonStep && (
-          <div className="space-y-2 rounded-md border border-themed p-2">
-            <p className="text-xs font-medium text-themed-muted">
-              Linked lessons ({lessonIds.length}) — ALL must be finished to complete this step
-            </p>
-            <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
-          </div>
-        )}
+        {/* Shown for all three kinds now (#79). Copy differs by kind: LESSON
+            keeps its original "this IS how the step completes" wording;
+            TODO/MODULE get the prerequisite framing — linked lessons gate the
+            checkbox, they don't trip it. */}
+        <div className="space-y-2 rounded-md border border-themed p-2">
+          <p className="text-xs font-medium text-themed-muted">
+            {isLessonStep
+              ? `Linked lessons (${lessonIds.length}) — ALL must be finished to complete this step`
+              : `Linked lessons (${lessonIds.length}, optional) — must be finished before this step can be checked off`}
+          </p>
+          <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
+        </div>
         {supportsFields && (
           <div className="space-y-2 rounded-md border border-themed p-2">
             <p className="text-xs font-medium text-themed-muted">
@@ -1150,9 +1181,12 @@ function StepRow({
           ·{" "}
           {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
         </span>
-        {isLessonStep && (step.lessons?.length ?? 0) > 0 && (
+        {/* Not LESSON-gated any more (#79) — TODO/MODULE steps can carry
+            gating lessons too, and the leader needs to see that at a glance. */}
+        {(step.lessons?.length ?? 0) > 0 && (
           <span className="ml-2 text-xs text-themed-muted">
             · {step.lessons!.length} lesson{step.lessons!.length === 1 ? "" : "s"}
+            {!isLessonStep ? " required" : ""}
           </span>
         )}
         {step.fields && step.fields.length > 0 && (

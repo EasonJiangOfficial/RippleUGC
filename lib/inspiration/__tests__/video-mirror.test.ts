@@ -12,7 +12,7 @@
  * download leaves nothing behind in S3" true by construction rather than by
  * cleanup — there is no partial write to clean up because there is no write.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   mirrorVideoToStorage,
   mirrorTikTokVideoToStorage,
@@ -360,31 +360,55 @@ describe("isFinalMirrorAttempt", () => {
   });
 });
 
-// ─── TikTok (yt-dlp) mirror ─────────────────────────────────────────────────
+// ─── TikTok (RapidAPI resolve, then the shared direct-fetch mirror) ────────
 
 const TIKTOK_PAGE_URL = "https://www.tiktok.com/@creator/video/7123456789012345678";
+const RESOLVED_CDN_URL = "https://v16m.tiktokcdn-us.com/abc123/video.mp4";
+
+const ORIGINAL_RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
+beforeEach(() => {
+  process.env.RAPIDAPI_KEY = "test-rapidapi-key";
+});
+afterEach(() => {
+  if (ORIGINAL_RAPIDAPI_KEY === undefined) delete process.env.RAPIDAPI_KEY;
+  else process.env.RAPIDAPI_KEY = ORIGINAL_RAPIDAPI_KEY;
+});
 
 /**
- * The byte source is injected, so nothing here spawns yt-dlp. The property
- * under test is that a TikTok mirror is INDISTINGUISHABLE from an Instagram one
- * downstream: same key scheme, same upload call, same result shape.
+ * Both the RapidAPI resolve call and the byte fetch/upload are injected, so
+ * nothing here touches the network, spawns a subprocess, or writes to S3. The
+ * property under test is that a TikTok mirror is INDISTINGUISHABLE from an
+ * Instagram one downstream once `resolve` hands back a url: same key scheme,
+ * same upload call, same result shape — see {@link mirrorTikTokVideoToStorage}.
  */
-function tiktokDeps(download: unknown) {
-  const upload = vi.fn().mockResolvedValue(undefined);
-  return {
-    upload,
-    download: vi.fn(async () => download) as never,
-    logger: silentLogger,
-  };
+function tiktokDeps(overrides: {
+  resolve?: (postUrl: string, apiKey: string) => Promise<{ url: string; contentType: string } | null>;
+  mirrorDirect?: (
+    source: import("@/lib/inspiration/video-mirror").VideoMirrorSource,
+    id: string,
+    sourceUrl: string,
+  ) => Promise<VideoMirrorResult>;
+} = {}) {
+  const resolve = vi.fn(
+    overrides.resolve ??
+      (async () => ({ url: RESOLVED_CDN_URL, contentType: "video/mp4" })),
+  );
+  const mirrorDirect = vi.fn(
+    overrides.mirrorDirect ??
+      (async () =>
+        ({
+          status: "mirrored",
+          key: videoMirrorObjectKey("TREND_VIDEO", "vid-1", "video/mp4"),
+          bytes: 2_108_452,
+          contentType: "video/mp4",
+        }) as VideoMirrorResult),
+  );
+  return { resolve, mirrorDirect, logger: silentLogger };
 }
 
 describe("mirrorTikTokVideoToStorage", () => {
-  it("uploads the downloaded bytes under the EXISTING Instagram key scheme", async () => {
-    const d = tiktokDeps({
-      status: "downloaded",
-      buffer: Buffer.alloc(2_108_452),
-      contentType: "video/mp4",
-    });
+  it("resolves via RapidAPI, then uploads through the SAME direct-fetch mirror Instagram uses", async () => {
+    const d = tiktokDeps();
     const res = await mirrorTikTokVideoToStorage(
       "TREND_VIDEO",
       "vid-1",
@@ -403,16 +427,16 @@ describe("mirrorTikTokVideoToStorage", () => {
     expect(res.status === "mirrored" && res.key).toBe(
       videoMirrorObjectKey("TREND_VIDEO", "vid-1", "video/mp4"),
     );
-    expect(d.upload).toHaveBeenCalledTimes(1);
-    expect(d.upload).toHaveBeenCalledWith(
-      "inspiration/videos/TREND_VIDEO/vid-1.mp4",
-      expect.any(Buffer),
-      "video/mp4",
+    expect(d.resolve).toHaveBeenCalledWith(TIKTOK_PAGE_URL, "test-rapidapi-key");
+    expect(d.mirrorDirect).toHaveBeenCalledWith(
+      "TREND_VIDEO",
+      "vid-1",
+      RESOLVED_CDN_URL,
     );
   });
 
-  it("uploads NOTHING when the download failed", async () => {
-    const d = tiktokDeps({ status: "failed", reason: "too-large", detail: "999" });
+  it("never calls mirrorDirect when the RapidAPI resolve comes back empty", async () => {
+    const d = tiktokDeps({ resolve: async () => null });
     const res = await mirrorTikTokVideoToStorage(
       "TREND_VIDEO",
       "vid-1",
@@ -420,12 +444,35 @@ describe("mirrorTikTokVideoToStorage", () => {
       d,
     );
 
-    expect(res).toEqual({ status: "failed", reason: "too-large", detail: "999" });
-    expect(d.upload).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ status: "failed", reason: "fetch-failed" });
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
   });
 
-  it("propagates the terminal no-video-stream reason unchanged", async () => {
-    const d = tiktokDeps({ status: "failed", reason: "no-video-stream" });
+  it("never calls resolve or mirrorDirect when RAPIDAPI_KEY is not configured", async () => {
+    delete process.env.RAPIDAPI_KEY;
+    const d = tiktokDeps();
+
+    const res = await mirrorTikTokVideoToStorage(
+      "TREND_VIDEO",
+      "vid-1",
+      TIKTOK_PAGE_URL,
+      d,
+    );
+
+    expect(res).toMatchObject({ status: "failed", reason: "fetch-failed" });
+    expect(d.resolve).not.toHaveBeenCalled();
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
+  });
+
+  it("propagates whatever the direct-fetch mirror returns unchanged, including a failure", async () => {
+    const d = tiktokDeps({
+      mirrorDirect: async () => ({
+        status: "failed",
+        reason: "upload-failed",
+        detail: "S3 down",
+      }),
+    });
+
     const res = await mirrorTikTokVideoToStorage(
       "PUBLIC_CREATOR_VIDEO",
       "vid-9",
@@ -433,21 +480,17 @@ describe("mirrorTikTokVideoToStorage", () => {
       d,
     );
 
-    expect(res).toEqual({ status: "failed", reason: "no-video-stream" });
-    expect(d.upload).not.toHaveBeenCalled();
+    expect(res).toEqual({ status: "failed", reason: "upload-failed", detail: "S3 down" });
   });
 
-  it("reports an upload failure without throwing", async () => {
-    const d = tiktokDeps({
-      status: "downloaded",
-      buffer: Buffer.alloc(16),
-      contentType: "video/mp4",
-    });
-    d.upload.mockRejectedValueOnce(new Error("S3 down"));
+  it("never falls back to a second engine — there is no fallback to fall back to", async () => {
+    // The whole point of the owner ruling: a RapidAPI failure is the end of
+    // the road, not a signal to try something else. There is nothing in
+    // MirrorTikTokVideoDeps a caller could even inject as a second engine.
+    const d = tiktokDeps({ resolve: async () => null });
+    await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
 
-    await expect(
-      mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d),
-    ).resolves.toMatchObject({ status: "failed", reason: "upload-failed" });
+    expect(d.resolve).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -485,16 +528,13 @@ describe("isMirrorableTikTokPageUrl", () => {
 });
 
 describe("mirrorTikTokVideoToStorage — the pageUrl is re-validated at the point of use", () => {
-  it("refuses to spawn yt-dlp for an off-host pageUrl, and fails TERMINALLY", async () => {
+  it("refuses to resolve for an off-host pageUrl, and fails TERMINALLY", async () => {
     // The url crosses a Redis job payload between the route and here, and it
-    // is about to become an argument to a subprocess — a strictly higher-stakes
-    // sink than the `fetch()` the Instagram side re-validates for. A tampered
-    // or replayed job must not turn the worker into an arbitrary-URL downloader.
-    const d = tiktokDeps({
-      status: "downloaded",
-      buffer: Buffer.alloc(16),
-      contentType: "video/mp4",
-    });
+    // is about to become the `url` query param on a third-party resolver
+    // (tiktok-api23) — a strictly higher-stakes sink than the `fetch()` the
+    // Instagram side re-validates for. A tampered or replayed job must not
+    // turn RapidAPI into an arbitrary-page resolver on our dime.
+    const d = tiktokDeps();
 
     const res = await mirrorTikTokVideoToStorage(
       "TREND_VIDEO",
@@ -504,15 +544,15 @@ describe("mirrorTikTokVideoToStorage — the pageUrl is re-validated at the poin
     );
 
     expect(res).toMatchObject({ status: "failed", reason: "missing-source" });
-    expect(d.download).not.toHaveBeenCalled();
-    expect(d.upload).not.toHaveBeenCalled();
+    expect(d.resolve).not.toHaveBeenCalled();
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
     // Terminal, so BullMQ never retries a payload that cannot become valid.
     if (res.status !== "failed") throw new Error("unreachable");
     expect(isTerminalMirrorFailure(res.reason)).toBe(true);
   });
 
-  it("refuses a url that only LOOKS like an option, before it can reach the argv", async () => {
-    const d = tiktokDeps({ status: "failed", reason: "download-failed" });
+  it("refuses a url that only LOOKS like an option, before it can reach the query string", async () => {
+    const d = tiktokDeps();
 
     const res = await mirrorTikTokVideoToStorage(
       "PUBLIC_CREATOR_VIDEO",
@@ -522,35 +562,32 @@ describe("mirrorTikTokVideoToStorage — the pageUrl is re-validated at the poin
     );
 
     expect(res).toMatchObject({ status: "failed", reason: "missing-source" });
-    expect(d.download).not.toHaveBeenCalled();
+    expect(d.resolve).not.toHaveBeenCalled();
   });
 
-  it("lets a genuine TikTok url straight through", async () => {
-    const d = tiktokDeps({
-      status: "downloaded",
-      buffer: Buffer.alloc(32),
-      contentType: "video/mp4",
-    });
+  it("lets a genuine TikTok url straight through to resolve", async () => {
+    const d = tiktokDeps();
 
     const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
 
     expect(res).toMatchObject({ status: "mirrored" });
-    expect(d.download).toHaveBeenCalledTimes(1);
+    expect(d.resolve).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("isTerminalMirrorFailure", () => {
   it.each([
-    ["no-video-stream", true],
     ["missing-source", true],
-    // The one that matters: yt-dlp reports a deleted post and an IP-blocked one
-    // with the byte-identical message, so this can NEVER be terminal.
-    ["extract-failed", false],
-    ["timeout", false],
-    ["download-failed", false],
-    ["binary-missing", false],
-    ["too-large", false],
+    // Every RapidAPI/fetch failure is retryable on purpose — there is no
+    // positive signal (unlike the removed yt-dlp path's probe-based
+    // photo/slideshow detection) that would justify calling any of these
+    // permanent. A transient RapidAPI hiccup and a genuinely dead post look
+    // identical from here.
+    ["url-off-allowlist", false],
     ["upstream-error", false],
+    ["non-video-content-type", false],
+    ["empty-body", false],
+    ["too-large", false],
     ["fetch-failed", false],
     ["upload-failed", false],
   ] as const)("%s → terminal=%s", (reason, expected) => {
@@ -675,17 +712,18 @@ describe("runVideoMirrorJob — retry posture", () => {
     strategy: "yt-dlp",
   } as const;
 
-  it("does NOT throw on a photo post, and arms the cooldown exactly once", async () => {
+  it("does NOT throw on a terminal missing-source result, and arms the cooldown exactly once", async () => {
     // Throwing would burn both BullMQ attempts and raise a WORKER_JOB_FAILED
-    // alert for a post that is simply not a video. It is not an incident.
-    const d = jobDeps({ status: "failed", reason: "no-video-stream" });
+    // alert for a malformed payload that can never become well-formed. It is
+    // not an incident.
+    const d = jobDeps({ status: "failed", reason: "missing-source", detail: "no pageUrl" });
     const out = await runVideoMirrorJob(
       TIKTOK_JOB,
       { attemptsMade: 0, configuredAttempts: 2 },
       d,
     );
 
-    expect(out).toEqual({ status: "skipped", reason: "no-video-stream" });
+    expect(out).toEqual({ status: "skipped", reason: "missing-source" });
     expect(d.db.trendVideo.update).toHaveBeenCalledTimes(1);
     expect(d.db.trendVideo.update).toHaveBeenCalledWith({
       where: { id: "vid-1" },
@@ -693,16 +731,18 @@ describe("runVideoMirrorJob — retry posture", () => {
     });
   });
 
-  it("DOES throw on extract-failed so BullMQ retries the ambiguous case", async () => {
-    const d = jobDeps({ status: "failed", reason: "extract-failed", detail: "IP blocked" });
+  it("DOES throw on fetch-failed so BullMQ retries the ambiguous RapidAPI case", async () => {
+    // A RapidAPI resolve failure and a genuinely dead post are indistinguishable
+    // from here — see isTerminalMirrorFailure's doc comment — so this must retry.
+    const d = jobDeps({ status: "failed", reason: "fetch-failed", detail: "rapidapi timeout" });
 
     await expect(
       runVideoMirrorJob(TIKTOK_JOB, { attemptsMade: 0, configuredAttempts: 2 }, d),
-    ).rejects.toThrow(/extract-failed/);
+    ).rejects.toThrow(/fetch-failed/);
   });
 
   it("does not arm the cooldown on a non-final ambiguous attempt", async () => {
-    const d = jobDeps({ status: "failed", reason: "extract-failed" });
+    const d = jobDeps({ status: "failed", reason: "fetch-failed" });
 
     await expect(
       runVideoMirrorJob(TIKTOK_JOB, { attemptsMade: 0, configuredAttempts: 2 }, d),
@@ -711,7 +751,7 @@ describe("runVideoMirrorJob — retry posture", () => {
   });
 
   it("arms the cooldown on the FINAL ambiguous attempt, then still throws", async () => {
-    const d = jobDeps({ status: "failed", reason: "extract-failed" });
+    const d = jobDeps({ status: "failed", reason: "fetch-failed" });
 
     await expect(
       runVideoMirrorJob(TIKTOK_JOB, { attemptsMade: 1, configuredAttempts: 2 }, d),

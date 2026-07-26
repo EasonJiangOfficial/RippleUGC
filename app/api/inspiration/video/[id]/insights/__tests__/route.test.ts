@@ -53,8 +53,8 @@ describe("GET /api/inspiration/video/[id]/insights — auth + input gating", () 
     expect(getVideoInsightsMock).not.toHaveBeenCalled();
   });
 
-  it("400s on an invalid source (e.g. TREND_VIDEO — not reachable through this panel)", async () => {
-    const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
+  it("400s on a garbage source string", async () => {
+    const res = await GET(makeReq("v1", "source=NOT_A_REAL_SOURCE"), ctx("v1"));
     expect(res.status).toBe(400);
     expect(getVideoInsightsMock).not.toHaveBeenCalled();
   });
@@ -120,5 +120,25 @@ describe("GET /api/inspiration/video/[id]/insights — happy path", () => {
       "fx1",
       "TRENDING_FORMAT_EXAMPLE",
     );
+  });
+
+  it("dispatches TREND_VIDEO through correctly — the source AddToPlannerSlideout's Trending Now items use", async () => {
+    getVideoInsightsMock.mockResolvedValue({
+      viewCount: 1,
+      likeCount: null,
+      commentCount: null,
+      viewsPerHour: null,
+      engagementRate: null,
+      rank: null,
+      caption: null,
+      hashtags: [],
+      postedAt: null,
+      creatorHandle: null,
+      followerCount: null,
+      transcript: null,
+    });
+    const res = await GET(makeReq("t1", "source=TREND_VIDEO"), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(getVideoInsightsMock).toHaveBeenCalledWith("t1", "TREND_VIDEO");
   });
 });

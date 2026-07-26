@@ -257,12 +257,30 @@ export interface VaWarmupReminderJobData {
   kind: VaWarmupReminderKind;
 }
 
-/** Deterministic jobId — one pre + one post reminder per post. */
+/**
+ * Deterministic jobId — one pre + one post reminder per post.
+ *
+ * SEPARATOR IS `-`, NOT `:`, AND THAT IS LOAD-BEARING. BullMQ 5.58.7 added
+ * custom-jobId validation (`classes/job.js`): an id may contain ZERO colons,
+ * or EXACTLY TWO (a carve-out for legacy repeatable ids). Anything else
+ * throws `Custom Id cannot contain :`. This helper used to return
+ * `ultra-va-warmup-<kind>:<postId>` — one colon — so every enqueue in
+ * lib/va/warmup-reminder.ts threw from the moment the 5.34 → 5.81 bump
+ * landed, and VA warmup reminders silently stopped scheduling. The unit
+ * suite mocks bullmq wholesale, so nothing caught it; a real-Redis test did
+ * (integration/bullmq-jobid-validation.redis.test.ts).
+ *
+ * `cancelVaWarmupReminders` looks jobs up through this SAME helper, so both
+ * sides move together. No migration was needed: the enqueue had been
+ * throwing, so no jobs exist under the old id.
+ *
+ * Do not reintroduce a colon here.
+ */
 export function vaWarmupReminderJobId(
   postId: string,
   kind: VaWarmupReminderKind,
 ): string {
-  return `ultra-va-warmup-${kind}:${postId}`;
+  return `ultra-va-warmup-${kind}-${postId}`;
 }
 // ─── Stripe Connect payout queue ────────────────────────────────────────────
 
@@ -693,16 +711,18 @@ export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
 });
 
 /**
- * One mirror job. Carries a STRATEGY because the two platforms need
- * fundamentally different byte sources:
+ * One mirror job. Carries a STRATEGY because the two platforms hand the
+ * worker a different kind of url:
  *
  *   - **Instagram** (`direct-fetch`) hands over a CDN URL the route just
  *     resolved and verified as alive; the worker simply GETs it.
- *   - **TikTok** (`yt-dlp`) hands over the post PAGE url instead, because
- *     TikTok's resolved play address returns HTTP 403 / `text/html` to anyone
- *     but yt-dlp's own session — there is no URL we are allowed to fetch, so
- *     the subprocess has to download the bytes itself. See
- *     lib/inspiration/tiktok-video-source.ts.
+ *   - **TikTok** (`yt-dlp` — the wire value is a legacy name kept for
+ *     backward compatibility with in-flight jobs; nothing downstream spawns
+ *     yt-dlp any more) hands over the post PAGE url instead. The worker
+ *     resolves a directly-fetchable CDN url via tiktok-api23's RapidAPI
+ *     `/api/download/video` endpoint (no proxy, no subprocess — see
+ *     lib/inspiration/video-mirror.ts#mirrorTikTokVideoToStorage), then GETs
+ *     it exactly like the Instagram path above.
  *
  * `strategy` is OPTIONAL and absence means `"direct-fetch"`. That is not
  * cosmetic: jobs enqueued before this field existed are still sitting in Redis,
@@ -727,8 +747,9 @@ export interface VideoMirrorJobData {
   readonly sourceUrl?: string;
   /**
    * Platform PAGE url (e.g. https://www.tiktok.com/@u/video/123). Present iff
-   * strategy is "yt-dlp". Never fetched directly — handed to yt-dlp as the
-   * extraction target.
+   * strategy is "yt-dlp". Never fetched directly — handed to tiktok-api23's
+   * RapidAPI resolve endpoint as the `url` query param, which returns a
+   * directly-fetchable CDN url in response.
    */
   readonly pageUrl?: string;
   /** Absent === "direct-fetch" (backward compatible with jobs already in Redis). */

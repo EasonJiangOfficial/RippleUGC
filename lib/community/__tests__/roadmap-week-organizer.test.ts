@@ -37,7 +37,7 @@ describe("getMemberRoadmapView — week-aware due dates + week titles", () => {
         startDayOffset: null, // single day
         dueDayOffset: 2, // Week 2, day 3
         progress: [],
-        lesson: null, lessons: [],
+        lessons: [],
         fields: [],
       },
     ]);
@@ -66,7 +66,7 @@ describe("getMemberRoadmapView — week-aware due dates + week titles", () => {
         startDayOffset: 0, // Week 2 day 1
         dueDayOffset: 2, // …through Week 2 day 3
         progress: [],
-        lesson: null, lessons: [],
+        lessons: [],
         fields: [],
       },
     ]);
@@ -121,7 +121,7 @@ describe("getMemberRoadmapView — roadmapEnabled master toggle (Settings → Fe
         startDayOffset: null,
         dueDayOffset: 0,
         progress: [],
-        lesson: null, lessons: [],
+        lessons: [],
         fields: [],
       },
     ]);

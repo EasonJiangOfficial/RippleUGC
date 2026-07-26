@@ -6,10 +6,23 @@
  *
  * A LESSON step must reference AT LEAST ONE lesson owned by this community (the
  * owner asked, 2026-07-24, to be able to require several lessons on one step);
- * a MODULE step must reference a whole course module owned by this community; a
- * TODO step carries neither. Links are IDOR-guarded (must belong to the acting
- * org's own course) AND content-guarded (D8: an EMPTY lesson can't be linked —
- * it isn't member-visible, so the step could never be completed).
+ * a MODULE step must reference a whole course module owned by this community.
+ *
+ * Lesson links on TODO/MODULE (owner, 2026-07-25, #79): OPTIONAL on both kinds.
+ * Unlike a LESSON step (completion DERIVED from finishing every linked lesson),
+ * a TODO/MODULE step's completion stays MANUAL — the member ticks it (and
+ * submits any `fields`) themselves. Linked lessons there are a gating
+ * PREREQUISITE, not the completion trigger: the check route (see
+ * app/api/community/roadmap/steps/[id]/check/route.ts) refuses the tick until
+ * every one is finished, but finishing the last one never auto-completes the
+ * step — that auto-complete machinery (recomputeStepsForAllMembers /
+ * recomputeLessonStepsForMember in lib/community/roadmap.ts) stays scoped to
+ * kind=LESSON on purpose.
+ *
+ * Links are IDOR-guarded (must belong to the acting org's own course) AND
+ * content-guarded (D8: an EMPTY lesson can't be linked — it isn't
+ * member-visible, so the step could never be completed) — for ANY kind that
+ * supplies lessonIds, not just LESSON.
  *
  * Legacy `lessonId` (singular) is still accepted and normalised into a
  * one-element `lessonIds`, so a not-yet-updated builder keeps working.
@@ -44,8 +57,11 @@ const schema = z
     startDayOffset: z.number().int().min(0).max(6).optional(),
     // DEPRECATED single link — normalised into `lessonIds` below.
     lessonId: z.string().optional(),
-    // The lessons a LESSON step requires. ALL of them must be finished before
-    // the step completes. Capped to keep one step's checklist sane.
+    // The lessons this step links. On a LESSON step, ALL of them must be
+    // finished before the step completes (DERIVED). On a TODO/MODULE step,
+    // they're an OPTIONAL manual-completion prerequisite — finishing all of
+    // them unlocks the checkbox but never ticks it for the member. Capped to
+    // keep one step's checklist sane.
     lessonIds: z.array(z.string().min(1)).max(50).optional(),
     moduleId: z.string().optional(),
     // When true, completing this step notifies the whole community team.
@@ -70,15 +86,13 @@ const schema = z
   .refine((d) => !(d.kind === "LESSON" && d.fields && d.fields.length > 0), {
     message: "Lesson steps can't have input fields",
     path: ["fields"],
-  })
-  // Lesson links on a TODO/MODULE step used to be dropped silently here while
-  // the PATCH route 400'd the identical input. Same input, same answer.
-  .refine(
-    (d) =>
-      d.kind === "LESSON" ||
-      !((d.lessonIds && d.lessonIds.length > 0) || d.lessonId),
-    { message: "Only lesson steps can link lessons", path: ["lessonIds"] },
-  );
+  });
+// Lesson links on a TODO/MODULE step used to be dropped SILENTLY here while
+// the PATCH route 400'd the identical input — same input, different answers.
+// Owner 2026-07-25 (#79): that inconsistency is now resolved by ALLOWING the
+// link on every kind (not by re-adding a matching rejection), so there is
+// nothing left to drop, silently or otherwise. See the module docblock above
+// for the full TODO/MODULE-as-prerequisite semantics.
 
 async function postHandler(req: NextRequest) {
   const { orgId, roadmapEnabled, error } = await requireOrgLeader();
@@ -114,10 +128,11 @@ async function postHandler(req: NextRequest) {
     ...new Set(lessonIds && lessonIds.length > 0 ? lessonIds : lessonId ? [lessonId] : []),
   ];
 
-  // A LESSON step's lessons / a MODULE step's module must belong to THIS
-  // community (IDOR guard — a leader can never attach another org's content);
-  // a TODO links neither.
-  if (kind === "LESSON") {
+  // Any linked lessons (LESSON, or now optionally TODO/MODULE) / a MODULE
+  // step's module must belong to THIS community (IDOR guard — a leader can
+  // never attach another org's content). These two checks are independent —
+  // a MODULE step can trip BOTH if it supplies its own lessonIds too.
+  if (requestedLessonIds.length > 0) {
     // ONE query does both guards. A cross-tenant id and an empty lesson are
     // rejected identically, so this can't be used to probe which lesson ids
     // exist in another community.
@@ -131,7 +146,8 @@ async function postHandler(req: NextRequest) {
         { status: 404 },
       );
     }
-  } else if (kind === "MODULE") {
+  }
+  if (kind === "MODULE") {
     if (!(await findOwnedModule(orgId!, moduleId!))) {
       return NextResponse.json({ error: "Module not found" }, { status: 404 });
     }
@@ -148,17 +164,17 @@ async function postHandler(req: NextRequest) {
       dueDayOffset,
       // null for a single-day step (start absent or == end).
       startDayOffset: canonicalStartOffset(startDayOffset, dueDayOffset),
-      // `lessonId` is DEPRECATED and deliberately never written — the join
-      // table below is the only link the app reads. The column stays in the
-      // schema purely so a rolled-back deployment still compiles its own reads.
-      lessonId: null,
+      // The deprecated `lessonId` scalar column was dropped (#71 PR 1/2) — the
+      // join table below is the only link the app reads or writes.
       moduleId: kind === "MODULE" ? moduleId! : null,
       notifyTeamOnComplete,
       sortOrder: await nextStepSortOrder(roadmap.id),
-      // Created nested so the step and its required lessons land atomically —
-      // a step that committed without its links would silently become a
-      // manually-checkable zero-lesson step.
-      ...(kind === "LESSON" && requestedLessonIds.length > 0
+      // Created nested so the step and its linked lessons land atomically — a
+      // step that committed without its links would silently become a
+      // manually-checkable zero-lesson step (LESSON) or lose its prerequisite
+      // (TODO/MODULE). Not kind-gated any more: any kind may supply
+      // requestedLessonIds (#79).
+      ...(requestedLessonIds.length > 0
         ? {
             lessons: {
               create: requestedLessonIds.map((id, i) => ({ lessonId: id, sortOrder: i })),
@@ -188,13 +204,20 @@ async function postHandler(req: NextRequest) {
     },
   });
 
-  // A brand-new step can be born ALREADY SATISFIED, and this is the normal
-  // workflow rather than an edge case: members work through the published course
-  // first, and the leader builds the roadmap around it afterwards. Without this
-  // recompute the step shows "1 of 1" with completedAt null forever — pressing
-  // Finish again returns early (the lesson is already finished), a manual tick
-  // 409s, and a no-op PATCH reconciles nothing.
-  if (kind === "LESSON" && requestedLessonIds.length > 0) {
+  // A brand-new LESSON step can be born ALREADY SATISFIED, and this is the
+  // normal workflow rather than an edge case: members work through the
+  // published course first, and the leader builds the roadmap around it
+  // afterwards. Without this recompute the step shows "1 of 1" with
+  // completedAt null forever — pressing Finish again returns early (the
+  // lesson is already finished), a manual tick 409s, and a no-op PATCH
+  // reconciles nothing.
+  //
+  // Not kind-gated here any more (#79) — `recomputeStepsForAllMembers` itself
+  // stays hard-scoped to `where: { kind: "LESSON" }` (see its own comment in
+  // lib/community/roadmap.ts), so calling it for a brand-new TODO/MODULE step
+  // is simply a no-op: those steps' completion is manual and must NEVER be
+  // driven by finishing a linked lesson.
+  if (requestedLessonIds.length > 0) {
     await recomputeStepsForAllMembers([step.id]);
   }
 

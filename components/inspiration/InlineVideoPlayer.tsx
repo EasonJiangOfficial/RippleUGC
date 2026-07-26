@@ -126,10 +126,24 @@ function isPermanentlyUnsupported(state: ProbeState | null, reason: string | und
 
 /** Terminal (failed/unsupported) state copy — one honest, state-specific
  *  message per reason. TikTok must NEVER again show the old blanket
- *  "TikTok playback isn't available on RippleUGC yet." dead end. */
+ *  "TikTok playback isn't available on RippleUGC yet." dead end.
+ *
+ *  `tiktok-mirror-failed` NEVER asserts deletion. The play route reports it
+ *  once `shouldEnqueueVideoMirror` sees a prior mirror attempt failed and the
+ *  24h cooldown (`MIRROR_FAILURE_COOLDOWN_MS`) hasn't elapsed yet — it does
+ *  NOT distinguish which of `VideoMirrorFailureReason`
+ *  (lib/inspiration/video-mirror.ts) caused that attempt to fail. As of
+ *  2026-07-25 TikTok mirroring is RapidAPI-only (an owner ruling removed the
+ *  yt-dlp fallback and the "deleted post vs IP block" extractor-message
+ *  ambiguity that used to live behind it): the real causes today are a
+ *  tiktok-api23 resolve failure (post gone, RapidAPI error, budget
+ *  exhausted — see `resolveTikTokPlayableUrl`) or the resolved CDN fetch/
+ *  upload itself failing. None of that is a safe basis for "deleted or made
+ *  private", so this copy never claims it. Asserting deletion here was
+ *  flatly wrong for the most common real failure and is never repeated. */
 function unavailableMessage(platform: string, reason: string | undefined): string {
   if (reason === "tiktok-mirror-failed") {
-    return "This TikTok couldn't be downloaded — it may have been deleted or made private.";
+    return "This TikTok couldn't be downloaded right now. It may be temporary — try again in a bit.";
   }
   if (reason === "preparing-timeout") {
     return "Still preparing this video. Check back in a minute.";
