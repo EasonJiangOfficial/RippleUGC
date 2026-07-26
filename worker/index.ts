@@ -140,6 +140,10 @@ import {
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
+  runWiseTrackPayoutsSweeps,
+  runWiseStrandRecoverySweeps,
+} from "@/lib/payout/wise-reconcile";
+import {
   recoverOverdueScheduledPosts,
   reEnqueueScheduledPublish,
   EARLY_REENQUEUE_BUFFER_MS,
@@ -2202,18 +2206,26 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
         case "batch":
           await runWiseBatchPayout({ payCycleId: job.data.payCycleId });
           break;
-        // Wise-launch integration: the hourly reconcile sweeps (payout-tracking +
-        // CONFIRMED-reversal backstop under `track-payouts`; PENDING/SENT-null-id
-        // strand observers under `strand-recovery`) were removed with the C1
-        // batch-core rewrite. Their cursor-based replacements are Phase F
-        // (WiseReconciliationCursor) and are not yet implemented. Until F1 ships,
-        // these reconcile ticks are an explicit no-op: they were passive observers
-        // that never mutated money, so skipping them is fail-safe — transfers still
-        // settle and the hardened webhook still drives payment state. The job kinds
-        // and repeatable schedule are intentionally kept so F1 can wire the new
-        // cursor sweeps back onto these same ticks.
+        // Phase F cursor sweeps (lib/payout/wise-reconcile.ts), wired onto the same
+        // hourly ticks the cron enqueues.
+        //
+        // These were previously an explicit `break;` no-op whose comment said the
+        // cursor replacements were "not yet implemented" and that skipping them was
+        // fail-safe because "the hardened webhook still drives payment state". Both
+        // claims were wrong: the sweeps HAD been implemented (and tested), and a Wise
+        // transfer that was created but never FUNDED emits NO webhook at all — so the
+        // rows the manual + batch lanes deliberately leave SENT for reconciliation had
+        // nothing whatsoever reconciling them.
+        //
+        // track-payouts: confirm/fail SENT rows against the real Wise state, alert on
+        // poll failures and on rows stuck non-terminal past 6h (the created-but-unfunded
+        // case, which needs MANUAL reconciliation — the sweep never guesses money state).
+        // strand-recovery: alert-only observers for never-dispatched and null-id rows.
         case "track-payouts":
+          await runWiseTrackPayoutsSweeps();
+          break;
         case "strand-recovery":
+          await runWiseStrandRecoverySweeps();
           break;
       }
     },

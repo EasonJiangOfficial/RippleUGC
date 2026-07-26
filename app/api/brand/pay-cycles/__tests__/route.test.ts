@@ -406,3 +406,168 @@ describe("GET /api/brand/pay-cycles enrichment", () => {
     );
   });
 });
+
+/**
+ * Unfunded Wise transfers must never read as PAID.
+ *
+ * Two Wise paths deliberately leave a Payment row SENT with NO money moved (the
+ * emergency stop flipping OFF between transfer-create and fund; an AMBIGUOUS fund
+ * outcome), because a transfer exists at Wise and guessing FAILED could double-send.
+ * Reading only Payment.status showed the brand a green "Paid" badge AND silently
+ * removed the amount from what they are owed, for money that provably never moved.
+ */
+describe("GET /api/brand/pay-cycles — unfunded Wise transfers are not PAID", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    mocks.prisma.payCycleMaturityPayment.findMany.mockResolvedValue([]);
+  });
+
+  /** One CLOSED cycle, one $100 entry for `creator-1`. */
+  function seedSingleEntryCycle() {
+    mocks.prisma.payCycle.findMany.mockResolvedValue([
+      {
+        id: "cycle-1",
+        campaignId: "camp-1",
+        brandId: "brand-1",
+        frequency: "MONTHLY",
+        status: "CLOSED",
+        totalAmount: 100,
+        entries: [
+          {
+            id: "e1",
+            creatorId: "creator-1",
+            videoCount: 1,
+            totalViews: 1000,
+            basePay: 100,
+            bonusPay: 0,
+            totalPay: 100,
+            creator: { name: "Cara", image: null },
+          },
+        ],
+      },
+    ]);
+  }
+
+  /** GET the single cycle and return its entry payoutStatus + totalOwed. */
+  async function readSingleCycle() {
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    return {
+      payoutStatus: body[0].entries[0].payoutStatus as string,
+      totalOwed: body[0].totalOwed as number,
+    };
+  }
+
+  it("haltedBeforeFund (SENT + HALTED_BEFORE_FUND) is PROCESSING and STILL owed", async () => {
+    seedBrand("brand-1");
+    seedSingleEntryCycle();
+    // The emergency stop flipped OFF between transfer-create and fund: the transfer
+    // exists at Wise UNFUNDED and the row was left SENT for reconciliation.
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        payCycleId: "cycle-1",
+        creatorId: "creator-1",
+        status: "SENT",
+        transaction: { providerStatus: "HALTED_BEFORE_FUND" },
+      },
+    ]);
+
+    const { payoutStatus, totalOwed } = await readSingleCycle();
+    expect(payoutStatus).toBe("PROCESSING");
+    expect(payoutStatus).not.toBe("PAID");
+    // The money never moved — the brand still owes it.
+    expect(totalOwed).toBe(100);
+  });
+
+  it("AMBIGUOUS funding (SENT + FUNDING_INDETERMINATE) is PROCESSING and STILL owed", async () => {
+    seedBrand("brand-1");
+    seedSingleEntryCycle();
+    // A network error/timeout after transfer-create: we cannot confirm Wise moved
+    // the money, so the row was left SENT rather than guessed FAILED.
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        payCycleId: "cycle-1",
+        creatorId: "creator-1",
+        status: "SENT",
+        transaction: { providerStatus: "FUNDING_INDETERMINATE" },
+      },
+    ]);
+
+    const { payoutStatus, totalOwed } = await readSingleCycle();
+    expect(payoutStatus).toBe("PROCESSING");
+    expect(payoutStatus).not.toBe("PAID");
+    expect(totalOwed).toBe(100);
+  });
+
+  it("REGRESSION: a normal successful send (SENT + SENT) is still PAID and NOT owed", async () => {
+    seedBrand("brand-1");
+    seedSingleEntryCycle();
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        payCycleId: "cycle-1",
+        creatorId: "creator-1",
+        status: "SENT",
+        transaction: { providerStatus: "SENT" },
+      },
+    ]);
+
+    const { payoutStatus, totalOwed } = await readSingleCycle();
+    expect(payoutStatus).toBe("PAID");
+    expect(totalOwed).toBe(0);
+  });
+
+  it("REGRESSION: a settled row with NO provider transaction is still PAID (legacy rows)", async () => {
+    seedBrand("brand-1");
+    seedSingleEntryCycle();
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        payCycleId: "cycle-1",
+        creatorId: "creator-1",
+        status: "SENT",
+        transaction: null,
+      },
+    ]);
+
+    const { payoutStatus, totalOwed } = await readSingleCycle();
+    expect(payoutStatus).toBe("PAID");
+    expect(totalOwed).toBe(0);
+  });
+
+  it("REGRESSION: the escrow lane's terminal CREATED marker stays PAID", async () => {
+    seedBrand("brand-1");
+    seedSingleEntryCycle();
+    // lib/escrow/disburse.ts writes providerStatus "CREATED" as its TERMINAL success
+    // marker for Connect/Wise/PayPal sends — it must NOT be read as "unfunded".
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        payCycleId: "cycle-1",
+        creatorId: "creator-1",
+        status: "SENT",
+        transaction: { providerStatus: "CREATED" },
+      },
+    ]);
+
+    const { payoutStatus, totalOwed } = await readSingleCycle();
+    expect(payoutStatus).toBe("PAID");
+    expect(totalOwed).toBe(0);
+  });
+
+  it("selects the provider transaction so the funded/unfunded split is derivable", async () => {
+    seedBrand("brand-1");
+    seedSingleEntryCycle();
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+
+    await GET(req());
+
+    expect(mocks.prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          transaction: { select: { providerStatus: true } },
+        }),
+      }),
+    );
+  });
+});

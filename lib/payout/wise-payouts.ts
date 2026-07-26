@@ -1098,8 +1098,9 @@ export async function getWiseTransferStatus(
   transferId: number,
 ): Promise<{ status: string } | null> {
   // Codex G7(F13): READ-ONLY — poll even a soft-disconnected (but credentialed)
-  // integration so the hourly reconciler + the 6h stuck alert survive a
-  // disconnect. This is the ONLY caller allowed to read a DISCONNECTED integration.
+  // integration so the hourly reconciler + its 6h stuck alert
+  // (lib/payout/wise-reconcile.ts) survive a disconnect. This is the ONLY caller
+  // allowed to read a DISCONNECTED integration.
   const loaded = await loadWiseIntegration(brandId, {
     allowDisconnectedReadOnly: true,
   });
