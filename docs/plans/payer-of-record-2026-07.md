@@ -36,7 +36,7 @@ Refrain Order against **Fiverr** (2018/2019) for receiving escrows without a lic
 commingled, and calls the product "escrow" in its own code. **§2.2 and §5.8 — take that to
 regulatory counsel before anything else.**
 
-**Sources cited: 64 distinct URLs** (listed in the Appendix), 24 of which I fetched and read
+**Sources cited: 64 distinct URLs** (listed in the Appendix), 26 of which I fetched and read
 directly. Every external claim carries one. Claims I could not verify from a primary source
 are marked **UNVERIFIED** inline.
 
@@ -46,7 +46,15 @@ are marked **UNVERIFIED** inline.
 
 ### 1.1 Terms §7.4, verbatim
 
-§7.4 lives in **`app/terms/page.tsx:156-178`** — it is JSX in the marketing Terms page,
+> **⚠️ HISTORICAL as of 2026-07-26.** The text quoted below was **replaced** in commit
+> `55cc612d` (PR #1075) — the same change that landed this document. The current §7.4 lives
+> at `app/terms/page.tsx:157-215`, describes the two rails separately, and openly discloses
+> that prefunded funds are pooled, uninsured, and leave the brand an unsecured creditor.
+> **This subsection and the §1.8 table below record what prompted the research, not the live
+> product.** The replacement was drafted by engineering and still needs counsel review
+> (§5.13).
+
+§7.4 lived at **`app/terms/page.tsx:156-178`** — it is JSX in the marketing Terms page,
 not an `.md`/`.mdx` file. Quoted verbatim (HTML entities resolved, JSX markup stripped):
 
 > ### 7.4 Creator Payouts & Brand Responsibility
@@ -310,15 +318,79 @@ W-9s ([Fiverr: W-9 collection](https://help.fiverr.com/hc/en-us/articles/3600111
 
 **The finding that matters most in this entire document:**
 
-> **✅ VERIFIED FIRST-HAND — California's financial regulator ordered Fiverr to stop
-> operating an unlicensed escrow.** The DFPI enforcement register lists, against
-> respondents **"Fiverr.com, Fiverr International Ltd."**: a **Desist and Refrain Order
-> dated 06/12/2018** and a **Stipulation to Desist and Refrain Order dated 04/16/2019**.
+> **✅ VERIFIED FIRST-HAND, FROM THE PRIMARY DOCUMENTS — California's financial regulator
+> ordered Fiverr to stop operating an unlicensed escrow.** The DFPI enforcement register
+> lists, against respondents **"Fiverr.com, Fiverr International Ltd."**: a **Desist and
+> Refrain Order dated 06/12/2018** and a **Stipulation to Desist and Refrain Order dated
+> 04/16/2019**.
 > ([DFPI enforcement action: Fiverr International Ltd.](https://dfpi.ca.gov/enforcement_action/fiverr-international-ltd/))
-> The stated grounds — per search retrieval of the order PDFs, which returned unparseable
-> binary on direct fetch and are therefore **UNVERIFIED as to exact wording** — were
-> *"engaging in the business of receiving escrows for deposit or delivery without first
-> obtaining a license"* under **Cal. Financial Code §17416**.
+> **Both order PDFs were subsequently downloaded and their full text extracted locally
+> (2026-07-26); the summary below is read directly from them, not from a search index.**
+
+**⚠️ CORRECTION to this document's earlier guess.** The statute this document originally
+attributed to the violation — **Cal. Fin. Code §17416** — is cited in the order, but it is
+the Commissioner's *ordering authority*, not the charge. Both sections appear and they do
+different work:
+
+- **The violation is Cal. Fin. Code §17200** — engaging in business as an escrow agent
+  without a licence. The order is captioned *"(Violation of Financial Code section
+  17200)"*, and the operative finding is that the Commissioner *"has not issued a license
+  to either Fiverr or Fiverr International to conduct business as an escrow agent, as
+  required under Financial Code section 17200."*
+- **§17416 is the remedy provision:** *"Pursuant to Financial Code section 17416,
+  Fiverr.com and Fiverr International Ltd. are ordered to desist and refrain from engaging
+  in the business of receiving escrows for deposit or delivery without first obtaining a
+  license from the Commissioner of Business Oversight."*
+
+**What Fiverr was found to be doing** (order ¶4). The finding rests on four terms quoted
+verbatim from Fiverr's own website, and on nothing else:
+
+1. *"Buyers pay Fiverr in advance to create an order"*;
+2. *"Users may not offer or accept payments using any method other than placing an order
+   through Fiverr.com"*;
+3. *"Once the order is created and started, sellers must fulfill their orders and deliver
+   completed files and/or proof of work through the Fiverr.com website"*; and
+4. *"Once work is delivered, the buyer has three days to respond and post a review (or 14
+   days for gigs with shipping). If no response is provided within the response time, the
+   order will be considered completed,"* whereupon the seller may withdraw the buyer's
+   deposited funds.
+
+> **The single most useful fact in the whole order: there is no finding about how Fiverr
+> actually held the money.** No mention of commingling, segregation, trust accounts,
+> banking arrangements, fees, transaction volume, or California user counts. The
+> Commissioner read the published terms of service and concluded from the *structure they
+> described* that Fiverr was *"engage[d] in the business of an escrow agent over the
+> Internet."* **The trigger was the arrangement as advertised, not the treasury
+> mechanics.** That is bad news for any "but our funds handling is different" argument.
+
+**The 2019 Stipulation — remedy.** **No monetary penalty.** No fine, restitution, or
+disgorgement appears anywhere in the document. The remedy was that Fiverr **stipulated to
+the finality of the 2018 Order** and waived its right to an administrative hearing under
+the Escrow Law (Fin. Code §§ 17000 et seq.), plus reconsideration and appeal. Timeline:
+served 2018-07-30; Fiverr filed a written request to contest 2018-08-29; settled for
+*"judicial economy and expediency, to avoid the expense of a hearing."* The resolution is
+full and final **except** as to facts not then known to the Commissioner or knowingly
+concealed, or a failure to abide by the terms — and it expressly does not limit the
+Commissioner from assisting any other city, county, state or federal agency in a
+prosecution on the same activities. Signed by Fiverr's CEO 2019-04-11 and the Commissioner
+2019-04-16; Fiverr was represented by Paul Hastings LLP.
+
+**Element-by-element against Ripple** (engineering comparison, *not* a legal conclusion —
+§5.8 still governs):
+
+| DFPI order element | Ripple |
+|---|---|
+| Buyer pays the platform in advance to create an order | **Same**, and arguably stronger — $50 minimum pre-funding (`lib/escrow/deposits.ts:136`) plus a standing auto-debit authorization (`components/brand/EscrowAutoTopupCard.tsx`) |
+| Users may not pay by any other method | **Weaker for Ripple.** The legacy brand-credentialed rail still exists (§1.7), so on-platform payment is not exclusive — though it is for a brand using escrow |
+| Work delivered through the platform | **Same** |
+| Release on delivery / acceptance timer | **Different mechanism, same substance.** Ripple holds until pay-cycle close and payment approval (`lib/escrow/disburse.ts:620-624`, `lib/escrow/proposal.ts:295`); there is no auto-accept countdown |
+| No licence issued | **Same** — unlicensed in every state |
+
+**Four of five elements match.** The one that does not is payment exclusivity. Ripple also
+carries three facts the DFPI order never had to reach: it calls the product "escrow" in
+code, UI and published Terms; its Terms now affirmatively disclose pooling and unsecured-
+creditor status (candid, but also a written admission of receipt and holding); and it
+deducts a fee from each deposit (`lib/escrow/deposits.ts:142-159`).
 
 **Why this is the most important comparison in §2:** Ripple today receives brand deposits
 for deposit and later delivery to creators, holds them in its own accounts, and holds no
@@ -994,8 +1066,12 @@ them is a question I am not qualified to answer.
 
 8. **⚠️ HIGHEST PRIORITY — does Ripple need a state escrow licence?** California DFPI issued
    a Desist and Refrain Order (06/12/2018) and Stipulation (04/16/2019) against Fiverr for
-   receiving escrows without a licence
-   ([DFPI](https://dfpi.ca.gov/enforcement_action/fiverr-international-ltd/)), while Upwork's
+   **engaging in the business of an escrow agent without a licence, in violation of Cal.
+   Fin. Code §17200** (ordered under §17416; both now verified from the order PDFs — §2.2)
+   ([DFPI](https://dfpi.ca.gov/enforcement_action/fiverr-international-ltd/)). **Note for
+   counsel: that order was issued under California's *Escrow Law*, not its money
+   transmission law, and it turned on the arrangement Fiverr's published terms described —
+   not on how Fiverr held the cash.** Meanwhile Upwork's
    subsidiary appears on DFPI's licensed online-escrow list
    ([DFPI](https://dfpi.ca.gov/regulated-industries/escrow-law/online-escrow-companies/)).
    Ripple holds brand funds pending delivery to creators, calls it escrow, and is
@@ -1027,10 +1103,25 @@ them is a question I am not qualified to answer.
 
 **Known gaps in this research** (things I could not verify; do not treat as settled):
 
-- **The DFPI order PDFs against Fiverr** returned unparseable binary on fetch. The
-  *respondents, action types and dates* were verified first-hand from the DFPI enforcement
-  page; the **stated grounds and the Cal. Fin. Code §17416 citation are UNVERIFIED** and
-  should be read from the PDFs directly before being relied on (§2.2).
+- ~~**The DFPI order PDFs against Fiverr** returned unparseable binary on fetch…~~
+  **✅ CLOSED 2026-07-26.** Both PDFs were downloaded with `curl` and their full text
+  extracted locally with `pypdf` (the original failure was a missing local PDF extractor,
+  not a server-side or format problem). The grounds, the fact pattern, and the stipulation's
+  remedy are now quoted directly in §2.2. **The §17416 citation was partly wrong and has
+  been corrected: the violation is Cal. Fin. Code §17200; §17416 is the ordering
+  authority.** No part of §2.2's Fiverr analysis now rests on search-index retrieval.
+- **Only California was researched.** Whether other states have analogous escrow-licensing
+  regimes, enforcement histories, or exemptions is entirely unexamined (§5.8).
+- **Whether the DFPI order was later amended, appealed, or followed by other-state action
+  against Fiverr** was not checked, nor what Fiverr changed structurally in response.
+- **§1.1 quotes a superseded version of Terms §7.4.** The Terms were rewritten in the same
+  commit that landed this document (`55cc612d`, PR #1075). The current text at
+  `app/terms/page.tsx:157-215` describes two distinct arrangements and openly discloses
+  that prefunded funds are pooled, uninsured, and leave the brand an unsecured creditor.
+  **§1.1 and the §1.8 table are therefore historical** — accurate as to what prompted this
+  research, stale as to the live product. §4's sequencing item 1 ("Rewrite Terms §7.4 now")
+  is **done**; what remains is counsel review of the replacement, which was written by
+  engineering (§5.13).
 - Upwork and Fiverr help-centre pages return 403 to automated fetch. Upwork's DFPI licensing
   is verified first-hand; **all Upwork/Fiverr quotes are search-index retrievals and are
   UNVERIFIED at the wording level**, as are both platforms' currently-published 1099-K
@@ -1093,8 +1184,8 @@ but **not byte-verified**; see the UNVERIFIED flags inline.
 31. https://www.fincen.gov/system/files/2019-05/FinCEN%20Guidance%20CVC%20FINAL%20508.pdf
 32. ✅ https://dfpi.ca.gov/regulated-industries/escrow-law/online-escrow-companies/
 33. ✅ https://dfpi.ca.gov/enforcement_action/fiverr-international-ltd/
-34. https://dfpi.ca.gov/wp-content/uploads/sites/337/2012/06/Fiverr.pdf *(binary; unread)*
-35. https://dfpi.ca.gov/wp-content/uploads/sites/337/2019/04/Fiverr-International-Ltd-Stipulation-4-16-19.pdf *(binary; unread)*
+34. ✅ https://dfpi.ca.gov/wp-content/uploads/sites/337/2012/06/Fiverr.pdf *(downloaded and text-extracted 2026-07-26; 2 pages)*
+35. ✅ https://dfpi.ca.gov/wp-content/uploads/sites/337/2019/04/Fiverr-International-Ltd-Stipulation-4-16-19.pdf *(downloaded and text-extracted 2026-07-26; 5 pages)*
 
 **Comparable platforms (14)**
 36. https://www.upwork.com/legal *(403 to automated fetch)*
@@ -1131,4 +1222,9 @@ but **not byte-verified**; see the UNVERIFIED flags inline.
 63. https://www.gigapay.com/blog/best-merchant-of-record-for-creator-payments-in-2026
 64. https://wisemana.com/does-transferwise-issue-1099/
 
-**Total: 64 distinct URLs**, of which 24 were fetched and read directly (✅).
+**Total: 64 distinct URLs**, of which 26 were fetched and read directly (✅).
+
+> **Update 2026-07-26.** Sources 34 and 35 (the DFPI Fiverr order PDFs) were closed out —
+> see §2.2 and the Known-gaps list. A companion document,
+> `docs/plans/counsel-engagement-packet-2026-07.md`, turns §5 into a packet that can be
+> sent to a law firm as-is.
