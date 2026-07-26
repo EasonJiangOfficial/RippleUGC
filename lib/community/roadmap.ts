@@ -20,10 +20,11 @@
  * MULTI-LESSON STEPS (owner 2026-07-24)
  * -------------------------------------
  * A LESSON step requires N lessons via the `RoadmapStepLesson` join table, and
- * completes only when ALL of them are finished. `RoadmapStep.lessonId` is
- * DEPRECATED and is neither read nor written here any more. Lessons no longer
- * auto-complete from watch progress — the member presses Finish, and that is
- * what feeds `recomputeLessonStepsForMember`.
+ * completes only when ALL of them are finished. The old `RoadmapStep.lessonId`
+ * scalar column this superseded has been DROPPED (#71 PR 1/2) — it was never
+ * read or written here even before removal. Lessons no longer auto-complete
+ * from watch progress — the member presses Finish, and that is what feeds
+ * `recomputeLessonStepsForMember`.
  *
  * LESSON-LINKED TODO/MODULE STEPS (owner 2026-07-25, #79)
  * --------------------------------------------------------
@@ -123,9 +124,10 @@ export async function getRoadmapForLeader(brandId: string) {
       where: { roadmapId: roadmap.id },
       orderBy: [{ week: "asc" }, { sortOrder: "asc" }, { id: "asc" }],
       include: {
-        // Multi-lesson links (the deprecated scalar `lesson` relation is no
-        // longer read). Content columns are selected only to derive the format
-        // flags below — they are stripped from the projection.
+        // Multi-lesson links (the deprecated scalar `lesson` relation has been
+        // dropped — see the module docblock). Content columns are selected
+        // only to derive the format flags below — they are stripped from the
+        // projection.
         lessons: {
           orderBy: { sortOrder: "asc" },
           select: {

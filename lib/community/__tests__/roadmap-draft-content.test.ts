@@ -55,7 +55,6 @@ function primeStep(over: Record<string, unknown>) {
       startDayOffset: null,
       dueDayOffset: 0,
       progress: [],
-      lesson: null,
       lessons: [],
       module: null,
       fields: [],

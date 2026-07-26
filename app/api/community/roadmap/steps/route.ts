@@ -164,10 +164,8 @@ async function postHandler(req: NextRequest) {
       dueDayOffset,
       // null for a single-day step (start absent or == end).
       startDayOffset: canonicalStartOffset(startDayOffset, dueDayOffset),
-      // `lessonId` is DEPRECATED and deliberately never written — the join
-      // table below is the only link the app reads. The column stays in the
-      // schema purely so a rolled-back deployment still compiles its own reads.
-      lessonId: null,
+      // The deprecated `lessonId` scalar column was dropped (#71 PR 1/2) — the
+      // join table below is the only link the app reads or writes.
       moduleId: kind === "MODULE" ? moduleId! : null,
       notifyTeamOnComplete,
       sortOrder: await nextStepSortOrder(roadmap.id),
