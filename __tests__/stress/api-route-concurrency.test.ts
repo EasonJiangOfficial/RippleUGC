@@ -160,6 +160,18 @@ vi.mock("@/lib/prisma", () => {
         const key = `${where.brandId_provider.brandId}:${where.brandId_provider.provider}`;
         return store.integrations.get(key) ?? null;
       }),
+      // Read by `resolveBrandAcceptedPayoutMethods` (lib/payout/creator-payout-methods.ts)
+      // on the brand-payout-info write path: a creator may only save a
+      // destination the brand can actually pay.
+      findMany: vi.fn(async ({ where }: any) => {
+        const providers: string[] | undefined = where?.provider?.in;
+        return [...store.integrations.values()].filter(
+          (i) =>
+            i.brandId === where?.brandId &&
+            (where?.status === undefined || i.status === where.status) &&
+            (providers === undefined || providers.includes(i.provider)),
+        );
+      }),
     },
   };
   return { prisma };
@@ -253,6 +265,21 @@ function seedBrand(brandId = "brand-1") {
     brandLogo: null,
     brandColors: null,
     name: "Acme Inc",
+  });
+}
+
+/**
+ * A CONNECTED payout provider for the brand. The brand-payout-info write path
+ * refuses a destination the brand cannot pay, so a creator saving PayPal needs
+ * the brand to actually accept PayPal — otherwise the route 422s before it ever
+ * reaches the upsert this stress test is measuring.
+ */
+function seedIntegration(brandId: string, provider: "PAYPAL" | "WISE") {
+  store.integrations.set(`${brandId}:${provider}`, {
+    id: `int-seed-${provider}`,
+    brandId,
+    provider,
+    status: "CONNECTED",
   });
 }
 
@@ -365,6 +392,7 @@ describe("Stress: POST /api/creator/brand-payout-info — concurrent upserts", (
     seedBrand("brand-1");
     seedCreator("creator-1", "jane@example.com");
     seedMembership("brand-1", "creator-1");
+    seedIntegration("brand-1", "PAYPAL");
     asCreatorSession("creator-1", "jane@example.com");
 
     const makeReq = (i: number) =>

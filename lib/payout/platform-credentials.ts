@@ -222,13 +222,22 @@ export async function verifyPlatformWiseCredentials(): Promise<PlatformCredentia
  * `PLATFORM_PAYPAL_MODE`'s base URL, reusing `paypalTestConnection` (the
  * exact brand-connect verification primitive) verbatim.
  *
- * A successful token fetch IS the verification signal. Balance is
- * deliberately NOT reported for PayPal: no reusable "read our PayPal
- * balance" call exists anywhere in this codebase today (PayPal's Reporting
- * API balance endpoint needs scopes/approval this repo has never
- * integrated), and this unit must not invent a new, unexercised provider
- * integration. VERIFIED-with-no-balance is intentional, not an omission —
- * flagged for whoever wires D9's manual treasury operations next.
+ * A successful token fetch IS the verification signal. Balance is still not
+ * reported HERE, but the reason changed (2026-07-26): a reusable platform
+ * PayPal balance read now EXISTS — `paypalGetBalances`
+ * (lib/payout/paypal-client.ts) wraps PayPal's Reporting API
+ * `GET /v1/reporting/balances`, and `checkPlatformPayPalBalance`
+ * (lib/escrow/treasury.ts) is the treasury-facing caller that the escrow
+ * disburse router and the escrow-backed maturity legs pre-flight against.
+ *
+ * This function deliberately does NOT call it. Verification answers "are these
+ * credentials usable?", and a token fetch answers that on its own; the balance
+ * read additionally requires the "Transaction Search" feature to be enabled on
+ * the REST app, so folding it in here would turn a credentials check into a
+ * PERMISSIONS check and report perfectly good credentials as FAILED. The
+ * treasury callers want that distinction (they map a refused balance read to
+ * UNVERIFIABLE and HOLD); this one does not. VERIFIED-with-no-balance is a
+ * scope choice, not a missing integration.
  */
 export async function verifyPlatformPayPalCredentials(): Promise<PlatformCredentialVerification> {
   const creds = getPlatformPayPalCredentials();

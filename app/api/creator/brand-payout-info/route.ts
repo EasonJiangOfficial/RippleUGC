@@ -18,6 +18,7 @@ import {
   classifyPayoutCurrency,
   isBlankPayoutCurrency,
 } from "@/lib/payout/payout-currencies";
+import { brandAcceptsPayoutMethod } from "@/lib/payout/creator-payout-methods";
 
 // ─── Shared types ──────────────────────────────────────────────────────────
 
@@ -229,6 +230,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: "You are not a member of this brand" },
       { status: 403 }
+    );
+  }
+
+  // ── The destination must actually be payable by THIS brand ────────────────
+  // The settings card already hides a method the brand can't pay, but the UI is
+  // not the gate: a stale tab, a direct POST, or a brand that disconnected a
+  // provider between the form load and the submit all reach here with a method
+  // nobody can send over. Persisting one is not a harmless preference — it puts
+  // a real `CreatorPayoutInfo` row on a rail with no way to pay it, and the
+  // brand only finds out at "Pay Now", where the PayPal branch then offers a
+  // "Connect PayPal" button pointing at a settings page whose PayPal connect row
+  // was removed on 2026-07-22.
+  //
+  // SAME predicate the GET uses to build `acceptedMethods`, so the form and the
+  // write can never disagree — and escrow-aware, so an escrow-enabled brand
+  // (paid out of Ripple's own PayPal/Wise accounts, connecting nothing itself)
+  // keeps both rails instead of being refused for having no integrations.
+  if (!(await brandAcceptsPayoutMethod(brandId, method))) {
+    return NextResponse.json(
+      {
+        error:
+          method === "PAYPAL"
+            ? "This brand can't send PayPal payouts, so it can't pay you that way. Choose another payout method."
+            : "This brand can't send Wise payouts, so it can't pay you that way. Choose another payout method.",
+        reason: "METHOD_NOT_ACCEPTED",
+      },
+      { status: 422 },
     );
   }
 

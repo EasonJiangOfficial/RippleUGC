@@ -18,10 +18,16 @@
  *     platform PayPal credentials are provisioned. The gate now returns ALLOWED
  *     for PayPal whenever the brand passes the allowlist, which (empty list =
  *     every brand) is every brand by default.
- *     ⚠️ Removing the ban does NOT by itself make the ESCROW PayPal leg send —
- *     `checkPlatformPayPalBalance` (lib/escrow/treasury.ts) still returns
- *     UNVERIFIABLE by construction, which the disburse router treats as a hold.
- *     That is a separate, deliberate treasury scope gap, NOT a launch-gate one.
+ *     The treasury caveat this note used to carry is GONE (2026-07-26):
+ *     `checkPlatformPayPalBalance` (lib/escrow/treasury.ts) no longer returns
+ *     UNVERIFIABLE by construction — it performs a REAL
+ *     `GET /v1/reporting/balances` read against the platform PayPal app and
+ *     returns `ok: true` with the spendable USD figure once a balance is
+ *     actually read. UNVERIFIABLE survives only as a DETECTED outcome, for the
+ *     one case it was coined for: the REST app authenticates but PayPal refuses
+ *     the balance read because the "Transaction Search" feature is not enabled.
+ *     So a PayPal hold today is a real treasury/permission condition, never a
+ *     structural one — and it is still not a launch-gate concern.
  *   • WISE / MANUAL_WISE — governed by the two Wise SiteSettings switches (the automatic
  *     -batch switch + the `wiseAllSendsEnabled` emergency stop). The per-brand launch
  *     allowlist (`SiteSettings.payoutLaunchAllowlist`) is an OPTIONAL restriction layered

@@ -19,6 +19,14 @@ const mockPrisma = vi.hoisted(() => ({
   },
   user: {
     findMany: vi.fn(),
+    // Read by `resolveBrandAcceptedPayoutMethods` to spot an escrow-enabled
+    // brand (Ripple pays those from platform credentials, so they accept both
+    // rails while connecting no providers of their own).
+    findUnique: vi.fn(),
+  },
+  // The brand's own CONNECTED providers — the other way a rail is payable.
+  paymentIntegration: {
+    findMany: vi.fn(),
   },
   brandMembership: {
     findUnique: vi.fn(),
@@ -125,6 +133,15 @@ describe("GET /api/creator/brand-payout-info", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
+    // Default brand shape for the write-path acceptance check: an ordinary
+    // (non-escrow) brand with BOTH providers connected, so every pre-existing
+    // case below still exercises exactly the path it was written for. The cases
+    // that care about the check set their own values.
+    mockPrisma.user.findUnique.mockResolvedValue({ escrowEnabled: false });
+    mockPrisma.paymentIntegration.findMany.mockResolvedValue([
+      { provider: "PAYPAL" },
+      { provider: "WISE" },
+    ]);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -272,6 +289,15 @@ describe("POST /api/creator/brand-payout-info", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
+    // Default brand shape for the write-path acceptance check: an ordinary
+    // (non-escrow) brand with BOTH providers connected, so every pre-existing
+    // case below still exercises exactly the path it was written for. The cases
+    // that care about the check set their own values.
+    mockPrisma.user.findUnique.mockResolvedValue({ escrowEnabled: false });
+    mockPrisma.paymentIntegration.findMany.mockResolvedValue([
+      { provider: "PAYPAL" },
+      { provider: "WISE" },
+    ]);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -376,6 +402,99 @@ describe("POST /api/creator/brand-payout-info", () => {
       }),
     );
     expect(res.status).toBe(403);
+  });
+
+  // ── The destination must be payable by THIS brand ────────────────────────
+  // The creator settings card already hides an unpayable method, but the UI is
+  // not the gate. Before this check, a creator could persist `method: "PAYPAL"`
+  // against a brand with no PayPal anywhere — and the brand only discovered it
+  // at "Pay Now", whose PayPal branch then offered a "Connect PayPal" button
+  // pointing at a settings page whose PayPal connect row was removed on
+  // 2026-07-22. A destination nobody can pay is not a preference; it is a dead
+  // end with a real DB row behind it.
+  describe("the chosen method must be one the brand can actually pay", () => {
+    it("422 METHOD_NOT_ACCEPTED for PAYPAL when the brand has no PayPal", async () => {
+      auth("creator-1");
+      mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mockPrisma.paymentIntegration.findMany.mockResolvedValue([{ provider: "WISE" }]);
+
+      const res = await POST(
+        postReq({
+          brandId: "brand-A",
+          method: "PAYPAL",
+          details: { paypalEmail: "alice@example.com" },
+        }),
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(422);
+      expect(body.reason).toBe("METHOD_NOT_ACCEPTED");
+      // Refused BEFORE the row is written — no unpayable destination persists.
+      expect(mockPrisma.creatorPayoutInfo.upsert).not.toHaveBeenCalled();
+    });
+
+    it("422 for WISE when the brand has no Wise either", async () => {
+      auth("creator-1");
+      mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mockPrisma.paymentIntegration.findMany.mockResolvedValue([]);
+
+      const res = await POST(
+        postReq({
+          brandId: "brand-A",
+          method: "WISE",
+          details: { wiseEmail: "alice@example.com" },
+        }),
+      );
+
+      expect(res.status).toBe(422);
+      expect(mockPrisma.creatorPayoutInfo.upsert).not.toHaveBeenCalled();
+    });
+
+    it("an ESCROW brand accepts PayPal with ZERO connected integrations", async () => {
+      // The load-bearing case. Escrow brands connect no providers at all —
+      // Ripple pays their creators out of its OWN PayPal/Wise accounts via
+      // lib/escrow/disburse.ts. Judging them by `PaymentIntegration` rows alone
+      // would refuse every escrow creator, which is precisely why "just stop
+      // offering PayPal" was the WRONG fix for the dead end above.
+      auth("creator-1");
+      mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mockPrisma.user.findUnique.mockResolvedValue({ escrowEnabled: true });
+      mockPrisma.paymentIntegration.findMany.mockResolvedValue([]);
+      mockPrisma.creatorPayoutInfo.upsert.mockResolvedValue({ id: "p-1" });
+
+      const res = await POST(
+        postReq({
+          brandId: "brand-A",
+          method: "PAYPAL",
+          details: { paypalEmail: "alice@example.com" },
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(mockPrisma.creatorPayoutInfo.upsert).toHaveBeenCalledTimes(1);
+      // Escrow short-circuits: the brand's own integrations are irrelevant.
+      expect(mockPrisma.paymentIntegration.findMany).not.toHaveBeenCalled();
+    });
+
+    it("checks acceptance only AFTER membership, so a non-member still gets 403", async () => {
+      // Ordering matters for disclosure: answering a non-member with "this
+      // brand can't pay PayPal" would leak a brand's payout configuration to
+      // someone with no relationship to it.
+      auth("creator-1");
+      mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+      mockPrisma.paymentIntegration.findMany.mockResolvedValue([]);
+
+      const res = await POST(
+        postReq({
+          brandId: "brand-A",
+          method: "PAYPAL",
+          details: { paypalEmail: "alice@example.com" },
+        }),
+      );
+
+      expect(res.status).toBe(403);
+      expect(mockPrisma.paymentIntegration.findMany).not.toHaveBeenCalled();
+    });
   });
 
   it("returns 400 when brandId missing", async () => {

@@ -40,6 +40,9 @@ import { toPayoutStatus } from "@/lib/payout-status";
  * `paymentStatusByCreator` maps `${payCycleId}:${creatorId}` → Payment.status
  * so each entry can carry its payout status, and so we can compute `totalOwed`
  * (the sum of entry.totalPay whose creator has NO settled payout yet).
+ * `providerStatusByCreator` carries the same key → the row's
+ * PaymentTransaction.providerStatus, so a transfer that was created but never
+ * funded reads as PROCESSING (still owed) instead of PAID.
  */
 function serializePayCycle<
   T extends {
@@ -66,6 +69,7 @@ function serializePayCycle<
 >(
   pc: T,
   paymentStatusByCreator: Map<string, string>,
+  providerStatusByCreator: Map<string, string | null>,
   liveEntries?: LivePayCycleOwedEntry[],
   maturityAccrual?: MaturityAccrual,
   maturityPaidCentsBySettlement?: Map<string, MaturitySettlementPaidTotals>,
@@ -82,14 +86,18 @@ function serializePayCycle<
           // fixtures/rows without the column serializing cleanly).
           cpmPay: toNum((e.cpmPay ?? 0) as Parameters<typeof toNum>[0]),
           totalPay,
-          payoutStatus: toPayoutStatus(rawStatus),
+          payoutStatus: toPayoutStatus(
+            rawStatus,
+            providerStatusByCreator.get(`${pc.id}:${e.creatorId}`),
+          ),
         };
       })
     : undefined;
 
   // "Total owed" for this cycle = sum of each creator's totalPay where their
-  // payout has NOT settled (no SENT/CONFIRMED Payment). OPEN cycles use the
-  // live owed helper, so the payments page never presents a stale "$0 paid"
+  // payout has NOT settled (no funded SENT/CONFIRMED Payment). A transfer that
+  // was created but never funded is PROCESSING, so it stays owed. OPEN cycles use
+  // the live owed helper, so the payments page never presents a stale "$0 paid"
   // frame before close.
   const owedRows =
     liveEntries?.map((e) => ({
@@ -97,6 +105,7 @@ function serializePayCycle<
       totalPay: e.totalPay,
       payoutStatus: toPayoutStatus(
         paymentStatusByCreator.get(`${pc.id}:${e.creatorId}`),
+        providerStatusByCreator.get(`${pc.id}:${e.creatorId}`),
       ),
     })) ??
     entries ??
@@ -298,16 +307,32 @@ export async function GET(req: NextRequest) {
     ? []
     : await prisma.payment.findMany({
         where: { brandId, payCycleId: { in: cycleIds } },
-        select: { payCycleId: true, creatorId: true, status: true },
+        select: {
+          payCycleId: true,
+          creatorId: true,
+          status: true,
+          // The provider transaction's funding marker. A Wise row left SENT with
+          // its funding NEVER confirmed (emergency stop between create and fund,
+          // or an AMBIGUOUS fund outcome) must not read as "Paid" and must stay in
+          // totalOwed — see lib/payout-status.ts.
+          transaction: { select: { providerStatus: true } },
+        },
       });
 
   // Map `${payCycleId}:${creatorId}` → status. A (payCycleId, creatorId) pair
   // is unique among non-null-payCycle rows (partial unique index), so the last
   // write here is deterministic.
   const paymentStatusByCreator = new Map<string, string>();
+  // Same key → the row's PaymentTransaction.providerStatus (null when the row has
+  // no provider transaction yet, which never demotes a status).
+  const providerStatusByCreator = new Map<string, string | null>();
   for (const p of payments) {
     if (p.payCycleId) {
       paymentStatusByCreator.set(`${p.payCycleId}:${p.creatorId}`, p.status);
+      providerStatusByCreator.set(
+        `${p.payCycleId}:${p.creatorId}`,
+        p.transaction?.providerStatus ?? null,
+      );
     }
   }
 
@@ -405,6 +430,7 @@ export async function GET(req: NextRequest) {
       serializePayCycle(
         c,
         paymentStatusByCreator,
+        providerStatusByCreator,
         liveEntriesByCycle.get(c.id),
         maturityAccrualByCycle.get(c.id),
         maturityPaidCentsBySettlement,
@@ -512,11 +538,12 @@ export async function POST(req: NextRequest) {
       );
     });
 
-    // A freshly created cycle has no entries and no payments yet — pass an empty
-    // status map so totalOwed serializes to 0.
-    return NextResponse.json(serializePayCycle(payCycle, new Map()), {
-      status: 201,
-    });
+    // A freshly created cycle has no entries and no payments yet — pass empty
+    // status maps so totalOwed serializes to 0.
+    return NextResponse.json(
+      serializePayCycle(payCycle, new Map(), new Map()),
+      { status: 201 },
+    );
   } catch (err) {
     if (err instanceof OverlapError) {
       return NextResponse.json(

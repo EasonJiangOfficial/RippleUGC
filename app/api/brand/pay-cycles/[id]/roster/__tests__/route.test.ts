@@ -431,6 +431,67 @@ describe("GET /api/brand/pay-cycles/[id]/roster — CLOSED cycle (frozen)", () =
     );
   });
 
+  /**
+   * Unfunded Wise transfers must never read as PAID here either. This roster and the
+   * pay-cycles list share lib/payout-status.ts precisely so the two surfaces can never
+   * disagree on what "paid" means — see the cross-surface agreement test below.
+   */
+  it("haltedBeforeFund (SENT + HALTED_BEFORE_FUND) is PROCESSING, not PAID", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        status: "SENT",
+        transaction: { providerStatus: "HALTED_BEFORE_FUND" },
+      },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.payoutStatus).toBe("PROCESSING");
+    expect(alice.payoutStatus).not.toBe("PAID");
+  });
+
+  it("AMBIGUOUS funding (SENT + FUNDING_INDETERMINATE) is PROCESSING, not PAID", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        status: "SENT",
+        transaction: { providerStatus: "FUNDING_INDETERMINATE" },
+      },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.payoutStatus).toBe("PROCESSING");
+    expect(alice.payoutStatus).not.toBe("PAID");
+  });
+
+  it("REGRESSION: a normal successful send (SENT + SENT) is still PAID", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        status: "SENT",
+        transaction: { providerStatus: "SENT" },
+      },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.payoutStatus).toBe("PAID");
+  });
+
+  it("selects the provider transaction so the funded/unfunded split is derivable", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+    await GET(req(), params());
+    expect(mocks.prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          transaction: { select: { providerStatus: true } },
+        }),
+      }),
+    );
+  });
+
   it("breaks payout ties by name ascending", async () => {
     mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
     const res = await GET(req(), params());
