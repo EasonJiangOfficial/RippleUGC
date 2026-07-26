@@ -27,6 +27,10 @@ import {
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import {
+  buildReviewLinkSurface,
+  REVIEW_LINK_RAW_COLUMNS,
+} from "@/lib/review-link/surface";
 
 /**
  * Whether this campaign is BRAND-SPONSORED — its brand-controlled lanes
@@ -173,6 +177,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           // creator-owned, so the page shows its edit affordances (daily target,
           // hashtags, pay, name) even though it carries a brandId.
           orgType: true,
+          // The BRAND half of the two-party auto-feedback gate
+          // (lib/review-link/gate.ts). Read here so the per-post review-link
+          // surface can be derived server-side without a second query.
+          autoFeedbackEnabled: true,
         },
       },
       connectedAccounts: {
@@ -206,6 +214,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
         orderBy: { scheduledAt: "desc" },
         take: 20,
         include: {
+          // The CREATOR half of the two-party auto-feedback gate. Selected
+          // per post rather than assumed from the acting user: a campaign's
+          // posts are not guaranteed to share one owner, and the gate must
+          // read the actual post owner's consent, never the viewer's.
+          user: { select: { autoFeedbackEnabled: true } },
           video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
           targets: {
             // Reassignment escape (codex F3-r4): admit only targets whose
@@ -256,6 +269,25 @@ export async function GET(_req: NextRequest, { params }: Params) {
       : null;
     return {
       ...post,
+      // Purely derived from columns already loaded above — no query, and
+      // emphatically no mint. `null` for every post that may not have a
+      // public link, so the card renders nothing for it.
+      reviewLink: buildReviewLinkSurface({
+        videoId: post.videoId,
+        campaign: { brandId: campaign.brandId },
+        autoFeedbackOverride: post.autoFeedbackOverride,
+        creatorAutoFeedbackEnabled: post.user?.autoFeedbackEnabled ?? false,
+        brandAutoFeedbackEnabled: campaign.brand?.autoFeedbackEnabled ?? false,
+        reviewPublicId: post.reviewPublicId,
+        reviewLinkExpiresAt: post.reviewLinkExpiresAt,
+        reviewLinkRevokedAt: post.reviewLinkRevokedAt,
+      }),
+      // `user` was selected only to feed the gate above — it is a consent
+      // flag belonging to the post's owner, not page data. Drop it.
+      user: undefined,
+      // The derived `reviewLink` is the only form of the link the client
+      // needs; the raw bearer token must not also ride along in the spread.
+      ...REVIEW_LINK_RAW_COLUMNS,
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
@@ -336,6 +368,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // the budgetCap ownership gate above (that one widens to self-serve +
     // COMMUNITY too; this one still only covers the brand-controlled fields).
     brandSponsored: sponsored,
+    // `brand.autoFeedbackEnabled` was selected ONLY to feed the review-link
+    // gate when deriving each post's `reviewLink` above. It is the sponsoring
+    // org's own consent setting and has no business in a creator-facing
+    // payload, so drop it back out of the `...campaign` spread (JSON strips
+    // `undefined`, so the key simply does not appear — exactly as before).
+    brand: campaign.brand
+      ? { ...campaign.brand, autoFeedbackEnabled: undefined }
+      : campaign.brand,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
     ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawBudgetCap) } : {}),
