@@ -409,7 +409,14 @@ async function main(): Promise<void> {
       noShortcode++;
       continue;
     }
-    const key = `${r.creatorId} ${sc}`;
+    // NUL is the composite-key separator, written as an ESCAPE and never as a
+    // literal control byte in this file. It is deliberately a character that
+    // cannot occur in a cuid or an Instagram shortcode, so a (creatorId,
+    // shortcode) pair can never be ambiguous -- do NOT "simplify" it to ":" or
+    // "-", both of which appear in real ids and would collide. The escape is
+    // byte-identical at runtime while keeping the source pure ASCII, so git
+    // stops treating this file as binary and diffs stay reviewable.
+    const key = `${r.creatorId}\u0000${sc}`;
     const g = groups.get(key);
     if (g) g.push(r);
     else groups.set(key, [r]);
@@ -439,7 +446,7 @@ async function main(): Promise<void> {
 
   // ── Build the plan ───────────────────────────────────────────────────────
   const plans: GroupPlan[] = dupKeys.map(([key, g]) => {
-    const [creatorId, shortcode] = key.split(" ");
+    const [creatorId, shortcode] = key.split("\u0000");
     return buildGroupPlan(creatorId, shortcode, g, withEmbedding);
   });
 
