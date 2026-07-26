@@ -5,8 +5,8 @@
  * VideoPreviewSlideout. Owner's explicit ask, verbatim: "where are the
  * metrics on the side I wanted you to add to the slideout?"
  *
- * Self-contained and additive on purpose: takes only the `VideoPreviewItem`
- * VideoPreviewSlideout already has (id/source/platform), fetches everything
+ * Self-contained and additive on purpose: takes only a minimal `item` shape
+ * (id/source/platform — see `VideoInsightsItem` below), fetches everything
  * else itself from GET /api/inspiration/video/[id]/insights when it mounts
  * (i.e. when the slide-out opens for that video) — NOT eagerly for every tile
  * in the browse grid, which is why this isn't threaded through
@@ -15,6 +15,17 @@
  * caption on at least one of the two card data shapes) — a single fetch here
  * is simpler than widening two card prop shapes for data only ever seen once
  * the slide-out is already open.
+ *
+ * Rendered by BOTH inspiration slide-outs: VideoPreviewSlideout (Popular
+ * Creators / Trending Formats) and AddToPlannerSlideout (Trending Now /
+ * InspirationCard) — see AddToPlannerSlideout.tsx's module doc for why the
+ * second wiring exists. `item` is typed as `VideoInsightsItem`, a minimal
+ * local shape, deliberately NOT `VideoPreviewItem` (VideoPreviewSlideout.tsx):
+ * that type's `source` union can't express `"TREND_VIDEO"`, which only
+ * AddToPlannerSlideout's items ever carry, and widening VideoPreviewItem
+ * itself would be wrong — VideoPreviewSlideout genuinely cannot serve
+ * TREND_VIDEO (its play route has no such source). Both callers' item types
+ * structurally satisfy `VideoInsightsItem` already, no cast needed.
  *
  * Four sections, each OMITTED ENTIRELY (not rendered empty/zeroed) when its
  * data isn't there — see lib/inspiration/video-insights.ts's module doc for
@@ -25,14 +36,18 @@
  *      the insights endpoint, never reimplemented here).
  *   2. Why it's trending — engagement rate, rank among the creator's own
  *      videos. No "how fast it's accelerating" field exists anywhere in this
- *      component — it isn't computable for either source this panel serves
- *      (no metrics-history table backs PublicCreatorVideo or
- *      TrendingFormatExampleVideo), so there's nothing to omit-when-missing;
- *      it's just never there.
+ *      component — it isn't computable for any of the three sources this
+ *      panel serves (no metrics-history table backs PublicCreatorVideo or
+ *      TrendingFormatExampleVideo, and TrendVideo's history table has samples
+ *      for only 0.2% of rows), so there's nothing to omit-when-missing; it's
+ *      just never there.
  *   3. Post details — full caption, #hashtags, posted date, creator handle,
  *      follower count, platform.
  *   4. Transcript — bounded, independently scrollable so a long transcript
  *      can't push the other sections (or the whole slide-out) off-screen.
+ *      OMITTED when `showTranscript={false}` (see prop doc below) — used by
+ *      AddToPlannerSlideout, which has its OWN on-demand transcribe control
+ *      and must not stack a second, passive transcript block under it.
  */
 import { useEffect, useState } from "react";
 import {
@@ -52,11 +67,33 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { ErrorRetry } from "./ErrorRetry";
 import { formatCompact } from "./format";
-import type { VideoPreviewItem } from "./VideoPreviewSlideout";
-import type { VideoInsights } from "@/lib/inspiration/video-insights";
+import type { VideoInsightsSource, VideoInsights } from "@/lib/inspiration/video-insights";
+
+/**
+ * Minimal shape this panel needs from its caller. Deliberately NOT
+ * VideoPreviewItem — see the module doc above for why. Both
+ * VideoPreviewSlideout's `renderedItem` and AddToPlannerSlideout's
+ * `TrendingItem` (mapped through `trendingThumbType`) structurally satisfy
+ * this already.
+ */
+export interface VideoInsightsItem {
+  readonly id: string;
+  readonly source: VideoInsightsSource;
+  readonly platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+}
 
 interface VideoInsightsPanelProps {
-  readonly item: VideoPreviewItem;
+  readonly item: VideoInsightsItem;
+  /**
+   * Whether to render section 4 (Transcript). Defaults to `true` so
+   * VideoPreviewSlideout's existing behavior is unchanged. AddToPlannerSlideout
+   * passes `false` — it has its own interactive, on-demand transcribe control
+   * (fetches a transcript on click) and stacking this panel's PASSIVE
+   * read-only-if-present transcript section underneath it would duplicate the
+   * same content in two different widgets on one screen. See
+   * AddToPlannerSlideout.tsx's module doc for the full reasoning.
+   */
+  readonly showTranscript?: boolean;
 }
 
 /** Views/hour, abbreviated — identical formatting to TrendingNowSection's flame figure. */
@@ -79,13 +116,13 @@ function formatDate(iso: string): string {
   });
 }
 
-function platformLabel(platform: VideoPreviewItem["platform"]): string {
+function platformLabel(platform: VideoInsightsItem["platform"]): string {
   if (platform === "TIKTOK") return "TikTok";
   if (platform === "YOUTUBE") return "YouTube";
   return "Instagram";
 }
 
-function PlatformGlyph({ platform }: { platform: VideoPreviewItem["platform"] }) {
+function PlatformGlyph({ platform }: { platform: VideoInsightsItem["platform"] }) {
   if (platform === "TIKTOK") return <TikTokIcon className="h-3.5 w-3.5" />;
   if (platform === "YOUTUBE") return <Youtube className="h-3.5 w-3.5" />;
   return <Instagram className="h-3.5 w-3.5 text-instagram" />;
@@ -122,7 +159,10 @@ function StatTile({
   );
 }
 
-export function VideoInsightsPanel({ item }: VideoInsightsPanelProps) {
+export function VideoInsightsPanel({
+  item,
+  showTranscript = true,
+}: VideoInsightsPanelProps) {
   const [data, setData] = useState<VideoInsights | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -347,8 +387,10 @@ export function VideoInsightsPanel({ item }: VideoInsightsPanelProps) {
       {/* Transcript — bounded + independently scrollable so a long
           transcript can't push the sections above (or the whole slide-out)
           off-screen. Same sentence-per-line reflow AddToPlannerSlideout uses
-          for its transcript display. */}
-      {data.transcript && (
+          for its transcript display. Suppressed via `showTranscript={false}`
+          on AddToPlannerSlideout, which has its OWN interactive transcribe
+          control — see this component's + AddToPlannerSlideout's module docs. */}
+      {showTranscript && data.transcript && (
         <div
           className="space-y-2 border-t border-themed pt-4"
           data-testid="insights-section-transcript"

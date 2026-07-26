@@ -54,11 +54,46 @@ function probeBranch(url: string): Response | undefined {
   return undefined;
 }
 
+/**
+ * VideoInsightsPanel's own endpoint (see VideoInsightsPanel.tsx +
+ * lib/inspiration/video-insights.ts) — this slide-out now renders that panel
+ * beside its planner controls (the owner's metrics ask, this time applied to
+ * the slide-out they were actually screenshotting). Defaults to a sparse
+ * payload — just a views count, distinct from the fixture's own
+ * `item.viewCount` (5000) so tests can tell "the insights panel's OWN fetched
+ * number" apart from "the feed row's number leaking through some other
+ * path" — so it doesn't interfere with the copy-sweep / no-external-link
+ * assertions elsewhere in this file. Tests exercising the panel's content
+ * override this response.
+ */
+const DEFAULT_INSIGHTS = {
+  viewCount: 777,
+  likeCount: null,
+  commentCount: null,
+  viewsPerHour: null,
+  engagementRate: null,
+  rank: null,
+  caption: null,
+  hashtags: [],
+  postedAt: null,
+  creatorHandle: null,
+  followerCount: null,
+  transcript: null,
+};
+function insightsBranch(url: string): Response | undefined {
+  if (url.includes("/insights")) {
+    return { ok: true, status: 200, json: async () => DEFAULT_INSIGHTS } as Response;
+  }
+  return undefined;
+}
+
 beforeEach(() => {
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     const probed = probeBranch(url);
     if (probed) return probed;
+    const insighted = insightsBranch(url);
+    if (insighted) return insighted;
     if (url.includes("/api/campaigns")) {
       return {
         ok: true,
@@ -112,20 +147,50 @@ describe("AddToPlannerSlideout — 'Auto Poster' copy sweep", () => {
   });
 });
 
-describe("AddToPlannerSlideout — playable on RippleUGC (no metrics, no external link)", () => {
-  it("never renders view/save/comment/like metrics for a popular/trending video", async () => {
-    const { container } = renderSlideout();
+describe("AddToPlannerSlideout — metrics via VideoInsightsPanel, still no external link", () => {
+  /**
+   * This used to pin the OPPOSITE — "no metrics" — which was literally the
+   * bug the owner kept reporting a third time: this exact slide-out (opened
+   * from Trending Now / InspirationCard) had no metrics at all, while the
+   * OTHER inspiration slide-out (VideoPreviewSlideout) already had them. Now
+   * that VideoInsightsPanel is wired in here too, metrics SHOULD render — via
+   * the panel's own fetch, not by leaking the feed row's own `item.viewCount`
+   * directly.
+   */
+  it("renders metrics through VideoInsightsPanel, sourced from ITS OWN fetch rather than the feed row's viewCount", async () => {
+    // SlideoutPanel portals its content to document.body (see its module
+    // doc), so assertions here read the DOCUMENT, not the local `container` —
+    // `container.textContent` would just be empty and pass vacuously.
+    renderSlideout();
     await screen.findByRole("heading", { name: "Add to Auto Poster" });
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/campaigns"),
     );
-    const text = container.textContent ?? "";
-    expect(text).not.toMatch(/\bviews\b/i);
-    expect(text).not.toMatch(/\bsaves\b/i);
-    expect(text).not.toMatch(/\bcomments\b/i);
-    expect(text).not.toMatch(/\blikes\b/i);
-    // The raw viewCount number from the fixture (5000) must not leak either.
+    // The insights panel fetched scoped by id + the mapped source
+    // (PUBLIC_CREATOR → PUBLIC_CREATOR_VIDEO).
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/inspiration/video/trend-1/insights?source=PUBLIC_CREATOR_VIDEO",
+    );
+    await screen.findByTestId("insights-section-performance");
+    const text = document.body.textContent ?? "";
+    // The insights panel's OWN fetched number (DEFAULT_INSIGHTS.viewCount).
+    expect(text).toMatch(/777/);
+    // The feed row's OWN viewCount (5000, from the ITEM fixture passed to
+    // this slide-out) must never leak directly — only the insights panel's
+    // authoritative, freshly-fetched number is ever rendered.
     expect(text).not.toMatch(/5000/);
+  });
+
+  it("suppresses the insights panel's own passive Transcript section — this slide-out's interactive transcribe control is kept instead", async () => {
+    renderSlideout();
+    await screen.findByTestId("insights-section-performance");
+    expect(
+      screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    // The planner's OWN transcribe button is still there, untouched.
+    expect(
+      await screen.findByRole("button", { name: /get transcript/i }),
+    ).toBeInTheDocument();
   });
 
   it("never renders a 'View on TikTok/Instagram' link or any anchor out to the source platform", async () => {
@@ -183,6 +248,8 @@ describe("AddToPlannerSlideout — degraded (playback-failed) state passes postU
           json: async () => ({ state: "unavailable", reason: "tiktok-mirror-failed" }),
         } as Response;
       }
+      const insighted = insightsBranch(url);
+      if (insighted) return insighted;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
@@ -242,6 +309,8 @@ describe("AddToPlannerSlideout — degraded (playback-failed) state passes postU
           json: async () => ({ state: "unsupported", reason: "no-playable-media-for-YOUTUBE" }),
         } as Response;
       }
+      const insighted = insightsBranch(url);
+      if (insighted) return insighted;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
@@ -269,6 +338,8 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
       const url = typeof input === "string" ? input : input.toString();
       const probed = probeBranch(url);
       if (probed) return probed;
+      const insighted = insightsBranch(url);
+      if (insighted) return insighted;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
@@ -301,6 +372,8 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
       const url = typeof input === "string" ? input : input.toString();
       const probed = probeBranch(url);
       if (probed) return probed;
+      const insighted = insightsBranch(url);
+      if (insighted) return insighted;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
@@ -350,6 +423,14 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
 describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
   const TREND_ITEM: TrendingItem = { ...ITEM, id: "tv-9", source: "TREND_VIDEO" };
 
+  it("fetches the insights panel scoped by source=TREND_VIDEO for a Trending Now (not padded-creator) item", async () => {
+    renderSlideout({ item: TREND_ITEM });
+    await screen.findByTestId("insights-section-performance");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/inspiration/video/tv-9/insights?source=TREND_VIDEO",
+    );
+  });
+
   it("renders an ENABLED 'Get transcript' button with no unsupported warning", async () => {
     renderSlideout({ item: TREND_ITEM });
 
@@ -367,6 +448,8 @@ describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
       const url = typeof input === "string" ? input : input.toString();
       const probed = probeBranch(url);
       if (probed) return probed;
+      const insighted = insightsBranch(url);
+      if (insighted) return insighted;
       if (url.includes("/api/campaigns")) {
         return {
           ok: true,
