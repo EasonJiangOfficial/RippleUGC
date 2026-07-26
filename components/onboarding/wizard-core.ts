@@ -91,6 +91,10 @@ export interface WizardCampaign {
   /** Stack 2 — fixed per-cycle retainer (null amount = inactive). */
   readonly retainerEnabled: boolean;
   readonly retainerAmount: number | null;
+  /** One-time flat rate — paid ONCE per creator per campaign, never per cycle
+   *  and never per video (null amount = inactive). */
+  readonly flatRateEnabled: boolean;
+  readonly flatRateAmount: number | null;
   /** Brand-set required platforms (owner request 2026-07-22). Always an
    *  array — [] = no requirement (today's default). */
   readonly requiredPlatforms: readonly string[];
@@ -170,6 +174,8 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
     viewFreezeDays: toViewsOrNull(r.viewFreezeDays),
     retainerEnabled: r.retainerEnabled === true,
     retainerAmount: toFiniteNumberOrNull(r.retainerAmount),
+    flatRateEnabled: r.flatRateEnabled === true,
+    flatRateAmount: toFiniteNumberOrNull(r.flatRateAmount),
     requiredPlatforms: Array.isArray(r.requiredPlatforms)
       ? r.requiredPlatforms.filter((p): p is string => typeof p === "string")
       : [],
@@ -272,6 +278,8 @@ export function wizardCampaignToPayValues(
     viewFreezeDays: campaign.viewFreezeDays,
     retainerEnabled: campaign.retainerEnabled,
     retainerAmount: campaign.retainerAmount,
+    flatRateEnabled: campaign.flatRateEnabled,
+    flatRateAmount: campaign.flatRateAmount,
   };
 }
 

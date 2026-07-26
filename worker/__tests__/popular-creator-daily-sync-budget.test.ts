@@ -198,6 +198,12 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       // `connectedAccount` surface) — it throws internally, is caught, and
       // contributes 0 either way.
       reconciledCreated: 0,
+      // Added 2026-07-26 — the DB-only popularity reconcile's promotion count.
+      // 0 here: this suite's prisma mock has no publicCreatorVideo.groupBy, so
+      // the reconcile throws and is swallowed by the tick's best-effort
+      // try/catch, which is itself the behaviour under test (a reconcile
+      // hiccup must never block the scrape tick).
+      autoPromoted: 0,
     });
 
     // The loop stopped: c3's syncCreator never ran.
@@ -254,6 +260,12 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       errors: 0,
       deferred: 2,
       reconciledCreated: 0,
+      // Added 2026-07-26 — the DB-only popularity reconcile's promotion count.
+      // 0 here: this suite's prisma mock has no publicCreatorVideo.groupBy, so
+      // the reconcile throws and is swallowed by the tick's best-effort
+      // try/catch, which is itself the behaviour under test (a reconcile
+      // hiccup must never block the scrape tick).
+      autoPromoted: 0,
     });
     expect(enrichQueueMock.add).not.toHaveBeenCalled();
     expect(upsertBatchMock).not.toHaveBeenCalled();

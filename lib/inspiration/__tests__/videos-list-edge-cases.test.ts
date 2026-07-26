@@ -31,6 +31,7 @@ import {
   encodeCursor,
   decodeCursor,
   listInspirationVideos,
+  diversityWindowSize,
   type InspirationVideoType,
 } from "@/lib/inspiration/videos-list";
 
@@ -42,7 +43,15 @@ beforeEach(() => {
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 
-/** A TrendVideo row as Prisma returns it (matching videos-list's `select`). */
+/**
+ * A TrendVideo row as Prisma returns it (matching videos-list's `select`).
+ *
+ * NOTE the fixtures deliberately keep `thumbnailUrl: null` where a test is
+ * about wire-shape normalisation. The service's WHERE clause now also excludes
+ * `thumbnailUrl: null` rows, so such a row could not come back from the real
+ * DB — but these mocks return rows verbatim, which is exactly what lets the
+ * normalisation be asserted in isolation.
+ */
 function trendRow(id: string, createdAt: Date, over: Partial<Record<string, unknown>> = {}) {
   return {
     id,
@@ -51,6 +60,10 @@ function trendRow(id: string, createdAt: Date, over: Partial<Record<string, unkn
     mediaUrl: `https://t/${id}.mp4`,
     platform: "TIKTOK",
     createdAt,
+    postedAt: createdAt,
+    viewCount: 0,
+    likeCount: 0,
+    creatorHandle: null,
     ...over,
   };
 }
@@ -63,7 +76,10 @@ function pcvRow(id: string, createdAt: Date, platform = "INSTAGRAM") {
     thumbnailUrl: null,
     mediaUrl: `https://p/${id}.mp4`,
     createdAt,
-    creator: { platform },
+    postedAt: createdAt,
+    viewCount: 0,
+    likeCount: 0,
+    creator: { platform, username: null },
   };
 }
 
@@ -168,46 +184,56 @@ describe("decodeCursor — malformed input is swallowed (returns null, never thr
 // ─── clampLimit (via the public list API) ────────────────────────────────────
 //
 // clampLimit isn't exported, so we observe it indirectly through the Prisma
-// `take` argument (always clamped+1 for the over-fetch) and through how many
-// items come back.
+// `take` argument and through how many items come back.
+//
+// The over-fetch is no longer `limit + 1`: "recent" mode diversifies inside a
+// WINDOW of the strict order (see the module doc), so it fetches
+// `diversityWindowSize(limit) + 1` — the +1 being the head of the NEXT window.
 
-describe("limit clamping (observed via prisma `take` = limit + 1)", () => {
+describe("limit clamping (observed via prisma `take` = diversity window + 1)", () => {
   function takeFor(table: "trendVideo" | "publicCreatorVideo"): number {
     return (prismaMock[table].findMany.mock.calls[0][0] as { take: number }).take;
   }
 
-  it("defaults to 24 when limit is undefined → over-fetches 25", async () => {
-    await listInspirationVideos({});
-    expect(takeFor("trendVideo")).toBe(25);
+  it("exposes the window formula: 8 pages' worth, capped at 240", () => {
+    expect(diversityWindowSize(24)).toBe(192);
+    expect(diversityWindowSize(9)).toBe(72);
+    expect(diversityWindowSize(100)).toBe(240); // capped
+    expect(diversityWindowSize(1)).toBe(8);
   });
 
-  it("treats limit 0 and negatives as the default (24) → over-fetch 25", async () => {
+  it("defaults to 24 when limit is undefined → window 192, over-fetches 193", async () => {
+    await listInspirationVideos({});
+    expect(takeFor("trendVideo")).toBe(193);
+  });
+
+  it("treats limit 0 and negatives as the default (24) → over-fetch 193", async () => {
     await listInspirationVideos({ limit: 0 });
-    expect(takeFor("trendVideo")).toBe(25);
+    expect(takeFor("trendVideo")).toBe(193);
 
     prismaMock.trendVideo.findMany.mockClear();
     await listInspirationVideos({ limit: -10 });
-    expect(takeFor("trendVideo")).toBe(25);
+    expect(takeFor("trendVideo")).toBe(193);
   });
 
-  it("floors a fractional limit before over-fetching", async () => {
+  it("floors a fractional limit before sizing the window", async () => {
     await listInspirationVideos({ limit: 9.9 });
-    // floor(9.9) = 9 → over-fetch 10.
-    expect(takeFor("trendVideo")).toBe(10);
+    // floor(9.9) = 9 → window 72 → over-fetch 73.
+    expect(takeFor("trendVideo")).toBe(73);
   });
 
-  it("caps the limit at 100 (MAX_LIMIT) → over-fetch 101", async () => {
+  it("caps the limit at 100 (MAX_LIMIT) → window capped at 240, over-fetch 241", async () => {
     await listInspirationVideos({ limit: 5000 });
-    expect(takeFor("trendVideo")).toBe(101);
+    expect(takeFor("trendVideo")).toBe(241);
   });
 
   it("treats non-finite limits (NaN / Infinity) as the default", async () => {
     await listInspirationVideos({ limit: Number.NaN });
-    expect(takeFor("trendVideo")).toBe(25);
+    expect(takeFor("trendVideo")).toBe(193);
 
     prismaMock.trendVideo.findMany.mockClear();
     await listInspirationVideos({ limit: Number.POSITIVE_INFINITY });
-    expect(takeFor("trendVideo")).toBe(25);
+    expect(takeFor("trendVideo")).toBe(193);
   });
 });
 
@@ -220,10 +246,27 @@ describe("filter routing — which source tables get queried", () => {
     expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it("'trend' queries only TrendVideo", async () => {
+  it("'trend' queries TrendVideo plus the POPULAR-CREATOR pad only", async () => {
+    // Changed 2026-07-26: the Trending tab mirrors the Inspiration page's
+    // "Trending Now", which pads a thin TrendVideo corpus with videos from
+    // admin-marked popular creators. Production had SIX TrendVideo rows inside
+    // the 14-day window, so without the pad the tab showed six videos.
+    // The pad must stay scoped to `creator.isPopular` — it is NOT the whole
+    // public-creator library (that is what the "Creator accounts" tab is for).
     await listInspirationVideos({ type: "trend" });
     expect(prismaMock.trendVideo.findMany).toHaveBeenCalledTimes(1);
-    expect(prismaMock.publicCreatorVideo.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
+    expect(
+      prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where,
+    ).toMatchObject({ creator: { isPopular: true } });
+  });
+
+  it("'trend' scores a recency-bounded pool, not the whole corpus", async () => {
+    await listInspirationVideos({ type: "trend" });
+    const trendArgs = prismaMock.trendVideo.findMany.mock.calls[0][0];
+    // Same 14-day lookback + 300-row candidate cap getTrendingFeed uses.
+    expect(trendArgs.take).toBe(300);
+    expect(trendArgs.where.postedAt.gte).toBeInstanceOf(Date);
   });
 
   it("'public_creator' queries only PublicCreatorVideo", async () => {
@@ -311,8 +354,14 @@ describe("pagination — nextCursor + slice", () => {
     expect(page.nextCursor).toBeNull();
   });
 
-  it("emits a nextCursor pointing at the LAST returned item when there is a next page", async () => {
-    // limit=2 but 3 candidates merge in → hasMore, slice to 2, cursor = item[1].
+  it("emits a nextCursor that resumes EXACTLY after the last returned item", async () => {
+    // limit=2, 3 candidates → page 1 is [t1,t2] and the cursor must yield
+    // exactly [t3] with no dup and no skip.
+    //
+    // The cursor now anchors on the WINDOW's first row plus an offset into the
+    // window's diversified permutation (the window is re-materialised
+    // inclusively on every page), not on the last row returned — so the
+    // property to assert is the resumption itself, not the encoded id.
     prismaMock.trendVideo.findMany.mockResolvedValue([
       trendRow("t1", iso("2026-05-03T00:00:00.000Z")),
       trendRow("t2", iso("2026-05-02T00:00:00.000Z")),
@@ -324,10 +373,17 @@ describe("pagination — nextCursor + slice", () => {
     expect(page.nextCursor).not.toBeNull();
 
     const decoded = decodeCursor(page.nextCursor);
-    // Cursor anchors on the last *returned* item, not the over-fetched extra.
-    expect(decoded?.id).toBe("t2");
-    expect(decoded?.createdAt).toBe("2026-05-02T00:00:00.000Z");
+    expect(decoded?.offset).toBe(2);
+    // Boundary is the window head (t1), read INCLUSIVELY.
+    expect(decoded?.id).toBe("t1");
     expect(decoded?.type).toBe("TREND_VIDEO");
+
+    const page2 = await listInspirationVideos({
+      cursor: page.nextCursor,
+      limit: 2,
+    });
+    expect(page2.items.map((i) => i.id)).toEqual(["t3"]);
+    expect(page2.nextCursor).toBeNull();
   });
 
   it("never returns more items than the requested limit even when both tables are full", async () => {
@@ -363,7 +419,7 @@ describe("pagination — nextCursor + slice", () => {
     expect(JSON.stringify(trendWhere)).toContain("createdAt");
   });
 
-  it("a malformed cursor is ignored — first page returned, WHERE has only the dead-row filter", async () => {
+  it("a malformed cursor is ignored — first page returned, WHERE has only the blank-tile filters", async () => {
     prismaMock.trendVideo.findMany.mockResolvedValue([
       trendRow("t1", iso("2026-05-03T00:00:00.000Z")),
     ]);
@@ -373,19 +429,37 @@ describe("pagination — nextCursor + slice", () => {
       where: unknown;
     }).where;
     // No cursor-derived clause survives a malformed cursor — the only
-    // condition left is the always-on dead-row exclusion.
-    expect(where).toEqual({ thumbnailDeadAt: null });
+    // conditions left are the always-on blank-tile exclusions.
+    expect(where).toEqual({
+      thumbnailDeadAt: null,
+      thumbnailUrl: { not: null },
+    });
   });
 
-  it("excludes rows with thumbnailDeadAt set from BOTH source tables (2026-07-24)", async () => {
+  it("excludes blank-tile rows (dead OR absent thumbnail) from BOTH source tables", async () => {
+    // thumbnailDeadAt: rows CONFIRMED permanently unrecoverable (2026-07-24).
+    // thumbnailUrl null: selfHealingThumbUrl returns null for these, so the
+    // card renders "no preview" with nothing to heal (2026-07-26).
     await listInspirationVideos({ limit: 10 });
 
     expect(prismaMock.trendVideo.findMany.mock.calls[0][0].where).toMatchObject({
       thumbnailDeadAt: null,
+      thumbnailUrl: { not: null },
     });
     expect(
       prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where,
-    ).toMatchObject({ thumbnailDeadAt: null });
+    ).toMatchObject({ thumbnailDeadAt: null, thumbnailUrl: { not: null } });
+  });
+
+  it("applies the same blank-tile exclusions on the Trending tab", async () => {
+    await listInspirationVideos({ type: "trend", limit: 10 });
+    expect(prismaMock.trendVideo.findMany.mock.calls[0][0].where).toMatchObject({
+      thumbnailDeadAt: null,
+      thumbnailUrl: { not: null },
+    });
+    expect(
+      prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where,
+    ).toMatchObject({ thumbnailDeadAt: null, thumbnailUrl: { not: null } });
   });
 });
 

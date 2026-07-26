@@ -32,6 +32,7 @@ const ITEM: TrendingItem = {
   thumbnailUrl: "https://cdn.example.com/thumb.jpg",
   postUrl: "https://www.tiktok.com/@creatorx/video/123",
   viewCount: 5000,
+  postedAt: "2026-07-01T00:00:00.000Z",
   velocity: 1.2,
   trendScore: 90,
   direction: "rising",
