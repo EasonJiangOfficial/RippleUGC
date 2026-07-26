@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Link2,
   Loader2,
   RefreshCw,
   Search,
@@ -44,16 +43,27 @@ const BATCH_SIZE = 20;
  *
  * Owner ask (2026-07-24): the admin Public Creators list and the Inspiration
  * page's creator sections "are basically the same … it should not be on two
- * separate pages." The admin list is REMOVED and lives here instead, with the
- * same refresh tools plus the things it never had: every creator (not the 50
- * most recently scraped), the connected-vs-external split, derived tags, and
- * sort options that actually drive the refresh order.
+ * separate pages." That consolidation first landed on /inspiration — but the
+ * owner then flagged (2026-07-25, screenshot of this exact panel) that
+ * putting an admin management tool on a page Pro *users* visit was itself the
+ * bug ("this should be on admin side not the actual inspo library for
+ * users"). So the hub moved again, this time to the admin page's Inspiration
+ * tab (`AdminInspirationTab`, "All Creators" sub-view) — its final home next
+ * to the other creator-corpus tools (Niches, Popular Creators, Trending
+ * Formats). It still carries the same refresh/delete tools plus what neither
+ * predecessor had: every creator (not the 50 most recently scraped), the
+ * connected-vs-external split, derived tags, and sort options that drive the
+ * refresh order.
  *
  * ── Who sees this ──
- * /inspiration is Pro-gated; these are ADMIN tools. The section probes
- * GET /api/admin/creators and renders NOTHING — no header, no skeleton — for
- * anyone the server doesn't accept. The permission stayed with the API when
- * the UI moved; the client gate is only there to avoid a dead section.
+ * This renders on /admin, which is already gated end-to-end (see
+ * app/admin/page.tsx's password-gated `authenticated` state, backed by every
+ * /api/admin/* route's `requireAdmin()`). The section ALSO probes
+ * GET /api/admin/creators itself and renders NOTHING — no header, no
+ * skeleton — for anyone the server doesn't accept. That client-side probe is
+ * redundant with the page-level gate today, but it is real defense in depth
+ * (a future admin-page layout regression, an iframe embed, whatever) and
+ * costs nothing, so it stays.
  */
 export function AllCreatorsSection() {
   // "probing" until the admin check resolves, so a non-admin never sees a
@@ -200,9 +210,11 @@ export function AllCreatorsSection() {
   if (phase === "probing" || phase === "denied") return null;
 
   return (
-    // `id` is the anchor the admin Stats tab links to; `scroll-mt` keeps the
-    // sticky niche bar from covering the header on arrival. `aria-label`
-    // rather than `aria-labelledby` because SectionHeader renders no id.
+    // `id` is a stable hook for this section (tests, a future in-app deep
+    // link) — nothing links to it today; the old admin→inspiration pointer
+    // that used to target it (`AllCreatorsAdminPointer`) was removed when the
+    // section moved here. `aria-label` rather than `aria-labelledby` because
+    // SectionHeader renders no id.
     <section
       id="all-creators"
       aria-label="All creators"
@@ -501,22 +513,5 @@ function CreatorRow({ creator, busy, onRefresh, onDelete }: CreatorRowProps) {
         <Trash2 className="h-3.5 w-3.5" />
       </button>
     </div>
-  );
-}
-
-/**
- * Pointer left on the admin Stats tab where the duplicated list used to be.
- * Exported from here so the copy and the destination live next to the thing
- * they point at.
- */
-export function AllCreatorsAdminPointer() {
-  return (
-    <a
-      href="/inspiration#all-creators"
-      className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 transition-colors hover:underline dark:text-blue-400"
-    >
-      <Link2 className="h-3.5 w-3.5" />
-      Manage every creator on the Inspiration page
-    </a>
   );
 }
