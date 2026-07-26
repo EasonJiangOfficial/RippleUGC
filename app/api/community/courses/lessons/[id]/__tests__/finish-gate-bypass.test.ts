@@ -250,6 +250,161 @@ describe("progress → finish, end to end: a fabricated playhead cannot unlock F
   });
 });
 
+/**
+ * THE CLIENT'S PING SCHEDULE vs THE SERVER'S WALL CLOCK.
+ *
+ * The suite above proves the wall-clock rule cannot be cheated. This one proves
+ * the other direction, which is the half that actually broke: that an HONEST
+ * viewer, pinging on the cadence the real player uses, can still cross
+ * `durationSec - VIDEO_END_TOLERANCE_SEC` and finish.
+ *
+ * The two are coupled through INITIAL_MAX_POSITION_SEC. The first ping the
+ * server ever stores is clamped to 10 seconds, because there is no earlier
+ * timestamp to measure elapsed time from, and the shortfall is banked nowhere —
+ * afterwards the mark recovers only (MAX_PLAYBACK_RATE - 1) = 1.5s of it per
+ * second of 1x playback. The player used to withhold its first ping until the
+ * playhead crossed its 15-second throttle, so it opened every watch 5 seconds in
+ * debt. On a video short enough to end before that cleared, `maxPositionSec`
+ * never reached the gate and Finish NEVER appeared, however honestly the video
+ * was watched. The player now sends an unthrottled ANCHOR ping at playback
+ * start; these tests pin both sides of that boundary.
+ *
+ * Note the tests below exercise the SERVER against each schedule — the schedule
+ * itself is asserted in
+ * components/community/__tests__/MemberCourseView.ping-cadence.test.tsx.
+ */
+describe("an honest watch on the player's real ping cadence CAN finish", () => {
+  /**
+   * Replay a straight-through watch against the real routes on a controlled
+   * clock, in the exact shape LessonPlayer produces:
+   *   - optional ANCHOR ping right after playback starts (the fix),
+   *   - then a ping each time the playhead has advanced 15s since the last one,
+   *   - then one final `onEnded` ping at the duration.
+   * `rate` is the playback speed, so wall-clock time advances playhead/rate.
+   */
+  async function watchThrough(
+    durationSec: number | null,
+    playedToSec: number,
+    { anchor, rate = 1 }: { anchor: boolean; rate?: number },
+  ) {
+    mocks.getLessonForPlayback.mockResolvedValue({
+      videoPath: "c/1/v.webm",
+      pdfPath: null,
+      textContent: null,
+      durationSec,
+      module: { course: { brandId: "brand-1", published: true } },
+    });
+
+    let wallSec = 0;
+    const advanceToPlayhead = (playhead: number) => {
+      const targetWall = playhead / rate;
+      const deltaMs = Math.round((targetWall - wallSec) * 1000);
+      if (deltaMs > 0) vi.advanceTimersByTime(deltaMs);
+      wallSec = targetWall;
+    };
+
+    // `lastSent` starts at the resume point (0 for a fresh lesson), exactly as
+    // the component's ref does.
+    let lastSent = 0;
+    if (anchor) {
+      advanceToPlayhead(0.5);
+      await ping(0); // Math.floor(0.5)
+      lastSent = 0.5;
+    }
+    for (;;) {
+      const next = lastSent + 15;
+      if (next >= playedToSec) break;
+      advanceToPlayhead(next);
+      await ping(Math.floor(next));
+      lastSent = next;
+    }
+    advanceToPlayhead(playedToSec);
+    return ping(Math.floor(playedToSec)); // onEnded
+  }
+
+  it("PINS THE BUG: a 16-second lesson is UNFINISHABLE when the first ping waits for the 15s throttle", async () => {
+    // 16s: the whole video ends 1 second after the first ping, so the 5-second
+    // debt from the clamp has 1.5 seconds of recovery to work with and the mark
+    // tops out at 12 — two short of the 14 the gate needs.
+    const last = await watchThrough(16, 16, { anchor: false });
+
+    expect(last.maxPositionSec).toBe(12);
+    expect(last.canFinish).toBe(false);
+    expect((await finish()).status).toBe(409);
+  });
+
+  it("the SAME 16-second watch finishes once the player sends an anchor ping at playback start", async () => {
+    const last = await watchThrough(16, 16, { anchor: true });
+
+    expect(last.maxPositionSec).toBe(16);
+    expect(last.canFinish).toBe(true);
+    expect((await finish()).status).toBe(200);
+  });
+
+  it("a 38-second lesson — a real production duration, and not a multiple of the 15s interval — finishes", async () => {
+    // The final segment is only 8 seconds long, which is the shape the gate is
+    // most likely to trip on: onEnded has to carry the mark the last 8 seconds.
+    const last = await watchThrough(38, 38, { anchor: true });
+
+    expect(last.maxPositionSec).toBe(38);
+    expect((await finish()).status).toBe(200);
+  });
+
+  it("...and still finishes at 2x playback, where wall-clock credit accrues at half the playhead", async () => {
+    const last = await watchThrough(38, 38, { anchor: true, rate: 2 });
+
+    expect(last.canFinish).toBe(true);
+    expect((await finish()).status).toBe(200);
+  });
+
+  it("a 600-second lesson is unaffected (regression: the long case always worked)", async () => {
+    const last = await watchThrough(600, 600, { anchor: true });
+
+    expect(last.maxPositionSec).toBe(600);
+    expect((await finish()).status).toBe(200);
+  });
+
+  it("a lesson with NO durationSec needs one non-zero ping — the anchor alone is not enough", async () => {
+    mocks.getLessonForPlayback.mockResolvedValue({
+      videoPath: "c/1/v.webm",
+      pdfPath: null,
+      textContent: null,
+      durationSec: null,
+      module: { course: { brandId: "brand-1", published: true } },
+    });
+
+    // The anchor reports playhead 0, so there is still no evidence of playback.
+    vi.advanceTimersByTime(500);
+    const anchored = await ping(0);
+    expect(anchored.maxPositionSec).toBe(0);
+    expect(anchored.canFinish).toBe(false);
+    expect((await finish()).status).toBe(409);
+
+    // Watching to the end of a 9-second clip then does it.
+    vi.advanceTimersByTime(8_500);
+    const ended = await ping(9);
+    expect(ended.canFinish).toBe(true);
+    expect((await finish()).status).toBe(200);
+  });
+
+  it("does NOT hand out a free finish on a short lesson: jumping straight to the end is still refused", async () => {
+    // The anchor ping must not become a bypass. 16 seconds is short enough that
+    // the 10-second first-ping allowance is most of it — and still not enough.
+    mocks.getLessonForPlayback.mockResolvedValue({
+      videoPath: "c/1/v.webm",
+      pdfPath: null,
+      textContent: null,
+      durationSec: 16,
+      module: { course: { brandId: "brand-1", published: true } },
+    });
+
+    const jumped = await ping(16);
+    expect(jumped.maxPositionSec).toBe(10);
+    expect(jumped.canFinish).toBe(false);
+    expect((await finish()).status).toBe(409);
+  });
+});
+
 describe("the ACCEPTED residual gap — documented, not defended against", () => {
   /**
    * The rule is a wall-clock rule, so it constrains ELAPSED TIME, not attention.
