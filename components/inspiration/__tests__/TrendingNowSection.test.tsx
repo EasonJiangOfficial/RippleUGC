@@ -92,3 +92,42 @@ describe("TrendingNowSection thumbnails", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 });
+
+describe("TrendingNowSection posted date (defect 2 — postedAt, not scrape time)", () => {
+  it("renders a relative time derived from postedAt", async () => {
+    const fiveHoursAgo = new Date(Date.now() - 5 * 3_600_000).toISOString();
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ items: [{ ...feedItem, postedAt: fiveHoursAgo }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const { getByText } = render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+
+    await waitFor(() => {
+      expect(getByText(/hours? ago/i)).toBeTruthy();
+    });
+  });
+
+  it("omits the date entirely when postedAt is null — never renders a scrape date or an epoch artifact", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ items: [{ ...feedItem, postedAt: null }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const { container, queryByText } = render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("img")).not.toBeNull();
+    });
+    expect(queryByText(/ago/i)).toBeNull();
+    expect(queryByText(/1970|56 years/i)).toBeNull();
+  });
+});
