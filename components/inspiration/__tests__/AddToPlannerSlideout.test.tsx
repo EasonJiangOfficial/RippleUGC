@@ -181,15 +181,16 @@ describe("AddToPlannerSlideout — metrics via VideoInsightsPanel, still no exte
     expect(text).not.toMatch(/5000/);
   });
 
-  it("suppresses the insights panel's own passive Transcript section — this slide-out's interactive transcribe control is kept instead", async () => {
+  it("VideoInsightsPanel never renders a transcript section of its own — the script lives in VideoTranscriptSection below both columns, with its own 'Get script' control", async () => {
     renderSlideout();
     await screen.findByTestId("insights-section-performance");
     expect(
       screen.queryByTestId("insights-section-transcript"),
     ).not.toBeInTheDocument();
-    // The planner's OWN transcribe button is still there, untouched.
+    // DEFAULT_INSIGHTS has no stored transcript, so the slide-out's OWN
+    // "Get script" control renders (VideoTranscriptSection's `actions` slot).
     expect(
-      await screen.findByRole("button", { name: /get transcript/i }),
+      await screen.findByRole("button", { name: /get script/i }),
     ).toBeInTheDocument();
   });
 
@@ -358,16 +359,16 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
     });
 
     renderSlideout();
-    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    const btn = await screen.findByRole("button", { name: /get script/i });
     fireEvent.click(btn);
 
     // Removing the normalizeScriptSentences() call at the render site would
     // collapse this back to a single space-joined sentence and fail here.
-    const el = await screen.findByTestId("transcript-text");
+    const el = await screen.findByTestId("video-transcript-text");
     expect(el.textContent).toBe("Hello world.\nThis is a test.");
   });
 
-  it("a 429 asr_budget_exhausted denial shows the honest capacity message and disables Get transcript (no guaranteed-no-op retry)", async () => {
+  it("a 429 asr_budget_exhausted denial shows the honest capacity message and disables Get script (no guaranteed-no-op retry)", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       const probed = probeBranch(url);
@@ -398,7 +399,7 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
     // tests in this file, and an earlier test already cached a transcript for
     // ITEM's id, which would otherwise render "Show transcript" instead.
     renderSlideout({ item: { ...ITEM, id: "budget-exhausted-1" } });
-    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    const btn = await screen.findByRole("button", { name: /get script/i });
     fireEvent.click(btn);
 
     expect(
@@ -407,7 +408,7 @@ describe("AddToPlannerSlideout — transcript line breaks", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /get transcript/i }),
+      screen.getByRole("button", { name: /get script/i }),
     ).toBeDisabled();
   });
 });
@@ -431,10 +432,10 @@ describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
     );
   });
 
-  it("renders an ENABLED 'Get transcript' button with no unsupported warning", async () => {
+  it("renders an ENABLED 'Get script' button with no unsupported warning", async () => {
     renderSlideout({ item: TREND_ITEM });
 
-    const btn = await screen.findByRole("button", { name: /get transcript/i });
+    const btn = await screen.findByRole("button", { name: /get script/i });
     expect(btn).toBeEnabled();
     // The gate rendered a helper span wired to the button via aria-describedby.
     expect(btn).not.toHaveAttribute("aria-describedby");
@@ -468,9 +469,9 @@ describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
     });
 
     renderSlideout({ item: TREND_ITEM });
-    fireEvent.click(await screen.findByRole("button", { name: /get transcript/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /get script/i }));
 
-    expect(await screen.findByTestId("transcript-text")).toHaveTextContent(
+    expect(await screen.findByTestId("video-transcript-text")).toHaveTextContent(
       "Trend transcript.",
     );
 
