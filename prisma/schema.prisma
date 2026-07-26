@@ -5063,46 +5063,22 @@ model CourseModule {
   @@index([courseId])
 }
 
-// DEPRECATED (owner 2026-07-24) — a lesson is no longer ONE of video/PDF/text.
-// Retained only as the type of the deprecated `Lesson.contentType` column; no
-// application code reads or writes it. Scheduled for removal with that column.
-enum LessonContentType {
-  VIDEO
-  PDF
-  TEXT
-}
-
 model Lesson {
   id          String  @id @default(cuid())
   moduleId    String
   title       String
   description String?
-  // DEPRECATED — DO NOT READ, DO NOT WRITE (owner 2026-07-24).
-  //
-  // A lesson may now carry ANY COMBINATION of video + PDF + text simultaneously
-  // (the three columns below have always been side-by-side storage; this
-  // discriminator was the ONLY thing imposing exclusivity). Presence is now
-  // derived from the content columns themselves — see `lessonHasContent()` and
-  // the hasVideo/hasPdf/hasText projections in lib/community/courses.ts.
-  //
-  // The column is NOT dropped in the same migration that stops reading it, on
-  // purpose: a Vercel rollback to the previous deployment runs code that still
-  // SELECTs `contentType`, and a missing column would 500 the whole course tab
-  // for every member. `@default(VIDEO)` is likewise kept so INSERTs issued by
-  // rolled-back code still succeed. Drop it in a follow-up PR, once no
-  // rollback target reads it.
-  contentType LessonContentType @default(VIDEO)
   // Supabase Storage object paths (private); served via short-lived signed URL.
   // Any combination may be populated — they are NOT mutually exclusive.
   videoPath   String?
   pdfPath     String?
   // Written-lesson body (markdown/plain). May coexist with a video and/or PDF.
-  textContent String?           @db.Text
+  textContent String?  @db.Text
   durationSec Int?
   resources   Json? // [{label, url}]
-  sortOrder   Int               @default(0)
-  createdAt   DateTime          @default(now())
-  module      CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  module      CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   progress    LessonProgress[]
   // Roadmap steps that require this lesson, through the join table. Deleting a
   // lesson cascades the JOIN ROW away and leaves the step itself intact.
