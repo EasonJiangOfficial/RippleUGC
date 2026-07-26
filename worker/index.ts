@@ -102,8 +102,11 @@ import {
   ensureDriveTokenFresh,
   isDriveTokenAuthError,
   describeDriveTokenAuthFailure,
-  missingDriveOAuthEnvVars,
 } from "@/lib/drive/access-token";
+import {
+  oauthConfigGaps,
+  formatOAuthConfigGap,
+} from "@/lib/worker/oauth-config-check";
 import {
   ensureInstagramCompatible,
   assertDecodableVideo,
@@ -271,37 +274,31 @@ for (const role of ALL_ROLES) {
   }
 }
 
-// ─── Drive OAuth config startup check ──────────────────────────────────────
-// GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are process-global credentials that
-// lib/drive/access-token.ts reads on every Drive token refresh — used by the
-// drive-watch poll (`scrape` role) and the proactive drive-token-refresh cron
-// (`housekeeping` role). missingDriveOAuthEnvVars() is the same absent/blank
-// check that module's own request-time preflight (DriveTokenAuthError,
-// CONFIG-class — the authoritative, always-correct guard) uses; this just
-// surfaces the SAME misconfiguration earlier, in Railway's boot log, for a
-// service that might run a while before any folder's token happens to
-// expire. There is no pre-existing generic "required env var" validator in
-// this file to hook into (the only comparable pattern, directly above, is
-// WORKER_ROLES parsing) — this is intentionally narrow rather than a new
-// generic mechanism.
+// ─── OAuth client-credential startup check ─────────────────────────────────
+// GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET and TIKTOK_CLIENT_KEY /
+// TIKTOK_CLIENT_SECRET are process-global credentials read on EVERY token
+// refresh — Drive's (lib/drive/access-token.ts) and every social account's
+// (lib/token-refresh.ts). Both modules run the same absent/blank preflight at
+// request time (DriveTokenAuthError / TokenRefreshAuthError, CONFIG-class —
+// those are the authoritative, always-correct guards); this just surfaces the
+// SAME misconfiguration earlier, in Railway's boot log, on a service that
+// might run for hours before any token happens to expire.
+//
+// The role→subsystem mapping lives in lib/worker/oauth-config-check.ts so it
+// is unit-testable and so this stays a two-line call site. IMPORTANT: the
+// first version of this check named only Drive ("the drive-watch poll and/or
+// the drive-token-refresh cron"), which told an operator the YouTube refreshes
+// these SAME vars gate were unaffected. That is exactly the kind of confident
+// wrong statement that leaves an integration rotting — the message now
+// enumerates every subsystem the ACTIVE roles actually lose.
 //
 // Deliberately NON-FATAL (no process.exit): unlike an invalid WORKER_ROLES
-// token, a missing Drive credential is one external integration's config, not
-// a repo-wide typo — crashing the whole worker (and with it publish/enrich/
-// every unrelated housekeeping task) would itself be a worse outage than the
-// partial one this exists to make loud instead of silent.
-if (roles.has("scrape") || roles.has("housekeeping")) {
-  const missingDriveEnv = missingDriveOAuthEnvVars();
-  if (missingDriveEnv.length > 0) {
-    console.error(
-      `[worker] STARTUP CONFIG WARNING: ${missingDriveEnv.join(" and ")} ` +
-        `missing/blank on this service (active roles: ${[...roles].join(",")}). ` +
-        "Every Google Drive token refresh will fail with invalid_client until " +
-        "these are set — this affects the drive-watch poll and/or the " +
-        "drive-token-refresh cron. No user action is required; an operator " +
-        "must set these env vars on this Railway service and redeploy.",
-    );
-  }
+// token, a missing OAuth credential is one integration's config, not a
+// repo-wide typo — crashing the whole worker (and with it publish/enrich/every
+// unrelated housekeeping task) would itself be a worse outage than the partial
+// one this exists to make loud instead of silent.
+for (const gap of oauthConfigGaps(roles)) {
+  console.error(formatOAuthConfigGap(gap, roles));
 }
 
 // Side-effect module registrations — formerly static `import "./x"` (which ran

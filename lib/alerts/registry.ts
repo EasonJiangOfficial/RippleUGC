@@ -559,6 +559,27 @@ export const ALERT_CODES = {
   // carries folderId/folderName/userId, the raw Google error, and the
   // actionable cause string.
   DRIVE_TOKEN_AUTH_FAILED: "DRIVE_TOKEN_AUTH_FAILED",
+  // The SOCIAL-ACCOUNT twin of DRIVE_TOKEN_AUTH_FAILED, raised by the nightly
+  // token-refresh cron (lib/token-refresh.ts `refreshExpiringTokens`).
+  //
+  // CONFIG-class ONLY, and therefore always CRITICAL: our OAuth client is
+  // missing/blank/wrong ON THIS SERVICE (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET
+  // for YouTube, TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET for TikTok), so EVERY
+  // account on that platform fails to refresh and NO user can fix it.
+  //
+  // It exists because the failure is otherwise indistinguishable from a dead
+  // grant, and the two remediations are OPPOSITE: a dead grant means "that user
+  // must reconnect"; a config fault means "an operator sets an env var and the
+  // stored tokens are fine". The cron used to email every affected user
+  // "reconnect your account" for BOTH — a re-consent that fixes nothing and
+  // destroys the signal. Accounts counted here are deliberately EXCLUDED from
+  // that email fan-out; `context` carries the platform, the required env var
+  // names, and the affected account/user counts.
+  //
+  // Entity-scoped per PLATFORM so a persistent misconfiguration dedupes into
+  // occurrenceCount across nightly runs rather than opening a new incident
+  // every 24 h.
+  TOKEN_REFRESH_CONFIG_FAILED: "TOKEN_REFRESH_CONFIG_FAILED",
   // ULTRA RAW-arrival footage signal: the metadata-only RAW poll saw NEW footage
   // for an Ultra creator who has ZERO open script rows AND zero live pool tasks
   // (nothing to attach the footage to). Non-ERROR (WARN) — footage arrived early
