@@ -24,10 +24,32 @@
  * DEPRECATED and is neither read nor written here any more. Lessons no longer
  * auto-complete from watch progress — the member presses Finish, and that is
  * what feeds `recomputeLessonStepsForMember`.
+ *
+ * LESSON-LINKED TODO/MODULE STEPS (owner 2026-07-25, #79)
+ * --------------------------------------------------------
+ * A TODO/MODULE step may now ALSO link lessons via the same join table, but
+ * the meaning is different from a LESSON step — this is the crux of #79:
+ *   - LESSON: completion is DERIVED. Finishing the last linked lesson
+ *     auto-completes the step (recomputeLessonStepsForMember /
+ *     recomputeStepsForAllMembers below).
+ *   - TODO/MODULE: completion stays MANUAL (the member ticks the step, and
+ *     submits any `fields`). Linked lessons are a gating PREREQUISITE — the
+ *     member-facing check route (app/api/community/roadmap/steps/[id]/check)
+ *     refuses the tick until every one is finished — but finishing the last
+ *     one must NEVER auto-complete the step. The two recompute functions
+ *     below stay hard-scoped to `kind: "LESSON"` specifically so they can
+ *     never reach a TODO/MODULE step; do not widen that scoping.
  */
 import { prisma } from "@/lib/prisma";
 import { lessonContentFlags, lessonHasContent } from "./courses";
 import { recordRoadmapCompletion, RoadmapFieldValidationError } from "./roadmap-completion";
+import {
+  dueDateFor,
+  stepStatus,
+  startOffsetOf,
+  stepAbsDueOffset,
+  stepAbsStartOffset,
+} from "./roadmap-dates";
 
 /**
  * A linked lesson only counts toward a step once its COURSE IS PUBLISHED.
@@ -43,13 +65,27 @@ import { recordRoadmapCompletion, RoadmapFieldValidationError } from "./roadmap-
 const PUBLISHED_LESSON_LINK = {
   lesson: { module: { course: { published: true } } },
 } as const;
-import {
-  dueDateFor,
-  stepStatus,
-  startOffsetOf,
-  stepAbsDueOffset,
-  stepAbsStartOffset,
-} from "./roadmap-dates";
+
+/**
+ * Which of `lessonIds` has `memberId` marked FINISHED (the Course tab's Finish
+ * button, `LessonProgress.watchedAt`). ONE query for any number of ids — the
+ * shared shape behind `getMemberRoadmapView`'s per-step "2 of 3 lessons"
+ * counters AND the member check route's TODO/MODULE prerequisite gate
+ * (app/api/community/roadmap/steps/[id]/check/route.ts), so neither caller
+ * N+1s. Skips the query entirely for an empty list rather than issuing a
+ * `lessonId IN ()` no-op.
+ */
+export async function finishedLessonIdsFor(
+  memberId: string,
+  lessonIds: string[],
+): Promise<Set<string>> {
+  if (lessonIds.length === 0) return new Set();
+  const rows = await prisma.lessonProgress.findMany({
+    where: { userId: memberId, lessonId: { in: lessonIds }, watchedAt: { not: null } },
+    select: { lessonId: true },
+  });
+  return new Set(rows.map((r) => r.lessonId));
+}
 
 // Re-export the pure date/window helpers so server callers keep importing them
 // from "@/lib/community/roadmap"; "use client" code imports them straight from
@@ -167,12 +203,17 @@ export function findOwnedStep(brandId: string, stepId: string) {
 /**
  * A step's owning community + kind + roadmap-published state — for member check.
  *
- * `_count.lessons` is what lets the check route decide whether a LESSON step is
+ * `lessons` is what lets the check route decide whether a LESSON step is
  * member-checkable: normally it is NOT (it completes off finished lessons), but
  * a LESSON step whose linked-lesson set has become EMPTY has no derivable
  * completion source at all and would otherwise be stuck forever — so it falls
  * back to being manually checkable. See the D5 empty-set rule on
  * `recomputeStepsForAllMembers`.
+ *
+ * TODO/MODULE (#79): the SAME `lessons` list is reused for the prerequisite
+ * gate — the check route 409s a manual tick until every one of them is
+ * finished. The D5 empty-set rule inherits automatically: zero linked
+ * (published) lessons ⇒ no gate, checkable exactly like a plain TODO.
  */
 export function getStepForMember(stepId: string) {
   return prisma.roadmapStep.findUnique({
@@ -232,12 +273,15 @@ export async function getMemberRoadmapView(
       where: { roadmapId: roadmap.id },
       orderBy: [{ week: "asc" }, { sortOrder: "asc" }, { id: "asc" }],
       include: {
-        // The lessons this step REQUIRES (all of them must be finished). Scoped
-        // to PUBLISHED courses: a member must never be handed a signed thumbnail
-        // for draft content, nor be told to finish a lesson the finish route
-        // would 404. Storage columns are used server-side only — to sign a
-        // first-frame preview and to derive the format flags — and are stripped
-        // from the projection.
+        // The lessons this step LINKS. On a LESSON step, all of them must be
+        // finished for the step to complete (derived); on TODO/MODULE they're
+        // an optional manual-completion prerequisite (#79) — same shape,
+        // different meaning, see the module docblock. Scoped to PUBLISHED
+        // courses: a member must never be handed a signed thumbnail for draft
+        // content, nor be told to finish a lesson the finish route would 404.
+        // Storage columns are used server-side only — to sign a first-frame
+        // preview and to derive the format flags — and are stripped from the
+        // projection.
         lessons: {
           where: PUBLISHED_LESSON_LINK,
           orderBy: { sortOrder: "asc" },
@@ -298,40 +342,27 @@ export async function getMemberRoadmapView(
   ]);
   const weekTitle = new Map(weeks.map((w) => [w.weekNumber, w.title]));
 
-  // Which of the required lessons has THIS member finished? One query for every
-  // step's links combined; drives both the per-lesson checkmarks and the
-  // "2 of 3 lessons" partial-progress counter.
+  // Which of the linked lessons has THIS member finished? One query for every
+  // step's links combined — LESSON (drives auto-complete elsewhere) AND
+  // TODO/MODULE (drives the "2 of 3 lessons" prerequisite progress + the
+  // check route's gate) alike (#79). Not kind-filtered: any step with links
+  // needs its members' finish state.
   const requiredLessonIds = [
-    ...new Set(
-      steps
-        .filter((s) => s.kind === "LESSON")
-        .flatMap((s) => s.lessons.map((l) => l.lesson.id)),
-    ),
+    ...new Set(steps.flatMap((s) => s.lessons.map((l) => l.lesson.id))),
   ];
-  const finishedLessonIds = new Set<string>();
-  if (requiredLessonIds.length > 0) {
-    const rows = await prisma.lessonProgress.findMany({
-      where: {
-        userId: memberId,
-        lessonId: { in: requiredLessonIds },
-        watchedAt: { not: null },
-      },
-      select: { lessonId: true },
-    });
-    for (const r of rows) finishedLessonIds.add(r.lessonId);
-  }
+  const finishedLessonIds = await finishedLessonIdsFor(memberId, requiredLessonIds);
 
-  // Sign a short-lived first-frame preview per required VIDEO lesson, so each
+  // Sign a short-lived first-frame preview per linked VIDEO lesson, so each
   // roadmap row can render a thumbnail + deep-link. Best-effort + parallel; a
   // signing failure (or a non-video lesson) falls back to an icon tile. Keyed by
   // LESSON id, not step id: the signed URL depends only on the storage path, so
   // two steps requiring the same lesson share one signing round trip. The
   // storage module (AWS SDK) is imported lazily so it's only pulled in when
-  // there's actually a video to sign.
+  // there's actually a video to sign. Not kind-filtered (#79) — TODO/MODULE
+  // steps render the same per-lesson thumbnail/checklist as LESSON steps.
   const videoLessons = [
     ...new Map(
       steps
-        .filter((s) => s.kind === "LESSON")
         .flatMap((s) => s.lessons.map((l) => l.lesson))
         .filter((l) => !!l.videoPath)
         .map((l) => [l.id, l.videoPath as string] as const),
@@ -373,7 +404,9 @@ export async function getMemberRoadmapView(
       });
       // Partial progress, so the member sees "2 of 3 lessons" rather than a
       // step that simply refuses to complete. A step with NO linked lessons
-      // reports 0 of 0 and is manually checkable — never stuck (D5).
+      // reports 0 of 0 and is manually checkable — never stuck (D5). On
+      // TODO/MODULE (#79) this same counter drives the prerequisite gate's
+      // "2 of 3 lessons" readout — it no longer means "always 0" there.
       const lessonsTotal = lessons.length;
       const lessonsFinished = lessons.filter((l) => l.finished).length;
       // A MODULE step resolves to its module + published lesson list — but ONLY
@@ -688,6 +721,12 @@ export async function recomputeLessonStepsForMember(
   lessonId: string,
   now: Date = new Date(),
 ): Promise<string[]> {
+  // `kind: "LESSON"` MUST STAY here (#79) — this is the auto-complete
+  // machinery. A TODO/MODULE step can link the same lesson now, but its
+  // completion is MANUAL; widening this filter would auto-complete a
+  // TODO/MODULE step the instant its last prerequisite lesson is finished,
+  // destroying the asymmetry the whole feature rests on. Do not "fix" this
+  // as an inconsistency with the widened read-side queries above.
   const steps = await prisma.roadmapStep.findMany({
     where: { kind: "LESSON", lessons: { some: { lessonId } } },
     // Required set = the PUBLISHED-course links only, matching exactly what the
@@ -759,6 +798,12 @@ export async function recomputeStepsForAllMembers(
 ): Promise<number> {
   if (stepIds.length === 0) return 0;
 
+  // `kind: "LESSON"` MUST STAY here (#79), same reason as
+  // recomputeLessonStepsForMember above — this is the auto-complete
+  // machinery, and a TODO/MODULE step's completion must always stay MANUAL
+  // even though it may share this same join table now. Widening this to
+  // cover TODO/MODULE would auto-complete them from a leader's lessonIds
+  // PATCH, which is exactly the bug #79 forbids.
   const steps = await prisma.roadmapStep.findMany({
     where: { id: { in: stepIds }, kind: "LESSON" },
     select: {
