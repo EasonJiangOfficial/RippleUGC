@@ -41,6 +41,8 @@ const TIERS_ONLY: PayStructureValues = {
   viewFreezeDays: null,
   retainerEnabled: false,
   retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
 };
 
 function cpmToggle(): HTMLElement {
