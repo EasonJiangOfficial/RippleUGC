@@ -472,10 +472,11 @@ function AddToPlannerBody({
 
         {/* Performance / why-trending / post-details — the owner's metrics ask,
           same VideoInsightsPanel VideoPreviewSlideout renders, this time on
-          the slide-out the owner's screenshot was actually of. Its own
-          passive Transcript section is suppressed (showTranscript={false})
-          in favor of THIS slide-out's interactive transcribe control above —
-          see the module doc for the full reasoning. */}
+          the slide-out the owner's screenshot was actually of. It renders no
+          transcript UI of its own anymore (that moved to
+          VideoTranscriptSection, full-width below) — it only hands the
+          stored script up via `onTranscript`, consumed below as
+          `storedTranscript` — see the module doc for the full reasoning. */}
         <div className="min-w-0 flex-1">
           <VideoInsightsPanel
             item={{ id: item.id, source: refType, platform: item.platform }}
