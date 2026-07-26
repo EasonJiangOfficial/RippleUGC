@@ -12,6 +12,32 @@
  * credit and won't be topped up (owner decision), so those strategies were
  * removed along with the proxy helper (lib/scrape/proxy.ts). See the PR
  * that removed them for the full writeup.
+ *
+ * ## `mediaUrl` is deliberately NOT populated by the list-scrape mapper below
+ *
+ * Empirically verified 2026-07-25 (see `resolveTikTokPlayableUrl` further
+ * down for the field that DOES work): `item.video.playAddr` /
+ * `downloadAddr` / `PlayAddrStruct.UrlList` / every `bitrateInfo[].PlayAddr`
+ * entry — everything this LIST endpoint (`/api/user/posts`) hands back for
+ * free — live on `v16-webapp-prime.tiktok.com` and return HTTP 403 "Access
+ * Denied" (Akamai edge ACL, `x-cache: TCP_DENIED`) when fetched directly,
+ * from a residential US IP, across four different header/UA combinations
+ * (plain, iPhone Safari, Android TikTok app UA, desktop Chrome+Range) and
+ * confirmed independently via both axios and curl. This is an
+ * infrastructure-level block, not a bot-UA check — the same trap
+ * `lib/inspiration/tiktok-video-source.ts`'s module doc documents for
+ * yt-dlp's own resolved URL. Assigning any of these fields to `mediaUrl`
+ * here would just reproduce the exact 2,265-row poisoned-mediaUrl bug this
+ * fix is cleaning up, with a different (still-broken) host.
+ *
+ * A genuinely fetchable URL exists — see `resolveTikTokPlayableUrl` — but it
+ * requires a SEPARATE tiktok-api23 call PER VIDEO. Doing that from this
+ * bulk list-scrape mapper would multiply RapidAPI spend roughly 15x on every
+ * creator-feed sync (2 calls today vs. up to `limit` extra calls), which
+ * this codebase's own established mirror philosophy explicitly rejects —
+ * see lib/inspiration/video-mirror.ts's module doc: "mirror on first play,
+ * never in bulk". So the resolve is called lazily, once per video, only on
+ * first PLAY — see lib/inspiration/video-mirror.ts#mirrorTikTokVideoToStorage.
  */
 import axios from "axios";
 import {
@@ -221,7 +247,7 @@ function mapTikTokItems(items: any[], username: string): InspirationVideoData[] 
  * instagram-inspiration.ts:747). Filtering here at the source keeps empty-id
  * items from ever entering the array regardless of which strategy produced it.
  */
-function mapTikTokItem(item: any, username: string): InspirationVideoData | null {
+export function mapTikTokItem(item: any, username: string): InspirationVideoData | null {
   const videoId = String(item.id ?? item.video?.id ?? "");
   if (!videoId) return null;
   const stats = item.stats ?? item.statsV2 ?? {};
@@ -235,6 +261,11 @@ function mapTikTokItem(item: any, username: string): InspirationVideoData | null
       item.video?.originCover ??
       item.cover_image_url ??
       null,
+    // Deliberately NOT `item.video.playAddr`/`downloadAddr` — see this
+    // module's doc comment above for the empirical proof those hosts are
+    // Akamai-edge-blocked without a proxy. A real playable url is resolved
+    // LAZILY on first play instead (resolveTikTokPlayableUrl below).
+    mediaUrl: null,
     postUrl:
       item.share_url ??
       `https://www.tiktok.com/@${username}/video/${videoId}`,
@@ -248,6 +279,184 @@ function mapTikTokItem(item: any, username: string): InspirationVideoData | null
         Date.now()
     ),
   };
+}
+
+/**
+ * Fetch ONE post's metadata (caption/thumbnail/stats/postedAt) by
+ * `platformVideoId`, via tiktok-api23's `/api/post/detail` endpoint —
+ * `lib/scrape/fetch-single-video.ts`'s TikTok branch uses this so a pasted
+ * TikTok URL never needs yt-dlp (see that module's doc comment for why:
+ * yt-dlp is a proxy-dependent path, and 2026-07-25's owner ruling removed
+ * every TikTok route into it).
+ *
+ * Verified 2026-07-25: `itemInfo.itemStruct` in this endpoint's response is
+ * byte-shape-identical to one `/api/user/posts` list item (same `.video`,
+ * `.author.uniqueId`, `.desc`, `.createTime`, `.stats`/`.statsV2` fields) —
+ * so it's mapped through the EXACT SAME {@link mapTikTokItem} the list
+ * scrape uses, rather than duplicating field-fallback logic that could drift.
+ *
+ * Gated behind the SAME tiktok-api23 daily budget `scrapeTikTokInspiration`
+ * uses. `tier` defaults to "interactive" (a pasted link is user-triggered);
+ * bulk/cron callers (e.g. the metric-refresh worker) MUST pass "bulk".
+ *
+ * Never throws: any failure (missing key, budget exhausted, network error,
+ * malformed response, no matching item) resolves to `null` so the caller can
+ * fall back to oEmbed.
+ */
+export async function fetchTikTokPostDetailViaRapidApi(
+  platformVideoId: string,
+  apiKey: string,
+  tier: TikTokApi23Tier = "interactive",
+): Promise<InspirationVideoData | null> {
+  try {
+    await ensureTikTokApi23Budget(tier);
+  } catch (err) {
+    if (err instanceof TikTokApi23BudgetExhaustedError) {
+      console.warn(`[TikTok Inspiration] fetchTikTokPostDetailViaRapidApi skipped — ${err.message}`);
+    } else {
+      console.warn(
+        `[TikTok Inspiration] fetchTikTokPostDetailViaRapidApi budget check failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    return null;
+  }
+
+  try {
+    meterRapidApiRequest("rapidapi:tiktok-api23");
+    const res = await axios.get("https://tiktok-api23.p.rapidapi.com/api/post/detail", {
+      params: { videoId: platformVideoId },
+      headers: {
+        "X-RapidAPI-Key": apiKey,
+        "X-RapidAPI-Host": TIKTOK_API23_HOST,
+      },
+      timeout: 15_000,
+    });
+    captureRapidApiHeaders(TIKTOK_API23_HOST, res.headers);
+
+    const item = res.data?.itemInfo?.itemStruct;
+    if (!item) {
+      console.warn(
+        `[TikTok Inspiration] fetchTikTokPostDetailViaRapidApi: no itemStruct for videoId=${platformVideoId}`,
+      );
+      return null;
+    }
+    const username = item.author?.uniqueId ?? "unknown";
+    return mapTikTokItem(item, username);
+  } catch (err) {
+    console.warn(
+      `[TikTok Inspiration] fetchTikTokPostDetailViaRapidApi failed for videoId=${platformVideoId}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return null;
+  }
+}
+
+/** A directly-fetchable (no proxy) TikTok video URL, resolved close to play time. */
+export interface ResolvedTikTokPlayableUrl {
+  readonly url: string;
+  readonly contentType: string;
+}
+
+/**
+ * Resolve ONE post's directly-fetchable video URL via tiktok-api23's
+ * `/api/download/video` endpoint — the RapidAPI-hosted "download" endpoint,
+ * distinct from the `/api/user/posts` LIST endpoint `scrapeFromRapidApi`
+ * above uses.
+ *
+ * ## Why this endpoint, and not `item.video.playAddr`
+ *
+ * See this module's top-of-file doc comment for the full empirical writeup.
+ * Short version: `playAddr`/`downloadAddr`/`bitrateInfo[].PlayAddr` (free,
+ * already in the list-scrape payload) are Akamai-edge-blocked without a
+ * proxy. This SEPARATE endpoint returns `{ play, play_watermark }` on a
+ * DIFFERENT CDN host (`v16m.tiktokcdn-us.com`, already on
+ * `THUMBNAIL_HOST_ALLOWLIST` — see lib/inspiration/thumbnail-proxy.ts) that
+ * IS fetchable with zero special headers (verified with axios AND curl, 200
+ * `video/mp4`, real `ftyp` magic bytes, from a residential US IP).
+ *
+ * `play` is used, NEVER `play_watermark`. Confirmed by URL-path comparison
+ * against the SAME item's list-scrape payload: `play`'s path matches
+ * `item.video.playAddr` exactly (byte-identical size too), and
+ * `play_watermark`'s matches `item.video.downloadAddr` — TikTok's watermarked
+ * "save to device" rendition, which this codebase never wants (no watermark
+ * requirement, matches the thumbnail/mirror conventions elsewhere).
+ *
+ * ## h264 vs h265
+ *
+ * `play` mirrors `playAddr`'s rendition, which is TikTok's single
+ * non-adaptive delivery — sampled 30/30 real production videos across 2
+ * creators on 2026-07-25 and every one reported `item.video.codecType ===
+ * "h264"`. h265/`bytevc1` renditions only ever appeared in the *adaptive*
+ * `bitrateInfo[]` manifest, which this endpoint does not expose — matching
+ * `lib/inspiration/tiktok-video-source.ts`'s "Why h264 is forced" section
+ * (yt-dlp's OWN adaptive-manifest selector has to actively filter h265 back
+ * OUT; the single-file playAddr/downloadAddr rendition never carries it in
+ * the first place). No separate codec check is done here on that basis.
+ *
+ * ## Cost
+ *
+ * One extra tiktok-api23 call PER RESOLVE, gated behind the SAME daily
+ * budget `scrapeTikTokInspiration` uses (default tier: "interactive" — this
+ * is a user-triggered play, not a bulk job). Never called from the list
+ * scrape above — see this module's top-of-file doc comment.
+ *
+ * Never throws: any failure (missing key, budget exhausted, network error,
+ * malformed response) resolves to `null` so the caller can report an honest
+ * failure. There is no fallback engine — an owner ruling 2026-07-25 removed
+ * the yt-dlp last resort that used to sit behind this for TikTok; RapidAPI is
+ * now the ONLY strategy.
+ */
+export async function resolveTikTokPlayableUrl(
+  postUrl: string,
+  apiKey: string,
+  tier: TikTokApi23Tier = "interactive",
+): Promise<ResolvedTikTokPlayableUrl | null> {
+  try {
+    await ensureTikTokApi23Budget(tier);
+  } catch (err) {
+    if (err instanceof TikTokApi23BudgetExhaustedError) {
+      console.warn(`[TikTok Inspiration] resolveTikTokPlayableUrl skipped — ${err.message}`);
+      return null;
+    }
+    console.warn(
+      `[TikTok Inspiration] resolveTikTokPlayableUrl budget check failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return null;
+  }
+
+  try {
+    meterRapidApiRequest("rapidapi:tiktok-api23");
+    const res = await axios.get("https://tiktok-api23.p.rapidapi.com/api/download/video", {
+      params: { url: postUrl },
+      headers: {
+        "X-RapidAPI-Key": apiKey,
+        "X-RapidAPI-Host": TIKTOK_API23_HOST,
+      },
+      timeout: 15_000,
+    });
+    captureRapidApiHeaders(TIKTOK_API23_HOST, res.headers);
+
+    const play = res.data?.play;
+    if (typeof play !== "string" || !play) {
+      console.warn(
+        `[TikTok Inspiration] resolveTikTokPlayableUrl: no usable "play" field for ${postUrl}`,
+      );
+      return null;
+    }
+    return { url: play, contentType: "video/mp4" };
+  } catch (err) {
+    console.warn(
+      `[TikTok Inspiration] resolveTikTokPlayableUrl failed for ${postUrl}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return null;
+  }
 }
 
 /**
