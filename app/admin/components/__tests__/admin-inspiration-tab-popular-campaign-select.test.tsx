@@ -65,6 +65,13 @@ function baseCreator(overrides: Partial<Record<string, unknown>> = {}) {
     videoCount: 5,
     lastScrapedAt: null,
     scrapeError: null,
+    // Popularity-state fields the list endpoint always returns (added
+    // 2026-07-26 with the manual promote/demote control). The row renders a
+    // state chip from them, so they are not optional in the payload.
+    source: "ADMIN",
+    excludedByAdmin: false,
+    promotedByAdmin: false,
+    maxVideoViews: 25_000,
     ...overrides,
   };
 }

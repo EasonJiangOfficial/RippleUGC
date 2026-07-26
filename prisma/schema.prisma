@@ -428,6 +428,7 @@ model User {
   teamInvitesCreated     TeamInvite[]             @relation("TeamInvitesCreated")
   brandPayCycles         PayCycle[]               @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]          @relation("CreatorPayCycleEntries")
+  creatorFlatRateClaims  CampaignFlatRateClaim[]  @relation("CreatorFlatRateClaims")
   paymentOverrides       CreatorPaymentOverride[] @relation("CreatorPaymentOverrides")
   brandMaturityPayments   PayCycleMaturityPayment[] @relation("BrandMaturityPayments")
   creatorMaturityPayments PayCycleMaturityPayment[] @relation("CreatorMaturityPayments")
@@ -804,6 +805,26 @@ model Campaign {
   retainerEnabled Boolean  @default(false)
   retainerAmount  Decimal? @db.Decimal(12, 2)
 
+  // ─── One-time flat rate ───────────────────────────────────────────────────
+  // A SINGLE, one-off payment per creator per campaign — deliberately distinct
+  // from BOTH neighbouring lanes:
+  //   - retainer  = fixed amount EVERY cycle (recurring),
+  //   - base pay  = per VIDEO,
+  //   - flat rate = paid ONCE, on the first pay cycle that closes while the
+  //     creator is an active roster member, and NEVER again on that campaign.
+  // Like the retainer it pays regardless of views and regardless of whether the
+  // creator posted anything, and it rides the same PayCycleEntry -> Payment
+  // rows (own line: PayCycleEntry.flatRatePay).
+  //
+  // ONCE-ONLY is enforced by the CampaignFlatRateClaim table's
+  // @@unique([campaignId, creatorId]), written inside closePayCycle's
+  // boundary-locked transaction — NOT by this flag. Turning the lane off and
+  // back on, or raising the amount, does NOT re-arm a creator who was already
+  // paid: the claim row is permanent. Active only when flatRateEnabled AND
+  // flatRateAmount > 0.
+  flatRateEnabled Boolean  @default(false)
+  flatRateAmount  Decimal? @db.Decimal(12, 2)
+
   // ─── Cycle payout maturity window (pay stack 3) ───────────────────────────
   // After a pay cycle CLOSES, does a post keep earning toward bonuses/CPM for
   // a further window before the brand tops up? (lib/pay-cycle-maturity.ts
@@ -883,6 +904,7 @@ model Campaign {
   // Popular Creators admin shortcut — PublicCreator rows assigned to this
   // campaign via "Assign to campaign…" (lib/inspiration/popular-creators.ts).
   popularCreators       PublicCreator[]          @relation("PopularCreatorCampaign")
+  flatRateClaims        CampaignFlatRateClaim[]
 
   // Name uniqueness is scoped to ACTIVE campaigns only. A PARTIAL unique index
   // on (userId, name) WHERE "archivedAt" IS NULL is created via raw SQL
@@ -1836,23 +1858,58 @@ model PublicCreator {
   // when cleared — see recomputeAutoPopularity in lib/popular-creator-sync.ts.
   // Always true (unused) for ADMIN rows.
   autoActive Boolean @default(true)
-  // Admin override: true once an admin explicitly removes a PLATFORM-sourced
-  // row from the popular list (removeCreatorFromInspiration). The reconciler
-  // and the view-threshold auto-promotion both check this and NEVER flip
-  // isPopular back to true for this row again — the underlying corpus row
-  // (and its scraped videos) is preserved, only re-promotion is blocked.
-  // Unused for ADMIN rows (admin curation is already fully manual).
+  // Admin override (NEGATIVE arm): true once an admin explicitly removes this
+  // row from the popular list (removeCreatorFromInspiration, or
+  // setCreatorPopular with isPopular:false). The reconciler and the
+  // view-threshold auto-promotion both check this and NEVER flip isPopular
+  // back to true for this row again — the underlying corpus row (and its
+  // scraped videos) is preserved, only re-promotion is blocked.
+  //
+  // 2026-07-26: now stamped for ADMIN-sourced rows too, not just PLATFORM.
+  // It has to be: ADMIN rows are auto-promoted at the same >=10k bar as of
+  // this migration (see deriveAutoIsPopular), so without a durable exclusion
+  // stamp an admin's removal of a >=10k external creator would be silently
+  // undone by the very next popularity reconcile.
   excludedByAdmin Boolean @default(false)
+  // Admin override (POSITIVE arm) — the twin of excludedByAdmin, added
+  // 2026-07-26 for the owner's "just allow me to promote them manually"
+  // control. True once an admin explicitly promotes this row to Popular,
+  // which OVERRIDES the POPULAR_VIEW_THRESHOLD view bar entirely: a creator
+  // with 200 lifetime views stays popular for as long as this is set.
+  //
+  // Why a column and not just isPopular: isPopular is a DERIVED write —
+  // recomputeAutoPopularity rewrites it on every sync/reconcile from
+  // (views, flags). A manual promotion that lived only in isPopular would be
+  // reverted by the next tick. This column is the durable INPUT the
+  // derivation reads, so the promotion survives.
+  //
+  // Mutually exclusive with excludedByAdmin by construction: every write path
+  // that sets one clears the other (see setCreatorPopularOverride,
+  // setCreatorPopular, removeCreatorFromInspiration). The three admin-visible
+  // states are therefore: manual-promote / admin-excluded / auto (both false,
+  // the view threshold decides).
+  promotedByAdmin Boolean @default(false)
   // Denormalized MAX(PublicCreatorVideo.viewCount) for this creator,
   // maintained by lib/popular-creator-sync.ts::syncCreator after every video
-  // upsert batch. Drives two things: (1) the auto isPopular derivation for
-  // PLATFORM rows (see POPULAR_VIEW_THRESHOLD in
-  // lib/inspiration/popular-view-threshold.ts), and (2) the "most viral"
-  // sort on the popular-creators listing (both ADMIN and PLATFORM rows sort
-  // by this — see listPopularCreators). Chosen over a live aggregate in the
-  // listing query because the listing is read far more often than videos are
-  // synced, and the daily-sync worker already touches every popular
-  // creator's row once per tick regardless.
+  // upsert batch. Drives two things: (1) the auto isPopular derivation (see
+  // POPULAR_VIEW_THRESHOLD in lib/inspiration/popular-view-threshold.ts), and
+  // (2) the "most viral" sort on the popular-creators listing (both ADMIN and
+  // PLATFORM rows sort by this — see listPopularCreators). Chosen over a live
+  // aggregate in the listing query because the listing is read far more often
+  // than videos are synced, and the daily-sync worker already touches every
+  // popular creator's row once per tick regardless.
+  //
+  // KNOWN DRIFT SOURCE (fixed 2026-07-26): worker/popular-creator-metric-
+  // refresh.ts re-polls per-video view counts on its own 1,000-calls/day
+  // cadence and writes PublicCreatorVideo.viewCount WITHOUT ever recomputing
+  // this denormalized parent column. A 2026-07-26 production probe found 58
+  // of 309 creators-with-videos disagreeing with a live MAX(viewCount) —
+  // every one of them UNDERSTATED (view counts only climb), and 34 of them
+  // stored under the 10k bar while their live max was already over it. The
+  // DB-only reconcile pass (lib/inspiration/auto-popularity-reconcile.ts),
+  // which runs on the daily-sync tick, now re-derives this from a live
+  // groupBy for every creator, so metric-refresh drift self-heals daily at
+  // zero external-API cost.
   maxVideoViews Int @default(0)
 
   createdAt           DateTime  @default(now())
@@ -2147,7 +2204,30 @@ model TrendingFormat {
   // Admin UI surfaces an "AUTO" pill when true so an admin can audit.
   autoGenerated        Boolean                      @default(false)
   /// When the discovery worker found this cluster (null for admin-authored).
+  /// IMMUTABLE provenance — the moment this format FIRST existed. Never
+  /// re-stamped when the same cluster surfaces again; use `lastTrendingAt`
+  /// for that.
   discoveredAt         DateTime?
+  /// When this format was last CONFIRMED to be trending — set at discovery
+  /// and RE-STAMPED every time worker/format-discover.ts re-surfaces the same
+  /// cluster (matched by `clusterHash`). This is the column the public
+  /// Inspiration page's Week/Month recency filter reads.
+  ///
+  /// It exists because the filter used to measure the wrong thing: it admitted
+  /// a format only if one of its EXAMPLE VIDEOS was posted inside the window.
+  /// Exemplars are chosen for how well they illustrate a format, not for how
+  /// fresh they are, so a format discovered as trending yesterday could be
+  /// excluded from "Week" purely because its clips were older — which is how
+  /// the tab came to read "No formats trending this week" while discovery was
+  /// still publishing new formats (owner report, 2026-07-26: 0 example videos
+  /// posted in the last 7 days across all 35 published formats, yet a format
+  /// had been discovered the day before).
+  ///
+  /// NULL for rows predating the column and for admin-authored formats that
+  /// have never been re-surfaced; readers COALESCE down to `discoveredAt` and
+  /// then `createdAt` (see lib/inspiration/trending-formats.ts), so a null is
+  /// always resolvable and no backfill is load-bearing for correctness.
+  lastTrendingAt       DateTime?
   /// Cluster centroid for fast centroid-cosine dedup on future candidates.
   /// pgvector(1536) — Unsupported: access via raw SQL only.
   clusterEmbedding     Unsupported("vector(1536)")?
@@ -3440,6 +3520,11 @@ model PayCycleEntry {
   // own line (never folded into the video lanes) so the audit trail shows
   // WHY a zero-video entry pays. totalPay = video lanes + retainerPay.
   retainerPay Decimal @default(0) @db.Decimal(12, 2)
+  // One-time flat rate: the campaign's flatRateAmount, paid on the FIRST cycle
+  // that closes for this creator and never again (CampaignFlatRateClaim is the
+  // durable once-only record). Own line for the same audit reason as
+  // retainerPay — it explains a zero-video entry that pays. Included in totalPay.
+  flatRatePay Decimal @default(0) @db.Decimal(12, 2)
   totalPay   Decimal  @default(0) @db.Decimal(12, 2)
   createdAt  DateTime @default(now())
 
@@ -3447,6 +3532,56 @@ model PayCycleEntry {
   creator  User?    @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id], onDelete: SetNull)
 
   @@unique([payCycleId, creatorId])
+  @@index([creatorId])
+}
+
+/**
+ * ONE-TIME FLAT RATE — the durable "this creator has been paid the campaign's
+ * one-off flat rate" record. THIS TABLE IS THE ONCE-ONLY GUARANTEE.
+ *
+ * `@@unique([campaignId, creatorId])` is the authoritative constraint: at most
+ * one claim can ever exist per creator per campaign, enforced by Postgres, not
+ * by application logic. Written inside `closePayCycle`'s transaction while it
+ * holds `acquirePayCycleBoundaryLock(campaignId)` — the same lock that already
+ * serialises every money-minting step on a campaign — so the read-check and the
+ * insert cannot interleave with a concurrent close. If the check is ever raced
+ * anyway, the unique index aborts the transaction and the whole close rolls
+ * back (fail-closed: no entries, no Payment rows, no double pay).
+ *
+ * `payCycleId` records WHICH cycle spent the flat rate. The compute core
+ * (lib/pay-cycle-service.ts computePayCycleEntryValues) re-includes the lane
+ * when the claim belongs to the cycle being computed, and omits it otherwise.
+ * That is what makes a re-close of a HELD cycle, a capture-anchored recompute,
+ * and the maturity-window delta recompute all IDEMPOTENT: recomputing the
+ * SAME cycle reproduces the same total, while every LATER cycle sees the lane
+ * as spent.
+ *
+ * `payCycleId` is deliberately a PLAIN column with NO foreign key — the same
+ * choice `PayCycleMaturityPayment.originPayCycleId` makes. A cascading FK would
+ * mean deleting a pay cycle silently RESURRECTS an already-paid flat rate, so
+ * the claim must outlive the cycle that spent it.
+ */
+model CampaignFlatRateClaim {
+  id         String @id @default(cuid())
+  campaignId String
+  creatorId  String
+  // Which pay cycle spent it. Plain column, never an FK — see the model doc.
+  payCycleId String
+  // What was actually paid, snapshotted at claim time. The campaign's
+  // flatRateAmount is mutable; this records the amount THIS creator received.
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  creator  User     @relation("CreatorFlatRateClaims", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  // The once-only constraint. Non-nullable creatorId is deliberate: a NULLable
+  // column would let Postgres admit unlimited detached duplicates (NULLs never
+  // collide in a unique index), which is exactly the guarantee this table exists
+  // to provide. The durable FINANCIAL record of the payment is the Payment row
+  // (which does survive creator delete); this table is the dedup key.
+  @@unique([campaignId, creatorId])
+  @@index([payCycleId])
   @@index([creatorId])
 }
 

@@ -77,10 +77,74 @@ interface AdminCreator {
   // reconciler (lib/inspiration/connected-account-popular-sync.ts) from a
   // creator's own connected social account, not hand-curated by an admin.
   source: "ADMIN" | "PLATFORM";
-  // True once an admin has explicitly un-popularized a PLATFORM row — the
-  // reconciler and the view-threshold auto-promotion both permanently
-  // respect this, so it never resurfaces on its own.
+  // True once an admin has explicitly un-popularized this row — the
+  // reconciler, the sync-time derivation and the daily popularity reconcile
+  // all permanently respect it, so the creator never resurfaces on its own.
+  // Source-agnostic as of 2026-07-26 (it used to be stamped for PLATFORM rows
+  // only).
   excludedByAdmin: boolean;
+  // The positive twin: true once an admin manually promoted this row, which
+  // OVERRIDES the >=10k view threshold. Mutually exclusive with
+  // excludedByAdmin — see prisma/schema.prisma.
+  promotedByAdmin: boolean;
+  // Denormalized MAX(video viewCount) — the number the threshold is judged
+  // against. Rendered so the admin can see WHY a row is (or isn't)
+  // auto-qualified before overriding it.
+  maxVideoViews: number;
+}
+
+/**
+ * The >=10k popular-creators bar, mirrored from
+ * lib/inspiration/popular-view-threshold.ts. Display only — every actual
+ * decision is made server-side by deriveAutoIsPopular; this drives the
+ * "Auto-qualified" vs "Below bar" chip copy so the admin can see which rows
+ * genuinely need a manual override.
+ */
+const POPULAR_VIEW_THRESHOLD_DISPLAY = 10_000;
+
+type PopularOverride = "PROMOTE" | "EXCLUDE" | "AUTO";
+
+/**
+ * The four visibly-distinct states a row can be in. Auto-qualified, manually
+ * promoted and admin-excluded are three genuinely different things and the
+ * old UI collapsed all of them into one checkbox — an admin could not tell
+ * whether a popular creator was popular because it cleared the bar or because
+ * someone had promoted it, nor whether a non-popular one was merely below the
+ * bar or deliberately excluded.
+ */
+function popularState(c: AdminCreator): {
+  label: string;
+  title: string;
+  className: string;
+} {
+  if (c.promotedByAdmin) {
+    return {
+      label: "Manual",
+      title: `Manually promoted by an admin — overrides the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view requirement. Survives every sync; use "Auto" to hand it back to the threshold.`,
+      className:
+        "bg-amber-500/15 text-amber-400 border-amber-500/30",
+    };
+  }
+  if (c.excludedByAdmin) {
+    return {
+      label: "Excluded",
+      title:
+        "Removed from Popular by an admin. Permanent — never re-promotes on view count alone.",
+      className: "bg-red-500/15 text-red-400 border-red-500/30",
+    };
+  }
+  if (c.isPopular) {
+    return {
+      label: "Auto-qualified",
+      title: `Best video has ${c.maxVideoViews.toLocaleString()} views — at or over the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view bar, so it promoted automatically.`,
+      className: "bg-green-500/15 text-green-400 border-green-500/30",
+    };
+  }
+  return {
+    label: "Below bar",
+    title: `Best video has ${c.maxVideoViews.toLocaleString()} views — under the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view bar. Use Promote to override.`,
+    className: "surface-secondary text-themed/50 border-themed",
+  };
 }
 
 // The admin Trending Formats view uses the server's TrendingFormatView shape
@@ -538,11 +602,90 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   // so a stale campaign assignment doesn't linger in state.
                   popularCampaignId: null,
                   popularRank: isPopular ? c.popularRank : 0,
+                  // setCreatorPopular now stamps the durable override flags
+                  // too (checking the box IS a manual promotion, and it has
+                  // to be recorded as one or the next reconcile would demote
+                  // a below-the-bar creator). Mirror them so the state chip
+                  // is correct without a refetch.
+                  promotedByAdmin: isPopular,
+                  excludedByAdmin: !isPopular,
                 }
               : c,
           ),
         );
       }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // ── Manual popular override: promote / exclude / hand back to auto ──
+  //
+  // The owner's explicit ask (2026-07-26): "Also allow me to just promote
+  // someone to popular creator. I just add a button there that overrides the
+  // 10k requirement."
+  //
+  // Routes to POST (not PATCH) because this is the pure popularity override:
+  // no niche required, and the >=10k view bar does not apply. The server
+  // writes the durable `promotedByAdmin` / `excludedByAdmin` columns that the
+  // popularity derivation reads, so the change survives the next sync and the
+  // daily reconcile pass rather than being silently rewritten by them.
+  const setOverride = async (
+    creator: AdminCreator,
+    override: PopularOverride,
+  ) => {
+    setBusyId(creator.id);
+    try {
+      const res = await fetch("/api/admin/inspiration/popular", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorId: creator.id, override }),
+      });
+      const data = await readAdminApiResponse<{
+        creator?: {
+          isPopular: boolean;
+          promotedByAdmin: boolean;
+          excludedByAdmin: boolean;
+        };
+      }>(res);
+      // Mirror the SERVER's resolved state, never an optimistic guess — the
+      // AUTO branch in particular decides isPopular from the view threshold,
+      // so the client cannot know the outcome ahead of the response.
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.id === creator.id && data?.creator
+            ? {
+                ...c,
+                isPopular: data.creator.isPopular,
+                promotedByAdmin: data.creator.promotedByAdmin,
+                excludedByAdmin: data.creator.excludedByAdmin,
+                // EXCLUDE clears niche/campaign/rank server-side (same
+                // invariant as removeCreatorFromInspiration) — mirror it so a
+                // stale assignment doesn't linger in the dropdowns.
+                ...(override === "EXCLUDE"
+                  ? {
+                      popularNicheId: null,
+                      popularCampaignId: null,
+                      popularRank: 0,
+                    }
+                  : {}),
+              }
+            : c,
+        ),
+      );
+      toast.success(
+        override === "PROMOTE"
+          ? `@${creator.username} promoted to Popular (view requirement overridden).`
+          : override === "EXCLUDE"
+            ? `@${creator.username} removed from Popular. It won't re-promote on views alone.`
+            : `@${creator.username} handed back to the automatic ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view rule — now ${
+                data?.creator?.isPopular ? "popular" : "not popular"
+              }.`,
+      );
+    } catch (err) {
+      toast.error(
+        `Couldn't update @${creator.username}: ${describeAdminApiError(err)}`,
+      );
     } finally {
       setBusyId(null);
     }
@@ -644,6 +787,10 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 // a stale assignment doesn't linger in the campaign <select>.
                 popularCampaignId: null,
                 popularRank: 0,
+                // The removal is a durable admin exclusion for EVERY source
+                // as of 2026-07-26, not just PLATFORM rows.
+                promotedByAdmin: false,
+                excludedByAdmin: true,
               }
             : c,
         ),
@@ -890,18 +1037,41 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   {c.source === "PLATFORM" && (
                     <span
                       className="ml-2 inline-flex items-center rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-400 border border-blue-500/30"
-                      title={
-                        c.excludedByAdmin
-                          ? "Auto-joined from a creator's connected account, then removed from Popular by an admin — won't resurface on its own."
-                          : "Auto-joined from a creator's own connected social account."
-                      }
+                      title="Auto-joined from a creator's own connected social account. (Externally-curated rows have no chip.)"
                     >
-                      {c.excludedByAdmin ? "Auto · excluded" : "Auto"}
+                      Connected
                     </span>
                   )}
+                  {/* Popularity state — auto-qualified vs manually promoted vs
+                      admin-excluded vs below-the-bar are four different
+                      things, and the checkbox alone showed none of them.
+                      NOTE the provenance chip above says "Connected", not
+                      "Auto": rendered side by side, an "Auto" provenance chip
+                      next to an "Auto-qualified" state chip next to a "Clear
+                      override" button read as three unrelated meanings of the
+                      same word. Provenance and popularity are orthogonal —
+                      a connected-account row can be in any of the four
+                      popularity states. */}
+                  {(() => {
+                    const s = popularState(c);
+                    return (
+                      <span
+                        className={`ml-2 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${s.className}`}
+                        title={s.title}
+                      >
+                        {s.label}
+                      </span>
+                    );
+                  })()}
                   <span className="ml-2 text-xs text-themed/40">
                     {c.platform} · {c.videoCount} videos ·{" "}
-                    {formatLastScraped(c.lastScrapedAt)}
+                    <span
+                      className="tabular-nums"
+                      title="Best single video's view count — what the 10,000-view auto-promotion bar is measured against."
+                    >
+                      {c.maxVideoViews.toLocaleString()} top views
+                    </span>{" "}
+                    · {formatLastScraped(c.lastScrapedAt)}
                     {c.derivedCampaignName ? (
                       <>
                         {" "}
@@ -989,12 +1159,42 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <RefreshCw className="w-4 h-4" />
                   )}
                 </button>
+                {/* Manual promote — the owner's threshold override. Offered
+                    whenever the row is not already popular, INCLUDING rows an
+                    admin previously excluded (promoting clears the exclusion
+                    server-side). Needs no niche, exactly like automatic
+                    promotion. */}
+                {!c.isPopular && (
+                  <button
+                    onClick={() => setOverride(c, "PROMOTE")}
+                    disabled={busyId === c.id}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10 disabled:opacity-40"
+                    title={`Promote to Popular now — overrides the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view requirement. Durable: the next sync won't undo it.`}
+                  >
+                    <Star className="w-3.5 h-3.5" />
+                    Promote
+                  </button>
+                )}
+                {/* Hand back to the automatic rule. Only meaningful while an
+                    override is actually in force — otherwise the row is
+                    already on the threshold and the button would be a no-op. */}
+                {(c.promotedByAdmin || c.excludedByAdmin) && (
+                  <button
+                    onClick={() => setOverride(c, "AUTO")}
+                    disabled={busyId === c.id}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-themed/50 hover:text-blue-400 hover:bg-blue-500/10 disabled:opacity-40"
+                    title={`Clear the manual override and let the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view rule decide again.`}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Clear override
+                  </button>
+                )}
                 {c.isPopular && (
                   <button
                     onClick={() => removeFromInspiration(c)}
                     disabled={removingId === c.id}
                     className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-red-400/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                    title="Remove from the popular creators list on the Inspiration page"
+                    title="Remove from the popular creators list on the Inspiration page. Durable — it won't re-promote on views alone."
                   >
                     {removingId === c.id ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />

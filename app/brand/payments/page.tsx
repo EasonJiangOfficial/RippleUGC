@@ -340,6 +340,10 @@ interface PaymentSettings {
   // every active roster member (zero-post creators included; no proration).
   retainerEnabled: boolean;
   retainerAmount: number | null;
+  // One-time flat rate: a SINGLE payment per creator per campaign — not per
+  // cycle like the retainer, not per video like base pay.
+  flatRateEnabled: boolean;
+  flatRateAmount: number | null;
   // Pay stack 3: cycle payout maturity window. null = inherit the platform
   // default (currently MATURITY_WINDOW/14, admin-configurable).
   cyclePayoutMode: CyclePayoutMode | null;
@@ -867,6 +871,8 @@ export default function BrandCreatorPaymentsPage() {
     viewFreezeDays: null,
     retainerEnabled: false,
     retainerAmount: null,
+    flatRateEnabled: false,
+    flatRateAmount: null,
     // Pay stack 3: null = inherit the platform default until the GET below loads.
     cyclePayoutMode: null,
     maturityWindowDays: null,
@@ -980,6 +986,9 @@ export default function BrandCreatorPaymentsPage() {
         retainerEnabled: data.retainerEnabled === true,
         retainerAmount:
           data.retainerAmount == null ? null : Number(data.retainerAmount),
+        flatRateEnabled: data.flatRateEnabled === true,
+        flatRateAmount:
+          data.flatRateAmount == null ? null : Number(data.flatRateAmount),
         // Pay stack 3: null (no per-campaign override) inherits the platform
         // default — never guess a non-null value here.
         cyclePayoutMode:
@@ -1874,6 +1883,8 @@ export default function BrandCreatorPaymentsPage() {
                     viewFreezeDays: paymentSettings.viewFreezeDays,
                     retainerEnabled: paymentSettings.retainerEnabled,
                     retainerAmount: paymentSettings.retainerAmount,
+                    flatRateEnabled: paymentSettings.flatRateEnabled,
+                    flatRateAmount: paymentSettings.flatRateAmount,
                   }}
                   saving={savingSettings}
                   onSubmit={handlePayFormSubmit}
