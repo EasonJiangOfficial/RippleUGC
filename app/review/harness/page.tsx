@@ -1,0 +1,55 @@
+import { notFound } from "next/navigation";
+import Link from "next/link";
+
+/**
+ * Index of the visual-verification harness surfaces. See
+ * `e2e/visual/README.md` for the full explanation and capture command.
+ * Gated out of production builds (this whole route only renders under
+ * `next dev` — see the sibling harness pages for why).
+ */
+export default function HarnessIndex() {
+  if (process.env.NODE_ENV === "production") notFound();
+
+  const pages = [
+    {
+      href: "/review/harness/popular-creator-panel",
+      label: "Admin popular-creator panel — row states",
+    },
+    {
+      href: "/review/harness/pay-flat-rate",
+      label: "Shared pay-structure form — flat-rate lane",
+    },
+    {
+      href: "/review/harness/inspiration-picker-tabs",
+      label: "Inspiration picker — four-tab row (with campaign)",
+    },
+    {
+      href: "/review/harness/inspiration-picker-tabs-no-campaign",
+      label: "Inspiration picker — three-tab row (no campaign)",
+    },
+  ];
+
+  return (
+    <div className="max-w-xl mx-auto p-6 space-y-4">
+      <h1 className="text-lg font-semibold text-themed">
+        Visual-verification harness
+      </h1>
+      <p className="text-xs text-themed/50">
+        Dev-only fixture surfaces for visually verifying auth-gated UI. See{" "}
+        <code>e2e/visual/README.md</code>.
+      </p>
+      <ul className="space-y-2">
+        {pages.map((p) => (
+          <li key={p.href}>
+            <Link
+              href={p.href}
+              className="text-sm text-blue-500 hover:text-blue-400 underline"
+            >
+              {p.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
