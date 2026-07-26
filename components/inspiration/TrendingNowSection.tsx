@@ -100,8 +100,11 @@ interface TrendingNowSectionProps {
 }
 
 /**
- * "Trending Now" — velocity-ranked feed of discovered UGC videos from the
- * continuously-ingested TrendVideo corpus. Niche filtering is driven by the
+ * "Trending Now" — velocity-ranked feed of videos from POPULAR CREATORS ONLY
+ * (owner ruling, 2026-07-26). The server unions two pools, both gated on
+ * current popularity: the ingested `TrendVideo` corpus (handle-matched back
+ * onto `PublicCreator`) and popular creators' own `PublicCreatorVideo` rows.
+ * See lib/inspiration/trending-feed.ts. Niche filtering is driven by the
  * shared niche bar on the page.
  */
 export function TrendingNowSection({
@@ -182,7 +185,7 @@ export function TrendingNowSection({
             Trending <em>now</em>
           </>
         }
-        description="The fastest-moving UGC across your niches, ranked by views per hour and weighted for recency."
+        description="The fastest-moving videos from popular creators, ranked by views per hour and weighted for recency."
         meta={
           !loading && !error && items.length > 0 ? (
             <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
@@ -233,10 +236,10 @@ export function TrendingNowSection({
           pulsing
           title={
             selectedNicheName
-              ? `Still gathering trends in ${selectedNicheName}`
+              ? `No popular-creator trends in ${selectedNicheName} yet`
               : "Still gathering trends"
           }
-          description="The trend index fills in as the ingestion pipeline crawls fresh videos. New velocity data lands here automatically."
+          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet — try a wider range, or check back as new posts come in."
         />
       ) : (
         <>

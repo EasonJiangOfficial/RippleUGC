@@ -27,6 +27,18 @@ export default function HarnessIndex() {
       href: "/review/harness/inspiration-picker-tabs-no-campaign",
       label: "Inspiration picker — three-tab row (no campaign)",
     },
+    {
+      href: "/review/harness/trending-now",
+      label: "Trending Now — full feed (paginated)",
+    },
+    {
+      href: "/review/harness/trending-now-thin",
+      label: "Trending Now — thin feed (Daily range, one page)",
+    },
+    {
+      href: "/review/harness/trending-now-empty",
+      label: "Trending Now — empty state (no popular-creator posts in range)",
+    },
   ];
 
   return (

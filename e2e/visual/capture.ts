@@ -47,6 +47,19 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-tabs-no-campaign",
     settleMs: 500,
   },
+  // "Trending Now" after the popular-creators-only ruling. `settleMs` covers
+  // the section's own fetch → setState → first paint.
+  { slug: "trending-now", path: "/review/harness/trending-now", settleMs: 500 },
+  {
+    slug: "trending-now-thin",
+    path: "/review/harness/trending-now-thin",
+    settleMs: 500,
+  },
+  {
+    slug: "trending-now-empty",
+    path: "/review/harness/trending-now-empty",
+    settleMs: 500,
+  },
 ];
 
 const VIEWPORTS = [
