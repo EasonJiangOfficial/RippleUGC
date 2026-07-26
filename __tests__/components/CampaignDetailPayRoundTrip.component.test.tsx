@@ -231,11 +231,20 @@ describe("CampaignDetailPage — clearing a Stack 2 field survives the save (M1)
     expect(patchBodies[0].viewFreezeDays).toBeNull();
 
     // The reconciled UI is what regressed. Re-open the editor (the form is
-    // remounted by `key=`, so it re-seeds from page state) and the field must
-    // still be blank — with `?? prev` it came back as "30".
+    // remounted by `key=`, so it re-seeds from page state).
+    //
+    // THE INVARIANT UNDER TEST is that the STALE OVERRIDE is gone — with
+    // `?? prev` the field came back as "30", and the next save silently wrote
+    // 30 back. That is still pinned below.
+    //
+    // What CHANGED (owner 2026-07-26): the field no longer re-seeds BLANK. A
+    // campaign whose viewFreezeDays is null now prefills the platform default
+    // (14) as a real editable value, so "inherit" reads as 14 on screen. The
+    // cleared save above still persisted null — only the redisplay differs.
     await waitFor(() => expect(editButton()).toBeInTheDocument());
     fireEvent.click(editButton());
-    expect(freezeInput().value).toBe("");
+    expect(freezeInput().value).not.toBe("30");
+    expect(freezeInput().value).toBe("14");
   });
 
   it("turning the retainer OFF does not leave the old amount in page state", async () => {
@@ -277,6 +286,16 @@ describe("CampaignDetailPage — clearing a Stack 2 field survives the save (M1)
 
     await waitFor(() => expect(patchBodies.length).toBe(2));
     expect(patchBodies[1].paymentPerVideo).toBe(30);
-    expect(patchBodies[1].viewFreezeDays).toBeNull();
+    // THE M1 INVARIANT: the second save must NOT resurrect the stale 30 the
+    // user cleared. That is the bug this test exists for, and it still holds.
+    expect(patchBodies[1].viewFreezeDays).not.toBe(30);
+    // What it sends instead is the form's prefilled default (owner
+    // 2026-07-26). NOTE the deliberate consequence: a field cleared to
+    // "inherit" redisplays as 14 on the next edit, so an unrelated later save
+    // pins an explicit 14 rather than re-sending null. Behaviourally identical
+    // today (SiteSettings.viewFreezeDays is also 14) and it matches what
+    // lib/brand-campaign.ts already stamps on new brand campaigns; it diverges
+    // only if an admin moves the site-wide value afterwards.
+    expect(patchBodies[1].viewFreezeDays).toBe(14);
   });
 });

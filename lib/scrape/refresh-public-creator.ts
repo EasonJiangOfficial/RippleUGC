@@ -344,14 +344,14 @@ export async function refreshPublicCreator(
     // for this creator's scrape; this is one extra MAX() aggregate over rows
     // we just wrote, folded into the update that was happening anyway.
     //
-    // `isPopular` stays undefined for ADMIN rows — deriveAutoIsPopular keeps
-    // admin curation exclusively manual (owner ruling 2026-07-23), so the
-    // spread below writes maxVideoViews only for those. Same conditional
-    // shape as syncCreator's two call sites.
+    // `isPopular` is now written for ADMIN rows too (owner ruling 2026-07-26
+    // — the old `source !== "PLATFORM"` bail was a bug, see
+    // deriveAutoIsPopular). Admin curation is still honoured, but through the
+    // promotedByAdmin/excludedByAdmin override flags rather than through
+    // `source`. Same unconditional shape as syncCreator's two call sites.
     const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
       creator.id,
-      creator.source,
-      creator.excludedByAdmin,
+      creator,
     );
 
     // Profile-endpoint sync (root-cause fix, 2026-07-24): followerCount and
@@ -386,7 +386,7 @@ export async function refreshPublicCreator(
         lastScrapedAt: new Date(),
         scrapeError: null,
         maxVideoViews,
-        ...(isPopular !== undefined ? { isPopular } : {}),
+        isPopular,
         ...(profileFields ?? {}),
       },
     });

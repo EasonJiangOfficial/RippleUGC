@@ -1,0 +1,248 @@
+/**
+ * The Inspiration page's "Trending Now" feed — velocity-ranked TrendVideos,
+ * padded with admin-curated popular-creator videos when the primary corpus
+ * is thin.
+ *
+ * ─── Defect fixed here (2026-07-26) ─────────────────────────────────────────
+ * The original implementation — still present, UNEDITED, in
+ * `lib/inspiration/search.ts` (that file is owned by the concurrent
+ * `fix/inspiration-picker-tabs` branch / PR #1091, so this fix could not be
+ * made in place; see the bottom of this file's comment for what that means
+ * for callers) — scored and diversified the PRIMARY TrendVideo rows, then
+ * unconditionally APPENDED the popular-creator pad AFTER them whenever the
+ * primary pool came up short of `limit`. Concatenating after ranking rather
+ * than folding the pad INTO the ranking meant a 102-view TrendVideo could
+ * render above a 2.2M-view popular-creator video — the pad was never scored
+ * against the primary rows, only used as filler.
+ *
+ * PR #1091's `lib/inspiration/videos-list.ts` already fixed the equivalent
+ * bug for its own "Trending" tab (the planner's reference-video picker):
+ * fetch both pools, score EVERY row — TrendVideo and PublicCreatorVideo
+ * alike — with the same `trendScore`, sort the UNION, THEN cap per creator.
+ * This module ports that approach to the Inspiration page's feed instead of
+ * duplicating a third scorer.
+ *
+ * `trendScore` / `engagementVelocity` / `trendDirection` are re-used
+ * directly from `./trends` — that module is shared already (owned by
+ * neither branch), so no duplication was needed for the scorer itself.
+ * `diversifyByCreator` / `MAX_VIDEOS_PER_CREATOR` are re-used from
+ * `./search` by IMPORT ONLY (search.ts is never edited here — see the
+ * ownership note above). Once #1091 merges, those two move to
+ * `./diversify` and `search.ts` re-exports them for compatibility, so this
+ * import keeps resolving unchanged either way.
+ *
+ * ─── Callers ────────────────────────────────────────────────────────────────
+ * `app/api/inspiration/trending/route.ts` and
+ * `components/inspiration/TrendingNowSection.tsx` now use THIS module's
+ * `getTrendingFeed`, not `search.ts`'s. `search.ts`'s own `getTrendingFeed`
+ * / `getPopularCreatorFallback` are consequently dead code as of this
+ * change — left in place only because that file is off-limits to edit here;
+ * whoever integrates this branch alongside #1091 should delete them.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  trendScore,
+  engagementVelocity,
+  trendDirection,
+  type TrendDirection,
+} from "./trends";
+import { diversifyByCreator, MAX_VIDEOS_PER_CREATOR } from "./search";
+
+/** Origin of a trending feed item — primary corpus vs. admin-curated fallback. */
+export type TrendingFeedSource = "TREND_VIDEO" | "PUBLIC_CREATOR";
+
+export interface TrendingFeedItem {
+  id: string;
+  nicheId: string;
+  platform: string;
+  creatorHandle: string;
+  caption: string | null;
+  hook: string | null;
+  format: string | null;
+  thumbnailUrl: string | null;
+  postUrl: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  /**
+   * When the video was actually POSTED (not when we scraped it). Both
+   * TrendVideo.postedAt and PublicCreatorVideo.postedAt are NOT NULL in the
+   * schema, and a read-only production probe on 2026-07-26 found 0 nulls and
+   * 0 pre-2015 (garbage/epoch) values across 2,280 TrendVideo + 13,141
+   * PublicCreatorVideo rows. This stays nullable anyway: `normalisePostedAt`
+   * is a defensive boundary against a future nullable migration or a
+   * corrupted row, not a signal that null is expected today. Consumers MUST
+   * treat null as "unknown" (omit the date), never fall back to a scrape
+   * timestamp or render an epoch-derived "56 years ago".
+   */
+  postedAt: Date | null;
+  velocity: number;
+  trendScore: number;
+  direction: TrendDirection;
+  /**
+   * Which corpus this row came from. Lets the UI optionally render a "from
+   * popular creators" sub-label when TrendVideo is empty.
+   */
+  source: TrendingFeedSource;
+}
+
+/** Candidate rows pulled per source table before scoring — plenty for a
+ *  top-N feed; matches the pool size `videos-list.ts`'s trending tab uses. */
+const CANDIDATE_POOL = 300;
+
+/**
+ * Coerce a raw DB value to a valid `Date`, or `null` if missing/unparsable.
+ * See the `postedAt` doc comment above for why this stays defensive despite
+ * the column being NOT NULL in the schema today.
+ */
+function normalisePostedAt(raw: Date | string | null | undefined): Date | null {
+  if (!raw) return null;
+  const d = raw instanceof Date ? raw : new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * A row with no reliable `postedAt` can't have a meaningful velocity or
+ * recency decay — score it 0 (lowest priority) rather than crash on
+ * `Invalid Date` math or let NaN/Infinity sort unpredictably.
+ */
+function scoreRow(
+  viewCount: number,
+  postedAt: Date | null,
+  now: Date,
+): { velocity: number; trendScore: number } {
+  if (!postedAt) return { velocity: 0, trendScore: 0 };
+  return {
+    velocity: engagementVelocity(viewCount, postedAt, now),
+    trendScore: trendScore(viewCount, postedAt, now),
+  };
+}
+
+/**
+ * The "Trending Now" feed — recent TrendVideos ranked by trendScore, padded
+ * with admin-curated PublicCreatorVideos (from admin-marked popular
+ * creators) so the section is never blank when the TrendVideo corpus is
+ * thin. THE FIX: both pools are scored with the identical `trendScore` and
+ * sorted TOGETHER before the per-creator cap is applied — a low-view primary
+ * row can no longer outrank a high-view pad row just because it happened to
+ * come from the primary corpus.
+ */
+export async function getTrendingFeed(
+  options: { nicheId?: string; recencyDays?: number; limit?: number } = {},
+): Promise<TrendingFeedItem[]> {
+  const recencyDays = options.recencyDays ?? 14;
+  const limit = Math.min(Math.max(options.limit ?? 24, 1), 60);
+  const since = new Date(Date.now() - recencyDays * 24 * 60 * 60 * 1000);
+  const now = new Date();
+
+  const [trendRows, pcvRows] = await Promise.all([
+    prisma.trendVideo.findMany({
+      where: {
+        postedAt: { gte: since },
+        ...(options.nicheId ? { nicheId: options.nicheId } : {}),
+        // Exclude rows CONFIRMED permanently unrecoverable — see
+        // lib/inspiration/thumbnail-dead-state.ts.
+        thumbnailDeadAt: null,
+      },
+      // Cap the candidate pool — score in JS, then slice. 300 is plenty.
+      orderBy: { postedAt: "desc" },
+      take: CANDIDATE_POOL,
+      include: {
+        metrics: {
+          orderBy: { capturedAt: "asc" },
+          select: { viewCount: true, capturedAt: true },
+        },
+      },
+    }),
+    prisma.publicCreatorVideo.findMany({
+      where: {
+        postedAt: { gte: since },
+        creator: {
+          isPopular: true,
+          ...(options.nicheId ? { popularNicheId: options.nicheId } : {}),
+        },
+        thumbnailDeadAt: null,
+      },
+      include: {
+        creator: {
+          select: { platform: true, username: true, popularNicheId: true },
+        },
+      },
+      orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }],
+      take: CANDIDATE_POOL,
+    }),
+  ]);
+
+  const primary: TrendingFeedItem[] = trendRows.map((v) => {
+    const postedAt = normalisePostedAt(v.postedAt);
+    const { velocity, trendScore: score } = scoreRow(v.viewCount, postedAt, now);
+    return {
+      id: v.id,
+      nicheId: v.nicheId,
+      platform: v.platform,
+      creatorHandle: v.creatorHandle,
+      caption: v.caption,
+      hook: v.hook,
+      format: v.format,
+      thumbnailUrl: v.thumbnailUrl,
+      postUrl: v.postUrl,
+      viewCount: v.viewCount,
+      likeCount: v.likeCount,
+      commentCount: v.commentCount,
+      postedAt,
+      velocity,
+      trendScore: score,
+      direction: postedAt ? trendDirection(postedAt, v.metrics) : "steady",
+      source: "TREND_VIDEO" as const,
+    };
+  });
+
+  // Avoid showing the same row twice if a TrendVideo and a
+  // PublicCreatorVideo happen to share a postUrl — primary wins.
+  const primaryPostUrls = new Set(primary.map((p) => p.postUrl));
+
+  const pad: TrendingFeedItem[] = pcvRows
+    .filter((v) => !primaryPostUrls.has(v.postUrl))
+    .map((v) => {
+      const postedAt = normalisePostedAt(v.postedAt);
+      const { velocity, trendScore: score } = scoreRow(v.viewCount, postedAt, now);
+      return {
+        id: v.id,
+        // Niche may be null for some popular creators; empty string is fine
+        // for the UI, which doesn't render it directly.
+        nicheId: v.creator.popularNicheId ?? "",
+        platform: v.creator.platform,
+        creatorHandle: v.creator.username,
+        caption: v.caption,
+        // PublicCreatorVideo has no enriched hook/format yet.
+        hook: null,
+        format: null,
+        thumbnailUrl: v.thumbnailUrl,
+        postUrl: v.postUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+        commentCount: v.commentCount,
+        postedAt,
+        velocity,
+        trendScore: score,
+        // No per-row metric timeseries for PublicCreatorVideo — neutral.
+        direction: "steady" as const,
+        source: "PUBLIC_CREATOR" as const,
+      };
+    });
+
+  // ─── THE FIX: score-sort the UNION, not primary-then-append-pad ─────────
+  const merged = [...primary, ...pad];
+  merged.sort((a, b) => {
+    if (b.trendScore !== a.trendScore) return b.trendScore - a.trendScore;
+    // Deterministic tiebreak so ordering never depends on sort stability.
+    return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  });
+
+  // Spread videos across creators so one prolific creator can't flood the
+  // feed with a run of consecutive videos — applied to the UNION, same as
+  // the primary-only cap the old code applied before ever seeing the pad.
+  const diversified = diversifyByCreator(merged, MAX_VIDEOS_PER_CREATOR);
+
+  return diversified.slice(0, limit);
+}

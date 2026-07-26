@@ -73,6 +73,13 @@ export interface VideoEarningsCampaign {
   /** Stack 2: per-creator-per-cycle retainer config (pay-cycle consumers). */
   retainerEnabled?: boolean | null;
   retainerAmount?: Prisma.Decimal | number | null;
+  /**
+   * One-time flat rate config (pay-cycle consumers). Like the retainer this is
+   * NOT video pay — `buildVideoEarningsBreakdown` ignores it entirely; only
+   * lib/pay-cycle-service.ts reads it, and only from the CYCLE's campaign.
+   */
+  flatRateEnabled?: boolean | null;
+  flatRateAmount?: Prisma.Decimal | number | null;
 }
 
 /** A PlatformPost row exactly as the consuming routes select it. */

@@ -19,10 +19,12 @@
  */
 import { prisma } from "@/lib/prisma";
 
-/** Mirror of the SiteSettings.viewFreezeDays schema default. Owner ruling
- * (pay stack 3): bumped 30 -> 14 so the counting window matches the new
- * default cycle-payout maturity window out of the box. */
-export const DEFAULT_VIEW_FREEZE_DAYS = 14;
+// Re-exported from the PURE module so client components (PayStructureForm's
+// "Freeze after (days)" prefill) can read the constant without pulling
+// PrismaClient — imported above — into the browser bundle. Single source of
+// truth still: lib/view-freeze-defaults.ts.
+export { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
+import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
 
 /**
  * Pure resolution: campaign override (1-365) → site setting → 14. Invalid or

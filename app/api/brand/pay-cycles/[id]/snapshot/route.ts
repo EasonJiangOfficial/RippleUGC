@@ -153,6 +153,8 @@ export async function POST(
     periodStart: payCycle.periodStart,
     periodEnd: upperBound,
     campaign: payCycle.campaign,
+    campaignId: payCycle.campaignId,
+    payCycleId: payCycle.id,
   });
 
   const creatorIds = Array.from(liveEntries.keys());

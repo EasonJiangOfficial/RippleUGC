@@ -9,6 +9,7 @@ import {
   deriveInspirationCampaignsForCreators,
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
+import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
 
 /**
  * Only surface creator videos POSTED within this window on the popular-creators
@@ -42,6 +43,48 @@ export const setPopularSchema = z
   });
 
 export type SetPopularInput = z.infer<typeof setPopularSchema>;
+
+/**
+ * The manual popular-creator override (owner ask 2026-07-26: "Also allow me
+ * to just promote someone to popular creator. I just add a button there that
+ * overrides the 10k requirement. Yeah just allow me to promote them manually
+ * aswell").
+ *
+ * Three states, mapped onto the two override columns — see `promotedByAdmin`
+ * and `excludedByAdmin` in prisma/schema.prisma. They are kept mutually
+ * exclusive by every write path, so the row is always in exactly one:
+ *
+ *   PROMOTE — promotedByAdmin: true,  excludedByAdmin: false → isPopular true
+ *             regardless of view count. THIS is the threshold override.
+ *   EXCLUDE — promotedByAdmin: false, excludedByAdmin: true  → isPopular false
+ *             regardless of view count.
+ *   AUTO    — both false → hand the row back to the >=10k view threshold,
+ *             which is evaluated immediately here (so the admin sees the
+ *             consequence right away rather than after the next sync).
+ *
+ * Deliberately does NOT require a niche, unlike setPopularSchema. Auto-
+ * promotion has never set a niche either, so requiring one for the manual
+ * twin would make the explicit control STRICTER than the automatic one it
+ * overrides. A niche-less popular creator surfaces under the "All" filter;
+ * the admin can still assign a niche afterwards through the existing
+ * dropdown.
+ */
+export const setPopularOverrideSchema = z.object({
+  creatorId: z.string().trim().min(1, "creatorId is required"),
+  override: z.enum(["PROMOTE", "EXCLUDE", "AUTO"]),
+});
+
+export type SetPopularOverrideInput = z.infer<typeof setPopularOverrideSchema>;
+
+export interface SetPopularOverrideResult {
+  id: string;
+  username: string;
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  isPopular: boolean;
+  promotedByAdmin: boolean;
+  excludedByAdmin: boolean;
+  maxVideoViews: number;
+}
 
 /**
  * Schema for adding (upserting) a public creator from the admin UI. Either
@@ -322,6 +365,12 @@ export async function listCreatorsForAdmin(search?: string) {
       // the reconciler's own writes look like unexplained admin edits.
       source: true,
       excludedByAdmin: true,
+      // Manual-override state + the number the threshold is judged against.
+      // The admin panel renders these as a single status chip so
+      // auto-qualified / manually promoted / admin-excluded / below-the-bar
+      // are four visibly different things rather than one opaque checkbox.
+      promotedByAdmin: true,
+      maxVideoViews: true,
       _count: { select: { videos: true } },
     },
   });
@@ -356,22 +405,139 @@ export async function listCreatorsForAdmin(search?: string) {
     scrapeError: c.scrapeError,
     source: c.source,
     excludedByAdmin: c.excludedByAdmin,
+    promotedByAdmin: c.promotedByAdmin,
+    maxVideoViews: c.maxVideoViews,
   }));
 }
 
 // ─── Write ──────────────────────────────────────────────────────────────────
 
 /**
+ * Manually promote / exclude a creator, or hand it back to the automatic
+ * view threshold. The owner's "just allow me to promote them manually"
+ * control — see {@link setPopularOverrideSchema} for the three states.
+ *
+ * WHY THIS SURVIVES A SYNC — the durability requirement. `isPopular` is a
+ * DERIVED column: `recomputeAutoPopularity` rewrites it on every scrape
+ * (syncCreator, refreshPublicCreator) and the DB-only reconcile pass rewrites
+ * it daily for the whole corpus. So this function does NOT just flip
+ * `isPopular` — that write would be reverted by the next tick, which is
+ * strictly worse than having no button. It writes `promotedByAdmin`, the
+ * durable INPUT `deriveAutoIsPopular` reads and returns `true` for
+ * unconditionally. `isPopular` is set here too, but only so the change is
+ * visible immediately instead of at the next tick; every subsequent
+ * recomputation independently arrives at the same answer from the flag.
+ *
+ * The one thing that still outranks a manual promotion is a PLATFORM row
+ * whose backing ConnectedAccount is gone (`autoActive: false`) — see
+ * deriveAutoIsPopular's precedence list. `promotedByAdmin` is preserved
+ * through that, so the promotion resumes by itself if the creator reconnects.
+ */
+export async function setCreatorPopularOverride(
+  input: SetPopularOverrideInput,
+): Promise<SetPopularOverrideResult> {
+  const existing = await prisma.publicCreator.findUnique({
+    where: { id: input.creatorId },
+    select: {
+      id: true,
+      source: true,
+      autoActive: true,
+      maxVideoViews: true,
+    },
+  });
+  if (!existing) throw new Error("Creator not found");
+
+  // Both override flags are always written, never spread-conditionally, so
+  // the mutual-exclusion invariant holds no matter which state we came from.
+  let data: {
+    promotedByAdmin: boolean;
+    excludedByAdmin: boolean;
+    isPopular: boolean;
+    popularNicheId?: null;
+    popularCampaignId?: null;
+    popularRank?: number;
+  };
+
+  if (input.override === "PROMOTE") {
+    data = { promotedByAdmin: true, excludedByAdmin: false, isPopular: true };
+  } else if (input.override === "EXCLUDE") {
+    // Same field-clearing invariant as removeCreatorFromInspiration: no
+    // longer popular means no niche/campaign provenance or curated rank
+    // either, so a later re-promote never inherits stale assignment state.
+    data = {
+      promotedByAdmin: false,
+      excludedByAdmin: true,
+      isPopular: false,
+      popularNicheId: null,
+      popularCampaignId: null,
+      popularRank: 0,
+    };
+  } else {
+    // AUTO — clear both overrides and evaluate the threshold right now, using
+    // the SAME derivation the sync uses (never a re-typed `>= 10000` here),
+    // so the admin immediately sees where the row actually lands instead of
+    // waiting a tick to find out.
+    data = {
+      promotedByAdmin: false,
+      excludedByAdmin: false,
+      isPopular: deriveAutoIsPopular({
+        source: existing.source,
+        promotedByAdmin: false,
+        excludedByAdmin: false,
+        autoActive: existing.autoActive,
+        maxVideoViews: existing.maxVideoViews,
+      }),
+    };
+  }
+
+  const creator = await prisma.publicCreator.update({
+    where: { id: input.creatorId },
+    data,
+    select: {
+      id: true,
+      username: true,
+      platform: true,
+      isPopular: true,
+      promotedByAdmin: true,
+      excludedByAdmin: true,
+      maxVideoViews: true,
+    },
+  });
+
+  return {
+    id: creator.id,
+    username: creator.username,
+    // Safe narrow — see listPopularCreators (the scrape pipeline never
+    // creates FACEBOOK PublicCreator rows).
+    platform: creator.platform as SetPopularOverrideResult["platform"],
+    isPopular: creator.isPopular,
+    promotedByAdmin: creator.promotedByAdmin,
+    excludedByAdmin: creator.excludedByAdmin,
+    maxVideoViews: creator.maxVideoViews,
+  };
+}
+
+/**
  * Set the popular-creator state for a creator. When `isPopular` is false the
  * niche/rank fields are cleared.
  *
- * Connected-account auto-sourcing (owner ruling 2026-07-23): mirrors
- * removeCreatorFromInspiration's `excludedByAdmin` stamp on the
- * `isPopular: false` branch (this route is a secondary "turn off popular"
- * path — see that function's doc comment for the primary one). The
- * `isPopular: true` branch does the inverse: an explicit admin re-include
- * clears any prior exclusion, since the admin is now explicitly opting the
- * row back in (the override is admin-owned, not one-directional).
+ * Admin override flags (owner ruling 2026-07-23, widened 2026-07-26): this is
+ * a secondary "turn popular on/off" path (see removeCreatorFromInspiration's
+ * doc comment for the primary one), and it maintains the SAME durable
+ * override flags {@link setCreatorPopularOverride} does — `isPopular: true`
+ * stamps `promotedByAdmin`, `isPopular: false` stamps `excludedByAdmin`, and
+ * each clears the other.
+ *
+ * Checking the box HAS to stamp `promotedByAdmin` now. Before 2026-07-26 the
+ * derivation abstained on ADMIN rows, so an admin could tick a 500-view
+ * external creator popular and it simply stayed that way. Now that the
+ * threshold applies to every source, an un-stamped manual tick would be
+ * silently demoted by the next reconcile — the exact "a manual promote the
+ * next sync reverts" failure this work exists to prevent.
+ *
+ * The `excludedByAdmin` stamp is likewise no longer conditional on
+ * `source === "PLATFORM"`: for the same reason, an ADMIN row that an admin
+ * un-features needs a durable reason to stay un-featured.
  */
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
@@ -428,6 +594,10 @@ export async function setCreatorPopular(input: SetPopularInput) {
           // default (see prisma/schema.prisma) — since this is only ever an
           // UPDATE on an existing row (never a create).
           popularRank: input.popularRank ?? undefined,
+          // Durable manual promotion — see this function's doc comment and
+          // setCreatorPopularOverride. Both flags always written so the
+          // mutual-exclusion invariant holds from any prior state.
+          promotedByAdmin: true,
           excludedByAdmin: false,
         }
       : {
@@ -435,7 +605,8 @@ export async function setCreatorPopular(input: SetPopularInput) {
           popularNicheId: null,
           popularCampaignId: null,
           popularRank: 0,
-          ...(creator.source === "PLATFORM" ? { excludedByAdmin: true } : {}),
+          promotedByAdmin: false,
+          excludedByAdmin: true,
         },
   });
 }
@@ -498,15 +669,19 @@ export interface RemoveFromInspirationResult {
  * Throws `Error("Creator not found")` when the id doesn't exist so the route
  * handler can map it to a 404.
  *
- * Connected-account auto-sourcing (owner ruling 2026-07-23): when the target
- * row is PLATFORM-sourced (auto-joined from a creator's own connected
- * account — lib/inspiration/connected-account-popular-sync.ts), this ALSO
- * stamps `excludedByAdmin: true`. Both the reconciler and the view-threshold
- * auto-promotion check that flag and never flip `isPopular` back to true for
- * this row again — an admin's removal is a PERMANENT override, not just a
- * one-tick clear that the next sync (or the creator crossing 10k views)
- * would silently undo. No-op for ADMIN rows (the flag is unused there; admin
- * curation is already fully manual).
+ * Admin override stamp (owner ruling 2026-07-23, widened 2026-07-26): this
+ * ALSO stamps `excludedByAdmin: true` and clears `promotedByAdmin`. The
+ * reconciler, the sync-time derivation and the DB-only popularity reconcile
+ * all check that flag and never flip `isPopular` back to true for this row
+ * again — an admin's removal is a PERMANENT override, not just a one-tick
+ * clear that the next sync (or the creator crossing 10k views) would
+ * silently undo.
+ *
+ * The stamp used to be conditional on `source === "PLATFORM"`, reasoning that
+ * ADMIN curation was already fully manual so the flag was dead weight there.
+ * That stopped being true on 2026-07-26, when the >=10k auto-promotion was
+ * widened to every source: an unstamped removal of a >=10k ADMIN creator
+ * would now be undone by the very next reconcile pass.
  */
 export async function removeCreatorFromInspiration(
   input: RemoveFromInspirationInput,
@@ -530,7 +705,11 @@ export async function removeCreatorFromInspiration(
       // a stale campaign from before this removal.
       popularCampaignId: null,
       popularRank: 0,
-      ...(existing.source === "PLATFORM" ? { excludedByAdmin: true } : {}),
+      // Durable, source-agnostic as of 2026-07-26 — see the doc comment.
+      // Both flags always written so the mutual-exclusion invariant holds
+      // even when the row was previously manually promoted.
+      promotedByAdmin: false,
+      excludedByAdmin: true,
     },
     select: { id: true, username: true, platform: true, isPopular: true },
   });
