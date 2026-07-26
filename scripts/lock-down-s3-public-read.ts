@@ -53,6 +53,7 @@ import {
   BARE_CANDIDATE_LIKE,
   BARE_CANDIDATE_LIKE_OPERATOR,
   classifyMediaUrl,
+  resolveCdnOriginOrDefault,
 } from "./s3-cdn-rewrite-plan";
 
 const APPLY = process.argv.includes("--apply");
@@ -121,9 +122,10 @@ function isAnonymousReadStatement(s: PolicyStatement): boolean {
  * unreadable by the policy change this script performs, so it must not block.
  */
 async function countBareBucketRows(bucket: string): Promise<number> {
-  const cdnOrigin =
-    process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "") ||
-    "https://media.rippleugc.com";
+  // Validated, never a bare truthiness check — see resolveCdnOriginOrDefault.
+  // A garbage value here would misclassify every row this precondition counts,
+  // which is the number that decides whether public read may be removed.
+  const cdnOrigin = resolveCdnOriginOrDefault(process.env.MEDIA_CDN_URL);
   let total = 0;
   for (const t of TARGETS) {
     // Table/column come from the closed list above, never from argv or the DB.

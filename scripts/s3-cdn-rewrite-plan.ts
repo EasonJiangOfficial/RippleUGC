@@ -22,7 +22,7 @@
  * (`normalizeStoredMediaUrl`) and this one-off data rewrite now cannot disagree
  * about which rows they cover, because they consult the same predicate.
  */
-import { isBareBucketUrl, isS3StorageHost } from "@/lib/storage-url";
+import { MEDIA_CDN_HOST, isBareBucketUrl, isS3StorageHost } from "@/lib/storage-url";
 
 /**
  * What the rewrite should do with one persisted value.
@@ -212,6 +212,33 @@ export function redactMediaUrlForLog(value: string, maxLength = 240): string {
 }
 
 /**
+ * Resolve the run mode from argv.
+ *
+ * Dry run is the DEFAULT — a bare invocation writes nothing. `--dry-run` exists
+ * anyway, and is not redundant: the safe mode of a 14k-row production UPDATE
+ * should be statable OUT LOUD in the command line that goes into a runbook, a
+ * PR description, or an operator's scrollback, rather than inferred from the
+ * absence of a flag. "I ran the rewrite script" and "I ran the rewrite script
+ * `--dry-run`" are the same action and very different sentences.
+ *
+ * Passing BOTH is a hard error rather than a precedence rule. Either precedence
+ * betrays somebody: if `--apply` wins, `--dry-run --apply` silently writes; if
+ * `--dry-run` wins, an operator who meant to apply walks away believing 14,457
+ * rows moved when none did. Refusing is the only reading that cannot be wrong.
+ */
+export function resolveRunMode(argv: readonly string[]): "apply" | "dry-run" {
+  const apply = argv.includes("--apply");
+  const dryRun = argv.includes("--dry-run");
+  if (apply && dryRun) {
+    throw new Error(
+      "--apply and --dry-run are mutually exclusive. Pass exactly one " +
+        "(or neither — dry run is the default).",
+    );
+  }
+  return apply ? "apply" : "dry-run";
+}
+
+/**
  * Validate the origin we rewrite TO, returning it without a trailing slash.
  *
  * Load-bearing, not theoretical: `.env.local` on a dev machine has NO
@@ -250,4 +277,28 @@ export function validateCdnOrigin(raw: string | null | undefined): string {
     );
   }
   return trimmed;
+}
+
+/**
+ * Same validation, but for the READ-ONLY reporters
+ * (`scripts/audit-s3-url-shapes.ts`, the lockdown precondition), which need a
+ * CDN origin to recognise already-migrated rows but must not refuse to run just
+ * because a dev machine's `.env.local` has no `MEDIA_CDN_URL`.
+ *
+ * The default is derived from `MEDIA_CDN_HOST` — the ONE canonical constant in
+ * `lib/storage-url.ts` — rather than a copy of the hostname pasted per script,
+ * so a CDN move updates every consumer at once.
+ *
+ * WHY THIS EXISTS RATHER THAN AN INLINE `?? "https://…"`: both reporters
+ * originally did `process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "") || "…"`.
+ * That is a TRUTHINESS check, and it is the precise shape that put
+ * `[SENSITIVE]/inspiration/…` into 1,018 production rows — the placeholder is
+ * truthy, so it wins over the fallback and becomes the "CDN origin" every row
+ * is then classified against. `lib/__tests__/media-cdn-url-hardening.test.ts`
+ * catches that pattern repo-wide; this is the fix it asks for, not an
+ * exemption from it. `??` (not `||`) so an explicitly-blank value is a loud
+ * error rather than a silent fallback.
+ */
+export function resolveCdnOriginOrDefault(raw: string | null | undefined): string {
+  return validateCdnOrigin(raw ?? `https://${MEDIA_CDN_HOST}`);
 }

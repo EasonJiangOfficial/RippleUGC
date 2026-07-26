@@ -175,7 +175,8 @@ export async function uploadBuffer(
  * because earlier versions of this comment claimed the opposite: the bucket
  * policy still carries an UNCONDITIONAL public-read grant to `Principal: "*"`,
  * and an anonymous HEAD on the bare-bucket host answers 200 (60/60 sampled
- * objects on 07-25; re-probed 07-26, still 200). Branch 2 therefore resolves in
+ * objects on 07-25; re-probed 07-26 with no credentials — 3/3 across the
+ * `inspiration/` and `thumbs/` prefixes, still 200). Branch 2 therefore resolves in
  * production TODAY; it is NOT yet dev-only, and the bucket is NOT yet locked to
  * "no public access". Removing that grant so only the CloudFront OAC path can
  * read is PLANNED, and is gated on the persisted bare-bucket URLs being

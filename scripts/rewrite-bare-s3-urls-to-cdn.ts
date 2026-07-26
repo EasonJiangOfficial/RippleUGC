@@ -23,12 +23,16 @@
  * writes no rows and mutates nothing in S3 or CloudFront. Read the printed
  * per-table counts, then re-run with `--apply`.
  *
- *   Dry run (default, zero writes):
+ *   Dry run (zero writes) — `--dry-run` is the default, and passing it
+ *   explicitly is encouraged so the transcript says what was run:
  *     MEDIA_CDN_URL="https://media.rippleugc.com" DOTENV_CONFIG_PATH=.env.local \
- *       npx tsx scripts/rewrite-bare-s3-urls-to-cdn.ts
+ *       npx tsx scripts/rewrite-bare-s3-urls-to-cdn.ts --dry-run
  *
  *   Apply:
  *     …same… --apply
+ *
+ *   Passing both `--dry-run` and `--apply` is a hard error, never a precedence
+ *   rule — see `resolveRunMode`.
  *
  *   Options:
  *     --limit=N       Cap rows processed PER TABLE (default: no cap).
@@ -65,6 +69,7 @@ import {
   BARE_CANDIDATE_LIKE,
   BARE_CANDIDATE_LIKE_OPERATOR,
   classifyMediaUrl,
+  resolveRunMode,
   validateCdnOrigin,
   type MediaUrlClass,
 } from "./s3-cdn-rewrite-plan";
@@ -367,7 +372,7 @@ function formatSkips(m: Map<MediaUrlClass, number>): string {
 }
 
 async function main(): Promise<void> {
-  const apply = process.argv.includes("--apply");
+  const apply = resolveRunMode(process.argv) === "apply";
   const cdnOrigin = validateCdnOrigin(process.env.MEDIA_CDN_URL);
 
   const limitRaw = argValue("limit");

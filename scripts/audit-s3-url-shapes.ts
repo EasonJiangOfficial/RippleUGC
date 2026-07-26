@@ -45,6 +45,7 @@ import { prisma } from "@/lib/prisma";
 import {
   classifyMediaUrl,
   redactMediaUrlForLog,
+  resolveCdnOriginOrDefault,
   type MediaUrlClass,
 } from "./s3-cdn-rewrite-plan";
 
@@ -231,9 +232,8 @@ async function main(): Promise<void> {
     10,
     Math.max(0, sampleRaw ? Number.parseInt(sampleRaw, 10) : 2),
   );
-  const cdnOrigin =
-    process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "") ||
-    "https://media.rippleugc.com";
+  // Validated, never a bare truthiness check — see resolveCdnOriginOrDefault.
+  const cdnOrigin = resolveCdnOriginOrDefault(process.env.MEDIA_CDN_URL);
 
   console.log(
     `[audit-s3-url-shapes] READ-ONLY. cdn=${cdnOrigin}` +

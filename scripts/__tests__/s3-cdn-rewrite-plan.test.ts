@@ -24,12 +24,14 @@ import {
   BARE_CANDIDATE_LIKE_OPERATOR,
   classifyMediaUrl,
   redactMediaUrlForLog,
+  resolveCdnOriginOrDefault,
+  resolveRunMode,
   rewriteToCdn,
   toCdnUrl,
   validateCdnOrigin,
   type MediaUrlClass,
 } from "../s3-cdn-rewrite-plan";
-import { normalizeStoredMediaUrl } from "@/lib/storage-url";
+import { MEDIA_CDN_HOST, normalizeStoredMediaUrl } from "@/lib/storage-url";
 
 const CDN = "https://media.rippleugc.com";
 const BUCKET_HOST = "auto-ugc-videos.s3.us-east-1.amazonaws.com";
@@ -455,6 +457,116 @@ describe("redactMediaUrlForLog — samples must never carry credentials", () => 
       expect(out, f.name).not.toMatch(/X-Amz-Signature=[^&\s]/);
       expect(out, f.name).not.toMatch(/X-Amz-Credential=[^&\s]/);
     }
+  });
+});
+
+describe("resolveCdnOriginOrDefault — the read-only reporters' resolver", () => {
+  it("falls back to the canonical CDN host when the var is UNSET", () => {
+    expect(resolveCdnOriginOrDefault(undefined)).toBe(`https://${MEDIA_CDN_HOST}`);
+    expect(resolveCdnOriginOrDefault(null)).toBe(`https://${MEDIA_CDN_HOST}`);
+  });
+
+  it("derives that default from lib/storage-url, not a pasted copy", () => {
+    // If the CDN ever moves, MEDIA_CDN_HOST is the single place to change it.
+    // A hardcoded "https://media.rippleugc.com" here would silently keep the
+    // reporters pointed at the old host after that edit.
+    expect(resolveCdnOriginOrDefault(undefined)).toBe(`https://${MEDIA_CDN_HOST}`);
+    expect(MEDIA_CDN_HOST).not.toContain("/");
+  });
+
+  it("prefers an explicitly-set valid origin over the default", () => {
+    expect(resolveCdnOriginOrDefault("https://cdn.example.com/")).toBe(
+      "https://cdn.example.com",
+    );
+  });
+
+  it("REJECTS [SENSITIVE] instead of letting it win a truthiness check", () => {
+    // THE regression. The replaced code was
+    //   process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "") || "https://…"
+    // and `"[SENSITIVE]"` is truthy, so it beat the fallback and became the
+    // origin every row was classified against — the same shape that put
+    // "[SENSITIVE]/inspiration/…" into 1,018 production rows.
+    expect(() => resolveCdnOriginOrDefault("[SENSITIVE]")).toThrow(
+      /not a valid absolute URL/,
+    );
+  });
+
+  it("rejects the other truthy-but-wrong values, rather than defaulting", () => {
+    expect(() => resolveCdnOriginOrDefault("mediacdn")).toThrow(
+      /not a valid absolute URL/,
+    );
+    expect(() => resolveCdnOriginOrDefault("http://media.rippleugc.com")).toThrow(
+      /must be https/,
+    );
+    expect(() => resolveCdnOriginOrDefault("https://localhost")).toThrow(
+      /dotted public hostname/,
+    );
+    expect(() =>
+      resolveCdnOriginOrDefault(
+        "https://auto-ugc-videos.s3.us-east-1.amazonaws.com",
+      ),
+    ).toThrow(/migrating AWAY from/);
+  });
+
+  it("treats an explicitly BLANK value as an error, not as unset", () => {
+    // `??` not `||`: someone who set the var to "" made a mistake worth
+    // surfacing, and silently defaulting would hide it.
+    expect(() => resolveCdnOriginOrDefault("")).toThrow(/MEDIA_CDN_URL is not set/);
+    expect(() => resolveCdnOriginOrDefault("   ")).toThrow(/MEDIA_CDN_URL is not set/);
+  });
+
+  it("produces an origin the classifier actually accepts", () => {
+    // End-to-end: the default must be usable, not merely well-formed.
+    const origin = resolveCdnOriginOrDefault(undefined);
+    expect(
+      classifyMediaUrl(`https://${BUCKET_HOST}/thumbs/a.jpg`, origin),
+    ).toEqual({ kind: "rewritable", to: `${origin}/thumbs/a.jpg` });
+    expect(classifyMediaUrl(`${origin}/thumbs/a.jpg`, origin).kind).toBe("already-cdn");
+  });
+});
+
+describe("resolveRunMode — the safe mode must be sayable out loud", () => {
+  // The real argv shape: node, script path, then flags. Every case includes
+  // that prefix so the parser cannot pass by accidentally ignoring position.
+  const ARGV = (...flags: string[]) => ["node", "/x/rewrite.ts", ...flags];
+
+  it("defaults to dry-run when neither flag is present", () => {
+    expect(resolveRunMode(ARGV())).toBe("dry-run");
+  });
+
+  it("returns dry-run for an EXPLICIT --dry-run", () => {
+    expect(resolveRunMode(ARGV("--dry-run"))).toBe("dry-run");
+  });
+
+  it("returns apply for --apply", () => {
+    expect(resolveRunMode(ARGV("--apply"))).toBe("apply");
+  });
+
+  it("REFUSES both rather than picking a winner", () => {
+    // Whichever precedence you choose, one operator gets the opposite of what
+    // they asked for — silently writing 14k rows, or silently writing none.
+    expect(() => resolveRunMode(ARGV("--dry-run", "--apply"))).toThrow(
+      /mutually exclusive/,
+    );
+    expect(() => resolveRunMode(ARGV("--apply", "--dry-run"))).toThrow(
+      /mutually exclusive/,
+    );
+  });
+
+  it("is unaffected by the other options, in any order", () => {
+    expect(resolveRunMode(ARGV("--concurrency=24", "--dry-run", "--limit=10"))).toBe(
+      "dry-run",
+    );
+    expect(resolveRunMode(ARGV("--table=TrendVideo", "--apply"))).toBe("apply");
+  });
+
+  it("does not treat a look-alike argument as a mode flag", () => {
+    // A prefix/suffix match would make `--apply-later` or `--no-dry-run` flip
+    // the mode. Exact-token comparison is the contract.
+    expect(resolveRunMode(ARGV("--apply-later"))).toBe("dry-run");
+    expect(resolveRunMode(ARGV("--no-apply"))).toBe("dry-run");
+    expect(resolveRunMode(ARGV("--dry-run=false"))).toBe("dry-run");
+    expect(resolveRunMode(ARGV("--table=--apply"))).toBe("dry-run");
   });
 });
 
