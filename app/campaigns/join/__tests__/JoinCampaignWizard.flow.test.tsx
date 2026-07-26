@@ -523,7 +523,11 @@ describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3
     expect(screen.getByRole("button", { name: "Retainer" })).toBeDisabled();
     expect(screen.getByLabelText("Retainer amount")).toBeDisabled();
     expect(screen.getByLabelText("View freeze days")).toBeDisabled();
-    expect(screen.getAllByText("Set by the campaign")).toHaveLength(2);
+    // The one-time flat rate is the THIRD brand-controlled lane frozen here
+    // (counting + retainer + flat rate). A joiner who could edit it would be
+    // resizing a payment that can only ever be made once.
+    expect(screen.getByRole("button", { name: "Flat rate" })).toBeDisabled();
+    expect(screen.getAllByText("Set by the campaign")).toHaveLength(3);
 
     // …while the lanes the joiner really owns stay editable.
     expect(screen.getByLabelText(/base pay per video/i)).not.toBeDisabled();

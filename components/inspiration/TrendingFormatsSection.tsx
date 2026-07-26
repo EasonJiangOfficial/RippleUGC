@@ -58,17 +58,50 @@ const WINDOW_OPTIONS: ReadonlyArray<{ value: FormatWindow; label: string }> = [
 const PAGE_SIZE = 5;
 
 /**
- * A format passes the window filter when at least one of its example videos
- * was posted within the last N days. "all" disables the filter. Formats
- * whose example videos carry no postedAt can't prove recency, so they only
- * show under "All" — honest behaviour for a "trending this week" view.
+ * A published format as this section consumes it: the card's own data plus the
+ * format-level recency stamp the API adds (`trendingSince`, resolved server-
+ * side as `lastTrendingAt ?? discoveredAt ?? createdAt` — see
+ * lib/inspiration/trending-formats.ts). Declared here rather than widening
+ * TrendingFormatCardData because the card itself does not render it; only this
+ * section's Week/Month filter reads it.
+ *
+ * Optional so the section still renders against a payload from an older
+ * deployment (or a fixture) that predates the field.
  */
-function formatInWindow(
-  format: TrendingFormatCardData,
-  window: FormatWindow,
-): boolean {
+type SectionFormat = TrendingFormatCardData & {
+  trendingSince?: string | null;
+};
+
+/**
+ * A format passes the window filter when it was CONFIRMED TRENDING within the
+ * last N days — or, failing that, when it still carries an example video
+ * posted inside the window. "all" disables the filter.
+ *
+ * The format-level stamp is the primary signal and the secondary clause is the
+ * fallback, which is a deliberate reversal of the original ordering. This used
+ * to test example-video post dates ONLY, and that measured the wrong thing:
+ * the tab promises "formats trending this week", but exemplars are chosen for
+ * how well they illustrate a format, not for how fresh they are. The two
+ * diverge for curated and auto-discovered formats alike — production on
+ * 2026-07-26 had zero example videos posted in the previous 7 days across all
+ * 35 published formats, while the discovery worker had published a brand-new
+ * format the day before. "Week" rendered empty and technically honest while
+ * discovery was demonstrably working.
+ *
+ * The example-video clause is kept because it is genuinely additive: a format
+ * whose stamp has gone cold but which just picked up a fresh viral exemplar is
+ * still trending in the sense a reader cares about. A format that satisfies
+ * neither is correctly excluded — the empty state stays real, never padded.
+ */
+function formatInWindow(format: SectionFormat, window: FormatWindow): boolean {
   if (window === "all") return true;
   const cutoff = Date.now() - WINDOW_DAYS[window] * 24 * 60 * 60 * 1000;
+
+  const trendingAt = format.trendingSince
+    ? Date.parse(format.trendingSince)
+    : NaN;
+  if (Number.isFinite(trendingAt) && trendingAt >= cutoff) return true;
+
   return format.exampleVideos.some((v) => {
     if (!v.postedAt) return false;
     const t = Date.parse(v.postedAt);
@@ -85,7 +118,7 @@ export function TrendingFormatsSection({
   selectedNicheName,
   nicheNames,
 }: TrendingFormatsSectionProps) {
-  const [formats, setFormats] = useState<TrendingFormatCardData[]>([]);
+  const [formats, setFormats] = useState<SectionFormat[]>([]);
   const [rankings, setRankings] = useState<FormatRanking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -214,8 +247,9 @@ export function TrendingFormatsSection({
           }
           description="Content formats and hooks that are working right now, each with example videos to model."
         />
-        {/* Recency window filter — filters formats by how recently their
-            example videos were posted. */}
+        {/* Recency window filter — filters formats by how recently each was
+            confirmed trending (see formatInWindow), with a fresh example video
+            as a secondary way in. */}
         <div
           role="tablist"
           aria-label="Filter formats by recency"
@@ -268,7 +302,7 @@ export function TrendingFormatsSection({
         <EmptyState
           icon={Layers}
           title={`No formats trending this ${recencyWindow === "week" ? "week" : "month"}`}
-          description="No formats have example videos posted in this window. Switch to “All” to see the full playbook."
+          description="Nothing has been confirmed trending in this window yet. Switch to “All” to see the full playbook."
         />
       ) : (
         <>
