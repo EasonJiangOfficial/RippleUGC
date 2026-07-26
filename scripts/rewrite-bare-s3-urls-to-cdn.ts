@@ -2,20 +2,21 @@
  * Rewrite persisted bare-S3 media URLs to the CloudFront CDN host, so the
  * `auto-ugc-…` bucket can stop being publicly readable.
  *
- * WHY: `lib/storage.ts#getPublicUrl` emits `${MEDIA_CDN_URL}/${key}` when that
- * env var is set and `https://<bucket>.s3.<region>.amazonaws.com/${key}` when it
- * is NOT. Every row written while the var was unset points at the bare bucket
- * host, which is reachable today ONLY because the bucket policy carries an
- * unconditional `Allow s3:GetObject` to `Principal: "*"`. The moment that
+ * WHY: `lib/storage-url.ts#getPublicUrl` emits `${MEDIA_CDN_URL}/${key}` when
+ * that env var is set and `https://<bucket>.s3.<region>.amazonaws.com/${key}`
+ * when it is NOT. Every row written while the var was unset points at the bare
+ * bucket host, which is reachable today ONLY because the bucket policy carries
+ * an unconditional `Allow s3:GetObject` to `Principal: "*"`. The moment that
  * statement is removed, every one of those URLs 403s. The CDN
  * (distribution E2GO4PBZIYEJN, `media.rippleugc.com`) fronts the SAME bucket
  * with the SAME keys via an OAC grant, so swapping the host — and nothing else —
  * restores the object.
  *
- * WHAT THIS DOES: for each affected (table, column), finds rows whose value is a
- * bare-bucket URL, derives the CDN URL by swapping ONLY the host (the path is
- * copied verbatim, already percent-encoded by `getPublicUrl`), HEAD-checks that
- * the CDN URL really returns 200, and only then rewrites the row.
+ * WHAT THIS DOES: for each affected (table, column), finds rows whose value
+ * could be a bare-bucket URL, classifies each one with
+ * `scripts/s3-cdn-rewrite-plan.ts#classifyMediaUrl` (pure, unit-tested),
+ * HEAD-checks that the derived CDN URL really returns 200, and only then
+ * rewrites the row.
  *
  * ── DRY RUN IS THE DEFAULT AND IS GENUINELY READ-ONLY ─────────────────────
  * Without `--apply` this process issues SELECTs and HEAD requests only. It
@@ -23,21 +24,27 @@
  * per-table counts, then re-run with `--apply`.
  *
  *   Dry run (default, zero writes):
- *     npx tsx scripts/rewrite-bare-s3-urls-to-cdn.ts
+ *     MEDIA_CDN_URL="https://media.rippleugc.com" DOTENV_CONFIG_PATH=.env.local \
+ *       npx tsx scripts/rewrite-bare-s3-urls-to-cdn.ts
  *
  *   Apply:
- *     npx tsx scripts/rewrite-bare-s3-urls-to-cdn.ts --apply
+ *     …same… --apply
  *
  *   Options:
  *     --limit=N       Cap rows processed PER TABLE (default: no cap).
  *     --table=Name    Only process this table (repeatable, e.g. --table=TrendVideo).
  *     --concurrency=N Parallel HEAD checks (default 12, max 32).
  *
- * IDEMPOTENT / RE-RUNNABLE: the selector matches ONLY bare-bucket URLs, so a row
- * already pointing at the CDN is invisible to it. A re-run after a partial run
- * simply picks up what is left. Every UPDATE is guarded on the old value
- * (`WHERE id = $2 AND col = $3`), so a row a live writer changed underneath us is
- * skipped rather than clobbered.
+ * `MEDIA_CDN_URL` has to be passed EXPLICITLY on a dev machine — `.env.local`
+ * does not contain it — and the script refuses to run without it rather than
+ * "rewriting" every row to the bare-bucket host it is trying to eliminate.
+ *
+ * IDEMPOTENT / RE-RUNNABLE: a row already pointing at the CDN classifies as
+ * `already-cdn` and is never touched, so re-running is a fixed point (asserted
+ * directly in `scripts/__tests__/s3-cdn-rewrite-plan.test.ts`). A re-run after a
+ * partial run simply picks up what is left. Every UPDATE is guarded on the old
+ * value (`WHERE id = v.id AND col = v.old_value`), so a row a live writer
+ * changed underneath us is skipped rather than clobbered.
  *
  * NOT REWRITTEN, DELIBERATELY:
  *   - `PostLog.message` — historical audit log free-text. Rewriting log history
@@ -47,14 +54,25 @@
  *   - Any value carrying `X-Amz-Signature` — that is a presigned URL, which is
  *     authenticated by SigV4 and is NOT affected by removing public read. It is
  *     also long expired. Rewriting it to a CDN path would strip the signature.
+ *
+ * To re-verify that the (table, column) allowlist below is still COMPLETE, run
+ * `scripts/audit-s3-url-shapes.ts` — it re-derives the answer from
+ * `information_schema` instead of trusting the hardcoded list.
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
+import {
+  BARE_CANDIDATE_LIKE,
+  BARE_CANDIDATE_LIKE_OPERATOR,
+  classifyMediaUrl,
+  validateCdnOrigin,
+  type MediaUrlClass,
+} from "./s3-cdn-rewrite-plan";
 
 /**
  * Every (table, column) that persists `getPublicUrl` output. Derived from a full
- * scan of all 933 text/varchar columns in the schema for `amazonaws.com`, not
- * from the call sites alone — a caller can persist through a helper.
+ * scan of all text/varchar columns in the schema for `amazonaws.com`, not from
+ * the call sites alone — a caller can persist through a helper.
  *
  * Table/column names are interpolated into SQL, so this list is a CLOSED,
  * hardcoded allowlist; no value here ever comes from argv or the database.
@@ -85,12 +103,17 @@ const TARGETS: { table: string; column: string; note: string }[] = [
     column: "videoUrl",
     note: "sapient/ + thumbs/ scan sources",
   },
+  {
+    table: "PublicCreator",
+    column: "profilePicUrl",
+    note:
+      "inspiration/ mirrored creator AVATARS (lib/scrape/public-creator-profile-sync.ts). " +
+      "ADDED 2026-07-26 — this column was MISSING from the allowlist and held 84 " +
+      "bare-bucket rows that scripts/audit-s3-url-shapes.ts found by scanning " +
+      "information_schema. They would have 403ed on lockdown while both this script " +
+      "and the lockdown precondition reported a clean backlog.",
+  },
 ];
-
-/** Matches the virtual-hosted bare-bucket host `getPublicUrl` emits. */
-const BARE_HOST_RE = /^[a-z0-9.\-]+\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/i;
-/** SQL selector for "looks like a bare-bucket URL". Narrowed again in JS. */
-const BARE_LIKE = "%.s3.%.amazonaws.com/%";
 
 interface Row {
   id: string;
@@ -106,62 +129,6 @@ function argValues(name: string): string[] {
   return process.argv
     .filter((a) => a.startsWith(`--${name}=`))
     .map((a) => a.slice(name.length + 3));
-}
-
-/**
- * The CDN origin to rewrite TO. Read straight from the env — deliberately NOT
- * via `getPublicUrl`, because `getPublicUrl` SILENTLY falls back to the bare
- * bucket host when `MEDIA_CDN_URL` is unset, which would make this script
- * "rewrite" every row to the exact URL it is trying to eliminate and report
- * success. `.env.local` on a dev machine has no MEDIA_CDN_URL, so this guard is
- * load-bearing, not theoretical.
- */
-function requireCdnOrigin(): string {
-  const raw = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
-  if (!raw) {
-    throw new Error(
-      "MEDIA_CDN_URL is not set. This script rewrites rows TO that host; " +
-        "without it there is nothing to rewrite to (and getPublicUrl would be " +
-        "emitting bare-S3 URLs on this machine anyway). Set it and re-run.",
-    );
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`MEDIA_CDN_URL is not a valid absolute URL: "${raw}"`);
-  }
-  if (parsed.protocol !== "https:") {
-    throw new Error(`MEDIA_CDN_URL must be https, got "${parsed.protocol}"`);
-  }
-  if (BARE_HOST_RE.test(parsed.host)) {
-    throw new Error(
-      `MEDIA_CDN_URL points at the bare S3 host ("${parsed.host}"). That is the ` +
-        "host we are migrating AWAY from — refusing to run.",
-    );
-  }
-  return raw;
-}
-
-/**
- * Swap ONLY the host. `url.pathname` is already percent-encoded exactly as
- * `getPublicUrl` encoded it, so copying it verbatim avoids both double-encoding
- * and losing the encoding of keys with spaces / `?` / `#` (Drive imports key
- * objects by raw filename — see the comment in lib/storage.ts#getPublicUrl).
- */
-function toCdnUrl(bare: string, cdnOrigin: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(bare);
-  } catch {
-    return null;
-  }
-  if (!BARE_HOST_RE.test(u.host)) return null;
-  // A presigned URL is authenticated by SigV4 and unaffected by closing public
-  // read; stripping its query would BREAK a URL that currently works.
-  if (u.search) return null;
-  if (u.pathname === "/" || u.pathname === "") return null;
-  return `${cdnOrigin}${u.pathname}`;
 }
 
 /**
@@ -214,12 +181,49 @@ interface TableResult {
   column: string;
   candidates: number;
   rewritable: number;
-  skippedPresignedOrOdd: number;
   cdnMissing: number;
   written: number;
   guardSkipped: number;
   alreadyCdn: number;
   remainingAfter: number;
+  /** Per-reason breakdown of the candidate rows this run declined to rewrite. */
+  skipped: Map<MediaUrlClass, number>;
+}
+
+function bump(m: Map<MediaUrlClass, number>, k: MediaUrlClass, n = 1): void {
+  m.set(k, (m.get(k) ?? 0) + n);
+}
+
+/**
+ * Count rows that are STILL genuinely rewritable bare-bucket URLs.
+ *
+ * NOT a raw `LIKE` count. `BARE_CANDIDATE_LIKE` is deliberately WIDER than the
+ * predicate (see the plan module), so counting matches would permanently
+ * include presigned and path-style URLs that are correct as they stand. The
+ * previous version of this script counted the raw `LIKE` and would therefore
+ * have exited 1 with "bare-S3 URL(s) still present" after a fully successful
+ * run — printing a "do NOT remove the public bucket-policy statement yet"
+ * warning that no amount of re-running could ever clear.
+ *
+ * Grouping by value keeps the transfer to DISTINCT urls rather than every row.
+ */
+async function countRemainingRewritable(
+  table: string,
+  column: string,
+  cdnOrigin: string,
+): Promise<number> {
+  const rows = await prisma.$queryRawUnsafe<{ value: string; n: number }[]>(
+    `SELECT "${column}" AS value, count(*)::int AS n
+       FROM "${table}"
+      WHERE "${column}" ${BARE_CANDIDATE_LIKE_OPERATOR} $1
+      GROUP BY 1`,
+    BARE_CANDIDATE_LIKE,
+  );
+  let total = 0;
+  for (const r of rows) {
+    if (classifyMediaUrl(r.value, cdnOrigin).kind === "rewritable") total += r.n;
+  }
+  return total;
 }
 
 async function processTable(
@@ -231,17 +235,18 @@ async function processTable(
     prisma.$queryRawUnsafe(sql, ...params);
 
   const alreadyCdnRow = (await q(
-    `SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" LIKE $1`,
+    `SELECT count(*)::int AS n FROM "${table}"
+      WHERE "${column}" ${BARE_CANDIDATE_LIKE_OPERATOR} $1`,
     `${opts.cdnOrigin}/%`,
   )) as { n: number }[];
 
   const rows = (await q(
     `SELECT "id"::text AS id, "${column}" AS value
        FROM "${table}"
-      WHERE "${column}" LIKE $1
+      WHERE "${column}" ${BARE_CANDIDATE_LIKE_OPERATOR} $1
       ORDER BY "id"
       ${opts.limit ? `LIMIT ${Number(opts.limit)}` : ""}`,
-    BARE_LIKE,
+    BARE_CANDIDATE_LIKE,
   )) as Row[];
 
   const result: TableResult = {
@@ -249,22 +254,22 @@ async function processTable(
     column,
     candidates: rows.length,
     rewritable: 0,
-    skippedPresignedOrOdd: 0,
     cdnMissing: 0,
     written: 0,
     guardSkipped: 0,
     alreadyCdn: alreadyCdnRow[0]?.n ?? 0,
     remainingAfter: 0,
+    skipped: new Map(),
   };
 
   const planned: { id: string; from: string; to: string }[] = [];
   for (const r of rows) {
-    const to = toCdnUrl(r.value, opts.cdnOrigin);
-    if (!to) {
-      result.skippedPresignedOrOdd += 1;
+    const decision = classifyMediaUrl(r.value, opts.cdnOrigin);
+    if (decision.kind !== "rewritable") {
+      bump(result.skipped, decision.kind);
       continue;
     }
-    planned.push({ id: r.id, from: r.value, to });
+    planned.push({ id: r.id, from: r.value, to: decision.to });
   }
 
   // Verify the CDN really serves each key BEFORE rewriting. A rewrite to a 404
@@ -346,18 +351,24 @@ async function processTable(
     }
   }
 
-  const remaining = (await q(
-    `SELECT count(*)::int AS n FROM "${table}" WHERE "${column}" LIKE $1`,
-    BARE_LIKE,
-  )) as { n: number }[];
-  result.remainingAfter = remaining[0]?.n ?? 0;
+  result.remainingAfter = await countRemainingRewritable(
+    table,
+    column,
+    opts.cdnOrigin,
+  );
 
   return result;
 }
 
+function formatSkips(m: Map<MediaUrlClass, number>): string {
+  const entries = [...m.entries()].sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0) return "none";
+  return entries.map(([k, v]) => `${k}=${v}`).join(" ");
+}
+
 async function main(): Promise<void> {
   const apply = process.argv.includes("--apply");
-  const cdnOrigin = requireCdnOrigin();
+  const cdnOrigin = validateCdnOrigin(process.env.MEDIA_CDN_URL);
 
   const limitRaw = argValue("limit");
   const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
@@ -394,27 +405,30 @@ async function main(): Promise<void> {
     results.push(r);
     console.log(
       `    candidates=${r.candidates}  cdn-verified=${r.rewritable}  ` +
-        `cdn-missing=${r.cdnMissing}  presigned/odd-skipped=${r.skippedPresignedOrOdd}  ` +
-        `already-on-cdn=${r.alreadyCdn}` +
+        `cdn-missing=${r.cdnMissing}  already-on-cdn=${r.alreadyCdn}` +
         (apply ? `  WRITTEN=${r.written}  guard-skipped=${r.guardSkipped}` : "") +
-        `  bare-remaining=${r.remainingAfter}`,
+        `  still-rewritable=${r.remainingAfter}`,
     );
+    console.log(`    skipped by reason: ${formatSkips(r.skipped)}`);
   }
 
-  const sum = (k: keyof TableResult) =>
-    results.reduce((a, r) => a + (r[k] as number), 0);
+  const sum = (
+    k: "candidates" | "rewritable" | "cdnMissing" | "written" | "guardSkipped" | "alreadyCdn" | "remainingAfter",
+  ) => results.reduce((a, r) => a + r[k], 0);
+  const allSkips = new Map<MediaUrlClass, number>();
+  for (const r of results) for (const [k, v] of r.skipped) bump(allSkips, k, v);
 
   console.log("\n  ── totals ─────────────────────────────────────────────");
   console.log(`  candidates ............... ${sum("candidates")}`);
   console.log(`  CDN-verified (rewritable)  ${sum("rewritable")}`);
   console.log(`  CDN missing (skipped) .... ${sum("cdnMissing")}`);
-  console.log(`  presigned/odd (skipped) .. ${sum("skippedPresignedOrOdd")}`);
   console.log(`  already on CDN ........... ${sum("alreadyCdn")}`);
+  console.log(`  skipped by reason ........ ${formatSkips(allSkips)}`);
   if (apply) {
     console.log(`  WRITTEN .................. ${sum("written")}`);
     console.log(`  guard-skipped (raced) .... ${sum("guardSkipped")}`);
   }
-  console.log(`  bare-S3 remaining ........ ${sum("remainingAfter")}`);
+  console.log(`  still rewritable ......... ${sum("remainingAfter")}`);
 
   if (!apply) {
     console.log(
