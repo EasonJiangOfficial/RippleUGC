@@ -11,6 +11,7 @@ import {
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
 import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
+import { PLACEHOLDER_HANDLE_PREFIX } from "@/lib/inspiration/placeholder-handle";
 
 /**
  * Only surface creator videos POSTED within this window on the popular-creators
@@ -215,6 +216,18 @@ export async function listPopularCreators(
     where: {
       isPopular: true,
       ...(nicheId ? { popularNicheId: nicheId } : {}),
+      // Defence-in-depth (a2): an unresolved `ref:<platform>:<id>` placeholder
+      // row (lib/inspiration/placeholder-handle.ts) must never be listed here
+      // even while its `isPopular` column still reads true in the DB. The
+      // structural guard in deriveAutoIsPopular (rung 0 —
+      // lib/inspiration/popular-view-threshold.ts) stops any NEW write of
+      // isPopular:true for such a row, but a row written BEFORE that guard
+      // existed only self-heals on the next daily reconcile tick
+      // (lib/inspiration/auto-popularity-reconcile.ts). This exclusion makes
+      // the fix take effect immediately on deploy instead of waiting for that
+      // tick — 33 production rows were live `isPopular: true` at the time this
+      // guard was added.
+      NOT: { username: { startsWith: PLACEHOLDER_HANDLE_PREFIX, mode: "insensitive" } },
     },
     orderBy: [
       { maxVideoViews: "desc" },
@@ -479,6 +492,7 @@ export async function setCreatorPopularOverride(
     where: { id: input.creatorId },
     select: {
       id: true,
+      username: true,
       source: true,
       autoActive: true,
       maxVideoViews: true,
@@ -521,6 +535,7 @@ export async function setCreatorPopularOverride(
       excludedByAdmin: false,
       isPopular: deriveAutoIsPopular({
         source: existing.source,
+        username: existing.username,
         promotedByAdmin: false,
         excludedByAdmin: false,
         autoActive: existing.autoActive,

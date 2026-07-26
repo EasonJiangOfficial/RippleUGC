@@ -22,6 +22,7 @@
  * from here rather than re-typing a literal.
  */
 import type { PublicCreatorSource } from "@prisma/client";
+import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 
 export const POPULAR_VIEW_THRESHOLD = 10_000;
 
@@ -37,6 +38,13 @@ export function qualifiesAsPopular(maxVideoViews: number): boolean {
  */
 export interface AutoPopularityInputs {
   source: PublicCreatorSource;
+  /**
+   * The row's stored `PublicCreator.username`. Read ONLY to detect an
+   * unresolved `ref:<platform>:<id>` synthetic placeholder (see
+   * `isPlaceholderHandle` / lib/posts/reference-from-url.ts) — rung 0 below.
+   * Not otherwise part of the popularity decision.
+   */
+  username: string;
   /** Admin override, POSITIVE arm — beats the view threshold. */
   promotedByAdmin: boolean;
   /** Admin override, NEGATIVE arm — beats the view threshold. */
@@ -56,6 +64,20 @@ export interface AutoPopularityInputs {
  *
  * PRECEDENCE, highest first:
  *
+ *  0. `isPlaceholderHandle(username)` → ALWAYS false. A `ref:<platform>:<id>`
+ *     row (lib/posts/reference-from-url.ts:deriveCreatorUsername) is a
+ *     synthetic isolation stub for a pasted reference video — there is no
+ *     real, linkable public identity behind it. That is a DATA-INTEGRITY
+ *     FACT about the row, not a curation preference, so it outranks even
+ *     `promotedByAdmin`: an admin cannot legitimately "promote" a row with no
+ *     account to send a viewer to. This rung was added 2026-07-26 alongside
+ *     rung 4 going source-agnostic (below) — before that change a `ref:` stub
+ *     defaulted to `source: ADMIN` but was invisible to auto-promotion
+ *     because ADMIN rows were exempt outright; widening rung 4 to every
+ *     source silently made every `ref:` stub with one high-view video
+ *     eligible again, which is the bug this rung closes. Enforced
+ *     STRUCTURALLY here (not by omission) — see the module doc on
+ *     reference-from-url.ts for why omission alone stopped being enough.
  *  1. PLATFORM row with `autoActive: false` → ALWAYS false. The backing
  *     ConnectedAccount was disconnected or its owner deleted, and the
  *     reconciler's churn pass already forced isPopular false
@@ -97,6 +119,7 @@ export interface AutoPopularityInputs {
  * every call site.
  */
 export function deriveAutoIsPopular(inputs: AutoPopularityInputs): boolean {
+  if (isPlaceholderHandle(inputs.username)) return false;
   if (inputs.source === "PLATFORM" && !inputs.autoActive) return false;
   if (inputs.promotedByAdmin) return true;
   if (inputs.excludedByAdmin) return false;

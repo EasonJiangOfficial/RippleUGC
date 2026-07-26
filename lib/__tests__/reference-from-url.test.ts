@@ -50,6 +50,7 @@ import {
   ReferenceScrapeError,
 } from "@/lib/posts/reference-from-url";
 import { parseVideoUrl } from "@/lib/scrape/fetch-single-video";
+import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
 
 const TIKTOK_URL = "https://www.tiktok.com/@chefjohn/video/7300000000000000001";
 const YT_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
@@ -393,5 +394,51 @@ describe("resolvePublicCreatorVideoFromUrl — popular-creator isolation (HIGH-1
     // The `update` clause must also never flip popularity on an existing row.
     expect(creatorArg.update).not.toHaveProperty("isPopular");
     expect(creatorArg.update).not.toHaveProperty("popularNicheId");
+  });
+
+  // 2026-07-26: omitting isPopular here (asserted above) stopped being
+  // sufficient once isPopular became a DERIVED column applied to every
+  // PublicCreator regardless of provenance — see the module docstring's
+  // "that guarantee used to rest entirely on this module's own restraint"
+  // paragraph. This is the producer-side half of that fix: the username this
+  // module actually mints must independently come back un-promotable from
+  // the shared derivation, at an extreme view count that would otherwise
+  // clear the bar by a wide margin.
+  it("the username this module mints is structurally un-promotable — deriveAutoIsPopular returns false even at 9,000,000 views", async () => {
+    prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000099",
+      caption: "viral clip",
+      thumbnailUrl: null,
+      viewCount: 9_000_000,
+      likeCount: 1_000_000,
+      commentCount: 50_000,
+      postedAt: new Date("2024-03-03T00:00:00.000Z"),
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-syn" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-syn" });
+
+    await resolvePublicCreatorVideoFromUrl(
+      "https://www.tiktok.com/@famouscreator/video/7300000000000000099",
+    );
+
+    const mintedUsername =
+      prismaMock.publicCreator.upsert.mock.calls[0][0].create.username;
+    expect(mintedUsername).toBe("ref:tiktok:7300000000000000099");
+
+    // PublicCreator rows default to source: ADMIN (prisma/schema.prisma) —
+    // exactly the shape of the 44 production ref: stubs this fix targets.
+    expect(
+      deriveAutoIsPopular({
+        source: "ADMIN",
+        username: mintedUsername,
+        promotedByAdmin: false,
+        excludedByAdmin: false,
+        autoActive: true,
+        maxVideoViews: 9_000_000,
+      }),
+    ).toBe(false);
   });
 });

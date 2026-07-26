@@ -6,6 +6,7 @@
  * styling or a null URL — that was the "video cards don't show YouTube"
  * bug class.
  */
+import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 
 export type SupportedPlatform =
   | "INSTAGRAM"
@@ -181,13 +182,20 @@ export interface ProfileUrlHints {
  * URL when no hint is available, so existing IG/FB callers are unaffected.
  *
  * Returns `null` for unknown platforms or an empty/blank handle so callers
- * can render a non-link rather than a broken one.
+ * can render a non-link rather than a broken one. Also returns `null`, for
+ * EVERY platform, when `username` is an unresolved `ref:<platform>:<id>`
+ * synthetic placeholder (`isPlaceholderHandle` —
+ * lib/inspiration/placeholder-handle.ts): such a row has no real account to
+ * link to, so a constructed `instagram.com/ref:instagram:…` URL would 404.
+ * Checked before any platform branch so it can never be bypassed by a hint.
  */
 export function getPlatformProfileUrl(
   platform: string,
   username: string,
   hints: ProfileUrlHints = {},
 ): string | null {
+  if (isPlaceholderHandle(username)) return null;
+
   const p = platform.toUpperCase();
   const u = cleanUsername(username);
 

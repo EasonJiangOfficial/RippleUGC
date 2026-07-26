@@ -5,9 +5,9 @@
  * Popular Creators page depends on:
  *
  *   - `maxVideoViews` ← live MAX(PublicCreatorVideo.viewCount)
- *   - `isPopular`     ← deriveAutoIsPopular(source, override flags, views)
+ *   - `isPopular`     ← deriveAutoIsPopular(source, username, override flags, views)
  *
- * ─── Why this exists (two independent bugs, one fix) ────────────────────────
+ * ─── Why this exists (three independent bugs, one fix) ──────────────────────
  *
  * BUG 1 — external creators never auto-promoted. `deriveAutoIsPopular` used
  * to bail for every `source !== "PLATFORM"` row, so the entire admin-curated
@@ -35,9 +35,27 @@
  * max was already over it. That drift corrupts BOTH the "most viral" sort on
  * listPopularCreators AND the promotion decision itself.
  *
- * Both are the same shape of problem — a derived column that only refreshes
- * when something expensive happens — so both get the same fix: a cheap,
- * idempotent, whole-corpus sweep that reads what we already know.
+ * BUG 3 — `ref:` placeholder stubs auto-promoted. Fixing BUG 1 (source no
+ * longer gates the bar) had a side effect nobody intended: a manual-reference
+ * paste (lib/posts/reference-from-url.ts) find-or-creates a synthetic
+ * `ref:<platform>:<id>` PublicCreator to isolate the pasted video, defaulting
+ * to `source: ADMIN`. That row is exactly one real, possibly-high-view video
+ * away from clearing the >=10k bar — and once BUG 1's fix went in, ADMIN rows
+ * stopped being exempt. A 2026-07-26 production probe found 33 of 44 such
+ * stubs already `isPopular: true`, ~20% of the Popular Creators surface,
+ * rendering as a broken profile link (no real handle to send a viewer to).
+ * Fixed at the source: `deriveAutoIsPopular` now returns `false` for any
+ * `isPlaceholderHandle(username)` row BEFORE every other rung, including
+ * `promotedByAdmin` — see that function's PRECEDENCE doc. This pass is what
+ * actually APPLIES that fix to the 33 rows already sitting `isPopular: true`
+ * in production: the very next reconcile tick demotes them with zero extra
+ * API calls, the same self-heal mechanism BUG 1/2 rely on.
+ *
+ * Both BUG 1 and BUG 2 are the same shape of problem — a derived column that
+ * only refreshes when something expensive happens — so both get the same
+ * fix: a cheap, idempotent, whole-corpus sweep that reads what we already
+ * know. BUG 3 rides the same sweep for free once its rung exists in the
+ * shared derivation.
  *
  * ─── Cost ──────────────────────────────────────────────────────────────────
  *
@@ -96,6 +114,7 @@ export async function reconcileAutoPopularity(): Promise<AutoPopularityReconcile
   const creators = await prisma.publicCreator.findMany({
     select: {
       id: true,
+      username: true,
       source: true,
       isPopular: true,
       promotedByAdmin: true,
@@ -117,6 +136,7 @@ export async function reconcileAutoPopularity(): Promise<AutoPopularityReconcile
     const maxVideoViews = liveMaxByCreator.get(c.id) ?? 0;
     const isPopular = deriveAutoIsPopular({
       source: c.source,
+      username: c.username,
       promotedByAdmin: c.promotedByAdmin,
       excludedByAdmin: c.excludedByAdmin,
       autoActive: c.autoActive,

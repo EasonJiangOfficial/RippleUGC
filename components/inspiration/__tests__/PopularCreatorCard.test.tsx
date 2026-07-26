@@ -194,8 +194,13 @@ describe("PopularCreatorCard video tiles play on RippleUGC for INSTAGRAM creator
     // card — the video tiles must have zero <a> tags among them.
     const anchors = Array.from(container.querySelectorAll("a"));
     expect(anchors).toHaveLength(1);
+    // Trailing slash: the card now builds this href via the shared
+    // getPlatformProfileUrl (lib/platform-display.ts) instead of a private
+    // per-component helper, so every IG profile link — real or placeholder —
+    // agrees with the rest of the app on the canonical Instagram profile URL
+    // shape (see that function's own test suite).
     expect(anchors[0].getAttribute("href")).toBe(
-      "https://www.instagram.com/creator",
+      "https://www.instagram.com/creator/",
     );
     // Every top-video tile is a <button>, and none carry an href/target to
     // Instagram/TikTok's postUrl.
@@ -402,5 +407,111 @@ describe("PopularCreatorCard recency is a non-issue on the card (owner ruling 20
     expect(getByText("0")).toBeTruthy();
     expect(queryByText(/none in last 30 days/)).toBeNull();
     expect(container.querySelector('[title]')).toBeNull();
+  });
+});
+
+describe("PopularCreatorCard — unresolved ref: placeholder creator (2026-07-26)", () => {
+  // Mirrors production exactly: 44 `ref:` PublicCreator rows all carry NULL
+  // displayName/profilePicUrl/followerCount and exactly one video.
+  function makePlaceholderCreator(
+    over: Partial<PopularCreatorCardData> = {},
+  ): PopularCreatorCardData {
+    return makeCreator({
+      username: "ref:instagram:3939052140709388932",
+      displayName: null,
+      profilePicUrl: null,
+      followerCount: null,
+      videoCount: 1,
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: "https://scontent.cdninstagram.com/v/t1.jpg?sig=a",
+          postUrl: "https://www.instagram.com/p/v1/",
+          viewCount: 2_881_207,
+          likeCount: 12_000,
+        },
+      ],
+      ...over,
+    });
+  }
+
+  it("renders NO <a> pointing at instagram.com/tiktok.com — the name line is a plain, non-clickable span", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} />,
+    );
+    const anchors = Array.from(container.querySelectorAll("a"));
+    for (const a of anchors) {
+      const href = a.getAttribute("href") ?? "";
+      expect(href).not.toMatch(/instagram\.com|tiktok\.com/);
+    }
+  });
+
+  it("never renders the raw ref:instagram:… placeholder key anywhere in the DOM", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} />,
+    );
+    expect(container.textContent).not.toContain("ref:instagram:3939052140709388932");
+  });
+
+  it("renders 'Unknown creator' instead of the raw placeholder key on the name line", () => {
+    const { getByText } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} />,
+    );
+    expect(getByText("Unknown creator")).toBeTruthy();
+  });
+
+  it("suppresses the @handle line entirely (no @ref:instagram:… text)", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} />,
+    );
+    expect(container.textContent).not.toMatch(/@ref:/i);
+  });
+
+  it("does NOT render the ArrowUpRight external-link affordance for the un-linked name", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} />,
+    );
+    // ArrowUpRight only ever renders inside the profile <a> — asserting no
+    // anchor covers this too, but pin the icon absence directly since it's
+    // exactly the "looks clickable but isn't" affordance we must avoid.
+    expect(container.querySelector("svg.lucide-arrow-up-right")).toBeNull();
+  });
+
+  it("still renders its video thumbnail — an unresolved profile must not hide the content", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} />,
+    );
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) =>
+      i.getAttribute("src"),
+    );
+    expect(srcs).toContain("/api/thumbnail?id=v1&type=PUBLIC_CREATOR_VIDEO");
+  });
+
+  it("passes subtitle: null (not the placeholder key) into onOpenVideo when a tile is clicked", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <PopularCreatorCard creator={makePlaceholderCreator()} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector('button[aria-label^="Play video with"]');
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledWith(
+      expect.objectContaining({ subtitle: null }),
+    );
+  });
+
+  // Control: a normal (real-handle) creator must render EXACTLY as before —
+  // same anchor, same icon, same handle line. Regression guard against the
+  // b1/b2 change accidentally widening beyond placeholder rows.
+  it("control: a normal resolved creator still renders its profile anchor, icon, and @handle line", () => {
+    const { container, getByText } = render(
+      <PopularCreatorCard creator={makeCreator()} />,
+    );
+    const anchors = Array.from(container.querySelectorAll("a"));
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].getAttribute("href")).toBe("https://www.instagram.com/creator/");
+    expect(anchors[0].querySelector("svg.lucide-arrow-up-right")).toBeTruthy();
+    expect(getByText("@creator")).toBeTruthy();
+    expect(container.textContent).not.toContain("Unknown creator");
   });
 });

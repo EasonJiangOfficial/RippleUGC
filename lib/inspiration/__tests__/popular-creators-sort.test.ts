@@ -35,6 +35,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { listPopularCreators } from "@/lib/inspiration/popular-creators";
+import { PLACEHOLDER_HANDLE_PREFIX } from "@/lib/inspiration/placeholder-handle";
 
 function creatorRow(id: string) {
   return {
@@ -95,9 +96,19 @@ describe("listPopularCreators — ordering", () => {
 
     await listPopularCreators("niche-1");
 
+    // The `where` also carries the a2 placeholder-handle exclusion (defence-
+    // in-depth — see lib/inspiration/__tests__/popular-creators-fallback.test.ts
+    // for that filter's own dedicated coverage), so this pins the FULL shape
+    // rather than a subset.
     expect(findManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { isPopular: true, popularNicheId: "niche-1" },
+        where: {
+          isPopular: true,
+          popularNicheId: "niche-1",
+          NOT: {
+            username: { startsWith: PLACEHOLDER_HANDLE_PREFIX, mode: "insensitive" },
+          },
+        },
       }),
     );
   });

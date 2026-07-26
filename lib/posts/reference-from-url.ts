@@ -17,10 +17,27 @@
  *      unique constraint so a double-paste doesn't duplicate).
  *
  * IMPORTANT — manual references must NOT pollute the popular-creators /
- * trending surfaces. We never set `isPopular` (or any popular-* field) on
+ * trending surfaces. We never SET `isPopular` (or any popular-* field) on
  * the find-or-created PublicCreator, and we never write to TrendVideo. A
  * paste only ever *reads* TrendVideo (step 2) or *creates* a plain
  * PublicCreatorVideo (step 3).
+ *
+ * That guarantee used to rest entirely on this module's own restraint —
+ * simply never writing `isPopular` here. It stopped being sufficient
+ * 2026-07-26, when `isPopular` became a DERIVED column that OTHER code
+ * (deriveAutoIsPopular / the daily reconcile pass) recomputes for every
+ * PublicCreator row regardless of who created it or why: a `ref:` stub
+ * defaults to `source: ADMIN`, and once ADMIN rows stopped being exempt from
+ * the >=10k view-count bar, a stub that isolates one real high-view video
+ * (exactly the case this module exists to handle) auto-promoted itself onto
+ * Popular Creators despite never being WRITTEN `isPopular` here — 33 of 44
+ * production `ref:` rows were found live `isPopular: true` this way. This
+ * module's omission is now enforced STRUCTURALLY instead: `isPlaceholderHandle`
+ * (lib/inspiration/placeholder-handle.ts) recognizes the `ref:` prefix minted
+ * below, and `deriveAutoIsPopular` treats that as its highest-precedence rung
+ * — a data-integrity fact about the row, not a curation choice this module (or
+ * an admin override) could accidentally or deliberately undo. See that
+ * function's PRECEDENCE doc in lib/inspiration/popular-view-threshold.ts.
  *
  * The route layer attaches the resolved row to the post by calling the same
  * `linkReferenceVideo` helper the existing PATCH route uses, so the snapshot
@@ -190,8 +207,13 @@ export async function resolvePublicCreatorVideoFromUrl(
     if (existing) return existing;
   }
 
-  // Find-or-create the creator. NEVER set isPopular / popular* — these
-  // manual refs must not surface on the popular-creators / trending pages.
+  // Find-or-create the creator. We still never WRITE isPopular / popular*
+  // here — but as of 2026-07-26 that omission alone is no longer what keeps
+  // this row off Popular Creators. isPopular is now DERIVED elsewhere
+  // (deriveAutoIsPopular) for every PublicCreator regardless of provenance,
+  // and this creator's `ref:` username (deriveCreatorUsername above) makes it
+  // structurally ineligible there — see the module docstring above and
+  // popular-view-threshold.ts's PRECEDENCE doc (rung 0).
   const username = deriveCreatorUsername(parsed, platformVideoId);
   const creator = await prisma.publicCreator.upsert({
     where: { platform_username: { platform: prismaPlatform, username } },

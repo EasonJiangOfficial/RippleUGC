@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 interface Row {
   id: string;
+  username: string;
   source: "ADMIN" | "PLATFORM";
   isPopular: boolean;
   promotedByAdmin: boolean;
@@ -53,6 +54,7 @@ import { reconcileAutoPopularity } from "@/lib/inspiration/auto-popularity-recon
 
 function row(overrides: Partial<Row> & { id: string }): Row {
   return {
+    username: `user-${overrides.id}`,
     source: "ADMIN",
     isPopular: false,
     promotedByAdmin: false,
@@ -245,6 +247,32 @@ describe("reconcileAutoPopularity — overrides are respected", () => {
     const result = await reconcileAutoPopularity();
 
     expect(updateFor("faded")).toMatchObject({ isPopular: false });
+    expect(result.demoted).toBe(1);
+  });
+
+  // The self-heal mechanism for the 33 live production rows this fix targets:
+  // this pass is what ACTUALLY flips isPopular back to false for a `ref:`
+  // stub that auto-promoted itself before the rung-0 guard existed.
+  it("demotes a ref: placeholder stub whose one video is over the bar, WITHOUT stamping excludedByAdmin (structural guard, not an admin action)", async () => {
+    store.creators = [
+      row({
+        id: "stub",
+        username: "ref:instagram:3917425314200894411",
+        source: "ADMIN",
+        isPopular: true,
+        maxVideoViews: 500_000,
+      }),
+    ];
+    store.videoMax.set("stub", 500_000);
+
+    const result = await reconcileAutoPopularity();
+
+    const written = updateFor("stub");
+    expect(written).toMatchObject({ isPopular: false });
+    // Only the two derived columns are ever written by this pass — asserting
+    // the exact key set additionally pins that excludedByAdmin/promotedByAdmin
+    // are never touched (a semantic lie / unrelated field respectively).
+    expect(Object.keys(written!).sort()).toEqual(["isPopular", "maxVideoViews"]);
     expect(result.demoted).toBe(1);
   });
 });

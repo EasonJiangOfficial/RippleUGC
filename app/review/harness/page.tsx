@@ -16,6 +16,10 @@ export default function HarnessIndex() {
       label: "Admin popular-creator panel — row states",
     },
     {
+      href: "/review/harness/popular-creator-card",
+      label: "PopularCreatorCard — ref: placeholder-creator fix",
+    },
+    {
       href: "/review/harness/pay-flat-rate",
       label: "Shared pay-structure form — flat-rate lane",
     },

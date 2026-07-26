@@ -78,6 +78,7 @@ function flags(
 ): Omit<AutoPopularityInputs, "maxVideoViews"> {
   return {
     source: "PLATFORM",
+    username: "creator",
     promotedByAdmin: false,
     excludedByAdmin: false,
     autoActive: true,
@@ -91,6 +92,7 @@ function flags(
 function inputs(overrides: Partial<AutoPopularityInputs> = {}): AutoPopularityInputs {
   return {
     source: "PLATFORM",
+    username: "creator",
     promotedByAdmin: false,
     excludedByAdmin: false,
     autoActive: true,
@@ -205,6 +207,50 @@ describe("deriveAutoIsPopular — qualification matrix", () => {
       deriveAutoIsPopular(
         inputs({ source: "ADMIN", autoActive: false, maxVideoViews: 50_000 }),
       ),
+    ).toBe(true);
+  });
+
+  // ── rung 0: ref: placeholder rows are ALWAYS ineligible ──
+  //
+  // 2026-07-26 fix: a `ref:<platform>:<id>` synthetic isolation stub
+  // (lib/posts/reference-from-url.ts:deriveCreatorUsername) defaults to
+  // source: ADMIN and can carry one real high-view video, so once ADMIN rows
+  // stopped being exempt from the bar (the test block above), such a stub
+  // auto-promoted itself onto Popular Creators — 33 of 44 production rows
+  // were found isPopular:true this way. This rung outranks EVERY other arm,
+  // including the manual promote override, because an unresolved placeholder
+  // has no linkable public identity to promote in the first place.
+  it("a ref: placeholder username is never popular, even at 10,000,000 views", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ username: "ref:instagram:3917425314200894411", maxVideoViews: 10_000_000 }),
+      ),
+    ).toBe(false);
+  });
+
+  it("a ref: placeholder username outranks promotedByAdmin — the manual override cannot resurrect it", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({
+          username: "ref:tiktok:7300000000000000001",
+          promotedByAdmin: true,
+          maxVideoViews: 10_000_000,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("the ref: prefix check is case-insensitive (production/test data includes REF:)", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ username: "REF:instagram:123", maxVideoViews: 10_000_000 }),
+      ),
+    ).toBe(false);
+  });
+
+  it("a real handle at the same view count is unaffected by the placeholder rung", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ username: "writingwitheason", maxVideoViews: 10_000_000 })),
     ).toBe(true);
   });
 });
