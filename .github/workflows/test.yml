@@ -65,10 +65,11 @@ jobs:
       - name: Unit + integration tests (full suite — never scoped)
         run: npx vitest run
 
-  # Real-Postgres integration suite (CP-A, docs/plans/data-integrity-program-2026-07.md §4).
+  # Real-Postgres integration suite (CP-A, docs/plans/data-integrity-program-2026-07.md §4)
+  # PLUS the real-Redis/real-BullMQ suite (#75).
   # A SEPARATE job so it runs in PARALLEL with `test` and never extends the unit
-  # suite's wall clock. Uses a Postgres 16 service container; the unit `test` job
-  # above is completely unchanged and needs no database.
+  # suite's wall clock. Uses a Postgres 16 service container and a Redis 7 one;
+  # the unit `test` job above is completely unchanged and needs neither.
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -88,9 +89,26 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      # Real BullMQ needs a real Redis (#75). Until this landed, every one of the
+      # 15 suites touching BullMQ called `vi.mock("bullmq")`, so the 5.34 -> 5.81
+      # upgrade shipped with ZERO coverage of the library's actual behaviour —
+      # and every payout dispatch rides these queues.
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ripple_integration_test?schema=public
       DIRECT_URL: postgresql://postgres:postgres@localhost:5432/ripple_integration_test?schema=public
+      # Presence of REDIS_TEST_URL tells integration/redis-global-setup.ts to use
+      # this service container instead of spawning its own local `redis-server`.
+      # It is loopback + non-TLS, so it satisfies the tripwire in integration/redis.ts.
+      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -104,3 +122,7 @@ jobs:
       # the same command prod runs; see integration/global-setup.ts).
       - name: Integration tests (real Postgres)
         run: npx vitest run --config vitest.integration.config.ts
+      # Separate config: these need Redis and NOT Postgres, so they must not
+      # inherit the Postgres globalSetup (`prisma migrate deploy`).
+      - name: BullMQ tests (real Redis)
+        run: npx vitest run --config vitest.redis.config.ts
