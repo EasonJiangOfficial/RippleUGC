@@ -187,7 +187,7 @@ describe("VideoPreviewSlideout — playable on RippleUGC, no link on the working
     render(<VideoPreviewSlideout item={tiktokItem} onClose={() => {}} />);
     const unavailable = await screen.findByTestId("inline-video-player-unavailable");
     expect(unavailable).toHaveTextContent(
-      "This TikTok couldn't be downloaded — it may have been deleted or made private.",
+      "This TikTok couldn't be downloaded right now. It may be temporary — try again in a bit.",
     );
 
     // Retryable — a fresh mirror attempt might succeed even after a prior
