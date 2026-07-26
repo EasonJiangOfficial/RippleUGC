@@ -164,12 +164,29 @@ function toCdnUrl(bare: string, cdnOrigin: string): string | null {
   return `${cdnOrigin}${u.pathname}`;
 }
 
+/**
+ * Per-request timeout for the CDN verification HEAD.
+ *
+ * Without this, a stalled connection inherits undici's 300s headers timeout, so
+ * ONE bad socket parks a worker for five minutes; with the default concurrency
+ * of 12, a handful of them make the whole run look permanently frozen while it
+ * is technically still alive. A healthy CDN answers in ~30ms, so 10s is already
+ * three orders of magnitude of headroom — anything slower is a stall, and a
+ * timed-out HEAD is treated exactly like any other non-200: the row is left
+ * alone, never rewritten.
+ */
+const HEAD_TIMEOUT_MS = 10_000;
+
 async function head(url: string): Promise<number> {
   try {
-    const res = await fetch(url, { method: "HEAD", redirect: "follow" });
+    const res = await fetch(url, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+    });
     return res.status;
   } catch {
-    return 0; // network failure — treat as "unverified", never rewrite
+    return 0; // network failure OR timeout — "unverified", never rewrite
   }
 }
 
@@ -252,7 +269,23 @@ async function processTable(
 
   // Verify the CDN really serves each key BEFORE rewriting. A rewrite to a 404
   // is strictly worse than the status quo, so an unverified row is left alone.
-  const statuses = await mapLimit(planned, opts.concurrency, (p) => head(p.to));
+  //
+  // Progress is printed as we go. This loop used to run thousands of requests
+  // in total silence, which reads as a hang and got a healthy run killed
+  // mid-flight — the operator has no way to tell "working" from "wedged".
+  let checked = 0;
+  const totalToCheck = planned.length;
+  const statuses = await mapLimit(planned, opts.concurrency, async (p) => {
+    const status = await head(p.to);
+    checked += 1;
+    if (checked % 250 === 0 || checked === totalToCheck) {
+      process.stdout.write(
+        `\r    verifying on CDN … ${checked}/${totalToCheck}` +
+          (checked === totalToCheck ? "\n" : ""),
+      );
+    }
+    return status;
+  });
   const verified: typeof planned = [];
   const failures: { to: string; status: number }[] = [];
   planned.forEach((p, i) => {
@@ -272,16 +305,44 @@ async function processTable(
   }
 
   if (opts.apply) {
-    for (const p of verified) {
-      // Guarded on the old value so a concurrent writer is never clobbered.
+    // Batched writes. This used to be one round-trip PER ROW, which against a
+    // remote production Postgres meant ~16,000 sequential round-trips and a
+    // ~40-minute silent run for the full set. Batching to one statement per
+    // chunk turns that into ~33 round-trips.
+    //
+    // The old-value guard is PRESERVED EXACTLY: `t."col" = v.old` is the same
+    // predicate the per-row form used, just evaluated per row inside the join,
+    // so a row a live writer changed underneath us still fails to match and is
+    // skipped rather than clobbered. `$executeRawUnsafe` returns the number of
+    // rows actually updated, which is what separates written from guard-skipped.
+    //
+    // 500 rows = 1,500 bind parameters, comfortably under Postgres's 65,535 cap.
+    const CHUNK = 500;
+    for (let i = 0; i < verified.length; i += CHUNK) {
+      const chunk = verified.slice(i, i + CHUNK);
+      // Only the FIRST tuple needs casts; Postgres infers the rest of the column.
+      const tuples = chunk
+        .map((_, j) => {
+          const b = j * 3;
+          return j === 0
+            ? `($${b + 1}::text, $${b + 2}::text, $${b + 3}::text)`
+            : `($${b + 1}, $${b + 2}, $${b + 3})`;
+        })
+        .join(", ");
+      const params = chunk.flatMap((p) => [p.id, p.from, p.to]);
       const n = await prisma.$executeRawUnsafe(
-        `UPDATE "${table}" SET "${column}" = $1 WHERE "id" = $2 AND "${column}" = $3`,
-        p.to,
-        p.id,
-        p.from,
+        `UPDATE "${table}" AS t
+            SET "${column}" = v.new_value
+           FROM (VALUES ${tuples}) AS v(id, old_value, new_value)
+          WHERE t."id" = v.id AND t."${column}" = v.old_value`,
+        ...params,
       );
-      if (n === 1) result.written += 1;
-      else result.guardSkipped += 1;
+      result.written += n;
+      result.guardSkipped += chunk.length - n;
+      process.stdout.write(
+        `\r    writing … ${Math.min(i + CHUNK, verified.length)}/${verified.length}` +
+          (i + CHUNK >= verified.length ? "\n" : ""),
+      );
     }
   }
 
