@@ -1,21 +1,24 @@
 /**
  * Video insights — computed metrics for VideoInsightsPanel, the side panel
  * beside the video in VideoPreviewSlideout (Popular Creators / Trending
- * Formats). Owner's explicit ask, verbatim: "where are the metrics on the
- * side I wanted you to add to the slideout?" — performance numbers, why a
- * video is trending, post details, and the transcript.
+ * Formats) AND, as of the TREND_VIDEO branch below, AddToPlannerSlideout
+ * (Trending Now / InspirationCard). Owner's explicit ask, verbatim: "where
+ * are the metrics on the side I wanted you to add to the slideout?" —
+ * performance numbers, why a video is trending, post details, and the
+ * transcript.
  *
- * ── Why only two sources, not three ──────────────────────────────────────────
- * VideoPreviewItem.source is `"PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE"`
- * (see VideoPreviewSlideout.tsx) — the only two backing models this panel is
- * ever asked to describe. TrendVideo is a THIRD, distinct inspiration model
- * that was audited too (see this PR's description for the full field-coverage
- * numbers) because the brief that produced this file named it explicitly, but
- * it never reaches THIS panel: nothing constructs a VideoPreviewItem with a
- * TREND_VIDEO source today (AddToPlannerSlideout, which DOES render
- * TrendVideo-backed videos, has its own separate transcript/metrics UI). A
- * branch here for a source no caller can ever pass would be speculative code,
- * left out on purpose.
+ * ── Three sources now, not two ───────────────────────────────────────────────
+ * Originally this module covered only `"PUBLIC_CREATOR_VIDEO" |
+ * "TRENDING_FORMAT_EXAMPLE"` (VideoPreviewSlideout's two sources) — TrendVideo
+ * was deliberately left out because, at the time, nothing rendering a
+ * TrendVideo-backed item ever reached VideoInsightsPanel. That premise turned
+ * out to be the SAME bug the owner was complaining about: AddToPlannerSlideout
+ * (the OTHER inspiration slide-out, opened by Trending Now / InspirationCard)
+ * renders TrendVideo-backed items and had NO metrics UI at all — the owner
+ * kept clicking that slide-out, not the one this module already served. See
+ * AddToPlannerSlideout.tsx's module doc for the full story. `TREND_VIDEO` is
+ * now a real branch below, backed by the `TrendVideo` model (see its own
+ * per-field notes inline in `getTrendVideoInsights`).
  *
  * ── The hard rule: never invent data ─────────────────────────────────────────
  * Every field below is either (a) a column read straight off the row, (b)
@@ -35,7 +38,9 @@
  *     the SAME convention lib/inspiration/viral-velocity.ts already
  *     established for its engagement gate (engagementTotal > 0 = "known", 0 =
  *     "unknown, don't assert") and treats a stored `0` as "unavailable" for
- *     display — surfaced as `null`, never a rendered "0".
+ *     display — surfaced as `null`, never a rendered "0". TrendVideo's
+ *     likeCount/commentCount are the SAME non-nullable `Int @default(0)`
+ *     shape, so `presentCount` applies to it identically.
  *   - PublicCreator.followerCount is nullable and, per the same production
  *     probe, is NULL for every single row surfaced as a Popular Creator
  *     (0/628 PublicCreator rows overall, 0/42 of the isPopular=true subset) —
@@ -46,13 +51,18 @@
  *     transcript/hook/format enrichment columns — creatorHandle,
  *     followerCount, and transcript are ALWAYS null for this source, not
  *     conditionally on data quality.
- *   - Neither source has a metrics-HISTORY table (no PublicCreatorVideoMetric
- *     model exists at all; TrendingFormatExampleVideo has no metrics table
- *     either). Only TrendVideo has one (TrendVideoMetric), and even there just
- *     8 of 3750 rows (0.2%) have the >=2 samples a rate-of-change needs. "How
- *     fast it's accelerating" is therefore UNCOMPUTABLE for both sources this
- *     panel actually serves — there is deliberately no acceleration field
- *     anywhere in this module, not a null one.
+ *   - TrendVideo has a `creatorHandle` STRING column (no creator relation, no
+ *     `PublicCreator` row behind it) — so `creatorHandle` is populated but
+ *     `followerCount` is ALWAYS null for this source too (there is no
+ *     follower-count column anywhere on TrendVideo or reachable from it).
+ *   - Neither PublicCreatorVideo nor TrendingFormatExampleVideo has a
+ *     metrics-HISTORY table (no PublicCreatorVideoMetric model exists at all;
+ *     TrendingFormatExampleVideo has no metrics table either). TrendVideo DOES
+ *     have one (TrendVideoMetric), but even there just 8 of 3750 rows (0.2%)
+ *     have the >=2 samples a rate-of-change needs — "how fast it's
+ *     accelerating" is therefore UNCOMPUTABLE for all three sources this
+ *     module serves, so there is deliberately no acceleration field anywhere
+ *     in this module, not a null one.
  *   - shares/saves: no PublicCreatorVideo/TrendingFormatExampleVideo/TrendVideo
  *     column stores them anywhere (`shareCount`/`savedCount` exist only on the
  *     unrelated `PlatformPost` model, a user's own connected-account posts) —
@@ -63,7 +73,8 @@ import { engagementVelocity } from "@/lib/inspiration/trends";
 
 export type VideoInsightsSource =
   | "PUBLIC_CREATOR_VIDEO"
-  | "TRENDING_FORMAT_EXAMPLE";
+  | "TRENDING_FORMAT_EXAMPLE"
+  | "TREND_VIDEO";
 
 export interface VideoRank {
   /** 1-based position by view count among the creator's videos (ties broken by count order). */
@@ -242,11 +253,80 @@ async function getTrendingFormatExampleInsights(
   };
 }
 
+async function getTrendVideoInsights(
+  id: string,
+  now: Date,
+): Promise<VideoInsights | null> {
+  const row = await prisma.trendVideo.findUnique({
+    where: { id },
+    select: {
+      viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      postedAt: true,
+      caption: true,
+      transcript: true,
+      creatorHandle: true,
+      platform: true,
+    },
+  });
+  if (!row) return null;
+
+  // Rank within the same creatorHandle + platform. TrendVideo has no creator
+  // RELATION (no creatorId, no PublicCreator row behind it) — only a plain
+  // `creatorHandle` string column (see module doc) — so "this creator's own
+  // videos" is scoped by the (creatorHandle, platform) pair rather than a
+  // foreign key. A read-only production probe (2026-07-25) found 3750 total
+  // TrendVideo rows across only 148 distinct (creatorHandle, platform)
+  // pairs, so a fresh COUNT scoped by that pair — even without a dedicated
+  // index — is cheap; this mirrors the PublicCreatorVideo rank convention
+  // (a fresh count, never a stored/derived aggregate) rather than returning
+  // null outright for every TrendVideo row.
+  const [totalForCreator, higherViewed] = await Promise.all([
+    prisma.trendVideo.count({
+      where: { creatorHandle: row.creatorHandle, platform: row.platform },
+    }),
+    prisma.trendVideo.count({
+      where: {
+        creatorHandle: row.creatorHandle,
+        platform: row.platform,
+        viewCount: { gt: row.viewCount },
+      },
+    }),
+  ]);
+
+  return {
+    viewCount: row.viewCount,
+    likeCount: presentCount(row.likeCount),
+    commentCount: presentCount(row.commentCount),
+    viewsPerHour: row.postedAt
+      ? engagementVelocity(row.viewCount, row.postedAt, now)
+      : null,
+    engagementRate: computeEngagementRate(
+      row.likeCount,
+      row.commentCount,
+      row.viewCount,
+    ),
+    rank:
+      totalForCreator > 1
+        ? { position: higherViewed + 1, of: totalForCreator }
+        : null,
+    caption: row.caption,
+    hashtags: extractHashtags(row.caption),
+    postedAt: row.postedAt ? row.postedAt.toISOString() : null,
+    creatorHandle: row.creatorHandle,
+    // No creator RELATION on this model at all (see module doc) — no
+    // follower-count column anywhere on or reachable from TrendVideo.
+    followerCount: null,
+    transcript: row.transcript,
+  };
+}
+
 /**
- * Dispatches to the right table by source — see module doc for why there is
- * no TREND_VIDEO branch. `now` is injectable (defaults to the real clock) so
- * the viewsPerHour computation is deterministically testable; the API route
- * never passes it, so production behavior is unaffected.
+ * Dispatches to the right table by source. `now` is injectable (defaults to
+ * the real clock) so the viewsPerHour computation is deterministically
+ * testable; the API route never passes it, so production behavior is
+ * unaffected.
  */
 export async function getVideoInsights(
   id: string,
@@ -255,6 +335,9 @@ export async function getVideoInsights(
 ): Promise<VideoInsights | null> {
   if (source === "TRENDING_FORMAT_EXAMPLE") {
     return getTrendingFormatExampleInsights(id, now);
+  }
+  if (source === "TREND_VIDEO") {
+    return getTrendVideoInsights(id, now);
   }
   return getPublicCreatorVideoInsights(id, now);
 }

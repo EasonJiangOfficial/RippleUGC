@@ -2,7 +2,11 @@
 
 /**
  * AddToPlannerSlideout — right-side slide-out opened by clicking a Trending
- * Now tile on the inspiration page. Top to bottom:
+ * Now tile, or a tile in InspirationCard, on the inspiration page. Below the
+ * `lg` breakpoint: a single column, top to bottom. At `lg` and up: two
+ * columns side by side (mirrors VideoPreviewSlideout.tsx's layout) — a
+ * narrow left column with everything below, and VideoInsightsPanel filling
+ * the right column.
  *
  *   1. Preview — InlineVideoPlayer plays the video ON RIPPLEUGC (native
  *      <video>, resolved server-side via /api/inspiration/video/[id]/play —
@@ -13,8 +17,7 @@
  *      state can offer a platform-appropriate "Open on <Platform>" fallback
  *      rather than a dead end (see InlineVideoPlayer.tsx's module doc — this
  *      applies to any platform, not just INSTAGRAM, since TikTok/YouTube
- *      failures here are permanent, not transient). No view/save/comment/like
- *      metrics are shown here either (this slide-out never rendered them).
+ *      failures here are permanent, not transient).
  *   2. Transcribe — shared useReferenceTranscript hook, on-demand for BOTH
  *      TrendVideo and PublicCreatorVideo references (the route dispatches on
  *      referenceType to the matching table).
@@ -23,6 +26,18 @@
  *        b. PATCH /api/posts/[id]/reference-video            → link this video
  *      The server auto-fills the draft's script from the video's stored
  *      transcript when one exists; the success toast reflects that.
+ *   4. VideoInsightsPanel — performance numbers, why the video is trending,
+ *      post details (SAME component VideoPreviewSlideout uses). This is the
+ *      owner's metrics ask, THIRD time round: prior asks produced
+ *      VideoInsightsPanel, but it was wired into only VideoPreviewSlideout
+ *      (Popular Creators / Trending Formats) — this slide-out (Trending Now /
+ *      InspirationCard), the one the owner's screenshot was actually of, had
+ *      no metrics at all. Do NOT re-remove this panel on a future reading of
+ *      "minimal" — the owner has now asked for it three times. Rendered with
+ *      `showTranscript={false}` — this slide-out's OWN interactive transcribe
+ *      control (step 2 above) is kept instead of stacking the panel's passive
+ *      read-only-if-present transcript section underneath it; see
+ *      VideoInsightsPanel.tsx's prop doc for the full reasoning.
  *
  * Wire:
  *   * GET   /api/campaigns — fetched once per open; COMMUNITY-org campaigns
@@ -31,6 +46,12 @@
  *     429 when rate-limited; both are toasted verbatim-friendly.
  *   * PATCH /api/posts/[id]/reference-video — `.strict()` schema: the body is
  *     EXACTLY { type, referenceVideoId }. 403 = Pro gate → toast the error.
+ *   * GET   /api/inspiration/video/[id]/insights — fetched by VideoInsightsPanel
+ *     itself (not here) once it mounts; see that component's + video-insights.ts's
+ *     module docs for the full field-availability contract. Both `TrendingItem`
+ *     sources this slide-out ever receives (`TREND_VIDEO` via `trendingThumbType`
+ *     → `"TREND_VIDEO"`, `PUBLIC_CREATOR` → `"PUBLIC_CREATOR_VIDEO"`) are valid
+ *     `VideoInsightsSource` values — no cast needed.
  *
  * Error handling: every failure path toasts and leaves the panel open so the
  * user can retry; the campaign listing has its own inline retry.
@@ -48,6 +69,7 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
+import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { type ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
@@ -107,7 +129,7 @@ export function AddToPlannerSlideout({
       open={open}
       onClose={onClose}
       title="Add to Auto Poster"
-      width="max-w-xl"
+      width="max-w-3xl"
     >
       {renderedItem && (
         // Keyed by video id so switching tiles resets transcript/campaign
@@ -315,155 +337,178 @@ function AddToPlannerBody({
     !campaignsLoading && !campaignsError && campaigns.length === 0;
 
   return (
-    <div className="space-y-5">
-      {/* Playback — plays ON RippleUGC; never a "View on <platform>" link
+    // Stacked (everything, then insights) below lg; side-by-side at lg+ —
+    // same breakpoint/pattern VideoPreviewSlideout.tsx uses. All of the
+    // planner-specific controls (video, transcribe, campaign picker, Add)
+    // stay together in the LEFT column exactly as before, just narrower —
+    // that keeps the Add button directly below them (no scrolling past the
+    // insights column's content, which can run long — e.g. a full caption —
+    // to reach it) and, below `lg`, keeps the actionable controls ABOVE the
+    // read-only insights content in stacking order.
+    <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+      <div className="space-y-5 lg:w-[280px] lg:shrink-0">
+        {/* Playback — plays ON RippleUGC; never a "View on <platform>" link
           alongside a WORKING player. postUrl is passed so a playback FAILURE
           (permanent for TikTok/YouTube, transient for Instagram) isn't a dead
           end — see InlineVideoPlayer.tsx's module doc. */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <InlineVideoPlayer
-          id={item.id}
-          source={refType}
-          posterUrl={snapshot.thumbnailUrl}
-          platform={item.platform}
-          postUrl={item.postUrl}
-        />
-      </div>
-
-      {/* Title + creator */}
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-themed">
-          {snapshot.title?.trim() || "Untitled"}
-        </div>
-        <div className="text-xs text-themed-dim">@{item.creatorHandle}</div>
-      </div>
-
-      {/* Transcribe */}
-      <div className="space-y-2">
-        <div className="inline-flex flex-col items-start gap-0.5">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={requestTranscript}
-            // Budget-exhausted denials must not offer a retry that's a
-            // guaranteed no-op until the daily counter resets — same
-            // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
-            disabled={transcribing || budgetExhausted}
-          >
-            {transcribing ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Transcribing…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <FileText className="w-4 h-4" />
-                {transcript ? "Show transcript" : "Get transcript"}
-              </span>
-            )}
-          </Button>
-          {transcriptStatus && (
-            <span
-              className="text-[10px] text-themed-dim"
-              role="status"
-              aria-live="polite"
-            >
-              {transcriptStatus}
-            </span>
-          )}
+        <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
+          <InlineVideoPlayer
+            id={item.id}
+            source={refType}
+            posterUrl={snapshot.thumbnailUrl}
+            platform={item.platform}
+            postUrl={item.postUrl}
+          />
         </div>
 
-        {transcript && (
-          <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-            {/* Display-only reflow — one sentence per line; the stored
-             *  transcript itself is never mutated. */}
-            <pre
-              data-testid="transcript-text"
-              className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
-            >
-              {normalizeScriptSentences(transcript)}
-            </pre>
+        {/* Title + creator */}
+        <div className="space-y-1">
+          <div className="text-sm font-medium text-themed">
+            {snapshot.title?.trim() || "Untitled"}
           </div>
-        )}
-        {transcriptError && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
-            {transcriptError}
-          </div>
-        )}
-      </div>
+          <div className="text-xs text-themed-dim">@{item.creatorHandle}</div>
+        </div>
 
-      {/* Campaign picker + Add */}
-      <div className="space-y-2 border-t border-themed pt-4">
-        <label
-          htmlFor="planner-campaign-select"
-          className="block text-xs font-medium text-themed-muted"
-        >
-          Campaign
-        </label>
-        {campaignsError ? (
-          <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
-            <span>{campaignsError}</span>
-            <button
+        {/* Transcribe */}
+        <div className="space-y-2">
+          <div className="inline-flex flex-col items-start gap-0.5">
+            <Button
               type="button"
-              onClick={() => void fetchCampaigns()}
-              className="font-medium text-themed-muted underline hover:text-themed"
+              variant="secondary"
+              onClick={requestTranscript}
+              // Budget-exhausted denials must not offer a retry that's a
+              // guaranteed no-op until the daily counter resets — same
+              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+              disabled={transcribing || budgetExhausted}
             >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <div className="relative">
-            <select
-              id="planner-campaign-select"
-              value={campaignId}
-              onChange={(e) => setCampaignId(e.target.value)}
-              disabled={campaignsLoading || campaigns.length === 0}
-              className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {campaignsLoading ? (
-                <option value="">Loading campaigns…</option>
-              ) : campaigns.length === 0 ? (
-                <option value="">No campaigns yet</option>
+              {transcribing ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Transcribing…
+                </span>
               ) : (
-                campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  {transcript ? "Show transcript" : "Get transcript"}
+                </span>
               )}
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-              aria-hidden
-            />
-          </div>
-        )}
-
-        <div className="flex flex-col items-start gap-1">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => void handleAdd()}
-            disabled={submitting || campaignsLoading || !selectedCampaign}
-          >
-            {submitting ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Adding…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <Plus className="w-4 h-4" />
-                Add to Auto Poster
+            </Button>
+            {transcriptStatus && (
+              <span
+                className="text-[10px] text-themed-dim"
+                role="status"
+                aria-live="polite"
+              >
+                {transcriptStatus}
               </span>
             )}
-          </Button>
-          {noCampaigns && (
-            <span className="text-[10px] text-themed-dim">
-              Create a campaign first.
-            </span>
+          </div>
+
+          {transcript && (
+            <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
+              {/* Display-only reflow — one sentence per line; the stored
+               *  transcript itself is never mutated. */}
+              <pre
+                data-testid="transcript-text"
+                className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+              >
+                {normalizeScriptSentences(transcript)}
+              </pre>
+            </div>
+          )}
+          {transcriptError && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+              {transcriptError}
+            </div>
           )}
         </div>
+
+        {/* Campaign picker + Add */}
+        <div className="space-y-2 border-t border-themed pt-4">
+          <label
+            htmlFor="planner-campaign-select"
+            className="block text-xs font-medium text-themed-muted"
+          >
+            Campaign
+          </label>
+          {campaignsError ? (
+            <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+              <span>{campaignsError}</span>
+              <button
+                type="button"
+                onClick={() => void fetchCampaigns()}
+                className="font-medium text-themed-muted underline hover:text-themed"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="relative">
+              <select
+                id="planner-campaign-select"
+                value={campaignId}
+                onChange={(e) => setCampaignId(e.target.value)}
+                disabled={campaignsLoading || campaigns.length === 0}
+                className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {campaignsLoading ? (
+                  <option value="">Loading campaigns…</option>
+                ) : campaigns.length === 0 ? (
+                  <option value="">No campaigns yet</option>
+                ) : (
+                  campaigns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))
+                )}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+                aria-hidden
+              />
+            </div>
+          )}
+
+          <div className="flex flex-col items-start gap-1">
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void handleAdd()}
+              disabled={submitting || campaignsLoading || !selectedCampaign}
+            >
+              {submitting ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Adding…
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <Plus className="w-4 h-4" />
+                  Add to Auto Poster
+                </span>
+              )}
+            </Button>
+            {noCampaigns && (
+              <span className="text-[10px] text-themed-dim">
+                Create a campaign first.
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Performance / why-trending / post-details — the owner's metrics ask,
+          same VideoInsightsPanel VideoPreviewSlideout renders, this time on
+          the slide-out the owner's screenshot was actually of. Its own
+          passive Transcript section is suppressed (showTranscript={false})
+          in favor of THIS slide-out's interactive transcribe control above —
+          see the module doc for the full reasoning. */}
+      <div className="min-w-0 flex-1">
+        <VideoInsightsPanel
+          item={{ id: item.id, source: refType, platform: item.platform }}
+          showTranscript={false}
+        />
       </div>
     </div>
   );

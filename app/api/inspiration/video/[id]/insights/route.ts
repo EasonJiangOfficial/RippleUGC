@@ -1,11 +1,13 @@
 /**
- * GET /api/inspiration/video/[id]/insights?source=<PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE>
+ * GET /api/inspiration/video/[id]/insights?source=<PUBLIC_CREATOR_VIDEO|TRENDING_FORMAT_EXAMPLE|TREND_VIDEO>
  *
  * Feeds VideoInsightsPanel — the side panel beside the video in
- * VideoPreviewSlideout (Popular Creators / Trending Formats). Fetched lazily
- * when the slide-out OPENS for a given video (see VideoInsightsPanel.tsx),
- * never eagerly for the whole grid — this is exactly the kind of data that's
- * only ever looked at for the one tile someone clicked.
+ * VideoPreviewSlideout (Popular Creators / Trending Formats) AND, as of the
+ * TREND_VIDEO source, AddToPlannerSlideout (Trending Now / InspirationCard).
+ * Fetched lazily when the slide-out OPENS for a given video (see
+ * VideoInsightsPanel.tsx), never eagerly for the whole grid — this is exactly
+ * the kind of data that's only ever looked at for the one tile someone
+ * clicked.
  *
  * Session-gated, not Pro-gated — same reasoning as the sibling
  * /video/[id]/play and /thumbnail routes (see those modules' doc comments):
@@ -28,6 +30,7 @@ import {
 function parseSource(raw: string | null): VideoInsightsSource | null {
   if (raw === "PUBLIC_CREATOR_VIDEO") return "PUBLIC_CREATOR_VIDEO";
   if (raw === "TRENDING_FORMAT_EXAMPLE") return "TRENDING_FORMAT_EXAMPLE";
+  if (raw === "TREND_VIDEO") return "TREND_VIDEO";
   return null;
 }
 
