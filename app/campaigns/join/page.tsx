@@ -545,10 +545,16 @@ export default function JoinCampaignWizardPage() {
           // The join finish-commit's schema (JoinEdits / finishSchema in
           // components/campaigns/wizard/join-wizard-core.ts) accepts base pay,
           // view bonuses and CPM — but NOT viewAggregationMode/viewFreezeDays/
-          // retainerEnabled/retainerAmount. Rendering those editable would let
-          // a joiner change them and have the change silently dropped, so they
-          // display the master's real values, frozen.
-          lockedLanes={["counting", "retainer"]}
+          // retainerEnabled/retainerAmount/flatRateEnabled/flatRateAmount.
+          // Rendering those editable would let a joiner change them and have
+          // the change silently dropped, so they display the master's real
+          // values, frozen.
+          //
+          // The flat rate is the most important of the three to freeze: it is
+          // a ONE-TIME payment the brand commits to, and a joiner who could
+          // raise it would be editing the size of a payment that can only ever
+          // be made once.
+          lockedLanes={["counting", "retainer", "flatRate"]}
         />
       )}
       {step === 5 && masterIdRef.current && (

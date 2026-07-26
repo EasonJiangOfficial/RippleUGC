@@ -96,6 +96,10 @@ export const payCycleEarningsCampaignSelect = {
   viewAggregationMode: true,
   retainerEnabled: true,
   retainerAmount: true,
+  // One-time flat rate (read from the CYCLE's campaign only — see
+  // activeFlatRateAmount).
+  flatRateEnabled: true,
+  flatRateAmount: true,
 } as const;
 
 type BrandScopedVideoEarningsPostRow = VideoEarningsPostRow & {
@@ -114,6 +118,8 @@ export interface LivePayCycleOwedEntry {
   cpmPay: number;
   /** Per-cycle retainer (stack 2) — own line, additive on totalPay. */
   retainerPay: number;
+  /** One-time flat rate — own line, additive on totalPay, paid at most once. */
+  flatRatePay: number;
   totalPay: number;
 }
 
@@ -138,6 +144,68 @@ function activeRetainerAmount(
     2,
     Prisma.Decimal.ROUND_HALF_UP,
   );
+}
+
+/**
+ * The campaign's active ONE-TIME flat-rate amount as a Decimal, or null when
+ * the lane is off (disabled, unset, or non-positive). Deliberately the exact
+ * shape of `activeRetainerAmount` above — the two lanes differ ONLY in
+ * cadence, and that difference lives entirely in the claim check below, never
+ * in the amount resolution.
+ *
+ * This resolves the CONFIG only. It says nothing about whether a given creator
+ * is still OWED the flat rate; `flatRateSpentByAnotherCycle` answers that.
+ */
+function activeFlatRateAmount(
+  campaign:
+    | Pick<VideoEarningsCampaign, "flatRateEnabled" | "flatRateAmount">
+    | null
+    | undefined,
+): Prisma.Decimal | null {
+  // `?.`: defensive for partially-mocked campaigns in tests / legacy row
+  // shapes minted before the flat-rate columns — absent config = lane off.
+  if (campaign?.flatRateEnabled !== true) return null;
+  const amount = toNum(campaign.flatRateAmount ?? null);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  return new Prisma.Decimal(amount).toDecimalPlaces(
+    2,
+    Prisma.Decimal.ROUND_HALF_UP,
+  );
+}
+
+/**
+ * ONCE-ONLY, read side. Returns the set of creator ids whose campaign flat rate
+ * has already been SPENT by some pay cycle OTHER than `payCycleId`.
+ *
+ * The `payCycleId` exclusion is what makes recomputation idempotent rather than
+ * merely non-repeating, and it is load-bearing in three places:
+ *
+ *   1. `closePayCycle` on a HELD cycle. A first close attempt can COMMIT with
+ *      status HELD (insufficient escrow) after having written the claims. The
+ *      retry recomputes; without this exclusion the lane would vanish from the
+ *      recompute and the cycle would close paying LESS than it was held for.
+ *   2. The capture-anchored snapshot recompute (app/api/brand/pay-cycles/[id]/
+ *      snapshot), which re-runs `calculatePayCycleEntries` on an existing cycle.
+ *   3. `computeMaturitySettlementDelta`, which re-runs this whole compute core
+ *      against an ALREADY-CLOSED cycle and DIFFS the result against the
+ *      persisted `PayCycleEntry.totalPay`. If the flat rate dropped out of the
+ *      recompute, `current` would sit one flat rate BELOW `persisted`, and the
+ *      floored-at-0 delta would silently swallow a genuine bonus/CPM top-up the
+ *      creator had actually earned in the maturity window.
+ *
+ * A claim belonging to THIS cycle therefore still pays; a claim belonging to
+ * any other cycle does not.
+ */
+async function flatRateSpentByAnotherCycle(
+  db: Prisma.TransactionClient,
+  campaignId: string,
+  payCycleId: string,
+): Promise<Set<string>> {
+  const claims = await db.campaignFlatRateClaim.findMany({
+    where: { campaignId, payCycleId: { not: payCycleId } },
+    select: { creatorId: true },
+  });
+  return new Set(claims.map((c) => c.creatorId));
 }
 
 function fallbackRateFromCampaign(campaign: VideoEarningsCampaign): FallbackRate {
@@ -167,6 +235,17 @@ export async function calculateLivePayCycleOwedEntries(params: {
   periodEnd: Date;
   campaign: VideoEarningsCampaign;
   creatorIds?: string[];
+  /**
+   * The cycle this preview is for. Both are needed ONLY by the one-time
+   * flat-rate lane, which has to consult `CampaignFlatRateClaim` to know
+   * whether a creator is still owed it. Omit BOTH (legacy/test callers) and the
+   * flat-rate lane is skipped entirely — the preview then shows exactly what it
+   * showed before this lane existed, which is the honest answer when the caller
+   * has not told us which campaign/cycle it is previewing. Every real caller
+   * passes them.
+   */
+  campaignId?: string;
+  payCycleId?: string;
 }): Promise<Map<string, LivePayCycleOwedEntry>> {
   if (params.creatorIds && params.creatorIds.length === 0) {
     return new Map();
@@ -250,6 +329,7 @@ export async function calculateLivePayCycleOwedEntries(params: {
       bonusPay: breakdown.bonus.amount,
       cpmPay: breakdown.cpm.amount,
       retainerPay: 0,
+      flatRatePay: 0,
       totalPay: breakdown.totalEarnings,
     });
   }
@@ -288,7 +368,54 @@ export async function calculateLivePayCycleOwedEntries(params: {
           bonusPay: 0,
           cpmPay: 0,
           retainerPay: retainerNum,
+          flatRatePay: 0,
           totalPay: retainerNum,
+        });
+      }
+    }
+  }
+
+  // One-time flat rate: same roster-wide shape as the retainer above, MINUS
+  // every creator who has already been paid it on this campaign. Mirrors the
+  // authoritative compute core (computePayCycleEntryValues) so this preview
+  // shows the same number the close will pay — including showing NOTHING for a
+  // creator whose flat rate was spent by an earlier cycle.
+  const flatRate = activeFlatRateAmount(params.campaign);
+  if (flatRate !== null && params.campaignId && params.payCycleId) {
+    const spent = await flatRateSpentByAnotherCycle(
+      prisma,
+      params.campaignId,
+      params.payCycleId,
+    );
+    const memberships = await prisma.brandMembership.findMany({
+      where: {
+        brandId: params.brandId,
+        ...(params.creatorIds ? { creatorId: { in: params.creatorIds } } : {}),
+      },
+      select: { creatorId: true },
+    });
+    const flatRateNum = toNum(flatRate);
+    for (const m of memberships) {
+      // Self-payment guard parity with the video loop above.
+      if (m.creatorId === params.brandId) continue;
+      if (spent.has(m.creatorId)) continue;
+      const existing = entries.get(m.creatorId);
+      if (existing) {
+        existing.flatRatePay = flatRateNum;
+        // Whole-cent add on two already-2dp numbers (no float drift).
+        existing.totalPay =
+          Math.round((existing.totalPay + flatRateNum) * 100) / 100;
+      } else {
+        entries.set(m.creatorId, {
+          creatorId: m.creatorId,
+          videoCount: 0,
+          totalViews: 0,
+          basePay: 0,
+          bonusPay: 0,
+          cpmPay: 0,
+          retainerPay: 0,
+          flatRatePay: flatRateNum,
+          totalPay: flatRateNum,
         });
       }
     }
@@ -342,6 +469,8 @@ interface ComputedPayCycleEntry {
   cpmPay: Prisma.Decimal;
   /** Per-cycle retainer (stack 2) — own line, additive on totalPay. */
   retainerPay: Prisma.Decimal;
+  /** One-time flat rate — own line, additive on totalPay, paid at most once. */
+  flatRatePay: Prisma.Decimal;
   totalPay: Prisma.Decimal;
 }
 
@@ -683,8 +812,9 @@ async function computePayCycleEntryValues(
       totalViews: agg.totalViews,
       basePay: agg.basePay,
       bonusPay: agg.bonusPay,
-      // Retainer applied AFTER this loop (roster-wide, not per-video).
+      // Retainer + flat rate applied AFTER this loop (roster-wide, not per-video).
       retainerPay: new Prisma.Decimal(0),
+      flatRatePay: new Prisma.Decimal(0),
       // CPM earnings are their own entry line (never folded into basePay /
       // bonusPay); totalPay = base/bonus combination + cpmPay + overrides —
       // see lib/pay-aggregate.ts for the REPLACE/ADD interaction.
@@ -741,7 +871,57 @@ async function computePayCycleEntryValues(
           bonusPay: new Prisma.Decimal(0),
           cpmPay: new Prisma.Decimal(0),
           retainerPay: retainer,
+          flatRatePay: new Prisma.Decimal(0),
           totalPay: retainer,
+        });
+      }
+    }
+  }
+
+  // ─── One-time flat rate ────────────────────────────────────────────────────
+  // Same roster-wide shape as the retainer above (every ACTIVE BrandMembership,
+  // zero-post members included, no proration) with ONE decisive difference: a
+  // creator who already has a CampaignFlatRateClaim from a DIFFERENT pay cycle
+  // is skipped, permanently. That check plus the claim write in `closePayCycle`
+  // (same transaction, same campaign boundary lock, backed by the table's
+  // UNIQUE(campaignId, creatorId) index) is the entire once-only guarantee.
+  //
+  // A claim from THIS cycle deliberately still pays — see
+  // `flatRateSpentByAnotherCycle` for why recompute idempotency depends on it.
+  //
+  // Campaigns without an active flat rate never query the claims table or the
+  // roster — byte-identical to the pre-flat-rate path.
+  const flatRate = activeFlatRateAmount(campaign);
+  if (flatRate !== null) {
+    const [memberships, spent] = await Promise.all([
+      db.brandMembership.findMany({
+        where: { brandId: payCycle.brandId },
+        select: { creatorId: true },
+      }),
+      flatRateSpentByAnotherCycle(db, payCycle.campaignId, payCycleId),
+    ]);
+    for (const m of memberships) {
+      // Self-payment guard parity (dual-account F1): never mint an entry for
+      // the brand's own id, even if a membership row leaked one.
+      if (m.creatorId === payCycle.brandId) continue;
+      // Already paid on an earlier cycle — the lane is spent for this creator.
+      if (spent.has(m.creatorId)) continue;
+      const existing = result.get(m.creatorId);
+      if (existing) {
+        existing.flatRatePay = flatRate;
+        existing.totalPay = existing.totalPay
+          .plus(flatRate)
+          .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      } else {
+        result.set(m.creatorId, {
+          videoCount: 0,
+          totalViews: 0,
+          basePay: new Prisma.Decimal(0),
+          bonusPay: new Prisma.Decimal(0),
+          cpmPay: new Prisma.Decimal(0),
+          retainerPay: new Prisma.Decimal(0),
+          flatRatePay: flatRate,
+          totalPay: flatRate,
         });
       }
     }
@@ -789,6 +969,7 @@ export async function calculatePayCycleEntries(
         bonusPay: v.bonusPay,
         cpmPay: v.cpmPay,
         retainerPay: v.retainerPay,
+        flatRatePay: v.flatRatePay,
         totalPay: v.totalPay,
       },
       create: {
@@ -800,6 +981,7 @@ export async function calculatePayCycleEntries(
         bonusPay: v.bonusPay,
         cpmPay: v.cpmPay,
         retainerPay: v.retainerPay,
+        flatRatePay: v.flatRatePay,
         totalPay: v.totalPay,
       },
     });
@@ -817,6 +999,95 @@ export async function calculatePayCycleEntries(
     where: { id: payCycleId },
     data: { totalAmount: persisted._sum.totalPay ?? 0 },
   });
+}
+
+/**
+ * ONCE-ONLY, write side. A creator's flat rate was already claimed by a pay
+ * cycle OTHER than the one now closing — the compute core should have omitted
+ * the lane for them, so reaching this means the read-check and the claim table
+ * disagree. Fail CLOSED: throwing rolls the whole close transaction back (no
+ * entries, no Payment rows, no double pay) rather than paying a second time.
+ */
+export class FlatRateAlreadyClaimedError extends Error {
+  readonly campaignId: string;
+  readonly payCycleId: string;
+  readonly creatorIds: string[];
+  constructor(campaignId: string, payCycleId: string, creatorIds: string[]) {
+    super(
+      `One-time flat rate already claimed on campaign ${campaignId} for creator(s) ` +
+        `${creatorIds.join(", ")} by a pay cycle other than ${payCycleId}. Refusing to ` +
+        `pay it twice — the close has been rolled back.`,
+    );
+    this.name = "FlatRateAlreadyClaimedError";
+    this.campaignId = campaignId;
+    this.payCycleId = payCycleId;
+    this.creatorIds = creatorIds;
+  }
+}
+
+/**
+ * ONCE-ONLY, write side — burn the campaign's one-time flat rate for every
+ * creator whose just-materialised entry carries a positive `flatRatePay`.
+ *
+ * MUST be called inside `closePayCycle`'s transaction, AFTER
+ * `calculatePayCycleEntries` and while the campaign boundary lock is held. That
+ * lock serialises this read-check + insert against any concurrent close on the
+ * same campaign, so the compute core's claim read and this write cannot
+ * interleave. `CampaignFlatRateClaim`'s UNIQUE(campaignId, creatorId) index is
+ * the backstop underneath that reasoning: if the lock ever fails to do its job,
+ * the insert raises and the transaction aborts — the failure mode is a refused
+ * close, never a second payment.
+ *
+ * Idempotent for the SAME cycle: a claim already recorded against `payCycleId`
+ * (a re-close of a HELD cycle, a retried close) is left exactly as-is.
+ *
+ * Exported for direct unit testing ONLY (lib/__tests__/pay-cycle-flat-rate.test.ts
+ * pins the once-only behaviour and the fail-closed throw). `closePayCycle` is
+ * the only production caller — do not call this outside a transaction that
+ * holds the campaign boundary lock.
+ */
+export async function claimCampaignFlatRates(
+  db: Prisma.TransactionClient,
+  payCycleId: string,
+  campaignId: string,
+  /**
+   * The just-materialised entries carrying a POSITIVE flat rate, passed in by
+   * the caller rather than re-queried here. The caller already holds them, and
+   * re-deriving the decision from a second read is exactly the race this
+   * design avoids (see the call site in closePayCycle).
+   */
+  rows: readonly { creatorId: string; flatRatePay: Prisma.Decimal }[],
+): Promise<void> {
+  if (rows.length === 0) return;
+
+  const existing = await db.campaignFlatRateClaim.findMany({
+    where: { campaignId, creatorId: { in: rows.map((r) => r.creatorId) } },
+    select: { creatorId: true, payCycleId: true },
+  });
+
+  const foreign = existing.filter((c) => c.payCycleId !== payCycleId);
+  if (foreign.length > 0) {
+    throw new FlatRateAlreadyClaimedError(
+      campaignId,
+      payCycleId,
+      foreign.map((c) => c.creatorId),
+    );
+  }
+
+  const alreadyMine = new Set(existing.map((c) => c.creatorId));
+  for (const row of rows) {
+    if (alreadyMine.has(row.creatorId)) continue;
+    await db.campaignFlatRateClaim.create({
+      data: {
+        campaignId,
+        creatorId: row.creatorId,
+        payCycleId,
+        // Snapshot what this creator was actually paid — the campaign's
+        // flatRateAmount is mutable and must not be trusted retroactively.
+        amount: row.flatRatePay,
+      },
+    });
+  }
 }
 
 /**
@@ -1280,19 +1551,55 @@ export async function closePayCycle(
       // per-creator rail partition here AND the Payment materialisation below.
       const entries = await tx.payCycleEntry.findMany({
         where: { payCycleId },
-        select: { creatorId: true, totalPay: true },
+        // flatRatePay rides along so the once-only claim below is derived from
+        // the SAME rows that were just materialised — see claimCampaignFlatRates.
+        select: { creatorId: true, totalPay: true, flatRatePay: true },
       });
 
       // The payable universe: positive-pay, attached, non-self entries — the same
       // predicate every lane calculator applies. Only these creators are ever
       // partitioned onto a money lane.
       const payableEntries = entries.filter(
-        (e): e is { creatorId: string; totalPay: Prisma.Decimal } =>
+        (e): e is (typeof entries)[number] & { creatorId: string } =>
           e.creatorId !== null &&
           e.creatorId !== payCycle.brandId &&
           e.totalPay.gt(0),
       );
       const payableCreatorIds = payableEntries.map((e) => e.creatorId);
+
+      // ONCE-ONLY: burn the campaign's one-time flat rate for every creator the
+      // recompute above actually awarded it to. INSIDE the tx and under the
+      // boundary lock, so the compute core's claim read and this write cannot
+      // interleave with a concurrent close on the same campaign; and BEFORE any
+      // Payment row is minted, so a throw here rolls the entries back with it
+      // and no money moves.
+      //
+      // Derived from `entries` — the rows the recompute JUST wrote — and NOT
+      // from a second read of Campaign.flatRateEnabled. That distinction is a
+      // money-correctness one: a brand PATCH turning the lane off can commit
+      // between the compute's campaign read and any later re-read (READ
+      // COMMITTED), which would skip the claim for entries that nonetheless
+      // carry a flat rate — and the next cycle would pay it AGAIN. Reading the
+      // decision off the materialised entries makes that window structurally
+      // impossible, and costs zero extra queries.
+      //
+      // Campaigns with no flat rate produce no positive flatRatePay, so they
+      // never touch the claim table at all — byte-identical to the pre-flat-rate
+      // close path.
+      const flatRateRows = entries
+        .filter(
+          (e): e is (typeof entries)[number] & { creatorId: string } =>
+            e.creatorId !== null && (e.flatRatePay?.gt(0) ?? false),
+        )
+        .map((e) => ({ creatorId: e.creatorId, flatRatePay: e.flatRatePay }));
+      if (flatRateRows.length > 0) {
+        await claimCampaignFlatRates(
+          tx,
+          payCycleId,
+          payCycle.campaignId,
+          flatRateRows,
+        );
+      }
 
       // Escrow epic (U3 round 2, C2 CRITICAL — era mutual exclusion): read the
       // brand's CURRENT flag + this cycle's committed era ONCE, under THIS

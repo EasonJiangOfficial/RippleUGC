@@ -116,6 +116,13 @@ const patchSchema = z.object({
   // campaigns STRIP these below; a creator's OWN campaign may set them.
   retainerEnabled: z.boolean().optional(),
   retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  // One-time flat rate: a SINGLE payment per creator per campaign (not per
+  // cycle like the retainer, not per video like base pay). Brand campaigns
+  // STRIP these below; a creator's OWN campaign may set them. Editing the
+  // amount never re-pays a creator who was already paid — once-only is
+  // enforced by CampaignFlatRateClaim, not by this config.
+  flatRateEnabled: z.boolean().optional(),
+  flatRateAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
   dailyVideos: z.number().int().min(1).max(30).optional(),
   // Brand-only PLANNING number — an optional $ cap on this campaign's current
   // pay-cycle spend. Positive when set (a $0 cap is meaningless — use null to
@@ -488,6 +495,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.viewFreezeDays;
     delete updateData.retainerEnabled;
     delete updateData.retainerAmount;
+    delete updateData.flatRateEnabled;
+    delete updateData.flatRateAmount;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;

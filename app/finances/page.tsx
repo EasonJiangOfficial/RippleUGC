@@ -539,6 +539,8 @@ export default function FinancesPage() {
             viewFreezeDays: c.viewFreezeDays == null ? null : Number(c.viewFreezeDays),
             retainerEnabled: c.retainerEnabled === true,
             retainerAmount: c.retainerAmount == null ? null : Number(c.retainerAmount),
+            flatRateEnabled: c.flatRateEnabled === true,
+            flatRateAmount: c.flatRateAmount == null ? null : Number(c.flatRateAmount),
             brandName: c.brandId ? (c.brand?.brandName ?? "brand") : null,
           };
         }
