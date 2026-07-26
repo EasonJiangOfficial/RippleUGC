@@ -24,17 +24,33 @@
  *   - 0 had a stored value >= POPULAR_VIEW_THRESHOLD, while 67 had a LIVE
  *     best video already past it
  *
- * THE FIX, AND ITS DELIBERATE LIMIT
- * ─────────────────────────────────
+ * THE FIX
+ * ───────
  * The success path now recomputes, folded into the update that was already
  * happening — zero additional external API calls, one extra MAX() aggregate.
  *
- * `deriveAutoIsPopular` still returns undefined for ADMIN rows (owner ruling
- * 2026-07-23: admin curation is exclusively manual), so this fix updates
- * `maxVideoViews` for them but does NOT flip `isPopular`. Auto-PROMOTING the
- * 67 ADMIN-sourced strays would contradict that standing ruling and needs an
- * owner decision, not a silent code change. Both halves are pinned below so
- * neither can drift by accident.
+ * THE LIMIT THAT WAS LIFTED (2026-07-26)
+ * ──────────────────────────────────────
+ * This file used to pin a deliberate half-fix: `deriveAutoIsPopular` returned
+ * undefined for ADMIN rows, so the recompute refreshed `maxVideoViews` for
+ * them but never flipped `isPopular`, and the comment here said auto-promoting
+ * "the 67 ADMIN-sourced strays would contradict that standing ruling and needs
+ * an owner decision, not a silent code change."
+ *
+ * That owner decision has now been made, in the owner's own words: "The 87
+ * [creators] over should be promoted to popular." So the ADMIN assertions
+ * below are INVERTED — an ADMIN row over the bar now promotes, exactly like a
+ * PLATFORM one. (The count grew from 67/87 to 121 because the stored
+ * `maxVideoViews` was itself understated; see
+ * lib/inspiration/auto-popularity-reconcile.ts.)
+ *
+ * A NEW guard arrives with it: a PLATFORM row whose backing ConnectedAccount
+ * is gone (`autoActive: false`) is never promoted by any path. That closes a
+ * separate latent bug on THIS module's path — the reconciler's churn pass
+ * sets `autoActive:false, isPopular:false`, which drops the row into exactly
+ * the stray-rotation pool this file is about, and the rotation would then
+ * flip `isPopular` back to true with nothing to ever churn it again (the
+ * churn pass only scans `autoActive: true` rows). Pinned below.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -148,6 +164,10 @@ function strayCreator(
   overrides: Partial<{
     source: "ADMIN" | "PLATFORM";
     excludedByAdmin: boolean;
+    promotedByAdmin: boolean;
+    // PLATFORM-only provenance: false means the backing ConnectedAccount is
+    // gone. Overridable here so the churn-resurrection guard can be pinned.
+    autoActive: boolean;
     maxVideoViews: number;
   }> = {},
 ) {
@@ -159,6 +179,7 @@ function strayCreator(
     autoActive: false,
     source: "ADMIN",
     excludedByAdmin: false,
+    promotedByAdmin: false,
     maxVideoViews: 0,
     igUserId: null,
     graphApiUnavailable: false,
@@ -226,9 +247,12 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
     expect(successUpdateData().maxVideoViews).toBe(0);
   });
 
-  it("auto-PROMOTES a PLATFORM-sourced stray whose best video clears 10k", async () => {
+  it("auto-PROMOTES a live PLATFORM-sourced row whose best video clears 10k", async () => {
+    // autoActive: true — a LIVE connected account. (Such a row reaches this
+    // module via the admin "Scrape now" button rather than the stray
+    // rotation, since PLATFORM+autoActive is already in the daily-sync set.)
     findUniqueMock.mockResolvedValue(
-      strayCreator({ source: "PLATFORM", maxVideoViews: 0 }),
+      strayCreator({ source: "PLATFORM", autoActive: true, maxVideoViews: 0 }),
     );
     tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 10_500)]);
     aggregateVideos.mockResolvedValue({ _max: { viewCount: 10_500 } });
@@ -240,8 +264,10 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
     expect(data.isPopular).toBe(true);
   });
 
-  it("does NOT promote a PLATFORM stray still under the 10k threshold", async () => {
-    findUniqueMock.mockResolvedValue(strayCreator({ source: "PLATFORM" }));
+  it("does NOT promote a live PLATFORM row still under the 10k threshold", async () => {
+    findUniqueMock.mockResolvedValue(
+      strayCreator({ source: "PLATFORM", autoActive: true }),
+    );
     tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 9_999)]);
     aggregateVideos.mockResolvedValue({ _max: { viewCount: 9_999 } });
 
@@ -252,7 +278,11 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
 
   it("never promotes a PLATFORM row an admin explicitly excluded", async () => {
     findUniqueMock.mockResolvedValue(
-      strayCreator({ source: "PLATFORM", excludedByAdmin: true }),
+      strayCreator({
+        source: "PLATFORM",
+        autoActive: true,
+        excludedByAdmin: true,
+      }),
     );
     tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 5_000_000)]);
     aggregateVideos.mockResolvedValue({ _max: { viewCount: 5_000_000 } });
@@ -264,11 +294,11 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
     expect(data.isPopular).toBe(false);
   });
 
-  it("updates maxVideoViews for an ADMIN row but LEAVES isPopular untouched", async () => {
-    // Owner ruling 2026-07-23: admin curation is exclusively manual. The
-    // recompute must refresh the sort key without ever flipping the flag —
-    // `isPopular` must be ABSENT from the write, not written as false (which
-    // would silently demote an admin-curated creator).
+  // INVERTED 2026-07-26 (owner ruling). This assertion used to be
+  // `expect(data).not.toHaveProperty("isPopular")` — the deliberate half-fix
+  // described in this file's header. The external-creator corpus is exactly
+  // the population the owner reported as missing from the page.
+  it("auto-PROMOTES an ADMIN row over the bar (the external-creator fix)", async () => {
     findUniqueMock.mockResolvedValue(strayCreator({ source: "ADMIN" }));
     tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 250_000)]);
     aggregateVideos.mockResolvedValue({ _max: { viewCount: 250_000 } });
@@ -277,7 +307,63 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
 
     const data = successUpdateData();
     expect(data.maxVideoViews).toBe(250_000);
-    expect(data).not.toHaveProperty("isPopular");
+    expect(data.isPopular).toBe(true);
+  });
+
+  it("does NOT promote an ADMIN row under the bar", async () => {
+    findUniqueMock.mockResolvedValue(strayCreator({ source: "ADMIN" }));
+    tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 1_989)]);
+    aggregateVideos.mockResolvedValue({ _max: { viewCount: 1_989 } });
+
+    await refreshPublicCreator("c1");
+
+    expect(successUpdateData().isPopular).toBe(false);
+  });
+
+  it("never promotes an ADMIN row an admin explicitly excluded", async () => {
+    findUniqueMock.mockResolvedValue(
+      strayCreator({ source: "ADMIN", excludedByAdmin: true }),
+    );
+    tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 5_000_000)]);
+    aggregateVideos.mockResolvedValue({ _max: { viewCount: 5_000_000 } });
+
+    await refreshPublicCreator("c1");
+
+    expect(successUpdateData().isPopular).toBe(false);
+  });
+
+  // A manual promotion is a durable INPUT, so even the rotation path — which
+  // recomputes isPopular from scratch — must re-affirm it rather than demote.
+  it("re-affirms a MANUAL promotion on a row far below the bar", async () => {
+    findUniqueMock.mockResolvedValue(
+      strayCreator({ source: "ADMIN", promotedByAdmin: true }),
+    );
+    tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 12)]);
+    aggregateVideos.mockResolvedValue({ _max: { viewCount: 12 } });
+
+    await refreshPublicCreator("c1");
+
+    expect(successUpdateData().isPopular).toBe(true);
+  });
+
+  // THE CHURN-RESURRECTION GUARD. The reconciler's churn pass leaves a
+  // disconnected creator's row at autoActive:false + isPopular:false, which is
+  // precisely the stray-rotation shape this module scrapes. Before the
+  // autoActive guard, this write flipped isPopular back to true and nothing
+  // ever churned it again (the churn pass only scans autoActive:true rows).
+  it("never resurrects a CHURNED PLATFORM row (backing account disconnected)", async () => {
+    findUniqueMock.mockResolvedValue(
+      strayCreator({ source: "PLATFORM", autoActive: false }),
+    );
+    tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 5_000_000)]);
+    aggregateVideos.mockResolvedValue({ _max: { viewCount: 5_000_000 } });
+
+    await refreshPublicCreator("c1");
+
+    const data = successUpdateData();
+    // The sort key still refreshes — only the popularity flag is pinned false.
+    expect(data.maxVideoViews).toBe(5_000_000);
+    expect(data.isPopular).toBe(false);
   });
 
   it("still stamps lastScrapedAt and clears scrapeError alongside the recompute", async () => {

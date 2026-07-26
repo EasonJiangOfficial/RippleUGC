@@ -3,12 +3,20 @@
  * 2026-07-23): "keep it so the popular creators are any creators that's
  * gotten a video over 10,000 views."
  *
+ * Updated 2026-07-26 for two owner rulings:
+ *   1. The bar applies to EVERY source, not just PLATFORM. The old
+ *      `source !== "PLATFORM"` bail left the admin-curated "External
+ *      creators" corpus permanently exempt — a 42,195-view creator sat off
+ *      the page. Owner: "The 87 [creators] over should be promoted to
+ *      popular." The suite below pins the inverse of the old assertions.
+ *   2. A manual admin promotion overrides the bar and must SURVIVE a sync
+ *      ("allow me to just promote someone... overrides the 10k requirement").
+ *
  * Covers:
- *   - deriveAutoIsPopular's qualification matrix (unit, pure)
+ *   - deriveAutoIsPopular's qualification matrix incl. override precedence
  *   - recomputeAutoPopularity's aggregate wiring (unit, mocked prisma)
- *   - syncCreator end-to-end: a creator crossing the threshold on a sync
- *     auto-promotes; ADMIN rows are never touched; excludedByAdmin is a
- *     permanent override
+ *   - syncCreator end-to-end: crossing the threshold auto-promotes for BOTH
+ *     sources; excludedByAdmin and promotedByAdmin both survive a sync
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { POPULAR_VIEW_THRESHOLD } from "@/lib/inspiration/popular-view-threshold";
@@ -61,36 +69,143 @@ import {
   syncCreator,
   deriveAutoIsPopular,
   recomputeAutoPopularity,
+  type AutoPopularityInputs,
 } from "@/lib/popular-creator-sync";
+
+/** The flag half of AutoPopularityInputs, as recomputeAutoPopularity takes it. */
+function flags(
+  overrides: Partial<Omit<AutoPopularityInputs, "maxVideoViews">> = {},
+): Omit<AutoPopularityInputs, "maxVideoViews"> {
+  return {
+    source: "PLATFORM",
+    promotedByAdmin: false,
+    excludedByAdmin: false,
+    autoActive: true,
+    ...overrides,
+  };
+}
 
 // ─── deriveAutoIsPopular — pure qualification matrix ───────────────────────
 
-describe("deriveAutoIsPopular — qualification matrix", () => {
-  it("ADMIN rows are never derived (undefined = don't touch isPopular)", () => {
-    expect(deriveAutoIsPopular("ADMIN", false, 1_000_000)).toBeUndefined();
-    expect(deriveAutoIsPopular("ADMIN", true, 0)).toBeUndefined();
-  });
+/** Base = an ordinary auto-eligible row with no admin override in force. */
+function inputs(overrides: Partial<AutoPopularityInputs> = {}): AutoPopularityInputs {
+  return {
+    source: "PLATFORM",
+    promotedByAdmin: false,
+    excludedByAdmin: false,
+    autoActive: true,
+    maxVideoViews: 0,
+    ...overrides,
+  };
+}
 
-  it("PLATFORM row just under the threshold does NOT qualify", () => {
+describe("deriveAutoIsPopular — qualification matrix", () => {
+  it("a row just under the threshold does NOT qualify", () => {
     expect(
-      deriveAutoIsPopular("PLATFORM", false, POPULAR_VIEW_THRESHOLD - 1),
+      deriveAutoIsPopular(inputs({ maxVideoViews: POPULAR_VIEW_THRESHOLD - 1 })),
     ).toBe(false);
   });
 
-  it("PLATFORM row exactly AT the threshold qualifies (>=)", () => {
-    expect(deriveAutoIsPopular("PLATFORM", false, POPULAR_VIEW_THRESHOLD)).toBe(
-      true,
-    );
-  });
-
-  it("PLATFORM row over the threshold qualifies", () => {
+  it("a row exactly AT the threshold qualifies (>=)", () => {
     expect(
-      deriveAutoIsPopular("PLATFORM", false, POPULAR_VIEW_THRESHOLD + 1),
+      deriveAutoIsPopular(inputs({ maxVideoViews: POPULAR_VIEW_THRESHOLD })),
     ).toBe(true);
   });
 
+  it("a row over the threshold qualifies", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ maxVideoViews: POPULAR_VIEW_THRESHOLD + 1 })),
+    ).toBe(true);
+  });
+
+  // ── The 2026-07-26 ruling: source no longer gates the bar ──
+  //
+  // This is the exact inversion of the assertion this suite used to carry
+  // ("ADMIN rows are never derived"). An ADMIN row over the bar promoting is
+  // THE bug fix — @aahir_hacks (42,195 views, source ADMIN) was invisible on
+  // the Popular Creators page because of the old bail.
+  it("an ADMIN-sourced row over the threshold qualifies, same as PLATFORM", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: 42_195 })),
+    ).toBe(true);
+  });
+
+  it("an ADMIN-sourced row under the threshold does NOT qualify", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: 1_989 })),
+    ).toBe(false);
+  });
+
+  it("source makes no difference at any view count", () => {
+    for (const views of [0, 9_999, 10_000, 1_000_000]) {
+      expect(deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: views }))).toBe(
+        deriveAutoIsPopular(inputs({ source: "PLATFORM", maxVideoViews: views })),
+      );
+    }
+  });
+
+  // ── Override precedence ──
+
   it("excludedByAdmin is a PERMANENT override — false regardless of view count", () => {
-    expect(deriveAutoIsPopular("PLATFORM", true, 10_000_000)).toBe(false);
+    expect(
+      deriveAutoIsPopular(inputs({ excludedByAdmin: true, maxVideoViews: 10_000_000 })),
+    ).toBe(false);
+  });
+
+  it("excludedByAdmin holds for ADMIN rows too (the widened bar must not resurrect a removal)", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ source: "ADMIN", excludedByAdmin: true, maxVideoViews: 10_000_000 }),
+      ),
+    ).toBe(false);
+  });
+
+  it("promotedByAdmin OVERRIDES the view threshold — true at zero views", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ promotedByAdmin: true, maxVideoViews: 0 })),
+    ).toBe(true);
+  });
+
+  it("promotedByAdmin overrides the threshold for ADMIN rows too", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ source: "ADMIN", promotedByAdmin: true, maxVideoViews: 12 }),
+      ),
+    ).toBe(true);
+  });
+
+  it("promotedByAdmin beats excludedByAdmin (write paths keep them exclusive, but pin the order)", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ promotedByAdmin: true, excludedByAdmin: true, maxVideoViews: 0 }),
+      ),
+    ).toBe(true);
+  });
+
+  // ── autoActive: a disconnected PLATFORM row outranks everything ──
+  //
+  // Needed because the DB-only reconcile pass sweeps EVERY row, including
+  // churned ones that no scrape-selection predicate would ever have reached.
+  it("a churned PLATFORM row (autoActive false) is never popular, even over the bar", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ autoActive: false, maxVideoViews: 999_999 })),
+    ).toBe(false);
+  });
+
+  it("a churned PLATFORM row is not resurrected by a manual promotion either", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ autoActive: false, promotedByAdmin: true, maxVideoViews: 999_999 }),
+      ),
+    ).toBe(false);
+  });
+
+  it("autoActive is ignored for ADMIN rows (the column is PLATFORM-only provenance)", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ source: "ADMIN", autoActive: false, maxVideoViews: 50_000 }),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -103,27 +218,38 @@ describe("recomputeAutoPopularity", () => {
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
       _max: { viewCount: null },
     });
-    const result = await recomputeAutoPopularity("c1", "PLATFORM", false);
+    const result = await recomputeAutoPopularity("c1", flags());
     expect(result.maxVideoViews).toBe(0);
     expect(result.isPopular).toBe(false);
   });
 
-  it("promotes a PLATFORM creator whose aggregate crossed the threshold", async () => {
+  it("promotes a creator whose aggregate crossed the threshold", async () => {
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
       _max: { viewCount: 15_000 },
     });
-    const result = await recomputeAutoPopularity("c1", "PLATFORM", false);
+    const result = await recomputeAutoPopularity("c1", flags());
     expect(result.maxVideoViews).toBe(15_000);
     expect(result.isPopular).toBe(true);
   });
 
-  it("still computes maxVideoViews for ADMIN rows (sort needs it) but leaves isPopular undefined", async () => {
+  it("promotes an ADMIN row too, and no longer returns undefined for it", async () => {
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
       _max: { viewCount: 500_000 },
     });
-    const result = await recomputeAutoPopularity("c1", "ADMIN", false);
+    const result = await recomputeAutoPopularity("c1", flags({ source: "ADMIN" }));
     expect(result.maxVideoViews).toBe(500_000);
-    expect(result.isPopular).toBeUndefined();
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("aggregates across ALL videos including soft-retired ones (no retiredAt filter)", async () => {
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 11_000 },
+    });
+    await recomputeAutoPopularity("c1", flags());
+    expect(prismaMock.publicCreatorVideo.aggregate).toHaveBeenCalledWith({
+      where: { creatorId: "c1" },
+      _max: { viewCount: true },
+    });
   });
 });
 
@@ -137,6 +263,7 @@ function creator(overrides: Record<string, unknown> = {}) {
     isPopular: false,
     source: "PLATFORM",
     excludedByAdmin: false,
+    promotedByAdmin: false,
     autoActive: true,
     lastScrapedAt: new Date("2026-06-01T00:00:00Z"),
     refreshTargets: [] as Array<{ campaignLinks: Array<{ id: string }> }>,
@@ -214,26 +341,137 @@ describe("syncCreator — auto-promotion on view-threshold crossing", () => {
     );
   });
 
-  it("an ADMIN-curated creator's isPopular is NEVER touched by the sync, even past the threshold", async () => {
+  // THE EXTERNAL-CREATOR BUG FIX (owner ruling 2026-07-26). This test is the
+  // inverse of the one it replaces, which asserted an ADMIN row's isPopular
+  // was NEVER written. Modelled on the real reported row: @aahir_hacks,
+  // source ADMIN, best video 42,195 views, isPopular false.
+  it("an ADMIN-curated creator past the threshold IS promoted by the sync", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValue(
-      creator({ source: "ADMIN", isPopular: true }),
+      creator({ source: "ADMIN", isPopular: true, username: "aahir_hacks" }),
     );
-    igScrapeMock.mockResolvedValue([video("v1", 50_000)]);
+    igScrapeMock.mockResolvedValue([video("v1", 42_195)]);
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
-      _max: { viewCount: 50_000 },
+      _max: { viewCount: 42_195 },
     });
 
     await syncCreator("c1");
 
-    const call = prismaMock.publicCreator.update.mock.calls.find(
-      (c: unknown[]) =>
-        (c[0] as { data: Record<string, unknown> }).data.maxVideoViews ===
-        50_000,
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isPopular: true, maxVideoViews: 42_195 }),
+      }),
     );
-    expect(call).toBeDefined();
-    expect(
-      (call![0] as { data: Record<string, unknown> }).data,
-    ).not.toHaveProperty("isPopular");
+  });
+
+  it("an ADMIN-curated creator UNDER the threshold is demoted by the sync", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({ source: "ADMIN", isPopular: true }),
+    );
+    igScrapeMock.mockResolvedValue([video("v1", 4_000)]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_000 },
+    });
+
+    await syncCreator("c1");
+
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isPopular: false }),
+      }),
+    );
+  });
+
+  it("an ADMIN creator an admin EXCLUDED stays excluded through a sync past the bar", async () => {
+    // isPopular:true so the row is still inside syncCreator's
+    // not-popular-or-linked guard — this pins the DEMOTION on the way out,
+    // i.e. the tick that follows an admin's removal must not re-promote it.
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({ source: "ADMIN", excludedByAdmin: true, isPopular: true }),
+    );
+    igScrapeMock.mockResolvedValue([video("v1", 500_000)]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 500_000 },
+    });
+
+    await syncCreator("c1");
+
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isPopular: false }),
+      }),
+    );
+  });
+
+  // ─── THE DURABILITY REQUIREMENT ────────────────────────────────────────
+  //
+  // "a manual promote that the next sync silently reverts is worse than no
+  // button." A sync recomputes isPopular from scratch, so this is the test
+  // that proves the manual promotion is expressed as a durable INPUT
+  // (promotedByAdmin) and not merely as an isPopular write the recomputation
+  // would clobber. Both sources, both far below the bar.
+  it("a MANUAL promotion survives a sync that finds only sub-threshold videos (PLATFORM)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({ promotedByAdmin: true, isPopular: true }),
+    );
+    igScrapeMock.mockResolvedValue([video("v1", 12)]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 12 },
+    });
+
+    await syncCreator("c1");
+
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isPopular: true, maxVideoViews: 12 }),
+      }),
+    );
+  });
+
+  it("a MANUAL promotion survives a sync that finds only sub-threshold videos (ADMIN)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({ source: "ADMIN", promotedByAdmin: true, isPopular: true }),
+    );
+    igScrapeMock.mockResolvedValue([video("v1", 3)]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 3 },
+    });
+
+    await syncCreator("c1");
+
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isPopular: true }),
+      }),
+    );
+  });
+
+  it("a manual promotion survives the healthy-EMPTY sync path too (no new videos)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({
+        source: "ADMIN",
+        promotedByAdmin: true,
+        isPopular: true,
+        lastScrapedAt: new Date(),
+      }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValue(3);
+    igScrapeMock.mockResolvedValue(
+      [video("stale", 1)].map((v) => ({
+        ...v,
+        postedAt: new Date("2020-01-01T00:00:00Z"),
+      })),
+    );
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 1 },
+    });
+
+    await syncCreator("c1");
+
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isPopular: true }),
+      }),
+    );
   });
 
   it("excludedByAdmin keeps isPopular false even after crossing the threshold this sync", async () => {
