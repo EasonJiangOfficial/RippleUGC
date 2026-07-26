@@ -42,6 +42,11 @@ production credentials.
      classes under test are copied, driven by props instead of fetch/state.
      Every copy's header comment names its source file, branch, and the exact
      SHA it was copied from.
+  3. **Real import + stubbed transport** (`InlineVideoPlayerStates.tsx`) — the
+     preferred option whenever it is reachable, because it CANNOT drift. The
+     real component is imported and rendered; only `window.fetch` is stubbed,
+     during the wrapper's render body so the stub is in place before the child
+     fires its mount-time probe. Reach for this before writing a recreation.
 - **These copies are snapshots, not imports.** The source branches
   (`feat/popular-creator-manual-promote`, `fix/inspiration-picker-tabs`,
   `feat/pay-flat-rate-and-freeze-default`) had not merged to `origin/main`
@@ -64,7 +69,8 @@ to `e2e/visual/screenshots/*.png` (gitignored — regenerate, don't commit
 images) for every `(surface, viewport, theme)` combination:
 
 - Surfaces: `popular-creator-panel`, `pay-flat-rate`, `inspiration-picker-tabs`
-  (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case).
+  (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case),
+  `inline-video-player` (preparing / failed / unsupported shells).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).

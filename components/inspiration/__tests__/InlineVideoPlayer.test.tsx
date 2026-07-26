@@ -33,7 +33,7 @@ const BASE = {
   posterUrl: null,
 };
 
-function probeResponse(body: { state: string; reason?: string }, ok = true) {
+function probeResponse(body: { state: string; reason?: string; url?: string }, ok = true) {
   return { ok, status: ok ? 200 : 500, json: async () => body };
 }
 
@@ -78,6 +78,67 @@ describe("InlineVideoPlayer — playable state", () => {
     expect(probeCall[0]).toBe(
       "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO&probe=1",
     );
+  });
+});
+
+/**
+ * The probe already resolved a playable URL; using it deletes a whole round
+ * trip from every play (cold AND warm) and sends media Range requests straight
+ * to the origin instead of re-entering the session-gated, `no-store` play route
+ * on every seek.
+ */
+describe("InlineVideoPlayer — uses the url the probe already resolved", () => {
+  it("points <video src> at the probe's url instead of round-tripping the route again", async () => {
+    const signed = "https://bucket.s3.us-east-1.amazonaws.com/obj.mp4?X-Amz-Signature=abc";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "playable", reason: "mirror", url: signed }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+
+    expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe(signed);
+    // Exactly one request: the probe. The second hop is gone.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the redirecting route url when the server supplies none", async () => {
+    // Backward compatibility is load-bearing here: a client running against an
+    // older deployment (or any future state that withholds the url) must still
+    // play, via the 302 that has always worked.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "playable", reason: "stored" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="INSTAGRAM" />);
+    await flush(0);
+
+    expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe(
+      "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO",
+    );
+  });
+
+  it("refuses a non-http(s) url and falls back rather than mounting it", async () => {
+    // The <video> src is the one place a server-supplied string becomes a live
+    // subresource. The route only ever returns presigned S3 / allowlisted CDN
+    // urls, but the value crosses the network as JSON, so the scheme is checked
+    // rather than trusted.
+    for (const hostile of ["javascript:alert(1)", "data:video/mp4;base64,AAAA", "/etc/passwd"]) {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(probeResponse({ state: "playable", reason: "mirror", url: hostile }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const { unmount } = render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+      await flush(0);
+
+      expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe(
+        "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO",
+      );
+      unmount();
+    }
   });
 });
 
@@ -151,7 +212,7 @@ describe("InlineVideoPlayer — the probing state is bounded and captioned", () 
 });
 
 describe("InlineVideoPlayer — preparing state (TikTok mirror in progress)", () => {
-  it("renders distinct preparing UI, polls every 3000ms, and reveals <video> the instant the probe flips to playable (#1053 'never reveals' regression lock)", async () => {
+  it("renders distinct preparing UI, polls on the RAMP, and reveals <video> the instant the probe flips to playable (#1053 'never reveals' regression lock)", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }))
@@ -164,26 +225,62 @@ describe("InlineVideoPlayer — preparing state (TikTok mirror in progress)", ()
 
     expect(screen.getByTestId("inline-video-player-preparing")).toBeInTheDocument();
     expect(screen.getByText(/preparing this video/i)).toBeInTheDocument();
-    expect(screen.getByText(/fetching it from tiktok/i)).toBeInTheDocument();
+    expect(screen.getByText(/downloading it from tiktok/i)).toBeInTheDocument();
     expect(screen.queryByTestId("inline-video-player")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // First poll — still preparing.
-    await flush(3000);
+    // First poll lands at 600ms, NOT 3000ms. Production mirror jobs finish at a
+    // p50 of ~6s and the fastest at ~3.5s, so a flat 3s cadence spent an
+    // average of 1.5s (up to 3.4s) showing a spinner over an already-playable
+    // video. Asserting the ramp's FIRST step is what locks that win in.
+    await flush(599);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await flush(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("inline-video-player-preparing")).toBeInTheDocument();
 
-    // Second poll — flips to playable. The <video> must actually reveal here
-    // (this is exactly the class of bug #1053 fixed for images: a resolved
-    // state that never promotes past the loading UI).
-    await flush(3000);
+    // Second gap is 900ms — the ramp widens rather than staying tight forever.
+    await flush(899);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await flush(1);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // ...and flips to playable. The <video> must actually reveal here (exactly
+    // the class of bug #1053 fixed for images: a resolved state that never
+    // promotes past the loading UI).
     const video = screen.getByTestId("inline-video-player");
     expect(video.tagName).toBe("VIDEO");
     expect(screen.queryByTestId("inline-video-player-preparing")).not.toBeInTheDocument();
   });
 
-  it("gives up after 20 polls with a retryable preparing-timeout message and issues NO 21st fetch", async () => {
+  it("settles at a 3000ms cadence once the ramp is exhausted — the poll rate can never run away", async () => {
+    // A ramp that kept accelerating (or never widened) would turn a 58s
+    // preparing window into a request storm against the probe route. The
+    // schedule must converge on its last step and stay there.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+
+    // Walk the ramp: 600, 900, 1200, 1800, 2400 gets us to 6 requests total.
+    for (const gap of [600, 900, 1200, 1800, 2400]) {
+      await flush(gap);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    // From here every gap is 3000ms exactly.
+    await flush(2999);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    await flush(1);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    await flush(3000);
+    expect(fetchMock).toHaveBeenCalledTimes(8);
+  });
+
+  it("gives up after MAX_POLLS with a retryable preparing-timeout, issues no further fetch, and still waits ~58s", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
@@ -193,22 +290,48 @@ describe("InlineVideoPlayer — preparing state (TikTok mirror in progress)", ()
     await flush(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // 19 more polls (3000ms apart) bring the total to 20 — still preparing
-    // through all of them since the mock never changes its answer.
-    for (let i = 0; i < 19; i++) {
-      await flush(3000);
+    // The ramp buys RESPONSIVENESS, not impatience: the total wall-clock
+    // ceiling must stay at the ~58s the flat 20 × 3000ms gave, or a slow-but-
+    // succeeding mirror would start timing out that never did before. Sum the
+    // real schedule and assert both the request count and the elapsed time.
+    const gaps = [600, 900, 1200, 1800, 2400, ...Array<number>(17).fill(3000)];
+    let elapsed = 0;
+    for (const gap of gaps) {
+      await flush(gap);
+      elapsed += gap;
     }
-    expect(fetchMock).toHaveBeenCalledTimes(20);
+    expect(fetchMock).toHaveBeenCalledTimes(23);
+    expect(elapsed).toBe(57_900);
+    expect(elapsed).toBeGreaterThan(55_000);
 
-    // The 20th poll's answer is what tips it into the timeout — assert the
-    // UI actually reflects that before checking no further fetch occurs.
+    // The final poll's answer is what tips it into the timeout — assert the UI
+    // actually reflects that before checking no further fetch occurs.
     const unavailable = screen.getByTestId("inline-video-player-unavailable");
     expect(unavailable).toHaveTextContent(/still preparing this video\. check back in a minute\./i);
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
 
-    // No 21st poll — advancing well past another interval must not add calls.
+    // No further poll — advancing well past another interval must not add calls.
     await flush(10_000);
-    expect(fetchMock).toHaveBeenCalledTimes(20);
+    expect(fetchMock).toHaveBeenCalledTimes(23);
+  });
+
+  it("never promises 'this only happens once' — that sentence was false in aggregate", async () => {
+    // 15 of 3,653 TikTok inspiration rows were mirrored when this was measured
+    // (2026-07-26 — 0.4%), so a browsing user hits an unmirrored video on very
+    // nearly every click. "Only happens once" invited them to read the wait as
+    // a toll already paid; it recurs per video, essentially every time.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+
+    expect(screen.queryByText(/only happens once/i)).not.toBeInTheDocument();
+    // Still sets an expectation, but plural and general — it never implies the
+    // user has finished paying the cost.
+    expect(screen.getByText(/first plays take a few seconds/i)).toBeInTheDocument();
   });
 });
 
@@ -244,6 +367,45 @@ describe("InlineVideoPlayer — terminal unavailable states", () => {
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
     await flush(0);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // ...and that retry ASKS THE SERVER TO ACTUALLY RETRY. Without `retry=1`
+    // the route sees the row still inside its 24h MIRROR_FAILURE_COOLDOWN_MS,
+    // answers `tiktok-mirror-failed` again, and the button re-renders the
+    // identical panel — for a full day, on a failure whose dominant cause is a
+    // transient tiktok-api23 204. The button named an action it could not do.
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO&probe=1",
+    );
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO&probe=1&retry=1",
+    );
+  });
+
+  it("sends retry=1 only on the FIRST probe of a retry, never on the polls that follow", async () => {
+    // Each `retry=1` can mint a forced mirror job and costs the route's narrow
+    // force rate-limit bucket. Re-forcing on every poll would spend that budget
+    // ~23 times per retry and enqueue duplicate work.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(probeResponse({ state: "unavailable", reason: "tiktok-mirror-failed" }))
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    await flush(0);
+    // Walk several polls of the ramp.
+    await flush(600);
+    await flush(900);
+    await flush(1200);
+
+    const retryUrls = fetchMock.mock.calls.filter((c: unknown[]) =>
+      String(c[0]).includes("retry=1"),
+    );
+    expect(fetchMock.mock.calls.length).toBe(5);
+    expect(retryUrls).toHaveLength(1);
   });
 
   it("YOUTUBE unsupported renders honest copy with NO Retry button", async () => {

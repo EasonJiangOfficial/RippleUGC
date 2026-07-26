@@ -118,8 +118,20 @@ const videoMirrorWorker = new Worker<VideoMirrorJobData>(
   ),
   {
     connection: getRedisConnection(),
-    // Bandwidth-bound byte copying — see the module doc.
-    concurrency: 2,
+    // Raised from 2 to 4 (2026-07-26). The module doc justified 2 on peak
+    // memory (2 × the MIRROR_MAX_BYTES cap) and CDN politeness, on the premise
+    // that a job is bandwidth-bound. Measurement says otherwise: the median
+    // mirrored object is 4.2 MiB (27 objects, p90 11.8 MiB) and a job's wall
+    // time shows NO correlation with size — it is dominated by BLOCKING waits
+    // on tiktok-api23, which now include an in-process resolve retry loop of up
+    // to ~7 s (lib/inspiration/video-mirror.ts#TIKTOK_RESOLVE_ATTEMPTS). A slot
+    // is therefore mostly held idle-waiting, and holding it LONGER than before
+    // is exactly what makes head-of-line blocking matter: a user opening
+    // several unmirrored TikToks in a row would otherwise queue behind ~10 s
+    // jobs two at a time and could reach the player's ~58 s poll ceiling.
+    // 4 × 100 MB remains a bounded worst case, and the realistic peak is
+    // 4 × ~12 MiB.
+    concurrency: 4,
     // A 100 MB download + upload at the 60s fetch timeout leaves plenty of
     // headroom inside a 5 min stall window.
     stalledInterval: 5 * 60 * 1000,
