@@ -153,6 +153,12 @@ describe("hook REFUSES — no PayPal request is made on EITHER flow", () => {
       ok: false,
       error: PAYPAL_SEND_HALTED_ERROR,
       haltedBeforeSend: true,
+      // REJECTED, asserted rather than merely tolerated: a halt is the STRONGEST
+      // form of "money did not move" — no request was issued at all — so this is
+      // exactly the case that must stay cleanly revertible and retryable. If it
+      // ever drifted to INDETERMINATE, a refused send would strand the row in
+      // manual reconciliation forever.
+      sendOutcome: "REJECTED",
     });
     // Not even the OAuth token round-trip, let alone the payout POST.
     expect(fetchStub).not.toHaveBeenCalled();
@@ -186,6 +192,12 @@ describe("hook THROWS — FAILS CLOSED", () => {
       ok: false,
       error: PAYPAL_SEND_HALTED_ERROR,
       haltedBeforeSend: true,
+      // REJECTED, asserted rather than merely tolerated: a halt is the STRONGEST
+      // form of "money did not move" — no request was issued at all — so this is
+      // exactly the case that must stay cleanly revertible and retryable. If it
+      // ever drifted to INDETERMINATE, a refused send would strand the row in
+      // manual reconciliation forever.
+      sendOutcome: "REJECTED",
     });
     expect(fetchStub).not.toHaveBeenCalled();
   });
