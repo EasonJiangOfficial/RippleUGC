@@ -85,7 +85,14 @@ export async function POST(req: NextRequest) {
       "admin-sync",
       { creatorId },
       {
-        jobId: `admin-sync-popular-creators:${userId}:${creatorId ?? "all"}:${Date.now()}`,
+        // Colon-free on purpose. BullMQ >= 5.58.7 rejects a custom jobId with
+        // any colon count other than 0 or exactly 2, so this THREE-colon shape
+        // threw on every call from the 5.34 → 5.81 bump onward — the admin
+        // "sync popular creators" button has been dead since. Dashes carry the
+        // same information with no validation surface. The four sibling admin
+        // routes sit at exactly two colons and survive by luck, not design: a
+        // fifth segment would break each of them the same way.
+        jobId: `admin-sync-popular-creators-${userId}-${creatorId ?? "all"}-${Date.now()}`,
       },
     );
     return NextResponse.json({

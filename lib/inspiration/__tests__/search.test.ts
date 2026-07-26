@@ -130,6 +130,19 @@ describe("searchTrendVideos", () => {
     embedTextMock.mockResolvedValue(null);
     await expect(searchTrendVideos("query")).rejects.toThrow(/embed/i);
   });
+
+  it("excludes rows with thumbnailDeadAt set — the raw SQL WHERE includes the dead-row filter", async () => {
+    hasOpenAIKeyMock.mockReturnValue(true);
+    embedTextMock.mockResolvedValue(fullVector());
+    prismaMock.$queryRaw.mockResolvedValue([]);
+
+    await searchTrendVideos("anything");
+
+    // $queryRaw is called with a Prisma.Sql template — `.sql` carries the
+    // literal (placeholder'd) query text.
+    const sqlArg = prismaMock.$queryRaw.mock.calls[0][0] as { sql: string };
+    expect(sqlArg.sql).toContain(`"thumbnailDeadAt" IS NULL`);
+  });
 });
 
 describe("getTrendingFeed", () => {
@@ -319,6 +332,20 @@ describe("getTrendingFeed", () => {
     const feed = await getTrendingFeed({ limit: 3 });
     expect(feed).toHaveLength(3);
     expect(prismaMock.publicCreatorVideo.findMany).not.toHaveBeenCalled();
+  });
+
+  it("excludes dead-thumbnail rows from both the primary trendVideo query and the fallback query", async () => {
+    prismaMock.trendVideo.findMany.mockResolvedValue([]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+
+    await getTrendingFeed();
+
+    expect(prismaMock.trendVideo.findMany.mock.calls[0][0].where).toMatchObject({
+      thumbnailDeadAt: null,
+    });
+    expect(prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where).toMatchObject({
+      thumbnailDeadAt: null,
+    });
   });
 
   it("annotates each item with a trend direction", async () => {

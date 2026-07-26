@@ -16,6 +16,16 @@ type PayoutDetails = {
   paypalEmail?: string;
   wiseEmail?: string;
   wisePaymentLink?: string;
+  /**
+   * Optional delivery currency for Wise payouts (uppercase ISO-4217), absent for
+   * every creator who has not chosen one — which means USD. Written only by
+   * POST /api/creator/brand-payout-info; declared here so this read surface
+   * types the blob truthfully. `safeDecryptDetails` already returned the key at
+   * runtime (it casts the whole parsed object), so naming it changes no
+   * behaviour — it just stops the creator settings UI from having to widen the
+   * type itself to read back what it saved.
+   */
+  wisePayoutCurrency?: string;
 };
 
 function safeDecryptDetails(encrypted: string): PayoutDetails {

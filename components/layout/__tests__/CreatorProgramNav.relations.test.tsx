@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+/**
+ * CreatorProgramNav · what each `relation` renders.
+ *
+ * The owner's rule, verbatim: *"I should be able to [see my own community],
+ * whereas as a part of the team I shouldn't see it on the sidebar."*
+ *
+ *   MEMBER (joined) -> the member-view tab deep links (unchanged)
+ *   OWNER  (created) -> an "Owner" pill + Leader dashboard + Student view
+ *   STAFF  (helping run) -> nothing at all
+ *
+ * The OWNER row deliberately does NOT get the tab deep links: a founder holds no
+ * BrandMembership in their own community, so /community-view/[id]?tab=… would
+ * 404 for them. "Never a dead link" is the property under test.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
+
+import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
+
+const fetchMock = vi.fn();
+
+function program(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "community-1",
+    name: "Creator Catalyst",
+    orgType: "COMMUNITY",
+    roadmapEnabled: true,
+    opportunitiesEnabled: true,
+    relation: "MEMBER",
+    ...overrides,
+  };
+}
+
+function stubPrograms(programs: unknown[]) {
+  fetchMock.mockImplementation((url: RequestInfo | URL) => {
+    if (String(url).includes("/api/creator/programs")) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ programs }) });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("fetch", fetchMock);
+});
+
+describe("CreatorProgramNav · relation rendering", () => {
+  it("renders a JOINED community with its member-view tab links", async () => {
+    stubPrograms([program({ relation: "MEMBER" })]);
+    render(<CreatorProgramNav />);
+    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
+    const members = screen.getByText("Members").closest("a");
+    expect(members?.getAttribute("href")).toBe("/community-view/community-1?tab=members");
+    expect(screen.queryByText("Student view")).toBeNull();
+    expect(screen.queryByText("Owner")).toBeNull();
+  });
+
+  it("renders an OWNED community with an Owner pill, the leader dashboard, and Student view", async () => {
+    stubPrograms([program({ relation: "OWNER" })]);
+    render(<CreatorProgramNav />);
+    expect(await screen.findByText("Creator Catalyst")).toBeTruthy();
+    expect(screen.getByText("Owner")).toBeTruthy();
+    expect(
+      screen.getByText("Leader dashboard").closest("a")?.getAttribute("href"),
+    ).toBe("/community/dashboard");
+    expect(screen.getByText("Student view")).toBeTruthy();
+  });
+
+  it("does NOT give an OWNED community the member tab deep links (they would 404 — no membership)", async () => {
+    stubPrograms([program({ relation: "OWNER" })]);
+    render(<CreatorProgramNav />);
+    await screen.findByText("Creator Catalyst");
+    for (const label of ["Members", "Course", "Roadmap", "Opportunities", "To-Dos", "Weekly Goals"]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
+  });
+
+  it("HIDES a STAFF-only community entirely — no row, and no 'Communities' header", async () => {
+    stubPrograms([program({ relation: "STAFF" })]);
+    render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText("Creator Catalyst")).toBeNull();
+    expect(screen.queryByText("Communities")).toBeNull();
+  });
+
+  it("shows owned + joined together while dropping the staffed one", async () => {
+    stubPrograms([
+      program({ id: "joined", name: "Joined Co", relation: "MEMBER" }),
+      program({ id: "owned", name: "My Community", relation: "OWNER" }),
+      program({ id: "staffed", name: "Someone Elses", relation: "STAFF" }),
+    ]);
+    render(<CreatorProgramNav />);
+    expect(await screen.findByText("Joined Co")).toBeTruthy();
+    expect(screen.getByText("My Community")).toBeTruthy();
+    expect(screen.queryByText("Someone Elses")).toBeNull();
+  });
+
+  it("drops BRAND-orgType rows (no member-facing surface exists for them)", async () => {
+    stubPrograms([program({ orgType: "BRAND", relation: "OWNER", name: "Axle" })]);
+    render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText("Axle")).toBeNull();
+  });
+
+  it("fails CLOSED on an unrecognized relation (never renders it as a member row)", async () => {
+    stubPrograms([program({ relation: "SOMETHING_NEW" })]);
+    render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText("Creator Catalyst")).toBeNull();
+  });
+
+  it("omits tabs the org has switched off, for a joined community", async () => {
+    stubPrograms([
+      program({ relation: "MEMBER", roadmapEnabled: false, opportunitiesEnabled: false }),
+    ]);
+    render(<CreatorProgramNav />);
+    await screen.findByText("Creator Catalyst");
+    expect(screen.queryByText("Roadmap")).toBeNull();
+    expect(screen.queryByText("Opportunities")).toBeNull();
+    expect(screen.getByText("Course")).toBeTruthy();
+  });
+
+  it("Student view POSTs the start route for THAT community and follows the returned redirect", async () => {
+    const assign = vi.fn();
+    Object.defineProperty(window, "location", {
+      value: { assign },
+      writable: true,
+    });
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/api/creator/programs")) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ programs: [program({ id: "owned-9", relation: "OWNER" })] }),
+        });
+      }
+      if (u === "/api/community/owned-9/student-view" && init?.method === "POST") {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ ok: true, redirect: "/community-view/owned-9" }),
+        });
+      }
+      return Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
+    });
+
+    render(<CreatorProgramNav />);
+    const btn = await screen.findByText("Student view");
+    btn.click();
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/community-view/owned-9"));
+  });
+
+  it("renders nothing at all when the fetch fails (fail-silent empty)", async () => {
+    fetchMock.mockRejectedValue(new Error("network"));
+    render(<CreatorProgramNav />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByText("Communities")).toBeNull();
+  });
+});

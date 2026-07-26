@@ -43,6 +43,22 @@
  *      (lib/escrow/ledger.ts, which internally delegates to
  *      `consumeEscrowReservationInTx`) — this file never calls any
  *      standalone reservation-consuming primitive directly.
+ *   6. The payout LAUNCH GATE (lib/payout/launch-gate.ts) is consulted by the
+ *      PAYPAL leg ONLY. `dispatchPayPalLeg` calls `resolveLaunchGateBlock`
+ *      before any credential read or provider call; `dispatchConnectLeg`,
+ *      `dispatchWiseLeg` and `partitionByRail` never call it and never have.
+ *      This asymmetry is DELIBERATE, not an oversight: the owner has ruled that
+ *      the Wise and Connect rails ship UNCAPPED and UNGATED, so for those two
+ *      the launch gate is vestigial — do not "restore symmetry" by extending it
+ *      to them. Where the gate does run, a block is a clean SKIP (a
+ *      `LAUNCH_BLOCKED` leg hold), never a throw, so it cannot abort the other
+ *      reservations in the same tick, and the reservation is left OPEN so a
+ *      later tick pays the moment the gate re-opens.
+ *
+ *      (This slot previously claimed the gate was "enforced at the POINT OF
+ *      DISPATCH" for the router as a whole. That was false for two of three
+ *      rails. A wrong invariant in a money-path header is worse than none —
+ *      the next reader trusts it — so it is corrected rather than deleted.)
  *
  * This router does NOT gate on `User.escrowEnabled` / the escrow allowlist
  * itself — it only ever runs against a PayCycle that already has an OPEN
@@ -59,12 +75,13 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { postLedgerEntry, postLedgerEntryInTx } from "@/lib/escrow/ledger";
 import { recordBrandDebt } from "@/lib/escrow/debt";
 import { ESCROW_TX_OPTIONS } from "@/lib/escrow/tx";
-import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
+import { parseWiseEmail, parseWisePayoutCurrency } from "@/lib/payout/wise-eligibility";
 import { recipientFingerprint } from "@/lib/payout/recipient-fingerprint";
 import { computePayoutDestinationDigest } from "@/lib/escrow/cycle-close";
 import {
   sendWisePayoutWithCredentials,
   type WiseCredentials,
+  type WiseProviderEnvironment,
 } from "@/lib/payout/wise-payouts";
 import {
   sendPayPalPayoutWithCredentials,
@@ -86,6 +103,12 @@ import { createTransfer, transferIdempotencyKey } from "@/lib/stripe/connect";
 import { CONNECT_PAYMENT_PROVIDER } from "@/lib/stripe/connect-constants";
 import { payoutFeeCents } from "@/lib/stripe/connect-payouts-worker";
 import { withTreasuryCheckLock } from "@/lib/escrow/disburse-lock";
+import { checkEscrowKillSwitch } from "@/lib/escrow/kill-switch";
+import {
+  assertPayoutLaunchAllowed,
+  PayoutLaunchBlockedError,
+  type PayoutGateReason,
+} from "@/lib/payout/launch-gate";
 
 export type EscrowRail = "CONNECT" | "WISE" | "PAYPAL";
 
@@ -99,10 +122,36 @@ interface CandidatePayment {
 
 export interface LegHoldInfo {
   rail: EscrowRail;
-  reason: "SHORT" | "NOT_CONFIGURED" | "UNVERIFIABLE" | "PROVIDER_ERROR" | "RESERVATION_HEADROOM";
+  reason:
+    | "SHORT"
+    | "NOT_CONFIGURED"
+    | "UNVERIFIABLE"
+    | "PROVIDER_ERROR"
+    | "RESERVATION_HEADROOM"
+    /** The payout launch gate (lib/payout/launch-gate.ts) refuses this rail for
+     *  this brand — see `gateReason` for the gate's own machine-readable code. */
+    | "LAUNCH_BLOCKED"
+    /** The escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is engaged,
+     *  so at least one candidate on this leg was refused at the point of
+     *  dispatch. Distinct from every other hold reason: nothing is wrong with
+     *  the treasury, the reservation or the destination — an operator
+     *  deliberately stopped payouts. See `killSwitchRefusedCount`. */
+    | "KILL_SWITCH";
   requiredCents: number;
   availableCents: number | null;
   shortfallCents: number | null;
+  /** Only set when `reason === "LAUNCH_BLOCKED"` AND the gate returned a
+   *  decision: the gate's OWN machine-readable code (`NOT_ALLOWLISTED`, or
+   *  `PAYPAL_BLOCKED` if a rail-level stop is ever reintroduced), carried
+   *  through verbatim so the tick result and the alert report the same code the
+   *  routes return. Absent when the gate could not be EVALUATED — see
+   *  `gateError`, which is a fail-closed hold, not a policy decision. */
+  gateReason?: Exclude<PayoutGateReason, "ALLOWED">;
+  /** Only set when `reason === "LAUNCH_BLOCKED"` and the gate threw something
+   *  that was NOT a policy decision (e.g. the SiteSettings read failed). The
+   *  leg is held fail-closed and this carries why, so an unevaluable gate is
+   *  never silently reported as a deliberate refusal. */
+  gateError?: string;
 }
 
 export interface LegDispatchResult {
@@ -114,6 +163,16 @@ export interface LegDispatchResult {
   feeCents: number;
   failedCount: number;
   held: LegHoldInfo | null;
+  /**
+   * How many candidates the EMERGENCY STOP refused at the point of dispatch.
+   *
+   * Deliberately NOT folded into `failedCount`: nothing failed. A refused
+   * payment was never claimed, never sent and never ledgered — it is still
+   * PENDING/APPROVED with its cents still reserved, and the next tick after
+   * the switch is lifted pays it with no operator action. Counting it as a
+   * failure would misreport a clean, intentional stop as a money incident.
+   */
+  killSwitchRefusedCount: number;
 }
 
 export interface DisburseEscrowCycleResult {
@@ -166,9 +225,31 @@ function parsePaypalEmail(encryptedDetails: string): string | undefined {
   return undefined;
 }
 
+/**
+ * A Wise-rail candidate: the base payment fields PLUS everything the Wise send
+ * needs that only `CreatorPayoutInfo` knows — the destination email and the
+ * creator's chosen DELIVERY currency.
+ *
+ * `targetCurrency` is carried HERE, on the candidate, for the same reason
+ * `wiseEmail` is: `dispatchWiseLeg` never re-reads `CreatorPayoutInfo`, so a
+ * field absent from this shape can never reach the provider call. Leaving it
+ * out was exactly the bug — the escrow rails silently sent USD to every creator
+ * who had chosen otherwise, because the projection dropped the choice before
+ * the send could see it.
+ *
+ * `undefined` (the norm — every creator who has never picked a currency) is
+ * passed straight through to `sendWisePayoutWithCredentials`, which resolves it
+ * to USD along the byte-identical legacy code path. It is deliberately NOT
+ * defaulted to "USD" here.
+ */
+type WiseCandidate = CandidatePayment & {
+  wiseEmail?: string;
+  targetCurrency?: string;
+};
+
 interface PartitionedCandidates {
   connect: CandidatePayment[];
-  wise: CandidatePayment[];
+  wise: WiseCandidate[];
   paypal: CandidatePayment[];
   unresolvedCount: number;
 }
@@ -193,7 +274,7 @@ async function partitionByRail(
   brandId: string,
 ): Promise<PartitionedCandidates> {
   const connect: CandidatePayment[] = [];
-  const wise: CandidatePayment[] = [];
+  const wise: WiseCandidate[] = [];
   const paypal: CandidatePayment[] = [];
   let unresolvedCount = 0;
 
@@ -234,8 +315,18 @@ async function partitionByRail(
     if (info?.method === "WISE") {
       const wiseEmail = parseWiseEmail(info.details);
       if (wiseEmail) {
-        wise.push({ ...candidate, recipientName: candidate.recipientName });
-        (wise[wise.length - 1] as CandidatePayment & { wiseEmail?: string }).wiseEmail = wiseEmail;
+        wise.push({
+          ...candidate,
+          wiseEmail,
+          // The creator's chosen DELIVERY currency, read from the SAME encrypted
+          // blob the email came from via the shared helper the batch lane uses
+          // (lib/payout/wise-batch.ts). `undefined` for a creator who never chose
+          // one — which is the overwhelming majority and resolves to the exact
+          // legacy USD -> USD send. Deliberately NOT part of the Wise ELIGIBILITY
+          // rule or the recipient fingerprint: it changes what is DELIVERED, not
+          // whether or where we pay.
+          targetCurrency: parseWisePayoutCurrency(info.details),
+        });
         continue;
       }
     } else if (info?.method === "PAYPAL") {
@@ -308,6 +399,47 @@ async function alertLegHeld(
     availableCents: check.availableCents,
     shortfallCents,
   };
+}
+
+/**
+ * The leg-level hold reported when the EMERGENCY STOP refused at least one
+ * candidate on this leg (lib/escrow/kill-switch.ts).
+ *
+ * One alert per (payCycle, rail) — NOT one per refused payment. Each refusal
+ * is individually correct but a 50-creator leg would otherwise write 50
+ * CRITICALs every 5 minutes for as long as the switch stays engaged. Scoping
+ * the entity per (payCycleId, rail) is the same convention
+ * ESCROW_TREASURY_SHORT uses, so repeated ticks dedupe through recordAlert's
+ * fingerprint throttle instead of flooding the feed.
+ */
+async function alertLegKillSwitched(
+  payCycleId: string,
+  rail: EscrowRail,
+  requiredCents: number,
+  refusedCount: number,
+  refusalReason: string,
+): Promise<LegHoldInfo> {
+  const held: LegHoldInfo = {
+    rail,
+    reason: "KILL_SWITCH",
+    requiredCents,
+    availableCents: null,
+    shortfallCents: null,
+  };
+  await recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+    code: ALERT_CODES.ESCROW_KILL_SWITCH_ENGAGED,
+    message:
+      `Escrow disbursement REFUSED for cycle ${payCycleId}, rail ${rail}: ${refusalReason}. ` +
+      `${refusedCount} payment(s) were refused at the point of dispatch — none was claimed, ` +
+      `sent or ledgered, so every one is still PENDING with its cents still reserved and will ` +
+      `pay on the next tick once the switch is disengaged.`,
+    entityType: "payCycle",
+    entityId: payCycleId,
+    context: { payCycleId, rail, refusedCount, requiredCents, reason: "KILL_SWITCH" },
+  });
+  return held;
 }
 
 /**
@@ -440,6 +572,47 @@ async function postPayoutLedgerEntries(params: {
   }
 }
 
+/**
+ * The refusal reason a re-send is failed with. Deliberately explicit: an
+ * operator reading a FAILED payment must be able to tell this apart from a
+ * provider rejection.
+ */
+const ALREADY_LEDGERED_REFUSAL =
+  "A PAYOUT ledger entry already exists for this payment — refusing a second send the ledger could not record";
+
+/**
+ * REFUSE to dispatch a Payment that already has a PAYOUT ledger entry.
+ *
+ * `postPayoutLedgerEntries` keys the PAYOUT deterministically on the paymentId
+ * (`escrow-payout:<paymentId>`). That key is exactly what makes a retry of the
+ * LEDGER POST safe — and exactly what makes a retry of the SEND unsafe: a
+ * second dispatch of the same Payment moves real provider money and then
+ * dedupes into `duplicate: true`, inserting NOTHING. Net effect of
+ * PAYOUT + PAYOUT_REVERSAL + a successful re-send is a ledger that says $0 was
+ * spent while cash really did leave Ripple's balance, so the brand's escrow is
+ * credited back money Ripple paid out. Silent, and in Ripple's disfavour.
+ *
+ * A Payment genuinely CAN come back around to a claimable status:
+ * `postEscrowPayoutReversal` (lib/escrow/payout-reversal.ts) reopens a reversed
+ * payout, and `app/api/brand/payments/[id]/route.ts` lets a brand move a FAILED
+ * payment back to PENDING. Neither path knows anything about ledger keys, and
+ * neither should have to — so the check belongs HERE, at the last point before
+ * money moves, on every rail, however the row was reopened.
+ *
+ * Fails CLOSED and LOUD: FAILED plus a CRITICAL alert, rather than paying
+ * twice quietly. Re-paying a creator whose payout was reversed stays an
+ * operator decision until the ledger can represent a second attempt — see the
+ * follow-up noted in the PR description (attempt-indexed payout keys, plus a
+ * per-send identity on the reversal so redelivery cannot mis-target).
+ */
+async function payoutAlreadyLedgered(paymentId: string): Promise<boolean> {
+  const existing = await prisma.escrowLedgerEntry.findUnique({
+    where: { idempotencyKey: paymentPayoutKey(paymentId) },
+    select: { id: true },
+  });
+  return existing !== null;
+}
+
 /** Claim: PENDING/APPROVED -> SENT, atomically, so two concurrent ticks can
  * never both dispatch the same Payment. Returns false if already claimed. */
 async function claimPayment(paymentId: string, provider: string): Promise<boolean> {
@@ -570,6 +743,56 @@ async function upsertPaymentTransaction(params: {
   });
 }
 
+/**
+ * Persists a Wise transferId on BOTH the Payment and its PaymentTransaction,
+ * atomically — the escrow twin of the hook `lib/payout/wise-batch.ts` and the
+ * manual Wise route already pass.
+ *
+ * Why both rows: the reconcilers and webhook backstops do not agree on where to
+ * look. `lib/escrow/wise-reconcile.ts` joins through `transaction`, the
+ * brand-scoped track backstop joins on `Payment.providerPayoutId`. Writing one
+ * and not the other leaves a transfer visible to only half of them.
+ *
+ * Called from `onTransferCreated`, i.e. BEFORE funding. The ~40s create->fund
+ * window used to be the escrow Wise leg's blind spot: this was the ONLY Wise
+ * send in the repo that passed no hook, so a worker kill in that window left a
+ * SENT row with NO provider id anywhere — real money in flight that no
+ * reconciler could ever join back to. Transfer creation is idempotent on a
+ * customerTransactionId derived deterministically from the paymentId, so
+ * persisting early can never cause a double send.
+ */
+async function persistWiseTransferId(
+  paymentId: string,
+  transferId: number,
+  environment: WiseProviderEnvironment,
+): Promise<void> {
+  const idStr = String(transferId);
+  await prisma.$transaction(async (db) => {
+    await db.payment.update({
+      where: { id: paymentId },
+      data: { providerPayoutId: idStr, providerEnvironment: environment },
+    });
+    await db.paymentTransaction.upsert({
+      where: { paymentId },
+      create: {
+        paymentId,
+        provider: "WISE",
+        providerPayoutId: idStr,
+        providerStatus: "CREATED",
+        providerEnvironment: environment,
+        currency: "USD",
+        responsePayload: { transferId } as unknown as object,
+      },
+      update: {
+        providerPayoutId: idStr,
+        providerStatus: "CREATED",
+        providerEnvironment: environment,
+        currency: "USD",
+      },
+    });
+  });
+}
+
 // ─── Leg dispatchers ─────────────────────────────────────────────────────
 
 /** Result of the locked balance+headroom decision, common to every rail. */
@@ -633,6 +856,7 @@ async function dispatchConnectLeg(
       feeCents: 0,
       failedCount: 0,
       held: decision.held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -640,6 +864,8 @@ async function dispatchConnectLeg(
   let paidCents = 0;
   let feeCents = 0;
   let failedCount = 0;
+  let killSwitchRefusedCount = 0;
+  let killSwitchReason = "";
   // H10 (within-leg mitigation): decrement the locked snapshot as each send
   // succeeds so THIS leg run can never assume more of Ripple's balance than
   // it originally observed, even though the lock itself only covered the
@@ -647,6 +873,23 @@ async function dispatchConnectLeg(
   let assumedRemainingCents = decision.assumedAvailableCents;
 
   for (const c of candidates) {
+    // ── EMERGENCY STOP ── read FRESH for EVERY candidate, before the claim.
+    // Per-candidate (not per-leg) so a flip lands within ONE payment rather
+    // than letting a 50-creator leg drain; before the claim so a refusal
+    // leaves the row completely untouched (still PENDING, reservation still
+    // OPEN) and it pays on the next tick with no operator cleanup.
+    const stop = await checkEscrowKillSwitch({
+      rail: "CONNECT",
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, paymentId: c.id },
+    });
+    if (stop) {
+      killSwitchRefusedCount += 1;
+      killSwitchReason = stop.reason;
+      continue;
+    }
+
     const projectedFee = payoutFeeCents(c.amountCents);
     if (assumedRemainingCents < c.amountCents + projectedFee) {
       failedCount += 1;
@@ -664,6 +907,21 @@ async function dispatchConnectLeg(
 
     const claimed = await claimPayment(c.id, CONNECT_PAYMENT_PROVIDER);
     if (!claimed) continue; // already handled by a concurrent run
+
+    if (await payoutAlreadyLedgered(c.id)) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: ALREADY_LEDGERED_REFUSAL });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow Connect payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${ALREADY_LEDGERED_REFUSAL}. Left FAILED for an operator to reconcile — nobody was paid twice.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
 
     const account = await prisma.connectedPayoutAccount.findUnique({
       where: { userId: c.creatorId },
@@ -729,7 +987,17 @@ async function dispatchConnectLeg(
     paidCents,
     feeCents,
     failedCount,
-    held: null,
+    held:
+      killSwitchRefusedCount > 0
+        ? await alertLegKillSwitched(
+            payCycleId,
+            "CONNECT",
+            required,
+            killSwitchRefusedCount,
+            killSwitchReason,
+          )
+        : null,
+    killSwitchRefusedCount,
   };
 }
 
@@ -737,7 +1005,7 @@ async function dispatchWiseLeg(
   payCycleId: string,
   escrowAccountId: string,
   reservationId: string,
-  candidates: Array<CandidatePayment & { wiseEmail?: string }>,
+  candidates: WiseCandidate[],
 ): Promise<LegDispatchResult> {
   const required = candidates.reduce((s, c) => s + c.amountCents, 0);
 
@@ -781,6 +1049,7 @@ async function dispatchWiseLeg(
       feeCents: 0,
       failedCount: 0,
       held: decision.held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -804,6 +1073,7 @@ async function dispatchWiseLeg(
       feeCents: 0,
       failedCount: 0,
       held,
+      killSwitchRefusedCount: 0,
     };
   }
   const creds: WiseCredentials = {
@@ -815,10 +1085,26 @@ async function dispatchWiseLeg(
   let paidCount = 0;
   let paidCents = 0;
   let failedCount = 0;
+  let killSwitchRefusedCount = 0;
+  let killSwitchReason = "";
   // H10 (within-leg mitigation) — see dispatchConnectLeg's comment.
   let assumedRemainingCents = decision.assumedAvailableCents;
 
   for (const c of candidates) {
+    // ── EMERGENCY STOP ── see dispatchConnectLeg's comment: FRESH read per
+    // candidate, before the claim, so a refusal is clean and resumable.
+    const stop = await checkEscrowKillSwitch({
+      rail: "WISE",
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, paymentId: c.id },
+    });
+    if (stop) {
+      killSwitchRefusedCount += 1;
+      killSwitchReason = stop.reason;
+      continue;
+    }
+
     if (!c.wiseEmail) {
       failedCount += 1;
       continue;
@@ -838,6 +1124,21 @@ async function dispatchWiseLeg(
     }
     const claimed = await claimPayment(c.id, "WISE");
     if (!claimed) continue;
+
+    if (await payoutAlreadyLedgered(c.id)) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: ALREADY_LEDGERED_REFUSAL });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${ALREADY_LEDGERED_REFUSAL}. Left FAILED for an operator to reconcile — nobody was paid twice.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
 
     // H13: pay exactly the destination frozen on first dispatch; reject a
     // changed destination rather than silently sending to the new one.
@@ -861,13 +1162,33 @@ async function dispatchWiseLeg(
       continue;
     }
 
-    const result = await sendWisePayoutWithCredentials(creds, {
-      paymentId: c.id,
-      recipientEmail: c.wiseEmail,
-      recipientName: c.recipientName,
-      amount: c.amountCents / 100,
-      currency: "USD",
-    });
+    const result = await sendWisePayoutWithCredentials(
+      creds,
+      {
+        paymentId: c.id,
+        recipientEmail: c.wiseEmail,
+        recipientName: c.recipientName,
+        amount: c.amountCents / 100,
+        currency: "USD",
+        // The Wise uncap, reaching the ESCROW rail. `currency` (what Ripple
+        // DEBITS from its own USD balance) stays USD forever and the ledger /
+        // reservation math is untouched; this is only what the creator
+        // RECEIVES. `undefined` for a creator who chose nothing, which is
+        // byte-identical to the pre-uncap escrow send.
+        targetCurrency: c.targetCurrency,
+      },
+      {
+        // Persist the transferId the INSTANT Wise creates it, BEFORE funding.
+        // Every other Wise call site in the repo passes this; this one did not,
+        // which is what made an escrow Wise send the only one that could strand
+        // real money with no provider id to reconcile against. A THROW here
+        // makes the client skip funding and return the transferId on the
+        // failure — the AMBIGUOUS branch below persists it as a second chance.
+        onTransferCreated: async (transferId, environment) => {
+          await persistWiseTransferId(c.id, transferId, environment);
+        },
+      },
+    );
 
     if (result.ok) {
       await upsertPaymentTransaction({
@@ -898,14 +1219,42 @@ async function dispatchWiseLeg(
     // no transferId at all) is "money never left".
     failedCount += 1;
     if (result.fundingOutcome === "AMBIGUOUS" || result.transferId != null) {
+      // SECOND chance to make the row reconcilable. The pre-fund hook above is
+      // the primary persist, but it can itself throw (that is exactly why the
+      // client hands the transferId back on the failure result), and a
+      // `haltedBeforeFund` result arrives the same way. Without this, the id
+      // Wise just handed us was dropped into an alert context and the row went
+      // to the reconciler with nothing to poll.
+      let persistError: string | null = null;
+      if (result.transferId != null) {
+        try {
+          await persistWiseTransferId(
+            c.id,
+            result.transferId,
+            result.providerEnvironment ?? "SANDBOX",
+          );
+        } catch (err: unknown) {
+          persistError = err instanceof Error ? err.message : "unknown persist error";
+        }
+      }
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
         code: ALERT_CODES.ESCROW_PAYOUT_HELD,
-        message: `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) has an INDETERMINATE outcome (${result.error ?? "unknown"}). Left SENT for reconciliation — no ledger entry posted yet.`,
+        message:
+          `Escrow Wise payout for payment ${c.id} (cycle ${payCycleId}) has an INDETERMINATE outcome (${result.error ?? "unknown"}). Left SENT for reconciliation — no ledger entry posted yet.` +
+          (result.transferId == null
+            ? " NO Wise transferId was returned, so this row cannot be polled by id — see wise-reconcile.ts's stranded-row handling."
+            : persistError !== null
+              ? ` The transferId ${result.transferId} could NOT be persisted (${persistError}) — reconcile by hand.`
+              : ` Wise transferId ${result.transferId} persisted for the reconciler.`),
         entityType: "payment",
         entityId: c.id,
-        context: { payCycleId, transferId: result.transferId ?? null },
+        context: {
+          payCycleId,
+          transferId: result.transferId ?? null,
+          transferIdPersisted: result.transferId != null && persistError === null,
+        },
       });
       continue;
     }
@@ -926,17 +1275,113 @@ async function dispatchWiseLeg(
     paidCents,
     feeCents: 0,
     failedCount,
-    held: null,
+    held:
+      killSwitchRefusedCount > 0
+        ? await alertLegKillSwitched(
+            payCycleId,
+            "WISE",
+            required,
+            killSwitchRefusedCount,
+            killSwitchReason,
+          )
+        : null,
+    killSwitchRefusedCount,
   };
+}
+
+/** A launch-gate refusal: either a policy decision, or an unevaluable gate. */
+type LaunchGateBlock = {
+  gateReason?: Exclude<PayoutGateReason, "ALLOWED">;
+  gateError?: string;
+};
+
+/**
+ * Resolves the payout launch gate for `rail` at the POINT OF DISPATCH.
+ *
+ * Why here and not only at the route edge: `assertPayoutLaunchAllowed` was
+ * called ONLY from the Wise/config routes, so this router — reached every 4
+ * minutes by worker/escrow-disburse.ts over OPEN reservations — never consulted
+ * it, and neither did the manual Pay-Now route. A gate that only runs at the
+ * route edge is a landmine whichever way it votes: the worker is the path that
+ * actually moves most of the money, so an operator narrowing the allowlist
+ * (the canary/kill control) would not have stopped it. Enforcing at dispatch
+ * makes the gate hold regardless of entry point.
+ *
+ * Returns `null` when the rail is allowed, else the reason it is blocked.
+ *
+ * FAIL-CLOSED: any unexpected error from the gate (it reads SiteSettings) is
+ * treated as a BLOCK, not a pass — a gate we cannot evaluate must never
+ * authorize money movement — but it is reported as `gateError`, never dressed
+ * up as a policy `gateReason` the gate did not actually return.
+ */
+async function resolveLaunchGateBlock(
+  brandId: string,
+  rail: "PAYPAL" | "WISE" | "CONNECT",
+): Promise<LaunchGateBlock | null> {
+  try {
+    await assertPayoutLaunchAllowed(brandId, rail);
+    return null;
+  } catch (err: unknown) {
+    if (err instanceof PayoutLaunchBlockedError) return { gateReason: err.reason };
+    return {
+      gateError: err instanceof Error ? err.message : "unknown launch-gate error",
+    };
+  }
 }
 
 async function dispatchPayPalLeg(
   payCycleId: string,
+  brandId: string,
   escrowAccountId: string,
   reservationId: string,
   candidates: Array<CandidatePayment & { paypalEmail?: string }>,
 ): Promise<LegDispatchResult> {
   const required = candidates.reduce((s, c) => s + c.amountCents, 0);
+
+  // ── Launch gate, BEFORE any credential read, balance probe or provider call ──
+  // A blocked rail is a clean SKIP, never a throw: the tick processes 50
+  // reservations per pass and a throw here would abort this cycle (and, before
+  // the per-cycle try/catch in worker/escrow-disburse.ts, the whole batch).
+  // A held leg touches NOTHING — no claim, no ledger entry, no reservation
+  // write — so the reservation stays OPEN with this creator's cents still
+  // reserved, and a later tick pays them the moment the gate opens.
+  const gateBlock = await resolveLaunchGateBlock(brandId, "PAYPAL");
+  if (gateBlock) {
+    const held: LegHoldInfo = {
+      rail: "PAYPAL",
+      reason: "LAUNCH_BLOCKED",
+      requiredCents: required,
+      availableCents: null,
+      shortfallCents: null,
+      ...(gateBlock.gateReason ? { gateReason: gateBlock.gateReason } : {}),
+      ...(gateBlock.gateError ? { gateError: gateBlock.gateError } : {}),
+    };
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+      message:
+        `Escrow disbursement SKIPPED for cycle ${payCycleId}, rail PAYPAL: the payout ` +
+        `launch gate did not allow this rail (${
+          gateBlock.gateReason ?? `gate unevaluable: ${gateBlock.gateError}`
+        }). No PayPal call was attempted and no creator was paid; the reservation stays ` +
+        `OPEN and retries once the gate allows it.`,
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, brandId, candidateCount: candidates.length, ...held },
+    });
+    return {
+      rail: "PAYPAL",
+      candidateCount: candidates.length,
+      candidateCents: required,
+      paidCount: 0,
+      paidCents: 0,
+      feeCents: 0,
+      failedCount: 0,
+      held,
+      killSwitchRefusedCount: 0,
+    };
+  }
 
   // H10: same locked decision pattern as Connect/Wise — wraps the coherence
   // check + balance check + headroom check.
@@ -973,9 +1418,11 @@ async function dispatchPayPalLeg(
       return { proceed: false, held };
     }
 
-    // Unreachable in practice (checkPlatformPayPalBalance never returns
-    // ok:true — see its doc comment) — defense-in-depth only, so this file
-    // never silently sends if that policy ever changes without updating here.
+    // Reachable now. This used to be dead code because
+    // `checkPlatformPayPalBalance` was a stub that could never return ok:true;
+    // it performs a real balance read as of this change, so the reservation
+    // headroom check below is a live guard on the PayPal rail, exactly as it
+    // already was on Connect and Wise.
     const remaining = await getReservationRemaining(reservationId);
     if (remaining < required) {
       const held: LegHoldInfo = {
@@ -1009,6 +1456,7 @@ async function dispatchPayPalLeg(
       feeCents: 0,
       failedCount: 0,
       held: decision.held,
+      killSwitchRefusedCount: 0,
     };
   }
 
@@ -1030,6 +1478,7 @@ async function dispatchPayPalLeg(
       feeCents: 0,
       failedCount: 0,
       held,
+      killSwitchRefusedCount: 0,
     };
   }
   const creds: PayPalCredentials = {
@@ -1041,10 +1490,26 @@ async function dispatchPayPalLeg(
   let paidCount = 0;
   let paidCents = 0;
   let failedCount = 0;
+  let killSwitchRefusedCount = 0;
+  let killSwitchReason = "";
   // H10 (within-leg mitigation) — see dispatchConnectLeg's comment.
   let assumedRemainingCents = decision.assumedAvailableCents;
 
   for (const c of candidates) {
+    // ── EMERGENCY STOP ── see dispatchConnectLeg's comment: FRESH read per
+    // candidate, before the claim, so a refusal is clean and resumable.
+    const stop = await checkEscrowKillSwitch({
+      rail: "PAYPAL",
+      entityType: "payCycle",
+      entityId: payCycleId,
+      context: { payCycleId, paymentId: c.id },
+    });
+    if (stop) {
+      killSwitchRefusedCount += 1;
+      killSwitchReason = stop.reason;
+      continue;
+    }
+
     if (!c.paypalEmail) {
       failedCount += 1;
       continue;
@@ -1064,6 +1529,21 @@ async function dispatchPayPalLeg(
     }
     const claimed = await claimPayment(c.id, "PAYPAL");
     if (!claimed) continue;
+
+    if (await payoutAlreadyLedgered(c.id)) {
+      failedCount += 1;
+      await revertClaim({ paymentId: c.id, failureReason: ALREADY_LEDGERED_REFUSAL });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.ESCROW_PAYOUT_HELD,
+        message: `Escrow PayPal payout for payment ${c.id} (cycle ${payCycleId}) REFUSED: ${ALREADY_LEDGERED_REFUSAL}. Left FAILED for an operator to reconcile — nobody was paid twice.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: { payCycleId },
+      });
+      continue;
+    }
 
     // H13: pay exactly the destination frozen on first dispatch; reject a
     // changed destination rather than silently sending to the new one.
@@ -1136,7 +1616,17 @@ async function dispatchPayPalLeg(
     paidCents,
     feeCents: 0,
     failedCount,
-    held: null,
+    held:
+      killSwitchRefusedCount > 0
+        ? await alertLegKillSwitched(
+            payCycleId,
+            "PAYPAL",
+            required,
+            killSwitchRefusedCount,
+            killSwitchReason,
+          )
+        : null,
+    killSwitchRefusedCount,
   };
 }
 
@@ -1347,7 +1837,7 @@ export async function disburseEscrowCycle(
         payCycleId,
         reservation.escrowAccountId,
         reservation.id,
-        wise as Array<CandidatePayment & { wiseEmail?: string }>,
+        wise,
       ),
     );
   }
@@ -1355,6 +1845,7 @@ export async function disburseEscrowCycle(
     legs.push(
       await dispatchPayPalLeg(
         payCycleId,
+        reservation.brandId,
         reservation.escrowAccountId,
         reservation.id,
         paypal as Array<CandidatePayment & { paypalEmail?: string }>,

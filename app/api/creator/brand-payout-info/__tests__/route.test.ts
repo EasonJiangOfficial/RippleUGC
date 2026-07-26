@@ -634,3 +634,153 @@ describe("POST /api/creator/brand-payout-info", () => {
     expect(parsed.wisePaymentLink).toBeUndefined();
   });
 });
+
+/**
+ * The creator's Wise DELIVERY currency — the field that makes #1040's uncap
+ * reach real people. This route is the sole writer of `CreatorPayoutInfo`, and
+ * its schema is `.strict()`, so an undeclared key is a hard 400: without these
+ * tests it is impossible to tell "the UI works" from "the UI silently can't
+ * submit".
+ */
+describe("POST /api/creator/brand-payout-info — payout currency", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+    mockPrisma.creatorPayoutInfo.upsert.mockResolvedValue({ id: "p-1" });
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+  });
+
+  /** The JSON handed to `encrypt` — i.e. exactly what gets persisted. */
+  function storedDetails(): Record<string, unknown> {
+    return JSON.parse(mockEncrypt.mock.calls[0][0] as string);
+  }
+
+  function wisePost(details: Record<string, unknown>) {
+    return postReq({ brandId: "brand-A", method: "WISE", details });
+  }
+
+  it("accepts a supported currency — proving .strict() no longer rejects the key", async () => {
+    auth("creator-1");
+
+    const res = await POST(
+      wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: "PHP" }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(storedDetails()).toEqual({
+      wiseEmail: "alice@wise.com",
+      wisePayoutCurrency: "PHP",
+    });
+  });
+
+  it("normalizes case/whitespace so one currency is never stored two ways", async () => {
+    auth("creator-1");
+
+    await POST(wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: " php " }));
+
+    expect(storedDetails().wisePayoutCurrency).toBe("PHP");
+  });
+
+  it("rejects a currency Wise can only pay against bank details we don't collect", async () => {
+    auth("creator-1");
+
+    const res = await POST(
+      wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: "EUR" }),
+    );
+
+    expect(res.status).toBe(400);
+    // Nothing was written — a currency that cannot be paid never reaches storage.
+    expect(mockEncrypt).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorPayoutInfo.upsert).not.toHaveBeenCalled();
+
+    // The creator must be told WHY and what to do, not just "invalid".
+    const body = await res.json();
+    const message = JSON.stringify(body.error);
+    expect(message).toContain("IBAN");
+    expect(message).toContain("US Dollar");
+  });
+
+  it("rejects a malformed currency code", async () => {
+    auth("creator-1");
+
+    const res = await POST(
+      wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: "EUROS" }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(mockPrisma.creatorPayoutInfo.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a well-formed code that isn't on the offered list", async () => {
+    auth("creator-1");
+
+    const res = await POST(
+      wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: "ISK" }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(mockPrisma.creatorPayoutInfo.upsert).not.toHaveBeenCalled();
+  });
+
+  // ── The regression guard: existing creators must be untouched ────────────
+
+  it("a save with NO currency stores the EXACT legacy blob — no new key appears", async () => {
+    auth("creator-1");
+
+    const res = await POST(wisePost({ wiseEmail: "alice@wise.com" }));
+
+    expect(res.status).toBe(200);
+    // Byte-identical to what this route stored before the feature existed.
+    expect(mockEncrypt.mock.calls[0][0]).toBe(
+      JSON.stringify({ wiseEmail: "alice@wise.com" }),
+    );
+    expect(storedDetails()).not.toHaveProperty("wisePayoutCurrency");
+  });
+
+  it("an explicit USD is dropped server-side, so the default never bloats the blob", async () => {
+    auth("creator-1");
+
+    // Even a client that always sends the default must not mutate the record.
+    const res = await POST(
+      wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: "USD" }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockEncrypt.mock.calls[0][0]).toBe(
+      JSON.stringify({ wiseEmail: "alice@wise.com" }),
+    );
+  });
+
+  it("choosing a currency does NOT change the destination fingerprint", async () => {
+    auth("creator-1");
+    // The fingerprint binds WHERE money goes (method + email/link). Currency
+    // changes WHAT is delivered to the same place, so it must not fire the
+    // "your payout destination was changed" security notification — and must not
+    // invalidate fingerprints already frozen on in-flight payments.
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      method: "WISE",
+      details: "enc(" + JSON.stringify({ wiseEmail: "alice@wise.com" }) + ")",
+    });
+
+    await POST(wisePost({ wiseEmail: "alice@wise.com", wisePayoutCurrency: "PHP" }));
+
+    expect(mockPrisma.creatorPayoutInfoHistory.create).not.toHaveBeenCalled();
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+
+  it("PAYPAL saves ignore the currency entirely — it is Wise-only", async () => {
+    auth("creator-1");
+
+    const res = await POST(
+      postReq({
+        brandId: "brand-A",
+        method: "PAYPAL",
+        details: { paypalEmail: "alice@example.com", wisePayoutCurrency: "PHP" },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(storedDetails()).toEqual({ paypalEmail: "alice@example.com" });
+  });
+});

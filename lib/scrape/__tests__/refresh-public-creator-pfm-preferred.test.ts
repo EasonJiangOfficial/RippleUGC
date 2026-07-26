@@ -29,6 +29,13 @@ vi.mock("@/lib/prisma", () => ({
     publicCreatorVideo: {
       findMany: findManyVideos,
       upsert: upsertVideo,
+      // Auto-popularity recompute (2026-07-24): refreshPublicCreator now
+      // folds recomputeAutoPopularity's MAX(viewCount) aggregate into its
+      // success write, so a rotation-scraped stray's maxVideoViews stops
+      // going stale. Default to "no videos" — these tests assert scrape
+      // behavior, not the popularity derivation (see
+      // refresh-public-creator-auto-popularity.test.ts for that).
+      aggregate: vi.fn(async () => ({ _max: { viewCount: null } })),
     },
     connectedAccount: {
       findFirst: connectedAccountFindFirst,
@@ -51,12 +58,28 @@ const tiktokScrapeMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
-
-vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
-  mirrorThumbnails: async (
-    items: ReadonlyArray<{ key: string; url: string | null }>,
-  ) => items.map((it) => it.url),
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is the PFM-preferred sourcing path, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
 }));
+
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)
+  // and stub ONLY the network+S3 call, so the durable/ephemeral distinction
+  // this suite relies on is computed by production code, not re-implemented
+  // here. The stub reports every non-null url as successfully mirrored.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: async (
+      items: ReadonlyArray<{ key: string; url: string | null }>,
+    ) => items.map((it) => ({ url: it.url, durable: it.url != null })),
+  };
+});
 
 vi.mock("@/lib/queue", () => ({
   popularCreatorEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },

@@ -41,7 +41,7 @@ import {
   embedFormatDescriptionIdentity,
   toVectorLiteral,
 } from "./format-description-embedding";
-import { mirrorThumbnailToStorage } from "./thumbnail-mirror";
+import { mirrorThumbnails, thumbnailMirrorFields } from "./thumbnail-mirror";
 
 // ─── Public shapes ──────────────────────────────────────────────────────────
 
@@ -1185,14 +1185,17 @@ export async function publishFormatCandidate(
   // Key is derived from the clusterHash + sortOrder so it is stable and
   // collision-free even though the rows don't have ids yet (they're inserted
   // via createMany). A re-publish of the same cluster reuses the same keys.
-  const mirroredThumbnails = await Promise.all(
-    exampleData.map((d) =>
-      mirrorThumbnailToStorage(`auto-${clusterHash}-${d.sortOrder}`, d.thumbnailUrl),
-    ),
+  // Switched from an unbounded `Promise.all(map(mirrorThumbnailToStorage))` to
+  // the shared bounded-concurrency batch helper: same best-effort semantics,
+  // but a large cluster no longer blasts N parallel CDN downloads, and the
+  // helper's isDurableThumbnailUrl short-circuit means a source row that was
+  // already mirrored at its own ingest costs ZERO network calls here.
+  const mirroredThumbnails = await mirrorThumbnails(
+    exampleData.map((d) => ({
+      key: `auto-${clusterHash}-${d.sortOrder}`,
+      url: d.thumbnailUrl,
+    })),
   );
-  exampleData.forEach((d, i) => {
-    d.thumbnailUrl = mirroredThumbnails[i];
-  });
   const centroidLiteral = toVectorLiteral(candidate.centroid);
   let descriptionEmbeddingLiteral: string | null = null;
   try {
@@ -1246,13 +1249,13 @@ export async function publishFormatCandidate(
       // start (no need to re-fetch).
       if (exampleData.length > 0) {
         await tx.trendingFormatExampleVideo.createMany({
-          data: exampleData.map((d) => ({
+          data: exampleData.map((d, i) => ({
             formatId: format.id,
             platform: d.platform,
             postUrl: d.postUrl,
             platformVideoId: d.platformVideoId,
             caption: d.caption,
-            thumbnailUrl: d.thumbnailUrl,
+            ...thumbnailMirrorFields(mirroredThumbnails[i]),
             viewCount: d.viewCount,
             likeCount: d.likeCount,
             commentCount: d.commentCount,

@@ -275,6 +275,117 @@ describe("POST_FOR_ME provider", () => {
       });
       expect(url).toBe("https://app.postforme.dev/connect/yt");
     });
+
+    // platform_data.instagram.connection_type pins which of PFM's two
+    // Instagram OAuth methods is used (InstagramProviderData in PFM's
+    // OpenAPI spec — the ONE required field across every platform's
+    // provider-data object). Left unset, users get bounced between "Login
+    // with Instagram" and "Login with Facebook" mid-OAuth — the production
+    // bug this covers.
+    describe("platform_data (Instagram connection_type pin)", () => {
+      beforeEach(() => {
+        delete process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE;
+      });
+
+      it("INSTAGRAM sends platform_data.instagram.connection_type = 'instagram' by default", async () => {
+        mockAxiosPost.mockResolvedValueOnce({
+          data: { url: "https://app.postforme.dev/oauth/ig" },
+        });
+        const { postForMeProvider } = await import("../post-for-me");
+
+        await postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "/accounts",
+        });
+
+        const body = mockAxiosPost.mock.calls[0][1] as {
+          platform_data?: { instagram?: { connection_type?: string } };
+        };
+        expect(body.platform_data).toEqual({
+          instagram: { connection_type: "instagram" },
+        });
+      });
+
+      it("INSTAGRAM sends connection_type = 'facebook' when POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE=facebook", async () => {
+        process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE = "facebook";
+        mockAxiosPost.mockResolvedValueOnce({
+          data: { url: "https://app.postforme.dev/oauth/ig" },
+        });
+        const { postForMeProvider } = await import("../post-for-me");
+
+        await postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "/accounts",
+        });
+
+        const body = mockAxiosPost.mock.calls[0][1] as {
+          platform_data?: { instagram?: { connection_type?: string } };
+        };
+        expect(body.platform_data).toEqual({
+          instagram: { connection_type: "facebook" },
+        });
+      });
+
+      it("INSTAGRAM falls back to connection_type = 'instagram' for a garbage env value", async () => {
+        process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE = "nonsense";
+        mockAxiosPost.mockResolvedValueOnce({
+          data: { url: "https://app.postforme.dev/oauth/ig" },
+        });
+        const { postForMeProvider } = await import("../post-for-me");
+
+        await postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "/accounts",
+        });
+
+        const body = mockAxiosPost.mock.calls[0][1] as {
+          platform_data?: { instagram?: { connection_type?: string } };
+        };
+        expect(body.platform_data).toEqual({
+          instagram: { connection_type: "instagram" },
+        });
+      });
+
+      it("TIKTOK sends NO platform_data key at all", async () => {
+        mockAxiosPost.mockResolvedValueOnce({
+          data: { url: "https://app.postforme.dev/oauth/tt" },
+        });
+        const { postForMeProvider } = await import("../post-for-me");
+
+        await postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "TIKTOK",
+          campaignId: null,
+          returnUrl: "/accounts",
+        });
+
+        const body = mockAxiosPost.mock.calls[0][1] as Record<string, unknown>;
+        expect(body).not.toHaveProperty("platform_data");
+      });
+
+      it("YOUTUBE sends NO platform_data key at all", async () => {
+        mockAxiosPost.mockResolvedValueOnce({
+          data: { url: "https://app.postforme.dev/oauth/yt" },
+        });
+        const { postForMeProvider } = await import("../post-for-me");
+
+        await postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "YOUTUBE",
+          campaignId: null,
+          returnUrl: "/accounts",
+        });
+
+        const body = mockAxiosPost.mock.calls[0][1] as Record<string, unknown>;
+        expect(body).not.toHaveProperty("platform_data");
+      });
+    });
   });
 
   describe("publish — TikTok privacy mapping", () => {

@@ -135,6 +135,10 @@ interface DashboardData {
   totalComments: number;
   platformPostCount: number;
   totalEarnings: number;
+  /** Stack 2 retainer owed PER PAY CYCLE — deliberately NOT part of
+   *  totalEarnings (which is video pay only). Optional so a cached/older
+   *  payload degrades to "no retainer line" rather than NaN. */
+  retainerPerCycle?: number;
   instagramViews: number;
   tiktokViews: number;
   youtubeViews: number;
@@ -841,6 +845,17 @@ export default function DashboardPage() {
               icon: DollarSign,
               color: "text-blue-600 dark:text-blue-400",
               prefix: "$",
+              // A retainer accrues per PAY CYCLE, not per video, so it can't
+              // be added into this lifetime/windowed video-pay figure without
+              // making the headline systematically wrong. It rides alongside
+              // as its own labelled line instead.
+              note:
+                (data.retainerPerCycle ?? 0) > 0
+                  ? `+$${(data.retainerPerCycle ?? 0).toLocaleString("en-US", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })} / cycle retainer`
+                  : null,
             },
             { label: "Failed", value: data.failedTotal, icon: AlertOctagon, color: data.failedTotal > 0 ? "text-red-500" : "text-themed-dim" },
           ].map((stat, i) => {
@@ -860,6 +875,11 @@ export default function DashboardPage() {
                     {stat.prefix ?? ""}
                     <AnimatedNumber value={stat.value} />
                   </p>
+                  {stat.note && (
+                    <p className="text-[11px] leading-tight text-violet-600 dark:text-violet-400 truncate">
+                      {stat.note}
+                    </p>
+                  )}
                 </div>
               </motion.div>
             );

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   },
   requireCommunityMember: vi.fn(),
   getStepForMember: vi.fn(),
+  finishedLessonIdsFor: vi.fn(),
   recordRoadmapCompletion: vi.fn(),
 }));
 
@@ -25,6 +26,7 @@ vi.mock("@/lib/community/member-access", () => ({
 }));
 vi.mock("@/lib/community/roadmap", () => ({
   getStepForMember: mocks.getStepForMember,
+  finishedLessonIdsFor: mocks.finishedLessonIdsFor,
 }));
 vi.mock("@/lib/community/roadmap-completion", () => ({
   recordRoadmapCompletion: mocks.recordRoadmapCompletion,
@@ -49,6 +51,9 @@ function todoStep() {
     id: STEP_ID,
     kind: "TODO",
     roadmap: { published: true, brandId: BRAND_ID },
+    // The lessons a LESSON step requires, already scoped to PUBLISHED courses by
+    // getStepForMember. Only meaningful for kind=LESSON; a TODO never has any.
+    lessons: [],
   };
 }
 
@@ -71,6 +76,8 @@ beforeEach(() => {
   mocks.recordRoadmapCompletion.mockResolvedValue(undefined);
   mocks.prisma.roadmapStepProgress.upsert.mockResolvedValue({});
   mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+  // Default: no finished lessons at all — individual tests override.
+  mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
 });
 
 describe("POST /api/community/roadmap/steps/[id]/check", () => {
@@ -210,10 +217,128 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     });
   });
 
-  it("returns 409 for a LESSON-kind step — those auto-complete, never manually toggleable", async () => {
-    mocks.getStepForMember.mockResolvedValue({ ...todoStep(), kind: "LESSON" });
+  it("returns 409 for a LESSON-kind step that REQUIRES lessons — it completes off finishing them, never a manual toggle", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      kind: "LESSON",
+      lessons: [{ lessonId: "l1" }, { lessonId: "l2" }],
+    });
     const res = await POST(req({ completed: true }), params());
     expect(res.status).toBe(409);
+    expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+  });
+
+  // D5 empty-set rule: a LESSON step whose links all went away (leader unlinked
+  // them, or the lessons were deleted) has NO derivable completion source. If it
+  // kept 409-ing it would be permanently incomplete for every member, so it
+  // falls back to being manually checkable — "0 of 0" means "tick it yourself".
+  it("ALLOWS a manual check on a LESSON step whose linked-lesson set is EMPTY (never stranded)", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      kind: "LESSON",
+      lessons: [],
+    });
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(200);
+    expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+      STEP_ID,
+      MEMBER_ID,
+      undefined,
+      [],
+    );
+  });
+
+  // ─── #79: TODO/MODULE steps that link lessons (PREREQUISITE, not derived) ───
+  describe("TODO/MODULE steps with linked lessons — gate, not auto-complete (#79)", () => {
+    function stepWithLessons(kind: "TODO" | "MODULE", lessonIds: string[]) {
+      return {
+        ...todoStep(),
+        kind,
+        lessons: lessonIds.map((lessonId) => ({ lessonId })),
+      };
+    }
+
+    it("REFUSES the tick (409) while any linked lesson is unfinished", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("TODO", ["l1", "l2"]));
+      mocks.finishedLessonIdsFor.mockResolvedValue(new Set(["l1"])); // l2 not finished
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: "Finish every linked lesson before you can check this off.",
+      });
+      expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+      expect(mocks.finishedLessonIdsFor).toHaveBeenCalledWith(MEMBER_ID, ["l1", "l2"]);
+    });
+
+    it("SUCCEEDS once every linked lesson is finished", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("TODO", ["l1", "l2"]));
+      mocks.finishedLessonIdsFor.mockResolvedValue(new Set(["l1", "l2"]));
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(200);
+      expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+        STEP_ID,
+        MEMBER_ID,
+        undefined,
+        [],
+      );
+    });
+
+    it("also gates a MODULE step's own linked lessons the same way", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("MODULE", ["l1"]));
+      mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(409);
+    });
+
+    // D5 empty-set rule inherited: getStepForMember already scopes `lessons`
+    // to PUBLISHED courses, so a TODO/MODULE step whose linked lessons are
+    // ALL in an unpublished course reports an EMPTY `lessons` array here —
+    // indistinguishable from "links nothing" — and must stay checkable
+    // exactly like a plain TODO, never permanently gated.
+    it("D5 empty-set: a TODO step whose linked lessons are all unpublished (reported as []) stays checkable", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("TODO", []));
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(200);
+      expect(mocks.finishedLessonIdsFor).not.toHaveBeenCalled();
+      expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+        STEP_ID,
+        MEMBER_ID,
+        undefined,
+        [],
+      );
+    });
+
+    it("a plain TODO with no linked lessons at all is unaffected by the new gate", async () => {
+      const res = await POST(req({ completed: true }), params()); // todoStep(): lessons: []
+      expect(res.status).toBe(200);
+      expect(mocks.finishedLessonIdsFor).not.toHaveBeenCalled();
+    });
+  });
+
+  // Enforcement site 3 of 3 for "no RoadmapStepField on a LESSON step": a LESSON
+  // step's completion is DERIVED, never SUBMITTED, so there is no submission
+  // moment that could carry field values. Rejected explicitly rather than
+  // silently dropped.
+  it("400s fieldResponses submitted against a LESSON step, and writes nothing", async () => {
+    mocks.getStepForMember.mockResolvedValue({
+      ...todoStep(),
+      kind: "LESSON",
+      lessons: [],
+    });
+    const res = await POST(
+      req({ completed: true, fieldResponses: [{ fieldId: "f1", value: "x" }] }),
+      params(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Lesson steps can't have input fields" });
     expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
   });
 
