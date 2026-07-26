@@ -18,6 +18,8 @@ import {
   pendingApprovalPillClasses,
   PENDING_APPROVAL_LABEL,
 } from "@/lib/approval/held-status";
+import { ReviewLinkShare } from "./ReviewLinkShare";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -57,6 +59,17 @@ export interface PostCardProps {
    *  rendering an empty void (owner report 2026-07-01). */
   campaign?: { name: string; color?: string | null } | null;
   scheduledAt?: string | null;
+  /**
+   * Server-derived share view for the anonymous brand-reviewer link
+   * (`buildReviewLinkSurface`). `null`/absent = this post may not have a
+   * public link, and the row renders nothing.
+   *
+   * This arrives ON THE POST PAYLOAD by design. The card must never fetch it:
+   * a planner board mounts many cards at once, and a per-card request would be
+   * an N+1 — while minting-on-render would arm a live capability URL for every
+   * post nobody ever intended to share.
+   */
+  reviewLink?: ReviewLinkSurface | null;
 }
 
 export function PostCard({
@@ -67,6 +80,7 @@ export function PostCard({
   targets,
   campaign,
   scheduledAt,
+  reviewLink,
 }: PostCardProps) {
   const router = useRouter();
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
@@ -82,7 +96,13 @@ export function PostCard({
         if ((e.target as HTMLElement).closest("a")) return;
         router.push(`/posts/${id}`);
       }}
-      className="flex-1 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
+      // `min-w-0`: the card now contains a nowrap review URL. A flex item
+      // defaults to `min-width:auto`, i.e. it refuses to shrink below its
+      // min-content width — so under a FLEX parent that unbreakable URL would
+      // push the whole card past the viewport and shove the status badge
+      // off-screen (seen at 390px). Inert under the block parent the campaign
+      // page uses today; the guard is for any future flex container.
+      className="flex-1 min-w-0 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
     >
       {/* Video thumbnail */}
       {video?.id ? (
@@ -248,6 +268,16 @@ export function PostCard({
             </div>
           )}
         </div>
+
+        {/* Brand-reviewer share link. Its own row, not part of the badge
+            wrap: the URL is wide and would otherwise shove the platform
+            handles onto a second line on narrow cards. Renders nothing at
+            all unless the post is eligible. */}
+        {reviewLink && (
+          <div className="mt-3 border-t border-themed pt-3">
+            <ReviewLinkShare link={reviewLink} variant="card" />
+          </div>
+        )}
       </div>
     </div>
   );

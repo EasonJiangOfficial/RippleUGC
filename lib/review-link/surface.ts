@@ -1,0 +1,137 @@
+/**
+ * Deriving what the AUTHENTICATED surfaces show for a post's review link.
+ *
+ * The post card and the planner slide-out both need to answer "is there a
+ * shareable URL for this video, and is it alive?". This module answers it
+ * ONCE, on the server, so the two surfaces cannot drift — and so neither of
+ * them has to re-implement the two-party gate.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHY THIS IS SERVER-SIDE AND NOT A CLIENT PREDICATE.
+ *
+ * Three separate reasons, each sufficient on its own:
+ *
+ *  1. ELIGIBILITY. `publicReviewLinkAllowed` needs the CREATOR's and the
+ *     BRAND's `User.autoFeedbackEnabled`. Those are other parties' account
+ *     settings; shipping them to the browser to run an `&&` client-side would
+ *     export two people's consent flags to every card render. The server has
+ *     them already, so it returns the CONCLUSION (`null` = not eligible) and
+ *     the inputs stay put.
+ *
+ *  2. THE TOKEN IS A BEARER CREDENTIAL. Only an ACTIVE link's URL is ever
+ *     serialized (see `ReviewLinkSurface.url`). A revoked or expired token
+ *     never reaches the browser at all.
+ *
+ *  3. NO MINTING ON RENDER. This function is PURE — it reads columns already
+ *     loaded with the post and never writes. A planner board rendering fifty
+ *     cards performs zero extra queries and mints zero tokens. Minting stays
+ *     where it belongs: an explicit, deliberate POST to
+ *     `/api/brand/posts/[id]/review-link`, one human click at a time.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+import { publicReviewLinkAllowed } from "./gate";
+import { buildReviewLinkUrl } from "./token";
+import type { ReviewLinkSurface, ReviewLinkSurfaceState } from "./types";
+
+/**
+ * The post columns this needs. Exactly the gate's inputs plus the four link
+ * columns — declared as a structural type (not a Prisma payload) so a route
+ * can satisfy it from any shape of `select`, and so the unit tests need no
+ * database.
+ */
+export interface ReviewLinkSurfaceInput {
+  readonly videoId: string | null;
+  readonly campaign: { brandId: string | null } | null;
+  readonly autoFeedbackOverride: boolean | null;
+  readonly creatorAutoFeedbackEnabled: boolean;
+  readonly brandAutoFeedbackEnabled: boolean;
+  readonly reviewPublicId: string | null;
+  readonly reviewLinkExpiresAt: Date | null;
+  readonly reviewLinkRevokedAt: Date | null;
+}
+
+/**
+ * Health of an EXISTING link, ignoring eligibility.
+ *
+ * Precedence is REVOKED > EXPIRED > ACTIVE, mirroring `resolveReviewLink`,
+ * which checks the tombstone before the clock. A link that was revoked and has
+ * since also passed its expiry reads REVOKED both here and there — the surface
+ * and the resolver must never label the same row differently.
+ *
+ * A token with a NULL `reviewLinkExpiresAt` is treated as EXPIRED, not active.
+ * That column is written on every mint, so null means a legacy or
+ * hand-edited row, and an unknown expiry on a bearer credential fails closed.
+ */
+export function resolveReviewLinkState(
+  post: Pick<
+    ReviewLinkSurfaceInput,
+    "reviewPublicId" | "reviewLinkExpiresAt" | "reviewLinkRevokedAt"
+  >,
+  now: Date = new Date(),
+): ReviewLinkSurfaceState {
+  if (post.reviewPublicId == null) return "NONE";
+  if (post.reviewLinkRevokedAt != null) return "REVOKED";
+  if (
+    post.reviewLinkExpiresAt == null ||
+    post.reviewLinkExpiresAt.getTime() <= now.getTime()
+  ) {
+    return "EXPIRED";
+  }
+  return "ACTIVE";
+}
+
+/**
+ * Build the share view for one post, or `null` when the post is not eligible.
+ *
+ * `null` and `{ state: "NONE" }` are DIFFERENT and the distinction is the
+ * whole point:
+ *   - `null`      → this post may not have a public link at all (no video, no
+ *                   brand, or a party has auto-feedback off). Render nothing.
+ *   - `"NONE"`    → it may, and simply has not been shared yet.
+ *
+ * Collapsing the two would either advertise a link on posts that can never
+ * have one, or hide the affordance on posts that should offer it.
+ */
+export function buildReviewLinkSurface(
+  post: ReviewLinkSurfaceInput,
+  now: Date = new Date(),
+): ReviewLinkSurface | null {
+  // Eligibility is the gate's answer, never a local copy of it. This also
+  // covers "has a video in Ripple": the gate refuses a null `videoId`, which
+  // is the single column both the direct upload and every Drive path write.
+  const eligible = publicReviewLinkAllowed({
+    videoId: post.videoId,
+    campaign: post.campaign,
+    autoFeedbackOverride: post.autoFeedbackOverride,
+    creatorAutoFeedbackEnabled: post.creatorAutoFeedbackEnabled,
+    brandAutoFeedbackEnabled: post.brandAutoFeedbackEnabled,
+  });
+  if (!eligible) return null;
+
+  const state = resolveReviewLinkState(post, now);
+  const active = state === "ACTIVE";
+
+  return {
+    state,
+    // Non-null IFF active — the single chokepoint that keeps a dead token off
+    // the wire and an uncopyable link uncopyable.
+    url: active ? buildReviewLinkUrl(post.reviewPublicId!) : null,
+    expiresAt: active ? post.reviewLinkExpiresAt!.toISOString() : null,
+  };
+}
+
+/**
+ * The raw link columns, for stripping from a `{ ...post }` response spread.
+ *
+ * Both feeding routes serialize the post row wholesale, which means the RAW
+ * `reviewPublicId` rides along into JSON today. Once the derived
+ * `reviewLink` exists there is no reason to also ship the bare token: the
+ * client needs a URL it can copy, not a credential it must assemble. Spread
+ * this after `...post` to blank them (JSON drops `undefined`).
+ */
+export const REVIEW_LINK_RAW_COLUMNS = {
+  reviewPublicId: undefined,
+  reviewLinkCreatedAt: undefined,
+  reviewLinkExpiresAt: undefined,
+  reviewLinkRevokedAt: undefined,
+} as const;

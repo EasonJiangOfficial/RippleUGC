@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
@@ -118,6 +119,9 @@ interface Post {
   createdAt: string;
   video: { id?: string; filename: string; thumbnailUrl?: string };
   targets: PostTarget[];
+  /** Server-derived brand-reviewer share link; null when not eligible.
+   *  Optional so older cached payloads still typecheck. */
+  reviewLink?: ReviewLinkSurface | null;
 }
 
 interface ConnectedAccount {
@@ -2952,6 +2956,7 @@ export default function CampaignDetailPage() {
                         status={post.status}
                         video={post.video}
                         targets={post.targets}
+                        reviewLink={post.reviewLink}
                       />
                     </motion.div>
                   ))
