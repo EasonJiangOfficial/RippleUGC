@@ -244,6 +244,8 @@ interface PayRow {
   providerEnvironment?: string | null;
   wiseEligibleAtClose?: boolean;
   createdAt?: Date;
+  /** When the row was claimed SENT — the age basis for the 6h stuck alert. */
+  sentAt?: Date | null;
 }
 
 function seedPayment(p: PayRow) {
@@ -259,6 +261,7 @@ function seedPayment(p: PayRow) {
     confirmedAt: null,
     failureReason: null,
     createdAt: p.createdAt ?? ago(6 * HOUR),
+    sentAt: p.sentAt ?? null,
   });
 }
 
@@ -388,6 +391,64 @@ describe("track-payouts terminal classification", () => {
     H.getStatus.mockResolvedValue({ status: "some_unknown_state_wise_invented" });
     await runWiseTrackPayoutsSweeps({ now: NOW });
     expect(H.store.payments.get("p1")!.status).toBe("SENT");
+  });
+});
+
+// ─── 2b. The created-but-UNFUNDED case: 6h stuck alert ───────────────────────
+// A transfer created but never FUNDED (the emergency stop flipping OFF between
+// create and fund, or an AMBIGUOUS fund outcome) is reported by Wise as
+// `incoming_payment_waiting` — a KNOWN non-terminal state that maps back to SENT
+// forever — and emits NO webhook. Nothing can resolve it automatically, so this
+// alert is the only operator signal that exists for it.
+describe("track-payouts stuck-nonterminal (created-but-unfunded) alert", () => {
+  it("alerts for MANUAL reconciliation when a row sits non-terminal past 6h", async () => {
+    seedPayment({ id: "p1", sentAt: ago(7 * HOUR) });
+    H.getStatus.mockResolvedValue({ status: "incoming_payment_waiting" });
+
+    const r = await runWiseTrackPayoutsSweeps({ now: NOW });
+
+    expect(r.sentConfirm.stuckAlerted).toEqual(["p1"]);
+    const a = alertsEntityType("wise-payment-stuck");
+    expect(a).toHaveLength(1);
+    expect(a[0].code).toBe("WISE_BATCH_SENT_STUCK_NONTERMINAL");
+    expect(a[0].entityId).toBe("p1");
+    expect(a[0].severity).toBe("ERROR");
+    // The operator must be told this needs hands — no backstop will fix it.
+    expect(String(a[0].message)).toContain("MANUAL RECONCILIATION REQUIRED");
+    // Alert-only: the money state is never guessed.
+    expect(H.store.payments.get("p1")!.status).toBe("SENT");
+  });
+
+  it("does NOT alert before the 6h threshold", async () => {
+    seedPayment({ id: "p1", sentAt: ago(5 * HOUR) });
+    H.getStatus.mockResolvedValue({ status: "incoming_payment_waiting" });
+
+    const r = await runWiseTrackPayoutsSweeps({ now: NOW });
+
+    expect(r.sentConfirm.stuckAlerted).toEqual([]);
+    expect(alertsEntityType("wise-payment-stuck")).toHaveLength(0);
+    expect(H.store.payments.get("p1")!.status).toBe("SENT");
+  });
+
+  it("falls back to createdAt when sentAt was never stamped", async () => {
+    seedPayment({ id: "p1", sentAt: null, createdAt: ago(9 * HOUR) });
+    H.getStatus.mockResolvedValue({ status: "processing" });
+
+    const r = await runWiseTrackPayoutsSweeps({ now: NOW });
+
+    expect(r.sentConfirm.stuckAlerted).toEqual(["p1"]);
+  });
+
+  it("never alerts a row that reaches a TERMINAL state — it is settled instead", async () => {
+    seedPayment({ id: "p1", sentAt: ago(30 * HOUR) });
+    H.getStatus.mockResolvedValue({ status: "outgoing_payment_sent" });
+
+    const r = await runWiseTrackPayoutsSweeps({ now: NOW });
+
+    expect(r.sentConfirm.confirmed).toEqual(["p1"]);
+    expect(r.sentConfirm.stuckAlerted).toEqual([]);
+    expect(alertsEntityType("wise-payment-stuck")).toHaveLength(0);
+    expect(H.store.payments.get("p1")!.status).toBe("CONFIRMED");
   });
 });
 

@@ -59,7 +59,18 @@ export interface RosterCycleOption {
   campaign: { name?: string };
 }
 
-type RosterPayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
+/**
+ * Mirrors `PayoutStatus` in lib/payout-status.ts. `PROCESSING` is a payout whose
+ * provider transfer was created but whose funding was never confirmed — it is NOT
+ * paid and its amount is still counted in the cycle's total owed.
+ */
+type RosterPayoutStatus =
+  | "PAID"
+  | "PROCESSING"
+  | "PENDING"
+  | "APPROVED"
+  | "FAILED"
+  | "UNPAID";
 
 /**
  * Stripe Connect payout-pipeline chip status (lib/stripe/payout-roster-status).
@@ -252,6 +263,9 @@ function refreshOutcomeLine(o: RefreshOutcome): {
 function payoutBadge(status: RosterPayoutStatus) {
   const map: Record<RosterPayoutStatus, { variant: BadgeProps["variant"]; label: string }> = {
     PAID: { variant: "success", label: "Paid" },
+    // Transfer created, funding NOT confirmed — money may not have moved, so this
+    // is deliberately not a success badge and the amount stays in "total owed".
+    PROCESSING: { variant: "warning", label: "Processing" },
     PENDING: { variant: "warning", label: "Pending" },
     APPROVED: { variant: "default", label: "Approved" },
     FAILED: { variant: "error", label: "Failed" },

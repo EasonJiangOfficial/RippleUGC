@@ -31,6 +31,9 @@ const mockPrisma = vi.hoisted(() => {
       updateMany: paymentUpdateMany,
     },
     creatorPayoutInfo: { findUnique: vi.fn() },
+    // The haltedBeforeFund branch stamps the row's provider transaction
+    // HALTED_BEFORE_FUND directly (a single atomic upsert, no surrounding tx).
+    paymentTransaction: { upsert: vi.fn() },
     // Consumed by the Connect double-pay guard (isConnectManagedPayout).
     payoutTransfer: { findUnique: vi.fn() },
     // Consumed by the community gating guard (blockIfCommunityOrg). Default to
@@ -526,6 +529,44 @@ describe("POST /api/brand/payments/[id]/payout/wise", () => {
     expect(mockRecordAlert).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "WARN", entityId: "pay-1" }),
     );
+  });
+
+  it("C1: haltedBeforeFund stamps HALTED_BEFORE_FUND so the row can never read as PAID", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      haltedBeforeFund: true,
+      transferId: 7001,
+      providerEnvironment: "LIVE",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    expect(res.status).toBe(202);
+
+    // Leaving the hook's "CREATED" here would be indistinguishable from the escrow
+    // lane's TERMINAL success marker, and lib/payout-status.ts would show the brand
+    // "Paid" — with the amount dropped from total owed — for a transfer that exists
+    // at Wise UNFUNDED. The explicit marker is what makes it read PROCESSING.
+    expect(mockPrisma.paymentTransaction.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { paymentId: "pay-1" },
+        create: expect.objectContaining({
+          providerStatus: "HALTED_BEFORE_FUND",
+          providerPayoutId: "7001",
+        }),
+        update: expect.objectContaining({
+          providerStatus: "HALTED_BEFORE_FUND",
+          providerPayoutId: "7001",
+        }),
+      }),
+    );
+    // The operator alert must say plainly that nothing will resolve this on its own.
+    const alert = mockRecordAlert.mock.calls.find(
+      (c) => (c[0] as { entityId?: string }).entityId === "pay-1",
+    )?.[0] as { message: string } | undefined;
+    expect(alert?.message).toContain("MANUAL RECONCILIATION REQUIRED");
   });
 
   it("settle claim takes the campaign boundary lock (panel C3) keyed on the cycle's campaignId", async () => {

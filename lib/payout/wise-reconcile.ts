@@ -16,6 +16,9 @@
  *   - when a poll returns null / a malformed id / an env-mismatch past a durable
  *     consecutive-visit THRESHOLD, emit exactly one deduped, cause-classified alert —
  *     a stranded row is never silent.
+ *   - alert (never mutate) on a row still in a KNOWN non-terminal state more than 6h
+ *     after send — the created-but-UNFUNDED case, which emits no webhook and polls
+ *     back non-terminal forever, so MANUAL reconciliation is the only resolution.
  *   - release the durable per-brand COMMITTED `WiseSpendReservation` hold once (and ONLY
  *     once) every covered row of a cycle/payment is terminal — fail-closed on partial
  *     coverage.
@@ -62,6 +65,20 @@ const DEFAULT_BUDGET = 200;
 /** Consecutive sweep visits a poll must fail before a poll-failure alert fires. */
 const POLL_MISS_THRESHOLD = 3;
 /**
+ * How long a SENT row may sit in a KNOWN non-terminal Wise state before the sweep
+ * alerts an operator (the "6h stuck alert" the batch + manual lanes' comments cite).
+ *
+ * This is the ONLY signal for a created-but-UNFUNDED transfer. Both Wise lanes
+ * deliberately leave such a row SENT (the emergency stop flipped OFF between create
+ * and fund, or an AMBIGUOUS fund outcome) because guessing FAILED could double-send.
+ * Wise reports an unfunded transfer as `incoming_payment_waiting`, which
+ * `mapWiseStateToPaymentStatus` maps back to non-terminal SENT — so the confirm sweep
+ * no-ops on it forever, no webhook is ever emitted, and without this alert the row
+ * sits unpaid with NO operator signal until Wise expires it days later. Alert-only:
+ * the money state must never be guessed (no auto-fund, no auto-cancel).
+ */
+const STUCK_NONTERMINAL_MS = 6 * 60 * 60 * 1000;
+/**
  * Grace before a still-undispatched / id-less row is flagged a strand, so the strand
  * sweep never races the close→dispatch outbox on a freshly-closed cycle (spec 3.2).
  */
@@ -87,7 +104,15 @@ export interface CursorSweepOutcome {
 }
 
 export interface TrackSweepResult {
-  sentConfirm: CursorSweepOutcome & { confirmed: string[]; failed: string[] };
+  sentConfirm: CursorSweepOutcome & {
+    confirmed: string[];
+    failed: string[];
+    /**
+     * Rows still in a KNOWN non-terminal Wise state past {@link STUCK_NONTERMINAL_MS}
+     * — the created-but-unfunded case. Alerted for MANUAL reconciliation, never mutated.
+     */
+    stuckAlerted: string[];
+  };
   reversalBackstop: CursorSweepOutcome & { reversedAlerted: string[] };
 }
 
@@ -362,6 +387,8 @@ interface SentRow {
   payCycleId: string | null;
   providerPayoutId: string | null;
   providerEnvironment: string | null;
+  /** When the row was claimed SENT; the age basis for the stuck alert. */
+  sentAt: Date | null;
   createdAt: Date;
 }
 
@@ -379,6 +406,8 @@ export async function runWiseTrackPayoutsSweeps(
 
   const confirmed: string[] = [];
   const failed: string[] = [];
+  /** Rows alerted as stuck non-terminal past {@link STUCK_NONTERMINAL_MS}. */
+  const stuckAlerted: string[] = [];
 
   const paymentSelect = {
     id: true,
@@ -386,6 +415,7 @@ export async function runWiseTrackPayoutsSweeps(
     payCycleId: true,
     providerPayoutId: true,
     providerEnvironment: true,
+    sentAt: true,
     createdAt: true,
   } as const;
 
@@ -454,6 +484,23 @@ export async function runWiseTrackPayoutsSweeps(
       // UNKNOWN/unmapped state is a malformed poll → count it toward the threshold.
       if (mapped === "SENT") {
         await clearPollMiss(row.id);
+        // The created-but-UNFUNDED case: a valid, KNOWN non-terminal answer that will
+        // never advance on its own. Past the threshold this is the only operator signal
+        // that exists for it — alert-only, never a status guess. recordAlert dedups per
+        // (code, entityType, entityId), so the hourly ticks collapse to one incident.
+        const sentAge = now.getTime() - (row.sentAt ?? row.createdAt).getTime();
+        if (sentAge > STUCK_NONTERMINAL_MS) {
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
+            code: ALERT_CODES.WISE_BATCH_SENT_STUCK_NONTERMINAL,
+            entityType: "wise-payment-stuck",
+            entityId: row.id,
+            message: `SENT Wise payment ${row.id} (transfer ${transferId}) is STILL in non-terminal Wise state "${polled.status}" more than 6h after send. A transfer created but never FUNDED reports exactly this forever and emits no webhook, so no automatic backstop can resolve it. MANUAL RECONCILIATION REQUIRED: fund/re-drive or cancel transfer ${transferId} in Wise. Alert-only — the row is left SENT (never guessed) and reads PROCESSING to the brand with its amount still owed.`,
+            context: { transferId, state: polled.status },
+          });
+          stuckAlerted.push(row.id);
+        }
       } else {
         await handlePollMiss(row.id, "null", rawId);
       }
@@ -504,7 +551,7 @@ export async function runWiseTrackPayoutsSweeps(
   );
 
   return {
-    sentConfirm: { ...sentConfirm, confirmed, failed },
+    sentConfirm: { ...sentConfirm, confirmed, failed, stuckAlerted },
     reversalBackstop: { ...reversalBackstop, reversedAlerted },
   };
 }

@@ -394,12 +394,38 @@ export async function POST(
     // the claim left the row SENT. Leave it SENT for reconciliation (NEVER guess FAILED —
     // distinct from an AMBIGUOUS network failure), do NOT notify the creator (money
     // unconfirmed), and surface a 202 so the operator can retry once the stop is lifted.
+    //
+    // The row's PaymentTransaction is stamped HALTED_BEFORE_FUND (matching the batch lane,
+    // lib/payout/wise-batch.ts) rather than being left at the onTransferCreated hook's
+    // "CREATED". That distinction is load-bearing: "CREATED" is ALSO the escrow lane's
+    // terminal success marker, so leaving it here made "created but never funded"
+    // indistinguishable from "sent successfully" and the brand was shown PAID — with the
+    // amount removed from total owed — for money that never moved. lib/payout-status.ts
+    // reads this marker to render PROCESSING and keep the amount owed.
     if (result.haltedBeforeFund && result.transferId != null) {
+      const haltedTransferId = String(result.transferId);
+      await prisma.paymentTransaction.upsert({
+        where: { paymentId: payment.id },
+        create: {
+          paymentId: payment.id,
+          provider: "WISE",
+          providerPayoutId: haltedTransferId,
+          providerStatus: "HALTED_BEFORE_FUND",
+          ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+          responsePayload: { error: failureReason } as unknown as object,
+        },
+        update: {
+          providerPayoutId: haltedTransferId,
+          providerStatus: "HALTED_BEFORE_FUND",
+          ...(sendEnvironment ? { providerEnvironment: sendEnvironment } : {}),
+          responsePayload: { error: failureReason } as unknown as object,
+        },
+      });
       await recordAlert({
         severity: "WARN",
         source: ALERT_SOURCES.API_BRAND_WISE_PAYOUT,
         code: ALERT_CODES.WISE_FUND_INDETERMINATE,
-        message: `Payment ${payment.id}: manual Wise payout HALTED before funding — the wiseAllSendsEnabled emergency stop was OFF at the fund gate. Transfer ${result.transferId} was created and left SENT for reconciliation; creator NOT notified (money unconfirmed). Lift the stop and retry.`,
+        message: `Payment ${payment.id}: manual Wise payout HALTED before funding — the wiseAllSendsEnabled emergency stop was OFF at the fund gate. Transfer ${result.transferId} exists at Wise UNFUNDED and the row is left SENT; creator NOT notified (money unconfirmed). MANUAL RECONCILIATION REQUIRED: an unfunded transfer emits no webhook and Wise reports it as non-terminal indefinitely, so nothing will resolve this row on its own — fund/re-drive or cancel transfer ${result.transferId} in Wise. Do NOT blind-retry (the id is live).`,
         entityType: "payment",
         entityId: payment.id,
         context: {
@@ -425,8 +451,16 @@ export async function POST(
 
     // Codex G3(F4): AMBIGUOUS funding AFTER the transfer was created — outcome
     // unknown. LEAVE the row SENT (the claim set it; the pre-fund hook persisted the
-    // id) so the hourly track backstop + the 6h stuck alert reconcile it. Never guess
-    // FAILED; never notify the creator (money unconfirmed).
+    // id). Never guess FAILED; never notify the creator (money unconfirmed).
+    //
+    // The hourly track sweep (lib/payout/wise-reconcile.ts, wired at
+    // worker/index.ts's "track-payouts" tick) polls this row and settles it to
+    // CONFIRMED/FAILED once Wise reaches a terminal state. It CANNOT resolve a
+    // transfer that was never funded: Wise reports that as `incoming_payment_waiting`,
+    // which maps back to non-terminal SENT forever. For that case the sweep's stuck
+    // alert fires past the 6h threshold and an operator must reconcile by hand. Until
+    // then the row reads PROCESSING to the brand and stays in total owed
+    // (lib/payout-status.ts) — it is never shown as PAID.
     if (result.fundingOutcome === "AMBIGUOUS" && result.transferId != null) {
       const transferIdStr = String(result.transferId);
       await prisma.$transaction(async (db) => {
@@ -459,7 +493,7 @@ export async function POST(
         severity: "ERROR",
         source: ALERT_SOURCES.API_BRAND_WISE_PAYOUT,
         code: ALERT_CODES.WISE_FUND_INDETERMINATE,
-        message: `Payment ${payment.id}: manual Wise payout funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT for reconciliation — the track backstop + 6h stuck alert resolve it. Creator NOT notified (money unconfirmed).`,
+        message: `Payment ${payment.id}: manual Wise payout funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT (never guessed FAILED) — the hourly track sweep settles it if Wise reaches a terminal state. If the transfer was never funded Wise reports it non-terminal indefinitely and the sweep CANNOT resolve it: MANUAL RECONCILIATION REQUIRED — check transfer ${transferIdStr} in Wise and fund or cancel it. Creator NOT notified (money unconfirmed).`,
         entityType: "payment",
         entityId: payment.id,
         context: {

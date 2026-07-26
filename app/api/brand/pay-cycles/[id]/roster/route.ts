@@ -276,7 +276,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
     }),
     prisma.payment.findMany({
       where: { payCycleId, brandId: brandId! },
-      select: { creatorId: true, status: true },
+      select: {
+        creatorId: true,
+        status: true,
+        // The provider transaction's funding marker — a Wise row left SENT with its
+        // funding NEVER confirmed reads as PROCESSING, not PAID. Selected here so
+        // this roster and the pay-cycles list derive "paid" from the SAME inputs
+        // (lib/payout-status.ts).
+        transaction: { select: { providerStatus: true } },
+      },
     }),
     // View-freshness watermark per in-lens account: the MAX viewsSyncedAt and
     // MAX updatedAt of that account's PlatformPosts. Grouped by account (Prisma
@@ -329,6 +337,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const entryByCreator = new Map(entries.map((e) => [e.creatorId, e]));
   const paymentStatusByCreator = new Map(
     payments.map((p) => [p.creatorId, p.status]),
+  );
+  const providerStatusByCreator = new Map(
+    payments.map((p) => [p.creatorId, p.transaction?.providerStatus ?? null]),
   );
 
   // Stripe Connect payout-pipeline chip — gated. When the flag is off we make
@@ -435,7 +446,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       name: m.creator.name,
       image: resolvedImages[i],
       accounts: accountsByCreator.get(m.creatorId) ?? [],
-      payoutStatus: toPayoutStatus(paymentStatusByCreator.get(m.creatorId)),
+      payoutStatus: toPayoutStatus(
+        paymentStatusByCreator.get(m.creatorId),
+        providerStatusByCreator.get(m.creatorId),
+      ),
       hasEntry: entry !== undefined,
       viewsSyncedAt: fresh ? fresh.toISOString() : null,
       ...(connectByCreator

@@ -292,8 +292,16 @@ async function payOneCreator(
     // INDETERMINATE (a network error/timeout/5xx after create). We do NOT know
     // whether Wise moved the money, so we must NOT guess FAILED. The row is already
     // SENT (the claim set it) with the transferId persisted by the pre-fund
-    // onTransferCreated hook — LEAVE it SENT so the hourly track backstop + the 6h
-    // stuck alert reconcile it. Alert-only; never notify the creator (unconfirmed).
+    // onTransferCreated hook — LEAVE it SENT. Alert-only; never notify the creator
+    // (unconfirmed).
+    //
+    // The hourly track sweep (lib/payout/wise-reconcile.ts, wired at worker/index.ts's
+    // "track-payouts" tick) polls the row and settles it once Wise reaches a terminal
+    // state. It CANNOT resolve a transfer that was never funded — Wise reports that as
+    // `incoming_payment_waiting`, which maps back to non-terminal SENT forever — so the
+    // sweep's stuck alert fires past the 6h threshold and an operator reconciles by
+    // hand. Meanwhile the row reads PROCESSING to the brand and stays in total owed
+    // (lib/payout-status.ts, via the FUNDING_INDETERMINATE marker below).
     if (result.fundingOutcome === "AMBIGUOUS" && result.transferId != null) {
       const transferIdStr = String(result.transferId);
       await prisma.$transaction(async (db) => {
@@ -329,7 +337,7 @@ async function payOneCreator(
         severity: "ERROR",
         source: ALERT_SOURCES.WISE_BATCH_PAYOUTS,
         code: ALERT_CODES.WISE_FUND_INDETERMINATE,
-        message: `Payment ${e.paymentId}: Wise funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT for reconciliation. No creator notification sent (money unconfirmed).`,
+        message: `Payment ${e.paymentId}: Wise funding outcome INDETERMINATE (${failureReason}) after transfer ${transferIdStr} was created. Left SENT (never guessed FAILED) — the hourly track sweep settles it if Wise reaches a terminal state. If the transfer was never funded Wise reports it non-terminal indefinitely and the sweep CANNOT resolve it: MANUAL RECONCILIATION REQUIRED — check transfer ${transferIdStr} in Wise and fund or cancel it. No creator notification sent (money unconfirmed).`,
         entityType: "payment",
         entityId: e.paymentId,
         context: {
