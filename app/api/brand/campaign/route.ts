@@ -40,6 +40,8 @@ const PAY_KEYS = [
   "viewFreezeDays",
   "retainerEnabled",
   "retainerAmount",
+  "flatRateEnabled",
+  "flatRateAmount",
   // Pay stack 3: cycle payout maturity window — post-close top-up eligibility
   // is a pay term same as the freeze/aggregation settings above.
   "cyclePayoutMode",
@@ -103,6 +105,12 @@ const patchSchema = z.object({
   // every active roster member (zero-post creators included; no proration).
   retainerEnabled: z.boolean().optional(),
   retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  // One-time flat rate — a SINGLE payment per creator per campaign. Once-only
+  // is enforced by CampaignFlatRateClaim at close, never by this config, so
+  // raising the amount or re-arming the lane cannot re-pay an already-paid
+  // creator.
+  flatRateEnabled: z.boolean().optional(),
+  flatRateAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY", "DAYS_OF_MONTH"])
     .nullable()
@@ -275,6 +283,10 @@ export async function PATCH(req: NextRequest) {
     updateData.retainerEnabled = data.retainerEnabled;
   if (data.retainerAmount !== undefined)
     updateData.retainerAmount = data.retainerAmount;
+  if (data.flatRateEnabled !== undefined)
+    updateData.flatRateEnabled = data.flatRateEnabled;
+  if (data.flatRateAmount !== undefined)
+    updateData.flatRateAmount = data.flatRateAmount;
   // Pay stack 3: cycle payout maturity window.
   if (data.cyclePayoutMode !== undefined)
     updateData.cyclePayoutMode = data.cyclePayoutMode;
@@ -432,6 +444,13 @@ export async function PATCH(req: NextRequest) {
     "viewFreezeDays",
     "retainerEnabled",
     "retainerAmount",
+    // One-time flat rate — same replica-propagation rationale as the retainer
+    // above. The pay-cycle engine reads it from the brand's MASTER campaign
+    // and the CampaignFlatRateClaim rows are keyed by that master's id, so
+    // propagating the config to replicas is display parity only; it can never
+    // mint a second claim.
+    "flatRateEnabled",
+    "flatRateAmount",
     // Pay stack 3: same rationale as viewFreezeDays above — the pay-cycle
     // engine reads this from the brand's master campaign, but a stale
     // replica copy would misinform any future creator-side surface.

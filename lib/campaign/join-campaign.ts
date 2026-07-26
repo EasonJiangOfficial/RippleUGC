@@ -151,6 +151,10 @@ export async function joinBrandCampaign({
         viewFreezeDays: master.viewFreezeDays,
         retainerEnabled: master.retainerEnabled,
         retainerAmount: master.retainerAmount,
+        // One-time flat rate — brand-controlled, same replica-copy rationale
+        // as the retainer above.
+        flatRateEnabled: master.flatRateEnabled,
+        flatRateAmount: master.flatRateAmount,
         // Non-pay DEFAULTS also seed a NEW joiner (owner 2026-07-02): the
         // campaign's default hashtags, daily video limit, and logo. This
         // object is only ever spread on create / FIRST link (the alreadyLinked
