@@ -192,12 +192,9 @@ async function patchHandler(
     // completion prerequisite), so attaching/retargeting a module must leave
     // any existing lesson links untouched. Only an explicit `lessonIds: []`
     // in THIS SAME patch clears them (via `lessonLinksToRemove` below).
-    // `lessonId` (the deprecated scalar) is still nulled defensively even
-    // though it's already null by construction — never read, never written
-    // elsewhere.
-    ...(scalarPatch.moduleId != null
-      ? { kind: "MODULE" as const, lessonId: null }
-      : {}),
+    // The deprecated `lessonId` scalar column was dropped (#71 PR 1/2) — there
+    // is nothing left to null defensively here.
+    ...(scalarPatch.moduleId != null ? { kind: "MODULE" as const } : {}),
   };
   // Recanonicalize the start whenever either end of the window moved — a single
   // day stores null, and moving the deadline can collapse a range to one day.

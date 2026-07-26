@@ -104,8 +104,9 @@ describe("POST /roadmap/steps — a LESSON step may require MANY lessons", () =>
     });
     // Nested create ⇒ the step and its requirements land atomically. A step
     // that committed without its links would silently become a manually-
-    // checkable zero-lesson step.
-    expect(data.lessonId).toBeNull();
+    // checkable zero-lesson step. (The deprecated `RoadmapStep.lessonId`
+    // scalar this join table superseded has been dropped — #71 PR 1/2 — so
+    // there is no longer a scalar column to assert null on.)
     // A step can be born ALREADY SATISFIED when members finished these lessons
     // before the leader built the roadmap — recompute or it strands at "3 of 3"
     // with completedAt null forever.
@@ -275,7 +276,6 @@ describe("PATCH /roadmap/steps/[id] — full-replace of the required lessons", (
     expect(mocks.prisma.roadmapStep.update.mock.calls[0][0].data).toMatchObject({
       kind: "MODULE",
       moduleId: "mod-1",
-      lessonId: null,
     });
     expect(mocks.prisma.roadmapStepLesson.upsert).toHaveBeenCalledWith({
       where: { stepId_lessonId: { stepId: STEP_ID, lessonId: "l1" } },

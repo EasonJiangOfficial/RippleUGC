@@ -130,7 +130,10 @@ describe("POST /roadmap/steps — MODULE step create", () => {
     const arg = prismaMock.roadmapStep.create.mock.calls[0][0];
     expect(arg.data.kind).toBe("MODULE");
     expect(arg.data.moduleId).toBe("mod-1");
-    expect(arg.data.lessonId).toBeNull(); // XOR — a module step never links a lesson
+    // XOR — a module step never links a lesson. The deprecated `lessonId`
+    // scalar this used to also assert null on has been DROPPED (#71 PR 1/2),
+    // so there's no column left to write or check.
+    expect(arg.data.lessons).toBeUndefined();
   });
 
   it("rejects a module from ANOTHER org with 404 (IDOR) and never writes", async () => {
@@ -163,10 +166,9 @@ describe("POST /roadmap/steps — MODULE step create", () => {
     );
     expect(res.status).toBe(201);
     const arg = prismaMock.roadmapStep.create.mock.calls[0][0];
-    // The link is now a nested RoadmapStepLesson create, NOT the scalar column:
-    // `lessonId` is deprecated and deliberately left null so the app only ever
-    // reads the join table (the column survives purely for rollback safety).
-    expect(arg.data.lessonId).toBeNull();
+    // The link is a nested RoadmapStepLesson create — the deprecated scalar
+    // `lessonId` column this superseded has been DROPPED (#71 PR 1/2), so the
+    // app has nothing left to write there; the join table is the only link.
     expect(arg.data.lessons).toEqual({ create: [{ lessonId: "les-1", sortOrder: 0 }] });
     expect(arg.data.moduleId).toBeNull();
     expect(findOwnedModuleMock).not.toHaveBeenCalled();
@@ -177,7 +179,7 @@ describe("POST /roadmap/steps — MODULE step create", () => {
     const res = await createStep(jsonReq({ kind: "TODO", title: "Post a video", dueDayOffset: 1 }));
     expect(res.status).toBe(201);
     const arg = prismaMock.roadmapStep.create.mock.calls[0][0];
-    expect(arg.data.lessonId).toBeNull();
+    expect(arg.data.lessons).toBeUndefined();
     expect(arg.data.moduleId).toBeNull();
   });
 
@@ -354,7 +356,7 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
         week: 1,
         dueDayOffset: 2,
         startDayOffset: null,
-        lesson: null, lessons: [],
+        lessons: [],
         module: stepModule,
         progress: [],
         fields: [],
@@ -418,7 +420,6 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
         week: 1,
         dueDayOffset: 2,
         startDayOffset: null,
-        lesson: null,
         lessons: [
           {
             lesson: {
