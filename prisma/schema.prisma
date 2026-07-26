@@ -5104,8 +5104,6 @@ model Lesson {
   createdAt   DateTime          @default(now())
   module      CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   progress    LessonProgress[]
-  // DEPRECATED back-relation for the retired RoadmapStep.lessonId column.
-  roadmapSteps RoadmapStep[]
   // Roadmap steps that require this lesson, through the join table. Deleting a
   // lesson cascades the JOIN ROW away and leaves the step itself intact.
   roadmapStepLinks RoadmapStepLesson[]
@@ -5202,18 +5200,6 @@ model RoadmapStep {
   // a per-step "tell the team when this milestone is done". Default off, so the
   // existing instant-completion behaviour is unchanged for unflagged steps.
   notifyTeamOnComplete Boolean        @default(false)
-  // DEPRECATED — DO NOT READ, DO NOT WRITE (owner 2026-07-24).
-  //
-  // Superseded by the `lessons` join below: a LESSON step may now require
-  // MULTIPLE lessons, which a single scalar FK cannot express. The 2026-07-24
-  // migration BACKFILLS every non-null value here into RoadmapStepLesson, and
-  // the app reads only the join table from that point on.
-  //
-  // Kept (not dropped) for the same reason as Lesson.contentType: a Vercel
-  // rollback runs code that still SELECTs `lessonId`, and a missing column
-  // would 500 the roadmap for every member. Drop it in a follow-up PR.
-  lessonId     String?
-  lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   // set when kind = MODULE — attaches a WHOLE course module (a group of lessons).
   //
   // RELAXED 2026-07-25 (owner, #79): it USED to be "a step links lessons OR a
@@ -5266,7 +5252,6 @@ model RoadmapStep {
   fields       RoadmapStepField[]
 
   @@index([roadmapId])
-  @@index([lessonId])
   @@index([moduleId])
 }
 
