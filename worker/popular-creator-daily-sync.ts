@@ -56,6 +56,7 @@ import {
   POPULAR_OR_LINKED_SELECTION_WHERE,
 } from "@/lib/popular-creator-sync";
 import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
+import { reconcileAutoPopularity } from "@/lib/inspiration/auto-popularity-reconcile";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
@@ -113,6 +114,13 @@ async function runDailySync(
    * run, which skips the reconciler entirely (see below).
    */
   reconciledCreated: number;
+  /**
+   * Rows the DB-only popularity reconcile flipped isPopular false → true this
+   * tick (owner ruling 2026-07-26 — external creators auto-promote at the
+   * same >=10k bar). 0 on a scoped (admin single-creator) run, which skips
+   * the reconcile entirely.
+   */
+  autoPromoted: number;
 }> {
   if (!ENABLED) {
     console.log(
@@ -126,6 +134,7 @@ async function runDailySync(
       errors: 0,
       deferred: 0,
       reconciledCreated: 0,
+      autoPromoted: 0,
     };
   }
 
@@ -159,6 +168,46 @@ async function runDailySync(
       const msg = err instanceof Error ? err.message : String(err);
       console.error(
         `[popular-creator-daily-sync] connected-account reconcile failed (tick continues): ${msg}`,
+      );
+    }
+  }
+
+  // DB-only popularity reconcile (owner ruling 2026-07-26). Runs AFTER the
+  // connected-account reconciler (so rows it just created are included) and
+  // BEFORE the selection query below (so anything promoted here joins the
+  // isPopular arm of POPULAR_OR_LINKED_SELECTION_WHERE in this very tick,
+  // exactly like the reconciler's own ordering rationale above).
+  //
+  // This is what actually promotes the admin-curated "External creators"
+  // corpus. Fixing deriveAutoIsPopular's `source !== "PLATFORM"` bail alone
+  // could not: the derivation only ever runs as a side effect of a scrape,
+  // and a not-popular, not-campaign-linked ADMIN row is in NONE of the three
+  // selection arms below — only the capped hourly stray rotation would ever
+  // reach it, days later, at the cost of a paid scrape per creator to
+  // rediscover view counts already in our own database. It also self-heals
+  // the `maxVideoViews` drift that worker/popular-creator-metric-refresh.ts
+  // leaves behind. Costs zero external API calls — see
+  // lib/inspiration/auto-popularity-reconcile.ts.
+  //
+  // Skipped on a scoped (admin single-creator) run for the same reason the
+  // connected-account reconciler is: a whole-corpus sweep on a manual
+  // one-creator re-scrape trigger is pure waste, and that creator's own
+  // derivation is recomputed by syncCreator below anyway. Best-effort — a
+  // reconcile hiccup must never block the scrape tick that follows it.
+  let autoPromoted = 0;
+  if (!scopedCreatorId) {
+    try {
+      const popularity = await reconcileAutoPopularity();
+      autoPromoted = popularity.promoted;
+      console.log(
+        `[popular-creator-daily-sync] popularity reconcile: scanned=${popularity.scanned} ` +
+          `updated=${popularity.updated} views_corrected=${popularity.viewsCorrected} ` +
+          `promoted=${popularity.promoted} demoted=${popularity.demoted}`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[popular-creator-daily-sync] popularity reconcile failed (tick continues): ${msg}`,
       );
     }
   }
@@ -218,6 +267,7 @@ async function runDailySync(
       errors: 0,
       deferred: 0,
       reconciledCreated,
+      autoPromoted,
     };
   }
 
@@ -349,7 +399,7 @@ async function runDailySync(
   }
 
   console.log(
-    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} retired_videos=${retiredVideos} errors=${errors} deferred=${deferred} reconciled_created=${reconciledCreated}`,
+    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} retired_videos=${retiredVideos} errors=${errors} deferred=${deferred} reconciled_created=${reconciledCreated} auto_promoted=${autoPromoted}`,
   );
 
   return {
@@ -360,6 +410,7 @@ async function runDailySync(
     errors,
     deferred,
     reconciledCreated,
+    autoPromoted,
   };
 }
 

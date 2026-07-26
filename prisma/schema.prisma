@@ -1836,23 +1836,58 @@ model PublicCreator {
   // when cleared — see recomputeAutoPopularity in lib/popular-creator-sync.ts.
   // Always true (unused) for ADMIN rows.
   autoActive Boolean @default(true)
-  // Admin override: true once an admin explicitly removes a PLATFORM-sourced
-  // row from the popular list (removeCreatorFromInspiration). The reconciler
-  // and the view-threshold auto-promotion both check this and NEVER flip
-  // isPopular back to true for this row again — the underlying corpus row
-  // (and its scraped videos) is preserved, only re-promotion is blocked.
-  // Unused for ADMIN rows (admin curation is already fully manual).
+  // Admin override (NEGATIVE arm): true once an admin explicitly removes this
+  // row from the popular list (removeCreatorFromInspiration, or
+  // setCreatorPopular with isPopular:false). The reconciler and the
+  // view-threshold auto-promotion both check this and NEVER flip isPopular
+  // back to true for this row again — the underlying corpus row (and its
+  // scraped videos) is preserved, only re-promotion is blocked.
+  //
+  // 2026-07-26: now stamped for ADMIN-sourced rows too, not just PLATFORM.
+  // It has to be: ADMIN rows are auto-promoted at the same >=10k bar as of
+  // this migration (see deriveAutoIsPopular), so without a durable exclusion
+  // stamp an admin's removal of a >=10k external creator would be silently
+  // undone by the very next popularity reconcile.
   excludedByAdmin Boolean @default(false)
+  // Admin override (POSITIVE arm) — the twin of excludedByAdmin, added
+  // 2026-07-26 for the owner's "just allow me to promote them manually"
+  // control. True once an admin explicitly promotes this row to Popular,
+  // which OVERRIDES the POPULAR_VIEW_THRESHOLD view bar entirely: a creator
+  // with 200 lifetime views stays popular for as long as this is set.
+  //
+  // Why a column and not just isPopular: isPopular is a DERIVED write —
+  // recomputeAutoPopularity rewrites it on every sync/reconcile from
+  // (views, flags). A manual promotion that lived only in isPopular would be
+  // reverted by the next tick. This column is the durable INPUT the
+  // derivation reads, so the promotion survives.
+  //
+  // Mutually exclusive with excludedByAdmin by construction: every write path
+  // that sets one clears the other (see setCreatorPopularOverride,
+  // setCreatorPopular, removeCreatorFromInspiration). The three admin-visible
+  // states are therefore: manual-promote / admin-excluded / auto (both false,
+  // the view threshold decides).
+  promotedByAdmin Boolean @default(false)
   // Denormalized MAX(PublicCreatorVideo.viewCount) for this creator,
   // maintained by lib/popular-creator-sync.ts::syncCreator after every video
-  // upsert batch. Drives two things: (1) the auto isPopular derivation for
-  // PLATFORM rows (see POPULAR_VIEW_THRESHOLD in
-  // lib/inspiration/popular-view-threshold.ts), and (2) the "most viral"
-  // sort on the popular-creators listing (both ADMIN and PLATFORM rows sort
-  // by this — see listPopularCreators). Chosen over a live aggregate in the
-  // listing query because the listing is read far more often than videos are
-  // synced, and the daily-sync worker already touches every popular
-  // creator's row once per tick regardless.
+  // upsert batch. Drives two things: (1) the auto isPopular derivation (see
+  // POPULAR_VIEW_THRESHOLD in lib/inspiration/popular-view-threshold.ts), and
+  // (2) the "most viral" sort on the popular-creators listing (both ADMIN and
+  // PLATFORM rows sort by this — see listPopularCreators). Chosen over a live
+  // aggregate in the listing query because the listing is read far more often
+  // than videos are synced, and the daily-sync worker already touches every
+  // popular creator's row once per tick regardless.
+  //
+  // KNOWN DRIFT SOURCE (fixed 2026-07-26): worker/popular-creator-metric-
+  // refresh.ts re-polls per-video view counts on its own 1,000-calls/day
+  // cadence and writes PublicCreatorVideo.viewCount WITHOUT ever recomputing
+  // this denormalized parent column. A 2026-07-26 production probe found 58
+  // of 309 creators-with-videos disagreeing with a live MAX(viewCount) —
+  // every one of them UNDERSTATED (view counts only climb), and 34 of them
+  // stored under the 10k bar while their live max was already over it. The
+  // DB-only reconcile pass (lib/inspiration/auto-popularity-reconcile.ts),
+  // which runs on the daily-sync tick, now re-derives this from a live
+  // groupBy for every creator, so metric-refresh drift self-heals daily at
+  // zero external-API cost.
   maxVideoViews Int @default(0)
 
   createdAt           DateTime  @default(now())
