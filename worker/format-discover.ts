@@ -102,10 +102,17 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
             where: { id: existingByHash.id },
             data: {
               clusterMemberCount: candidate.videoRefs.length,
+              // A re-surfaced cluster is the ONE unambiguous "this format is
+              // STILL trending" event the pipeline produces — the same
+              // membership clustered again on today's corpus. Re-stamping
+              // here is what keeps a long-lived-but-active format inside the
+              // public Week/Month windows; `discoveredAt` deliberately stays
+              // frozen at first discovery (immutable provenance).
+              lastTrendingAt: new Date(),
             },
           });
           console.log(
-            `[format-discover] skip cluster-hash dup: hash=${clusterHash.slice(0, 12)} matches existing format "${existingByHash.name}" (id=${existingByHash.id}); bumped clusterMemberCount`,
+            `[format-discover] skip cluster-hash dup: hash=${clusterHash.slice(0, 12)} matches existing format "${existingByHash.name}" (id=${existingByHash.id}); bumped clusterMemberCount + lastTrendingAt`,
           );
           continue;
         }
