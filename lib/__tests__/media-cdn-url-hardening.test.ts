@@ -228,7 +228,15 @@ const ALLOWED_ENV_READERS: ReadonlyArray<{ file: string; why: string }> = [
   },
   {
     file: "scripts/rewrite-bare-s3-urls-to-cdn.ts",
-    why: "requireCdnOrigin() validates absolute-https + non-bare-S3 and THROWS on anything else (a one-shot migration script, not a request path)",
+    why: "validateCdnOrigin() (scripts/s3-cdn-rewrite-plan.ts) validates absolute-https + dotted-host + non-bare-S3 and THROWS on anything else, including the literal \"[SENSITIVE]\". Unset is also a throw: this script WRITES, so it must never guess the target. A one-shot migration script, not a request path.",
+  },
+  {
+    file: "scripts/audit-s3-url-shapes.ts",
+    why: "read-only reporter. resolveCdnOriginOrDefault() runs the SAME validateCdnOrigin() checks, so \"[SENSITIVE]\" throws rather than becoming the origin every row is classified against; when the var is merely UNSET it falls back to MEDIA_CDN_HOST (the one canonical constant in lib/storage-url.ts), never to a pasted copy of the hostname.",
+  },
+  {
+    file: "scripts/lock-down-s3-public-read.ts",
+    why: "same validated resolver as the audit. This one matters most: the origin decides which rows count as already-migrated, and that count is the precondition gating removal of the bucket's public-read grant — a bad origin here would report a clean backlog for rows that are about to start 403ing.",
   },
 ];
 

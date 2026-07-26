@@ -4,6 +4,24 @@
  * TikTok access tokens expire after 24 hours; refresh tokens after 365 days.
  * Instagram long-lived tokens expire after 60 days and can be refreshed within that window.
  * YouTube (Google) access tokens expire after 1 hour; refresh tokens are long-lived.
+ *
+ * ## Credential preflight (the `invalid_client` class)
+ *
+ * Both the TikTok and the YouTube refresh used to read their OAuth client
+ * credentials with a non-null assertion — `process.env.GOOGLE_CLIENT_ID!` —
+ * which on a service where the var is unset puts the LITERAL STRING
+ * `"undefined"` in the request body. The provider answers `invalid_client`,
+ * which reads like a deleted OAuth client in the provider's console but is
+ * purely a missing env var on one deployment. Drive was hardened against this
+ * in #1087/#1090; these two call sites were not, so the identical bug survived
+ * here with NO preflight, NO classification, and NO alert — the refresh just
+ * failed per-account and the affected users were emailed "reconnect your
+ * account", which is the exact WRONG remediation for an operator-side fault.
+ *
+ * Every credential now goes through `requireOAuthClientCredentials`, which
+ * shares one absent/blank predicate with Drive (lib/oauth/credential-guard.ts)
+ * and throws a classified `TokenRefreshAuthError` BEFORE any network call, so
+ * `"undefined"` can never reach an outbound body from any path in this file.
  */
 import axios from "axios";
 import { addDays, addSeconds } from "date-fns";
@@ -11,6 +29,186 @@ import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
 import type { ConnectedAccount } from "@prisma/client";
 import { sendTokenExpiryEmail } from "@/lib/notifications";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import {
+  missingOAuthEnvVars,
+  readOAuthErrorCode,
+  readOAuthErrorDescription,
+  MISSING_CLIENT_CREDENTIALS,
+  OAUTH_CONFIG_FAULT_ERRORS,
+  OAUTH_GRANT_FAULT_ERROR,
+} from "@/lib/oauth/credential-guard";
+
+// ─── Credential preflight + auth-class classification ────────────────────────
+
+/** Platforms whose refresh puts an OAuth CLIENT credential on the wire. */
+export type OAuthRefreshPlatform = "TIKTOK" | "YOUTUBE";
+
+/**
+ * The client-credential env vars each refresh sends, `[id, secret]` order.
+ *
+ * Instagram is deliberately absent: its refresh (`ig_refresh_token`) rotates
+ * the user's own long-lived token and carries NO client credentials, so there
+ * is nothing for a missing env var to corrupt on that path.
+ */
+export const REFRESH_OAUTH_ENV_VARS: Record<
+  OAuthRefreshPlatform,
+  readonly [string, string]
+> = {
+  TIKTOK: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"],
+  YOUTUBE: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
+};
+
+/**
+ * An auth-class refusal of a token refresh — retrying can NEVER fix it.
+ *
+ * Two kinds with OPPOSITE remediations; collapsing them is the expensive
+ * mistake, because a CONFIG fault mass-emailed as "reconnect your account"
+ * sends every affected creator through a re-consent that fixes nothing while
+ * the real cause (an unset env var) stays untouched.
+ *
+ *   CONFIG — OUR OAuth client is wrong on THIS process: our own missing-env
+ *     preflight, or the provider answering `invalid_client` /
+ *     `unauthorized_client`. The user's stored refresh token is FINE. Fixed by
+ *     an OPERATOR setting the env vars on that service. Affects every account
+ *     on the platform, so it is CRITICAL and users must do nothing.
+ *
+ *   GRANT — THIS user's consent is dead: `invalid_grant`. Our config is fine;
+ *     the individual refresh token was revoked or expired. Fixed only by that
+ *     USER reconnecting. Affects one account.
+ *
+ * Mirrors `DriveTokenAuthError` in lib/drive/access-token.ts — same semantics,
+ * separate type because these are per-ConnectedAccount, not per-watch-folder.
+ */
+export class TokenRefreshAuthError extends Error {
+  readonly kind: "CONFIG" | "GRANT";
+  readonly platform: string;
+  /** The provider's raw `error` field, or `missing_client_credentials`. */
+  readonly providerError: string;
+
+  constructor(
+    kind: "CONFIG" | "GRANT",
+    platform: string,
+    providerError: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "TokenRefreshAuthError";
+    this.kind = kind;
+    this.platform = platform;
+    this.providerError = providerError;
+  }
+}
+
+/** True for an auth-class refusal that retrying can never fix. */
+export function isTokenRefreshAuthError(
+  err: unknown,
+): err is TokenRefreshAuthError {
+  return err instanceof TokenRefreshAuthError;
+}
+
+/**
+ * True only for the OPERATOR-fixable half. This is the predicate that decides
+ * whether a user gets a "reconnect your account" email — CONFIG failures must
+ * never generate one.
+ */
+export function isTokenRefreshConfigError(err: unknown): boolean {
+  return isTokenRefreshAuthError(err) && err.kind === "CONFIG";
+}
+
+/**
+ * Operator-facing explanation naming the likely cause AND who has to fix it,
+ * so the alert is actionable without re-deriving OAuth semantics from a raw
+ * provider code.
+ */
+export function describeTokenRefreshAuthFailure(
+  err: TokenRefreshAuthError,
+): string {
+  const vars =
+    err.platform in REFRESH_OAUTH_ENV_VARS
+      ? REFRESH_OAUTH_ENV_VARS[err.platform as OAuthRefreshPlatform].join(" / ")
+      : "the OAuth client credentials";
+  if (err.providerError === MISSING_CLIENT_CREDENTIALS) {
+    return (
+      `${vars} are missing or blank on this service. Every ${err.platform} ` +
+      "token refresh here fails. Set them to the SAME values the web app " +
+      "uses, then redeploy. No user action is required."
+    );
+  }
+  if (err.kind === "CONFIG") {
+    return (
+      `${err.platform} rejected OUR OAuth client, not the user's grant. The ` +
+      `stored refresh tokens are fine. Check that ${vars} on this service ` +
+      "match the app that issued them, and that the OAuth client still " +
+      "exists. No user action is required."
+    );
+  }
+  return (
+    `This user's ${err.platform} authorization is no longer valid (revoked, ` +
+    "expired, or the password changed). Only this user can fix it, by " +
+    "reconnecting the account."
+  );
+}
+
+/**
+ * Read a platform's OAuth client credentials, or throw a CONFIG-class
+ * `TokenRefreshAuthError` BEFORE any network call.
+ *
+ * The whole point: there is no code path from here to an outbound request body
+ * that can carry `"undefined"` (or `""`, or `"   "`) as a client credential.
+ */
+function requireOAuthClientCredentials(
+  platform: OAuthRefreshPlatform,
+): { clientId: string; clientSecret: string } {
+  const names = REFRESH_OAUTH_ENV_VARS[platform];
+  const missing = missingOAuthEnvVars(names);
+  if (missing.length > 0) {
+    throw new TokenRefreshAuthError(
+      "CONFIG",
+      platform,
+      MISSING_CLIENT_CREDENTIALS,
+      `${platform} token refresh failed: ${missing.join(" and ")} ` +
+        `${missing.length === 1 ? "is" : "are"} not configured on this service`,
+    );
+  }
+  // Past the guard both are non-blank strings; `?? ""` keeps the type `string`
+  // WITHOUT the `!` non-null assertion that caused this whole class of bug.
+  return {
+    clientId: process.env[names[0]] ?? "",
+    clientSecret: process.env[names[1]] ?? "",
+  };
+}
+
+/**
+ * Classify a provider's refusal. Returns a `TokenRefreshAuthError` for the
+ * auth class (which retrying can never fix) and `null` for everything else, so
+ * transient/network failures keep their existing plain-Error handling.
+ *
+ * Handles BOTH shapes: an axios rejection (`err.response.data.error`) and a
+ * 200-with-error-body, which TikTok's token endpoint does emit.
+ *
+ * NOTE ON LEAKAGE: only the provider's `error` / `error_description` strings
+ * are copied into the message. The raw axios error is never embedded — its
+ * serialized `config` carries the live refresh token (see the sanitization
+ * comment in `refreshExpiringTokens`).
+ */
+function classifyRefreshFailure(
+  platform: OAuthRefreshPlatform,
+  candidate: unknown,
+): TokenRefreshAuthError | null {
+  const code = readOAuthErrorCode(candidate);
+  if (!code) return null;
+  const description = readOAuthErrorDescription(candidate);
+  const message = `${platform} token refresh failed: ${code}${description ? ` — ${description}` : ""}`;
+  if (OAUTH_CONFIG_FAULT_ERRORS.has(code)) {
+    return new TokenRefreshAuthError("CONFIG", platform, code, message);
+  }
+  if (code === OAUTH_GRANT_FAULT_ERROR) {
+    return new TokenRefreshAuthError("GRANT", platform, code, message);
+  }
+  return null;
+}
 
 // ─── TikTok ──────────────────────────────────────────────────────────────────
 
@@ -21,18 +219,29 @@ export async function refreshTikTokToken(
     throw new Error(`No refresh token for TikTok account ${account.id}`);
   }
 
+  // Preflight BEFORE decrypt/network — never POST "undefined" as client_key.
+  const { clientId, clientSecret } = requireOAuthClientCredentials("TIKTOK");
+
   const decryptedRefreshToken = decrypt(account.refreshToken);
 
-  const res = await axios.post(
-    "https://open.tiktokapis.com/v2/oauth/token/",
-    new URLSearchParams({
-      client_key: process.env.TIKTOK_CLIENT_KEY!,
-      client_secret: process.env.TIKTOK_CLIENT_SECRET!,
-      grant_type: "refresh_token",
-      refresh_token: decryptedRefreshToken,
-    }),
-    { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
-  );
+  let res;
+  try {
+    res = await axios.post(
+      "https://open.tiktokapis.com/v2/oauth/token/",
+      new URLSearchParams({
+        client_key: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: decryptedRefreshToken,
+      }),
+      { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
+    );
+  } catch (err) {
+    throw classifyRefreshFailure("TIKTOK", err) ?? err;
+  }
+  // TikTok can answer 200 with an error body — classify that too.
+  const bodyFault = classifyRefreshFailure("TIKTOK", res.data);
+  if (bodyFault) throw bodyFault;
 
   const { access_token, refresh_token, expires_in } = res.data;
 
@@ -99,18 +308,31 @@ export async function refreshYouTubeToken(
     throw new Error(`No refresh token for YouTube account ${account.id}`);
   }
 
+  // Preflight BEFORE decrypt/network — never POST "undefined" as client_id.
+  // This is the line the outage was made of: `process.env.GOOGLE_CLIENT_ID!`
+  // stringifies to "undefined" on a service where the var is unset, and Google
+  // answers `invalid_client`.
+  const { clientId, clientSecret } = requireOAuthClientCredentials("YOUTUBE");
+
   const decryptedRefreshToken = decrypt(account.refreshToken);
 
-  const res = await axios.post(
-    "https://oauth2.googleapis.com/token",
-    new URLSearchParams({
-      client_id: process.env.GOOGLE_CLIENT_ID!,
-      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
-      grant_type: "refresh_token",
-      refresh_token: decryptedRefreshToken,
-    }),
-    { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
-  );
+  let res;
+  try {
+    res = await axios.post(
+      "https://oauth2.googleapis.com/token",
+      new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: decryptedRefreshToken,
+      }),
+      { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
+    );
+  } catch (err) {
+    throw classifyRefreshFailure("YOUTUBE", err) ?? err;
+  }
+  const bodyFault = classifyRefreshFailure("YOUTUBE", res.data);
+  if (bodyFault) throw bodyFault;
 
   // Google rotates the refresh token only occasionally — keep the existing one if not returned.
   const { access_token, expires_in, refresh_token } = res.data;
@@ -181,6 +403,14 @@ export async function refreshExpiringTokens(): Promise<void> {
   });
 
   const failedAccounts: Array<{ account: ConnectedAccount; error: unknown }> = [];
+  // CONFIG-class failures are held SEPARATELY and never reach the email
+  // fan-out below: the remediation is an operator setting an env var, so
+  // telling the user to reconnect is not merely useless, it is actively
+  // misleading (and it burns the one signal we have for a real dead grant).
+  const configFailures: Array<{
+    account: ConnectedAccount;
+    error: TokenRefreshAuthError;
+  }> = [];
 
   for (const account of accounts) {
     try {
@@ -195,11 +425,65 @@ export async function refreshExpiringTokens(): Promise<void> {
       console.error(
         `[token-refresh] Failed for ${account.platform} @${account.username}: ${safeMessage}`,
       );
-      failedAccounts.push({ account, error: err });
+      if (isTokenRefreshAuthError(err) && err.kind === "CONFIG") {
+        configFailures.push({ account, error: err });
+      } else {
+        failedAccounts.push({ account, error: err });
+      }
     }
   }
 
-  // Send alert emails for accounts whose refresh failed
+  // ── OPERATOR-fixable config faults ────────────────────────────────────────
+  // One CRITICAL alert per affected platform, entity-scoped by platform so a
+  // persistent misconfiguration dedupes into occurrenceCount across nightly
+  // runs instead of opening a new incident every 24 h.
+  if (configFailures.length > 0) {
+    const byPlatform = new Map<string, typeof configFailures>();
+    for (const failure of configFailures) {
+      const list = byPlatform.get(failure.account.platform) ?? [];
+      list.push(failure);
+      byPlatform.set(failure.account.platform, list);
+    }
+    for (const [platform, failures] of byPlatform) {
+      const first = failures[0].error;
+      const cause = describeTokenRefreshAuthFailure(first);
+      console.error(
+        `[token-refresh] CONFIG FAULT — ${failures.length} ${platform} account(s) could not be ` +
+          `refreshed because OUR OAuth client is misconfigured (${first.providerError}). ${cause}`,
+      );
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.CRON_TOKEN_REFRESH,
+        code: ALERT_CODES.TOKEN_REFRESH_CONFIG_FAILED,
+        message:
+          `${platform} token refresh is BROKEN for ${failures.length} account(s) — ` +
+          `our OAuth client is misconfigured on this service (${first.providerError}). ` +
+          `${cause} Affected users were NOT emailed: reconnecting would not fix this.`,
+        error: first,
+        entityType: "platform",
+        entityId: platform,
+        context: {
+          platform,
+          providerError: first.providerError,
+          kind: first.kind,
+          operatorFixable: true,
+          affectedAccounts: failures.length,
+          affectedUsers: new Set(failures.map((f) => f.account.userId)).size,
+          requiredEnvVars:
+            platform in REFRESH_OAUTH_ENV_VARS
+              ? REFRESH_OAUTH_ENV_VARS[platform as OAuthRefreshPlatform]
+              : [],
+          cause,
+        },
+      }).catch(() => {
+        // recordAlert is self-bounded and contractually non-throwing; never let
+        // alerting failure abort the rest of the sweep.
+      });
+    }
+  }
+
+  // Send alert emails for accounts whose refresh failed for a reason the USER
+  // can actually act on (dead grant, transient provider failure).
   if (failedAccounts.length > 0) {
     const byUser = new Map<string, { email: string; items: Array<{ platform: string; username: string; daysUntilExpiry: number }> }>();
 
