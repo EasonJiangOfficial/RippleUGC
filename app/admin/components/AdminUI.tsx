@@ -126,6 +126,12 @@ export interface SiteSettingsData {
   wiseAutoBatchEnabled: boolean;
   wiseAllSendsEnabled: boolean;
   payoutLaunchAllowlist: string[];
+  // PayPal EMERGENCY STOP (SiteSettings.paypalAllSendsEnabled) — the PayPal analogue of
+  // wiseAllSendsEnabled, but the INVERSE posture: it is a BRAKE for an already-live rail,
+  // seeded ON (`@default(true)`), not a launch gate. `false` halts every
+  // brand-credentialed PayPal send within one payment. See lib/site-settings.ts
+  // getPayPalAllSendsEnabled for the read semantics.
+  paypalAllSendsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

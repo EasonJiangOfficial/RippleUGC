@@ -24,6 +24,8 @@ import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 interface TrackPublishedPostInput {
   /** The PostTarget that was just published. */
@@ -107,9 +109,29 @@ export async function trackPublishedPost(
       (existing.cpmRateSnapshot ?? null) !== null ||
       (existing.cpmTiersSnapshot ?? null) !== null);
 
-  // Spread covers ALL snapshot columns (base pay, bonuses, CPM) so a
-  // newly-added component can't silently miss this writer.
-  const snapshotFields = { ...paySnapshot };
+  // Spread covers ALL snapshot COLUMNS (base pay, bonuses, CPM) so a
+  // newly-added pay component can't silently miss this writer — but
+  // `CampaignPaySnapshot` also carries NON-column ride-alongs, which must be
+  // stripped or Prisma rejects the whole upsert with
+  // `Unknown argument <name>` (a PrismaClientValidationError, NOT a
+  // PrismaClientKnownRequestError — so the P2002 recovery below never sees it
+  // and the mint fails outright).
+  //
+  // Regression 2026-07-23 (#962 shipped `campaignViewFreezeDays`, the live
+  // campaign counting-window policy, onto this interface): this writer kept
+  // spreading the object wholesale while the four sibling callers
+  // (instagram-sync, tiktok-sync, youtube-sync, post-for-me) all destructured
+  // the ride-along off. Result: EVERY publish-time PlatformPost mint threw, on
+  // every platform, so published posts silently lost view + earnings tracking.
+  //
+  // Destructure ride-alongs off EXPLICITLY here. Adding a new ride-along to
+  // `CampaignPaySnapshot` without adding it to this list is caught by the
+  // schema-conformance test in __tests__/track-published-post.test.ts, which
+  // checks the payload against the real Prisma DMMF rather than a hand-copy.
+  const {
+    campaignViewFreezeDays: _campaignViewFreezeDays,
+    ...snapshotFields
+  } = paySnapshot;
 
   // The update payload is shared between the upsert below and the P2002
   // recovery path: backfill the originating target link, and — only when the
@@ -207,6 +229,30 @@ export async function trackPublishedPost(
         return { platformPostRowId: row.id };
       }
     }
+    // The mint genuinely failed (not a recovered race). Every caller of this
+    // helper treats tracking as best-effort and swallows the throw so the
+    // already-live post is still reported as published — which is exactly why
+    // the 2026-07-23 regression ran for two days unnoticed, visible only as a
+    // console line in the Railway worker log.
+    //
+    // Record a durable, queryable SystemAlert BEFORE re-throwing so the
+    // failure is loud: it surfaces in the admin alerts UI with the ids needed
+    // to reconcile the row (scripts/backfill-platform-post-mints.ts). Best-
+    // effort by contract — recordAlert swallows its own errors and is
+    // throttled per fingerprint, so a storm of failures can neither break this
+    // path nor flood the table.
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_PLATFORM_POST_MINT_FAILED,
+      message: `Published OK but failed to mint the PlatformPost for ${platform} — this post will have NO view or earnings tracking until it is reconciled.`,
+      error: err,
+      // No caption / mediaUrl here: ids are enough to reconcile, and the
+      // alert context is admin-visible (keep PII + user content out).
+      context: { platform, platformPostId, connectedAccountId },
+      entityType: "PostTarget",
+      entityId: postTargetId,
+    });
     throw err;
   }
 }

@@ -6,7 +6,6 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { Check, Crown, Sparkles, ChevronLeft, X, Rocket } from "lucide-react";
-import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import { PRICING, UGC_VIDEO_RATE, vidsForPrice } from "@/lib/pricing-display";
@@ -246,11 +245,6 @@ export default function PricingPage() {
             .join(" · ")}
           . No inspiration page or research agent.
         </p>
-
-        {/* Competitor comparison */}
-        <div className="mt-16">
-          <CompetitorComparisonTable variant="themed" />
-        </div>
       </div>
     </div>
   );

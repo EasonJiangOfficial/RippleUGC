@@ -45,12 +45,12 @@ function ctx() {
   return { params: Promise.resolve({ id: LESSON_ID }) };
 }
 
-/** A real, published VIDEO lesson owned by community B. */
+/** A real, published video lesson owned by community B. */
 function publishedLessonInB() {
   return {
-    contentType: "VIDEO",
     videoPath: "communities/B/lesson-x.mp4",
     pdfPath: null,
+    textContent: null,
     durationSec: 120,
     module: { course: { brandId: "community-b", published: true } },
   };
@@ -118,10 +118,90 @@ describe("GET .../lessons/[id]/play · cross-community existence oracle (J3-2)",
     expect(res.status).toBe(200);
     expect(body).toEqual({
       url: "https://signed.example/lesson-x",
-      contentType: "VIDEO",
+      asset: "video",
     });
     expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
       "communities/B/lesson-x.mp4",
     );
+  });
+});
+
+/**
+ * Multi-format addendum (owner 2026-07-24): a lesson can hold a video AND a PDF
+ * simultaneously, so "the lesson's asset" is no longer a single thing. `?asset=`
+ * picks; omitting it keeps the historical video-first behaviour.
+ */
+describe("GET .../lessons/[id]/play · ?asset selects between coexisting formats", () => {
+  function videoAndPdfLesson() {
+    return {
+      videoPath: "communities/B/lesson-x.mp4",
+      pdfPath: "communities/B/lesson-x.pdf",
+      textContent: "also has text",
+      durationSec: 120,
+      module: { course: { brandId: "community-b", published: true } },
+    };
+  }
+
+  beforeEach(() => {
+    mockGetLessonForPlayback.mockResolvedValue(videoAndPdfLesson());
+    mockRequireCommunityMember.mockResolvedValue({
+      memberId: "member-m",
+      joinedAt: new Date(),
+      error: null,
+    });
+  });
+
+  function reqWith(asset?: string) {
+    const url = new URL(
+      `http://localhost/api/community/courses/lessons/${LESSON_ID}/play`,
+    );
+    if (asset) url.searchParams.set("asset", asset);
+    return new NextRequest(url);
+  }
+
+  it("asset=pdf signs the PDF, NOT the video (the pre-2026-07-24 lesson-keyed signing handed back the video here)", async () => {
+    mockCreateSignedDownloadUrl.mockResolvedValue("https://signed.example/x.pdf");
+    const res = await GET(reqWith("pdf"), ctx());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ url: "https://signed.example/x.pdf", asset: "pdf" });
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith("communities/B/lesson-x.pdf");
+  });
+
+  it("asset=video signs the video", async () => {
+    const res = await GET(reqWith("video"), ctx());
+    expect(await res.json()).toEqual({
+      url: "https://signed.example/lesson-x",
+      asset: "video",
+    });
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith("communities/B/lesson-x.mp4");
+  });
+
+  it("omitting asset prefers the video (unchanged default for un-updated callers)", async () => {
+    const res = await GET(reqWith(), ctx());
+    expect(await res.json()).toEqual({
+      url: "https://signed.example/lesson-x",
+      asset: "video",
+    });
+  });
+
+  it("falls back to the PDF when the lesson has no video at all", async () => {
+    mockGetLessonForPlayback.mockResolvedValue({
+      ...videoAndPdfLesson(),
+      videoPath: null,
+    });
+    mockCreateSignedDownloadUrl.mockResolvedValue("https://signed.example/x.pdf");
+    const res = await GET(reqWith(), ctx());
+    expect(await res.json()).toEqual({ url: "https://signed.example/x.pdf", asset: "pdf" });
+  });
+
+  it("404s when the REQUESTED asset is absent, even though the other one exists (no cross-format leak)", async () => {
+    mockGetLessonForPlayback.mockResolvedValue({
+      ...videoAndPdfLesson(),
+      pdfPath: null,
+    });
+    const res = await GET(reqWith("pdf"), ctx());
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Lesson not found" });
+    expect(mockCreateSignedDownloadUrl).not.toHaveBeenCalled();
   });
 });

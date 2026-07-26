@@ -114,7 +114,10 @@ function makeFormat(id: string, postedAt: string | null = RECENT_POSTED_AT): Tre
   };
 }
 
-/** Mocks `fetch` for both endpoints the section calls: trending-formats + format-rankings. */
+/** Mocks `fetch` for both endpoints the section calls: trending-formats + format-rankings,
+ *  plus InlineVideoPlayer's own probe route (see InlineVideoPlayer.tsx's module doc) —
+ *  resolved straight to "playable" so a clicked example-video tile's player reaches its
+ *  working <video> state, exactly like the old synchronous-mount player did. */
 function mockFetch(formats: TrendingFormatCardData[]) {
   return vi.fn(async (url: string) => {
     if (url.startsWith("/api/inspiration/trending-formats")) {
@@ -127,6 +130,12 @@ function mockFetch(formats: TrendingFormatCardData[]) {
       return {
         ok: true,
         json: async () => ({ rankings: [] }),
+      } as Response;
+    }
+    if (url.startsWith("/api/inspiration/video/") && url.includes("probe=1")) {
+      return {
+        ok: true,
+        json: async () => ({ state: "playable", reason: "mirror" }),
       } as Response;
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -360,5 +369,33 @@ describe("TrendingFormatsSection · loading/error/empty states unaffected", () =
     render(<TrendingFormatsSection {...defaultProps} />);
     expect(await screen.findByText("No formats published yet")).toBeInTheDocument();
     expect(screen.queryByText("Prev")).toBeNull();
+  });
+});
+
+describe("TrendingFormatsSection · example-video tile opens the on-RippleUGC preview (owner: never link out)", () => {
+  it("clicking an example-video tile opens the preview slide-out with an inline player, not a link to Instagram/TikTok", async () => {
+    const formats = [makeFormat("f0")];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format f0");
+    // The slide-out isn't mounted with visible content until a tile is
+    // clicked.
+    expect(screen.queryByTestId("inline-video-player")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /play example video with/i }),
+    );
+
+    const video = await screen.findByTestId("inline-video-player");
+    expect(video).toHaveAttribute(
+      "src",
+      expect.stringContaining(
+        "/api/inspiration/video/f0-ev1/play?source=TRENDING_FORMAT_EXAMPLE",
+      ),
+    );
+    // No external navigation affordance anywhere in the section once the
+    // preview is open.
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

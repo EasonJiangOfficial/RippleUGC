@@ -278,13 +278,25 @@ const transcribeWorker = new Worker<TranscribeJobData>(
     {
       source: ALERT_SOURCES.SCRAPE_CREATOR,
       code: ALERT_CODES.WORKER_JOB_FAILED,
-      buildContext: (job) => ({ videoId: job.data.videoId }),
+      // referenceType rides along so an on-call engineer knows WHICH table to
+      // look the id up in — a bare videoId sends them to PublicCreatorVideo,
+      // where a failed TrendVideo job's id does not exist.
+      buildContext: (job) => ({
+        videoId: job.data.videoId,
+        referenceType: job.data.referenceType ?? "PUBLIC_CREATOR_VIDEO",
+      }),
     },
     async (job: Job<TranscribeJobData>) => {
-      const { videoId } = job.data;
-      console.log(`[transcribe] Processing video ${videoId}`);
-      await transcribeFromMedia(videoId);
-      console.log(`[transcribe] Video ${videoId} transcribed`);
+      const { videoId, referenceType } = job.data;
+      // referenceType is optional on TranscribeJobData (absent on jobs
+      // enqueued before this field existed) — transcribeFromMedia defaults a
+      // missing value to PUBLIC_CREATOR_VIDEO, so an in-flight legacy job
+      // keeps working across this deploy. Logged explicitly (rather than left
+      // to the default) so a Railway log line always names the source table.
+      const typeLabel = referenceType ?? "PUBLIC_CREATOR_VIDEO";
+      console.log(`[transcribe] Processing video ${videoId} (${typeLabel})`);
+      await transcribeFromMedia(videoId, referenceType);
+      console.log(`[transcribe] Video ${videoId} transcribed (${typeLabel})`);
     },
   ),
   {

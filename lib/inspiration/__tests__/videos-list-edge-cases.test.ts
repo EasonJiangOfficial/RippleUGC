@@ -363,7 +363,7 @@ describe("pagination — nextCursor + slice", () => {
     expect(JSON.stringify(trendWhere)).toContain("createdAt");
   });
 
-  it("a malformed cursor is ignored — first page returned, WHERE is undefined", async () => {
+  it("a malformed cursor is ignored — first page returned, WHERE has only the dead-row filter", async () => {
     prismaMock.trendVideo.findMany.mockResolvedValue([
       trendRow("t1", iso("2026-05-03T00:00:00.000Z")),
     ]);
@@ -372,7 +372,20 @@ describe("pagination — nextCursor + slice", () => {
     const where = (prismaMock.trendVideo.findMany.mock.calls[0][0] as {
       where: unknown;
     }).where;
-    expect(where).toBeUndefined();
+    // No cursor-derived clause survives a malformed cursor — the only
+    // condition left is the always-on dead-row exclusion.
+    expect(where).toEqual({ thumbnailDeadAt: null });
+  });
+
+  it("excludes rows with thumbnailDeadAt set from BOTH source tables (2026-07-24)", async () => {
+    await listInspirationVideos({ limit: 10 });
+
+    expect(prismaMock.trendVideo.findMany.mock.calls[0][0].where).toMatchObject({
+      thumbnailDeadAt: null,
+    });
+    expect(
+      prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where,
+    ).toMatchObject({ thumbnailDeadAt: null });
   });
 });
 
@@ -429,11 +442,14 @@ describe("self-healing thumbnails (broken-image fix)", () => {
     );
   });
 
-  it("routes a PublicCreatorVideo thumbnail through the id-keyed proxy", async () => {
+  it("routes an EXPIRING PublicCreatorVideo thumbnail through the id-keyed proxy", async () => {
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
       {
         ...pcvRow("p1", iso("2026-05-03T00:00:00.000Z")),
-        thumbnailUrl: "https://media.rippleugc.com/durable.jpg",
+        // Ephemeral signed CDN URL — this is the row that actually needs
+        // healing. (This fixture used to be a durable media.rippleugc.com URL,
+        // which no longer exercises the proxy path at all: see below.)
+        thumbnailUrl: "https://scontent.cdninstagram.com/v/t51/signed.jpg?_nc_ht=x",
       },
     ]);
     const page = await listInspirationVideos({
@@ -443,6 +459,24 @@ describe("self-healing thumbnails (broken-image fix)", () => {
     expect(page.items[0].thumbnailUrl).toBe(
       "/api/thumbnail?id=p1&type=PUBLIC_CREATOR_VIDEO",
     );
+  });
+
+  it("serves an ALREADY-DURABLE PublicCreatorVideo thumbnail straight from the CDN", async () => {
+    // Nothing left to heal, so the list must not spend a serverless invocation
+    // per tile re-streaming an image our own CDN already serves.
+    const durable = "https://media.rippleugc.com/durable.jpg";
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      {
+        ...pcvRow("p1", iso("2026-05-03T00:00:00.000Z")),
+        thumbnailUrl: durable,
+      },
+    ]);
+    const page = await listInspirationVideos({
+      limit: 10,
+      type: "public_creator",
+    });
+    expect(page.items[0].thumbnailUrl).toBe(durable);
+    expect(page.items[0].thumbnailUrl).not.toContain("/api/thumbnail");
   });
 });
 

@@ -4,10 +4,14 @@ name: Semgrep
 # It runs on plain `pull_request` (never `pull_request_target`) so it only
 # ever executes against the PR's own untrusted diff with a read-only,
 # default GITHUB_TOKEN and zero repo secrets in scope.
+# DISABLED on `pull_request` and `push` (owner, 2026-07-25: "For GitHub Actions
+# stop using it. I'm not paying for it"). This scan was ALREADY advisory-only —
+# deliberately never added to branch protection — so switching it to manual
+# removes metered spend without removing an enforced gate. The security posture
+# described above (plain `pull_request`, read-only token, no secrets in scope)
+# is unchanged and still applies to any manual run.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 # A newer push to the same PR supersedes the running scan.
 concurrency:
@@ -38,7 +42,7 @@ jobs:
       # is NOT auto-updated (see .github/dependabot.yml).
       image: semgrep/semgrep:1.170.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Full advisory report — every severity, informational only. Never
       # gates the job: without `--error`, semgrep's exit code reflects

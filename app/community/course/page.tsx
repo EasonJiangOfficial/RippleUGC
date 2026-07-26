@@ -1,25 +1,39 @@
 "use client";
 
 /**
- * Community leader Course builder. Create courses → modules → video lessons,
- * publish, and upload lesson videos (signed Supabase upload, then PATCH the
- * lesson with the returned path + duration). Editorial/flat styling.
- * Backed by /api/community/courses/* (phase 1).
+ * Community leader Course builder. Create courses → modules → lessons,
+ * publish, and fill each lesson's independent content slots (signed Supabase
+ * upload for video/PDF, inline textarea for text). Editorial/flat styling.
+ * Backed by /api/community/courses/*.
+ *
+ * MULTI-FORMAT (owner 2026-07-24): a lesson is no longer ONE of video/PDF/
+ * text — it may carry any combination of the three. `contentType` is gone;
+ * presence is derived server-side and projected as hasVideo/hasPdf/hasText.
  */
 import { useCallback, useEffect, useState } from "react";
 import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
 
-type LessonContentType = "VIDEO" | "PDF" | "TEXT";
+interface Resource {
+  label: string;
+  url: string;
+}
 interface Lesson {
   id: string;
   title: string;
   description: string | null;
-  contentType: LessonContentType;
   videoPath: string | null;
   pdfPath: string | null;
   textContent: string | null;
   durationSec: number | null;
+  resources: Resource[] | null;
   sortOrder: number;
+  hasVideo: boolean;
+  hasPdf: boolean;
+  hasText: boolean;
+  // No member sees this lesson and it can't be linked to a roadmap step until
+  // it gains content — a normal to-do state, not an error (24 of 35
+  // production lessons are empty today).
+  isEmpty: boolean;
 }
 interface CourseModule {
   id: string;
@@ -42,7 +56,12 @@ async function api(url: string, method: string, body?: unknown) {
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? "Request failed");
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const err = new Error(data?.error ?? "Request failed") as Error & { code?: string };
+    err.code = data?.code;
+    throw err;
+  }
   return res.json();
 }
 
@@ -251,7 +270,7 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
             await api(`/api/community/courses/modules/${mod.id}`, "DELETE");
             onChange();
           }}
-          className="shrink-0 rounded p-1 text-red-400/60 hover:text-red-400"
+          className="inline-flex shrink-0 min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400"
           aria-label="Delete section"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -287,42 +306,45 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
   );
 }
 
-const LESSON_TYPES: { key: LessonContentType; label: string }[] = [
-  { key: "VIDEO", label: "Video" },
-  { key: "PDF", label: "PDF" },
-  { key: "TEXT", label: "Text" },
-];
-
 function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void }) {
-  const [uploading, setUploading] = useState(false);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(lesson.title);
   const [desc, setDesc] = useState(lesson.description ?? "");
   const [text, setText] = useState(lesson.textContent ?? "");
+  const [error, setError] = useState<string | null>(null);
 
   async function save() {
-    await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
-      title: title.trim() || lesson.title,
-      description: desc.trim() || null,
-      ...(lesson.contentType === "TEXT"
-        ? { textContent: text.trim() || null }
-        : {}),
-    });
+    setError(null);
+    try {
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
+        title: title.trim() || lesson.title,
+        description: desc.trim() || null,
+        textContent: text.trim() || null,
+      });
+      setEditing(false);
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    }
+  }
+
+  function cancelEdit() {
     setEditing(false);
-    onChange();
+    setTitle(lesson.title);
+    setDesc(lesson.description ?? "");
+    setText(lesson.textContent ?? "");
+    setError(null);
   }
 
-  async function setType(ct: LessonContentType) {
-    if (ct === lesson.contentType) return;
-    await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
-      contentType: ct,
-    });
-    onChange();
-  }
-
-  // Upload a video or PDF: signed PUT to Supabase, then PATCH the matching path.
+  // Upload a video or PDF: signed PUT to Supabase, then PATCH the matching
+  // path. The two slots are fully independent — uploading one never touches
+  // the other, and neither sends the retired `contentType` discriminator.
   async function uploadFile(file: File, kind: "video" | "pdf") {
+    const setUploading = kind === "video" ? setUploadingVideo : setUploadingPdf;
     setUploading(true);
+    setError(null);
     try {
       const ext = file.name.split(".").pop()?.toLowerCase();
       const fallbackType = kind === "pdf" ? "application/pdf" : "video/mp4";
@@ -340,170 +362,247 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
       if (kind === "video") {
         const durationSec = await readDuration(file).catch(() => null);
         await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
-          contentType: "VIDEO",
           videoPath: path,
           durationSec,
         });
       } else {
-        await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
-          contentType: "PDF",
-          pdfPath: path,
-        });
+        await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", { pdfPath: path });
       }
       onChange();
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Upload failed");
+      setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
       setUploading(false);
     }
   }
 
-  if (editing) {
-    return (
-      <li className="space-y-2 rounded-lg surface-secondary p-3">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Lesson title"
-          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
-        />
-        <textarea
-          value={desc}
-          onChange={(e) => setDesc(e.target.value)}
-          placeholder="Description (shown to members with the lesson)"
-          rows={2}
-          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
-        />
-        {lesson.contentType === "TEXT" && (
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Written lesson content (members read this in place of a video)…"
-            rows={8}
-            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
-          />
-        )}
-        <div className="flex gap-2">
-          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
-            Save
-          </button>
-          <button
-            onClick={() => {
-              setEditing(false);
-              setTitle(lesson.title);
-              setDesc(lesson.description ?? "");
-              setText(lesson.textContent ?? "");
-            }}
-            className="rounded-md surface-card px-3 py-1 text-xs text-themed-muted hover:text-themed"
-          >
-            Cancel
-          </button>
-        </div>
-      </li>
-    );
+  // Removing one slot's content is independent of the other two — and is
+  // exactly what can hit the server's "lesson_would_be_empty" guard when it's
+  // the last format standing. Surfaced inline; never alert()'d, never swallowed.
+  async function removeVideo() {
+    if (!confirm("Remove this lesson's video?")) return;
+    setError(null);
+    try {
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
+        videoPath: null,
+        durationSec: null,
+      });
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't remove the video");
+    }
   }
 
-  const status =
-    lesson.contentType === "VIDEO"
-      ? lesson.videoPath
-        ? "Video ✓"
-        : "No video"
-      : lesson.contentType === "PDF"
-        ? lesson.pdfPath
-          ? "PDF ✓"
-          : "No PDF"
-        : lesson.textContent
-          ? "Text ✓"
-          : "No text";
+  async function removePdf() {
+    if (!confirm("Remove this lesson's PDF?")) return;
+    setError(null);
+    try {
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", { pdfPath: null });
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't remove the PDF");
+    }
+  }
 
+  async function clearText() {
+    if (!confirm("Clear this lesson's written text?")) return;
+    setError(null);
+    try {
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", { textContent: null });
+      setText("");
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't clear the text");
+    }
+  }
+
+  // NOTE: editing and non-editing share ONE return below. Previously, opening
+  // the pencil replaced this whole row with a title/description/text form
+  // ONLY — the video/PDF/text slot pills disappeared entirely, so a leader
+  // editing a lesson couldn't see (or touch) its video/PDF, and an empty
+  // lesson lost its "Needs content" cue until they hit Cancel. The slot pill
+  // row is now ALWAYS rendered; `editing` only toggles the title input and
+  // the description/text fields + Save/Cancel underneath it.
   return (
-    <li className="space-y-2 rounded-lg surface-secondary px-3 py-2">
-      <div className="flex items-center justify-between gap-3">
-        <button
-          onClick={() => setEditing(true)}
-          className="truncate text-left text-sm text-themed hover:underline"
-          title="Edit lesson"
-        >
-          {lesson.title}
-        </button>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="text-xs text-themed-dim">{status}</span>
-          {lesson.contentType === "VIDEO" && (
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed">
-              {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-              {lesson.videoPath ? "Replace" : "Upload"}
-              <input
-                type="file"
-                accept="video/*"
-                className="hidden"
-                disabled={uploading}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void uploadFile(f, "video");
-                }}
-              />
-            </label>
-          )}
-          {lesson.contentType === "PDF" && (
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed">
-              {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-              {lesson.pdfPath ? "Replace" : "Upload"}
-              <input
-                type="file"
-                accept="application/pdf"
-                className="hidden"
-                disabled={uploading}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void uploadFile(f, "pdf");
-                }}
-              />
-            </label>
-          )}
-          {lesson.contentType === "TEXT" && (
+    <li className="space-y-2 rounded-lg surface-secondary p-3">
+      {/* flex-wrap (not a single fixed row): at narrow widths the title,
+          badge, and action icons can each take their own line instead of
+          crushing the title down to a handful of characters via `truncate`. */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          {editing ? (
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Lesson title"
+              className="min-w-0 flex-1 rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
+            />
+          ) : (
             <button
               onClick={() => setEditing(true)}
-              className="inline-flex items-center gap-1 rounded-lg surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed"
+              className="min-w-0 break-words text-left text-sm text-themed hover:underline"
+              title="Edit lesson"
             >
-              <Pencil className="h-3.5 w-3.5" /> Write
+              {lesson.title}
             </button>
           )}
-          <button
-            onClick={() => setEditing(true)}
-            className="rounded p-1 text-themed-dim hover:text-themed"
-            aria-label="Edit lesson"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
+          {lesson.isEmpty && (
+            <span className="shrink-0 rounded-full border border-themed px-2 py-0.5 text-[11px] font-medium text-themed">
+              Needs content
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {!editing && (
+            <button
+              onClick={() => setEditing(true)}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-themed-muted hover:text-themed"
+              aria-label="Edit lesson"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             onClick={async () => {
               if (!confirm("Delete this lesson?")) return;
               await api(`/api/community/courses/lessons/${lesson.id}`, "DELETE");
               onChange();
             }}
-            className="rounded p-1 text-red-400/60 hover:text-red-400"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400"
             aria-label="Delete lesson"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
-      {/* Content-type segmented control */}
-      <div className="inline-flex rounded-lg border border-themed p-0.5">
-        {LESSON_TYPES.map((t) => (
+
+      {error && (
+        <p role="alert" className="rounded-md bg-red-500/10 px-2.5 py-1.5 text-xs text-red-400">
+          {error}
+        </p>
+      )}
+
+      {editing && (
+        <>
+          <textarea
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            placeholder="Description (shown to members with the lesson)"
+            rows={2}
+            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+          />
+          {/* Text is always editable now — it is one of three independent
+              slots, not exclusive with video/PDF. */}
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Written lesson content (shown to members alongside any video/PDF)…"
+            rows={8}
+            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
+          />
+        </>
+      )}
+
+      {/* Three independent content slots — a lesson may carry any combination
+          of video, PDF, and text; each is filled, replaced, and removed on
+          its own (never a mutually-exclusive switch). ALWAYS visible, even
+          while editing title/description/text (see note above). */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
+          <span className="font-medium text-themed-muted">{lesson.hasVideo ? "Video ✓" : "No video"}</span>
+          <label className="inline-flex cursor-pointer items-center gap-1 text-themed-muted hover:text-themed">
+            {uploadingVideo ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+            {lesson.hasVideo ? "Replace" : "Upload"}
+            <input
+              type="file"
+              accept="video/*"
+              className="hidden"
+              disabled={uploadingVideo}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void uploadFile(f, "video");
+              }}
+            />
+          </label>
+          {lesson.hasVideo && (
+            <button
+              onClick={() => void removeVideo()}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
+              aria-label="Remove video"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
+          <span className="font-medium text-themed-muted">{lesson.hasPdf ? "PDF ✓" : "No PDF"}</span>
+          <label className="inline-flex cursor-pointer items-center gap-1 text-themed-muted hover:text-themed">
+            {uploadingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+            {lesson.hasPdf ? "Replace" : "Upload"}
+            <input
+              type="file"
+              accept="application/pdf"
+              className="hidden"
+              disabled={uploadingPdf}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void uploadFile(f, "pdf");
+              }}
+            />
+          </label>
+          {lesson.hasPdf && (
+            <button
+              onClick={() => void removePdf()}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
+              aria-label="Remove PDF"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
+          <span className="font-medium text-themed-muted">{lesson.hasText ? "Text ✓" : "No text"}</span>
           <button
-            key={t.key}
-            onClick={() => void setType(t.key)}
-            className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
-              lesson.contentType === t.key
-                ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)]"
-                : "text-themed-dim hover:text-themed"
-            }`}
+            onClick={() => setEditing(true)}
+            className="inline-flex items-center gap-1 text-themed-muted hover:text-themed"
           >
-            {t.label}
+            <Pencil className="h-3 w-3" /> {lesson.hasText ? "Edit" : "Write"}
           </button>
-        ))}
+          {lesson.hasText && (
+            <button
+              onClick={() => void clearText()}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]/40"
+              aria-label="Clear text"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       </div>
+
+      {editing && (
+        <div className="flex gap-2">
+          <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:opacity-90">
+            Save
+          </button>
+          <button
+            onClick={cancelEdit}
+            className="rounded-md surface-card px-3 py-1 text-xs text-themed-muted hover:text-themed"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
     </li>
   );
 }

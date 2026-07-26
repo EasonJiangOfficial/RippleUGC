@@ -28,6 +28,12 @@ const campaign: WizardCampaign = {
   cpmCapViews: null,
   cpmTiers: null,
   cpmMinViews: null,
+  cpmMode: "ADD",
+  tierEvaluationMode: "PER_VIDEO",
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
   requiredPlatforms: [],
 };
 

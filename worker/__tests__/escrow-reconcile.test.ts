@@ -29,6 +29,7 @@ const mockTx = vi.hoisted(
 const mockPrisma = vi.hoisted(() => ({
   escrowAccount: { findMany: vi.fn(), aggregate: vi.fn() },
   escrowReservation: { findMany: vi.fn() },
+  escrowMaturityReservation: { findMany: vi.fn() },
   escrowLedgerEntry: { aggregate: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -79,6 +80,7 @@ import {
   sweepEscrowInvariants,
   checkEscrowTreasury,
   findStaleEscrowReservations,
+  findStaleMaturityReservations,
   runEscrowReconciliation,
   runEscrowDepositReleaseTick,
 } from "@/worker/escrow-reconcile";
@@ -91,6 +93,7 @@ beforeEach(() => {
     _sum: { availableCents: 0, reservedCents: 0 },
   });
   mockPrisma.escrowReservation.findMany.mockResolvedValue([]);
+  mockPrisma.escrowMaturityReservation.findMany.mockResolvedValue([]);
   // No PAYOUT_FEE volume by default — modeled fee residue is 0 (matches
   // production reality today: U4/disbursement router doesn't exist yet).
   mockPrisma.escrowLedgerEntry.aggregate.mockResolvedValue({
@@ -614,6 +617,99 @@ describe("findStaleEscrowReservations", () => {
   });
 });
 
+describe("findStaleMaturityReservations", () => {
+  /** An OPEN maturity reservation row as the leftover finder reads it. */
+  function maturityRow(over: Record<string, unknown> = {}) {
+    return {
+      id: "mresv_1",
+      escrowAccountId: "acct_1",
+      brandId: "brand_1",
+      settlementId: "settle_1",
+      amountCents: 5000,
+      consumedCents: 0,
+      releasedCents: 0,
+      status: "OPEN",
+      createdAt: new Date("2026-07-19T12:00:00Z"), // 4 days before `now`
+      settlement: { status: "SETTLED", payments: [{ status: "FAILED" }] },
+      ...over,
+    };
+  }
+  const now = new Date("2026-07-23T12:00:00Z");
+
+  it("SURFACES a stranded maturity reservation — the close-time sweep is blind to these", async () => {
+    // The whole gap: findStaleEscrowReservations only ever queried
+    // `escrowReservation`, so this row produced no signal at all.
+    mockPrisma.escrowMaturityReservation.findMany.mockResolvedValue([maturityRow()]);
+
+    const result = await findStaleMaturityReservations(now);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      reservationId: "mresv_1",
+      settlementId: "settle_1",
+      remainingCents: 5000,
+      ageMs: 4 * 24 * 60 * 60 * 1000,
+    });
+    expect(result[0].classification.kind).toBe("RELEASABLE");
+  });
+
+  it("surfaces an in-flight hold but does NOT mark it releasable", async () => {
+    mockPrisma.escrowMaturityReservation.findMany.mockResolvedValue([
+      maturityRow({ settlement: { status: "SETTLED", payments: [{ status: "SENT" }] } }),
+    ]);
+
+    const result = await findStaleMaturityReservations(now);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].classification.kind).toBe("PAYMENT_IN_FLIGHT");
+  });
+
+  it("ignores a reservation younger than the staleness threshold", async () => {
+    mockPrisma.escrowMaturityReservation.findMany.mockResolvedValue([
+      maturityRow({ createdAt: new Date("2026-07-23T11:00:00Z") }), // 1h old
+    ]);
+    expect(await findStaleMaturityReservations(now)).toEqual([]);
+  });
+
+  it("ignores a fully-consumed reservation", async () => {
+    mockPrisma.escrowMaturityReservation.findMany.mockResolvedValue([
+      maturityRow({ consumedCents: 5000, settlement: { status: "SETTLED", payments: [] } }),
+    ]);
+    expect(await findStaleMaturityReservations(now)).toEqual([]);
+  });
+
+  it("alerts per stranded reservation, and the alert says whether releasing is allowed", async () => {
+    mockPrisma.escrowAccount.findMany.mockResolvedValue([]);
+    mockPrisma.escrowMaturityReservation.findMany.mockResolvedValue([
+      maturityRow(),
+      maturityRow({
+        id: "mresv_2",
+        settlementId: "settle_2",
+        settlement: { status: "SETTLED", payments: [{ status: "SENT" }] },
+      }),
+    ]);
+
+    const summary = await runEscrowReconciliation(now);
+
+    expect(summary.staleMaturityReservations).toBe(2);
+    // Only the abandoned one is actionable; the in-flight one must never be.
+    expect(summary.releasableMaturityReservations).toBe(1);
+
+    const maturityAlerts = mockRecordAlert.mock.calls
+      .map((c) => c[0])
+      .filter((a) => a.code === "ESCROW_MATURITY_RESERVATION_STALE");
+    expect(maturityAlerts).toHaveLength(2);
+    expect(maturityAlerts.every((a) => a.severity === "WARN")).toBe(true);
+
+    const inFlight = maturityAlerts.find((a) => a.context.classification === "PAYMENT_IN_FLIGHT");
+    expect(inFlight?.context.releasable).toBe(false);
+    expect(inFlight?.message).toMatch(/DO NOT RELEASE/);
+
+    const releasable = maturityAlerts.find((a) => a.context.classification === "RELEASABLE");
+    expect(releasable?.context.releasable).toBe(true);
+  });
+});
+
 describe("runEscrowReconciliation", () => {
   it("orchestrates all three checks and returns a clean summary with no alerts on an all-green run", async () => {
     mockPrisma.escrowAccount.findMany.mockResolvedValue([]);
@@ -630,6 +726,8 @@ describe("runEscrowReconciliation", () => {
       treasurySkipped: false,
       treasuryDriftCents: 0,
       staleReservations: 0,
+      staleMaturityReservations: 0,
+      releasableMaturityReservations: 0,
     });
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });

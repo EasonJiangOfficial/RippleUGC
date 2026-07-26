@@ -470,6 +470,95 @@ describe("JoinCampaignWizard · CASE B standalone replica (all editable, commit 
   });
 });
 
+describe("JoinCampaignWizard · Stack 2 lanes are shown-but-frozen on step 4 (M3)", () => {
+  // Step 4 renders the SAME shared PayStructureForm as the campaign detail and
+  // finances pages, which means it renders the retainer and view-counting lanes
+  // too. The finish-commit schema (finishSchema / JoinEdits in
+  // components/campaigns/wizard/join-wizard-core.ts) does NOT accept them, so
+  // an editable control there is a lie twice over: it shows a default instead
+  // of the master's real value, and any edit is silently dropped by zod's
+  // unknown-key strip. Fixed on both halves — the preview now sends the real
+  // values (see the joinable route's preview suite) and the lanes are locked.
+  const stack2Preview = (): Resp => ({
+    ok: true,
+    status: 200,
+    body: {
+      ...standalonePreview().body,
+      viewAggregationMode: "COMBINED",
+      viewFreezeDays: 30,
+      retainerEnabled: true,
+      retainerAmount: 250,
+    },
+  });
+
+  async function walkToPay(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("heading", { name: /name & color/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /pay structure/i });
+  }
+
+  it("shows the master's REAL counting + retainer values, frozen, on an otherwise editable step", async () => {
+    setMaster("master-b");
+    installFetch(stack2Preview(), FINISH_OK("replica-2"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkToPay(user);
+
+    // The master's real configuration, not the component's defaults.
+    expect(
+      (screen.getByLabelText("Retainer amount") as HTMLInputElement).value,
+    ).toBe("250");
+    expect((screen.getByLabelText("View freeze days") as HTMLInputElement).value).toBe(
+      "30",
+    );
+    expect(
+      screen.getByRole("button", { name: "Combine platforms" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // …frozen, and labelled as such.
+    expect(screen.getByRole("button", { name: "Retainer" })).toBeDisabled();
+    expect(screen.getByLabelText("Retainer amount")).toBeDisabled();
+    expect(screen.getByLabelText("View freeze days")).toBeDisabled();
+    expect(screen.getAllByText("Set by the campaign")).toHaveLength(2);
+
+    // …while the lanes the joiner really owns stay editable.
+    expect(screen.getByLabelText(/base pay per video/i)).not.toBeDisabled();
+  });
+
+  it("the finish POST carries NONE of the four fields the commit schema would drop", async () => {
+    setMaster("master-b");
+    installFetch(stack2Preview(), FINISH_OK("replica-2"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+    await walkToPay(user);
+
+    const basePay = screen.getByLabelText(/base pay per video/i) as HTMLInputElement;
+    await user.clear(basePay);
+    await user.type(basePay, "20");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /connect accounts/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /review & finish/i });
+    await user.click(screen.getByRole("button", { name: /go to campaign/i }));
+
+    await waitFor(() => expect(joinPostCalls()).toHaveLength(1));
+    const sent = joinPostCalls()[0].body ?? {};
+    expect(sent.paymentPerVideo).toBe(20); // the edit the joiner DOES own
+    for (const key of [
+      "viewAggregationMode",
+      "viewFreezeDays",
+      "retainerEnabled",
+      "retainerAmount",
+    ]) {
+      expect(key in sent).toBe(false);
+    }
+  });
+});
+
 describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored → editable)", () => {
   it("daily limit is EDITABLE for a community master: + raises 2 → 3, no 'Set by the brand', and the finish POST carries dailyVideos:3", async () => {
     setMaster("master-c");
@@ -518,6 +607,31 @@ describe("JoinCampaignWizard · COMMUNITY-org master (brandId set, NOT sponsored
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toContain("master-c");
     expect(posts[0].body?.dailyVideos).toBe(3);
+  });
+
+  it("daily limit stepper cap is unified at 30 (raised from 10) — + stops incrementing past 30", async () => {
+    setMaster("master-c");
+    installFetch(communityPreview(), FINISH_OK("replica-3"));
+    const user = userEvent.setup();
+    render(<JoinCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /name & color/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Prefilled to the master's 2 — click + 28 times to reach the cap (30).
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("2 videos per day")).toBeInTheDocument();
+    const inc = screen.getByRole("button", { name: /increase daily videos/i });
+    for (let i = 0; i < 28; i++) {
+      await user.click(inc);
+    }
+    expect(screen.getByText("30 videos per day")).toBeInTheDocument();
+
+    // One more click must NOT push past 30 (regression guard for the old
+    // MAX_DAILY_VIDEOS = 10 cap) — the button disables at the ceiling.
+    expect(inc).toBeDisabled();
   });
 });
 

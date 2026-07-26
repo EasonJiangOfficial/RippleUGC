@@ -15,7 +15,10 @@ import {
   requestGroqTranscription,
   EmptyTranscriptError,
 } from "@/lib/groq-transcription";
-import { transcribeBufferWithGroq } from "@/lib/transcription";
+import {
+  transcribeBufferWithGroq,
+  transcribeBufferWithGroqDetailed,
+} from "@/lib/transcription";
 import { isMediaFetchError } from "@/lib/inspiration/media-fetch-error";
 
 const ORIGINAL_KEY = process.env.GROQ_API_KEY;
@@ -91,5 +94,28 @@ describe("transcribeBufferWithGroq — worker file-upload path still throws on e
     await expect(transcribeBufferWithGroq(new ArrayBuffer(8))).resolves.toBe(
       "worker transcript",
     );
+  });
+});
+
+describe("transcribeBufferWithGroqDetailed — F5: carries the REAL duration for budget reconciliation", () => {
+  it("returns { text, durationSec } from Groq's reported duration", async () => {
+    mockFetch({ text: "worker transcript", duration: 137 });
+    await expect(
+      transcribeBufferWithGroqDetailed(new ArrayBuffer(8)),
+    ).resolves.toEqual({ text: "worker transcript", durationSec: 137 });
+  });
+
+  it("durationSec is null when Groq omits the duration (never fabricated)", async () => {
+    mockFetch({ text: "worker transcript" });
+    await expect(
+      transcribeBufferWithGroqDetailed(new ArrayBuffer(8)),
+    ).resolves.toEqual({ text: "worker transcript", durationSec: null });
+  });
+
+  it("still throws EmptyTranscriptError on empty text (same contract as transcribeBufferWithGroq)", async () => {
+    mockFetch({ text: "", duration: 45 });
+    await expect(
+      transcribeBufferWithGroqDetailed(new ArrayBuffer(8)),
+    ).rejects.toBeInstanceOf(EmptyTranscriptError);
   });
 });

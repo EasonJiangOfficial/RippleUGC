@@ -18,6 +18,8 @@ import {
   storeStep,
   clearStoredStep,
   initialStepFor,
+  MIN_DAILY_VIDEOS,
+  MAX_DAILY_VIDEOS,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 
@@ -37,6 +39,12 @@ const CAMPAIGN: WizardCampaign = {
   cpmCapViews: null,
   cpmTiers: null,
   cpmMinViews: null,
+  cpmMode: "ADD",
+  tierEvaluationMode: "PER_VIDEO",
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
   requiredPlatforms: [],
 };
 
@@ -252,5 +260,12 @@ describe("resume progress", () => {
   it("clamps a stored out-of-range step", () => {
     storeStep(CAMPAIGN.id, 99);
     expect(readStoredStep(CAMPAIGN.id)).toBe(TOTAL_WIZARD_STEPS);
+  });
+});
+
+describe("daily-videos cap (Step 3 — shared by the join, create, and onboarding wizards)", () => {
+  it("is unified at [1, 30] — matches the server-side zod cap (join finish-commit route + PATCH /api/campaigns/[id]), not the old client-only 10", () => {
+    expect(MIN_DAILY_VIDEOS).toBe(1);
+    expect(MAX_DAILY_VIDEOS).toBe(30);
   });
 });

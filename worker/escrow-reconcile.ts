@@ -106,6 +106,10 @@ import {
   verifyPlatformPayPalCredentials,
 } from "@/lib/payout/platform-credentials";
 import { wiseGetBalances, sumAvailableBalance } from "@/lib/payout/wise-client";
+import {
+  findMaturityReservationLeftovers,
+  type MaturityReservationLeftover,
+} from "@/lib/escrow/maturity-leftover";
 
 // ─── Tunables (env-overridable — mirrors the PUBLISH_TARGET_SPACING_MS idiom
 // in worker/index.ts) ─────────────────────────────────────────────────────
@@ -706,6 +710,30 @@ export async function findStaleEscrowReservations(
   }));
 }
 
+/**
+ * (c2) The MATURITY table's half of reservation hygiene.
+ *
+ * `findStaleEscrowReservations` above queries `escrowReservation` and nothing
+ * else, so a stranded `EscrowMaturityReservation` — a settlement-keyed hold on
+ * the SAME real escrowed money pool — produced no signal whatsoever. The money
+ * looked committed and nothing would ever consume it.
+ *
+ * Age threshold is shared with the close-time check deliberately: both are
+ * backstops for "this should have resolved by now", and giving the maturity
+ * table its own knob would just be a second thing to tune wrong.
+ *
+ * Each finding carries its CLASSIFICATION (lib/escrow/maturity-leftover.ts),
+ * because "reserved cents nobody will claim" and "reserved cents an in-flight
+ * payout still needs" look identical on the reservation row and must never be
+ * actioned the same way.
+ */
+export async function findStaleMaturityReservations(
+  now: Date = new Date(),
+): Promise<MaturityReservationLeftover[]> {
+  const leftovers = await findMaturityReservationLeftovers(now);
+  return leftovers.filter((l) => l.ageMs >= STALE_RESERVATION_THRESHOLD_MS);
+}
+
 // ─── Orchestration ──────────────────────────────────────────────────────────
 
 export interface EscrowReconciliationSummary {
@@ -718,6 +746,12 @@ export interface EscrowReconciliationSummary {
   treasurySkipped: boolean;
   treasuryDriftCents: number | null;
   staleReservations: number;
+  /** (c2) Stranded EscrowMaturityReservation rows, ALL classifications. */
+  staleMaturityReservations: number;
+  /** Subset of the above that is provably abandoned and safe for an operator
+   * to release. Reported separately so "money nobody will ever claim" is never
+   * conflated with "money an in-flight payout still needs". */
+  releasableMaturityReservations: number;
 }
 
 /**
@@ -732,6 +766,49 @@ export async function runEscrowReconciliation(
   const invariantResult = await sweepEscrowInvariants();
   const treasury = await checkEscrowTreasury();
   const staleReservations = await findStaleEscrowReservations(now);
+  const staleMaturityReservations = await findStaleMaturityReservations(now);
+
+  for (const m of staleMaturityReservations) {
+    const releasable = m.classification.kind === "RELEASABLE";
+    // What an operator should DO differs entirely by classification, so the
+    // message says it outright rather than making them infer it.
+    const guidance =
+      m.classification.kind === "RELEASABLE"
+        ? `Its settlement is ${m.classification.settlementStatus} (terminal — no future wave can mint) ` +
+          `and no payment under it can still consume, so these cents are owed to nobody. ` +
+          `An operator may release them with releaseMaturityReservationLeftover(); nothing releases automatically.`
+        : m.classification.kind === "PAYMENT_IN_FLIGHT"
+          ? `⛔ DO NOT RELEASE — ${m.classification.inFlightCount} payment(s) under this settlement are ` +
+            `${m.classification.inFlightStatuses.join("/")}. A SENT row may be an AMBIGUOUS provider outcome ` +
+            `with money genuinely in flight (see lib/escrow/wise-reconcile.ts); a later confirmation posts a ` +
+            `deferred consume against this reservation. Resolve the payout first.`
+          : m.classification.kind === "SETTLEMENT_ACTIVE"
+            ? `Not stranded: the settlement is ${m.classification.settlementStatus} (non-terminal), and the next ` +
+              `wave spends this remainder before reserving anything new. No action needed unless it never settles.`
+            : `Its PayCycleMaturitySettlement row is MISSING — a referential anomaly, not a release decision. Investigate.`;
+
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+      code: ALERT_CODES.ESCROW_MATURITY_RESERVATION_STALE,
+      message:
+        `EscrowMaturityReservation ${m.reservationId} (brand ${m.brandId}, settlement ${m.settlementId}) has ` +
+        `been OPEN for ${(m.ageMs / 3_600_000).toFixed(1)}h holding $${(m.remainingCents / 100).toFixed(2)} ` +
+        `un-consumed [${m.classification.kind}]. ${guidance}`,
+      entityType: "EscrowMaturityReservation",
+      entityId: m.reservationId,
+      context: {
+        reservationId: m.reservationId,
+        escrowAccountId: m.escrowAccountId,
+        brandId: m.brandId,
+        settlementId: m.settlementId,
+        remainingCents: m.remainingCents,
+        ageMs: m.ageMs,
+        classification: m.classification.kind,
+        releasable,
+      },
+    });
+  }
 
   for (const r of staleReservations) {
     await recordAlert({
@@ -758,6 +835,10 @@ export async function runEscrowReconciliation(
     treasurySkipped: treasury.skipped,
     treasuryDriftCents: treasury.driftCents,
     staleReservations: staleReservations.length,
+    staleMaturityReservations: staleMaturityReservations.length,
+    releasableMaturityReservations: staleMaturityReservations.filter(
+      (m) => m.classification.kind === "RELEASABLE",
+    ).length,
   };
 }
 

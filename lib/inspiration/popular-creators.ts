@@ -106,10 +106,12 @@ export interface PopularCreator {
    * (POPULAR_VIDEO_RECENCY_DAYS) but DOES have older videos — `videoCount`
    * and `topVideos` were backfilled from the creator's all-time top-viewed
    * videos instead of the (empty) recent set, so the card never renders as a
-   * broken-looking empty shell. The UI uses this to add a small staleness
-   * signal ("none in last 30 days"). False both for creators with ≥1 recent
-   * video (no fallback needed) AND for creators with zero videos ever (there
-   * is nothing to fall back to, so it's a genuine empty state, not staleness).
+   * broken-looking empty shell. Recency doesn't matter on this card (owner
+   * ruling 2026-07-24 — a Creator Card is for inspiration, not freshness), so
+   * the UI surfaces this only as neutral hover metadata, never a visible
+   * warning. False both for creators with ≥1 recent video (no fallback
+   * needed) AND for creators with zero videos ever (there is nothing to fall
+   * back to, so it's a genuine empty state, not staleness).
    */
   recencyFallback: boolean;
   topVideos: Array<{
@@ -158,7 +160,13 @@ type PopularVideoPreview = PopularCreator["topVideos"][number];
 export async function listPopularCreators(
   nicheId?: string,
 ): Promise<PopularCreator[]> {
-  const recentOnly = { postedAt: { gte: recentVideoCutoff() } };
+  // thumbnailDeadAt: null — exclude videos CONFIRMED permanently
+  // unrecoverable (see lib/inspiration/thumbnail-dead-state.ts) from the
+  // Creator Card previews.
+  const recentOnly = {
+    postedAt: { gte: recentVideoCutoff() },
+    thumbnailDeadAt: null,
+  };
   const creators = await prisma.publicCreator.findMany({
     where: {
       isPopular: true,
@@ -237,7 +245,9 @@ async function fetchAllTimeTopVideos(
   creatorIds: string[],
 ): Promise<Map<string, { count: number; topVideos: PopularVideoPreview[] }>> {
   const videos = await prisma.publicCreatorVideo.findMany({
-    where: { creatorId: { in: creatorIds } },
+    // thumbnailDeadAt: null — same dead-row exclusion as the recency-window
+    // query above.
+    where: { creatorId: { in: creatorIds }, thumbnailDeadAt: null },
     orderBy: { viewCount: "desc" },
     select: {
       id: true,

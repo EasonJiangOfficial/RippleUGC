@@ -121,6 +121,12 @@ vi.mock("@/lib/escrow/deposits", () => ({
   handleEscrowDepositChargeDisputeCreated: vi.fn(async () => ({ matched: false })),
 }));
 
+const mockHandleEscrowConnectReversed = vi.fn();
+vi.mock("@/lib/escrow/connect-webhook", () => ({
+  handleEscrowConnectTransferReversed: (...args: unknown[]) =>
+    mockHandleEscrowConnectReversed(...args),
+}));
+
 vi.mock("@/lib/portfolio/lifecycle", () => ({
   markPaid: vi.fn(),
   markPortfolioPaidFree: vi.fn(),
@@ -201,6 +207,8 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
     mockFundingFindUnique.mockReset();
     mockFundingFindUnique.mockResolvedValue({ status: "FUNDS_AVAILABLE" });
     mockPayoutTransferUpdateMany.mockResolvedValue({ count: 1 });
+    // Default: the transfer is NOT an escrow transfer (no escrowPaymentId).
+    mockHandleEscrowConnectReversed.mockResolvedValue({ matched: false, reversed: false });
     // F5(b) re-arm: no INELIGIBLE transfers waiting unless a test overrides.
     mockPayoutTransferFindMany.mockResolvedValue([]);
     mockPaymentFindFirst.mockResolvedValue(null);
@@ -600,6 +608,64 @@ describe("POST /api/stripe/webhook — Stripe Connect Phase 1b", () => {
         }),
       }),
     );
+  });
+
+  it("routes a reversed ESCROW transfer to the escrow reversal handler", async () => {
+    // The gap this closes: the escrow Connect leg creates no PayoutTransfer row,
+    // so handlePayoutTransferEvent matched zero rows and the reversal was
+    // silently dropped — the brand's escrow stayed debited for returned money.
+    const POST = await loadPost();
+    mockHandleEscrowConnectReversed.mockResolvedValue({ matched: true, reversed: true });
+    mockConstructEvent.mockReturnValue({
+      id: "evt_escrow_transfer_reversed",
+      type: "transfer.reversed",
+      livemode: false,
+      created: 1_767_000_010,
+      data: {
+        object: {
+          id: "tr_escrow_1",
+          amount: 5_000,
+          amount_reversed: 5_000,
+          reversed: true,
+          metadata: { escrowPaymentId: "pay-1", payCycleId: "cycle-1" },
+        },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleEscrowConnectReversed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "tr_escrow_1",
+        metadata: expect.objectContaining({ escrowPaymentId: "pay-1" }),
+      }),
+      "transfer.reversed",
+    );
+  });
+
+  it("does NOT route a non-reversed transfer.created to the escrow reversal handler", async () => {
+    const POST = await loadPost();
+    mockConstructEvent.mockReturnValue({
+      id: "evt_escrow_transfer_created",
+      type: "transfer.created",
+      livemode: false,
+      created: 1_767_000_010,
+      data: {
+        object: {
+          id: "tr_escrow_1",
+          amount: 5_000,
+          amount_reversed: 0,
+          reversed: false,
+          metadata: { escrowPaymentId: "pay-1", payCycleId: "cycle-1" },
+        },
+      },
+    });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockHandleEscrowConnectReversed).not.toHaveBeenCalled();
   });
 
   it("F4 / Codex test 6: an in-flight payout.failed is recorded even while the toggle is OFF", async () => {

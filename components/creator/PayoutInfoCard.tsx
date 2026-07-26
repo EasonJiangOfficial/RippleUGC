@@ -39,6 +39,7 @@ import {
   ChevronDown,
   Landmark,
   ExternalLink,
+  Info,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -46,6 +47,12 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import {
+  AVAILABLE_PAYOUT_CURRENCIES,
+  BANK_DETAIL_PAYOUT_CURRENCIES,
+  DEFAULT_PAYOUT_CURRENCY,
+  classifyPayoutCurrency,
+} from "@/lib/payout/payout-currencies";
 
 export interface PayoutInfoCardProps {
   brandId: string;
@@ -62,6 +69,8 @@ interface PayoutInfoResponse {
     paypalEmail?: string;
     wiseEmail?: string;
     wisePaymentLink?: string;
+    /** Absent for every creator who hasn't chosen one — which means USD. */
+    wisePayoutCurrency?: string;
   } | null;
   acceptedMethods?: ("PAYPAL" | "WISE")[];
   defaultMethod?: "PAYPAL" | "WISE" | null;
@@ -111,6 +120,10 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
   const [paypalEmail, setPaypalEmail] = useState("");
   const [wiseEmail, setWiseEmail] = useState("");
   const [wiseLink, setWiseLink] = useState("");
+  // The DELIVERY currency. Defaults to USD and is never required — a creator who
+  // never touches this control saves the exact same payload they always have,
+  // because the USD default is stripped before the request is built.
+  const [wiseCurrency, setWiseCurrency] = useState<string>(DEFAULT_PAYOUT_CURRENCY);
 
   const [savedMethod, setSavedMethod] = useState<PayoutMethod | null>(null);
   const [acceptedMethods, setAcceptedMethods] = useState<("PAYPAL" | "WISE")[]>([]);
@@ -138,6 +151,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
       setPaypalEmail(data.details?.paypalEmail ?? "");
       setWiseEmail(data.details?.wiseEmail ?? "");
       setWiseLink(data.details?.wisePaymentLink ?? "");
+      setWiseCurrency(data.details?.wisePayoutCurrency ?? DEFAULT_PAYOUT_CURRENCY);
 
       // Rail read is best-effort: a non-OK read (e.g. a transient error) just
       // means "no automatic rail known" — never blocks the rest of the card.
@@ -201,6 +215,22 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
     return null;
   }, [method, paypalEmail, wiseEmail, wiseLink]);
 
+  /**
+   * The currency refusal, kept OUT of `validationError` on purpose. A missing
+   * Wise email is the creator doing something wrong; picking EUR is the creator
+   * doing something reasonable that we can't support. It gets its own calm
+   * callout with a one-click way out, not a red error line — but it still blocks
+   * Save, because the alternative is storing a currency that can only fail at
+   * payout time. Same `classifyPayoutCurrency` the API enforces, so the form can
+   * never disagree with the server about what's acceptable.
+   */
+  const currencyIssue = useMemo((): string | null => {
+    if (method !== "WISE") return null;
+    if (wiseCurrency === DEFAULT_PAYOUT_CURRENCY) return null;
+    const verdict = classifyPayoutCurrency(wiseCurrency);
+    return verdict.ok ? null : verdict.message;
+  }, [method, wiseCurrency]);
+
   const patchRail = useCallback(
     (rail: "STRIPE_CONNECT" | "WISE" | null) =>
       fetch(`/api/creator/payout-rail/${encodeURIComponent(brandId)}`, {
@@ -214,6 +244,10 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
   const handleSave = useCallback(async () => {
     if (validationError) {
       showError(validationError);
+      return;
+    }
+    if (currencyIssue) {
+      showError(currencyIssue);
       return;
     }
     setSaving(true);
@@ -230,6 +264,13 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
             : {
                 ...(wiseEmail.trim() ? { wiseEmail: wiseEmail.trim() } : {}),
                 ...(wiseLink.trim() ? { wisePaymentLink: wiseLink.trim() } : {}),
+                // Sent ONLY when the creator actually moved off USD. This is the
+                // regression guarantee for the ~all existing creators: leave the
+                // control alone and the request body is byte-identical to the one
+                // this form has always sent — the new key never appears.
+                ...(wiseCurrency !== DEFAULT_PAYOUT_CURRENCY
+                  ? { wisePayoutCurrency: wiseCurrency }
+                  : {}),
               };
 
         const infoRes = await fetch("/api/creator/brand-payout-info", {
@@ -261,7 +302,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
     } finally {
       setSaving(false);
     }
-  }, [brandId, method, paypalEmail, wiseEmail, wiseLink, validationError, patchRail, success, showError]);
+  }, [brandId, method, paypalEmail, wiseEmail, wiseLink, wiseCurrency, validationError, currencyIssue, patchRail, success, showError]);
 
   const handleRemove = useCallback(async () => {
     setRemoving(true);
@@ -284,6 +325,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
       setPaypalEmail("");
       setWiseEmail("");
       setWiseLink("");
+      setWiseCurrency(DEFAULT_PAYOUT_CURRENCY);
       success("Payout info removed");
     } catch (err) {
       showError(err instanceof Error ? err.message : "Failed to remove payout info");
@@ -470,6 +512,79 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             autoComplete="email"
                           />
                         </div>
+                        {/* Delivery currency — only meaningful on Wise, which is
+                            the one rail that can pay in the creator's own
+                            currency. Optional in the strongest sense: the USD
+                            default is stripped from the request, so ignoring
+                            this control leaves the saved record untouched. */}
+                        <div className="space-y-2">
+                          <label
+                            htmlFor="wise-payout-currency"
+                            className="flex items-center gap-2 text-xs text-themed-dim font-medium"
+                          >
+                            Get paid in
+                            <span className="rounded-full border border-themed px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide text-themed-dim">
+                              Optional
+                            </span>
+                          </label>
+                          <select
+                            id="wise-payout-currency"
+                            value={wiseCurrency}
+                            onChange={(e) => setWiseCurrency(e.target.value)}
+                            className="glass-input h-10 w-full rounded-xl px-3 text-sm text-themed"
+                          >
+                            <optgroup label="Available">
+                              {AVAILABLE_PAYOUT_CURRENCIES.map((c) => (
+                                <option key={c.code} value={c.code}>
+                                  {c.code} — {c.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                            {/* Listed but refused on purpose: a creator hunting
+                                for EUR should find it and learn WHY, rather than
+                                conclude we forgot their currency. */}
+                            <optgroup label="Needs bank details we don't collect">
+                              {BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => (
+                                <option key={c.code} value={c.code}>
+                                  {c.code} — {c.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                          {currencyIssue ? (
+                            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                              <div className="space-y-2">
+                                <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+                                  {currencyIssue}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setWiseCurrency(DEFAULT_PAYOUT_CURRENCY)}
+                                  className="text-xs font-semibold text-amber-700 underline underline-offset-2 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
+                                >
+                                  Switch back to US Dollar
+                                </button>
+                              </div>
+                            </div>
+                          ) : wiseCurrency === DEFAULT_PAYOUT_CURRENCY ? (
+                            <p className="text-xs text-themed-dim">
+                              Leave this as US Dollar unless you&apos;d rather be
+                              paid in your own currency.
+                            </p>
+                          ) : (
+                            // Once they HAVE chosen, "leave it as USD" is stale
+                            // advice. Say what their choice actually means —
+                            // including that the delivered amount can move,
+                            // since the USD figure is the one that's fixed.
+                            <p className="text-xs text-themed-dim">
+                              {brandName} still sends US Dollars — Wise converts
+                              them to {wiseCurrency} at their rate on the day
+                              your payout arrives, so the exact amount you
+                              receive can vary.
+                            </p>
+                          )}
+                        </div>
                         <div className="space-y-2">
                           <label className="text-xs text-themed-dim font-medium">
                             Wise payment link (optional)
@@ -510,7 +625,12 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         size="sm"
                         onClick={handleSave}
                         isLoading={saving}
-                        disabled={saving || removing || Boolean(validationError)}
+                        disabled={
+                          saving ||
+                          removing ||
+                          Boolean(validationError) ||
+                          Boolean(currencyIssue)
+                        }
                       >
                         {savedMethod === method ? "Update" : "Save"}
                       </Button>

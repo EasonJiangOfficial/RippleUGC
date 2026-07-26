@@ -90,31 +90,22 @@ Other rules:
 - Reply with the answer text only — no preamble, no markdown headings.`;
 
 /**
- * System prompt for the GENERATIVE model tier — the shared core plus:
- *
- * - The retrieved corpus reframed as ONE signal among several (corpus +
- *   pasted-video transcripts + the web + the model's own reasoning), per the
- *   owner: "it's not only replying based on the search index but it also
- *   uses that as one of the metrics" / "you should have access to outside
- *   information".
- * - Web access rules: the worker grants WebSearch/WebFetch to this tier only
- *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); used PROACTIVELY —
- *   before concluding the model lacks information and before asking the user
- *   to clarify, not as a last resort — whenever the question turns on
- *   something current or specific enough to verify (2026-07-24 fix, see
- *   ASK_PROMPT_CORE's docstring for the production reproduction). Web facts
- *   must be cited inline by URL while corpus items keep their [N] citations.
- * - Explicit deliverables (feedback on pasted videos, hook options, script
- *   beat outlines) whenever asked for or whenever links were pasted.
- * - Markdown allowed: the client renders answers as markdown (AskPanel), so
- *   the "no markdown headings" lookup rule is deliberately dropped here.
+ * Reasoning + deliverables guidance shared by the CREATIVE and GENERATIVE
+ * tiers — Sonnet-quality creative writing, hooks, scripts, and format
+ * adaptation, entirely independent of web access. Split out from the old
+ * single GENERATIVE-only block (2026-07-24 ask-latency fix, see PR #1006
+ * postmortem: `classifyAskModelTier`'s prior "everything ambiguous defaults
+ * generative" + broad creative-verb matching + a blanket web-tool grant on
+ * the generative tier meant nearly every routine "write me a hook" /
+ * "adapt this script" ask launched a real WebSearch/WebFetch round-trip —
+ * observed prod ask durations of 19.9s and 50.0s vs ~2s for the tool-less
+ * path) so a plain creative-writing ask can get this exact framing on the
+ * CREATIVE tier (better model, zero network round-trips) without also
+ * getting a web-tool grant it doesn't need — see worker/inspiration-ask.ts's
+ * tier → tools mapping.
  */
-export const ASK_SYSTEM_PROMPT_GENERATIVE = `${ASK_PROMPT_CORE}
-
-Signals — weigh ALL of these, not just the corpus:
-- The retrieved items are ONE signal among several, not the boundary of your knowledge — combine them with the user-provided video transcripts, the web, and your own reasoning.
-- You have web tools (WebSearch, WebFetch) available — use them PROACTIVELY, not as a last resort. When the question turns on something the corpus wouldn't know (a specific campaign, a tool's current features, a recent platform change, or "what is X" for an X you're not already sure of), search or fetch BEFORE concluding you lack information and BEFORE asking the user to clarify. Prefer the corpus and provided videos for UGC performance facts; prefer the web for anything current or outside them — but "it's not in the corpus" is never a reason to stop and ask instead of looking it up.
-- Web-sourced facts MUST be cited inline with the source URL in parentheses. Only cite pages you actually fetched or search results you actually saw — never invent a URL. Corpus items keep their [1]/[2] citations exactly as above; never renumber them and never use [N] numbers for web sources.
+const ASK_REASONING_AND_DELIVERABLES = `Signals — weigh ALL of these, not just the corpus:
+- The retrieved items are ONE signal among several, not the boundary of your knowledge — combine them with the user-provided video transcripts and your own reasoning.
 
 Deliverables — provide these whenever the user asks for them, and ALWAYS when video links were pasted:
 - Concrete feedback on each pasted video: what the hook, pacing, and structure do well and what to improve — specific to its transcript, never generic.
@@ -125,22 +116,113 @@ Formatting:
 - You may use markdown to structure the answer: short ### headings, bullet lists, numbered lists, and **bold** for emphasis. The client renders markdown, and fenced code blocks render with a one-click copy button — exactly why complete scripts belong in their own fence (see the Script ideas deliverable above).
 - Keep it scannable and practical — no preamble, no closing fluff. Inline citations ([N] and URLs) must stay inside the sentences they support.`;
 
-// ─── Model routing (2026-07-23) ─────────────────────────────────────────────
+/**
+ * System prompt for the CREATIVE model tier (2026-07-24 ask-latency fix) —
+ * the shared reasoning/deliverables block above, but NO web tools:
+ * worker/inspiration-ask.ts grants this tier zero built-in tools, identical
+ * to LOOKUP — only the model id and this prompt differ. Exists for exactly
+ * the ask shape that drove the latency regression: "write me hooks",
+ * "adapt this script for my niche", "how do I turn this into a video" — real
+ * creative-writing asks the retrieved corpus context can already ground,
+ * which never needed a WebSearch/WebFetch round-trip. `classifyAskModelTier`
+ * routes here instead of GENERATIVE unless the question also carries an
+ * explicit freshness/current-events/research signal (see that function's
+ * docs for the exact priority order).
+ */
+export const ASK_SYSTEM_PROMPT_CREATIVE = `${ASK_PROMPT_CORE}
+
+${ASK_REASONING_AND_DELIVERABLES}`;
+
+/**
+ * System prompt for the GENERATIVE model tier — CREATIVE's prompt (shared
+ * reasoning + deliverables) plus:
+ *
+ * - Web access rules: the worker grants WebSearch/WebFetch to this tier only
+ *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); reserved for when the
+ *   corpus/trained knowledge genuinely can't answer or the question needs
+ *   current information (2026-07-24 ask-latency fix — softened from "use
+ *   them PROACTIVELY ... BEFORE concluding": that wording, combined with the
+ *   classifier's old defaults, is what made the CLI run real web searches on
+ *   routine creative asks; see ASK_REASONING_AND_DELIVERABLES's docstring for
+ *   the production numbers). Web facts must be cited inline by URL while
+ *   corpus items keep their [N] citations.
+ *
+ * `classifyAskModelTier` now routes here only on an explicit freshness/
+ * current-events/research signal, or when retrieval came back empty (no
+ * corpus, no pasted link) — never on creative-verb wording alone.
+ */
+export const ASK_SYSTEM_PROMPT_GENERATIVE = `${ASK_PROMPT_CORE}
+
+${ASK_REASONING_AND_DELIVERABLES}
+
+Web access:
+- You have web tools (WebSearch, WebFetch) available — use them only when the corpus lacks the answer or the question needs current information, not as a first resort on every question. Prefer the corpus and provided videos for UGC performance facts; reach for the web when the question turns on something current (a recent platform change, a fast-moving campaign) or specific enough that neither the corpus nor your trained knowledge can answer confidently.
+- Web-sourced facts MUST be cited inline with the source URL in parentheses. Only cite pages you actually fetched or search results you actually saw — never invent a URL. Corpus items keep their [1]/[2] citations exactly as above; never renumber them and never use [N] numbers for web sources.`;
+
+// ─── Model routing (2026-07-23, revised 2026-07-24 — ask-latency fix) ──────
 
 /**
  * Which model tier an Ask question routes to — see worker/inspiration-ask.ts
  * (`resolveAskModel`) for the actual model ids each tag maps to (kept out of
  * this module so the classifier stays a pure text function with zero
  * knowledge of billing/model-id specifics).
+ *
+ * Three tiers, not two (2026-07-24 ask-latency fix): "generative" and
+ * "creative" both get Sonnet-quality reasoning/writing; only "generative"
+ * gets the web-tool grant (WebSearch/WebFetch), which is the actual cost —
+ * a headless CLI run that goes out to the web takes ~20-50s in prod vs ~2s
+ * for a tool-less run. Splitting "creative reasoning" from "needs the web"
+ * lets routine hook/script/adaptation asks keep the better model without
+ * paying the web round-trip they never needed.
  */
-export type AskModelTier = "generative" | "lookup";
+export type AskModelTier = "generative" | "creative" | "lookup";
 
 /**
- * GENERATIVE signals — the question asks the agent to DO something creative
- * with the evidence (adapt, rewrite, write a hook, adapt a script, "for my
- * niche", "how can I..."), which needs real reasoning/writing quality.
+ * WEB signals — the question needs information fresher than the corpus, or
+ * explicitly asks for research/verification. This is the ONLY thing that
+ * routes to the tools-granted GENERATIVE tier; deliberately narrow because
+ * that tier is the expensive one (see `AskModelTier`'s docstring for the
+ * observed prod latency).
  */
-const GENERATIVE_ASK_PATTERNS: readonly RegExp[] = [
+const WEB_SIGNAL_PATTERNS: readonly RegExp[] = [
+  /\blatest\b/i,
+  /\bright now\b/i,
+  /\bcurrent(ly)?\b/i,
+  /\brecent(ly)?\b/i,
+  /\bthis week\b/i,
+  /\btoday\b/i,
+  // Genuine year/date cues only — NOT a bare 1900-2099 number. A bare
+  // `/\b(19|20)\d{2}\b/` (pre-2026-07-24 fix-round-1 shape) also matched
+  // ordinary view/like/follower COUNTS ("2000 views", "1999 followers",
+  // "2024 likes", "2005 views"), forcing generative (web tools + the 5-minute
+  // timeout) on exactly the routine count-lookup asks this branch exists to
+  // keep fast — a reproduced regression (verifier B1). Require either a
+  // preposition immediately before the year ("in/since/from/before/after/
+  // by/until/during 2026") or a trailing year-topic word ("2024 trends" /
+  // "2025 meta" / "2026 content") so a bare count never matches.
+  /\b(in|since|from|before|after|by|until|during)\s+(19|20)\d{2}\b/i,
+  /\b(19|20)\d{2}\s+(trends?|meta|content)\b/i,
+  /\bsearch the web\b/i,
+  /\blook (it |this )?up online\b/i,
+  /\bgoogle (it|this)\b/i,
+  /\bresearch (this|that|it|for me)\b/i,
+  /\bcheck online\b/i,
+  /\bfind out online\b/i,
+  /\bjust (launched|released|dropped|announced)\b/i,
+  /\bnewly (launched|released)\b/i,
+];
+
+/**
+ * CREATIVE signals — the question asks the agent to DO something creative
+ * with the evidence (adapt, rewrite, write a hook, adapt a script, "for my
+ * niche", "how can I..."), which needs real reasoning/writing quality but —
+ * unless a WEB_SIGNAL_PATTERN above also matched — no web round-trip: the
+ * corpus context (when present) is the evidence, not a live search. Before
+ * the 2026-07-24 ask-latency fix these same patterns forced the web-enabled
+ * tier, which was the actual false-positive driver (these words appear in
+ * almost every real ask in this product).
+ */
+const CREATIVE_ASK_PATTERNS: readonly RegExp[] = [
   /\badapt(s|ed|ing)?\b/i,
   /\brewrit(e|es|ing|ten)\b/i,
   /\bwrit(e|es|ing)\b/i,
@@ -152,9 +234,9 @@ const GENERATIVE_ASK_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * LOOKUP signals — a plain retrieval question with no creative ask attached.
- * Only routes to the cheap tier when NONE of the generative patterns above
- * also match (checked first by the caller).
+ * LOOKUP signals — a plain retrieval question with no creative or web-need
+ * signal attached. Only routes to the cheap tier when NONE of the two
+ * pattern sets above also match (checked first by the caller).
  */
 const LOOKUP_ASK_PATTERNS: readonly RegExp[] = [
   /\bshow (me)?\b/i,
@@ -170,31 +252,42 @@ const LOOKUP_ASK_PATTERNS: readonly RegExp[] = [
  * heuristic, deliberately NOT an extra LLM call (that would defeat the point
  * of routing to a cheaper model for the simple case).
  *
- * - Any user-provided video link (`hasVideoLinks`) always routes GENERATIVE —
- *   reasoning over a fresh transcript is exactly the "thinking capability"
- *   the owner asked for, never the cheap lookup path.
- * - Otherwise: a GENERATIVE pattern match (adapt/rewrite/write/hook/script/
- *   "for my niche"/"how can I") wins over a LOOKUP one when both are present
- *   (e.g. "show me how to write a hook" — a real creative ask, not a lookup).
- * - A LOOKUP-only match (show/find/what's trending/stats, no generative
- *   signal) routes to the cheap tier.
- * - Genuinely ambiguous — neither pattern set matches — defaults GENERATIVE:
- *   a quality bias, since an under-powered wrong guess costs more (a bad
- *   answer) than a slightly pricier right one.
+ * Priority order (2026-07-24 ask-latency fix — see `AskModelTier` docstring):
+ * 1. `emptyCorpus` (route: zero corpus hits AND no pasted link) always routes
+ *    GENERATIVE — it's the only tier with web tools, and there's nothing in
+ *    the corpus to ground a lookup or a tool-less creative answer on.
+ * 2. A WEB_SIGNAL_PATTERNS match (freshness/current-events/explicit research
+ *    request) always routes GENERATIVE, even over a creative-verb match in
+ *    the same question ("give me the latest hooks" needs the web, not just
+ *    reasoning quality).
+ * 3. `hasVideoLinks` routes CREATIVE — reasoning over a fresh transcript is
+ *    exactly the "thinking capability" the owner asked for, but the
+ *    transcript itself is the evidence: no web round-trip needed unless a
+ *    web signal (checked above) also fired.
+ * 4. A CREATIVE_ASK_PATTERNS match (adapt/rewrite/write/hook/script/
+ *    "for my niche"/"how can I") routes CREATIVE — wins over a LOOKUP match
+ *    when both are present (e.g. "show me how to write a hook" — a real
+ *    creative ask, not a lookup).
+ * 5. A LOOKUP-only match (show/find/what's trending/stats, no creative or web
+ *    signal) routes to the cheap, tool-less tier.
+ * 6. Genuinely ambiguous — no pattern set matches at all — now defaults
+ *    LOOKUP (reversed from the old "default generative"): that prior quality
+ *    bias, combined with how broadly CREATIVE_ASK_PATTERNS matches ordinary
+ *    product vocabulary, was the actual mechanism that routed nearly every
+ *    real ask to the (then web-enabled) generative tier. An ask that matches
+ *    no signal at all is exactly the case that doesn't need extra reasoning
+ *    depth or a web round-trip.
  */
 export function classifyAskModelTier(
   question: string,
   options: { hasVideoLinks?: boolean; emptyCorpus?: boolean } = {},
 ): AskModelTier {
-  // A user-provided video link OR an empty retrieval (no corpus hits, no
-  // pasted links — see ASK_EMPTY_CORPUS_NOTE) both force the generative tier:
-  // the former needs real reasoning over a fresh transcript, the latter needs
-  // the WEB TOOLS only the generative tier gets (the lookup tier stays
-  // tool-less), since there's nothing in the corpus to ground a lookup on.
-  if (options.hasVideoLinks || options.emptyCorpus) return "generative";
-  if (GENERATIVE_ASK_PATTERNS.some((re) => re.test(question))) return "generative";
+  if (options.emptyCorpus) return "generative";
+  if (WEB_SIGNAL_PATTERNS.some((re) => re.test(question))) return "generative";
+  if (options.hasVideoLinks) return "creative";
+  if (CREATIVE_ASK_PATTERNS.some((re) => re.test(question))) return "creative";
   if (LOOKUP_ASK_PATTERNS.some((re) => re.test(question))) return "lookup";
-  return "generative";
+  return "lookup";
 }
 
 /** Source corpus a citation came from — lets consumers tag UI accordingly. */
@@ -875,7 +968,9 @@ export async function retrieveAskContext(
  * classified tier explicitly (worker/inspiration-ask.ts).
  */
 export function buildAskSystemPrompt(tier: AskModelTier = "lookup"): string {
-  return tier === "generative" ? ASK_SYSTEM_PROMPT_GENERATIVE : ASK_SYSTEM_PROMPT;
+  if (tier === "generative") return ASK_SYSTEM_PROMPT_GENERATIVE;
+  if (tier === "creative") return ASK_SYSTEM_PROMPT_CREATIVE;
+  return ASK_SYSTEM_PROMPT;
 }
 
 /**

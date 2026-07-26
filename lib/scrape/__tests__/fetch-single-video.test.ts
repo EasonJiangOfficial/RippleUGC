@@ -11,9 +11,11 @@
  * mapper. Test fixtures below build the envelope so the wire-contract is
  * checked end-to-end.
  *
- * yt-dlp is mocked at the `child_process.execFile` level. The TikTok
- * path remains on the existing oEmbed + yt-dlp chain (RapidAPI is
- * never invoked there).
+ * yt-dlp is mocked at the `child_process.execFile` level. As of 2026-07-25
+ * (owner ruling — no TikTok code path may touch yt-dlp/a proxy), TikTok
+ * routes through tiktok-api23 RapidAPI first, oEmbed-only as its fallback —
+ * `mockExecFile` must NEVER be called for a TikTok URL, in any combination.
+ * YouTube keeps the original oEmbed + yt-dlp chain unchanged.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -434,53 +436,176 @@ describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () =
     const meta = await fetchSingleVideo(IG_URL);
 
     expect(meta.postedAt).toBeNull();
-    expect(meta.platformVideoId).toBe("bad_ts");
+    // "bad_ts" → "bad": every IG id now goes through `igMediaIdOf`, which
+    // strips the `_<ownerId>` suffix so one post keys identically whichever
+    // endpoint returned it. The underscore in this fixture's synthetic id is
+    // incidental — the subject of this test is the bogus-timestamp handling
+    // asserted above.
+    expect(meta.platformVideoId).toBe("bad");
   });
 });
 
-describe("fetchSingleVideo — TikTok path unchanged", () => {
+describe("fetchSingleVideo — TikTok via RapidAPI, oEmbed-only fallback, NEVER yt-dlp", () => {
   const TT_URL = "https://www.tiktok.com/@user/video/7123456789012345678";
 
-  it("uses oEmbed + yt-dlp for TikTok URLs and never calls RapidAPI", async () => {
-    process.env.RAPIDAPI_KEY = "test-key"; // Even with a key, TikTok must skip RapidAPI.
+  it("routes TikTok URLs through tiktok-api23 RapidAPI and maps the response", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
 
-    mockFetch.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          title: "tt caption",
-          thumbnail_url: "https://cdn/tt_thumb.jpg",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-
-    mockExecFile.mockImplementation((_cmd, _args, _opts, cb) => {
-      cb(
-        null,
-        JSON.stringify({
-          id: "tt_id",
-          title: "tt full caption",
-          thumbnail: "https://cdn/tt_full_thumb.jpg",
-          view_count: 999,
-          like_count: 100,
-          comment_count: 10,
-          timestamp: 1_700_000_002,
-        }),
-        "",
-      );
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        itemInfo: {
+          itemStruct: {
+            id: "7123456789012345678",
+            desc: "tt caption",
+            author: { uniqueId: "user" },
+            video: { cover: "https://p16-sign.tiktokcdn-us.com/cover.jpeg" },
+            stats: { playCount: 999, diggCount: 100, commentCount: 10 },
+            createTime: 1_700_000_002,
+          },
+        },
+      },
+      headers: {},
     });
 
     const { fetchSingleVideo } = await importFetchSingleVideo();
     const meta = await fetchSingleVideo(TT_URL);
 
     expect(meta.platform).toBe("TIKTOK");
-    expect(meta.platformVideoId).toBe("tt_id");
+    expect(meta.platformVideoId).toBe("7123456789012345678");
+    expect(meta.caption).toBe("tt caption");
     expect(meta.viewCount).toBe(999);
-    // RapidAPI must NEVER be called on the TikTok path.
-    expect(mockAxiosGet).not.toHaveBeenCalled();
-    // oEmbed (fetch) was called once for TikTok.
+    expect(meta.likeCount).toBe(100);
+    expect(meta.commentCount).toBe(10);
+    expect(meta.postedAt).toEqual(new Date(1_700_000_002 * 1000));
+
+    // RapidAPI is the ONE network call — no oEmbed, and (the load-bearing
+    // property) no yt-dlp.
+    expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+    const [url] = mockAxiosGet.mock.calls[0];
+    expect(String(url)).toContain("tiktok-api23");
+    expect(String(url)).toContain("/api/post/detail");
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockExecFile).not.toHaveBeenCalled();
+  });
+
+  it("falls back to oEmbed (NEVER yt-dlp) when the RapidAPI result is empty", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({ data: {}, headers: {} });
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          title: "oembed caption",
+          thumbnail_url: "https://cdn/oembed_thumb.jpg",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(TT_URL);
+
+    expect(meta.platform).toBe("TIKTOK");
+    // oEmbed carries no id — the parsed url's own id is used.
+    expect(meta.platformVideoId).toBe("7123456789012345678");
+    expect(meta.caption).toBe("oembed caption");
+    expect(meta.thumbnailUrl).toBe("https://cdn/oembed_thumb.jpg");
+    // oEmbed-only means no counts and no postedAt — an accepted ceiling now
+    // that there is no second engine behind it.
+    expect(meta.viewCount).toBe(0);
+    expect(meta.postedAt).toBeNull();
+
     expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(mockExecFile).toHaveBeenCalledTimes(1);
+    expect(mockExecFile).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("falls back to oEmbed (NEVER yt-dlp) when the RapidAPI call throws", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockRejectedValueOnce(new Error("ECONNRESET"));
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ title: "rescued by oembed" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(TT_URL);
+
+    expect(meta.caption).toBe("rescued by oembed");
+    expect(mockExecFile).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("uses oEmbed-only (NEVER RapidAPI or yt-dlp) when RAPIDAPI_KEY is unset", async () => {
+    // No RAPIDAPI_KEY set in env.
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          title: "no key caption",
+          thumbnail_url: "https://cdn/no_key_thumb.jpg",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(TT_URL);
+
+    expect(meta.platform).toBe("TIKTOK");
+    expect(meta.caption).toBe("no key caption");
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+    expect(mockExecFile).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("throws an honest error (NEVER falls through to yt-dlp) when BOTH RapidAPI and oEmbed fail", async () => {
+    // This is the load-bearing regression guard: TikTok's fallback chain
+    // ends at oEmbed. There must be no third rung that spawns yt-dlp, no
+    // matter how badly both of the first two fail.
+    process.env.RAPIDAPI_KEY = "test-key";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockRejectedValueOnce(new Error("rapidapi down"));
+    mockFetch.mockResolvedValueOnce(new Response("not found", { status: 404 }));
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    await expect(fetchSingleVideo(TT_URL)).rejects.toThrow(
+      /Could not fetch TikTok video metadata/,
+    );
+    expect(mockExecFile).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("never invokes the yt-dlp runner for a TikTok URL, in any RapidAPI/oEmbed combination", async () => {
+    // The single assertion the coordinator asked for by name: no matter how
+    // fetchSingleVideo resolves a TikTok URL, execFile (the yt-dlp seam) is
+    // never called. Exercises the RapidAPI-success path.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        itemInfo: {
+          itemStruct: {
+            id: "7123456789012345678",
+            author: { uniqueId: "user" },
+            stats: {},
+            createTime: 0,
+          },
+        },
+      },
+      headers: {},
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    await fetchSingleVideo(TT_URL);
+
+    expect(mockExecFile).not.toHaveBeenCalled();
   });
 });
 
@@ -625,7 +750,15 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     );
     const result = await fetchInstagramPostViaRapidApi(IG_URL);
     expect(result).not.toBeNull();
-    expect(result?.platformVideoId).toBe("1234567890_42");
+    // Was "1234567890_42" before the id-precision fix. The GraphQL /post shape
+    // carries `id` WITH the `_<ownerId>` suffix while the V1 /user-feeds shape
+    // carries a bare `pk` — so the same post arrived under two different
+    // platformVideoIds depending on which endpoint fetched it, and the
+    // `@@unique([creatorId, platformVideoId])` key could not collapse them.
+    // `igMediaIdOf` now strips the suffix on BOTH paths (the feed/reels merge
+    // key already did — see its comment in instagram-inspiration.ts), so one
+    // post is one id. This assertion pins the suffix-free form deliberately.
+    expect(result?.platformVideoId).toBe("1234567890");
     expect(result?.caption).toBe("gql caption");
     expect(result?.thumbnailUrl).toBe("https://cdn/gql.jpg");
     expect(result?.viewCount).toBe(88_888);

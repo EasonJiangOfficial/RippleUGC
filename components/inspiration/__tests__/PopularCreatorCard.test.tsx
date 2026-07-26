@@ -162,33 +162,245 @@ describe("PopularCreatorCard thumbnails", () => {
   });
 });
 
-describe("PopularCreatorCard recency-fallback staleness copy", () => {
-  it("shows no staleness copy for a normal (window-hit) creator", () => {
-    const { getByText, queryByText } = render(
+describe("PopularCreatorCard video tiles play on RippleUGC for INSTAGRAM creators (owner: never link out for a platform that can play here)", () => {
+  it("opens the on-RippleUGC video preview via onOpenVideo when a top-video tile is clicked, instead of linking out", () => {
+    const onOpenVideo = vi.fn();
+    const creator = makeCreator();
+    const { container } = render(
+      <PopularCreatorCard creator={creator} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector(
+      'button[aria-label^="Play video with"]',
+    );
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenCalledWith({
+      id: "v1",
+      platform: "INSTAGRAM",
+      source: "PUBLIC_CREATOR_VIDEO",
+      thumbnailUrl: "https://scontent.cdninstagram.com/v/t1.jpg?sig=a",
+      title: null,
+      subtitle: "@creator",
+      postUrl: "https://www.instagram.com/p/v1/",
+    });
+  });
+
+  it("renders the video tile as a <button>, not an <a>, for an INSTAGRAM creator — TIKTOK/YOUTUBE fixtures restore the <a> instead (see the P0 describe below)", () => {
+    const { container } = render(
+      <PopularCreatorCard creator={makeCreator()} onOpenVideo={vi.fn()} />,
+    );
+    // The card's only anchor is the creator-profile link at the top of the
+    // card — the video tiles must have zero <a> tags among them.
+    const anchors = Array.from(container.querySelectorAll("a"));
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].getAttribute("href")).toBe(
+      "https://www.instagram.com/creator",
+    );
+    // Every top-video tile is a <button>, and none carry an href/target to
+    // Instagram/TikTok's postUrl.
+    const tileButtons = container.querySelectorAll(
+      'button[aria-label^="Play video with"]',
+    );
+    expect(tileButtons.length).toBe(2);
+    for (const btn of Array.from(tileButtons)) {
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.getAttribute("href")).toBeNull();
+    }
+  });
+
+  it("still renders (no crash) and does not throw when onOpenVideo is omitted — a tile click is then a no-op", () => {
+    const { container } = render(<PopularCreatorCard creator={makeCreator()} />);
+    const tile = container.querySelector(
+      'button[aria-label^="Play video with"]',
+    );
+    expect(tile).toBeTruthy();
+    expect(() => fireEvent.click(tile!)).not.toThrow();
+  });
+});
+
+describe("PopularCreatorCard P0: TikTok now plays inline like Instagram; only YouTube still links out", () => {
+  // TikTok inspiration videos are now downloaded on first play and mirrored
+  // to our own storage (lib/inspiration/video-mirror.ts) rather than linked
+  // out — see InlineVideoPlayer.tsx's module doc + `canPlayInline`. YouTube
+  // still has no playable-media resolution path anywhere in this codebase
+  // (no per-account YouTube scraper, and the single-post recovery fallback
+  // in lib/inspiration/transcript-recovery.ts only supports INSTAGRAM), so
+  // routing a YOUTUBE tile into the on-RippleUGC slide-out would still open a
+  // panel that can never play anything — that tile alone keeps the original
+  // external link.
+  it("renders an INSTAGRAM tile as a <button> that opens the slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const { container } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ platform: "INSTAGRAM" })}
+        onOpenVideo={onOpenVideo}
+      />,
+    );
+    const tile = container.querySelector('[aria-label^="Play video with"]');
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("BUTTON");
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a TIKTOK tile as a <button> that opens the slide-out — never an external <a> anymore", () => {
+    const onOpenVideo = vi.fn();
+    const creator = makeCreator({
+      platform: "TIKTOK",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: "https://p16-sign.tiktokcdn.com/t1.jpg?sig=a",
+          postUrl: "https://www.tiktok.com/@creator/video/123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(
+      <PopularCreatorCard creator={creator} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector('[aria-label^="Play video with"]');
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("BUTTON");
+    fireEvent.click(tile!);
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenCalledWith({
+      id: "v1",
+      platform: "TIKTOK",
+      source: "PUBLIC_CREATOR_VIDEO",
+      thumbnailUrl: "https://p16-sign.tiktokcdn.com/t1.jpg?sig=a",
+      title: null,
+      subtitle: "@creator",
+      postUrl: "https://www.tiktok.com/@creator/video/123",
+    });
+    // No "Open video with" external-link tile exists for TikTok anymore.
+    expect(
+      container.querySelector('a[aria-label^="Open video with"]'),
+    ).toBeNull();
+  });
+
+  it("renders a YOUTUBE tile as an <a> to postUrl and opens NO slide-out", () => {
+    const onOpenVideo = vi.fn();
+    const creator = makeCreator({
+      platform: "YOUTUBE",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: "https://i.ytimg.com/vi/abc/default.jpg",
+          postUrl: "https://www.youtube.com/shorts/abc123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(
+      <PopularCreatorCard creator={creator} onOpenVideo={onOpenVideo} />,
+    );
+    const tile = container.querySelector('[aria-label^="Open video with"]');
+    expect(tile).toBeTruthy();
+    expect(tile!.tagName).toBe("A");
+    expect(tile!.getAttribute("href")).toBe(
+      "https://www.youtube.com/shorts/abc123",
+    );
+    fireEvent.click(tile!);
+    expect(onOpenVideo).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('button[aria-label^="Play video with"]'),
+    ).toBeNull();
+  });
+
+  it("keeps the CopyLinkButton overlay working as a sibling of a TIKTOK <button> tile (no invalid button-in-button nesting)", () => {
+    const creator = makeCreator({
+      platform: "TIKTOK",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: null,
+          postUrl: "https://www.tiktok.com/@creator/video/123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(<PopularCreatorCard creator={creator} onOpenVideo={vi.fn()} />);
+    const copyButton = container.querySelector('button[aria-label="Copy TikTok link"]');
+    expect(copyButton).toBeTruthy();
+    const tileButton = container.querySelector('button[aria-label^="Play video with"]');
+    expect(tileButton).toBeTruthy();
+    // The copy button is NOT a descendant of the tile button (sibling overlay).
+    expect(tileButton!.contains(copyButton)).toBe(false);
+  });
+
+  it("keeps the CopyLinkButton overlay working as a sibling of the restored <a> tile for YOUTUBE (no invalid nesting)", () => {
+    const creator = makeCreator({
+      platform: "YOUTUBE",
+      topVideos: [
+        {
+          id: "v1",
+          thumbnailUrl: null,
+          postUrl: "https://www.youtube.com/shorts/abc123",
+          viewCount: 500,
+          likeCount: 50,
+        },
+      ],
+    });
+    const { container } = render(<PopularCreatorCard creator={creator} />);
+    const copyButton = container.querySelector('button[aria-label="Copy YouTube link"]');
+    expect(copyButton).toBeTruthy();
+    const tileAnchor = container.querySelector('a[aria-label^="Open video with"]');
+    expect(tileAnchor).toBeTruthy();
+    // The copy button is NOT a descendant of the tile anchor (sibling overlay).
+    expect(tileAnchor!.contains(copyButton)).toBe(false);
+  });
+});
+
+describe("PopularCreatorCard recency is a non-issue on the card (owner ruling 2026-07-24)", () => {
+  it("shows no recency copy or warning styling for a normal (window-hit) creator", () => {
+    const { getByText, queryByText, container } = render(
       <PopularCreatorCard creator={makeCreator({ videoCount: 3, recencyFallback: false })} />,
     );
     expect(getByText("3")).toBeTruthy();
     expect(getByText(/videos/)).toBeTruthy();
     expect(queryByText(/none in last 30 days/)).toBeNull();
+    expect(container.querySelector('[class*="amber"]')).toBeNull();
   });
 
-  it("shows the 'none in last 30 days' staleness copy when recencyFallback is true", () => {
-    const { getByText } = render(
+  it("renders a fallback creator's video count identically to a normal one — no visible warning text or amber styling, even though every one of its videos is older than 30 days", () => {
+    const { getByText, queryByText, container } = render(
       <PopularCreatorCard
         creator={makeCreator({ videoCount: 199, recencyFallback: true })}
       />,
     );
     expect(getByText("199")).toBeTruthy();
-    expect(getByText(/none in last 30 days/)).toBeTruthy();
+    expect(getByText(/videos/)).toBeTruthy();
+    // The old amber "· none in last 30 days" banner is gone — the owner does
+    // not care about recency on this card, so nothing should call attention
+    // to it by default.
+    expect(queryByText(/none in last 30 days/)).toBeNull();
+    expect(container.querySelector('[class*="amber"]')).toBeNull();
   });
 
-  it("shows a plain '0 videos' with no staleness copy for a creator with genuinely zero videos", () => {
-    const { getByText, queryByText } = render(
+  it("keeps the fallback state as neutral hover-only metadata (title attribute), not visible copy", () => {
+    const { container } = render(
+      <PopularCreatorCard
+        creator={makeCreator({ videoCount: 199, recencyFallback: true })}
+      />,
+    );
+    const tooltipHost = container.querySelector('[title]');
+    expect(tooltipHost).toBeTruthy();
+    expect(tooltipHost?.getAttribute("title")).toMatch(/all-time top videos/i);
+  });
+
+  it("shows a plain '0 videos' with no recency copy for a creator with genuinely zero videos", () => {
+    const { getByText, queryByText, container } = render(
       <PopularCreatorCard
         creator={makeCreator({ videoCount: 0, recencyFallback: false, topVideos: [] })}
       />,
     );
     expect(getByText("0")).toBeTruthy();
     expect(queryByText(/none in last 30 days/)).toBeNull();
+    expect(container.querySelector('[title]')).toBeNull();
   });
 });

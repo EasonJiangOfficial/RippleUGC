@@ -370,6 +370,158 @@ describe("PATCH /api/campaigns/[id] — COMBINED_FLAT monotonic-rate guard (F5)"
   });
 });
 
+describe("PATCH /api/campaigns/[id] — stack 2: counting rules + retainer (creator side)", () => {
+  // The pay-structure unification opened these four fields on the creator
+  // route so a self-serve campaign's PayStructureForm can save view-counting
+  // rules + a retainer — the SAME lanes the brand payments page has. They stay
+  // brand-controlled on a brand-SPONSORED replica (stripped here), but a
+  // creator's OWN campaign and a COMMUNITY-org replica own them.
+  it("accepts viewAggregationMode COMBINED on a creator-OWN campaign and persists it", async () => {
+    const res = await PATCH(
+      patchReq({ viewAggregationMode: "COMBINED" }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.viewAggregationMode).toBe("COMBINED");
+  });
+
+  it("rejects an unknown viewAggregationMode with 400", async () => {
+    const res = await PATCH(patchReq({ viewAggregationMode: "SUM" }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts viewFreezeDays 14 and null (inherit) on a creator-OWN campaign", async () => {
+    const set = await PATCH(patchReq({ viewFreezeDays: 14 }), params());
+    expect(set.status).toBe(200);
+    expect(mocks.prisma.campaign.update.mock.calls[0][0].data.viewFreezeDays).toBe(14);
+    const inherit = await PATCH(patchReq({ viewFreezeDays: null }), params());
+    expect(inherit.status).toBe(200);
+    expect(mocks.prisma.campaign.update.mock.calls[1][0].data.viewFreezeDays).toBeNull();
+  });
+
+  it.each([
+    [0, "below the 1-day floor"],
+    [366, "above the 365-day admin bound"],
+    [14.5, "non-integer"],
+  ])("rejects viewFreezeDays %s (%s) with 400", async (days) => {
+    const res = await PATCH(patchReq({ viewFreezeDays: days }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts enabling the retainer with an amount on a creator-OWN campaign and persists both", async () => {
+    const res = await PATCH(
+      patchReq({ retainerEnabled: true, retainerAmount: 250 }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const call = mocks.prisma.campaign.update.mock.calls[0][0];
+    expect(call.data.retainerEnabled).toBe(true);
+    expect(call.data.retainerAmount).toBe(250);
+  });
+
+  it("rejects a negative and a non-finite retainerAmount with 400", async () => {
+    const neg = await PATCH(patchReq({ retainerAmount: -5 }), params());
+    expect(neg.status).toBe(400);
+    const inf = await PATCH(rawPatchReq('{"retainerAmount":1e999}'), params());
+    expect(inf.status).toBe(400);
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("BRAND-sponsored replica: all four fields are STRIPPED (brand-controlled) — 200, none written", async () => {
+    // brandId set with no brand.orgType loaded → isBrandSponsoredReplica
+    // FAIL-CLOSES to sponsored, so the strip fires (mirrors pay/hashtags).
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+    });
+    const res = await PATCH(
+      patchReq({
+        viewAggregationMode: "COMBINED",
+        viewFreezeDays: 14,
+        retainerEnabled: true,
+        retainerAmount: 250,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect("viewAggregationMode" in data).toBe(false);
+    expect("viewFreezeDays" in data).toBe(false);
+    expect("retainerEnabled" in data).toBe(false);
+    expect("retainerAmount" in data).toBe(false);
+  });
+
+  it("COMMUNITY-org replica: the four fields are KEPT (creator-owned replica)", async () => {
+    // brandId set BUT brand.orgType COMMUNITY → NOT a brand-sponsored replica,
+    // so the joiner owns these lanes (mirrors finish-join's gate).
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      ...CAMPAIGN,
+      brandId: "brand-1",
+      brand: { orgType: "COMMUNITY" },
+    });
+    const res = await PATCH(
+      patchReq({
+        viewAggregationMode: "COMBINED",
+        viewFreezeDays: 14,
+        retainerEnabled: true,
+        retainerAmount: 250,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect(data.viewAggregationMode).toBe("COMBINED");
+    expect(data.viewFreezeDays).toBe(14);
+    expect(data.retainerEnabled).toBe(true);
+    expect(data.retainerAmount).toBe(250);
+  });
+
+  it("a save writes EXACTLY the keys it was sent — no schema default may leak in", async () => {
+    // Strengthened from a 4-key absence check. Naming the four fields could
+    // only ever catch a regression someone introduced in those four; the real
+    // hazard is generic — a `.default()` on ANY optional field in the PATCH
+    // schema turns every unrelated save into a silent rewrite of a field the
+    // user never touched (viewAggregationMode back to HIGHEST, tier evaluation
+    // back to PER_VIDEO, the retainer off). Pinning the exact key set catches
+    // that class wherever it appears, which matters more now that the shared
+    // form is the single editor feeding this route from four call sites.
+    const res = await PATCH(patchReq({ paymentPerVideo: 30 }), params());
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect(Object.keys(data).sort()).toEqual(["paymentPerVideo"]);
+  });
+
+  it("an explicit clear PERSISTS as null/false — it is not treated as 'absent'", async () => {
+    // The other half of the same seam (finding M1's server side). The shared
+    // form emits all four fields in EVERY body, so turning the retainer off or
+    // re-inheriting the freeze window arrives as an explicit null/false and
+    // must reach the row. A schema that stripped nullish values, or a route
+    // that spread only truthy keys, would make the lane un-clearable — leaving
+    // (retainerEnabled: true, retainerAmount: <stale>) live in the ledger.
+    const res = await PATCH(
+      patchReq({
+        viewFreezeDays: null,
+        retainerEnabled: false,
+        retainerAmount: null,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
+    expect(data.viewFreezeDays).toBeNull();
+    expect(data.retainerEnabled).toBe(false);
+    expect(data.retainerAmount).toBeNull();
+    expect(Object.keys(data).sort()).toEqual([
+      "retainerAmount",
+      "retainerEnabled",
+      "viewFreezeDays",
+    ]);
+  });
+});
+
 describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)", () => {
   it.each([
     ['{"paymentPerVideo":1e999}', "Infinity rate"],
@@ -387,11 +539,13 @@ describe("PATCH /api/campaigns/[id] — non-finite / absurd numbers (finding 5)"
 });
 
 // Server-side dailyVideos cap (DoS hardening): the wizard clamps client-side
-// (MAX_DAILY_VIDEOS = 10) and the campaign detail page clamps to 30, but this
-// route previously accepted ANY int >= 1 — a hostile dailyVideos:1e9 reaches
-// lib/drive/custom-times.ts's `for (let i = 0; i < dailyVideos; i++)`, which
-// allocates a ~1e9-element array (OOM). 30 mirrors the most permissive
-// existing UI clamp so no legitimate current behavior changes.
+// (MAX_DAILY_VIDEOS, components/onboarding/wizard-core.ts — unified at 30 as
+// of the 2026-07-24 small-UI batch, was 10) and the campaign detail page
+// clamps to 30, but this route previously accepted ANY int >= 1 — a hostile
+// dailyVideos:1e9 reaches lib/drive/custom-times.ts's
+// `for (let i = 0; i < dailyVideos; i++)`, which allocates a ~1e9-element
+// array (OOM). 30 mirrors the (now unified) UI clamp so no legitimate
+// current behavior changes.
 describe("PATCH /api/campaigns/[id] — dailyVideos server-side cap", () => {
   it("rejects dailyVideos: 1_000_000_000 with 400, no write", async () => {
     const res = await PATCH(
