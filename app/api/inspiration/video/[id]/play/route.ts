@@ -42,16 +42,20 @@
  * throws, never blocks the redirect on a download, and if the mirror never
  * succeeds this route behaves exactly as it did before.
  *
- * LAZY MIRROR ON FIRST PLAY — TIKTOK (new). TikTok has no stored-URL fast path
- * and no re-scrape at all — the S3 mirror is its ONLY route to playable bytes
- * (see media-proxy.ts's module doc: yt-dlp on the Railway worker is the only
- * thing that can pull real bytes from a TikTok page URL; a plain `fetch()`
- * gets HTTP 403 `text/html`). So when `resolvePlayableVideoUrl` answers
- * `preparing` (TikTok, no mirror key yet), this route enqueues a
- * `strategy: "yt-dlp"` mirror job carrying `row.postUrl` as `pageUrl` (see
- * lib/queue.ts#VideoMirrorJobData) and answers 202 rather than redirecting —
- * the caller polls `?probe=1` until the worker finishes and the NEXT
- * resolution hits step 0's mirror instead.
+ * LAZY MIRROR ON FIRST PLAY — TIKTOK. TikTok has no stored-URL fast path and
+ * no re-scrape at all — the S3 mirror is its ONLY route to playable bytes
+ * (see media-proxy.ts's module doc). A plain `fetch()` of TikTok's own
+ * CDN-listed play address 403s (Akamai edge ACL, no proxy involved), but
+ * tiktok-api23's RapidAPI `/api/download/video` endpoint resolves a
+ * DIFFERENT, directly-fetchable url for the same bytes — no proxy, no
+ * subprocess (empirically proven 2026-07-25; see
+ * lib/scrape/tiktok-inspiration.ts#resolveTikTokPlayableUrl). So when
+ * `resolvePlayableVideoUrl` answers `preparing` (TikTok, no mirror key yet),
+ * this route enqueues a `strategy: "yt-dlp"` mirror job carrying
+ * `row.postUrl` as `pageUrl` (see lib/queue.ts#VideoMirrorJobData — the wire
+ * value is a legacy name; the worker resolves via RapidAPI, not yt-dlp) and
+ * answers 202 rather than redirecting — the caller polls `?probe=1` until
+ * the worker finishes and the NEXT resolution hits step 0's mirror instead.
  *
  * HONEST TERMINAL STATE — no infinite "preparing". `preparing` on its own
  * doesn't distinguish "never tried" from "tried and failed" — TikTok posts do
@@ -297,7 +301,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     // is false only when a PRIOR attempt already failed and we're still
     // inside the 24h cooldown, which is exactly the "don't retry a
     // deleted/400 post forever" signal this route needs.
-    // A yt-dlp job is worthless without a page url to run it against, and
+    // A mirror job is worthless without a page url to resolve against, and
     // enqueuing one anyway would cost the user the full 60s poll before the
     // worker rejected it as `missing-source`. `postUrl` is non-nullable in all
     // three source tables today, so this is defense-in-depth against a future
@@ -306,11 +310,12 @@ export async function GET(req: NextRequest, { params }: Params) {
     //
     // The url is ALSO host-gated here, mirroring the `isMirrorableSourceUrl`
     // check the Instagram branch above applies before enqueuing: `pageUrl`
-    // becomes an argument to a yt-dlp subprocess on the worker, and yt-dlp will
-    // happily extract from hundreds of other sites (or an internal host) if
-    // handed one. The worker re-validates at the point of use too — a job
-    // payload crosses Redis in between — but a bad row must never become a job
-    // in the first place.
+    // becomes the `url` query param to tiktok-api23's RapidAPI
+    // `/api/download/video` resolve endpoint on the worker, so it must
+    // already be a real tiktok.com post url before it ever reaches Redis.
+    // The worker re-validates at the point of use too — a job payload
+    // crosses Redis in between — but a bad row must never become a job in
+    // the first place.
     if (!row.postUrl || !isMirrorableTikTokPageUrl(row.postUrl)) {
       const body = {
         state: "unavailable",
@@ -329,8 +334,12 @@ export async function GET(req: NextRequest, { params }: Params) {
         videoId: row.id,
         source,
         // TikTok has no CDN url to hand the worker (see module doc) — only
-        // the page url, which yt-dlp itself resolves and downloads from.
+        // the page url, which the worker exchanges for a directly-fetchable
+        // CDN url via tiktok-api23's RapidAPI `/api/download/video` endpoint
+        // (lib/inspiration/video-mirror.ts#mirrorTikTokVideoToStorage).
         pageUrl: row.postUrl,
+        // Wire value is a legacy name kept for backward compat with in-flight
+        // Redis jobs — nothing on this path spawns yt-dlp any more.
         strategy: "yt-dlp",
       });
 

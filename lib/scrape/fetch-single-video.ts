@@ -7,14 +7,27 @@
  *   - **Instagram**: RapidAPI (same provider as the v2 trend-ingest) FIRST,
  *     then oEmbed → yt-dlp fallback. IG's oEmbed is auth-gated and yt-dlp is
  *     fragile against Meta's bot detection, so RapidAPI is the reliable path.
- *   - **TikTok / YouTube**: oEmbed FIRST (fast caption + thumbnail), then
- *     yt-dlp for the full picture (counts + postedAt).
+ *   - **TikTok**: RapidAPI tiktok-api23's `/api/post/detail` FIRST (via
+ *     `lib/scrape/tiktok-inspiration.ts#fetchTikTokPostDetailViaRapidApi`),
+ *     then oEmbed as a last resort for short links it can't resolve (no
+ *     numeric video id to query by). NEVER yt-dlp / `getYtDlpProxyArg` —
+ *     owner ruling 2026-07-25: "for tiktok scraping I dont need the backup
+ *     with the proxy get rid it if for all cases and just use rapidapi." The
+ *     TikTok byte-mirror path (`lib/inspiration/video-mirror.ts`) made the
+ *     same change for the same reason; this is the single-video-metadata
+ *     analog of that fix, so no TikTok code path anywhere still depends on
+ *     yt-dlp or `SCRAPE_PROXY_URL`/`SCRAPE_PROXY_URLS`.
+ *   - **YouTube**: UNCHANGED — oEmbed FIRST, then yt-dlp for the full
+ *     picture (counts + postedAt). The owner's ruling was TikTok-specific;
+ *     YouTube has no RapidAPI alternative in this codebase, so it keeps
+ *     `fetchViaYtDlp` (and therefore `getYtDlpProxyArg`) exactly as before.
  *
  * Used by the example-video worker — NOT a full-profile scrape. Runs on the
  * Railway worker to avoid Vercel IP blocks.
  */
 import { execFile } from "child_process";
 import { fetchInstagramPostViaRapidApi } from "./instagram-inspiration";
+import { fetchTikTokPostDetailViaRapidApi } from "./tiktok-inspiration";
 import type { Looter2Tier } from "./looter2-budget";
 
 export type VideoPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
@@ -191,12 +204,17 @@ async function fetchViaOEmbed(
 /**
  * First configured proxy URL (if any) — passed to yt-dlp's --proxy flag.
  *
- * Exported so the inspiration video mirror
- * (`lib/inspiration/tiktok-video-source.ts`) reuses the SAME env convention
- * rather than re-deriving it. That matters more for the mirror than it does
- * here: the Railway worker is a datacenter IP, and TikTok blocks those far
- * harder than the residential IP this path was originally proven against, so
- * the two call sites must never drift on which proxy they use.
+ * As of 2026-07-25, the ONLY remaining caller of this is `fetchViaYtDlp`
+ * below, for YOUTUBE. Every TikTok code path (this file's own
+ * `fetchTikTokSingleVideo` branch, and the inspiration video mirror —
+ * see `lib/inspiration/video-mirror.ts`) now resolves via RapidAPI instead;
+ * `lib/inspiration/tiktok-video-source.ts` (the module this doc comment used
+ * to reference as a second caller) was deleted along with that change —
+ * owner ruling: "for tiktok scraping I dont need the backup with the proxy
+ * get rid it if for all cases and just use rapidapi." `SCRAPE_PROXY_URL` /
+ * `SCRAPE_PROXY_URLS` stay defined (YouTube + Instagram's own yt-dlp last
+ * resort in `fetchInstagramSingleVideo` below still read them via this
+ * function), but TikTok must never reach this again.
  */
 export function getYtDlpProxyArg(): string[] {
   const single = process.env.SCRAPE_PROXY_URL?.trim();
@@ -269,19 +287,26 @@ function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
  * - **Instagram**: tries the RapidAPI provider first (the same one the v2
  *   trend-ingest pipeline uses). If `RAPIDAPI_KEY` is missing or the call
  *   returns nothing usable, falls back to oEmbed → yt-dlp.
- * - **TikTok / YouTube**: oEmbed for fast caption + thumbnail, plus yt-dlp
- *   for counts / postedAt. Unchanged from the previous behavior.
+ * - **TikTok**: tries tiktok-api23's `/api/post/detail` RapidAPI endpoint
+ *   first (see `fetchTikTokSingleVideo` below); falls back to oEmbed ONLY
+ *   (never yt-dlp) for short links it can't resolve by numeric id, or when
+ *   RapidAPI is unavailable/exhausted.
+ * - **YouTube**: UNCHANGED — oEmbed for fast caption + thumbnail, plus
+ *   yt-dlp for counts / postedAt.
  *
  * Throws when the URL is unparseable or all fetch strategies fail — the
  * caller (worker) records the error on the row's `fetchError`.
  *
  * `options.tier` (PR-A item 5) — the looter2 budget tier for the Instagram
- * RapidAPI call. Defaults to "interactive" (the looter2 gate's own default)
- * so user-triggered callers (a pasted URL, an admin example-video fetch) are
- * unaffected. Cron/bulk callers (the metric-refresh worker's 1,000-call/day
- * poll) MUST pass `"bulk"` so they defer at the 80% daily-budget ceiling and
- * leave headroom for interactive scrapes — see lib/scrape/looter2-budget.ts.
- * No-op for TikTok/YouTube (they don't call looter2 at all).
+ * RapidAPI call, AND (as of 2026-07-25) the tiktok-api23 budget tier for the
+ * TikTok RapidAPI call — `Looter2Tier` and `TikTokApi23Tier` are both the
+ * literal union `"interactive" | "bulk"`, so the same value threads through
+ * both budget gates unchanged. Defaults to "interactive" so user-triggered
+ * callers (a pasted URL, an admin example-video fetch) are unaffected.
+ * Cron/bulk callers (the metric-refresh worker's 1,000-call/day poll) MUST
+ * pass `"bulk"` so they defer at the 80% daily-budget ceiling and leave
+ * headroom for interactive scrapes — see lib/scrape/looter2-budget.ts /
+ * lib/scrape/tiktok-api23-budget.ts. No-op for YouTube (no RapidAPI call).
  */
 export async function fetchSingleVideo(
   rawUrl: string,
@@ -299,7 +324,12 @@ export async function fetchSingleVideo(
     return fetchInstagramSingleVideo(parsed, options);
   }
 
-  // ── TikTok / YouTube: existing oEmbed + yt-dlp path ──
+  // ── TikTok: RapidAPI first, oEmbed-only fallback — NEVER yt-dlp ──
+  if (parsed.platform === "TIKTOK") {
+    return fetchTikTokSingleVideo(parsed, options);
+  }
+
+  // ── YouTube: existing oEmbed + yt-dlp path, unchanged ──
   const oembed = await fetchViaOEmbed(parsed);
 
   let ytdlp: YtDlpResult | null = null;
@@ -327,6 +357,78 @@ export async function fetchSingleVideo(
     likeCount: ytdlp?.likeCount ?? 0,
     commentCount: ytdlp?.commentCount ?? 0,
     postedAt: ytdlp?.postedAt ?? null,
+  };
+}
+
+/**
+ * TikTok-specific fetch chain — RapidAPI first, oEmbed-only fallback.
+ *
+ * NEVER calls `fetchViaYtDlp` — owner ruling 2026-07-25 removed every TikTok
+ * route into yt-dlp/`SCRAPE_PROXY_URL` (see this module's top-of-file doc
+ * comment). This is a strictly narrower fallback chain than Instagram's
+ * (which still keeps yt-dlp as ITS last resort): a numeric `platformVideoId`
+ * is required for the RapidAPI call, so short links
+ * (`vm.tiktok.com`/`vt.tiktok.com`, where `parseVideoUrl` can't extract an
+ * id) skip straight to oEmbed. oEmbed-only means no view/like/comment counts
+ * and no `postedAt` for that degraded case — an accepted ceiling now that
+ * there is no second engine behind it (mirrors the honest-failure posture
+ * Step 4 of the video-mirror fix takes for playback).
+ */
+async function fetchTikTokSingleVideo(
+  parsed: ParsedVideoUrl,
+  options: { tier?: Looter2Tier } = {},
+): Promise<SingleVideoMetadata> {
+  const apiKey = process.env.RAPIDAPI_KEY;
+  if (apiKey && parsed.platformVideoId) {
+    try {
+      const rapid = await fetchTikTokPostDetailViaRapidApi(
+        parsed.platformVideoId,
+        apiKey,
+        options.tier ?? "interactive",
+      );
+      if (rapid) {
+        return {
+          platform: "TIKTOK",
+          platformVideoId: rapid.platformVideoId,
+          caption: rapid.caption,
+          thumbnailUrl: rapid.thumbnailUrl,
+          viewCount: rapid.viewCount,
+          likeCount: rapid.likeCount,
+          commentCount: rapid.commentCount,
+          postedAt: rapid.postedAt,
+        };
+      }
+      console.warn(
+        `[fetch-single-video] tiktok via rapidapi: empty result — falling back to oembed`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[fetch-single-video] tiktok via rapidapi: unexpected error (${msg}) — falling back to oembed`,
+      );
+    }
+  } else if (!apiKey) {
+    console.warn(
+      `[fetch-single-video] tiktok: RAPIDAPI_KEY not configured — using oembed-only fallback`,
+    );
+  }
+
+  // Fallback: oEmbed ONLY. No yt-dlp, no proxy, for any reason.
+  const oembed = await fetchViaOEmbed(parsed);
+  if (!oembed) {
+    throw new Error(
+      `Could not fetch TikTok video metadata${apiKey ? "" : " (no RAPIDAPI_KEY configured)"}`,
+    );
+  }
+  return {
+    platform: "TIKTOK",
+    platformVideoId: parsed.platformVideoId,
+    caption: oembed.caption,
+    thumbnailUrl: oembed.thumbnailUrl,
+    viewCount: 0,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: null,
   };
 }
 

@@ -265,7 +265,7 @@ describe("AddToPlannerSlideout — degraded (playback-failed) state passes postU
       "inline-video-player-unavailable",
     );
     expect(fallback).toHaveTextContent(
-      "This TikTok couldn't be downloaded — it may have been deleted or made private.",
+      "This TikTok couldn't be downloaded right now. It may be temporary — try again in a bit.",
     );
 
     // Retryable — TikTok mirroring failures are no longer permanently
