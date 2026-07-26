@@ -24,35 +24,44 @@
  *
  *   - TIKTOK: no scrape path anywhere in the codebase ever captures a playable
  *     CDN URL directly (no playAddr/downloadAddr extraction exists, and
- *     TikTok's oEmbed never returns one either), and a plain `fetch()` of the
- *     URL yt-dlp eventually resolves comes back HTTP 403 `text/html` — a
- *     measured fact, not a guess. So the web app cannot obtain TikTok video
- *     bytes itself. What it CAN do is ask the Railway worker to: it already
- *     shells out to the pinned `yt-dlp` `2026.07.04` binary for TikTok
- *     scraping (see worker/scrape.ts), and that binary DOES know how to pull
- *     real bytes from a TikTok page URL. `worker/video-mirror.ts` now runs
- *     `yt-dlp` against `row.postUrl` and PUTs the result into the same S3
- *     mirror bucket Instagram already uses — the web app never shells out to
- *     yt-dlp itself, it only enqueues the job and later presigns the mirrored
- *     object (see `ResolvePlaybackDeps.presignMirroredVideo` below). This is
- *     the same S3-mirror mechanism Instagram uses for cost reasons, now doing
- *     double duty as TikTok's ONLY path to playable bytes at all.
+ *     TikTok's oEmbed never returns one either) — and a plain `fetch()` of the
+ *     play/download addresses TikTok's own list-scrape DOES expose
+ *     (`playAddr`, `downloadAddr`, `bitrateInfo[].PlayAddr`) comes back HTTP
+ *     403 `text/html` from an Akamai edge ACL, proxy or no proxy — a measured
+ *     fact, not a guess. So the web app cannot obtain TikTok video bytes
+ *     itself from those fields. What it CAN do is ask the Railway worker to:
+ *     `worker/video-mirror.ts` exchanges `row.postUrl` for a DIFFERENT,
+ *     directly-fetchable CDN url via tiktok-api23's RapidAPI
+ *     `/api/download/video?url=` endpoint (empirically proven 2026-07-25 —
+ *     real MP4 bytes, `ftyp` magic bytes present, zero special headers, from
+ *     a residential IP, no proxy involved) and GETs that url with the same
+ *     direct-fetch code Instagram's mirror path already uses, then PUTs the
+ *     result into the same S3 mirror bucket Instagram uses — the web app
+ *     never talks to RapidAPI for this itself, it only enqueues the job and
+ *     later presigns the mirrored object (see
+ *     `ResolvePlaybackDeps.presignMirroredVideo` below). This is the same
+ *     S3-mirror mechanism Instagram uses for cost reasons, now doing double
+ *     duty as TikTok's ONLY path to playable bytes at all. An owner ruling
+ *     2026-07-25 removed a yt-dlp-subprocess fallback that used to sit behind
+ *     this RapidAPI path (`lib/inspiration/tiktok-video-source.ts`, deleted):
+ *     TikTok now has exactly one strategy, and a RapidAPI failure is a hard,
+ *     honest failure — no second engine to fall back to.
  *     `PublicCreatorVideo.mediaUrl` is 0% populated for TikTok in the same
  *     500-row sample; some legacy `TrendVideo` TikTok rows (36.5% in the
  *     sample) DO have `mediaUrl` set, but it is a byte-for-byte copy of
  *     `postUrl` (the tiktok.com PAGE url — confirmed via a direct row read and
  *     a HEAD check returning `text/html`), not media — useless for playback
- *     but exactly what `postUrl` already gives yt-dlp to work with. Corpus
- *     measured 2026-07-24: 356 TrendVideo + 2,849 PublicCreatorVideo + 1
- *     TrendingFormatExampleVideo = 3,206 TikTok rows, 0 currently mirrored.
- *     Mirroring is lazy — triggered on first PLAY, exactly like Instagram —
- *     never a bulk backfill of all 3,206 rows at once (see
- *     lib/inspiration/video-mirror.ts's module doc for why bulk is wrong on
- *     cost/bandwidth). There is still no TikTok analog of Instagram's
- *     single-post RE-SCRAPE (`recoverFreshMediaUrl` explicitly returns
- *     `unsupported` for any non-Instagram platform) — TikTok has no signed
- *     URL to expire and re-fetch, only a one-time yt-dlp pull whose result is
- *     durable once mirrored.
+ *     but exactly what `postUrl` already gives the RapidAPI resolve endpoint
+ *     to work with. Corpus measured 2026-07-24: 356 TrendVideo + 2,849
+ *     PublicCreatorVideo + 1 TrendingFormatExampleVideo = 3,206 TikTok rows,
+ *     0 currently mirrored. Mirroring is lazy — triggered on first PLAY,
+ *     exactly like Instagram — never a bulk backfill of all 3,206 rows at
+ *     once (see lib/inspiration/video-mirror.ts's module doc for why bulk is
+ *     wrong on cost/bandwidth). There is still no TikTok analog of
+ *     Instagram's single-post RE-SCRAPE (`recoverFreshMediaUrl` explicitly
+ *     returns `unsupported` for any non-Instagram platform) — TikTok has no
+ *     signed URL to expire and re-fetch, only a one-time RapidAPI-resolved
+ *     pull whose result is durable once mirrored.
  *
  * Resolution order (cheapest first, to protect the RapidAPI budget — which has
  * hit 402/billing issues before):
@@ -73,10 +82,10 @@
  *   2. A fresh single-post RapidAPI re-scrape (Instagram only), persisted back
  *      so a later open within its lifetime can skip straight to step 1.
  *   3. TIKTOK, when step 0 found no mirror key: `preparing` — the row's bytes
- *      have never been pulled by yt-dlp yet. The caller (the play route)
- *      enqueues a yt-dlp mirror job as a side effect and reports `preparing`
- *      rather than failing; every later play of the same row resolves at
- *      step 0 once the worker finishes. This is NOT the same thing as
+ *      have never been resolved via RapidAPI yet. The caller (the play route)
+ *      enqueues a mirror job as a side effect and reports `preparing` rather
+ *      than failing; every later play of the same row resolves at step 0 once
+ *      the worker finishes. This is NOT the same thing as
  *      Instagram's `unavailable` — it means "come back in a few seconds", not
  *      "this can never work". See the play route's module doc for the
  *      cooldown that keeps a permanently-broken TikTok post (deleted / 400)
@@ -140,8 +149,8 @@ export type PlaybackResolution =
       /**
        * TikTok only: no S3 mirror exists yet for this row, and no other path
        * to bytes exists (see module doc). The route's job is to kick off a
-       * yt-dlp mirror job and tell the caller "not yet" rather than failing —
-       * NOT the same as `unavailable`, which means "will never work".
+       * RapidAPI-resolve mirror job and tell the caller "not yet" rather than
+       * failing — NOT the same as `unavailable`, which means "will never work".
        */
       readonly status: "preparing";
       readonly reason: string;
@@ -223,11 +232,11 @@ export async function resolvePlayableVideoUrl(
   // Instagram outright, on the reasoning that nothing enqueued a TikTok
   // mirror so nothing could ever set `mirroredVideoKey` on a TikTok row
   // either. That reasoning no longer holds: the play route below now
-  // deliberately enqueues a yt-dlp mirror job for TikTok rows (step 3), so a
-  // TikTok row CAN legitimately carry a mirror key, and checking it first is
-  // what makes every later play of that video free and instant regardless of
-  // platform. A presign failure still falls THROUGH to the platform-specific
-  // steps below rather than failing playback.
+  // deliberately enqueues a RapidAPI-resolve mirror job for TikTok rows
+  // (step 3), so a TikTok row CAN legitimately carry a mirror key, and
+  // checking it first is what makes every later play of that video free and
+  // instant regardless of platform. A presign failure still falls THROUGH to
+  // the platform-specific steps below rather than failing playback.
   if (row.mirroredVideoKey) {
     const presign = deps.presignMirroredVideo ?? ((key: string) => createSignedDownloadUrl(key));
     try {
@@ -289,10 +298,11 @@ export async function resolvePlayableVideoUrl(
 
   // Step 3 — TikTok with no mirror yet. There is no stored-URL fast path and
   // no re-scrape for TikTok (see module doc): the ONLY way this row will ever
-  // get a mirror key is the play route enqueuing a yt-dlp job, which it does
-  // whenever it sees this exact `preparing` status. Report it honestly as
-  // "not yet, try again shortly" rather than `unsupported` — TikTok bytes ARE
-  // obtainable, just not synchronously on this request.
+  // get a mirror key is the play route enqueuing a RapidAPI-resolve mirror
+  // job, which it does whenever it sees this exact `preparing` status.
+  // Report it honestly as "not yet, try again shortly" rather than
+  // `unsupported` — TikTok bytes ARE obtainable, just not synchronously on
+  // this request.
   if (platform === "TIKTOK") {
     return { status: "preparing", reason: "tiktok-mirror-pending" };
   }
