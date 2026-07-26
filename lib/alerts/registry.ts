@@ -243,6 +243,33 @@ export const ALERT_CODES = {
   // not lost), but a persistent same-day failure streak needs an operator's
   // eyes. `context` carries the attempt count + the last failure's message.
   INSPIRATION_REFRESH_RETRY_EXHAUSTED: "INSPIRATION_REFRESH_RETRY_EXHAUSTED",
+  // Niche trend ingestion (worker/trend-ingest.ts) has produced NOTHING for
+  // longer than its staleness threshold — the SILENT-ZERO failure mode.
+  //
+  // Why this code has to exist at all: every layer below the fan-out is
+  // best-effort by design. `discoverTikTokByHashtag` catches provider errors
+  // and returns `[]`; `ingestNiche` collects per-hashtag failures into
+  // `result.errors` and RESOLVES rather than throwing. So `withWorkerAlerts`
+  // (which only fires on a THROW) sees a clean success on every tick, and the
+  // job reports `discovered=0 created=0` into stdout that nobody reads. The
+  // pipeline can therefore write zero rows for WEEKS while every dashboard
+  // says the worker is healthy — which is exactly what happened: TrendVideo's
+  // newest row sat at 2026-07-22 with no signal in the alert feed at all.
+  //
+  // The probe reads `max(TrendVideoMetric.capturedAt)`, NOT TrendVideo's own
+  // timestamps, because lib/inspiration/ingest.ts is the ONLY writer of that
+  // table — the admin corpus tool (POST /api/admin/inspiration/
+  // seed-trend-from-creators) creates TrendVideo rows with no metric sample,
+  // so a manual seed can never mask a dead cron.
+  //
+  // Severity escalates WARN → ERROR with staleness (recordAlert only ever
+  // raises severity, never lowers it), and the fan-out calls `resolveAlert`
+  // once ingestion recovers so a LATER stall reopens as a fresh incident
+  // rather than deduping into the stale row. Deliberately NOT fired while the
+  // TREND_INGEST_ENABLED=false kill switch is engaged: an intentional halt is
+  // a deferral, not a failure. `context` carries { lastIngestAt, ageHours,
+  // thresholdHours, niches }.
+  TREND_INGEST_STALLED: "TREND_INGEST_STALLED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",
