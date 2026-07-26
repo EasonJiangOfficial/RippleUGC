@@ -50,6 +50,10 @@ import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
+import { isUnresolvedPayPalSend } from "@/lib/payout/paypal-send-outcome";
+import { FUNDING_INDETERMINATE } from "@/lib/payout-status";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { getPayPalAllSendsEnabled } from "@/lib/site-settings";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
@@ -339,6 +343,68 @@ export async function POST(
   if (!result.ok) {
     const failureReason = (result.error ?? "PayPal payout failed").slice(0, 500);
 
+    // INDETERMINATE / DUPLICATE — PayPal may already have this batch. A payout
+    // POST that times out, is cut off, returns 5xx, or comes back 2xx-unreadable
+    // may have been fully accepted; a duplicate refusal PROVES an earlier attempt
+    // was. Marking the row FAILED here told the brand a creator was unpaid, and
+    // invited a re-send, for money that had already left their PayPal account.
+    //
+    // Leave the row SENT (the atomic claim above set it), stamp the
+    // PaymentTransaction FUNDING_INDETERMINATE so lib/payout-status.ts renders
+    // PROCESSING and keeps the amount in totalOwed — never a green "Paid", never
+    // a false "Failed" — alert for manual reconciliation, and do NOT tell the
+    // brand the payout failed. 202: in flight, not rejected.
+    if (isUnresolvedPayPalSend(result.sendOutcome)) {
+      await prisma.paymentTransaction.upsert({
+        where: { paymentId: payment.id },
+        update: {
+          provider: "PAYPAL",
+          requestPayload: (result.requestPayload ?? {}) as unknown as never,
+          responsePayload: (result.responsePayload ?? {
+            error: failureReason,
+          }) as unknown as never,
+          providerStatus: FUNDING_INDETERMINATE,
+        },
+        create: {
+          paymentId: payment.id,
+          provider: "PAYPAL",
+          providerStatus: FUNDING_INDETERMINATE,
+          requestPayload: (result.requestPayload ?? {}) as unknown as never,
+          responsePayload: (result.responsePayload ?? {
+            error: failureReason,
+          }) as unknown as never,
+        },
+      });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.API_BRAND_PAYPAL_PAYOUT,
+        code: ALERT_CODES.PAYPAL_SEND_INDETERMINATE,
+        message:
+          result.sendOutcome === "DUPLICATE"
+            ? `Payment ${payment.id}: manual PayPal payout was refused by PayPal as a DUPLICATE batch, which proves an EARLIER attempt was accepted and the money left. Row left SENT and marked FUNDING_INDETERMINATE — never FAILED, and the creator was NOT notified twice. MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${payment.id}" in PayPal and settle this row by hand.`
+            : `Payment ${payment.id}: manual PayPal payout outcome INDETERMINATE (${failureReason}) — PayPal may have accepted the batch and moved the money. Row left SENT and marked FUNDING_INDETERMINATE (never guessed FAILED, never guessed PAID); the brand was NOT told it failed and the creator was NOT told it succeeded. MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${payment.id}" in PayPal. Do NOT blind-retry — if the batch exists the retry is refused as a duplicate.`,
+        entityType: "payment",
+        entityId: payment.id,
+        context: {
+          paymentId: payment.id,
+          brandId: brandId!,
+          senderBatchId: `ripple-${payment.id}`,
+          sendOutcome: result.sendOutcome ?? null,
+        },
+      });
+      return NextResponse.json(
+        {
+          ok: true,
+          paymentId: payment.id,
+          status: "SENT",
+          reconciling: true,
+        },
+        { status: 202 },
+      );
+    }
+
+    // Definitively REJECTED (or never sent at all): money did not move.
+    // Unchanged behaviour.
     await prisma.payment.update({
       where: { id: payment.id },
       data: {

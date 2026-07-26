@@ -93,6 +93,12 @@ export const ALERT_SOURCES = {
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
   API_BRAND_WISE_PAYOUT: "api/brand/wise-payout",
+  // Brand-triggered PayPal payout lanes (app/api/brand/payments/[id]/payout/paypal
+  // and the brand-credential half of the maturity sibling). The PayPal twin of
+  // API_BRAND_WISE_PAYOUT: money moving from the BRAND'S own PayPal account on an
+  // operator's click, so it is filed apart from ESCROW_DISBURSEMENT, which means
+  // Ripple's own treasury.
+  API_BRAND_PAYPAL_PAYOUT: "api/brand/paypal-payout",
   // Wise notifications endpoint (app/api/webhooks/wise). Post-CONFIRM reversals and
   // payout-failure/refund events that need operator/brand attention are filed here.
   API_WISE_WEBHOOK: "api/wise/webhook",
@@ -355,6 +361,19 @@ export const ALERT_CODES = {
   // guessed FAILED) so the hourly track backstop + the 6h stuck alert reconcile it.
   // Alert-only. Entity-scoped per payment.
   WISE_FUND_INDETERMINATE: "WISE_FUND_INDETERMINATE",
+  // The PayPal twin of WISE_FUND_INDETERMINATE: a payout POST timed out, could
+  // not be reached, returned 5xx, or came back 2xx-but-unreadable, so we cannot
+  // tell whether PayPal accepted the batch — OR PayPal refused it as a duplicate
+  // sender_batch_id, which proves an EARLIER attempt WAS accepted.
+  //
+  // Either way the row is LEFT SENT with providerStatus FUNDING_INDETERMINATE
+  // (never guessed FAILED, never guessed PAID), no PAYOUT ledger entry is posted,
+  // and no escrow reservation is released or reopened — so the cents can never
+  // become spendable again for money that may already have left. Nothing
+  // resolves this automatically: PayPal exposes no create-time ambiguity signal
+  // and we may hold no batch id, so MANUAL RECONCILIATION is required against
+  // sender_batch_id `ripple-{paymentId}`. Alert-only. Entity-scoped per payment.
+  PAYPAL_SEND_INDETERMINATE: "PAYPAL_SEND_INDETERMINATE",
   // Codex G5(a) — a Wise reversal-class state (bounced_back / funds_refunded /
   // charged_back) arrived for a Payment that is ALREADY CONFIRMED. Wise can send
   // funds_refunded AFTER outgoing_payment_sent, so money we already showed the

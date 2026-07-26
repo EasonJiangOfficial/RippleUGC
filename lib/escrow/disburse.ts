@@ -32,9 +32,11 @@
  *      undo), or (b) reverts the claim to FAILED and leaves the reservation
  *      COMPLETELY UNTOUCHED — still OPEN, still holding that creator's
  *      cents reserved — so a future retry can still pay them from the SAME
- *      reservation, or (c) for a WISE AMBIGUOUS outcome, leaves the row
- *      SENT for reconciliation (money's fate is genuinely unknown — never
- *      guessed). This router NEVER calls `releaseEscrowReservation` — a
+ *      reservation, or (c) for a WISE AMBIGUOUS or PAYPAL
+ *      INDETERMINATE/DUPLICATE outcome, leaves the row SENT for reconciliation
+ *      (money's fate is genuinely unknown — never guessed) with its
+ *      PaymentTransaction stamped FUNDING_INDETERMINATE and NO ledger entry
+ *      posted. This router NEVER calls `releaseEscrowReservation` — a
  *      release is TERMINAL (moves cents back to `availableCents`, spendable
  *      by ANY future cycle, not just a retry of this one) and is out of
  *      scope for this per-tick dispatcher; see the PR description.
@@ -87,6 +89,8 @@ import {
   sendPayPalPayoutWithCredentials,
   type PayPalCredentials,
 } from "@/lib/payout/paypal-payouts";
+import { isUnresolvedPayPalSend } from "@/lib/payout/paypal-send-outcome";
+import { FUNDING_INDETERMINATE } from "@/lib/payout-status";
 import {
   getPlatformWiseCredentials,
   getPlatformPayPalCredentials,
@@ -1597,11 +1601,66 @@ async function dispatchPayPalLeg(
       continue;
     }
 
-    // PayPal's payout create call is synchronous with no ambiguous state
-    // exposed by this wrapper — any !ok means the batch was never accepted,
-    // so money never left. Revert the claim; the reservation stays
-    // OPEN/untouched so a future tick can retry this exact creator.
     failedCount += 1;
+
+    // INDETERMINATE / DUPLICATE — the money's fate is unknown, or PayPal has
+    // told us the batch already exists (which proves an earlier attempt WAS
+    // accepted). Either way this row must NOT be walked back.
+    //
+    // This branch used to not exist. The comment that stood here claimed
+    // "PayPal's payout create call is synchronous with no ambiguous state
+    // exposed by this wrapper — any !ok means the batch was never accepted, so
+    // money never left", and reverted unconditionally. That premise is FALSE: a
+    // POST that times out may have been fully accepted. The resulting failure
+    // mode was a genuine re-credit — batch accepted, our read timed out, the
+    // retry timed out too, the row went FAILED, and because no PAYOUT ledger
+    // entry is ever posted on the failure path the reservation kept counting
+    // those cents as available/reservable. Money had left PayPal and the ledger
+    // said it hadn't.
+    //
+    // So: leave the row SENT (as the claim set it), stamp the PaymentTransaction
+    // FUNDING_INDETERMINATE so lib/payout-status.ts renders PROCESSING and keeps
+    // the amount in totalOwed (never a green "Paid", never a false "Failed"),
+    // post NO ledger entry, and touch the reservation NOT AT ALL — no release,
+    // no consume. Exactly the posture the Wise AMBIGUOUS branch above takes.
+    // Alert for manual reconciliation; we never retry the send ourselves.
+    if (isUnresolvedPayPalSend(result.sendOutcome)) {
+      const duplicate = result.sendOutcome === "DUPLICATE";
+      await upsertPaymentTransaction({
+        paymentId: c.id,
+        provider: "PAYPAL",
+        // No batch id exists to record: an indeterminate POST never yielded one,
+        // and PayPal's duplicate rejection does not echo the original batch's id.
+        // The row is joined back by sender_batch_id `ripple-{paymentId}` instead.
+        providerPayoutId: "",
+        providerStatus: FUNDING_INDETERMINATE,
+        responsePayload: result.responsePayload ?? {
+          error: result.error ?? "Unknown PayPal error",
+        },
+      });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.PAYPAL_SEND_INDETERMINATE,
+        message: duplicate
+          ? `Escrow PayPal payout for payment ${c.id} (cycle ${payCycleId}) was refused by PayPal as a DUPLICATE batch, which proves an EARLIER attempt was accepted and the money left. Row left SENT and marked FUNDING_INDETERMINATE — never FAILED, and the escrow reservation was NOT reopened. MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${c.id}" in PayPal, confirm the payout, then settle this row and its ledger entry by hand.`
+          : `Escrow PayPal payout for payment ${c.id} (cycle ${payCycleId}) has an INDETERMINATE outcome (${result.error ?? "unknown"}) — PayPal may have accepted the batch and moved the money. Row left SENT and marked FUNDING_INDETERMINATE (never guessed FAILED, never guessed PAID); NO ledger entry posted and the escrow reservation is untouched, so these cents cannot be re-spent. MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${c.id}" in PayPal. Do NOT blind-retry — if the batch exists the retry will be refused as a duplicate.`,
+        entityType: "payment",
+        entityId: c.id,
+        context: {
+          payCycleId,
+          senderBatchId: `ripple-${c.id}`,
+          sendOutcome: result.sendOutcome ?? null,
+          amountCents: c.amountCents,
+        },
+      });
+      continue;
+    }
+
+    // Definitively REJECTED: PayPal answered with a business rejection, or we
+    // never issued the payout POST at all — the batch was NOT accepted, so money
+    // never left. Revert the claim; the reservation stays OPEN/untouched so a
+    // future tick can retry this exact creator. (Unchanged behaviour.)
     await revertClaim({
       paymentId: c.id,
       failureReason: result.error ?? "Unknown PayPal error",

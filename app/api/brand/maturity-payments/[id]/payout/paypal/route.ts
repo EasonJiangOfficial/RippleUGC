@@ -73,6 +73,8 @@ import {
   sendPayPalPayoutWithCredentials,
   type PayPalCredentials,
 } from "@/lib/payout/paypal-payouts";
+import { isUnresolvedPayPalSend } from "@/lib/payout/paypal-send-outcome";
+import { FUNDING_INDETERMINATE } from "@/lib/payout-status";
 import { getPayPalAllSendsEnabled } from "@/lib/site-settings";
 import { blockIfCommunityOrg } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
@@ -313,6 +315,52 @@ export async function POST(
 
   if (!result.ok) {
     const failureReason = (result.error ?? "PayPal payout failed").slice(0, 500);
+
+    // INDETERMINATE / DUPLICATE — PayPal may already have the batch (a timeout,
+    // an unreachable host, a 5xx, or an explicit duplicate refusal that PROVES an
+    // earlier attempt landed). Leave the row SENT, stamp FUNDING_INDETERMINATE so
+    // lib/payout-status.ts shows PROCESSING rather than a false "Failed", and do
+    // NOT tell the brand the payout failed — it may well have succeeded.
+    if (isUnresolvedPayPalSend(result.sendOutcome)) {
+      await upsertMaturityPaymentTransaction({
+        maturityPaymentId,
+        provider: "PAYPAL",
+        providerPayoutId: "",
+        providerStatus: FUNDING_INDETERMINATE,
+        responsePayload: result.responsePayload ?? { error: failureReason },
+      });
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.API_BRAND_PAYPAL_PAYOUT,
+        code: ALERT_CODES.PAYPAL_SEND_INDETERMINATE,
+        message:
+          result.sendOutcome === "DUPLICATE"
+            ? `Maturity PayPal payout ${maturityPaymentId} was refused by PayPal as a DUPLICATE batch, which proves an EARLIER attempt was accepted. Row left SENT and marked FUNDING_INDETERMINATE — never FAILED. MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${maturityPaymentId}" in PayPal and settle the row by hand.`
+            : `Maturity PayPal payout ${maturityPaymentId} has an INDETERMINATE outcome (${failureReason}) — PayPal may have accepted the batch and moved the money. Row left SENT and marked FUNDING_INDETERMINATE (never guessed FAILED, never guessed PAID). MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${maturityPaymentId}" in PayPal. Do NOT blind-retry — if the batch exists the retry is refused as a duplicate.`,
+        entityType: "payment",
+        entityId: maturityPaymentId,
+        context: {
+          maturityPaymentId,
+          brandId: brandId!,
+          senderBatchId: `ripple-${maturityPaymentId}`,
+          sendOutcome: result.sendOutcome ?? null,
+        },
+      });
+      // No creator notification: the money is unconfirmed. 202, not 502 —
+      // this is in flight / reconciling, not a rejection.
+      return NextResponse.json(
+        {
+          ok: true,
+          maturityPaymentId,
+          status: "SENT",
+          reconciling: true,
+        },
+        { status: 202 },
+      );
+    }
+
+    // Definitively REJECTED (or never sent at all): money did not move.
+    // Unchanged behaviour.
     await revertMaturityClaim({ maturityPaymentId, failureReason });
     await upsertMaturityPaymentTransaction({
       maturityPaymentId,
@@ -361,11 +409,16 @@ export async function POST(
 // the same order, same FUND-BEFORE-SEND reasoning, same fail-closed posture.
 // ONE deliberate difference, at the failure branch: Wise creates a transfer and
 // funds it in two calls, so it has a genuinely AMBIGUOUS outcome it must leave
-// SENT for reconciliation. PayPal's payout create is a single POST and this
-// wrapper exposes no half-committed state — `sendPayPalPayoutWithCredentials`
-// returns ok:false only when the batch was never accepted — so there is no
-// ambiguous branch to write here. That is the same reading the escrow disburse
-// router's PayPal leg already relies on (lib/escrow/disburse.ts).
+// SENT for reconciliation. PayPal's payout create is a single POST, which USED
+// TO BE read here as "no half-committed state, so ok:false always means the
+// batch was never accepted" — and that reading was WRONG. A single POST can
+// still time out after PayPal accepted it. `sendPayPalPayoutWithCredentials` now
+// classifies its failures (lib/payout/paypal-send-outcome.ts) and this lane has
+// the same ambiguous branch Wise does: an INDETERMINATE or DUPLICATE outcome
+// leaves the row SENT + FUNDING_INDETERMINATE and, critically, does NOT reopen
+// the escrow reservation — reopening on an unknown outcome re-credits cents that
+// may already have left. Same fix in the escrow disburse router's PayPal leg
+// (lib/escrow/disburse.ts).
 // ───────────────────────────────────────────────────────────────────────────
 async function dispatchEscrowBackedPayPal(p: {
   maturityPaymentId: string;
@@ -602,10 +655,16 @@ async function dispatchEscrowBackedPayPal(p: {
   }
 
   // `sendPayPalPayoutWithCredentials` never throws — its own last-resort catch
-  // turns any unexpected error into `{ ok: false }`. This catch is
-  // defense-in-depth for a throw that escapes it anyway, and it is what keeps a
-  // consume from standing against a send that never happened: classify it the
-  // same way, as a definitive pre-send failure.
+  // turns any unexpected error into a classified `{ ok: false }`. This catch is
+  // defense-in-depth for a throw that escapes it anyway.
+  //
+  // It used to classify such a throw as a DEFINITIVE pre-send failure, so that a
+  // consume could not stand against a send that never happened. That is now
+  // INDETERMINATE instead: the throw escapes from at-or-after the POST, so we
+  // cannot prove the batch never landed, and the definitive path below REOPENS
+  // the escrow reservation — re-crediting cents that may already have left is a
+  // strictly worse error than leaving a debit standing, which the CRITICAL alert
+  // makes recoverable.
   let result: Awaited<ReturnType<typeof sendPayPalPayoutWithCredentials>>;
   try {
     result = await sendPayPalPayoutWithCredentials(creds, {
@@ -621,6 +680,7 @@ async function dispatchEscrowBackedPayPal(p: {
     result = {
       ok: false,
       error: err instanceof Error ? err.message : "Unknown PayPal error",
+      sendOutcome: "INDETERMINATE",
     };
   }
 
@@ -654,9 +714,59 @@ async function dispatchEscrowBackedPayPal(p: {
     });
   }
 
-  // Definitive failure: the batch was never accepted, so money never left →
-  // FAILED + reopen the reservation (idempotent).
   const failureReason = (result.error ?? "PayPal payout failed").slice(0, 500);
+
+  // INDETERMINATE / DUPLICATE — the money's fate is unknown, or PayPal has told
+  // us the batch already exists (proving an earlier attempt was accepted).
+  //
+  // This is the sharpest edge of the whole bug: the definitive path below calls
+  // `reopenMaturityEscrowOnFailure`, which puts the cents BACK — a literal
+  // re-credit of money that may already have left PayPal. Reopening on an
+  // unknown outcome would make those cents spendable by a later settlement wave
+  // while the creator has, in fact, been paid. So: leave the claim alone (row
+  // stays SENT), do NOT reopen the reservation, stamp FUNDING_INDETERMINATE, and
+  // hand it to a human.
+  if (isUnresolvedPayPalSend(result.sendOutcome)) {
+    await upsertMaturityPaymentTransaction({
+      maturityPaymentId: p.maturityPaymentId,
+      provider: "PAYPAL",
+      providerPayoutId: "",
+      providerStatus: FUNDING_INDETERMINATE,
+      responsePayload: result.responsePayload ?? { error: failureReason },
+    });
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+      code: ALERT_CODES.PAYPAL_SEND_INDETERMINATE,
+      message:
+        result.sendOutcome === "DUPLICATE"
+          ? `Escrow-backed maturity PayPal payout ${p.maturityPaymentId} was refused by PayPal as a DUPLICATE batch, which proves an EARLIER attempt was accepted and the money left. Row left SENT and marked FUNDING_INDETERMINATE; the escrow reservation was deliberately NOT reopened (reopening would re-credit money that already left). MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${p.maturityPaymentId}" in PayPal and settle this row and its escrow debit by hand.`
+          : `Escrow-backed maturity PayPal payout ${p.maturityPaymentId} has an INDETERMINATE outcome (${failureReason}) — PayPal may have accepted the batch and moved the money. Row left SENT and marked FUNDING_INDETERMINATE (never guessed FAILED, never guessed PAID); the escrow reservation was deliberately NOT reopened, so these cents cannot be re-spent. MANUAL RECONCILIATION REQUIRED: look up sender_batch_id "ripple-${p.maturityPaymentId}" in PayPal. Do NOT blind-retry — if the batch exists the retry is refused as a duplicate.`,
+      entityType: "payment",
+      entityId: p.maturityPaymentId,
+      context: {
+        maturityPaymentId: p.maturityPaymentId,
+        settlementId: p.escrow.settlementId,
+        senderBatchId: `ripple-${p.maturityPaymentId}`,
+        sendOutcome: result.sendOutcome ?? null,
+        amountCents: p.escrow.amountCents,
+      },
+    });
+    // No creator notification (money unconfirmed) and no brand "payout failed"
+    // notice (nothing has been shown to have failed). 202 — in flight.
+    return NextResponse.json(
+      {
+        ok: true,
+        maturityPaymentId: p.maturityPaymentId,
+        status: "SENT",
+        reconciling: true,
+      },
+      { status: 202 },
+    );
+  }
+
+  // Definitive failure: the batch was never accepted, so money never left →
+  // FAILED + reopen the reservation (idempotent). Unchanged behaviour.
   await revertMaturityClaim({ maturityPaymentId: p.maturityPaymentId, failureReason });
   await reopenMaturityEscrowOnFailure({
     maturityPaymentId: p.maturityPaymentId,
