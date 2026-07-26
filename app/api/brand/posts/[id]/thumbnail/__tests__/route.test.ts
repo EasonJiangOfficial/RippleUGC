@@ -210,7 +210,7 @@ describe("heal wiring", () => {
     expect(postUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "pp-1" },
-        data: { mediaUrl: FRESH_URL },
+        data: { mediaUrl: FRESH_URL, thumbnailMirroredAt: null },
       }),
     );
   });

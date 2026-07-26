@@ -4,8 +4,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockFindMany = vi.hoisted(() => vi.fn());
+const mockKillSwitchFindUnique = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
-  prisma: { escrowReservation: { findMany: (...a: unknown[]) => mockFindMany(...a) } },
+  prisma: {
+    escrowReservation: { findMany: (...a: unknown[]) => mockFindMany(...a) },
+    // The REAL lib/escrow/kill-switch.ts runs; only its store read is mocked.
+    escrowKillSwitch: { findUnique: (...a: unknown[]) => mockKillSwitchFindUnique(...a) },
+  },
 }));
 
 const mockRecordAlert = vi.hoisted(() => vi.fn());
@@ -22,10 +27,14 @@ vi.mock("@/lib/escrow/treasury", () => ({
 }));
 
 import { runEscrowDisburseTick } from "@/worker/escrow-disburse";
+import { __resetEscrowKillSwitchStateForTests } from "@/lib/escrow/kill-switch";
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockCheckCoherence.mockReturnValue({ coherent: true });
+  // Default: no kill-switch row — DISENGAGED, the normal production state.
+  mockKillSwitchFindUnique.mockResolvedValue(null);
+  __resetEscrowKillSwitchStateForTests();
 });
 
 describe("runEscrowDisburseTick", () => {
@@ -66,6 +75,7 @@ describe("runEscrowDisburseTick", () => {
       processed: 0,
       results: [],
       haltedByCoherenceCheck: false,
+      haltedByKillSwitch: false,
     });
     expect(mockDisburseEscrowCycle).not.toHaveBeenCalled();
   });
@@ -83,11 +93,77 @@ describe("runEscrowDisburseTick", () => {
       processed: 0,
       results: [],
       haltedByCoherenceCheck: true,
+      haltedByKillSwitch: false,
     });
     expect(mockFindMany).not.toHaveBeenCalled();
     expect(mockDisburseEscrowCycle).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_PAYOUT_HELD" }),
+    );
+  });
+});
+
+describe("runEscrowDisburseTick — kill switch tick-level early-out", () => {
+  it("HALTS the whole tick without scanning a single reservation when engaged", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue({
+      id: "default",
+      engaged: true,
+      reason: "incident 123",
+      engagedBy: "eason",
+      engagedAt: new Date("2026-07-24T12:00:00.000Z"),
+      updatedAt: new Date("2026-07-24T12:00:00.000Z"),
+    });
+
+    const result = await runEscrowDisburseTick();
+
+    expect(result).toMatchObject({ scanned: 0, processed: 0, haltedByKillSwitch: true });
+    // Not even the reservation scan runs — that is the point of the early-out.
+    expect(mockFindMany).not.toHaveBeenCalled();
+    expect(mockDisburseEscrowCycle).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_KILL_SWITCH_ENGAGED" }),
+    );
+  });
+
+  it("re-reads the switch on EVERY tick — no cached decision survives a disengage", async () => {
+    mockKillSwitchFindUnique.mockResolvedValue({
+      id: "default",
+      engaged: true,
+      reason: null,
+      engagedBy: "eason",
+      engagedAt: new Date("2026-07-24T12:00:00.000Z"),
+      updatedAt: new Date("2026-07-24T12:00:00.000Z"),
+    });
+    expect(await runEscrowDisburseTick()).toMatchObject({ haltedByKillSwitch: true });
+
+    mockKillSwitchFindUnique.mockResolvedValue(null);
+    mockFindMany.mockResolvedValue([{ payCycleId: "cycle-1" }]);
+    mockDisburseEscrowCycle.mockResolvedValue({
+      payCycleId: "cycle-1",
+      skipped: false,
+      legs: [],
+      unresolvedCount: 0,
+    });
+
+    const resumed = await runEscrowDisburseTick();
+    expect(resumed).toMatchObject({ scanned: 1, processed: 1, haltedByKillSwitch: false });
+  });
+
+  it("does NOT halt the tick when the store is unreachable — fails open, alerts CRITICAL", async () => {
+    mockKillSwitchFindUnique.mockRejectedValue(new Error("pool timeout"));
+    mockFindMany.mockResolvedValue([{ payCycleId: "cycle-1" }]);
+    mockDisburseEscrowCycle.mockResolvedValue({
+      payCycleId: "cycle-1",
+      skipped: false,
+      legs: [],
+      unresolvedCount: 0,
+    });
+
+    const result = await runEscrowDisburseTick();
+
+    expect(result).toMatchObject({ scanned: 1, haltedByKillSwitch: false });
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: "CRITICAL", code: "ESCROW_KILL_SWITCH_UNREADABLE" }),
     );
   });
 });

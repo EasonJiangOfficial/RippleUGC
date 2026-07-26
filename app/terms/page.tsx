@@ -28,7 +28,7 @@ export default function TermsOfServicePage() {
 
       <main className="max-w-3xl mx-auto px-6 py-16">
         <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-gray-100 mb-2">Terms of Service</h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-12">Last updated: April 2, 2026</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mb-12">Last updated: July 25, 2026</p>
 
         <div className="prose prose-gray max-w-none space-y-8 text-gray-700 dark:text-gray-300 leading-relaxed">
 
@@ -154,26 +154,64 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">7.4 Creator Payouts &amp; Brand Responsibility</h2>
+            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">7.4 Creator Payouts</h2>
             <p>
-              When you (the brand) use RippleUGC&apos;s payout integrations (PayPal, Wise), you are
-              the merchant of record. All funds flow directly from your connected PayPal or Wise
-              account to the creator&apos;s account. RippleUGC never holds, transmits, or custodies
-              funds on your behalf.
+              Creators can be paid through two different arrangements. Which one applies depends
+              on how you fund the campaign, and they are not equivalent — please read both.
             </p>
-            <p className="mt-2">You are solely responsible for:</p>
-            <ul className="list-disc pl-6 space-y-1">
-              <li>Maintaining sufficient funds in your connected payout accounts.</li>
-              <li>Complying with applicable tax laws (including 1099 reporting for US creators over $600/year).</li>
-              <li>Compliance with the anti-money-laundering (AML) and know-your-customer (KYC) requirements of your connected payout provider.</li>
-              <li>Any fees charged by PayPal or Wise on payouts you initiate.</li>
-              <li>Disputes, chargebacks, and refund requests raised by creators.</li>
-            </ul>
+
+            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+              (a) Direct payouts from your own connected account
+            </h3>
+            <p>
+              If you connect your own PayPal or Wise account and pay creators from it, funds move
+              from your account to the creator&apos;s account using your credentials. RippleUGC
+              initiates the request on your instruction and does not take possession of those
+              funds.
+            </p>
+
+            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+              (b) Prefunded balances (&quot;escrow&quot;)
+            </h3>
+            <p>
+              If you add funds to a prefunded campaign balance, those funds are transferred to
+              RippleUGC and are held in accounts controlled by RippleUGC until a payout is
+              released. RippleUGC records your balance on a per-brand ledger, but the underlying
+              funds are not held in a segregated or separately insured account for you, and they
+              may be held together with funds belonging to other brands and to RippleUGC. When a
+              payout is released, it is sent from a RippleUGC account to the creator.
+            </p>
             <p className="mt-2">
-              RippleUGC orchestrates the payout request but does not act as a financial
-              institution, money transmitter, or payment processor. By connecting a payout
-              provider, you agree to the terms of service of that provider and acknowledge that
-              RippleUGC is not liable for any funds lost, delayed, or misdirected.
+              A prefunded balance is not a deposit, is not insured, and does not earn interest.
+              You are an unsecured creditor of RippleUGC in respect of that balance.
+            </p>
+
+            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+              Your responsibilities
+            </h3>
+            <ul className="list-disc pl-6 space-y-1">
+              <li>Maintaining sufficient funds in your connected payout accounts, or a sufficient prefunded balance, to cover amounts you have agreed to pay.</li>
+              <li>The accuracy of the payment amounts and recipients you approve.</li>
+              <li>Compliance with the terms of service, and any anti-money-laundering (AML) or know-your-customer (KYC) requirements, of any payout provider you connect.</li>
+              <li>Provider fees charged on payouts you initiate under (a).</li>
+              <li>Your own tax obligations arising from amounts you pay to creators.</li>
+            </ul>
+
+            <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mt-4 mb-2">
+              Tax information and reporting
+            </h3>
+            <p>
+              Depending on the arrangement used and on your and the creator&apos;s location,
+              RippleUGC, you, or a payment provider may be required to collect tax information
+              (such as a Form W-9 or W-8BEN) and to file information returns. RippleUGC may
+              require creators and brands to supply tax information before a payout is released,
+              and may withhold a payout until it is supplied. Each party remains responsible for
+              its own tax obligations. Nothing in these Terms is tax advice.
+            </p>
+            <p className="mt-2">
+              By connecting a payout provider you agree to that provider&apos;s terms. Except as
+              required by applicable law, RippleUGC is not liable for funds lost, delayed, or
+              misdirected by a third-party payment provider.
             </p>
           </section>
 

@@ -16,11 +16,19 @@
  *        - YouTube   → deterministic i.ytimg.com URL (never expires).
  *        - Facebook  → no public recovery path; fails to the placeholder.
  *   3. PERSIST the fresh URL back to the row before returning the bytes.
+ *   4. MIRROR the bytes we just fetched to our own storage and repoint the row
+ *      at the durable URL, so the heal is permanent rather than a swap of one
+ *      expiring URL for another.
  *
- * Divergence from the format route (documented decision): NO durable byte
- * mirror. Every feed sync OVERWRITES PlatformPost.mediaUrl with the
- * platform's latest CDN URL, so a mirrored copy would be clobbered on the
- * next sync pass anyway — heal-on-view + sync refresh keep the row alive.
+ * Step 4 REPLACES a previously-documented divergence from the format route
+ * ("no durable byte mirror — every feed sync overwrites PlatformPost.mediaUrl
+ * with the platform's latest CDN URL, so a mirrored copy would be clobbered on
+ * the next sync pass anyway"). That premise no longer holds: the feed syncs
+ * (lib/sync/instagram-sync.ts, tiktok-sync.ts, youtube-sync.ts and
+ * lib/providers/post-for-me.ts) now mirror at ingest themselves, and the PFM
+ * sync explicitly SKIPS overwriting a `mediaUrl` that is already ours. A
+ * mirrored copy therefore survives the next sync pass, which turns this heal
+ * from a per-view repair loop into a one-time fix.
  *
  * Rate-limit sanity:
  *   - IN-FLIGHT DEDUPE: concurrent heals for one post share one refresh
@@ -40,6 +48,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { getPlatformPostUrl } from "@/lib/platform-display";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
+import {
+  mirrorThumbnails,
+  mirrorThumbnailBytes,
+} from "@/lib/inspiration/thumbnail-mirror";
 
 const IG_GRAPH = "https://graph.instagram.com/v25.0";
 const FB_GRAPH = "https://graph.facebook.com/v25.0";
@@ -247,11 +260,15 @@ async function refreshAndFetch(post: HealablePost): Promise<HealOutcome | null> 
 
   // Persist BEFORE the byte fetch (mirrors the format route): the row must
   // stop pointing at a known-dead URL even if this byte fetch hiccups.
+  // `thumbnailMirroredAt: null` is the TRUTH at this instant — this url is a
+  // fresh but still EPHEMERAL platform CDN url, so the row is a blank tile
+  // waiting to happen until the durable mirror below lands.
   try {
     await prisma.platformPost.update({
       where: { id: post.id },
       data: {
         mediaUrl: fresh.thumbnailUrl,
+        thumbnailMirroredAt: null,
         // Bonus B3 heal: only ever FILL a missing permalink (IG Graph path);
         // never overwrite a stored one from here.
         ...(fresh.permalinkUrl && !post.permalinkUrl
@@ -263,7 +280,47 @@ async function refreshAndFetch(post: HealablePost): Promise<HealOutcome | null> 
     // best-effort — still serve the bytes
   }
 
-  return fetchImage(fresh.thumbnailUrl);
+  const outcome = await fetchImage(fresh.thumbnailUrl);
+
+  // Durable mirror, from the bytes we JUST fetched — no second download.
+  // Without this the heal only ever swapped one expiring url for another, so
+  // the same post rotted again on the next signature expiry and needed
+  // healing forever. This is the same `persistDurable` pattern the inspiration
+  // heal core (lib/inspiration/heal-thumbnail.ts) already uses; PlatformPost
+  // was the model it didn't cover. Best-effort — never blocks the response.
+  if (outcome) {
+    await persistDurableFromBytes(post.id, outcome.data, outcome.contentType);
+  }
+
+  return outcome;
+}
+
+/**
+ * Mirror already-fetched thumbnail bytes to durable storage and repoint the
+ * PlatformPost at the durable url. Never throws — a storage hiccup just leaves
+ * the row on its (working, but expiring) platform url.
+ */
+async function persistDurableFromBytes(
+  postId: string,
+  data: ArrayBuffer,
+  contentType: string,
+): Promise<void> {
+  try {
+    const durable = await mirrorThumbnailBytes(
+      postId,
+      Buffer.from(data),
+      contentType,
+    );
+    if (!durable) return;
+    await prisma.platformPost
+      .update({
+        where: { id: postId },
+        data: { mediaUrl: durable, thumbnailMirroredAt: new Date() },
+      })
+      .catch(() => {});
+  } catch {
+    /* best-effort — never block the image response */
+  }
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────
@@ -285,8 +342,13 @@ export async function servePlatformPostThumbnail(
   }
 
   // 1. Stored URL first — fast path while the signature is still valid.
-  if (post.mediaUrl) {
-    const stored = await fetchImage(post.mediaUrl);
+  //    Host-swapped onto the CDN when the row holds a bare-bucket S3 URL, so
+  //    this fast path keeps working after the bucket stops allowing anonymous
+  //    reads instead of falling through to the paid recovery ladder. No-ops
+  //    when MEDIA_CDN_URL is unset. See lib/storage-url.ts.
+  const storedMediaUrl = normalizeStoredMediaUrl(post.mediaUrl);
+  if (storedMediaUrl) {
+    const stored = await fetchImage(storedMediaUrl);
     if (stored) {
       healFailureUntil.delete(post.id);
       return imageResponse(stored);
@@ -330,21 +392,36 @@ export async function resolvePublicThumbnailUrl(
 ): Promise<string | null> {
   try {
     // 1. Stored URL first — return it only if it still loads (a dead signed
-    //    CDN URL handed to Discord would just render an empty frame).
-    if (post.mediaUrl && /^https:\/\//i.test(post.mediaUrl)) {
-      const stored = await fetchImage(post.mediaUrl);
-      if (stored) return post.mediaUrl;
+    //    CDN URL handed to Discord would just render an empty frame). The
+    //    bare-bucket → CDN host swap happens BEFORE the probe, so the URL we
+    //    hand to Discord is the one that survives the bucket lockdown, not the
+    //    one that is about to start 403ing in Discord's own cache refetch.
+    const storedMediaUrl = normalizeStoredMediaUrl(post.mediaUrl);
+    if (storedMediaUrl && /^https:\/\//i.test(storedMediaUrl)) {
+      const stored = await fetchImage(storedMediaUrl);
+      if (stored) return storedMediaUrl;
     }
 
-    // 2. Recover a fresh URL via the free per-platform strategies; persist it
-    //    back to the row so the next view (and next alert) starts from a live URL.
+    // 2. Recover a fresh URL via the free per-platform strategies, MIRROR it
+    //    onto our own storage, then persist it back to the row so the next
+    //    view (and next alert) starts from a url that cannot expire at all.
+    //    Mirroring matters extra here: the returned url is handed to Discord,
+    //    which caches/re-fetches it long after a platform signature would
+    //    have died. Best-effort — a mirror failure falls back to the fresh
+    //    ephemeral url (still better than the dead stored one) and records
+    //    itself as a null `thumbnailMirroredAt`.
     const fresh = await fetchFreshThumbnail(post);
     if (fresh?.thumbnailUrl && /^https:\/\//i.test(fresh.thumbnailUrl)) {
+      const [mirrored] = await mirrorThumbnails([
+        { key: post.id, url: fresh.thumbnailUrl },
+      ]);
+      const finalUrl = mirrored.url ?? fresh.thumbnailUrl;
       try {
         await prisma.platformPost.update({
           where: { id: post.id },
           data: {
-            mediaUrl: fresh.thumbnailUrl,
+            mediaUrl: finalUrl,
+            thumbnailMirroredAt: mirrored.durable ? new Date() : null,
             ...(fresh.permalinkUrl && !post.permalinkUrl
               ? { permalinkUrl: fresh.permalinkUrl }
               : {}),
@@ -353,7 +430,7 @@ export async function resolvePublicThumbnailUrl(
       } catch {
         // best-effort persist — still return the fresh URL
       }
-      return fresh.thumbnailUrl;
+      return finalUrl;
     }
     return null;
   } catch {

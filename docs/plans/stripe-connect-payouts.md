@@ -10,8 +10,20 @@ existing Stripe integration (`lib/stripe.ts`, billing webhooks).
   layer already understands `payout.paid`/`payout.failed`
   (`lib/stripe/event-policy.ts`). One payments vendor, not three
   (minimize-tech-stack rule).
-- Stripe handles creator KYC/identity, bank collection, and 1099 tax reporting
-  via **Express** connected accounts — we never store creator bank details.
+- Stripe handles creator KYC/identity and bank collection via **Express**
+  connected accounts — we never store creator bank details.
+- ⚠️ **CORRECTED 2026-07-25.** This bullet previously also claimed *"and 1099
+  tax reporting via Express"*. **That is wrong**, and the error is load-bearing:
+  it is the most likely reason no tax-collection or filing code was ever
+  written (a repo-wide search for `1099-NEC`/`1099-K`/`W-8BEN`/`1042-S`/
+  backup-withholding returns **nothing**). Per Stripe's own docs
+  (https://docs.stripe.com/connect/tax-reporting), Stripe issues 1099-Ks only
+  where **Stripe** controls pricing or the connected account pays Stripe
+  directly; **where the platform controls pricing, the platform is responsible
+  for filing.** Ripple controls pricing and takes a fee off the top
+  (`lib/escrow/deposits.ts:142-159`), so the filing obligation is Ripple's.
+  Stripe *facilitates* e-filing and delivery as a paid service; it does not
+  assume the obligation. See `docs/plans/payer-of-record-2026-07.md`.
 
 > **Hardened 2026-06-14 after a Codex payments review** — the data model and
 > state machine below are the review's required shape (separate charges &

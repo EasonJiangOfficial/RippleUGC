@@ -31,6 +31,7 @@ describe("runEscrowWiseReconcileTick", () => {
       confirmed: 0,
       failed: 0,
       stillPending: 0,
+      strandedNoProviderId: 0,
       skippedNotConfigured: false,
     });
     expect(mockRecordAlert).toHaveBeenCalledWith(

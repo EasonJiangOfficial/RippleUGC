@@ -55,6 +55,12 @@ const mockPrisma = vi.hoisted(() => {
     },
     // Consumed by the Connect double-pay guard (isConnectManagedPayout).
     payoutTransfer: { findUnique: vi.fn() },
+    // The PayPal emergency stop's store. `@/lib/site-settings` is deliberately
+    // NOT module-mocked (see below): the REAL getPayPalAllSendsEnabled policy
+    // runs in every test in this file and only the single row read it depends
+    // on is stubbed, so flipping this flips real policy. The engaged/refusal
+    // cases live in route.kill-switch.test.ts.
+    siteSettings: { findUnique: vi.fn() },
     $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<unknown>) => fn(tx)),
   };
 });
@@ -84,6 +90,24 @@ const mockSendPayPalPayout = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/payout/paypal-payouts", () => ({
   sendPayPalPayout: (...args: unknown[]) => mockSendPayPalPayout(...args),
 }));
+
+// ── The payout launch gate is NOT stubbed out ──────────────────────────────
+// The REAL policy (lib/payout/launch-gate.ts) runs in every test in this file;
+// only the SiteSettings read it depends on is mocked. So the gate tests below
+// assert the actual rule rather than a restatement of it, and flipping the
+// allowlist flips real policy. The default is production's actual config — an
+// EMPTY allowlist, which allows every brand — so the tests that predate the
+// gate keep covering what they were written for (auth, state machine, provider
+// gating, send/failure handling) instead of collapsing into identical refusals.
+const mockGetPayoutLaunchAllowlist = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/site-settings", async () => {
+  const actual =
+    await vi.importActual<typeof import("@/lib/site-settings")>("@/lib/site-settings");
+  return {
+    ...actual,
+    getPayoutLaunchAllowlist: (...a: unknown[]) => mockGetPayoutLaunchAllowlist(...a),
+  };
+});
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
 import { POST } from "@/app/api/brand/payments/[id]/payout/paypal/route";
@@ -133,6 +157,17 @@ describe("POST /api/brand/payments/[id]/payout/paypal", () => {
     vi.clearAllMocks();
 
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
+    // See the launch-gate mock above: these tests exercise the paths BEYOND the
+    // gate, so they run with PayPal allowed.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+    // Production's normal state: the PayPal emergency stop is DISENGAGED
+    // (schema default true), so every pre-existing case below behaves exactly
+    // as it did before the switch. Engaged/refusal cases live in
+    // route.kill-switch.test.ts.
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      paypalAllSendsEnabled: true,
+    });
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
     mockPrisma.payment.update.mockResolvedValue({});
@@ -438,6 +473,17 @@ describe("POST /api/brand/payments/[id]/payout/paypal — self-payment + detache
   beforeEach(() => {
     vi.clearAllMocks();
     mockGuardImpersonation.mockResolvedValue(null); // not impersonating by default
+    // See the launch-gate mock above: these tests exercise the paths BEYOND the
+    // gate, so they run with PayPal allowed.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+    // Production's normal state: the PayPal emergency stop is DISENGAGED
+    // (schema default true), so every pre-existing case below behaves exactly
+    // as it did before the switch. Engaged/refusal cases live in
+    // route.kill-switch.test.ts.
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      paypalAllSendsEnabled: true,
+    });
     mockRequireBrandSession.mockResolvedValue(brandSession);
     mockPrisma.payment.update.mockResolvedValue({});
     mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
@@ -501,5 +547,79 @@ describe("POST /api/brand/payments/[id]/payout/paypal — self-payment + detache
 
     expect(res.status).toBe(200);
     expect(mockSendPayPalPayout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /api/brand/payments/[id]/payout/paypal — payout launch gate", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGuardImpersonation.mockResolvedValue(null);
+    mockPrisma.siteSettings.findUnique.mockResolvedValue({
+      id: "default",
+      paypalAllSendsEnabled: true,
+    });
+    mockRequireBrandSession.mockResolvedValue(brandSession);
+    mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
+    mockPrisma.payment.update.mockResolvedValue({});
+    mockPrisma.payoutTransfer.findUnique.mockResolvedValue(null);
+    mockPrisma.paymentTransaction.upsert.mockResolvedValue({});
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      creatorId: "creator-1",
+      brandId: "brand-1",
+      method: "PAYPAL",
+      details: "enc-details",
+    });
+    mockDecrypt.mockImplementation((v: string) =>
+      v === "enc-details"
+        ? JSON.stringify({ paypalEmail: "creator-paypal@example.com" })
+        : v,
+    );
+    mockSendPayPalPayout.mockResolvedValue({
+      ok: true,
+      payoutBatchId: "BATCH-1",
+      requestPayload: {},
+      responsePayload: {},
+    });
+    // THE REAL POLICY — not a restatement. A NON-EMPTY allowlist that excludes
+    // this brand is the control that genuinely still refuses PayPal now that the
+    // blanket rail ban is gone.
+    mockGetPayoutLaunchAllowlist.mockResolvedValue(["some-other-brand"]);
+  });
+
+  it("SENDS when the gate allows — the default empty allowlist no longer refuses PayPal", async () => {
+    mockGetPayoutLaunchAllowlist.mockResolvedValue([]);
+
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(200);
+    expect(mockSendPayPalPayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the gate's refusal instead of sending when the allowlist excludes the brand", async () => {
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    // The gate's OWN machine-readable reason code, not a bespoke string — this
+    // is what distinguishes a launch-gate 409 from this route's two other 409s.
+    expect(body.reason).toBe("NOT_ALLOWLISTED");
+
+    // No PayPal API call — every other precondition for a real payout is met.
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("refuses BEFORE any read, decrypt or claim — a blocked call does zero DB/provider work", async () => {
+    await POST(req(), ctx("pay-1"));
+
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+    expect(mockDecrypt).not.toHaveBeenCalled();
+    // The claim is what flips PENDING -> SENT; it must never run.
+    expect(mockPrisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+  });
+
+  it("consults the gate FRESH — an allowlist narrowed mid-incident takes effect on the next call", async () => {
+    await POST(req(), ctx("pay-1"));
+    expect(mockGetPayoutLaunchAllowlist).toHaveBeenCalledWith({ fresh: true });
   });
 });

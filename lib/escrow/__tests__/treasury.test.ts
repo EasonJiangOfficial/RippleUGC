@@ -18,6 +18,21 @@ vi.mock("@/lib/payout/wise-client", async () => {
   };
 });
 
+// Only the NETWORK call is mocked. `selectAvailableBalanceCents` and
+// `decimalStringToCents` stay REAL, so these tests exercise the actual
+// currency-selection and cents-conversion logic end to end through the
+// treasury check rather than a restatement of it.
+const mockPaypalGetBalances = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/payout/paypal-client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/payout/paypal-client")>(
+    "@/lib/payout/paypal-client",
+  );
+  return {
+    ...actual,
+    paypalGetBalances: (...a: unknown[]) => mockPaypalGetBalances(...a),
+  };
+});
+
 const mockGetPlatformWiseCredentials = vi.hoisted(() => vi.fn());
 const mockGetPlatformPayPalCredentials = vi.hoisted(() => vi.fn());
 const mockGetPlatformPayPalMode = vi.hoisted(() => vi.fn());
@@ -115,21 +130,184 @@ describe("checkPlatformWiseBalance", () => {
 });
 
 describe("checkPlatformPayPalBalance", () => {
+  /** One `/v1/reporting/balances` row, in PayPal's documented nested shape. */
+  function row(currency: string, available: string) {
+    return {
+      currency,
+      available_balance: { currency_code: currency, value: available },
+      total_balance: { currency_code: currency, value: "999999.99" },
+      withheld_balance: { currency_code: currency, value: "0.00" },
+    };
+  }
+
+  function configured(mode: "live" | "sandbox" = "live") {
+    mockGetPlatformPayPalCredentials.mockReturnValue({
+      configured: true,
+      value: { clientId: "platform-cid", clientSecret: "platform-sec", mode },
+    });
+  }
+
   beforeEach(() => vi.clearAllMocks());
 
   it("NOT_CONFIGURED when the platform PayPal env vars are absent", async () => {
     mockGetPlatformPayPalCredentials.mockReturnValue({ configured: false });
     const result = await checkPlatformPayPalBalance(1_000);
     expect(result).toEqual({ ok: false, reason: "NOT_CONFIGURED", availableCents: null });
+    expect(mockPaypalGetBalances).not.toHaveBeenCalled();
   });
 
-  it("UNVERIFIABLE when configured — documented v1 gap, fails closed rather than guessing", async () => {
-    mockGetPlatformPayPalCredentials.mockReturnValue({
-      configured: true,
-      value: { clientId: "c", clientSecret: "s", mode: "live" },
+  it("ok:true when Ripple's PayPal USD balance covers the requirement", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "500.00")] });
+    const result = await checkPlatformPayPalBalance(10_000);
+    expect(result).toEqual({ ok: true, availableCents: 50_000 });
+  });
+
+  it("reads through the PLATFORM credentials, mapping mode -> the live flag", async () => {
+    configured("live");
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "1.00")] });
+    await checkPlatformPayPalBalance(1);
+    expect(mockPaypalGetBalances).toHaveBeenCalledWith("platform-cid", "platform-sec", true);
+  });
+
+  it("passes live=false when PLATFORM_PAYPAL_MODE is sandbox", async () => {
+    configured("sandbox");
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "1.00")] });
+    await checkPlatformPayPalBalance(1);
+    expect(mockPaypalGetBalances).toHaveBeenCalledWith("platform-cid", "platform-sec", false);
+  });
+
+  it("selects USD out of a multi-currency balance response", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: true,
+      balances: [row("EUR", "9000.00"), row("USD", "250.00"), row("GBP", "7000.00")],
+    });
+    const result = await checkPlatformPayPalBalance(10_000);
+    expect(result).toEqual({ ok: true, availableCents: 25_000 });
+  });
+
+  it("converts decimal strings to cents EXACTLY (no float drift)", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "1234.56")] });
+    expect(await checkPlatformPayPalBalance(1)).toEqual({ ok: true, availableCents: 123_456 });
+
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "0.07")] });
+    expect(await checkPlatformPayPalBalance(1)).toEqual({ ok: true, availableCents: 7 });
+
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "0.1")] });
+    expect(await checkPlatformPayPalBalance(1)).toEqual({ ok: true, availableCents: 10 });
+  });
+
+  it("SHORT when the real USD balance is less than required", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "1.00")] });
+    const result = await checkPlatformPayPalBalance(10_000);
+    expect(result).toEqual({ ok: false, reason: "SHORT", availableCents: 100 });
+  });
+
+  it("SHORT with 0 available — and says so — when PayPal holds NO USD balance", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("EUR", "9000.00")] });
+    const result = await checkPlatformPayPalBalance(1_000);
+    expect(result).toMatchObject({ ok: false, reason: "SHORT", availableCents: 0 });
+    // Distinguished from a failed call (availableCents null) AND from a real
+    // but small balance.
+    expect((result as { error?: string }).error).toContain("no USD balance");
+  });
+
+  it("does NOT attach the no-USD note when a real USD balance is merely small", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({ ok: true, balances: [row("USD", "0.01")] });
+    const result = await checkPlatformPayPalBalance(1_000);
+    expect(result).toEqual({ ok: false, reason: "SHORT", availableCents: 1 });
+  });
+
+  it("UNVERIFIABLE (not PROVIDER_ERROR) when PayPal refuses the read for lack of permission", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: false,
+      kind: "PERMISSION",
+      error: 'PayPal refused the balance read (status 403: NOT_AUTHORIZED). Enable the "Transaction Search" feature…',
     });
     const result = await checkPlatformPayPalBalance(1_000);
-    expect(result).toEqual({ ok: false, reason: "UNVERIFIABLE", availableCents: null });
+    expect(result).toMatchObject({ ok: false, reason: "UNVERIFIABLE", availableCents: null });
+    expect((result as { error?: string }).error).toContain("Transaction Search");
+  });
+
+  it("PROVIDER_ERROR when the credentials themselves are rejected", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: false,
+      kind: "AUTH",
+      error: "PayPal rejected the balance read credentials (status 401)",
+    });
+    const result = await checkPlatformPayPalBalance(1_000);
+    expect(result).toMatchObject({ ok: false, reason: "PROVIDER_ERROR", availableCents: null });
+  });
+
+  it("PROVIDER_ERROR on a network timeout — fails closed, never guesses", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: false,
+      kind: "NETWORK",
+      error: "PayPal balance request timed out",
+    });
+    const result = await checkPlatformPayPalBalance(1_000);
+    expect(result).toMatchObject({ ok: false, reason: "PROVIDER_ERROR", availableCents: null });
+  });
+
+  it("PROVIDER_ERROR on a 5xx/rate-limit", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: false,
+      kind: "HTTP",
+      error: "PayPal balance read failed (status 503)",
+    });
+    expect(await checkPlatformPayPalBalance(1_000)).toMatchObject({
+      ok: false,
+      reason: "PROVIDER_ERROR",
+    });
+  });
+
+  it("PROVIDER_ERROR on a malformed response body", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: false,
+      kind: "MALFORMED",
+      error: "PayPal balance response did not contain a `balances` array",
+    });
+    expect(await checkPlatformPayPalBalance(1_000)).toMatchObject({
+      ok: false,
+      reason: "PROVIDER_ERROR",
+    });
+  });
+
+  it("PROVIDER_ERROR (never 0, never ok) when the USD amount is unparseable", async () => {
+    configured();
+    mockPaypalGetBalances.mockResolvedValue({
+      ok: true,
+      balances: [
+        { currency: "USD", available_balance: { currency_code: "USD", value: "not-a-number" } },
+      ],
+    });
+    const result = await checkPlatformPayPalBalance(1_000);
+    expect(result).toMatchObject({ ok: false, reason: "PROVIDER_ERROR", availableCents: null });
+  });
+
+  it("PROVIDER_ERROR (never throws) when the balance client itself throws", async () => {
+    configured();
+    mockPaypalGetBalances.mockRejectedValue(new Error("boom"));
+    const result = await checkPlatformPayPalBalance(1_000);
+    expect(result).toMatchObject({ ok: false, reason: "PROVIDER_ERROR", availableCents: null });
+    expect((result as { error?: string }).error).toBe("boom");
+  });
+
+  it("PROVIDER_ERROR for an invalid requiredCents, before any network call", async () => {
+    configured();
+    const result = await checkPlatformPayPalBalance(-1);
+    expect(result).toMatchObject({ ok: false, reason: "PROVIDER_ERROR" });
+    expect(mockPaypalGetBalances).not.toHaveBeenCalled();
   });
 });
 

@@ -44,7 +44,10 @@ vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
   >("@/lib/inspiration/thumbnail-mirror");
   return {
     ...actual,
-    mirrorThumbnailToStorage: mirrorThumbnailMock,
+    // Production now calls the BATCH helper, so that is what must be stubbed —
+    // stubbing mirrorThumbnailToStorage would not intercept, because
+    // mirrorThumbnails resolves it via the module-internal binding.
+    mirrorThumbnails: mirrorThumbnailMock,
   };
 });
 
@@ -59,7 +62,15 @@ beforeEach(() => {
   });
   // Default: mirror succeeds with a durable URL derived from the key.
   mirrorThumbnailMock.mockImplementation(
-    async (key: string) => `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map((it) =>
+        it.url
+          ? {
+              url: `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`,
+              durable: true,
+            }
+          : { url: null, durable: false, reason: "no-url" as const },
+      ),
   );
 });
 
@@ -157,10 +168,9 @@ describe("ingestNiche", () => {
 
     await ingestNiche("n1");
 
-    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
-      "trend-TIKTOK-t1",
-      "https://t/thumb.jpg",
-    );
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith([
+      { key: "trend-TIKTOK-t1", url: "https://t/thumb.jpg" },
+    ]);
     const createArg = prismaMock.trendVideo.create.mock.calls[0][0];
     expect(createArg.data.thumbnailUrl).toBe(
       "https://media.rippleugc.com/inspiration/example-videos/trend-TIKTOK-t1.jpg",
@@ -186,7 +196,7 @@ describe("ingestNiche", () => {
     );
   });
 
-  it("SKIPS mirroring when the scraped thumbnail is already durable", async () => {
+  it("SKIPS mirroring (zero network) when the scraped thumbnail is already durable", async () => {
     const durable = {
       ...sampleVideo("t1"),
       thumbnailUrl:
@@ -196,9 +206,21 @@ describe("ingestNiche", () => {
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
 
+    // Drive the REAL mirrorThumbnails through the mock so the production
+    // isDurableThumbnailUrl short-circuit is what is actually under test — a
+    // test that stubs the whole batch helper could never catch its removal.
+    const actual = await vi.importActual<
+      typeof import("@/lib/inspiration/thumbnail-mirror")
+    >("@/lib/inspiration/thumbnail-mirror");
+    mirrorThumbnailMock.mockImplementation(actual.mirrorThumbnails);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
     const result = await ingestNiche("n1");
 
-    expect(mirrorThumbnailMock).not.toHaveBeenCalled();
+    // Already-durable → ZERO network calls.
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
     const createArg = prismaMock.trendVideo.create.mock.calls[0][0];
     // Already-durable URL is stored as-is, untouched.
     expect(createArg.data.thumbnailUrl).toBe(durable.thumbnailUrl);
@@ -206,9 +228,16 @@ describe("ingestNiche", () => {
   });
 
   it("does NOT throw and still ingests when mirroring fails (returns original url)", async () => {
-    // mirrorThumbnailToStorage is best-effort: it returns the ORIGINAL url on
-    // failure (never throws). Simulate that contract here.
-    mirrorThumbnailMock.mockImplementation(async (_key: string, url: string) => url);
+    // The mirror is best-effort: on failure it reports durable:false and
+    // carries the ORIGINAL url (never throws). Simulate that contract here.
+    mirrorThumbnailMock.mockImplementation(
+      async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
+    );
     discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });

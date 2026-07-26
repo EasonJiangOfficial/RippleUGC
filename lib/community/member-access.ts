@@ -7,6 +7,14 @@
  * roadmap due dates). A leader hitting a member route as themselves is NOT a
  * member of their own community → 403 (they use the leader routes).
  *
+ * That refusal still holds for every ambient session. The ONE exception, added
+ * with the "Student view" feature, is a live, explicitly-entered, read-only
+ * `rc_student_view` preview: a viewer who owns or staffs THIS community may read
+ * its member shell as THEMSELVES (never as another member, never another
+ * community). Nothing about a leader's or staffer's ordinary authority changed —
+ * without the cookie this guard behaves exactly as it did before. See
+ * lib/community/student-view.ts for the enforced invariants.
+ *
  * This module is ALSO the single home of the impersonation→community
  * reconciliation ({@link reconcileImpersonatedCommunity}) shared by every
  * community-member surface (this guard, the Opportunities guard, and the
@@ -15,10 +23,23 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { resolveStudentView } from "@/lib/community/student-view";
 
 export type CommunityMember =
-  | { memberId: string; joinedAt: Date; error: null }
-  | { memberId: null; joinedAt: null; error: NextResponse };
+  | {
+      memberId: string;
+      joinedAt: Date;
+      /**
+       * True when admission came from a live, self-scoped "Student view"
+       * preview rather than a real `BrandMembership` — the viewer owns or
+       * staffs this community and is looking at their OWN empty member shell.
+       * `memberId` is still the VIEWER's own id (never another member's), so
+       * every downstream per-member read stays self-scoped.
+       */
+      preview: boolean;
+      error: null;
+    }
+  | { memberId: null; joinedAt: null; preview: false; error: NextResponse };
 
 /**
  * CJ-7 / panel CV-1 / J2-3: the SINGLE impersonation→community reconciliation
@@ -61,6 +82,7 @@ export async function requireCommunityMember(
     return {
       memberId: null,
       joinedAt: null,
+      preview: false,
       error:
         acting.error ??
         NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
@@ -71,7 +93,7 @@ export async function requireCommunityMember(
   // (course/roadmap/lesson member routes all flow through here).
   const mismatch = reconcileImpersonatedCommunity(acting, communityId);
   if (mismatch) {
-    return { memberId: null, joinedAt: null, error: mismatch };
+    return { memberId: null, joinedAt: null, preview: false, error: mismatch };
   }
 
   const membership = await prisma.brandMembership.findUnique({
@@ -80,16 +102,45 @@ export async function requireCommunityMember(
     },
     select: { joinedAt: true },
   });
-  if (!membership) {
+  if (membership) {
     return {
-      memberId: null,
-      joinedAt: null,
-      error: NextResponse.json(
-        { error: "You are not a member of this community" },
-        { status: 403 },
-      ),
+      memberId: acting.actingUserId,
+      joinedAt: membership.joinedAt,
+      preview: false,
+      error: null,
     };
   }
 
-  return { memberId: acting.actingUserId, joinedAt: membership.joinedAt, error: null };
+  // No live membership. BEFORE 403-ing, allow exactly one narrow, explicitly
+  // entered exception: a live "Student view" preview held by the LIVE session
+  // user for THIS community, which they own or staff. Everything about the
+  // refusal above is unchanged for everyone else — with no `rc_student_view`
+  // cookie this branch is a no-op and the 403 below fires exactly as before.
+  //
+  // Pinned to `acting.sessionUserId` (the REAL logged-in user), never the acting
+  // id, and skipped outright under an impersonation — a preview must never
+  // compose with an identity swap. The returned memberId is the VIEWER's own,
+  // so downstream per-member reads return the viewer's own (empty) data and no
+  // other member's private data is reachable. See lib/community/student-view.ts.
+  if (!acting.impersonating) {
+    const preview = await resolveStudentView(communityId, acting.sessionUserId);
+    if (preview.active) {
+      return {
+        memberId: preview.viewerUserId,
+        joinedAt: preview.joinedAt,
+        preview: true,
+        error: null,
+      };
+    }
+  }
+
+  return {
+    memberId: null,
+    joinedAt: null,
+    preview: false,
+    error: NextResponse.json(
+      { error: "You are not a member of this community" },
+      { status: 403 },
+    ),
+  };
 }

@@ -4,10 +4,13 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import {
   calculateLivePayCycleOwedEntries,
+  computeMaturitySettlementDelta,
   createPayCycle,
   ensureBrandPayCycles,
   payCycleEarningsCampaignSelect,
+  sumMaturityPaidCentsBySettlement,
   type LivePayCycleOwedEntry,
+  type MaturitySettlementPaidTotals,
 } from "@/lib/pay-cycle-service";
 import {
   CUSTOM_CYCLE_MAX_DAYS,
@@ -58,11 +61,14 @@ function serializePayCycle<
       totalViews: number;
       totalOwed: unknown;
     }[];
+    maturitySettlement?: { id: string } | null;
   },
 >(
   pc: T,
   paymentStatusByCreator: Map<string, string>,
   liveEntries?: LivePayCycleOwedEntry[],
+  maturityAccrual?: MaturityAccrual,
+  maturityPaidCentsBySettlement?: Map<string, MaturitySettlementPaidTotals>,
 ) {
   const entries = pc.entries
     ? pc.entries.map((e) => {
@@ -124,8 +130,70 @@ function serializePayCycle<
     totalOwed,
     latestViewSnapshot,
     ...(entries ? { entries } : {}),
+    // Rolling settlement — the settlement row plus the CUMULATIVE cents it has
+    // moved across every wave (round 5, FIX 2). `totalDeltaCents` on the row is
+    // only the LAST wave's incremental remainder — 0 on a settlement that
+    // terminalised with nothing left — so a "settled: $X" summary that read it
+    // announced $0.00 for windows that paid real money. `totalDeltaCents` stays
+    // correct for the READY ("confirm this much") and HELD ("this much could not
+    // be funded") prompts, which are about the OUTSTANDING wave, not the total.
+    //
+    // Round 6 — the cumulative figure is now SPLIT by disbursement state instead
+    // of being one "not FAILED" number. Every maturity payment row is born
+    // PENDING (dispatch is a separate brand action), so the old single figure
+    // labelled "settled" counted money that had not been paid to anyone, and its
+    // being 0 could equally mean "nothing was owed" or "every payout failed".
+    // The UI needs all three to say something true.
+    ...(pc.maturitySettlement
+      ? {
+          maturitySettlement: {
+            ...pc.maturitySettlement,
+            ...(maturityPaidCentsBySettlement?.get(pc.maturitySettlement.id) ?? {
+              paidOutCents: 0,
+              awaitingPayoutCents: 0,
+              failedCents: 0,
+            }),
+          },
+        }
+      : {}),
+    // Rolling settlement — live top-up accrued on this ALREADY-CLOSED cycle
+    // since close, computed on read (same math a wave would pay right now).
+    // Present only while the window is still open with a positive delta.
+    ...(maturityAccrual ? { maturityAccrual } : {}),
   };
 }
+
+/**
+ * Rolling settlement — live extra earnings accrued on a closed cycle's posts
+ * since close, attributed to the ORIGIN cycle's window so the UI can label it
+ * ("extra from Jun 1 – Jun 14") and render it visually distinct from normal
+ * current-cycle earnings.
+ */
+interface MaturityAccrual {
+  totalDeltaCents: number;
+  entries: { creatorId: string; name: string | null; deltaCents: number }[];
+  originCycle: { periodStart: Date; periodEnd: Date };
+}
+
+/**
+ * Bounded concurrency for the maturity-accrual fan-out below. Each unit runs
+ * a full `computeMaturitySettlementDelta` (itself a `computePayCycleEntryValues`
+ * — several DB round trips, including a join-heavy `scheduledPost.findMany`).
+ * Under rolling settlement (#1031) a settlement stays PENDING/PARTIAL for the
+ * WHOLE maturity window instead of terminalizing on the first wave, so this
+ * set grows with cycles-per-window rather than staying near-empty — an
+ * unbounded `Promise.all` here turns into unbounded DB fan-out on a
+ * user-facing GET. Exported only so tests can assert against the real cap
+ * instead of a duplicated literal.
+ *
+ * Sized like the bounded-worker pattern already used elsewhere in the repo
+ * (`lib/inspiration/ask-links.ts`'s `LINK_RESOLVE_CONCURRENCY`,
+ * `lib/inspiration/thumbnail-mirror.ts`'s `mirrorThumbnails` default) rather
+ * than a new dependency: small enough to bound worst-case load, large enough
+ * that the common (near-empty, today: zero in production) case stays fully
+ * parallel and no slower than before.
+ */
+export const MATURITY_ACCRUAL_FANOUT_CONCURRENCY = 4;
 
 // Reject strings that don't parse to a real date — an Invalid Date sneaking
 // past zod used to surface as a Prisma 500 instead of a clean 400.
@@ -258,9 +326,89 @@ export async function GET(req: NextRequest) {
       }),
   );
 
+  // Rolling settlement — for every CLOSED cycle whose maturity window is still
+  // OPEN (settlement PENDING or PARTIAL), compute the live top-up accrued since
+  // close so the card can SHOW the extra earnings owner ruling 1 requires,
+  // attributed to this origin cycle's window. Terminal/READY/HELD settlements
+  // carry their own persisted snapshot and are skipped here.
+  const maturityAccrualByCycle = new Map<string, MaturityAccrual>();
+  const cyclesNeedingAccrual = payCycles.filter(
+    (c) =>
+      c.maturitySettlement != null &&
+      (c.maturitySettlement.status === "PENDING" ||
+        c.maturitySettlement.status === "PARTIAL"),
+  );
+
+  // Bounded-concurrency worker pool (see MATURITY_ACCRUAL_FANOUT_CONCURRENCY
+  // above) instead of an unbounded Promise.all over every open settlement —
+  // same shared-cursor pattern as mirrorThumbnails/resolveUserVideoLinks.
+  // Each worker pulls the next unclaimed index until the queue is drained,
+  // capping in-flight computeMaturitySettlementDelta calls without a library.
+  let nextAccrualIndex = 0;
+  async function maturityAccrualWorker(): Promise<void> {
+    for (;;) {
+      const i = nextAccrualIndex++;
+      if (i >= cyclesNeedingAccrual.length) return;
+      const cycle = cyclesNeedingAccrual[i];
+      try {
+        const delta = await computeMaturitySettlementDelta(cycle.id);
+        if (delta.totalDeltaCents <= 0) continue;
+        const nameByCreator = new Map<string, string | null>();
+        for (const e of cycle.entries) {
+          if (e.creatorId) nameByCreator.set(e.creatorId, e.creator?.name ?? null);
+        }
+        maturityAccrualByCycle.set(cycle.id, {
+          totalDeltaCents: delta.totalDeltaCents,
+          entries: delta.entries.map((d) => ({
+            creatorId: d.creatorId,
+            name: nameByCreator.get(d.creatorId) ?? null,
+            deltaCents: d.deltaCents,
+          })),
+          originCycle: {
+            periodStart: cycle.periodStart,
+            periodEnd: cycle.periodEnd,
+          },
+        });
+      } catch (err) {
+        // Fail-soft: a compute hiccup on one cycle must not blank the list.
+        console.error(
+          `[pay-cycles] maturity accrual compute failed for cycle ${cycle.id}:`,
+          err,
+        );
+      }
+    }
+  }
+
+  const maturityAccrualConcurrency = Math.min(
+    MATURITY_ACCRUAL_FANOUT_CONCURRENCY,
+    cyclesNeedingAccrual.length,
+  );
+  await Promise.all(
+    Array.from({ length: maturityAccrualConcurrency }, () =>
+      maturityAccrualWorker(),
+    ),
+  );
+
+  // Rolling settlement — ONE batched query for the cumulative cents every
+  // returned settlement has actually paid across all its waves (round 5, FIX 2),
+  // mirroring the single batched `payment.findMany` above rather than fanning
+  // out per cycle. Skipped entirely when no cycle carries a settlement, which is
+  // the common case (CYCLE_ONLY campaigns never open one).
+  const settlementIds = payCycles
+    .map((c) => c.maturitySettlement?.id)
+    .filter((id): id is string => typeof id === "string");
+  const maturityPaidCentsBySettlement =
+    await sumMaturityPaidCentsBySettlement(settlementIds);
+
   return NextResponse.json(
     payCycles.map((c) =>
-      serializePayCycle(c, paymentStatusByCreator, liveEntriesByCycle.get(c.id)),
+      serializePayCycle(
+        c,
+        paymentStatusByCreator,
+        liveEntriesByCycle.get(c.id),
+        maturityAccrualByCycle.get(c.id),
+        maturityPaidCentsBySettlement,
+      ),
     ),
   );
 }
