@@ -297,6 +297,57 @@ describe("RoadmapBuilderPage · keyboard drag-reorder (real dnd-kit KeyboardSens
     }
   });
 
+  // Gap closed: the within-week test above only ever exercises `changedWeek
+  // === null`. WEEKS are the roadmap's primary organizer (H1 docblock) and
+  // `computeStepReorder`'s re-parenting rule is exactly the cross-week case —
+  // this drives it through the REAL KeyboardSensor (not the pure function
+  // directly) so the whole wiring (sensors → collision detection →
+  // `handleDragEnd` → `reorderPayload` → the PUT body) is proven end to end.
+  it("keyboard-dragging a step ACROSS a week boundary sends the correct week + order in ONE PUT", async () => {
+    const restoreRects = installRectMock();
+    try {
+      const steps = [
+        makeStep({ id: "s1", title: "Alpha", week: 1, sortOrder: 0 }),
+        makeStep({ id: "s2", title: "Bravo", week: 1, sortOrder: 1 }),
+        makeStep({ id: "s3", title: "Charlie", week: 2, sortOrder: 0 }),
+      ];
+      const log: { url: string; method: string; body: unknown }[] = [];
+      vi.stubGlobal("fetch", fetchRouter({ steps, log }));
+
+      render(<RoadmapBuilderPage />);
+      await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
+      expect(domOrder()).toEqual(["s1", "s2", "s3"]);
+      // Confirm the two weeks actually render as distinct sections before the drag.
+      expect(screen.getByText("Week 1")).toBeInTheDocument();
+      expect(screen.getByText("Week 2")).toBeInTheDocument();
+
+      const handle = screen.getByRole("button", { name: 'Reorder "Bravo"' });
+      handle.focus();
+      fireEvent.keyDown(handle, { code: "Space" }); // pick up "Bravo" (week 1)
+      await tick();
+      fireEvent.keyDown(handle, { code: "ArrowDown" }); // move past "Charlie" (week 2) — crosses the boundary
+      await tick();
+      fireEvent.keyDown(handle, { code: "Space" }); // drop
+      await tick();
+
+      await waitFor(() => {
+        const reorderCalls = log.filter((c) => c.url === "/api/community/roadmap/steps/reorder");
+        expect(reorderCalls.length).toBe(1);
+      });
+      const reorderCall = log.find((c) => c.url === "/api/community/roadmap/steps/reorder")!;
+      const payload = reorderCall.body as { steps: { id: string; week?: number }[] };
+      expect(payload.steps.map((s) => s.id)).toEqual(["s1", "s3", "s2"]);
+      // Only the step that actually crossed the boundary carries `week` — it
+      // adopts "Charlie"'s week (2), the neighbor it now sits after. The
+      // other two entries carry no `week` at all (server leaves them alone).
+      expect(payload.steps.find((s) => s.id === "s2")).toEqual({ id: "s2", week: 2 });
+      expect(payload.steps.find((s) => s.id === "s1")).toEqual({ id: "s1" });
+      expect(payload.steps.find((s) => s.id === "s3")).toEqual({ id: "s3" });
+    } finally {
+      restoreRects();
+    }
+  });
+
   it("rolls back the optimistic reorder and shows an error on a 409 incomplete_order", async () => {
     const restoreRects = installRectMock();
     try {
@@ -340,6 +391,65 @@ describe("RoadmapBuilderPage · keyboard drag-reorder (real dnd-kit KeyboardSens
         ).toBeInTheDocument();
       });
       // Rolled back to the original order.
+      expect(domOrder()).toEqual(["s1", "s2"]);
+    } finally {
+      restoreRects();
+    }
+  });
+
+  // Gap closed: two leaders reordering the same roadmap concurrently is the
+  // `stale_order` code specifically (lib/community/roadmap.ts's `reorderRoadmapSteps`
+  // — a step deleted/mutated mid-flight, mapped to 409 by the route). The
+  // client's `api()`/`handleDragEnd` plumbing doesn't branch on `code` at all —
+  // it reacts to ANY non-ok response identically — but that fact itself is
+  // exactly what must be proven for THIS named reason, not assumed by analogy
+  // to `incomplete_order` above: the loser's optimistic reorder must be rolled
+  // back and the error surfaced, never silently dropped nor left lying in a
+  // stale "looks like it worked" UI state.
+  it("rolls back the optimistic reorder and shows an error on a 409 stale_order (the concurrent-reorder race)", async () => {
+    const restoreRects = installRectMock();
+    try {
+      const steps = [
+        makeStep({ id: "s1", title: "Alpha", sortOrder: 0 }),
+        makeStep({ id: "s2", title: "Bravo", sortOrder: 1 }),
+      ];
+      vi.stubGlobal(
+        "fetch",
+        fetchRouter({
+          steps,
+          onReorder: () => ({
+            ok: false,
+            status: 409,
+            json: async () => ({
+              error: "Send the complete roadmap order — every step exactly once. Reload and try again.",
+              code: "stale_order",
+              expected: 2,
+              received: 2,
+            }),
+          }),
+        }),
+      );
+
+      render(<RoadmapBuilderPage />);
+      await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
+      expect(domOrder()).toEqual(["s1", "s2"]);
+
+      const handle = screen.getByRole("button", { name: 'Reorder "Alpha"' });
+      handle.focus();
+      fireEvent.keyDown(handle, { code: "Space" }); // pick up — this leader is the RACE LOSER
+      await tick();
+      fireEvent.keyDown(handle, { code: "ArrowDown" }); // move past "Bravo"
+      await tick();
+      fireEvent.keyDown(handle, { code: "Space" }); // drop
+      await tick();
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Send the complete roadmap order|Reload and try again/),
+        ).toBeInTheDocument();
+      });
+      // Rolled back to the server's real (pre-race) order — the loser's UI
+      // never keeps showing an order the server didn't actually persist.
       expect(domOrder()).toEqual(["s1", "s2"]);
     } finally {
       restoreRects();
