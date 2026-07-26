@@ -92,8 +92,11 @@ beforeEach(() => {
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
       items.map((it) =>
         it.url
-          ? `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`
-          : it.url,
+          ? {
+              url: `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`,
+              durable: true,
+            }
+          : { url: null, durable: false, reason: "no-url" as const },
       ),
   );
 });
@@ -167,7 +170,11 @@ describe("syncInstagramPosts — mirrors thumbnails at write time", () => {
   it("does NOT throw and falls back to the original url when mirroring fails (fail-open)", async () => {
     mirrorThumbnailsMock.mockImplementation(
       async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
-        items.map((it) => it.url),
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
     );
     mockAxiosGet.mockResolvedValueOnce(
       igMediaResponse([

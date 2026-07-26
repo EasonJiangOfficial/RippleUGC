@@ -78,6 +78,20 @@ async function getHandler(_req: Request, { params }: Params) {
       cpmViewUnit: true,
       cpmCapViews: true,
       cpmMinViews: true,
+      // The rest of the pay structure. The join wizard renders the SAME
+      // shared PayStructureForm the campaign/finances pages do, so anything
+      // that form displays has to come down here or the preview shows a
+      // default that is not what the master actually pays. cpmTiers/cpmMode/
+      // tierEvaluationMode are additionally *writable* through the join
+      // finish-commit; the Stack 2 lanes (aggregation/freeze/retainer) are
+      // display-only there and locked client-side.
+      cpmTiers: true,
+      cpmMode: true,
+      tierEvaluationMode: true,
+      viewAggregationMode: true,
+      viewFreezeDays: true,
+      retainerEnabled: true,
+      retainerAmount: true,
       // brand.orgType — REQUIRED to compute `brandSponsored` below via the
       // canonical isBrandSponsoredCampaign predicate (a COMMUNITY-org master
       // carries a brandId but is NOT brand-sponsored, so its joiner controls
@@ -147,6 +161,13 @@ async function getHandler(_req: Request, { params }: Params) {
     cpmViewUnit: master.cpmViewUnit,
     cpmCapViews: master.cpmCapViews,
     cpmMinViews: master.cpmMinViews,
+    cpmTiers: master.cpmTiers,
+    cpmMode: master.cpmMode,
+    tierEvaluationMode: master.tierEvaluationMode,
+    viewAggregationMode: master.viewAggregationMode,
+    viewFreezeDays: master.viewFreezeDays,
+    retainerEnabled: master.retainerEnabled,
+    retainerAmount: toNumOrNull(master.retainerAmount),
   });
 }
 

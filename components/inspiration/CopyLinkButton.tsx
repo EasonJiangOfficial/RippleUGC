@@ -37,8 +37,13 @@ export function CopyLinkButton({
         : "Instagram";
 
   const handleCopy = async (e: React.MouseEvent) => {
-    // The tile wraps this button in an <a>. Stop the click from navigating
-    // and from bubbling to any parent click handler.
+    // This button is always a SIBLING of the tile trigger, never nested
+    // inside it (a <button> can't nest inside another <button>, and can't
+    // nest inside an <a> either — both are interactive content). The tile
+    // itself is a <button> that opens the on-RippleUGC slide-out for
+    // Instagram, or an <a> that links out to TikTok/YouTube (which have no
+    // playable media path). Stop the click from navigating (when overlaid
+    // on an <a>) and from bubbling to any parent click handler either way.
     e.preventDefault();
     e.stopPropagation();
     try {

@@ -7,7 +7,7 @@
  * platform from it), and junk platforms must still be rejected (the cookie
  * is attacker-writable in principle — validation is the trust boundary).
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import {
   PFM_CONFIRM_PARAM,
@@ -90,6 +90,17 @@ describe("pfm_return cookie validation", () => {
 
 
 describe("pfmAccountChoiceInterstitial", () => {
+  const ORIGINAL_ENV = process.env;
+
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+    delete process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE;
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
   it("returns HTML with confirm link for Instagram", () => {
     const req = new NextRequest(
       "https://app.example.com/api/oauth/instagram?campaignId=c1",
@@ -102,7 +113,23 @@ describe("pfmAccountChoiceInterstitial", () => {
     });
   });
 
-  it("Instagram gets the Business/Creator + linked Facebook Page requirements callout", () => {
+  it("Instagram gets the Business/Creator + login requirements callout, with NO Facebook Page mention, under the default (Login with Instagram) connection type", () => {
+    const req = new NextRequest(
+      "https://app.example.com/api/oauth/instagram?campaignId=c1",
+    );
+    const res = pfmAccountChoiceInterstitial(req, "INSTAGRAM");
+    return res.text().then((body) => {
+      expect(body).toContain("Before you continue");
+      expect(body).toContain("Business");
+      expect(body).toContain("Creator");
+      expect(body).not.toContain("Facebook Page");
+      expect(body).toContain("username and password");
+      expect(body).toContain("Approve");
+    });
+  });
+
+  it("Instagram gets the Business/Creator + linked Facebook Page requirements callout when POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE=facebook", () => {
+    process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE = "facebook";
     const req = new NextRequest(
       "https://app.example.com/api/oauth/instagram?campaignId=c1",
     );

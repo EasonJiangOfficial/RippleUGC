@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   isAllowlistedThumbnailHost,
+  isDirectServableThumbnailUrl,
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
+import { isDurableThumbnailUrl } from "@/lib/inspiration/thumbnail-mirror";
 
 describe("isAllowlistedThumbnailHost", () => {
   it.each([
@@ -84,12 +86,12 @@ describe("selfHealingThumbUrl", () => {
     );
   });
 
-  it("routes a PublicCreatorVideo thumbnail through the self-healing id-keyed proxy", () => {
+  it("routes an EPHEMERAL PublicCreatorVideo thumbnail through the self-healing id-keyed proxy", () => {
     expect(
       selfHealingThumbUrl(
         "pcv-9",
         "PUBLIC_CREATOR_VIDEO",
-        "https://media.rippleugc.com/x.jpg",
+        "https://scontent.cdninstagram.com/v/t51/signed.jpg?_nc_ht=foo",
       ),
     ).toBe("/api/thumbnail?id=pcv-9&type=PUBLIC_CREATOR_VIDEO");
   });
@@ -112,5 +114,144 @@ describe("selfHealingThumbUrl", () => {
     expect(
       selfHealingThumbUrl("a/b c", "TREND_VIDEO", "https://x.cdninstagram.com/y.jpg"),
     ).toBe("/api/thumbnail?id=a%2Fb%20c&type=TREND_VIDEO");
+  });
+});
+
+/**
+ * The perf fix: a row already mirrored to our own CDN has nothing left to heal,
+ * so it must NOT pay a serverless invocation (session lookup + Redis rate-limit
+ * EVAL + Prisma findUnique + byte re-streaming) just to hand back the image the
+ * CDN would have served directly.
+ */
+describe("selfHealingThumbUrl — durable rows bypass the proxy", () => {
+  it("returns an already-durable media.rippleugc.com URL verbatim, producing NO /api/thumbnail path", () => {
+    const durable = "https://media.rippleugc.com/inspiration/example-videos/pcv-9.jpg";
+    const out = selfHealingThumbUrl("pcv-9", "PUBLIC_CREATOR_VIDEO", durable);
+    expect(out).toBe(durable);
+    // The whole point: no serverless round trip is generated.
+    expect(out).not.toContain("/api/thumbnail");
+    expect(out).not.toContain("/api/");
+  });
+
+  it("bypasses for every source type, not just PUBLIC_CREATOR_VIDEO", () => {
+    const durable = "https://media.rippleugc.com/inspiration/example-videos/x.jpg";
+    for (const type of [
+      "TREND_VIDEO",
+      "PUBLIC_CREATOR_VIDEO",
+      "TRENDING_FORMAT_EXAMPLE",
+      "PLATFORM_POST",
+    ] as const) {
+      const out = selfHealingThumbUrl("id-1", type, durable);
+      expect(out).toBe(durable);
+      expect(out).not.toContain("/api/thumbnail");
+    }
+  });
+
+  it("trims surrounding whitespace before serving a durable URL directly", () => {
+    const durable = "https://media.rippleugc.com/a.jpg";
+    expect(selfHealingThumbUrl("i", "TREND_VIDEO", `  ${durable}  `)).toBe(durable);
+  });
+
+  it("still proxies EPHEMERAL platform CDN URLs so they can self-heal", () => {
+    for (const raw of [
+      "https://scontent.cdninstagram.com/v/t51/expired.jpg?_nc_ht=x",
+      "https://p16-sign.tiktokcdn-us.com/obj/abc~tplv.jpeg?x-expires=1",
+      "https://v.muscdn.com/thumb.jpg",
+    ]) {
+      const out = selfHealingThumbUrl("id-1", "TREND_VIDEO", raw);
+      expect(out).toBe("/api/thumbnail?id=id-1&type=TREND_VIDEO");
+    }
+  });
+
+  it("still proxies a raw S3 host: durable, but NOT browser-trusted", () => {
+    // *.amazonaws.com is durable per isDurableThumbnailUrl, but it is
+    // deliberately absent from THUMBNAIL_HOST_ALLOWLIST, and in production the
+    // bucket sits behind CloudFront OAC with public access blocked — a direct
+    // browser fetch could 403. It must keep the healing path.
+    const s3 = "https://ripple-media.s3.us-east-1.amazonaws.com/inspiration/a.jpg";
+    expect(isDurableThumbnailUrl(s3)).toBe(true);
+    expect(isDirectServableThumbnailUrl(s3)).toBe(false);
+    expect(selfHealingThumbUrl("id-1", "TREND_VIDEO", s3)).toBe(
+      "/api/thumbnail?id=id-1&type=TREND_VIDEO",
+    );
+  });
+
+  it("does not bypass over plaintext http (mixed content)", () => {
+    const insecure = "http://media.rippleugc.com/a.jpg";
+    expect(isDirectServableThumbnailUrl(insecure)).toBe(false);
+    expect(selfHealingThumbUrl("id-1", "TREND_VIDEO", insecure)).toBe(
+      "/api/thumbnail?id=id-1&type=TREND_VIDEO",
+    );
+  });
+
+  it("handles null / empty / malformed URLs without bypassing", () => {
+    expect(selfHealingThumbUrl("i", "TREND_VIDEO", null)).toBeNull();
+    expect(selfHealingThumbUrl("i", "TREND_VIDEO", undefined)).toBeNull();
+    expect(selfHealingThumbUrl("i", "TREND_VIDEO", "   ")).toBeNull();
+    for (const bad of [
+      "not a url",
+      "/relative/path.jpg",
+      "media.rippleugc.com/a.jpg", // no scheme — not absolute
+      "javascript:alert(1)",
+      "data:image/gif;base64,R0lGOD",
+    ]) {
+      expect(isDirectServableThumbnailUrl(bad)).toBe(false);
+      expect(selfHealingThumbUrl("i", "TREND_VIDEO", bad)).toBe(
+        "/api/thumbnail?id=i&type=TREND_VIDEO",
+      );
+    }
+  });
+});
+
+describe("isDirectServableThumbnailUrl — parity with the mirror's durability check", () => {
+  // thumbnail-proxy.ts re-implements the durable-host list rather than importing
+  // isDurableThumbnailUrl, because that module pulls in @/lib/storage (the AWS
+  // SDK) and this one is imported by "use client" components. This test is what
+  // keeps the two from drifting — it CAN import the real thing, since tests are
+  // not bundled for the browser.
+  it("never direct-serves a URL the mirror does not consider durable (soundness)", () => {
+    const corpus = [
+      "https://media.rippleugc.com/a.jpg",
+      "https://cdn.media.rippleugc.com/a.jpg",
+      "https://ripple.s3.us-east-1.amazonaws.com/a.jpg",
+      "https://s3.amazonaws.com/bucket/a.jpg",
+      "https://scontent.cdninstagram.com/a.jpg",
+      "https://p16.tiktokcdn.com/a.jpg",
+      "https://project.supabase.co/storage/v1/object/public/a.jpg",
+      "https://evil.example.com/a.jpg",
+      "https://rippleugc.com.evil.example/a.jpg",
+      "not a url",
+      "",
+    ];
+    for (const url of corpus) {
+      if (isDirectServableThumbnailUrl(url)) {
+        expect(
+          isDurableThumbnailUrl(url),
+          `${url} is direct-served but not durable`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("direct-serves the production CDN host that getPublicUrl emits", () => {
+    const emitted = "https://media.rippleugc.com/inspiration/example-videos/k.jpg";
+    expect(isDurableThumbnailUrl(emitted)).toBe(true);
+    expect(isAllowlistedThumbnailHost("media.rippleugc.com")).toBe(true);
+    expect(isDirectServableThumbnailUrl(emitted)).toBe(true);
+  });
+
+  it("rejects a lookalike host that merely SUFFIXES a trusted domain", () => {
+    expect(
+      isDirectServableThumbnailUrl("https://media.rippleugc.com.evil.test/a.jpg"),
+    ).toBe(false);
+    expect(
+      isDirectServableThumbnailUrl("https://notmedia.rippleugc.com/a.jpg"),
+    ).toBe(false);
+    // A SUBDOMAIN of the CDN host is not something getPublicUrl emits, and the
+    // mirror does not treat it as durable — so it must keep the healing path
+    // even though `.rippleugc.com` is allowlisted for the byte proxy.
+    expect(
+      isDirectServableThumbnailUrl("https://cdn.media.rippleugc.com/a.jpg"),
+    ).toBe(false);
   });
 });

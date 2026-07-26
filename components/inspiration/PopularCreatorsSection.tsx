@@ -10,6 +10,10 @@ import {
   PopularCreatorCard,
   type PopularCreatorCardData,
 } from "./PopularCreatorCard";
+import {
+  VideoPreviewSlideout,
+  type VideoPreviewItem,
+} from "./VideoPreviewSlideout";
 
 const PAGE_SIZE = 10;
 
@@ -36,6 +40,10 @@ export function PopularCreatorsSection({
   // niche filter changes (different list → starting position no longer
   // meaningful).
   const [page, setPage] = useState(1);
+  // Tile click → the on-RippleUGC video preview slide-out. Null = closed.
+  const [activeVideo, setActiveVideo] = useState<VideoPreviewItem | null>(
+    null,
+  );
   const pageCount = Math.max(1, Math.ceil(creators.length / PAGE_SIZE));
   const visibleCreators = useMemo(
     () => creators.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
@@ -109,7 +117,11 @@ export function PopularCreatorsSection({
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {visibleCreators.map((creator) => (
-              <PopularCreatorCard key={creator.id} creator={creator} />
+              <PopularCreatorCard
+                key={creator.id}
+                creator={creator}
+                onOpenVideo={setActiveVideo}
+              />
             ))}
           </div>
           {pageCount > 1 && (
@@ -139,6 +151,14 @@ export function PopularCreatorsSection({
           )}
         </>
       )}
+
+      {/* Tile click → on-RippleUGC video preview slide-out. Portalled to
+          document.body by SlideoutPanel, so placement here is purely
+          logical. */}
+      <VideoPreviewSlideout
+        item={activeVideo}
+        onClose={() => setActiveVideo(null)}
+      />
     </section>
   );
 }

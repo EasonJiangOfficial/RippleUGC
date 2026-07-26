@@ -31,6 +31,7 @@ import {
 } from "@/lib/escrow/reservation";
 import {
   createEscrowMaturityReservationInTx,
+  growEscrowMaturityReservationInTx,
   type CreateEscrowMaturityReservationInput,
 } from "@/lib/escrow/maturity-reservation";
 import type { PrismaTx } from "@/lib/escrow/tx";
@@ -317,6 +318,103 @@ export async function evaluateMaturitySettlementGate(
     // MaturityReservationNotOpenError, MaturityReservationAmountMismatchError,
     // etc.) propagates and rolls the settle tx back — same "fails closed"
     // posture evaluateEscrowCloseGate documents above.
+    throw err;
+  }
+}
+
+/**
+ * Rolling settlement — the WAVE-aware escrow gate. A settlement is now settled
+ * in successive waves (a partial wave each time a later cycle closes while the
+ * window is open, then a final wave once it ends), but the reservation is
+ * UNIQUE on settlementId. So the FIRST wave delegates to
+ * {@link evaluateMaturitySettlementGate} (create-at-settle); a SUBSEQUENT wave
+ * GROWS the existing reservation by only the shortfall between this wave's
+ * owedCents and whatever the reservation still has un-consumed (a prior wave's
+ * dispatch reversal may have re-opened some), then returns the grown row so the
+ * caller consumes owedCents under a wave-scoped ledger key.
+ *
+ * Fails closed identically: a NO_ACCOUNT / FROZEN / INSUFFICIENT condition
+ * returns HELD (the caller flips the settlement HELD and leaves it for a
+ * retry), never a partial pay. HELD numbers stay coherent — availableCents is
+ * reported as the total USABLE toward this wave (un-consumed remaining + free
+ * balance) so availableCents + shortfallCents == owedCents.
+ */
+export async function evaluateMaturityWaveGate(
+  tx: PrismaTx,
+  input: {
+    brandId: string;
+    settlementId: string;
+    owedCents: number;
+  },
+): Promise<MaturitySettlementGateResult> {
+  const { brandId, settlementId, owedCents } = input;
+
+  if (owedCents <= 0) {
+    return { outcome: "PROCEED", owedCents, reservation: null };
+  }
+
+  const existing = await tx.escrowMaturityReservation.findUnique({ where: { settlementId } });
+  if (!existing) {
+    // First wave — create-at-settle, byte-for-byte the pre-rolling behaviour.
+    return evaluateMaturitySettlementGate(tx, input);
+  }
+
+  const account = await getEscrowAccountByBrandId(brandId, tx);
+  if (!account) {
+    return {
+      outcome: "HELD",
+      owedCents,
+      availableCents: 0,
+      shortfallCents: owedCents,
+      reason: "NO_ACCOUNT",
+    };
+  }
+
+  const remaining = existing.amountCents - existing.consumedCents - existing.releasedCents;
+  const topUpCents = Math.max(0, owedCents - remaining);
+  if (topUpCents === 0) {
+    // The reservation already holds enough un-consumed to cover this wave
+    // (invariant: remaining > 0 ⟹ status OPEN) — no growth needed.
+    return { outcome: "PROCEED", owedCents, reservation: existing };
+  }
+
+  try {
+    const grown = await growEscrowMaturityReservationInTx(tx, {
+      escrowAccountId: account.id,
+      settlementId,
+      additionalCents: topUpCents,
+    });
+    return { outcome: "PROCEED", owedCents, reservation: grown };
+  } catch (err) {
+    if (err instanceof InsufficientEscrowError) {
+      const usable = remaining + err.haveCents;
+      return {
+        outcome: "HELD",
+        owedCents,
+        availableCents: usable,
+        shortfallCents: owedCents - usable,
+        reason: "INSUFFICIENT",
+      };
+    }
+    if (err instanceof EscrowAccountFrozenError) {
+      const usable = remaining + account.availableCents;
+      return {
+        outcome: "HELD",
+        owedCents,
+        availableCents: usable,
+        shortfallCents: owedCents - usable,
+        reason: "FROZEN",
+      };
+    }
+    if (err instanceof EscrowAccountNotFoundError) {
+      return {
+        outcome: "HELD",
+        owedCents,
+        availableCents: remaining,
+        shortfallCents: owedCents - remaining,
+        reason: "NO_ACCOUNT",
+      };
+    }
     throw err;
   }
 }

@@ -109,6 +109,20 @@ model User {
   // Admin role — separate from the CREATOR/BRAND role field below
   adminRole UserRole @default(USER)
 
+  // ─── Auto-feedback default (public review links) ──────────────────────────
+  // Per-PARTY default for the anonymous public review link (see
+  // `lib/review-link/gate.ts`). One column serves BOTH roles because a brand
+  // is itself a User row: read off the post's CREATOR it is the creator
+  // default; read off `campaign.brandId` it is the brand default. A post's
+  // `autoFeedbackOverride` overrides this per post.
+  //
+  // Default FALSE is deliberate and fail-closed. This gates a fully
+  // unauthenticated surface whose approve action publishes to a live social
+  // account, so it must be opted INTO — a default-on toggle would silently
+  // mint a public capability URL for every existing post in the database the
+  // moment this migration lands.
+  autoFeedbackEnabled Boolean @default(false)
+
   // Per-user opt-outs for the post-publish email pipeline (worker fires
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added
@@ -451,6 +465,12 @@ model User {
   // teamRole to a non-owner seat. See lib/org/preview-role.ts.
   previewRolesAsOrg    PreviewRoleSession[] @relation("PreviewRoleOrg")
   previewRolesAsTarget PreviewRoleSession[] @relation("PreviewRoleTarget")
+
+  // "Student view" audit — a community owner/staffer previewing the MEMBER
+  // shell of their OWN community. Self-scoped (the acting identity never
+  // changes) and read-only. See lib/community/student-view.ts.
+  studentViewsAsCommunity CommunityStudentViewSession[] @relation("StudentViewCommunity")
+  studentViewsAsViewer    CommunityStudentViewSession[] @relation("StudentViewViewer")
 
   // Admin "Log in as" (full act-as) audit — platform admins only. Kept fully
   // distinct from ImpersonationSession: different cookie, different validator,
@@ -1126,6 +1146,48 @@ model ScheduledPost {
   // manually-created rows.
   ultraScriptDroppedAt DateTime?
 
+  // ─── Public review link (anonymous, no-login brand review) ────────────────
+  // ONE link per VIDEO. The brand sends the URL; whoever opens it can watch the
+  // video, approve it, or leave feedback with no account. Fully anonymous by
+  // owner decision — we CANNOT answer "who approved this?", only "this arrived
+  // via the public link" (`reviewDecidedVia`).
+  //
+  // `reviewPublicId`: the capability token and the ONLY key to the surface —
+  // 32 lowercase hex chars from crypto.randomBytes(16), exactly matching the
+  // `Portfolio.publicId` precedent. NOT the cuid `id` (guessable-adjacent and
+  // already exposed on authenticated surfaces). Minted LAZILY on first share,
+  // never eagerly: a token that exists is a token that can leak, so a post
+  // nobody ever shared has no token to steal. Nullable + @unique; the unique
+  // index is also the lookup index for the public GET.
+  reviewPublicId String? @unique
+  // When the link was first minted (display only — "shared 3 days ago").
+  reviewLinkCreatedAt DateTime?
+  // Hard expiry, 7 days from mint/rotate (REVIEW_LINK_TTL_MS). A forwarded
+  // link stops working on its own; the brand can regenerate to extend.
+  reviewLinkExpiresAt DateTime?
+  // Revocation (the off-switch). Non-null = killed, and the token is DEAD
+  // even before expiry. Rotating mints a new token and clears this.
+  reviewLinkRevokedAt DateTime?
+
+  // Per-post override of the two-party auto-feedback default (see
+  // `lib/review-link/gate.ts`). null = inherit the creator+brand defaults;
+  // true/false = this post explicitly opts in/out. An override can only
+  // narrow, never widen, a party's "off" — see `resolvePublicReviewAllowed`.
+  autoFeedbackOverride Boolean?
+
+  // ─── Link-decision provenance ─────────────────────────────────────────────
+  // Set when a decision arrived through the PUBLIC LINK rather than from a
+  // logged-in brand member. Follows the `PlatformPost.markedIrrelevantBy`
+  // convention: a string literal actor sentinel, not a userId FK (there IS no
+  // user — the actor is anonymous). null = authenticated or legacy.
+  //
+  // This lives on ScheduledPost rather than relying solely on the
+  // ApprovalRecord stamp because a post with no Discord/Slack integration has
+  // NO ApprovalRecord at all — stamping only there would silently lose the
+  // provenance for exactly the on-site-only posts this feature targets.
+  reviewDecidedVia String? // "PUBLIC_LINK" (REVIEW_DECIDED_VIA_PUBLIC_LINK)
+  reviewDecidedAt  DateTime?
+
   // ─── Transcript ("Transcribe my video" on the post detail page) ──────────
   // ASR (Groq) transcript of the post's OWN uploaded video, produced on demand
   // via POST /api/posts/[id]/transcribe and returned on the page GET via the
@@ -1461,6 +1523,21 @@ model SiteSettings {
   // money moves until an admin turns this on. Read via getWiseAllSendsEnabled.
   wiseAllSendsEnabled Boolean @default(false)
 
+  // EMERGENCY STOP for every BRAND-CREDENTIALED PayPal payout send — the PayPal
+  // analogue of wiseAllSendsEnabled, and the half of the PayPal rails that
+  // EscrowKillSwitch does NOT cover (that one stops Ripple's OWN money; this one
+  // stops sends made with a brand's PayPal credentials).
+  //
+  // ⚠️ DEFAULT true, unlike EVERY other payout switch on this model. This is a
+  // KILL SWITCH, not a launch gate: the owner explicitly uncapped PayPal and
+  // asked for a brake that can be pulled without a deploy, NOT a new thing to
+  // turn on. Shipping it must not stop a single send that works today, so the
+  // default is ALLOW and only an operator flipping it to false refuses. See
+  // lib/site-settings.ts:getPayPalAllSendsEnabled for the read semantics
+  // (fresh, uncached at every money seam) and the deliberate decision to leave
+  // it ALLOWING on an absent settings row.
+  paypalAllSendsEnabled Boolean @default(true)
+
   // Per-brand Wise-launch allowlist (spec 3.1). A brand may use any Wise rail ONLY
   // when its id is present here — an EMPTY allowlist (the seeded default) means
   // NOBODY is launched (fail-closed). Consulted by lib/payout/launch-gate.ts. PayPal
@@ -1515,6 +1592,16 @@ model PlatformPost {
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE | FACEBOOK
   caption             String?  @db.Text
   mediaUrl            String? // thumbnail or video URL
+  /// When `mediaUrl` was last confirmed to live on OUR durable storage
+  /// (media.rippleugc.com / S3), stamped by lib/inspiration/thumbnail-mirror.ts
+  /// via `platformPostThumbnailFields`. NULL means the durable mirror never
+  /// landed for the URL currently stored — either the row predates ingest-time
+  /// mirroring, or the mirror FAILED and we fell back to persisting the
+  /// expiring platform CDN URL. That fallback used to be completely invisible;
+  /// this column is what makes those rows findable in one cheap sweep
+  /// (`WHERE "mediaUrl" IS NOT NULL AND "thumbnailMirroredAt" IS NULL`)
+  /// instead of only surfacing as a blank tile in the UI.
+  thumbnailMirroredAt DateTime?
   // Canonical public URL of the post on its platform, captured at sync time
   // when the source exposes one (IG Graph `permalink`, PFM `platform_url`).
   // Instagram NEEDS it: its platformPostId is the Graph NUMERIC media id,
@@ -1686,6 +1773,16 @@ model PublicCreator {
   displayName         String?
   profilePicUrl       String?   @db.Text
   followerCount       Int?
+  // When followerCount/profilePicUrl were last (successfully) fetched from
+  // the provider's PROFILE endpoint (Looter2 /profile, tiktok-api23
+  // /user/info) — a SEPARATE billed call from the feed/post scrape this
+  // model's video rows come from (see lib/scrape/public-creator-profile-sync.ts).
+  // NULL means never synced. Cadence-gates that call to roughly once every
+  // PROFILE_SYNC_INTERVAL_DAYS per creator so a routine refresh (hourly
+  // rotation / interactive click) does not silently double this creator's
+  // RapidAPI spend on every call. Mirrors ConnectedAccount.profileSyncedAt's
+  // naming (same cadence-marker role, different provider surface).
+  profileSyncedAt     DateTime?
   lastScrapedAt       DateTime?
   scrapeError         String?   @db.Text // last scrape error message, null if OK
   // Set to true after a Graph API business_discovery call fails with the
@@ -1780,8 +1877,59 @@ model PublicCreatorVideo {
   platformVideoId       String // IG media ID or TikTok video ID
   caption               String?                      @db.Text
   thumbnailUrl          String?                      @db.Text
+  /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
+  /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
+  /// the durable mirror never landed for the URL currently stored.
+  thumbnailMirroredAt   DateTime?
+  /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable — see
+  /// TrendVideo.thumbnailDeadAt for the full rationale (identical contract
+  /// across all three thumbnail-bearing inspiration models). NULL means
+  /// "alive" (default/unknown); public-facing queries filter this out.
+  thumbnailDeadAt            DateTime?
+  /// Why the row was marked dead (e.g. "instagram-status-false",
+  /// "tiktok-oembed-http-400") — the LATEST confirmed-gone reason, for admin
+  /// audit. NULL until thumbnailDeadAt is first set.
+  thumbnailDeadReason        String?
+  /// Consecutive independent recovery-attempt confirmations that the
+  /// provider has explicitly declared the post gone, since the last attempt
+  /// that wasn't a confirmed-gone signal (a successful heal or an ambiguous/
+  /// indeterminate result both reset this to 0). Only once this reaches
+  /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED (lib/inspiration/thumbnail-dead-state.ts)
+  /// does thumbnailDeadAt actually get stamped — see that module's docstring
+  /// for why a single failure must never be enough.
+  thumbnailDeadConfirmedCount Int                     @default(0)
+  /// Time-separation guard for thumbnailDeadConfirmedCount — see
+  /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
+  thumbnailDeadLastAttemptAt DateTime?
   mediaUrl              String?                      @db.Text // direct video CDN URL (for transcription)
   postUrl               String                       @db.Text // direct link to the post
+  /// ─── Lazy playback mirror (see lib/inspiration/video-mirror.ts) ──────────
+  /// S3 object KEY of our own durable copy of the video bytes, or NULL when
+  /// this row has never been mirrored. Written ONLY by worker/video-mirror.ts
+  /// after a successful download; the app never writes it.
+  ///
+  /// Why this exists: `mediaUrl` above is a SIGNED Instagram CDN URL that dies
+  /// within hours (a 500-row production sample on 2026-07-24 found it dead for
+  /// every Instagram row HEAD-checked), so every play click fell through to a
+  /// PAID single-post RapidAPI re-scrape. The play route now enqueues a
+  /// background mirror on the FIRST successful play and serves every later play
+  /// straight from S3 — zero scrape cost, no expiry. Lazy on purpose: only
+  /// videos someone actually watches are mirrored, never the whole corpus.
+  ///
+  /// Why a KEY and not a URL (a deliberate divergence from the `mediaUrl` /
+  /// `thumbnailUrl` idiom, which store `getPublicUrl` output): the play route is
+  /// session-gated, so it mints a SHORT-LIVED PRESIGNED GET per request rather
+  /// than handing out a permanently-public URL to re-hosted third-party video.
+  /// Storing the key keeps the bucket free to stay non-public and keeps the
+  /// auth gate meaningful. See lib/inspiration/video-mirror.ts's module doc.
+  mirroredVideoKey      String?                      @db.Text
+  /// When the mirror landed in S3. Set together with `mirroredVideoKey`;
+  /// provenance/ops only — nothing reads it to make a decision.
+  mirroredVideoAt       DateTime?
+  /// Last time a mirror attempt FAILED (worker-written). Gates a cooldown so a
+  /// permanently-unmirrorable row (deleted post, geo-blocked media) is not
+  /// re-enqueued on every single play forever. NULL means "never failed".
+  videoMirrorAttemptedAt DateTime?
   viewCount             Int                          @default(0)
   likeCount             Int                          @default(0)
   commentCount          Int                          @default(0)
@@ -1847,6 +1995,37 @@ model PublicCreatorVideo {
   /// retention cutoff for soft-retire (`creatorId`, `retiredAt: null`,
   /// `postedAt < cutoff`).
   @@index([creatorId, retiredAt, postedAt])
+  /// The cross-table transcript-cache harvest probe (see
+  /// lib/inspiration/transcript-lookup.ts) does an exact `postUrl IN (...)`
+  /// candidate lookup across this large table — index it so that scan stays
+  /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
+  @@index([postUrl])
+}
+
+/// Cross-table transcript cache keyed by NORMALIZED MEDIA IDENTITY (see
+/// lib/inspiration/media-key.ts), not by row id. The same reel exists as rows
+/// in TrendVideo and PublicCreatorVideo — and duplicated within each — so a
+/// row-keyed cache pays for identical audio repeatedly.
+model TranscriptCache {
+  id         String   @id @default(cuid())
+  /// `${Platform}:${urlDerivedVideoId}` — e.g. "INSTAGRAM:DFa1b2C3d4e".
+  /// Derived from postUrl, NOT from the platformVideoId column (that column
+  /// holds IG's 19-digit numeric media id, which lost precision on ingest).
+  mediaKey   String   @unique
+  platform   Platform
+  transcript String   @db.Text
+  /// Provenance only — which row first produced this transcript.
+  sourceType String
+  sourceId   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([platform])
+  /// Lets invalidateCachedTranscriptsForSource (lib/inspiration/transcript-lookup.ts)
+  /// evict every cache row sourced from a batch of deleted rows in one
+  /// `deleteMany` — see prisma/migrations/20260725000000_transcript_cache_source_index
+  /// for why this ships as a plain (non-CONCURRENTLY) index.
+  @@index([sourceType, sourceId])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
@@ -2026,6 +2205,38 @@ model TrendingFormatExampleVideo {
   platformVideoId String?
   caption         String?   @db.Text
   thumbnailUrl    String?   @db.Text
+  /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
+  /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
+  /// the durable mirror never landed for the URL currently stored.
+  thumbnailMirroredAt DateTime?
+  /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable — see
+  /// TrendVideo.thumbnailDeadAt for the full rationale (identical contract
+  /// across all three thumbnail-bearing inspiration models). NULL means
+  /// "alive" (default/unknown); listPublishedTrendingFormats filters this
+  /// out (a row that ingested fine can still die later — fetchStatus alone
+  /// only reflects the ORIGINAL ingestion outcome, not a later death).
+  thumbnailDeadAt            DateTime?
+  /// Why the row was marked dead — see TrendVideo.thumbnailDeadReason.
+  thumbnailDeadReason        String?
+  /// Consecutive confirmed-gone recovery attempts — see
+  /// TrendVideo.thumbnailDeadConfirmedCount for the full rationale.
+  thumbnailDeadConfirmedCount Int                    @default(0)
+  /// Time-separation guard for thumbnailDeadConfirmedCount — see
+  /// TrendVideo.thumbnailDeadLastAttemptAt for the full rationale.
+  thumbnailDeadLastAttemptAt DateTime?
+  /// Cached playable video CDN URL, mirroring TrendVideo.mediaUrl /
+  /// PublicCreatorVideo.mediaUrl. Written by the inline-playback resolve
+  /// route (app/api/inspiration/video/[id]/play/route.ts) after a re-scrape
+  /// so a later open within the URL's lifetime can skip straight to the free
+  /// stored-URL path instead of re-triggering a paid RapidAPI single-post
+  /// scrape every time. NULL for every pre-existing row (fail-open — first
+  /// open re-scrapes and backfills it, same as any other cache miss).
+  mediaUrl        String?   @db.Text
+  /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
+  /// full rationale (S3 object key, worker-written, presigned on read).
+  mirroredVideoKey       String?   @db.Text
+  mirroredVideoAt        DateTime?
+  videoMirrorAttemptedAt DateTime?
   viewCount       Int       @default(0)
   likeCount       Int       @default(0)
   commentCount    Int       @default(0)
@@ -2058,8 +2269,65 @@ model TrendVideo {
   creatorHandle   String // public account username (without @)
   caption         String?  @db.Text
   thumbnailUrl    String?  @db.Text
+  /// When `thumbnailUrl` was last confirmed to live on OUR durable storage —
+  /// see PlatformPost.thumbnailMirroredAt for the full rationale. NULL means
+  /// the durable mirror never landed for the URL currently stored.
+  thumbnailMirroredAt DateTime?
+  /// When this row's thumbnail was confirmed PERMANENTLY unrecoverable.
+  /// NULL means "alive" (default, and true for every pre-existing row — we
+  /// do not know a row is dead until an independent recovery pipeline says
+  /// so). Set ONLY after THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED (see
+  /// lib/inspiration/thumbnail-dead-state.ts) SEPARATE recovery attempts
+  /// each independently get a REAL negative answer from the provider
+  /// (Instagram's RapidAPI envelope explicitly reporting `status: false`;
+  /// TikTok's oEmbed endpoint returning HTTP 400) — never from a single
+  /// failure, a budget/quota denial, or a network hiccup, all of which carry
+  /// zero information about whether the post itself still exists. Cleared
+  /// (set back to NULL) the moment a later attempt actually recovers a
+  /// thumbnail — Instagram posts in particular are known to come back from
+  /// "temporarily unavailable". Deliberately NOT the same column as
+  /// PublicCreatorVideo.unEnrichable / TrendingFormatExampleVideo.fetchStatus:
+  /// those two are scoped to different pipelines (transcript enrichment,
+  /// and a row's ORIGINAL ingestion outcome respectively) and neither is
+  /// read by any public-facing query — see this migration's docstring.
+  /// Public-facing queries (lib/inspiration/{search,videos-list,
+  /// popular-creators,trending-formats}.ts) filter `thumbnailDeadAt: null`.
+  thumbnailDeadAt            DateTime?
+  /// Why the row was marked dead (the LATEST confirmed-gone reason, e.g.
+  /// "instagram-status-false" / "tiktok-oembed-http-400") — admin-audit only,
+  /// NULL until thumbnailDeadAt is first set.
+  thumbnailDeadReason        String?
+  /// Consecutive independent confirmed-gone recovery-attempt signals since
+  /// the last attempt that WASN'T confirmed-gone (a successful heal or any
+  /// ambiguous/indeterminate result both reset this to 0 — see
+  /// lib/inspiration/thumbnail-dead-state.ts's decideDeadStateUpdate). Only
+  /// once this reaches THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED does
+  /// thumbnailDeadAt actually get stamped.
+  thumbnailDeadConfirmedCount Int                    @default(0)
+  /// Timestamp of the last COUNTED confirmed-gone recovery attempt within the
+  /// CURRENT confirmation streak (i.e. since thumbnailDeadConfirmedCount last
+  /// reset to 0 via a healed/indeterminate signal). NULL at the start of a
+  /// fresh streak (the guard does not apply to the first confirmed-gone
+  /// signal after a reset) and reset back to NULL whenever the streak itself
+  /// resets.
+  ///
+  /// Enforces separation IN TIME between confirmations — not merely separate
+  /// invocations of the backfill: a confirmed-gone signal arriving less than
+  /// THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS after this timestamp does NOT
+  /// advance thumbnailDeadConfirmedCount (see decideDeadStateUpdate). Without
+  /// this, the confirmation cron (or a manually re-run backfill script)
+  /// firing 3 times in quick succession could confirm a multi-hour transient
+  /// outage as PERMANENT death — defeating the entire point of requiring
+  /// multiple SEPARATE recovery attempts (see
+  /// THUMBNAIL_DEAD_CONFIRMATIONS_REQUIRED's own doc comment).
+  thumbnailDeadLastAttemptAt DateTime?
   mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
+  /// Lazy playback mirror — see PublicCreatorVideo.mirroredVideoKey for the
+  /// full rationale (S3 object key, worker-written, presigned on read).
+  mirroredVideoKey       String?   @db.Text
+  mirroredVideoAt        DateTime?
+  videoMirrorAttemptedAt DateTime?
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)
   commentCount    Int      @default(0)
@@ -2104,6 +2372,11 @@ model TrendVideo {
   /// Composite index for the enrich worker's WHERE filter
   /// `(unEnrichable: false, enrichedAt: null)`.
   @@index([unEnrichable, enrichedAt])
+  /// The cross-table transcript-cache harvest probe (see
+  /// lib/inspiration/transcript-lookup.ts) does an exact `postUrl IN (...)`
+  /// candidate lookup across this large table — index it so that scan stays
+  /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
+  @@index([postUrl])
 }
 
 /// Engagement timeseries — one row appended per ingestion refresh of a
@@ -2842,6 +3115,38 @@ model PreviewRoleSession {
   @@index([orgId, endedAt]) // fast "is there a live preview for this org?"
 }
 
+// ─── "Student view" audit ───────────────────────────────────────────────────
+// A community OWNER (or staffer) previews the MEMBER surface of their OWN
+// community — the founder question "what does a student actually see?".
+//
+// SELF-SCOPED, never an identity swap: `viewerUserId` is the viewer's own id and
+// stays the acting id for the whole preview, so per-member surfaces return the
+// VIEWER's own (empty) data and no other member's private data is reachable.
+// Read-only via the middleware non-GET wall. Distinct from every other session
+// audit here: View-as swaps identity to a real member (and refuses
+// self-targeting); PreviewRoleSession only caps a teamRole and unlocks no member
+// route. See lib/community/student-view.ts for the enforced invariants.
+model CommunityStudentViewSession {
+  id           String    @id @default(cuid())
+  /// The community org being previewed. A preview unlocks EXACTLY this one.
+  communityId  String
+  /// The viewer's own user id — re-checked against the live session on every
+  /// read, so a stolen cookie is inert in anyone else's browser.
+  viewerUserId String
+  /// The viewer's standing when the preview started: OWNER | STAFF (never
+  /// MEMBER — a real member needs no preview). Re-read live on every read.
+  relation     String
+  startedAt    DateTime  @default(now())
+  endedAt      DateTime?
+
+  community User @relation("StudentViewCommunity", fields: [communityId], references: [id], onDelete: Cascade)
+  viewer    User @relation("StudentViewViewer", fields: [viewerUserId], references: [id], onDelete: Cascade)
+
+  @@index([communityId])
+  @@index([viewerUserId])
+  @@index([viewerUserId, endedAt]) // fast "is there a live preview for this viewer?"
+}
+
 // ─── Admin impersonation audit ───────────────────────────────────────────────
 
 // Audit trail for an admin "Log in as" (full act-as) session. One row per
@@ -3178,6 +3483,56 @@ model PayCycleMaturitySettlement {
   settledAt       DateTime?
   entriesJson     Json?
   totalDeltaCents Int?
+  /// Round 3 (B1) — the per-creator owed ceiling FROZEN at terminality, as
+  /// `{ [creatorId]: owedCents }` (whole cents, creators owed 0 omitted).
+  ///
+  /// `entriesJson` cannot serve this purpose: it holds the LAST WAVE's
+  /// INCREMENTAL delta (already netted against everything paid), so a final
+  /// wave that owed $0 persists `[]` and erases all memory of the $30 the
+  /// settlement actually settled. This column instead records
+  /// max(0, currentTotal − closeBaseline) per creator — the CUMULATIVE owed,
+  /// independent of what has been paid — computed under the SAME boundary lock,
+  /// from the SAME baselines, by the SAME formula as the wave delta.
+  ///
+  /// Written EXACTLY when the settlement becomes terminal (SETTLED or SKIPPED,
+  /// via `settleCycleMaturity`'s final wave or `sweepMaturitySettlements`), and
+  /// never after: once terminal, no wave will ever mint again, so the ceiling
+  /// the PATCH re-arm guard compares against must stop tracking live view
+  /// counts. NULL means "no snapshot" — a legacy row that went terminal before
+  /// this column existed — and the guard fails CLOSED on it (see
+  /// `computeMaturitySettlementOwedCentsForCreator`).
+  settledOwedByCreatorJson Json?
+  /// WHY this settlement is `HELD`, recorded at the MOMENT it is held.
+  ///
+  /// A HELD row is an operational problem someone has to fix, but the fix
+  /// differs completely by cause: `INSUFFICIENT` wants a brand top-up,
+  /// `FROZEN` wants an OWNER UNFREEZE and no amount of topping up will help,
+  /// and `NO_ACCOUNT` means the brand never onboarded escrow at all. Until
+  /// this column existed the reason was computed in
+  /// `evaluateMaturityWaveGate`, written ONLY into a transient WARN alert by
+  /// `settleCycleMaturity`, and then discarded — so a queue of holds could not
+  /// be triaged from the rows themselves, and the brand-facing copy hardcoded
+  /// the "fund your balance" wording for all three.
+  ///
+  /// Deliberately a PLAIN `String?`, not an enum and not an FK — the same
+  /// shape and the same reason as `ApprovalRecord.decidedBy`: it must be able
+  /// to carry SENTINEL provenance values that are not rows in any table. Today
+  /// every hold is machine-set by the unfunded wave gate, so the only values
+  /// written are the three `MaturityHeldReason` machine causes; a future
+  /// human/brand-initiated hold can add its own sentinel without a migration
+  /// or an enum widening.
+  ///
+  /// NULL is a FIRST-CLASS, LEGIBLE state meaning "unknown provenance" — a row
+  /// held before this column existed. It is NEVER defaulted to a concrete
+  /// reason: guessing wrong here tells an operator to top up an account that
+  /// actually needs unfreezing. Consumers must render unknown as unknown (see
+  /// `describeMaturityHeldReason`). CLEARED back to NULL whenever the
+  /// settlement leaves HELD, so a stale reason can never outlive its hold.
+  heldReason      String?
+  /// When the settlement most recently entered HELD. Cleared alongside
+  /// `heldReason` on exit, so `heldAt != null` iff the row is currently held
+  /// with recorded provenance. Lets a triage queue age its holds.
+  heldAt          DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -3218,6 +3573,14 @@ model PayCycleMaturityPayment {
   // Payment.recipientFingerprint so a mutated CreatorPayoutInfo cannot silently
   // redirect an in-flight or retried maturity payout. NULL until first dispatch.
   recipientFingerprint String?
+  // Rolling-settlement escrow marker: TRUE when this top-up was funded from the
+  // brand's escrow reservation at materialisation, FALSE when paid off-escrow.
+  // NULL only for legacy rows created before rolling settlement — the dispatch
+  // path (lib/escrow/maturity-dispatch.ts) then falls back to probing for a
+  // reservation on the settlement. Set explicitly on every new row so escrow
+  // provenance no longer has to be inferred from the shared reservation, which
+  // now spans multiple settlement waves.
+  escrowBacked Boolean?
   failureReason String? @db.Text
   approvedAt  DateTime?
   sentAt      DateTime?
@@ -4700,42 +5063,48 @@ model CourseModule {
   @@index([courseId])
 }
 
-// A lesson can be a video, an uploaded PDF, or written text (owner 2026-07-02).
-enum LessonContentType {
-  VIDEO
-  PDF
-  TEXT
-}
-
 model Lesson {
-  id           String            @id @default(cuid())
-  moduleId     String
-  title        String
-  description  String?
-  contentType  LessonContentType @default(VIDEO)
+  id          String  @id @default(cuid())
+  moduleId    String
+  title       String
+  description String?
   // Supabase Storage object paths (private); served via short-lived signed URL.
-  videoPath    String?
-  pdfPath      String?
-  // Written-lesson body (markdown/plain) for TEXT lessons.
-  textContent  String?           @db.Text
-  durationSec  Int?
-  resources    Json? // [{label, url}]
-  sortOrder    Int               @default(0)
-  createdAt    DateTime          @default(now())
-  module       CourseModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  progress     LessonProgress[]
-  roadmapSteps RoadmapStep[]
+  // Any combination may be populated — they are NOT mutually exclusive.
+  videoPath   String?
+  pdfPath     String?
+  // Written-lesson body (markdown/plain). May coexist with a video and/or PDF.
+  textContent String?  @db.Text
+  durationSec Int?
+  resources   Json? // [{label, url}]
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  module      CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  progress    LessonProgress[]
+  // Roadmap steps that require this lesson, through the join table. Deleting a
+  // lesson cascades the JOIN ROW away and leaves the step itself intact.
+  roadmapStepLinks RoadmapStepLesson[]
 
   @@index([moduleId])
 }
 
-// Per-member watch state — drives "watched" + auto-checks linked roadmap steps.
+// Per-member lesson state. Completion is EXPLICIT (owner 2026-07-24): the member
+// must press Finish. Nothing auto-completes a lesson from watch progress any more.
 model LessonProgress {
   id              String    @id @default(cuid())
   lessonId        String
   userId          String // the member (creator)
-  watchedAt       DateTime? // set when completion threshold (>=90%) reached
+  // The member pressed FINISH. This is the ONLY completion signal — a linked
+  // roadmap step completes off this, never off raw watch progress. Rows written
+  // by the pre-2026-07-24 auto-complete (>=90% threshold) keep their value and
+  // stay finished forever: completion is read from this column, never recomputed.
+  watchedAt       DateTime?
+  // Latest reported playhead (resume point). Can move BACKWARDS when the member
+  // scrubs back, so it must never gate the Finish affordance on its own.
   lastPositionSec Int       @default(0)
+  // Monotonic high-water mark of the playhead — the "did they reach the end"
+  // evidence. Never decreases, so scrubbing back after finishing the video does
+  // not withdraw the Finish button. Backfilled from lastPositionSec.
+  maxPositionSec  Int       @default(0)
   updatedAt       DateTime  @updatedAt
   lesson          Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
 
@@ -4807,25 +5176,86 @@ model RoadmapStep {
   // a per-step "tell the team when this milestone is done". Default off, so the
   // existing instant-completion behaviour is unchanged for unflagged steps.
   notifyTeamOnComplete Boolean        @default(false)
-  lessonId     String? // set when kind = LESSON
-  lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   // set when kind = MODULE — attaches a WHOLE course module (a group of lessons).
-  // A step links a lesson OR a module OR neither (TODO). onDelete SetNull mirrors
-  // the lesson link: deleting the module just unlinks the step, never deletes it.
+  //
+  // RELAXED 2026-07-25 (owner, #79): it USED to be "a step links lessons OR a
+  // module OR neither (TODO)" — mutually exclusive. Now a step may link a
+  // module AND its own gating `lessons` at the same time: a TODO/MODULE step's
+  // linked lessons are a manual-completion PREREQUISITE (finish every one
+  // before the checkbox is accepted), never the completion trigger itself —
+  // only a LESSON step derives completion from its lessons. So a MODULE step's
+  // moduleId (informational — its lessons render for the member to work
+  // through) and its `lessons` join rows (the gate) serve different jobs and
+  // no longer need to be exclusive. onDelete SetNull mirrors the lesson link:
+  // deleting the module just unlinks the step, never deletes it.
   moduleId     String?
   module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
   progress     RoadmapStepProgress[]
+  // The lessons this step links (ONE row per linked lesson). Meaning depends on
+  // `kind` — this is the asymmetry the whole #79 feature rests on:
+  //   - LESSON: the DERIVED completion source. ALL of them must be finished for
+  //     the step to complete — see recomputeLessonStepsForMember in
+  //     lib/community/roadmap.ts. Completion is never a manual member click.
+  //   - TODO/MODULE: an OPTIONAL manual-completion PREREQUISITE. The member
+  //     still ticks the step themselves (and submits any `fields`); the tick
+  //     is just refused (409) until every linked published lesson is
+  //     finished. Finishing the last one does NOT auto-complete the step —
+  //     recomputeStepsForAllMembers / recomputeLessonStepsForMember stay
+  //     scoped to kind=LESSON on purpose (see their own comments).
+  lessons      RoadmapStepLesson[]
   // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
-  // your portfolio URL"). FORBIDDEN on LESSON steps — a lesson auto-completes
-  // via watch progress with zero input, so a required field would be
-  // unsatisfiable. Enforced app-side (builder UI + server 400 + the completion
-  // choke point), not by a DB constraint (Postgres can't CHECK a sibling table).
+  // your portfolio URL"). FORBIDDEN on LESSON steps.
+  //
+  // The rule is unchanged; its RATIONALE was rewritten on 2026-07-24 because the
+  // old one ("a lesson auto-completes via watch progress with zero input, so a
+  // required field would be unsatisfiable") stopped being true the moment lesson
+  // completion became an EXPLICIT member action. The durable reason is
+  // structural, not about satisfiability: a LESSON step's completion is DERIVED
+  // from the finish state of its linked lessons, not SUBMITTED by the member
+  // through a form. There is therefore no submission moment that could carry
+  // field values — the member-facing check endpoint never accepts
+  // `fieldResponses` for a LESSON step (it 400s them outright), so a field
+  // attached here could never be answered by anyone.
+  //
+  // Enforced app-side in THREE places (Postgres can't CHECK a sibling table):
+  //   1. builder UI          — app/community/roadmap/page.tsx (`supportsFields`)
+  //   2. step CRUD server    — 400 on POST /api/community/roadmap/steps and on
+  //                            PATCH /api/community/roadmap/steps/[id]
+  //   3. completion choke pt — lib/community/roadmap-completion.ts's required-
+  //                            field gate, plus the check route's explicit 400
+  //                            on fieldResponses for a LESSON step.
   fields       RoadmapStepField[]
 
   @@index([roadmapId])
-  @@index([lessonId])
   @@index([moduleId])
+}
+
+/// Join table: which lessons a roadmap step links. Replaces the single
+/// `RoadmapStep.lessonId` scalar so one step can require MANY lessons ("finish
+/// all N of these"), per the owner's 2026-07-24 request. Originally LESSON-step
+/// only; widened 2026-07-25 (#79) to TODO/MODULE too, where it gates the
+/// step's manual checkbox as a prerequisite instead of driving derived
+/// completion (see the `lessons` field comment on RoadmapStep).
+///
+/// Delete semantics, deliberately asymmetric and consistent with the sibling
+/// `moduleId`/`lessonId` SetNull comments above: deleting the STEP cascades its
+/// links away (they are meaningless without it), and deleting the LESSON cascades
+/// only the JOIN ROW — the roadmap step SURVIVES with one fewer requirement, and
+/// is recomputed so no member is stranded on a step that can never complete.
+model RoadmapStepLesson {
+  id        String      @id @default(cuid())
+  stepId    String
+  lessonId  String
+  // Display order of this lesson within the step's checklist.
+  sortOrder Int         @default(0)
+  createdAt DateTime    @default(now())
+  step      RoadmapStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  lesson    Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([stepId, lessonId])
+  @@index([stepId])
+  @@index([lessonId])
 }
 
 enum RoadmapStepFieldType {
@@ -6104,12 +6534,34 @@ model EscrowReservationReleaseEvent {
  * can have both a close-time EscrowReservation and, independently, a later
  * EscrowMaturityReservation once its maturity window resolves).
  *
- * Reserve-then-settle is a SINGLE synchronous action here (the brand's
- * maturity-settle confirm POST), unlike the multi-day/multi-tick main
- * disbursement router — so this does not need EscrowReservation's own
- * release-event idempotency table; a settlement only ever transitions
- * PENDING/READY -> SETTLED once (settleCycleMaturity is itself idempotent on
- * settlement.status). See lib/escrow/maturity-reservation.ts.
+ * ── WHY THIS ROW CAN OUTLIVE ITS SETTLEMENT (and why it now HAS a release
+ * path). This comment used to read: "Reserve-then-settle is a SINGLE
+ * synchronous action here (the brand's maturity-settle confirm POST), unlike
+ * the multi-day/multi-tick main disbursement router — so this does not need
+ * EscrowReservation's own release-event idempotency table; a settlement only
+ * ever transitions PENDING/READY -> SETTLED once."
+ *
+ * BOTH halves of that stopped being true, and the row was left holding money
+ * with no way to give it back:
+ *   - ROLLING SETTLEMENT made a settlement settle in successive WAVES against
+ *     this one (settlementId-unique) row — `growEscrowMaturityReservationInTx`
+ *     reserves more onto it and reopens it OPEN — so it is no longer a single
+ *     synchronous reserve-then-consume.
+ *   - The MATURITY DISPATCH path added `reopenMaturityEscrowOnFailure`, which
+ *     posts a MATURITY_PAYOUT_REVERSAL when a payout fails definitively. That
+ *     CREDITS the payment's cents back into this reservation and flips it back
+ *     to OPEN. If that payment is then never retried and the settlement has
+ *     already gone terminal (SETTLED/SKIPPED — no future wave will ever mint
+ *     or consume again), those cents sit in `reservedCents` permanently:
+ *     nothing consumes them and, until now, nothing could release them.
+ *
+ * `releasedCents` was always replayed by `computeDerivedBalances`
+ * (lib/escrow/ledger.ts) into the SAME available/reserved accumulators as the
+ * close-time table — the reconciler was ready for a release the whole time;
+ * only the WRITER was missing. See `releaseEscrowMaturityReservationInTx` in
+ * lib/escrow/maturity-reservation.ts, the claimability classifier in
+ * lib/escrow/maturity-leftover.ts, and the hygiene check
+ * `findStaleMaturityReservations` in worker/escrow-reconcile.ts.
  */
 model EscrowMaturityReservation {
   id              String @id @default(cuid())
@@ -6128,9 +6580,41 @@ model EscrowMaturityReservation {
 
   account    EscrowAccount              @relation(fields: [escrowAccountId], references: [id], onDelete: Restrict)
   settlement PayCycleMaturitySettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  releaseEvents EscrowMaturityReservationReleaseEvent[]
 
   @@index([escrowAccountId, status])
   @@index([brandId])
+}
+
+/// The maturity-table twin of `EscrowReservationReleaseEvent`, and it exists
+/// for the identical reason: a release has NO ledger entry by design (spec
+/// §2.3 — the money never left the account), so it has no natural home for an
+/// idempotency check the way a ledger post does. This table IS that home: one
+/// immutable row per applied release call, unique on `idempotencyKey`, so a
+/// retried release can never double-credit `availableCents` for the same
+/// intent. See lib/escrow/maturity-reservation.ts
+/// `releaseEscrowMaturityReservationInTx`.
+///
+/// Kept as its own table rather than widening `EscrowReservationReleaseEvent`
+/// with a nullable second FK: that table's `reservationId` is a NOT NULL
+/// `Restrict` FK to the close-time `EscrowReservation`, and making it nullable
+/// to host a second parent would weaken a live money table's referential
+/// guarantee for every existing row. Parallel tables mirror how
+/// EscrowMaturityReservation already parallels EscrowReservation.
+model EscrowMaturityReservationReleaseEvent {
+  id                    String   @id @default(cuid())
+  maturityReservationId String
+  idempotencyKey        String   @unique
+  amountCents           Int
+  /// Per-leg provenance, mirroring EscrowLedgerEntry.refType/refId — e.g. the
+  /// settlement or maturity payment whose abandonment this release resolved.
+  refType               String?
+  refId                 String?
+  createdAt             DateTime @default(now())
+
+  reservation EscrowMaturityReservation @relation(fields: [maturityReservationId], references: [id], onDelete: Restrict)
+
+  @@index([maturityReservationId])
 }
 
 /// Round-2 hardening (H4): a brand's outstanding receivable to Ripple — see
@@ -6335,4 +6819,49 @@ model EscrowAdjustmentProposal {
   @@index([escrowAccountId, status])
   @@index([brandId])
   @@index([status, createdAt])
+}
+
+/// EMERGENCY STOP for every escrow payout dispatch — the disburse router's
+/// three rails (Connect / Wise / PayPal) AND the escrow-backed maturity
+/// "Pay Now" path. Read at the POINT OF DISPATCH, immediately before each
+/// individual send, so an in-flight tick stops paying rather than draining.
+///
+/// SINGLETON: exactly one row, `id = "default"`. There is deliberately NO
+/// seed migration — an ABSENT row means NOT ENGAGED (payouts flow normally),
+/// which is the only sane default for an emergency brake: merely deploying
+/// this feature must never halt escrow. `lib/escrow/kill-switch.ts` upserts
+/// the row when an operator first engages it.
+///
+/// Why a table and not an env var: `process.env` needs a Railway + Vercel
+/// redeploy to change, which is exactly what you cannot afford mid-incident.
+/// Why not Redis: the disburse path ALREADY requires this same Postgres for
+/// every claim/ledger/reservation write, so a table shares fate with the
+/// money path — a store outage cannot leave payouts running blind past a
+/// brake it can no longer read. See lib/escrow/kill-switch.ts's header.
+///
+/// Attribution columns are the CURRENT state only; the append-only history
+/// lives in the Alert feed (ESCROW_KILL_SWITCH_ENGAGED), which is written on
+/// every engage/disengage.
+model EscrowKillSwitch {
+  id String @id @default("default")
+
+  /// true = REFUSE every escrow payout dispatch. Default false so a
+  /// freshly-migrated database pays normally.
+  engaged Boolean @default(false)
+
+  /// Free-text incident note ("PayPal double-send suspected, ticket #123").
+  /// Surfaced verbatim in the CRITICAL alert and in the refusal reason.
+  reason String? @db.Text
+
+  /// WHO engaged it — an admin User.id, or a non-human actor label such as
+  /// "cli:escrow-kill-switch". A plain unconstrained string (no FK) so an
+  /// operator running the CLI against a break-glass shell is still recorded.
+  engagedBy String?
+
+  /// WHEN it was last ENGAGED (not cleared on disengage — it is the "last
+  /// engaged at" marker, and doubles as the identity of one engagement
+  /// episode for per-process alert de-duplication).
+  engagedAt DateTime?
+
+  updatedAt DateTime @updatedAt
 }

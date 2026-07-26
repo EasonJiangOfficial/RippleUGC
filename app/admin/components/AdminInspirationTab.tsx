@@ -6,6 +6,7 @@ import {
   Tags,
   Star,
   TrendingUp,
+  Users,
   Plus,
   Trash2,
   Loader2,
@@ -20,6 +21,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { AllCreatorsSection } from "@/components/inspiration/AllCreatorsSection";
 import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
 import {
   readAdminApiResponse,
@@ -86,7 +88,7 @@ interface AdminCreator {
 // preserves the original prop spelling used elsewhere in this file.
 type TrendingFormat = TrendingFormatView;
 
-type SubView = "niches" | "popular" | "formats";
+type SubView = "niches" | "popular" | "formats" | "all-creators";
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -123,6 +125,7 @@ export default function AdminInspirationTab() {
             { id: "niches", label: "Niches", icon: Tags },
             { id: "popular", label: "Popular Creators", icon: Star },
             { id: "formats", label: "Trending Formats", icon: TrendingUp },
+            { id: "all-creators", label: "All Creators", icon: Users },
           ] as const
         ).map((v) => (
           <button
@@ -145,6 +148,14 @@ export default function AdminInspirationTab() {
       )}
       {subView === "popular" && <PopularCreatorsView niches={niches} />}
       {subView === "formats" && <TrendingFormatsView niches={niches} />}
+      {/* Consolidated creators hub — every account in the corpus (connected
+          + external), with the refresh/delete tools. Moved here (owner ask
+          2026-07-24, then a placement correction 2026-07-25) from a stint on
+          the public /inspiration page, which put an admin tool in front of
+          Pro users. Self-contained: it owns its own fetch, admin probe, and
+          layout, so it's rendered as its own sub-view rather than threaded
+          into one of the views above. */}
+      {subView === "all-creators" && <AllCreatorsSection />}
     </motion.div>
   );
 }

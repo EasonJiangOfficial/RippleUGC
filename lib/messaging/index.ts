@@ -53,6 +53,26 @@ const VIDEO_URL_TTL_SECONDS = 24 * 60 * 60;
 /** Buffer applied when an approval lands after the post's scheduled time. */
 const APPROVAL_PUBLISH_BUFFER_MS = 5 * 60 * 1000;
 
+/**
+ * Pre-publish hold for an approval that arrived through the ANONYMOUS PUBLIC
+ * REVIEW LINK — 30 minutes, six times the authenticated buffer above.
+ *
+ * Link approvals are anonymous and publication is irreversible, so they get an
+ * undo window that authenticated approvals do not need. An authenticated
+ * approver is a known brand member who can be asked what happened; a link
+ * approver is by design unidentifiable, and the act releases a creator's video
+ * to a live social account where no database rollback can retract it. The hold
+ * buys the brand a real window to notice and cancel (see
+ * `lib/review-link/cancel.ts`).
+ *
+ * Unlike APPROVAL_PUBLISH_BUFFER_MS — which only applies when the scheduled
+ * time has ALREADY passed — this acts as a FLOOR on the publish time: a link
+ * approval never publishes sooner than 30 minutes from now, even if the post
+ * was scheduled for two minutes' time. A post scheduled further out than the
+ * hold keeps its own later time; the hold only ever delays, never advances.
+ */
+export const LINK_APPROVAL_PUBLISH_BUFFER_MS = 30 * 60 * 1000;
+
 /** Minimal post shape `notifyApprovalRequest` needs. */
 export interface PostForNotification {
   readonly id: string;
@@ -346,6 +366,18 @@ export interface DecisionOptions {
    * hook for it.
    */
   readonly automatic?: boolean;
+  /**
+   * True when the decision arrived through the ANONYMOUS PUBLIC REVIEW LINK
+   * rather than from a logged-in brand member. OPTIONAL + back-compatible:
+   * every existing caller omits it and behaves EXACTLY as before (verified by
+   * the byte-identical-authenticated-path test in
+   * `lib/review-link/__tests__/publish-hold.test.ts`).
+   *
+   * On APPROVED it swaps the 5-minute passed-due buffer for the 30-minute
+   * floor (see LINK_APPROVAL_PUBLISH_BUFFER_MS) so the brand has an undo
+   * window before the post goes live irreversibly.
+   */
+  readonly viaPublicLink?: boolean;
 }
 
 /**
@@ -495,9 +527,35 @@ export async function handleApprovalDecision(
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;
     const scheduledTimePassed = timeUntilScheduled <= 0;
-    const newScheduledAt = scheduledTimePassed
-      ? new Date(Date.now() + APPROVAL_PUBLISH_BUFFER_MS)
-      : null;
+
+    // ── Pre-publish hold ────────────────────────────────────────────────────
+    // AUTHENTICATED (the default, opts.viaPublicLink falsy): unchanged — the
+    // 5-minute buffer applies ONLY when the scheduled time already passed.
+    // This branch is byte-identical to the pre-existing behaviour.
+    //
+    // PUBLIC LINK: the 30-minute hold is a FLOOR, not just a passed-due
+    // fallback, so an anonymous approval always leaves a real undo window even
+    // when the post was scheduled to publish imminently. A post scheduled
+    // FURTHER out than the hold keeps its own later time — the hold only
+    // delays, never advances, so a link approval can never make a post publish
+    // earlier than the creator scheduled it.
+    const viaPublicLink = opts?.viaPublicLink === true;
+    let publishDelayMs: number;
+    let newScheduledAt: Date | null;
+    if (viaPublicLink) {
+      publishDelayMs = Math.max(timeUntilScheduled, LINK_APPROVAL_PUBLISH_BUFFER_MS);
+      newScheduledAt =
+        timeUntilScheduled < LINK_APPROVAL_PUBLISH_BUFFER_MS
+          ? new Date(Date.now() + LINK_APPROVAL_PUBLISH_BUFFER_MS)
+          : null;
+    } else {
+      publishDelayMs = scheduledTimePassed
+        ? APPROVAL_PUBLISH_BUFFER_MS
+        : timeUntilScheduled;
+      newScheduledAt = scheduledTimePassed
+        ? new Date(Date.now() + APPROVAL_PUBLISH_BUFFER_MS)
+        : null;
+    }
 
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
@@ -540,10 +598,7 @@ export async function handleApprovalDecision(
       await postQueue.add(
         "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
-        {
-          delay: scheduledTimePassed ? APPROVAL_PUBLISH_BUFFER_MS : timeUntilScheduled,
-          jobId,
-        },
+        { delay: publishDelayMs, jobId },
       );
     } catch (err) {
       // Roll back ONLY the row we just claimed (guard on the jobId we minted so

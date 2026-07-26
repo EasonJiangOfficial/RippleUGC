@@ -31,7 +31,10 @@ import {
   wizardCampaignToPayValues,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
-import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
+import {
+  PayStructureForm,
+  type PayStructureFormProps,
+} from "@/components/campaigns/PayStructureForm";
 
 export interface StepPayProps {
   readonly campaign: WizardCampaign;
@@ -47,6 +50,15 @@ export interface StepPayProps {
    * in PATCH /api/campaigns/[id] is the backstop). Defaults to false.
    */
   readonly readOnly?: boolean;
+  /**
+   * Individual pay lanes to freeze while the rest of the step stays editable.
+   * Used by the JOIN wizard, whose finish-commit schema accepts base pay /
+   * bonuses / CPM but NOT the Stack 2 lanes — showing those editable would let
+   * a joiner make edits the server silently discards. Locked lanes render
+   * disabled with a "Set by the campaign" note and are omitted from the
+   * submitted body.
+   */
+  readonly lockedLanes?: PayStructureFormProps["lockedLanes"];
 }
 
 export function StepPay({
@@ -55,6 +67,7 @@ export function StepPay({
   onNext,
   onBack,
   readOnly = false,
+  lockedLanes,
 }: StepPayProps) {
   // Snapshot the editor's initial values once per campaign — the form owns
   // its drafts after mount, so re-renders from parent state churn must not
@@ -106,6 +119,7 @@ export function StepPay({
             initial={initial}
             saving={saving}
             readOnly={readOnly}
+            lockedLanes={lockedLanes}
             onSubmit={handleSubmit}
             renderActions={({ submit, invalid }) => (
               <>

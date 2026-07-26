@@ -119,7 +119,7 @@ describe("resolveBackfillThumbnail — mirror-then-heal resolution", () => {
   });
 
   it("resolves via the DIRECT mirror when the stored url is still alive", async () => {
-    mirror.mockResolvedValueOnce(DURABLE);
+    mirror.mockResolvedValueOnce({ url: DURABLE, durable: true });
 
     const result = await resolveBackfillThumbnail(
       { thumbnailUrl: DEAD, postUrl: "https://instagram.com/p/x", platform: "INSTAGRAM" },
@@ -134,12 +134,12 @@ describe("resolveBackfillThumbnail — mirror-then-heal resolution", () => {
   });
 
   it("falls through to HEAL when the direct mirror fails, then mirrors the recovered url", async () => {
-    // Direct mirror is best-effort — on failure it returns the ORIGINAL
-    // (still non-durable) url unchanged, per mirrorThumbnailToStorage's
-    // contract.
-    mirror.mockResolvedValueOnce(DEAD);
+    // Direct mirror is best-effort — on failure it reports durable:false and
+    // carries the ORIGINAL (still non-durable) url, per
+    // mirrorThumbnailToStorage's contract.
+    mirror.mockResolvedValueOnce({ url: DEAD, durable: false, reason: "upstream-not-ok" });
     recoverFreshUrl.mockResolvedValueOnce(FRESH);
-    mirror.mockResolvedValueOnce(DURABLE);
+    mirror.mockResolvedValueOnce({ url: DURABLE, durable: true });
 
     const result = await resolveBackfillThumbnail(
       { thumbnailUrl: DEAD, postUrl: "https://instagram.com/p/x", platform: "INSTAGRAM" },
@@ -157,7 +157,7 @@ describe("resolveBackfillThumbnail — mirror-then-heal resolution", () => {
   });
 
   it("does NOT attempt heal when the row isn't healable (no postUrl)", async () => {
-    mirror.mockResolvedValueOnce(DEAD);
+    mirror.mockResolvedValueOnce({ url: DEAD, durable: false, reason: "upstream-not-ok" });
 
     const result = await resolveBackfillThumbnail(
       { thumbnailUrl: DEAD, postUrl: null, platform: "INSTAGRAM" },
@@ -170,7 +170,7 @@ describe("resolveBackfillThumbnail — mirror-then-heal resolution", () => {
   });
 
   it("reports needs-rescrape when direct mirror AND heal both fail", async () => {
-    mirror.mockResolvedValueOnce(DEAD);
+    mirror.mockResolvedValueOnce({ url: DEAD, durable: false, reason: "upstream-not-ok" });
     recoverFreshUrl.mockResolvedValueOnce(null); // heal also failed
 
     const result = await resolveBackfillThumbnail(
@@ -184,9 +184,9 @@ describe("resolveBackfillThumbnail — mirror-then-heal resolution", () => {
   });
 
   it("reports needs-rescrape when heal recovers a url but mirroring THAT also fails", async () => {
-    mirror.mockResolvedValueOnce(DEAD);
+    mirror.mockResolvedValueOnce({ url: DEAD, durable: false, reason: "upstream-not-ok" });
     recoverFreshUrl.mockResolvedValueOnce(FRESH);
-    mirror.mockResolvedValueOnce(FRESH); // mirror of the fresh url also failed (returned unchanged)
+    mirror.mockResolvedValueOnce({ url: FRESH, durable: false, reason: "upstream-not-ok" }); // mirror of the fresh url also failed
 
     const result = await resolveBackfillThumbnail(
       { thumbnailUrl: DEAD, postUrl: "https://instagram.com/p/x", platform: "INSTAGRAM" },

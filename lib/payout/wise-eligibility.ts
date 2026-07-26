@@ -59,6 +59,38 @@ export function parseWiseEmail(encryptedDetails: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Extract the creator's chosen DELIVERY currency from an encrypted
+ * `CreatorPayoutInfo.details` blob, or `undefined` when absent/blank/corrupted.
+ *
+ * Absent is the norm, not an error: every creator who has not picked a currency
+ * (i.e. everyone, until they opt in) yields `undefined`, which `sendWisePayout`
+ * resolves to USD along the exact legacy code path.
+ *
+ * Deliberately NOT part of the Wise ELIGIBILITY rule above — a creator with an
+ * unusable currency is still Wise-eligible. Eligibility feeds
+ * `wiseEligibleSetDigest`, which the close-confirm flow binds against, so adding
+ * a currency condition there would silently change which rows a already-previewed
+ * close may pay. The currency only ever decides what the send DELIVERS.
+ */
+export function parseWisePayoutCurrency(
+  encryptedDetails: string,
+): string | undefined {
+  try {
+    const parsed = JSON.parse(decrypt(encryptedDetails));
+    if (parsed && typeof parsed === "object") {
+      const currency = (parsed as { wisePayoutCurrency?: unknown })
+        .wisePayoutCurrency;
+      if (typeof currency === "string" && currency.trim().length > 0) {
+        return currency.trim().toUpperCase();
+      }
+    }
+  } catch {
+    /* corrupted / undecryptable details → no currency → the USD default */
+  }
+  return undefined;
+}
+
 export interface WiseEligibilitySplit {
   /** Σ of the Wise-payable creators' cycle pay, in whole cents. */
   wiseEligibleTotalCents: number;

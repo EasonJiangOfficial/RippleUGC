@@ -80,8 +80,13 @@ export async function searchTrendVideos(
   const limit = Math.min(Math.max(filters.limit ?? 20, 1), 50);
   const vectorLiteral = toVectorLiteral(embedding);
 
-  // Build WHERE conditions. `embedding IS NOT NULL` keeps un-enriched rows out.
-  const conditions: Prisma.Sql[] = [Prisma.sql`"embedding" IS NOT NULL`];
+  // Build WHERE conditions. `embedding IS NOT NULL` keeps un-enriched rows
+  // out; `thumbnailDeadAt IS NULL` excludes rows CONFIRMED permanently
+  // unrecoverable (see lib/inspiration/thumbnail-dead-state.ts).
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`"embedding" IS NOT NULL`,
+    Prisma.sql`"thumbnailDeadAt" IS NULL`,
+  ];
   if (filters.nicheId) {
     conditions.push(Prisma.sql`"nicheId" = ${filters.nicheId}`);
   }
@@ -193,6 +198,9 @@ export async function getTrendingFeed(
     where: {
       postedAt: { gte: since },
       ...(options.nicheId ? { nicheId: options.nicheId } : {}),
+      // Exclude rows CONFIRMED permanently unrecoverable — see
+      // lib/inspiration/thumbnail-dead-state.ts.
+      thumbnailDeadAt: null,
     },
     // Cap the candidate pool — score in JS, then slice. 300 is plenty.
     orderBy: { postedAt: "desc" },
@@ -332,6 +340,9 @@ async function getPopularCreatorFallback(args: {
         isPopular: true,
         ...(args.nicheId ? { popularNicheId: args.nicheId } : {}),
       },
+      // Exclude rows CONFIRMED permanently unrecoverable — see
+      // lib/inspiration/thumbnail-dead-state.ts.
+      thumbnailDeadAt: null,
     },
     include: {
       creator: {

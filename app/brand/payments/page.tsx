@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { payoutRowDisabledReason } from "@/lib/brand/payout-row-status";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
@@ -30,6 +30,7 @@ import {
   Save,
   Trash2,
   Info,
+  TrendingUp,
 } from "lucide-react";
 import { format } from "date-fns";
 import {
@@ -41,7 +42,8 @@ import {
 } from "@/lib/pay-cycle-dates";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
-import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
+import { MaturityHeldNotice } from "@/components/brand/MaturityHeldNotice";
+import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import {
   PayNowModal,
   type PayNowPaymentRecord,
@@ -148,6 +150,9 @@ interface MaturityPaymentRecord {
   createdAt: string;
   creator: { id: string; name: string | null; email: string } | null;
   campaign: { id: string; name: string } | null;
+  /** Rolling settlement — the ORIGIN cycle window this top-up was earned in,
+   * used to attribute + visually distinguish it in the table. */
+  originCycle: { periodStart: string; periodEnd: string } | null;
   deletedCreatorName: string | null;
   deletedCreatorEmail: string | null;
   deletedBrandName: string | null;
@@ -199,17 +204,53 @@ interface PayCycleData {
   } | null;
   /**
    * Pay stack 3 — only present on a CLOSED cycle whose campaign was on
-   * MATURITY_WINDOW mode at close time. PENDING = window still open (nothing
-   * to do yet); READY = the nightly sweep found a positive top-up, ready to
-   * confirm; HELD = a confirm attempt found insufficient escrow, retry after
-   * funding; SETTLED = already paid out; SKIPPED = the sweep found nothing
-   * owed (terminal, no action).
+   * MATURITY_WINDOW mode at close time. PENDING = window still open, no wave
+   * has paid yet; PARTIAL = window still open and at least one rolling wave has
+   * already paid a top-up (keeps accruing); READY = the window ended with a
+   * positive top-up ready to confirm; HELD = a wave found insufficient escrow,
+   * retry after funding; SETTLED = fully paid out (terminal); SKIPPED = the
+   * window ended with nothing ever owed (terminal, no action).
    */
   maturitySettlement: {
     id: string;
-    status: "PENDING" | "READY" | "HELD" | "SETTLED" | "SKIPPED";
+    status: "PENDING" | "PARTIAL" | "READY" | "HELD" | "SETTLED" | "SKIPPED";
     windowEndsAt: string;
+    /** The OUTSTANDING wave's incremental figure — what a READY prompt asks the
+     * brand to confirm, or what a HELD wave could not fund. It is NOT a running
+     * total: a settlement that paid $50 then $30 terminalises with 0 here. */
     totalDeltaCents: number | null;
+    /** CUMULATIVE cents whose payout has actually been SENT/CONFIRMED across
+     * every wave of this settlement. The ONLY field that may be labelled
+     * "paid" — reading `totalDeltaCents` there printed "$0.00" for windows that
+     * had paid real money, and the earlier "every non-FAILED row" figure went
+     * the other way, printing "$80.00 settled" over rows nobody had dispatched
+     * yet (every maturity payment is born PENDING). */
+    paidOutCents: number;
+    /** Minted and owed but not yet dispatched (PENDING/APPROVED). Real money the
+     * brand is committed to — shown as "awaiting payout", never as paid. */
+    awaitingPayoutCents: number;
+    /** Cents whose payout FAILED definitively and was reversed. The creator is
+     * still owed this. Non-zero here is what stops the terminal zero-state from
+     * claiming "nothing additional owed" over an unpaid debt. */
+    failedCents: number;
+    /** WHY this settlement is HELD — "NO_ACCOUNT" | "FROZEN" | "INSUFFICIENT",
+     * or null for a hold recorded before provenance existed. Rendered via
+     * `describeMaturityHeldReason`, which maps null/unrecognised to an explicit
+     * unknown state rather than assuming the common cause. NEVER branch on this
+     * with a bare `=== "FROZEN"` style check that silently treats null as
+     * "insufficient" — that is the exact bug this field exists to fix. */
+    heldReason: string | null;
+  } | null;
+  /**
+   * Rolling settlement — live extra earnings accrued on this closed cycle's
+   * posts SINCE close, computed on read (only present while the window is open
+   * with a positive delta). Shown as a distinct "still earning" section on the
+   * cycle card and paid out as the next wave when a later cycle closes.
+   */
+  maturityAccrual?: {
+    totalDeltaCents: number;
+    entries: { creatorId: string; name: string | null; deltaCents: number }[];
+    originCycle: { periodStart: string; periodEnd: string };
   } | null;
 }
 
@@ -1029,79 +1070,44 @@ export default function BrandCreatorPaymentsPage() {
     }));
   };
 
-  const addCpmTierRow = () => {
-    setPaymentSettings((prev) => ({
-      ...prev,
-      cpmTiers: [...prev.cpmTiers, { views: 0, ratePerUnit: 0 }],
-    }));
-  };
+  // (removed: addCpmTierRow / updateCpmTier / removeCpmTier — the CPM tier
+  // rows they backed now live in the shared PayStructureForm's Advanced CPM
+  // disclosure, which owns its own draft rows.)
 
-  const updateCpmTier = (
-    index: number,
-    field: keyof CpmTier,
-    value: number,
-  ) => {
-    setPaymentSettings((prev) => ({
-      ...prev,
-      cpmTiers: prev.cpmTiers.map((t, i) =>
-        i === index ? { ...t, [field]: value } : t,
-      ),
-    }));
-  };
+  // The shared PayStructureForm owns EVERY pay-lane draft (base pay, both
+  // bonus lanes, the full CPM lane incl. tier rows / cpmMode /
+  // tierEvaluationMode, view-counting rules, retainer); its submit is stashed
+  // here so the page's external "Save Payment Settings" button — which also
+  // owns the pay-cycle cadence + maturity-window controls — can drive it.
+  const payFormSubmitRef = useRef<(() => void) | null>(null);
+  // Bumped after a successful save to remount the pay form against the
+  // freshly-refetched settings (see handlePayFormSubmit).
+  const [payFormSeed, setPayFormSeed] = useState(0);
 
-  const removeCpmTier = (index: number) => {
-    setPaymentSettings((prev) => ({
-      ...prev,
-      cpmTiers: prev.cpmTiers.filter((_, i) => i !== index),
-    }));
-  };
-
-  const savePaymentSettings = async () => {
-    // "Specific days" needs at least one pay day before saving.
-    if (
-      paymentSettings.payCycleFrequency === "DAYS_OF_MONTH" &&
-      paymentSettings.payCycleAnchorDays.length === 0
-    ) {
-      toast.error("Pick at least one pay day of the month");
-      return;
-    }
+  // Receives the shared form's PATCH body and merges in the program/cycle
+  // fields the form does not edit (pay-cycle cadence + anchors, maturity
+  // window) so EVERY field the old hand-rolled editor saved is still saved.
+  //
+  // The shared form is now AUTHORITATIVE for every pay field — base pay, both
+  // bonus lanes, viewBonusMode, the full CPM lane INCLUDING cpmMode /
+  // tierEvaluationMode / the tier ROWS (its Advanced disclosure), the
+  // view-counting rules and the retainer. Nothing pay-related is merged from
+  // `paymentSettings` any more.
+  //
+  // That is deliberate and load-bearing: this used to infer the CPM lane's
+  // state from KEY ABSENCE (`!("cpmTiers" in payBody)`) and merge tiers back
+  // in from `paymentSettings`, which was fetched once at mount. Toggling CPM
+  // off, saving (tiers correctly cleared to [] server-side), then toggling it
+  // back on and saving RESURRECTED the deleted tiers — plus cpmCapViews and
+  // cpmMinViews — from that stale snapshot. Lane state now travels explicitly
+  // in the body the form builds, and a successful save re-seeds the form from
+  // the server (see below), so the merge has no stale source left to read.
+  const handlePayFormSubmit = async (payBody: Record<string, unknown>) => {
     setSavingSettings(true);
     try {
-      // A lane toggled OFF saves EMPTY so disabling it cleanly clears the
-      // old config (the inputs for it are hidden in the editor anyway).
-      // Both lanes may be active together (owner 2026-07-22).
-      const bonusesSelected =
-        bonusType === "VIEW_BONUSES" || bonusType === "BOTH";
-      const cpmSelected = bonusType === "CPM" || bonusType === "BOTH";
-      const body = {
-        paymentPerVideo: paymentSettings.paymentPerVideo ?? null,
-        basePayMinViews: paymentSettings.basePayMinViews ?? 0,
-        // Both fields must be filled for a tier to persist — this also drops
-        // untouched pre-seeded rows (threshold filled, bonus left blank).
-        viewBonuses: bonusesSelected
-          ? paymentSettings.viewBonuses.filter(
-              (vb) => vb.views > 0 && vb.bonus > 0,
-            )
-          : [],
-        viewBonusMode: paymentSettings.viewBonusMode,
-        cpmRate: cpmSelected ? (paymentSettings.cpmRate ?? null) : null,
-        cpmViewUnit: paymentSettings.cpmViewUnit || 1000,
-        cpmCapViews: cpmSelected ? (paymentSettings.cpmCapViews ?? null) : null,
-        // Drop unfinished tier rows (a threshold of 0 is not a valid tier).
-        cpmTiers: cpmSelected
-          ? paymentSettings.cpmTiers.filter((t) => t.views > 0)
-          : [],
-        cpmMode: paymentSettings.cpmMode,
-        cpmMinViews: cpmSelected ? (paymentSettings.cpmMinViews ?? null) : null,
-        // Tier evaluation only affects the CPM tier lane — a non-CPM campaign
-        // always stores PER_VIDEO so the mode can't linger from a prior CPM setup.
-        tierEvaluationMode: cpmSelected
-          ? paymentSettings.tierEvaluationMode
-          : "PER_VIDEO",
+      const body: Record<string, unknown> = {
+        // Pay-cycle cadence + anchors (untouched — still their own controls).
         payCycleFrequency: paymentSettings.payCycleFrequency,
-        // Persist exactly what the anchor selector shows: when the brand has
-        // never set an anchor the selector displays the default (1st of the
-        // month / Monday), so saving with that frequency stores the default.
         payCycleAnchorDay:
           paymentSettings.payCycleFrequency === "MONTHLY"
             ? (paymentSettings.payCycleAnchorDay ?? 1)
@@ -1111,29 +1117,17 @@ export default function BrandCreatorPaymentsPage() {
           paymentSettings.payCycleFrequency === "BIWEEKLY"
             ? (paymentSettings.payCycleAnchorWeekday ?? 1)
             : paymentSettings.payCycleAnchorWeekday,
-        // DAYS_OF_MONTH pay days — only sent for that cadence (server sanitizes).
         payCycleAnchorDays:
           paymentSettings.payCycleFrequency === "DAYS_OF_MONTH"
             ? paymentSettings.payCycleAnchorDays
             : undefined,
-        // Stack 2: counting rules + retainer.
-        viewAggregationMode: paymentSettings.viewAggregationMode,
-        viewFreezeDays: paymentSettings.viewFreezeDays,
-        retainerEnabled: paymentSettings.retainerEnabled,
-        // Retainer toggled OFF clears the amount so it can't silently
-        // reactivate with a stale figure later.
-        retainerAmount: paymentSettings.retainerEnabled
-          ? (paymentSettings.retainerAmount ?? null)
-          : null,
-        // Pay stack 3: cyclePayoutMode null = inherit the platform default.
-        // maturityWindowDays only matters when MATURITY_WINDOW is explicitly
-        // selected — clear it otherwise so a stale figure can't silently
-        // reactivate later (same convention as retainerAmount above).
+        // Pay stack 3: maturity window (untouched — still its own control).
         cyclePayoutMode: paymentSettings.cyclePayoutMode,
         maturityWindowDays:
           paymentSettings.cyclePayoutMode === "MATURITY_WINDOW"
             ? (paymentSettings.maturityWindowDays ?? null)
             : null,
+        ...payBody,
       };
       const res = await fetch("/api/brand/campaign", {
         method: "PATCH",
@@ -1151,11 +1145,35 @@ export default function BrandCreatorPaymentsPage() {
       // refresh the campaigns list so the New Pay Cycle modal's auto-cycle
       // helper reflects the new cadence in the same session.
       fetchCampaigns();
+      // Re-read the persisted settings and REMOUNT the pay form from them.
+      // The form snapshots `initial` on mount and owns its drafts after that,
+      // so without this a lane cleared by the save (CPM off ⇒ cpmTiers []) is
+      // still sitting in the form's draft state: toggling the lane back on
+      // would show — and re-save — rows the server no longer has. Re-seeding
+      // from the server is what makes the form's view of the lane and the DB
+      // agree within a session.
+      await fetchPaymentSettings();
+      setPayFormSeed((n) => n + 1);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save");
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const savePaymentSettings = () => {
+    // "Specific days" needs at least one pay day before saving.
+    if (
+      paymentSettings.payCycleFrequency === "DAYS_OF_MONTH" &&
+      paymentSettings.payCycleAnchorDays.length === 0
+    ) {
+      toast.error("Pick at least one pay day of the month");
+      return;
+    }
+    // Drive the shared form — it validates its drafts and then calls
+    // handlePayFormSubmit (a silent no-op if the drafts are invalid or a save
+    // is already in flight, matching the form's own guard).
+    payFormSubmitRef.current?.();
   };
 
   // ── Payment actions ─────────────────────────────────────────────────────
@@ -1508,12 +1526,23 @@ export default function BrandCreatorPaymentsPage() {
         toast.error(
           "Not enough escrow to cover the top-up yet — fund your balance and retry.",
         );
-      } else {
+      } else if (data.totalDeltaCents > 0) {
+        // "Confirmed / queued", never "paid": this wave mints PENDING rows, and
+        // dispatching them to the creator is a separate action. Saying "settled"
+        // here told the brand money had moved when none had.
         toast.success(
-          data.totalDeltaCents > 0
-            ? `Maturity top-up settled: ${fmtMoneyShort(data.totalDeltaCents / 100)}`
-            : "Maturity window closed — nothing additional owed",
+          data.status === "PARTIAL"
+            ? `Top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout — window still open, more may follow`
+            : `Maturity top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout`,
         );
+      } else if (data.failedCents > 0) {
+        // A zero delta with failed rows is NOT "nothing owed" — the failures were
+        // reversed and re-entered the baseline, so the creators are still owed.
+        toast.error(
+          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out — creators are still owed it. Retry those payouts.`,
+        );
+      } else {
+        toast.success("Maturity window closed — nothing additional owed");
       }
       fetchPayCycles();
     } catch {
@@ -1824,95 +1853,84 @@ export default function BrandCreatorPaymentsPage() {
                     forward. Existing videos keep their original rate.
                   </p>
                 </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div>
-                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                      Base Pay per Video ($)
-                    </label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={paymentSettings.paymentPerVideo ?? ""}
-                      placeholder="0.00"
-                      className="h-9 px-3 py-1"
-                      onChange={(e) =>
-                        updateSettingsField(
-                          "paymentPerVideo",
-                          e.target.value === ""
-                            ? null
-                            : parseFloat(e.target.value),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                      Min Views for Base Pay
-                    </label>
-                    <Input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      value={
-                        paymentSettings.basePayMinViews === 0
-                          ? ""
-                          : String(paymentSettings.basePayMinViews)
-                      }
-                      placeholder="0"
-                      className="h-9 px-3 py-1"
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/[^0-9]/g, "");
-                        updateSettingsField(
-                          "basePayMinViews",
-                          digits === "" ? 0 : parseInt(digits, 10),
-                        );
-                      }}
-                    />
-                  </div>
-                </div>
+                <PayStructureForm
+                  // Remounts after a successful save so the drafts re-seed
+                  // from the refetched settings (stale-lane fix, see
+                  // handlePayFormSubmit).
+                  key={payFormSeed}
+                  initial={{
+                    paymentPerVideo: paymentSettings.paymentPerVideo,
+                    basePayMinViews: paymentSettings.basePayMinViews,
+                    viewBonuses: paymentSettings.viewBonuses,
+                    viewBonusMode: paymentSettings.viewBonusMode,
+                    cpmRate: paymentSettings.cpmRate,
+                    cpmViewUnit: paymentSettings.cpmViewUnit,
+                    cpmCapViews: paymentSettings.cpmCapViews,
+                    cpmMinViews: paymentSettings.cpmMinViews,
+                    cpmTiers: paymentSettings.cpmTiers,
+                    cpmMode: paymentSettings.cpmMode,
+                    tierEvaluationMode: paymentSettings.tierEvaluationMode,
+                    viewAggregationMode: paymentSettings.viewAggregationMode,
+                    viewFreezeDays: paymentSettings.viewFreezeDays,
+                    retainerEnabled: paymentSettings.retainerEnabled,
+                    retainerAmount: paymentSettings.retainerAmount,
+                  }}
+                  saving={savingSettings}
+                  onSubmit={handlePayFormSubmit}
+                  renderActions={({ submit }) => {
+                    // Stash the form's submit so the page's external
+                    // "Save Payment Settings" button can drive it; the form
+                    // renders no action row of its own here.
+                    payFormSubmitRef.current = submit;
+                    return null;
+                  }}
+                />
 
-                {/* View counting rules (stack 2) — how views become payable
-                    numbers, applied consistently across the pay cycle,
-                    finances, dashboards, and per-video breakdowns. */}
+                {/* Cycle Payout Maturity Window — kept as its own control
+                    (pay-cycle frequency/anchors + maturity window are
+                    untouched by the shared-component swap). */}
                 <div className="border-t border-themed pt-4">
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                    Views Across Platforms
+                    Cycle Payout Maturity Window
                   </label>
-                  <p className="text-xs text-themed-dim mb-3">
-                    When the same video is posted on several platforms, this
-                    decides which views count toward pay.
+                  <p className="text-xs text-themed-dim mb-2">
+                    When a pay cycle closes, choose whether a post keeps
+                    earning bonus/CPM pay for a further window, or stops
+                    cold the moment the cycle closes.
                   </p>
                   <div
                     className="flex flex-wrap gap-2"
                     role="group"
-                    aria-label="Views across platforms"
+                    aria-label="Cycle payout maturity window"
                   >
                     {(
                       [
                         [
-                          "HIGHEST",
-                          "Highest platform",
-                          "Only the best-performing platform's views count.",
+                          null,
+                          "Platform default",
+                          "Follow the admin-wide setting.",
                         ],
                         [
-                          "COMBINED",
-                          "Combined",
-                          "Views from all platforms add together.",
+                          "CYCLE_ONLY",
+                          "Cycle only",
+                          "Earnings stop the moment the cycle closes.",
+                        ],
+                        [
+                          "MATURITY_WINDOW",
+                          "Maturity window",
+                          "Keep earning bonuses/CPM for a window after close.",
                         ],
                       ] as const
                     ).map(([value, label, help]) => (
                       <button
-                        key={value}
+                        key={label}
                         type="button"
                         onClick={() =>
-                          updateSettingsField("viewAggregationMode", value)
+                          updateSettingsField("cyclePayoutMode", value)
                         }
-                        aria-pressed={
-                          paymentSettings.viewAggregationMode === value
-                        }
+                        aria-pressed={paymentSettings.cyclePayoutMode === value}
                         className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
-                          paymentSettings.viewAggregationMode === value
+                          paymentSettings.cyclePayoutMode === value
                             ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300"
                             : "border-themed text-themed-muted hover:text-themed"
                         }`}
@@ -1924,622 +1942,33 @@ export default function BrandCreatorPaymentsPage() {
                       </button>
                     ))}
                   </div>
-                  <p className="text-xs text-themed-dim mt-2">
-                    Example: a video with 600 TikTok + 600 Instagram views
-                    counts as{" "}
-                    {paymentSettings.viewAggregationMode === "COMBINED"
-                      ? "1,200 views (600 + 600)"
-                      : "600 views (its best platform)"}
-                    .
-                  </p>
-
-                  <div className="mt-4">
-                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                      View Counting Window (days)
-                    </label>
-                    <p className="text-xs text-themed-dim mb-2">
-                      How long a video&apos;s views keep counting after it goes
-                      live. When the window ends the count freezes permanently
-                      — reconnecting an account never revives it. Leave blank
-                      to use the platform default.
-                    </p>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={paymentSettings.viewFreezeDays ?? ""}
-                      placeholder="Platform default"
-                      aria-label="View counting window in days"
-                      className="max-w-[220px]"
-                      onChange={(e) => {
-                        if (e.target.value === "") {
-                          updateSettingsField("viewFreezeDays", null);
-                          return;
-                        }
-                        const n = parseInt(e.target.value, 10);
-                        updateSettingsField(
-                          "viewFreezeDays",
-                          isNaN(n) ? null : Math.min(365, Math.max(1, n)),
-                        );
-                      }}
-                    />
-                  </div>
-
-                  {/* Pay stack 3: cycle payout maturity window. Owner ruling:
-                      "the brand can also turn this off so the tracking
-                      window is only in the cycle... or set a maturity
-                      window ... 14 days or however many days after the
-                      cycle closes, the creator can still earn money on that
-                      post if it hits bonuses or CPM pay". null = follow the
-                      admin-wide default (currently maturity window / 14
-                      days, admin-configurable). */}
-                  <div className="mt-4">
-                    <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                      Cycle Payout Maturity Window
-                    </label>
-                    <p className="text-xs text-themed-dim mb-2">
-                      When a pay cycle closes, choose whether a post keeps
-                      earning bonus/CPM pay for a further window, or stops
-                      cold the moment the cycle closes.
-                    </p>
-                    <div
-                      className="flex flex-wrap gap-2"
-                      role="group"
-                      aria-label="Cycle payout maturity window"
-                    >
-                      {(
-                        [
-                          [
-                            null,
-                            "Platform default",
-                            "Follow the admin-wide setting.",
-                          ],
-                          [
-                            "CYCLE_ONLY",
-                            "Cycle only",
-                            "Earnings stop the moment the cycle closes.",
-                          ],
-                          [
-                            "MATURITY_WINDOW",
-                            "Maturity window",
-                            "Keep earning bonuses/CPM for a window after close.",
-                          ],
-                        ] as const
-                      ).map(([value, label, help]) => (
-                        <button
-                          key={label}
-                          type="button"
-                          onClick={() =>
-                            updateSettingsField("cyclePayoutMode", value)
-                          }
-                          aria-pressed={paymentSettings.cyclePayoutMode === value}
-                          className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
-                            paymentSettings.cyclePayoutMode === value
-                              ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300"
-                              : "border-themed text-themed-muted hover:text-themed"
-                          }`}
-                        >
-                          <span className="font-medium">{label}</span>
-                          <span className="block text-themed-dim mt-0.5">
-                            {help}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                    {paymentSettings.cyclePayoutMode === "MATURITY_WINDOW" && (
-                      <div className="mt-3 max-w-[220px]">
-                        <label className="block text-xs text-themed-muted mb-1.5">
-                          Maturity window (days after close)
-                        </label>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={365}
-                          value={paymentSettings.maturityWindowDays ?? ""}
-                          placeholder="Platform default"
-                          aria-label="Maturity window in days after close"
-                          onChange={(e) => {
-                            if (e.target.value === "") {
-                              updateSettingsField("maturityWindowDays", null);
-                              return;
-                            }
-                            const n = parseInt(e.target.value, 10);
-                            updateSettingsField(
-                              "maturityWindowDays",
-                              isNaN(n) ? null : Math.min(365, Math.max(1, n)),
-                            );
-                          }}
-                        />
-                        <p className="text-xs text-themed-dim mt-1.5">
-                          Leave blank to use the platform default (14 days
-                          unless an admin changed it).
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Bonus components — independently toggleable lanes (owner
-                    2026-07-22): view bonuses and CPM pay mix and match on top
-                    of base pay. Both off = base pay only. */}
-                <div className="border-t border-themed pt-4">
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                    Bonus Components
-                  </label>
-                  <p className="text-xs text-themed-dim mb-3">
-                    Mix and match on top of base pay: view bonuses, CPM pay,
-                    both together, or neither.
-                  </p>
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus components">
-                    {(
-                      [
-                        ["VIEW_BONUSES", "View bonuses"],
-                        ["CPM", "CPM pay"],
-                      ] as const
-                    ).map(([value, label]) => {
-                      const active =
-                        bonusType === value || bonusType === "BOTH";
-                      const otherActive =
-                        bonusType === "BOTH" ||
-                        (value === "VIEW_BONUSES"
-                          ? bonusType === "CPM"
-                          : bonusType === "VIEW_BONUSES");
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => {
-                            const other =
-                              value === "VIEW_BONUSES" ? "CPM" : "VIEW_BONUSES";
-                            setBonusType(
-                              active
-                                ? otherActive
-                                  ? other
-                                  : "NONE"
-                                : otherActive
-                                  ? "BOTH"
-                                  : value,
-                            );
-                            // Enabling view bonuses with NO tiers yet pre-seeds
-                            // the five common thresholds so the brand only types
-                            // the pay amounts. Rows left with a blank/0 bonus are
-                            // dropped on save (savePaymentSettings); existing
-                            // tiers are never overwritten.
-                            if (value === "VIEW_BONUSES" && !active) {
-                              setPaymentSettings((prev) =>
-                                prev.viewBonuses.length === 0
-                                  ? { ...prev, viewBonuses: seedViewBonusTiers() }
-                                  : prev,
-                              );
-                            }
-                          }}
-                          aria-pressed={active}
-                          className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                            active
-                              ? "border-blue-500/60 bg-blue-500/15 text-blue-600 dark:text-blue-300 font-medium"
-                              : "border-themed text-themed-muted hover:text-themed"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* CPM component — combinable with view bonuses */}
-                {(bonusType === "CPM" || bonusType === "BOTH") && (
-                <div className="border-t border-themed pt-3">
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                    CPM Pay (per views)
-                  </label>
-                  <p className="text-xs text-themed-dim mb-2">
-                    Pays per view block, e.g. $2 per 1,000 views.
-                  </p>
-                  <div className="grid gap-3 md:grid-cols-3">
-                    <div>
-                      <label className="block text-xs text-themed-dim mb-1.5">
-                        Rate ($)
-                      </label>
-                      <Input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        value={paymentSettings.cpmRate ?? ""}
-                        placeholder="0.00"
-                        aria-label="CPM rate in dollars"
-                        className="h-9 px-3 py-1"
-                        onChange={(e) =>
-                          updateSettingsField(
-                            "cpmRate",
-                            e.target.value === ""
-                              ? null
-                              : parseFloat(e.target.value),
-                          )
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-themed-dim mb-1.5">
-                        Per how many views
+                  {paymentSettings.cyclePayoutMode === "MATURITY_WINDOW" && (
+                    <div className="mt-3 max-w-[220px]">
+                      <label className="block text-xs text-themed-muted mb-1.5">
+                        Maturity window (days after close)
                       </label>
                       <Input
                         type="number"
                         min={1}
-                        value={paymentSettings.cpmViewUnit || ""}
-                        placeholder="1000"
-                        aria-label="CPM view unit"
-                        className="h-9 px-3 py-1"
+                        max={365}
+                        value={paymentSettings.maturityWindowDays ?? ""}
+                        placeholder="Platform default"
+                        aria-label="Maturity window in days after close"
                         onChange={(e) => {
+                          if (e.target.value === "") {
+                            updateSettingsField("maturityWindowDays", null);
+                            return;
+                          }
                           const n = parseInt(e.target.value, 10);
                           updateSettingsField(
-                            "cpmViewUnit",
-                            isNaN(n) ? 1000 : Math.max(1, n),
+                            "maturityWindowDays",
+                            isNaN(n) ? null : Math.min(365, Math.max(1, n)),
                           );
                         }}
                       />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-themed-dim mb-1.5">
-                        View cap (optional)
-                      </label>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={paymentSettings.cpmCapViews ?? ""}
-                        placeholder="e.g. 500000"
-                        aria-label="CPM view cap"
-                        className="h-9 px-3 py-1"
-                        onChange={(e) =>
-                          updateSettingsField(
-                            "cpmCapViews",
-                            e.target.value === ""
-                              ? null
-                              : parseInt(e.target.value, 10) || 0,
-                          )
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-3">
-                    <label className="block text-xs text-themed-dim mb-1.5">
-                      Rate tiers above thresholds (optional), e.g. $2 up to
-                      500K views, then $1.50 above
-                    </label>
-                    <div className="flex flex-col gap-2">
-                      {paymentSettings.cpmTiers.map((tier, i) => (
-                        <div key={i} className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            min={0}
-                            placeholder="Views threshold"
-                            aria-label="CPM tier views threshold"
-                            value={tier.views || ""}
-                            onChange={(e) =>
-                              updateCpmTier(
-                                i,
-                                "views",
-                                parseInt(e.target.value) || 0,
-                              )
-                            }
-                            className="flex-1 h-9 px-3 py-1"
-                          />
-                          <Input
-                            type="number"
-                            min={0}
-                            step={0.01}
-                            placeholder="Rate above threshold ($)"
-                            aria-label="CPM tier rate per unit"
-                            value={tier.ratePerUnit || ""}
-                            onChange={(e) =>
-                              updateCpmTier(
-                                i,
-                                "ratePerUnit",
-                                parseFloat(e.target.value) || 0,
-                              )
-                            }
-                            className="flex-1 h-9 px-3 py-1"
-                          />
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            onClick={() => removeCpmTier(i)}
-                            aria-label="Remove CPM tier"
-                            className="h-9 w-9"
-                          >
-                            <Trash2 size={16} className="text-red-400" />
-                          </Button>
-                        </div>
-                      ))}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={addCpmTierRow}
-                        className="self-start"
-                      >
-                        <Plus size={14} className="mr-1" />
-                        Add CPM Tier
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* CPM mode: add on top of the base (+ bonus) lane vs the
-                      better of the two lanes. When view bonuses are ALSO
-                      active, REPLACE compares CPM against base pay + bonuses
-                      as one lane (lib/pay-aggregate composition). */}
-                  <div className="mt-4">
-                    <label className="block text-xs text-themed-dim mb-1.5">
-                      {bonusType === "BOTH"
-                        ? "How CPM combines with base pay + view bonuses"
-                        : "How CPM combines with base pay"}
-                    </label>
-                    <div
-                      className="flex flex-wrap gap-2"
-                      role="group"
-                      aria-label="CPM mode"
-                    >
-                      {(
-                        [
-                          ["ADD", bonusType === "BOTH" ? "Adds on top" : "Adds to base pay"],
-                          [
-                            "REPLACE",
-                            bonusType === "BOTH"
-                              ? "Creator gets the higher: base + bonuses, or CPM"
-                              : "Replaces base pay, creator gets the higher",
-                          ],
-                        ] as const
-                      ).map(([value, label]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => updateSettingsField("cpmMode", value)}
-                          aria-pressed={paymentSettings.cpmMode === value}
-                          className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                            paymentSettings.cpmMode === value
-                              ? "border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300 font-medium"
-                              : "border-themed text-themed-muted hover:text-themed"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Tier evaluation: how the rate tiers see the creator's
-                      period views. Only meaningful when CPM tiers are set. */}
-                  <div className="mt-3">
-                    <label className="block text-xs text-themed-dim mb-1.5">
-                      How rate tiers are evaluated
-                    </label>
-                    <div
-                      className="flex flex-col gap-2"
-                      role="group"
-                      aria-label="Tier evaluation mode"
-                    >
-                      {(
-                        [
-                          [
-                            "PER_VIDEO",
-                            "Per video",
-                            "Each video's own views walk the tiers (a 500k tier needs one 500k video).",
-                          ],
-                          [
-                            "COMBINED_BRACKETED",
-                            "Combined — brackets",
-                            "The creator's total period views walk the tiers like tax brackets: the lower rate up to the threshold, the higher rate above.",
-                          ],
-                          [
-                            "COMBINED_FLAT",
-                            "Combined — flat",
-                            "Once total period views cross a tier, ALL of the creator's views pay that tier's rate (retroactive).",
-                          ],
-                        ] as const
-                      ).map(([value, label, help]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() =>
-                            updateSettingsField("tierEvaluationMode", value)
-                          }
-                          aria-pressed={
-                            paymentSettings.tierEvaluationMode === value
-                          }
-                          className={`text-left text-xs px-3 py-2 rounded-lg border transition-colors ${
-                            paymentSettings.tierEvaluationMode === value
-                              ? "border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300"
-                              : "border-themed text-themed-muted hover:text-themed"
-                          }`}
-                        >
-                          <span className="font-medium">{label}</span>
-                          <span className="block text-themed-dim mt-0.5">
-                            {help}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* CPM starting floor */}
-                  <div className="mt-3">
-                    <label className="block text-xs text-themed-dim mb-1.5">
-                      CPM starts counting after this many views (0 or empty =
-                      from the first view)
-                    </label>
-                    <Input
-                      type="number"
-                      min={0}
-                      value={paymentSettings.cpmMinViews ?? ""}
-                      placeholder="e.g. 10000"
-                      aria-label="CPM starts counting after views"
-                      className="h-9 px-3 py-1"
-                      onChange={(e) =>
-                        updateSettingsField(
-                          "cpmMinViews",
-                          e.target.value === ""
-                            ? null
-                            : Math.max(0, parseInt(e.target.value, 10) || 0),
-                        )
-                      }
-                    />
-                  </div>
-                </div>
-                )}
-
-                {(bonusType === "VIEW_BONUSES" || bonusType === "BOTH") && (
-                <>
-                <div className="border-t border-themed pt-3">
-                  <label className="block text-sm font-medium text-themed-muted mb-2">
-                    View Bonus Mode
-                  </label>
-                  <div className="flex flex-wrap gap-3">
-                    {(["REPLACE", "ADD"] as const).map((mode) => (
-                      <label
-                        key={mode}
-                        className="flex items-center gap-2 cursor-pointer"
-                      >
-                        <input
-                          type="radio"
-                          name="viewBonusMode"
-                          value={mode}
-                          checked={paymentSettings.viewBonusMode === mode}
-                          onChange={() =>
-                            updateSettingsField("viewBonusMode", mode)
-                          }
-                          className="accent-blue-500"
-                        />
-                        <span className="text-sm text-themed">
-                          {mode === "REPLACE"
-                            ? "Replace base pay"
-                            : "Add onto base pay"}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-themed-muted mb-2">
-                    View Bonus Tiers
-                  </label>
-                  <div className="flex flex-col gap-2">
-                    {paymentSettings.viewBonuses.map((vb, i) => (
-                      <div key={i} className="flex items-center gap-2">
-                        <Input
-                          type="number"
-                          min={0}
-                          placeholder="Views threshold"
-                          value={vb.views || ""}
-                          onChange={(e) =>
-                            updateBonus(
-                              i,
-                              "views",
-                              parseInt(e.target.value) || 0,
-                            )
-                          }
-                          className="flex-1 h-9 px-3 py-1"
-                        />
-                        <Input
-                          type="number"
-                          min={0}
-                          step={0.01}
-                          placeholder="Bonus ($)"
-                          value={vb.bonus || ""}
-                          onChange={(e) =>
-                            updateBonus(
-                              i,
-                              "bonus",
-                              parseFloat(e.target.value) || 0,
-                            )
-                          }
-                          className="flex-1 h-9 px-3 py-1"
-                        />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          onClick={() => removeBonus(i)}
-                          aria-label="Remove tier"
-                          className="h-9 w-9"
-                        >
-                          <Trash2 size={16} className="text-red-400" />
-                        </Button>
-                      </div>
-                    ))}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={addBonusRow}
-                      className="self-start"
-                    >
-                      <Plus size={14} className="mr-1" />
-                      Add Tier
-                    </Button>
-                  </div>
-                </div>
-                </>
-                )}
-
-                {/* Retainer (stack 2) — its own lane, matching the toggle
-                    idiom above: a pill turns it on, the config shows when
-                    active, and toggling OFF clears the amount on save. */}
-                <div className="border-t border-themed pt-4">
-                  <label className="block text-sm font-medium text-themed-muted mb-1.5">
-                    Retainer
-                  </label>
-                  <p className="text-xs text-themed-dim mb-3">
-                    A fixed amount every active creator earns each pay cycle —
-                    even with zero posts that cycle. Paid in full regardless of
-                    join date, on top of video earnings.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSettingsField(
-                          "retainerEnabled",
-                          !paymentSettings.retainerEnabled,
-                        )
-                      }
-                      aria-pressed={paymentSettings.retainerEnabled}
-                      className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                        paymentSettings.retainerEnabled
-                          ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium"
-                          : "border-themed text-themed-muted hover:text-themed"
-                      }`}
-                    >
-                      Retainer per creator per cycle
-                    </button>
-                  </div>
-                  {paymentSettings.retainerEnabled && (
-                    <div className="mt-3">
-                      <label className="block text-xs text-themed-dim mb-1.5">
-                        Amount per creator per cycle ($)
-                      </label>
-                      <Input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        value={paymentSettings.retainerAmount ?? ""}
-                        placeholder="0.00"
-                        aria-label="Retainer amount per creator per cycle"
-                        className="max-w-[180px]"
-                        onChange={(e) =>
-                          updateSettingsField(
-                            "retainerAmount",
-                            e.target.value === ""
-                              ? null
-                              : parseFloat(e.target.value),
-                          )
-                        }
-                      />
                       <p className="text-xs text-themed-dim mt-1.5">
-                        Applies from the next pay-cycle close. Leave $0 or
-                        blank to keep the lane inactive.
+                        Leave blank to use the platform default (14 days
+                        unless an admin changed it).
                       </p>
                     </div>
                   )}
@@ -2696,9 +2125,11 @@ export default function BrandCreatorPaymentsPage() {
 
                         {/* Pay stack 3 — cycle payout maturity window. Only present
                             on a CLOSED cycle whose campaign was on MATURITY_WINDOW
-                            mode at close time. PENDING is informational (window still
-                            open); READY/HELD get an actionable confirm/retry button;
-                            SETTLED/SKIPPED are terminal, shown for the record only. */}
+                            mode at close time. PENDING/PARTIAL = window still open (a
+                            rolling top-up may already be accruing, shown in the violet
+                            "still earning" box below); READY/HELD get an actionable
+                            confirm/retry button; SETTLED/SKIPPED are terminal, shown
+                            for the record only. */}
                         {cycle.maturitySettlement && (
                           <div
                             className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-themed ${
@@ -2706,7 +2137,9 @@ export default function BrandCreatorPaymentsPage() {
                                 ? "bg-red-500/5"
                                 : cycle.maturitySettlement.status === "READY"
                                   ? "bg-emerald-500/5"
-                                  : ""
+                                  : cycle.maturityAccrual
+                                    ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.05]"
+                                    : ""
                             }`}
                           >
                             <div className="flex items-center gap-2 text-[11px]">
@@ -2725,6 +2158,21 @@ export default function BrandCreatorPaymentsPage() {
                                   </span>
                                 </>
                               )}
+                              {cycle.maturitySettlement.status === "PARTIAL" && (
+                                <>
+                                  <TrendingUp className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                                  <span className="text-themed-muted">
+                                    Rolling top-ups active — window open until{" "}
+                                    <span className="font-medium text-themed">
+                                      {format(
+                                        new Date(cycle.maturitySettlement.windowEndsAt),
+                                        "MMM d, yyyy",
+                                      )}
+                                    </span>
+                                    . Extra earnings pay out as later cycles close.
+                                  </span>
+                                </>
+                              )}
                               {cycle.maturitySettlement.status === "READY" && (
                                 <>
                                   <DollarSign className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -2739,30 +2187,82 @@ export default function BrandCreatorPaymentsPage() {
                                   </span>
                                 </>
                               )}
+                              {/* HELD copy is driven by the recorded reason, not
+                                  assumed. This block used to hardcode "not enough
+                                  escrow to cover it. Fund your balance and retry."
+                                  for EVERY hold — actively wrong for a FROZEN
+                                  account, where the alert simultaneously said
+                                  "Requires owner unfreeze, not a top-up", and for
+                                  NO_ACCOUNT, where there is no balance to fund
+                                  yet. An unrecorded/legacy reason renders as an
+                                  explicit unknown rather than defaulting to
+                                  either real cause. */}
                               {cycle.maturitySettlement.status === "HELD" && (
-                                <>
-                                  <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                                  <span className="text-themed-muted">
-                                    Maturity top-up of{" "}
-                                    <span className="font-semibold text-themed">
-                                      {fmtMoneyShort(
-                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
-                                      )}
-                                    </span>{" "}
-                                    HELD — not enough escrow to cover it. Fund your balance and retry.
-                                  </span>
-                                </>
+                                <MaturityHeldNotice
+                                  totalDeltaCents={cycle.maturitySettlement.totalDeltaCents}
+                                  heldReason={cycle.maturitySettlement.heldReason}
+                                  formatMoney={fmtMoneyShort}
+                                />
                               )}
+                              {/* SETTLED never reads totalDeltaCents: that is the
+                                  last wave's incremental remainder, which is 0 by
+                                  construction on a settlement whose earlier waves
+                                  already covered it, so this line announced
+                                  "$0.00" for a window that had paid $80.
+
+                                  Round 6 — it does not read a single "not FAILED"
+                                  total either. Every maturity payment row is born
+                                  PENDING (dispatch is a separate brand action), so
+                                  that figure labelled money as "settled" before a
+                                  cent had moved, and its being 0 could equally mean
+                                  "nothing was owed" or "every payout failed". The
+                                  three states are now rendered as three distinct
+                                  sentences: paid out, still awaiting payout, and
+                                  failed-and-still-owed. */}
                               {cycle.maturitySettlement.status === "SETTLED" && (
                                 <>
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  {cycle.maturitySettlement.failedCents > 0 ? (
+                                    <AlertOctagon className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  )}
                                   <span className="text-themed-dim">
-                                    Maturity top-up settled:{" "}
-                                    <span className="font-medium text-themed-muted">
-                                      {fmtMoneyShort(
-                                        (cycle.maturitySettlement.totalDeltaCents ?? 0) / 100,
-                                      )}
-                                    </span>
+                                    {cycle.maturitySettlement.paidOutCents > 0 && (
+                                      <>
+                                        Maturity top-up paid out:{" "}
+                                        <span className="font-medium text-themed-muted">
+                                          {fmtMoneyShort(
+                                            cycle.maturitySettlement.paidOutCents / 100,
+                                          )}
+                                        </span>
+                                        .{" "}
+                                      </>
+                                    )}
+                                    {cycle.maturitySettlement.awaitingPayoutCents > 0 && (
+                                      <>
+                                        <span className="font-medium text-themed-muted">
+                                          {fmtMoneyShort(
+                                            cycle.maturitySettlement.awaitingPayoutCents /
+                                              100,
+                                          )}
+                                        </span>{" "}
+                                        awaiting payout.{" "}
+                                      </>
+                                    )}
+                                    {cycle.maturitySettlement.paidOutCents === 0 &&
+                                      cycle.maturitySettlement.awaitingPayoutCents === 0 &&
+                                      /* All three zero → the window genuinely owed
+                                         nothing. With failures present this line
+                                         must NOT claim that, but it still has to say
+                                         SOMETHING: leaving it empty rendered a bare
+                                         icon floating next to blank space (caught in
+                                         visual review). The amount and the action
+                                         live in the red block below. */
+                                      (cycle.maturitySettlement.failedCents === 0 ? (
+                                        <>Maturity window closed — nothing additional owed.</>
+                                      ) : (
+                                        <>Maturity window closed — no top-up was paid out.</>
+                                      ))}
                                   </span>
                                 </>
                               )}
@@ -2790,6 +2290,102 @@ export default function BrandCreatorPaymentsPage() {
                                   : "Confirm top-up"}
                               </Button>
                             )}
+                            {/* Round 6 — "owed, but we failed to pay it". A
+                                definitive dispatch failure reverses the cents back
+                                into the reservation, so the creator is STILL OWED
+                                while every "paid" figure correctly reads zero. The
+                                terminal copy used to render "nothing additional
+                                owed" in exactly that situation, which is the state
+                                a missing payout credential or unconfigured treasury
+                                produces — i.e. it lies precisely when it matters.
+                                Rendered for ANY status (a PARTIAL settlement can
+                                carry failed rows too), full-width and in the error
+                                palette, and it names the action rather than just
+                                reporting a number. */}
+                            {cycle.maturitySettlement.failedCents > 0 && (
+                              <div className="w-full mt-1 rounded-lg border border-red-500/30 dark:border-red-400/25 bg-red-500/[0.07] dark:bg-red-400/[0.06] px-3.5 py-3">
+                                <div className="flex items-start gap-2">
+                                  <AlertOctagon className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                                      {fmtMoneyShort(
+                                        cycle.maturitySettlement.failedCents / 100,
+                                      )}{" "}
+                                      of maturity top-ups failed to pay out — creators
+                                      are still owed it
+                                    </p>
+                                    <p className="text-[11px] text-themed-muted mt-0.5">
+                                      These payouts were reversed, so the money never
+                                      reached the creator. Open the payment below and
+                                      use Retry to send it again.
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                            {/* Rolling live-accrual — owner ruling: an old post that
+                                keeps earning (view bonus / CPM) after close must SHOW
+                                how much extra it has accrued and that it pays out with
+                                the current cycle. Visually distinct (violet, TrendingUp)
+                                so it never reads as a normal current-cycle payout. Only
+                                on an open window (PENDING/PARTIAL) with a positive
+                                delta — maturityAccrual is omitted server-side otherwise. */}
+                            {cycle.maturityAccrual &&
+                              cycle.maturityAccrual.totalDeltaCents > 0 && (
+                                <div className="w-full mt-1 rounded-lg border border-violet-500/25 dark:border-violet-400/20 bg-violet-500/[0.07] dark:bg-violet-400/[0.06] px-3.5 py-3">
+                                  <div className="flex items-start gap-2">
+                                    <TrendingUp className="w-4 h-4 text-violet-500 shrink-0 mt-0.5" />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                                        Still earning:{" "}
+                                        {fmtMoneyShort(
+                                          cycle.maturityAccrual.totalDeltaCents / 100,
+                                        )}{" "}
+                                        extra since this cycle closed
+                                      </p>
+                                      <p className="text-[11px] text-themed-dim mt-0.5">
+                                        Bonus &amp; CPM this post kept earning after close
+                                        {cycle.maturityAccrual.originCycle && (
+                                          <>
+                                            {" "}
+                                            (
+                                            {format(
+                                              new Date(
+                                                cycle.maturityAccrual.originCycle.periodStart,
+                                              ),
+                                              "MMM d",
+                                            )}{" "}
+                                            –{" "}
+                                            {format(
+                                              new Date(
+                                                cycle.maturityAccrual.originCycle.periodEnd,
+                                              ),
+                                              "MMM d",
+                                            )}
+                                            )
+                                          </>
+                                        )}
+                                        . Pays out with the current cycle.
+                                      </p>
+                                      <ul className="mt-2 space-y-1">
+                                        {cycle.maturityAccrual.entries.map((e) => (
+                                          <li
+                                            key={e.creatorId}
+                                            className="flex items-center justify-between text-[11px]"
+                                          >
+                                            <span className="text-themed-muted truncate pr-2">
+                                              {e.name ?? "Creator"}
+                                            </span>
+                                            <span className="font-medium text-violet-600 dark:text-violet-300 shrink-0">
+                                              +{fmtMoneyShort(e.deltaCents / 100)}
+                                            </span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
                           </div>
                         )}
 
@@ -2978,9 +2574,23 @@ export default function BrandCreatorPaymentsPage() {
                         return (
                           <tr
                             key={`${row.rowKind}-${row.id}`}
-                            className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                            className={`border-b border-themed last:border-0 transition-colors ${
+                              isMaturity
+                                ? "bg-violet-500/[0.05] dark:bg-violet-400/[0.04] hover:bg-violet-500/[0.09] dark:hover:bg-violet-400/[0.07]"
+                                : "hover:bg-[var(--surface-hover)]"
+                            }`}
                           >
-                            <td className="px-4 py-3 text-sm">
+                            {/* Maturity top-ups get a violet left rail + tint so an
+                                old post's extra earnings never read as a normal
+                                current-cycle payout (owner ruling: must look
+                                different). Rail lives on the leftmost cell. */}
+                            <td
+                              className={`px-4 py-3 text-sm ${
+                                isMaturity
+                                  ? "border-l-2 border-l-violet-400/70 dark:border-l-violet-400/50"
+                                  : ""
+                              }`}
+                            >
                               <span className="font-medium text-themed">
                                 {row.creator?.name ??
                                   row.creator?.email ??
@@ -2991,10 +2601,25 @@ export default function BrandCreatorPaymentsPage() {
                               {isMaturity && (
                                 <Badge
                                   variant="glass"
-                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide"
+                                  className="ml-2 align-middle text-[10px] uppercase tracking-wide border-violet-400/40 text-violet-600 dark:text-violet-300"
                                 >
                                   Maturity
                                 </Badge>
+                              )}
+                              {isMaturity && row.originCycle && (
+                                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-violet-600/90 dark:text-violet-300/90">
+                                  <TrendingUp className="w-3 h-3 shrink-0" />
+                                  Extra from{" "}
+                                  {format(
+                                    new Date(row.originCycle.periodStart),
+                                    "MMM d",
+                                  )}{" "}
+                                  –{" "}
+                                  {format(
+                                    new Date(row.originCycle.periodEnd),
+                                    "MMM d",
+                                  )}
+                                </p>
                               )}
                               {row.note && (
                                 <p

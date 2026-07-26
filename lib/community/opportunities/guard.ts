@@ -29,6 +29,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { reconcileImpersonatedCommunity } from "@/lib/community/member-access";
+import { resolveStudentView } from "@/lib/community/student-view";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 
 export type CommunityOpportunityMemberSuccess = {
@@ -107,12 +108,24 @@ export async function requireCommunityMemberForOpportunities(
     select: { creatorId: true },
   });
   if (!membership) {
-    return memberError(
-      NextResponse.json(
-        { error: "You are not a member of this community" },
-        { status: 403 },
-      ),
-    );
+    // "Student view": the one narrow exception to the 403 — a live, explicitly
+    // entered, read-only preview held by the LIVE session user for THIS
+    // community, which they own or staff. Pinned to `acting.sessionUserId` (the
+    // REAL logged-in user) and skipped under an impersonation. The member id
+    // stays the VIEWER's own, so this reads the viewer's own opportunity
+    // applications (none) — never another member's. No cookie ⇒ no-op ⇒ the 403
+    // below fires exactly as before. See lib/community/student-view.ts.
+    const preview = acting.impersonating
+      ? { active: false as const }
+      : await resolveStudentView(communityId, acting.sessionUserId);
+    if (!preview.active) {
+      return memberError(
+        NextResponse.json(
+          { error: "You are not a member of this community" },
+          { status: 403 },
+        ),
+      );
+    }
   }
 
   // 4. Feature flag (only members reach this branch).
