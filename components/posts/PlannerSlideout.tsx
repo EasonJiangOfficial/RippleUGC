@@ -57,6 +57,8 @@ import {
   type TikTokPrivacyLevel,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
+import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
 import {
   YouTubePostSettings,
@@ -245,6 +247,15 @@ interface ExistingPost {
   trendingFormatId?: string | null;
   /** Joined server-side by GET /api/posts/[id]. */
   trendingFormat?: { name: string; description: string } | null;
+  /**
+   * Server-derived share view for the anonymous brand-reviewer link
+   * (`buildReviewLinkSurface` in GET /api/posts/[id]). `null` = this post may
+   * not have a public link; optional so older cached payloads still typecheck.
+   *
+   * Arrives on the payload the slide-out ALREADY fetches — no second request,
+   * and nothing here can mint a token.
+   */
+  reviewLink?: ReviewLinkSurface | null;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -1891,6 +1902,15 @@ export function PlannerSlideout({
               )}
             </div>
           </div>
+        )}
+
+        {/* Brand-reviewer share link — directly under the video, because the
+            link IS the video's shareable form and that is where someone looks
+            for it after attaching one. Renders nothing unless the server said
+            this post is eligible (video attached, brand campaign, both
+            parties' auto-feedback on). */}
+        {existingPost.reviewLink && (
+          <ReviewLinkShare link={existingPost.reviewLink} variant="detail" />
         )}
 
         {/* Video replace panel */}

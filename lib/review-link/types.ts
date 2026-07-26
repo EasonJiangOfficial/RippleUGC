@@ -84,6 +84,51 @@ export type PublicReviewResponse =
   | PublicReviewOkResponse
   | PublicReviewUnavailableResponse;
 
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * AUTHENTICATED-SURFACE VIEW of the link (post card + planner slide-out).
+ *
+ * Distinct from `PublicReviewView` above, which is what the ANONYMOUS reviewer
+ * receives. This is what the logged-in owner of the post sees: the shareable
+ * URL and its health, and nothing about the review itself.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+
+/**
+ * The four states a share affordance must tell apart. `NONE` is not an error —
+ * minting is lazy (see lib/review-link/token.ts), so "eligible but never
+ * shared" is the normal resting state for most posts.
+ *
+ * REVOKED outranks EXPIRED for a link that is both, matching the precedence in
+ * `resolveReviewLink` — the off-switch is the more specific, more actionable
+ * fact, and the two must never disagree between the surface that displays a
+ * link and the endpoint that honours it.
+ */
+export type ReviewLinkSurfaceState = "NONE" | "ACTIVE" | "EXPIRED" | "REVOKED";
+
+/**
+ * What the server hands the share component.
+ *
+ * `url` IS THE BEARER CREDENTIAL and is populated ONLY when `state` is
+ * "ACTIVE". This is deliberate and load-bearing in two directions:
+ *
+ *  - A dead link must never be copyable. Copying an expired or revoked URL is
+ *    worse than showing nothing, because the brand pastes it to a reviewer and
+ *    the product looks broken. Withholding the URL at the SERVER makes that
+ *    failure structurally impossible rather than a client-side `if` somebody
+ *    can later refactor away.
+ *  - A token that is not usable should not be on the wire at all. Shipping a
+ *    revoked token to the browser puts a dead-but-real capability into page
+ *    source, devtools, and any client-side logging, for no benefit.
+ */
+export interface ReviewLinkSurface {
+  readonly state: ReviewLinkSurfaceState;
+  /** Absolute share URL. Non-null IF AND ONLY IF `state === "ACTIVE"`. */
+  readonly url: string | null;
+  /** ISO expiry, for the countdown. Non-null only alongside `url`. */
+  readonly expiresAt: string | null;
+}
+
 /** POST /approve and /feedback success body. */
 export interface PublicReviewActionResponse {
   readonly ok: true;

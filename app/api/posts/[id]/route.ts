@@ -25,6 +25,10 @@ import {
   scheduleVaWarmupRemindersForUltraPost,
 } from "@/lib/va/warmup-reminder";
 import { publishPostEvent } from "@/lib/redis-pubsub";
+import {
+  buildReviewLinkSurface,
+  REVIEW_LINK_RAW_COLUMNS,
+} from "@/lib/review-link/surface";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
@@ -660,6 +664,10 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     where: { id, userId: userId! },
     include: {
       video: true,
+      // CREATOR half of the two-party auto-feedback gate
+      // (lib/review-link/gate.ts), for deriving `reviewLink` below. Stripped
+      // from the response — it is a consent flag, not page data.
+      user: { select: { autoFeedbackEnabled: true } },
       campaign: {
         select: {
           id: true,
@@ -682,7 +690,10 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           // creator's rejection-feedback card knows whether a brand reviewed it
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
           brandId: true,
-          brand: { select: { orgType: true } },
+          // autoFeedbackEnabled: the BRAND half of the review-link gate. The
+          // whole `brand` relation is already dropped from the response below,
+          // so this never reaches the client.
+          brand: { select: { orgType: true, autoFeedbackEnabled: true } },
         },
       },
       targets: {
@@ -901,6 +912,27 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({
     ...post,
     trendingFormat,
+    // Share view for the anonymous brand-reviewer link. Derived from columns
+    // already loaded on this row — no extra query, and no mint: a token comes
+    // into existence only through an explicit POST to
+    // /api/brand/posts/[id]/review-link, never as a side effect of a GET.
+    reviewLink: buildReviewLinkSurface({
+      videoId: post.videoId,
+      campaign: post.campaign,
+      autoFeedbackOverride: post.autoFeedbackOverride,
+      creatorAutoFeedbackEnabled: post.user?.autoFeedbackEnabled ?? false,
+      brandAutoFeedbackEnabled: post.campaign?.brand?.autoFeedbackEnabled ?? false,
+      reviewPublicId: post.reviewPublicId,
+      reviewLinkExpiresAt: post.reviewLinkExpiresAt,
+      reviewLinkRevokedAt: post.reviewLinkRevokedAt,
+    }),
+    // `user` was selected only to feed the gate above.
+    user: undefined,
+    // The derived `reviewLink` above is the ONLY form of the link the client
+    // gets. Until now `...post` shipped the raw `reviewPublicId` — a live
+    // bearer token — on every post-detail GET, whether or not the link was
+    // still valid. Strip the raw columns.
+    ...REVIEW_LINK_RAW_COLUMNS,
     // Surface the latest decision (who/when) as a single object; drop the raw
     // relation array from the payload (`undefined` is stripped by JSON).
     approvalRecords: undefined,
