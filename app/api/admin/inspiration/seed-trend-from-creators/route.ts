@@ -21,7 +21,10 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { trendEnrichQueue } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  thumbnailMirrorFields,
+} from "@/lib/inspiration/thumbnail-mirror";
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireAdmin();
@@ -131,7 +134,7 @@ export async function POST(req: NextRequest) {
             platformVideoId: v.platformVideoId,
             creatorHandle: v.creator.username,
             caption: v.caption,
-            thumbnailUrl: mirroredThumbnails[i],
+            ...thumbnailMirrorFields(mirroredThumbnails[i]),
             mediaUrl: v.mediaUrl,
             postUrl: v.postUrl,
             viewCount: v.viewCount,

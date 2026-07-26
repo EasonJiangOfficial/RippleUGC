@@ -30,6 +30,29 @@ import {
   type HealablePost,
 } from "@/lib/platform-posts/thumbnail-heal";
 
+/**
+ * A heal is a chain of network hops — fetch the stored URL, fall back to the
+ * platform's oEmbed endpoint, re-download the recovered image, then mirror the
+ * bytes to S3 — and the worst case measured in production is ~33s. With NO
+ * `maxDuration` the route inherits the account default, which is shorter than
+ * that, so the slowest heals were being guillotined mid-flight: AFTER the
+ * upstream recovery call had been made and billed, but BEFORE the S3 mirror
+ * persisted. The row stayed unmirrored, so the next view paid the same cost
+ * again and the tile never stopped blanking.
+ *
+ * 60s gives that ~33s worst case a ~2x margin without letting a wedged upstream
+ * pin a function for minutes while the user stares at an empty tile — an image
+ * request should fail fast enough for the card to fall back to its
+ * "Preview unavailable" state. Matches app/api/sapient/scans; the 300s used by
+ * app/api/brand/refresh and app/api/community/refresh is for batch refresh jobs,
+ * not a single user-facing image.
+ *
+ * Expect the real p99 to drop well under this: already-durable rows no longer
+ * reach this route at all (they are served straight from the CDN by
+ * `selfHealingThumbUrl`), so what is left here is genuinely the healing minority.
+ */
+export const maxDuration = 60;
+
 function parseSource(raw: string | null): ThumbnailSource {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
   if (raw === "TRENDING_FORMAT_EXAMPLE") return "TRENDING_FORMAT_EXAMPLE";

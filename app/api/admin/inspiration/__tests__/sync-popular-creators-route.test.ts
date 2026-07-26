@@ -92,7 +92,7 @@ describe("POST /api/admin/inspiration/sync-popular-creators", () => {
       "admin-sync",
       { creatorId: undefined },
       expect.objectContaining({
-        jobId: expect.stringMatching(/^admin-sync-popular-creators:u-admin:all:/),
+        jobId: expect.stringMatching(/^admin-sync-popular-creators-u-admin-all-/),
       }),
     );
   });
@@ -109,7 +109,7 @@ describe("POST /api/admin/inspiration/sync-popular-creators", () => {
       "admin-sync",
       { creatorId: "c-123" },
       expect.objectContaining({
-        jobId: expect.stringMatching(/^admin-sync-popular-creators:u-admin:c-123:/),
+        jobId: expect.stringMatching(/^admin-sync-popular-creators-u-admin-c-123-/),
       }),
     );
   });

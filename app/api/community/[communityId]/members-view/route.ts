@@ -32,6 +32,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { resolveStudentView } from "@/lib/community/student-view";
 import { reconcileImpersonatedCommunity } from "@/lib/community/member-access";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
@@ -133,10 +134,25 @@ export async function GET(
   });
 
   if (!membership) {
-    return NextResponse.json(
-      { error: "You are not a member of this community" },
-      { status: 403 },
-    );
+    // "Student view": the one narrow exception to the 403 — a live, explicitly
+    // entered, read-only preview held by the LIVE session user (`sessionUserId`,
+    // never the acting id) for THIS community, which they own or staff. Skipped
+    // under an impersonation so a preview can never compose with an identity
+    // swap. No cookie ⇒ no-op ⇒ this 403 fires exactly as before.
+    //
+    // The roster this unlocks is not new authority for anyone who can hold the
+    // cookie: only OWNER and MANAGER seats can reach this surface at all
+    // (middleware confines EDITOR / HEAD_EDITOR to /editor and VA to /va), and
+    // both already read the same roster through the leader surfaces.
+    const preview = acting.impersonating
+      ? { active: false as const }
+      : await resolveStudentView(communityId, sessionUserId);
+    if (!preview.active) {
+      return NextResponse.json(
+        { error: "You are not a member of this community" },
+        { status: 403 },
+      );
+    }
   }
 
   const communityName = community.brandName ?? community.name ?? "Community";

@@ -99,6 +99,14 @@ const patchSchema = z.object({
   //   • wiseAllSendsEnabled  — the GLOBAL emergency stop for EVERY Wise send incl. manual.
   wiseAutoBatchEnabled: z.boolean().optional(),
   wiseAllSendsEnabled: z.boolean().optional(),
+  // PayPal EMERGENCY STOP — the PayPal analogue of wiseAllSendsEnabled, but seeded
+  // ON (`@default(true)`): it is a BRAKE for an already-live rail, not a launch gate.
+  // Accepting it here is what makes it flippable WITHOUT A DEPLOY, which is the whole
+  // point — PATCH {"paypalAllSendsEnabled": false} halts every brand-credentialed
+  // PayPal send within one payment. `.optional()`, so a client that never sends the
+  // key (e.g. the admin panel's full-form save, which does not yet render a toggle
+  // for it) leaves the stored value untouched and can never clobber an engaged stop.
+  paypalAllSendsEnabled: z.boolean().optional(),
   // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
   // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
   payoutLaunchAllowlist: z

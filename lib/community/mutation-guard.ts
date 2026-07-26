@@ -15,6 +15,10 @@ import {
   PREVIEW_ROLE_COOKIE,
   PREVIEW_ROLE_EXIT_PATH,
 } from "@/lib/org/preview-role-cookie";
+import {
+  STUDENT_VIEW_COOKIE,
+  STUDENT_VIEW_EXIT_PATH,
+} from "@/lib/community/student-view-cookie";
 
 /** Route that must remain reachable WHILE impersonating (the exit handler). */
 export const IMPERSONATION_EXIT_PATH = "/api/community/impersonate/exit";
@@ -35,13 +39,21 @@ export function assertNotImpersonatingMutation(
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
     return null;
   }
-  // Read-only whenever a View-as ("rc_impersonate") OR a "Preview as a role"
-  // ("rc_preview_role") cookie is present. Presence is sufficient here (cheap,
-  // Edge-safe) — the full signature/liveness checks run server-side on reads
-  // (resolveImpersonation / applyPreviewRoleCap). Same hard boundary for both.
+  // Read-only whenever a View-as ("rc_impersonate"), a "Preview as a role"
+  // ("rc_preview_role"), OR a "Student view" ("rc_student_view") cookie is
+  // present. Presence is sufficient here (cheap, Edge-safe) — the full
+  // signature/liveness checks run server-side on reads (resolveImpersonation /
+  // applyPreviewRoleCap / resolveStudentView). Same hard boundary for all three.
+  //
+  // For Student view this wall IS the read-only guarantee: the preview unlocks
+  // member READ routes, and nothing else stops a member route's own POST/PATCH
+  // from running. Because the check is method-first and cookie-presence-based it
+  // covers every /api path uniformly, including routes written after this one —
+  // it cannot be bypassed by a route that forgets to guard itself.
   const hasCookie =
     req.cookies.has(IMPERSONATION_COOKIE) ||
-    req.cookies.has(PREVIEW_ROLE_COOKIE);
+    req.cookies.has(PREVIEW_ROLE_COOKIE) ||
+    req.cookies.has(STUDENT_VIEW_COOKIE);
   if (!hasCookie) return null;
 
   const path = req.nextUrl.pathname;
@@ -49,6 +61,9 @@ export function assertNotImpersonatingMutation(
   // The preview-role exit handler is the one non-GET path allowed while the
   // preview cookie is present (mirrors the View-as exit exemption above).
   if (path === PREVIEW_ROLE_EXIT_PATH) return null;
+  // Same exemption for the Student view exit handler — the read-only wall must
+  // never be able to trap a viewer inside a preview they cannot leave.
+  if (path === STUDENT_VIEW_EXIT_PATH) return null;
   // Admin "Log in as" start/exit must stay reachable even with a leftover
   // rc_impersonate cookie: presence is NOT liveness (the start route
   // validates the View-as claim server-side and blocks only a LIVE session,

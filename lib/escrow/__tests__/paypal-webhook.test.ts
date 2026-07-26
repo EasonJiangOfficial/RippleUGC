@@ -15,6 +15,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     escrowReservation: { findUnique: (...a: unknown[]) => mockReservationFindUnique(...a) },
     escrowLedgerEntry: { findUnique: (...a: unknown[]) => mockLedgerEntryFindUnique(...a) },
+    // The reversal now posts the payout and its rail fee in ONE transaction.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
   },
 }));
 
@@ -24,6 +26,7 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => mockRe
 const mockPostLedgerEntry = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/escrow/ledger", () => ({
   postLedgerEntry: (...a: unknown[]) => mockPostLedgerEntry(...a),
+  postLedgerEntryInTx: (_tx: unknown, input: unknown) => mockPostLedgerEntry(input),
 }));
 
 import { handlePlatformPayPalWebhookEvent, extractPlatformPaymentId } from "@/lib/escrow/paypal-webhook";
@@ -37,7 +40,14 @@ beforeEach(() => {
     provider: "PAYPAL",
   });
   mockReservationFindUnique.mockResolvedValue({ id: "resv-1", escrowAccountId: "acct-1" });
-  mockLedgerEntryFindUnique.mockResolvedValue({ id: "led-1", amountCents: -5_000 });
+  // Keyed lookup: the PAYOUT entry exists; the PayPal rail posts NO fee entry,
+  // so the fee key must resolve to null — the reversal's fee half is a no-op.
+  mockLedgerEntryFindUnique.mockImplementation(
+    async (args: { where: { idempotencyKey: string } }) =>
+      args.where.idempotencyKey === "escrow-payout:pay-1"
+        ? { id: "led-1", amountCents: -5_000 }
+        : null,
+  );
   mockPostLedgerEntry.mockResolvedValue({ entry: {}, account: {}, duplicate: false });
   mockPaymentUpdateMany.mockResolvedValue({ count: 1 });
   mockRecordAlert.mockResolvedValue(undefined);
@@ -96,7 +106,7 @@ describe("handlePlatformPayPalWebhookEvent", () => {
   });
 
   it.each(["DENIED", "RETURNED", "FAILED", "BLOCKED"])(
-    "%s: posts a PAYOUT_REVERSAL reopening the reservation and resets the Payment to PENDING for retry",
+    "%s: posts a PAYOUT_REVERSAL reopening the reservation and marks the Payment FAILED (never PENDING — an auto-retry could not be ledgered)",
     async (kind) => {
       await handlePlatformPayPalWebhookEvent({
         event_type: `PAYMENT.PAYOUTS-ITEM.${kind}`,
@@ -114,7 +124,7 @@ describe("handlePlatformPayPalWebhookEvent", () => {
       expect(mockPaymentUpdateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: "pay-1", status: { notIn: ["FAILED"] } },
-          data: expect.objectContaining({ status: "PENDING" }),
+          data: expect.objectContaining({ status: "FAILED", confirmedAt: null }),
         }),
       );
     },

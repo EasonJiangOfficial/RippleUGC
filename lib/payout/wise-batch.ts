@@ -29,7 +29,10 @@ import {
   type WiseProviderEnvironment,
 } from "@/lib/payout/wise-payouts";
 import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
-import { parseWiseEmail } from "@/lib/payout/wise-eligibility";
+import {
+  parseWiseEmail,
+  parseWisePayoutCurrency,
+} from "@/lib/payout/wise-eligibility";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
 import {
   acquireBatchSpendReservation,
@@ -54,6 +57,13 @@ interface EligiblePayout {
   amount: number;
   wiseEmail: string;
   recipientName: string;
+  /**
+   * The creator's chosen DELIVERY currency, or undefined when they chose none
+   * (the norm) — undefined resolves to USD along the legacy send path. Never
+   * affects eligibility or the all-or-nothing balance pre-flight: `amount` is
+   * the USD we debit, which is the obligation regardless of what is delivered.
+   */
+  targetCurrency?: string;
 }
 
 /**
@@ -105,6 +115,9 @@ async function resolveEligiblePayouts(
       amount: toNum(row.amount),
       wiseEmail,
       recipientName: row.creator.name?.trim() || row.creator.email || "Creator",
+      // Read from the SAME decrypted blob as the email. A creator who never
+      // chose a currency yields undefined here and is paid exactly as before.
+      targetCurrency: parseWisePayoutCurrency(info.details),
     });
   }
   return eligible;
@@ -170,6 +183,11 @@ async function payOneCreator(
       recipientName: e.recipientName,
       amount: e.amount,
       currency: "USD",
+      // What the creator RECEIVES. Undefined (no choice made) ⇒ USD ⇒ the exact
+      // legacy request sequence. `amount`/`currency` — what we DEBIT, and what
+      // the reservation and the all-or-nothing pre-flight are denominated in —
+      // stay USD unconditionally.
+      targetCurrency: e.targetCurrency,
     },
     {
       // Codex F3(a): persist providerPayoutId the INSTANT the transfer is created,

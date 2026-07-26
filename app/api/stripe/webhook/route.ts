@@ -65,6 +65,7 @@ import {
   handleEscrowDepositPaymentIntentProcessing,
   handleEscrowDepositPaymentIntentSucceeded,
 } from "@/lib/escrow/deposits";
+import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhook";
 
 /**
  * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
@@ -973,6 +974,15 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const transfer = event.data.object as Stripe.Transfer;
       await handlePayoutTransferEvent(transfer, event.type);
       await handleReferralTransferWebhook(transfer, event.type, event.account);
+      // ESCROW Connect payouts are a THIRD, disjoint lane: lib/escrow/disburse.ts
+      // creates its transfers directly (no PayoutTransfer row), so the handler
+      // above matches zero rows for them and posted no escrow reversal — the
+      // brand's escrow stayed debited for money already back in Ripple's balance.
+      // Keyed strictly on the `escrowPaymentId` metadata only the escrow leg
+      // stamps, so this can never double-handle a legacy transfer.
+      if (event.type === "transfer.reversed" || transfer.reversed === true) {
+        await handleEscrowConnectTransferReversed(transfer, event.type);
+      }
       break;
     }
 

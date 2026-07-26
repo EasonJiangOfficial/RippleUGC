@@ -50,11 +50,37 @@
  *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts --dry-run
  *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts --limit=500
  *   npx dotenv -e .env.local -- npx tsx scripts/backfill-mirror-thumbnails.ts
+ *
+ * Also runs on a schedule: worker/index.ts registers a `housekeeping`-role
+ * cron (every 6h) that imports and calls {@link runBackfillMirrorThumbnails}
+ * directly — this is the ONLY thing that ever advances
+ * `thumbnailDeadConfirmedCount` (lib/inspiration/thumbnail-dead-state.ts),
+ * since nothing else in the repo calls `recordRecoveryAttempt`. Before that
+ * cron existed, this script had no trigger anywhere except a manual/
+ * externally-scheduled run, so confirmation never advanced and no row was
+ * ever marked dead. The exported function below is CLI-argv-free precisely
+ * so the cron can call it directly with its own bounded `limit` instead of
+ * going through `process.argv`/env, and — critically — does NOT disconnect
+ * `prisma` on completion (the worker process shares one long-lived client
+ * across every cron; disconnecting here would break every OTHER cron tick).
+ * The CLI entrypoint below (`main`, guarded by `require.main === module`)
+ * is unaffected — it still parses argv/env and disconnects on exit, exactly
+ * as before.
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
-import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
-import { recoverFreshThumbnailUrl } from "@/lib/inspiration/heal-thumbnail";
+import {
+  mirrorThumbnailToStorage,
+  isPersistableMediaUrl,
+} from "@/lib/inspiration/thumbnail-mirror";
+import {
+  recoverFreshThumbnailUrl,
+  classifyInstagramRecoveryAttempt,
+  classifyTikTokRecoveryAttempt,
+  type ThumbnailSource,
+  type RecoveryAttemptOutcome,
+} from "@/lib/inspiration/heal-thumbnail";
+import { recordRecoveryAttempt } from "@/lib/inspiration/thumbnail-dead-state";
 import {
   resolveBackfillThumbnail,
   type BackfillCandidateRow,
@@ -81,13 +107,48 @@ function parseArgs(): { limit: number | null; dryRun: boolean } {
   return { limit: Number.isFinite(n) && n > 0 ? n : null, dryRun };
 }
 
-interface Stats {
+export interface Stats {
   scanned: number;
   alreadyDurable: number;
   mirrored: number;
   healedAndMirrored: number;
   needsRescrape: number;
   skippedNoThumbnail: number;
+  /**
+   * CORRUPTION DETECTOR — scanned rows whose STORED `thumbnailUrl` is not a
+   * parseable absolute URL (see {@link isPersistableMediaUrl}).
+   *
+   * Distinct from every other counter here: those describe an EXPIRED source
+   * (a normal, expected condition). This one can only be produced by a bad
+   * WRITE — a misconfigured media env var, or a producer that bypassed the
+   * `*Fields` helpers. It is counted, not acted on, because the existing heal
+   * path already repairs these rows; the point is that a non-zero count is
+   * SHOUTED once per sweep instead of being inferred a week later from a user
+   * screenshot. Costs one `new URL()` per already-loaded row.
+   */
+  malformedUrl: number;
+}
+
+/** Options for {@link runBackfillMirrorThumbnails} — the callable core, used
+ *  both by the CLI entrypoint below and by the worker's scheduled cron. */
+export interface BackfillMirrorThumbnailsOptions {
+  /** Row cap SCANNED PER MODEL. `null`/omitted = unbounded (the CLI's
+   *  historical default) — the cron ALWAYS passes an explicit cap. */
+  limit?: number | null;
+  /** Report what WOULD change without writing to the DB or advancing any
+   *  dead-state confirmation streak. */
+  dryRun?: boolean;
+}
+
+export interface BackfillMirrorThumbnailsSummary {
+  trend: Stats;
+  creator: Stats;
+  example: Stats;
+  totalRepaired: number;
+  totalNeedsRescrape: number;
+  /** Sum of {@link Stats.malformedUrl} across all three models. Non-zero means
+   *  a WRITE-path bug corrupted rows — see the loud log in the summary. */
+  totalMalformedUrl: number;
 }
 
 function emptyStats(): Stats {
@@ -98,6 +159,41 @@ function emptyStats(): Stats {
     healedAndMirrored: 0,
     needsRescrape: 0,
     skippedNoThumbnail: 0,
+    malformedUrl: 0,
+  };
+}
+
+/**
+ * Attempt recovery for one row AND classify the outcome for dead-state
+ * tracking, in exactly ONE provider call — reused as `resolveBackfillThumbnail`'s
+ * `recoverFreshUrl` dependency so the existing lazy "only heal when the
+ * direct mirror fails" control flow is completely unchanged. The
+ * classification is captured via `onClassified` (a side-channel callback)
+ * rather than returned directly, because `resolveBackfillThumbnail`'s
+ * `recoverFreshUrl` contract is `(platform, postUrl) => Promise<string|null>`
+ * — unchanged so its own well-tested decision logic never has to move.
+ *
+ * Instagram and TikTok are the only platforms with a defined confirmed-dead
+ * signal (see heal-thumbnail.ts); YouTube (deterministic reconstruction, no
+ * provider call) and any other platform fall through to the ORIGINAL
+ * `recoverFreshThumbnailUrl` unchanged, with no dead-state classification —
+ * `onClassified` is simply never invoked for those.
+ */
+function makeClassifyingRecoverFreshUrl(
+  onClassified: (outcome: RecoveryAttemptOutcome) => void,
+): (platform: string, postUrl: string | null | undefined) => Promise<string | null> {
+  return async (platform, postUrl) => {
+    if (!postUrl) return null;
+    let outcome: RecoveryAttemptOutcome;
+    if (platform === "INSTAGRAM") {
+      outcome = await classifyInstagramRecoveryAttempt(postUrl);
+    } else if (platform === "TIKTOK") {
+      outcome = await classifyTikTokRecoveryAttempt(postUrl);
+    } else {
+      return recoverFreshThumbnailUrl(platform, postUrl);
+    }
+    onClassified(outcome);
+    return outcome.kind === "healed" ? outcome.url : null;
   };
 }
 
@@ -110,12 +206,16 @@ function emptyStats(): Stats {
 async function backfillModel(
   label: string,
   keyPrefix: string,
+  source: ThumbnailSource,
   limit: number | null,
   dryRun: boolean,
   loadPage: (
     cursor: string | undefined,
     take: number,
   ) => Promise<Array<{ id: string } & BackfillCandidateRow>>,
+  // Only ever invoked with a CONFIRMED-durable url (resolveBackfillThumbnail
+  // returns a finalUrl only on a `durable` mirror), so every implementation
+  // stamps `thumbnailMirroredAt` unconditionally.
   update: (id: string, thumbnailUrl: string) => Promise<void>,
 ): Promise<Stats> {
   const stats = emptyStats();
@@ -140,10 +240,25 @@ async function backfillModel(
         const i = next++;
         if (i >= rows.length) return;
         const row = rows[i];
+        // CORRUPTION DETECTOR (see Stats.malformedUrl). Runs BEFORE any
+        // repair so the count reflects what was actually stored when the
+        // sweep found it, not what the sweep left behind.
+        if (row.thumbnailUrl && !isPersistableMediaUrl(row.thumbnailUrl)) {
+          stats.malformedUrl++;
+        }
+        // Captured PER ROW (not hoisted to the whole batch) — the worker
+        // pool runs CONCURRENCY rows in flight, so this must never be shared
+        // state across rows.
+        let classifiedOutcome: RecoveryAttemptOutcome | null = null;
         const result = await resolveBackfillThumbnail(
           row,
           `${keyPrefix}-${row.id}`,
-          { mirror: mirrorThumbnailToStorage, recoverFreshUrl: recoverFreshThumbnailUrl },
+          {
+            mirror: mirrorThumbnailToStorage,
+            recoverFreshUrl: makeClassifyingRecoverFreshUrl((outcome) => {
+              classifiedOutcome = outcome;
+            }),
+          },
         );
         switch (result.outcome) {
           case "already-durable":
@@ -164,6 +279,11 @@ async function backfillModel(
             }
             break;
         }
+        // Dead-state bookkeeping — best-effort, never blocks the batch loop.
+        // Skipped entirely in --dry-run so a dry run never mutates anything.
+        if (!dryRun && classifiedOutcome) {
+          await recordRecoveryAttempt(row.id, source, classifiedOutcome);
+        }
       }
     }
     await Promise.all(
@@ -180,8 +300,17 @@ async function backfillModel(
   return stats;
 }
 
-async function main(): Promise<void> {
-  const { limit, dryRun } = parseArgs();
+/**
+ * Callable core — no argv/env parsing, no prisma.$disconnect(). Shared by
+ * the CLI entrypoint (`main` below) and the worker's scheduled housekeeping
+ * cron (worker/index.ts), which imports this directly. See the module
+ * docstring for why the two callers need different lifecycles.
+ */
+export async function runBackfillMirrorThumbnails(
+  options: BackfillMirrorThumbnailsOptions = {},
+): Promise<BackfillMirrorThumbnailsSummary> {
+  const limit = options.limit ?? null;
+  const dryRun = options.dryRun ?? false;
   console.log(
     `[backfill-mirror-thumbnails] Starting${limit !== null ? ` (limit ${limit} rows per model)` : ""}${dryRun ? " — DRY RUN" : ""}…`,
   );
@@ -189,6 +318,7 @@ async function main(): Promise<void> {
   const trendStats = await backfillModel(
     "TrendVideo",
     "trend-backfill",
+    "TREND_VIDEO",
     limit,
     dryRun,
     (cursor, take) =>
@@ -206,12 +336,13 @@ async function main(): Promise<void> {
         select: { id: true, thumbnailUrl: true, postUrl: true, platform: true },
       }),
     (id, thumbnailUrl) =>
-      prisma.trendVideo.update({ where: { id }, data: { thumbnailUrl } }).then(() => {}),
+      prisma.trendVideo.update({ where: { id }, data: { thumbnailUrl, thumbnailMirroredAt: new Date() } }).then(() => {}),
   );
 
   const creatorStats = await backfillModel(
     "PublicCreatorVideo",
     "creator-backfill",
+    "PUBLIC_CREATOR_VIDEO",
     limit,
     dryRun,
     async (cursor, take) => {
@@ -242,13 +373,14 @@ async function main(): Promise<void> {
     },
     (id, thumbnailUrl) =>
       prisma.publicCreatorVideo
-        .update({ where: { id }, data: { thumbnailUrl } })
+        .update({ where: { id }, data: { thumbnailUrl, thumbnailMirroredAt: new Date() } })
         .then(() => {}),
   );
 
   const exampleStats = await backfillModel(
     "TrendingFormatExampleVideo",
     "example-backfill",
+    "TRENDING_FORMAT_EXAMPLE",
     limit,
     dryRun,
     (cursor, take) =>
@@ -267,7 +399,7 @@ async function main(): Promise<void> {
       }),
     (id, thumbnailUrl) =>
       prisma.trendingFormatExampleVideo
-        .update({ where: { id }, data: { thumbnailUrl } })
+        .update({ where: { id }, data: { thumbnailUrl, thumbnailMirroredAt: new Date() } })
         .then(() => {}),
   );
 
@@ -280,7 +412,28 @@ async function main(): Promise<void> {
     console.log(
       `[backfill-mirror-thumbnails] ${label}: scanned=${s.scanned} mirrored=${s.mirrored} ` +
         `healed+mirrored=${s.healedAndMirrored} already-durable=${s.alreadyDurable} ` +
-        `needs-rescrape=${s.needsRescrape} no-thumbnail=${s.skippedNoThumbnail}`,
+        `needs-rescrape=${s.needsRescrape} no-thumbnail=${s.skippedNoThumbnail} ` +
+        `malformed-url=${s.malformedUrl}`,
+    );
+  }
+  const totalMalformedUrl =
+    trendStats.malformedUrl + creatorStats.malformedUrl + exampleStats.malformedUrl;
+  if (totalMalformedUrl > 0) {
+    // LOUD, and console.ERROR — this is the detector that would have caught
+    // the 2026-07-18 `MEDIA_CDN_URL=[SENSITIVE]` corruption within one 6h
+    // cron tick instead of one week of user screenshots. Every other counter
+    // above describes an expired SOURCE (routine); this one can only come
+    // from a bad WRITE.
+    console.error(
+      `[backfill-mirror-thumbnails] MALFORMED-URL ALERT: ${totalMalformedUrl} scanned ` +
+        `row(s) store a thumbnailUrl that is NOT a parseable absolute URL ` +
+        `(TrendVideo=${trendStats.malformedUrl} ` +
+        `PublicCreatorVideo=${creatorStats.malformedUrl} ` +
+        `TrendingFormatExampleVideo=${exampleStats.malformedUrl}). ` +
+        `This is a WRITE-PATH bug, not an expired CDN signature — the usual cause ` +
+        `is a misconfigured media env var (MEDIA_CDN_URL) on a producer service, ` +
+        `or a producer bypassing thumbnailMirrorFields(). Check the scraper/worker ` +
+        `env NOW; every row written while it is wrong is corrupt.`,
     );
   }
   const totalRepaired =
@@ -297,11 +450,32 @@ async function main(): Promise<void> {
       `${totalRepaired} thumbnail(s) durable; ${totalNeedsRescrape} row(s) still need a fresh scrape ` +
       `(no postUrl to heal from, or heal itself failed — the daily sync will catch these naturally).`,
   );
+
+  return {
+    trend: trendStats,
+    creator: creatorStats,
+    example: exampleStats,
+    totalRepaired,
+    totalNeedsRescrape,
+    totalMalformedUrl,
+  };
 }
 
-main()
-  .catch((err) => {
-    console.error("[backfill-mirror-thumbnails] FATAL:", err);
-    process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+/** CLI entrypoint — parses argv/env, delegates to the callable core, and
+ *  disconnects prisma on the way out (this process exits after one run). */
+async function main(): Promise<void> {
+  const { limit, dryRun } = parseArgs();
+  await runBackfillMirrorThumbnails({ limit, dryRun });
+}
+
+// Guarded so importing this module (e.g. the worker's cron, or a future
+// test exercising the exported core) never triggers a live CLI run — see
+// scripts/cleanup-abandoned-shells.ts for the same convention.
+if (require.main === module) {
+  main()
+    .catch((err) => {
+      console.error("[backfill-mirror-thumbnails] FATAL:", err);
+      process.exit(1);
+    })
+    .finally(() => prisma.$disconnect());
+}

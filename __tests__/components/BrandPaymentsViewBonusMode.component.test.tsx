@@ -14,11 +14,14 @@
  *   1. settings fetch FAILS  -> form renders with REPLACE selected (not ADD).
  *   2. settings fetch OK but omits viewBonusMode -> fallback is REPLACE.
  *
- * Since the bonus-type exclusivity work (view bonuses XOR CPM), the View
- * Bonus Mode radios only render once the "View bonuses" lane is selected —
- * each test clicks that lane button first. The pinned property is unchanged:
- * the UNDERLYING viewBonusMode state must seed as REPLACE (the save body
- * always sends it, whatever lane is chosen).
+ * The View Bonus Mode radios only render once the "View bonuses" lane is
+ * selected, so each test opens that lane first. Since the pay-structure
+ * unification the page renders the shared PayStructureForm, which SEEDS that
+ * lane ON when nothing else is configured (the older exclusivity UI seeded it
+ * off and always needed a click) — so the helper toggles only when the lane is
+ * off. The pinned property is unchanged: the UNDERLYING viewBonusMode state
+ * must seed as REPLACE (the save body always sends it, whatever lane is
+ * chosen), and all three assertions below are byte-identical to before.
  *
  * They are deterministic: all network access is stubbed, no DB/Redis.
  */
@@ -64,15 +67,18 @@ function renderPage() {
 }
 
 /**
- * The View Bonus Mode radios are hidden until the "View bonuses" bonus-type
- * lane is selected (exclusivity UI). Wait for the settings form, select the
- * lane, and return the two radios.
+ * The View Bonus Mode radios are hidden until the "View bonuses" lane is
+ * selected. Wait for the settings form, ensure the lane is ON (the shared
+ * PayStructureForm may already have seeded it that way — clicking then would
+ * turn it OFF and hide the radios), and return the two radios.
  */
 async function openViewBonusLane() {
   const laneButton = await screen.findByRole('button', {
     name: /^view bonuses$/i,
   });
-  fireEvent.click(laneButton);
+  if (laneButton.getAttribute('aria-pressed') !== 'true') {
+    fireEvent.click(laneButton);
+  }
   const replaceRadio = (await screen.findByRole('radio', {
     name: /replace base pay/i,
   })) as HTMLInputElement;

@@ -67,12 +67,14 @@ beforeEach(() => {
 });
 
 describe("vaWarmupReminderJobId", () => {
-  it("uses ultra-va-warmup-pre/post:{postId}", () => {
+  // Separator is `-`, never `:` — BullMQ >= 5.58.7 rejects a custom jobId whose
+  // colon count is anything but 0 or exactly 2. See lib/queue.ts.
+  it("uses ultra-va-warmup-{kind}-{postId}, colon-free", () => {
     expect(vaWarmupReminderJobId("post-1", "pre")).toBe(
-      "ultra-va-warmup-pre:post-1",
+      "ultra-va-warmup-pre-post-1",
     );
     expect(vaWarmupReminderJobId("post-1", "post")).toBe(
-      "ultra-va-warmup-post:post-1",
+      "ultra-va-warmup-post-post-1",
     );
   });
 });
@@ -86,7 +88,7 @@ describe("enqueueVaWarmupReminder", () => {
     expect(vaWarmupReminderQueueAdd).toHaveBeenCalledWith(
       "va-warmup-reminder",
       { scheduledPostId: "post-9", kind: "pre" },
-      { delay: 15 * 60_000, jobId: "ultra-va-warmup-pre:post-9" },
+      { delay: 15 * 60_000, jobId: "ultra-va-warmup-pre-post-9" },
     );
   });
 
@@ -160,7 +162,7 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
       { scheduledPostId: "post-1", kind: "pre" },
       {
         delay: scheduledAt.getTime() - now - 10 * 60_000,
-        jobId: "ultra-va-warmup-pre:post-1",
+        jobId: "ultra-va-warmup-pre-post-1",
       },
     );
   });
@@ -197,7 +199,7 @@ describe("scheduleVaWarmupRemindersForUltraPost", () => {
       { scheduledPostId: "post-1", kind: "pre" },
       {
         delay: scheduledAt.getTime() - now - 10 * 60_000,
-        jobId: "ultra-va-warmup-pre:post-1",
+        jobId: "ultra-va-warmup-pre-post-1",
       },
     );
     // The explicit lead is used verbatim — SiteSettings is never consulted.
@@ -232,7 +234,7 @@ describe("enqueueVaPostWarmupReminderAfterPublish — fires near the window STAR
     expect(vaWarmupReminderQueueAdd).toHaveBeenCalledWith(
       "va-warmup-reminder",
       { scheduledPostId: "post-1", kind: "post" },
-      { delay: SETTLE_MS, jobId: "ultra-va-warmup-post:post-1" },
+      { delay: SETTLE_MS, jobId: "ultra-va-warmup-post-post-1" },
     );
     // The SiteSettings desync source is never even consulted for the delay.
     expect(siteSettingsFindUnique).not.toHaveBeenCalled();
@@ -300,10 +302,10 @@ describe("cancelVaWarmupReminderJobs", () => {
     vaWarmupReminderQueueGetJob.mockResolvedValue({ remove });
     await cancelVaWarmupReminderJobs("post-1");
     expect(vaWarmupReminderQueueGetJob).toHaveBeenCalledWith(
-      "ultra-va-warmup-pre:post-1",
+      "ultra-va-warmup-pre-post-1",
     );
     expect(vaWarmupReminderQueueGetJob).toHaveBeenCalledWith(
-      "ultra-va-warmup-post:post-1",
+      "ultra-va-warmup-post-post-1",
     );
     expect(remove).toHaveBeenCalledTimes(2);
   });

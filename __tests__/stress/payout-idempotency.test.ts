@@ -111,6 +111,13 @@ vi.mock("@/lib/prisma", () => {
     user: {
       findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
     },
+    // Consumed by the PayPal emergency stop (getPayPalAllSendsEnabled). Kept at
+    // its schema default (true, sends allowed) — this suite is about atomic-claim
+    // idempotency, not the kill switch's own gating behaviour (covered in
+    // app/api/brand/payments/[id]/payout/paypal/__tests__/route.kill-switch.test.ts).
+    siteSettings: {
+      findUnique: vi.fn(async () => ({ id: "default", paypalAllSendsEnabled: true })),
+    },
     // The settle claim now runs inside prisma.$transaction (under the campaign
     // boundary lock). Pass the SAME store-backed client as the tx so the atomic
     // conditional updateMany is unchanged — the interleaving semantics this
@@ -175,6 +182,25 @@ vi.mock("@/lib/payout/paypal-payouts", () => ({
     };
   }),
 }));
+
+// The manual PayPal route now consults the payout launch gate BEFORE doing any
+// work. Run the REAL gate (lib/payout/launch-gate.ts) and mock only the
+// SiteSettings read it depends on — an EMPTY allowlist, which is production's
+// actual configuration and allows every brand. This suite is about the atomic
+// claim and provider-call idempotency DOWNSTREAM of the gate; the gate's own
+// allow/refuse behaviour is covered against the real policy in
+// app/api/brand/payments/[id]/payout/paypal/__tests__/route.test.ts.
+const mockGetPayoutLaunchAllowlist = vi.hoisted(() =>
+  vi.fn(async (..._a: unknown[]) => [] as string[]),
+);
+vi.mock("@/lib/site-settings", async () => {
+  const actual =
+    await vi.importActual<typeof import("@/lib/site-settings")>("@/lib/site-settings");
+  return {
+    ...actual,
+    getPayoutLaunchAllowlist: (...a: unknown[]) => mockGetPayoutLaunchAllowlist(...a),
+  };
+});
 
 // ─── Imports AFTER mocks ────────────────────────────────────────────────────
 const paypalRoute = await import(

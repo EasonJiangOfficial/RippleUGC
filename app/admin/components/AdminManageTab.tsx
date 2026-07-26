@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
+import { AffiliationTag } from "@/components/ui/AffiliationTag";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { Users, Building2, Users2, Trash2, Loader2, LogIn, RotateCcw } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
@@ -201,30 +202,32 @@ export default function AdminManageTab({
                   </span>
                   {/* Affiliation badges — derived from org memberships/team
                       seats, NOT a stored account type. An account can hold
-                      several at once (community leader + brand creator). */}
+                      several at once (community leader + brand creator).
+                      Rendered through the shared AffiliationTag chip, which
+                      the consolidated creators hub reuses for creator tags. */}
                   {u.communities.length > 0 && (
-                    <span
-                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-blue-700/15 text-blue-700 dark:text-blue-300"
+                    <AffiliationTag
+                      tone="deep"
                       title={`Community: ${u.communities.join(", ")}`}
                     >
                       Community
-                    </span>
+                    </AffiliationTag>
                   )}
                   {u.brands.length > 0 && (
-                    <span
-                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-blue-500/15 text-blue-600 dark:text-blue-300"
+                    <AffiliationTag
+                      tone="accent"
                       title={`Brand: ${u.brands.join(", ")}`}
                     >
                       Brand
-                    </span>
+                    </AffiliationTag>
                   )}
                   {u.staff.length > 0 && (
-                    <span
-                      className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                    <AffiliationTag
+                      tone="warn"
                       title={`Staff (team seat) at: ${u.staff.join(", ")}`}
                     >
                       Staff
-                    </span>
+                    </AffiliationTag>
                   )}
                 </span>
                 <span className="text-xs text-themed-dim">{u.email}</span>

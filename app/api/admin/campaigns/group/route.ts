@@ -62,9 +62,10 @@
  *     (a standalone target has no brand to join — mirrors
  *     lib/campaign/join-campaign.ts's `if (master.brandId)`).
  *
- * Post-tx, best-effort, brand-linked targets ONLY (mirrors absorb): per
- * RE-POINTED creator, syncBrandInspirationForCreator + (if the target has a
- * niche) stampCreatorNicheFromCampaign.
+ * Post-tx, best-effort, per RE-POINTED creator (mirrors absorb, which mirrors
+ * join-campaign.ts): syncBrandInspirationForCreator for a brand-linked target
+ * / syncGroupInspirationForCreator(target.id) for a standalone one, plus (if
+ * the target has a niche) stampCreatorNicheFromCampaign on BOTH shapes.
  *
  * Response is backward-compatible: { masterId, grouped, renamed,
  * archivedEmpty, skipped, keptName }. The existing new-master flow (no
@@ -361,20 +362,28 @@ export async function POST(req: NextRequest) {
       return { grouped, renamed, archivedEmpty, skipped, keptName, linked };
     });
 
-    // Post-tx side effects, best-effort, BRAND-LINKED TARGETS ONLY (mirrors
-    // absorb — a standalone target has no brand-inspiration relationship to
-    // sync). Per RE-POINTED creator: instant mutual inspiration (no lifecycle
-    // hook fires on a brandId write) + fill-if-null niche stamp.
-    if (targetBrandId) {
-      for (const l of result.linked) {
+    // Post-tx side effects, best-effort, per RE-POINTED creator (mirrors
+    // absorb, which mirrors join-campaign.ts's canonical lifecycle): instant
+    // inspiration sync (no lifecycle hook fires on a brandId/masterCampaignId
+    // write) + fill-if-null niche stamp. The inspiration sync branches on the
+    // TARGET SHAPE — brand-wide for a brand-linked target, GROUP-scoped over
+    // the master's members for a standalone one — and the niche stamp runs on
+    // BOTH, because it is shape-independent and, unlike group inspiration
+    // (reconciled nightly), has no reconcile job of its own.
+    for (const l of result.linked) {
+      if (targetBrandId) {
         await syncBrandInspirationForCreator(targetBrandId, l.ownerId).catch((e) =>
           console.error("[campaigns/group] inspiration sync failed:", e),
         );
-        if (target.nicheId) {
-          await stampCreatorNicheFromCampaign(l.campaignId, l.ownerId).catch((e) =>
-            console.error("[campaigns/group] niche stamp failed:", e),
-          );
-        }
+      } else {
+        await syncGroupInspirationForCreator(target.id, l.ownerId).catch((e) =>
+          console.error("[campaigns/group] group inspiration sync failed:", e),
+        );
+      }
+      if (target.nicheId) {
+        await stampCreatorNicheFromCampaign(l.campaignId, l.ownerId).catch((e) =>
+          console.error("[campaigns/group] niche stamp failed:", e),
+        );
       }
     }
 

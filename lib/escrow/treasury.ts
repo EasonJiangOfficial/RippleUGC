@@ -18,6 +18,10 @@
 import { getStripe } from "@/lib/stripe";
 import { wiseGetBalances, sumAvailableBalance } from "@/lib/payout/wise-client";
 import {
+  paypalGetBalances,
+  selectAvailableBalanceCents,
+} from "@/lib/payout/paypal-client";
+import {
   getPlatformWiseCredentials,
   getPlatformPayPalCredentials,
   getPlatformPayPalMode,
@@ -33,10 +37,12 @@ export type PhysicalBalanceCheck =
        *   crash").
        * SHORT — credentials are fine, the balance was read successfully,
        *   and it is less than the leg's required total.
-       * UNVERIFIABLE — credentials are configured but no reliable way to
-       *   read the real-time balance exists (see the PayPal doc comment
-       *   below). Treated identically to SHORT by the router: fail closed,
-       *   never guess.
+       * UNVERIFIABLE — credentials are configured and accepted, but the
+       *   provider gives this app no permission to read the real-time
+       *   balance (PayPal: the REST app lacks the Transaction Search
+       *   feature — see the PayPal doc comment below). STRUCTURAL, not
+       *   transient: retrying never helps until an admin grants it. Treated
+       *   identically to SHORT by the router: fail closed, never guess.
        * PROVIDER_ERROR — credentials are configured but the live balance
        *   call itself failed (network/auth/parse). Also fail closed.
        */
@@ -138,21 +144,38 @@ export async function checkPlatformWiseBalance(
 }
 
 /**
- * PayPal — DELIBERATELY always UNVERIFIABLE when configured.
+ * Ripple's own PayPal platform balance, read via PayPal's Transaction Search
+ * (Reporting) API — `GET /v1/reporting/balances`, wrapped in the SAME
+ * provider-agnostic low-level client (`lib/payout/paypal-client.ts`) the
+ * brand-scoped PayPal paths use; only the CREDENTIALS differ (platform env
+ * vars, not a brand's `PaymentIntegration` row), exactly like the Wise
+ * sibling above.
  *
- * No reusable "read our PayPal balance" call exists anywhere in this
- * codebase (see lib/payout/platform-credentials.ts's file header: PayPal's
- * Reporting API balance endpoint needs scopes/approval this app has never
- * obtained). Inventing a new, never-exercised provider integration here —
- * whose failure mode against a real PayPal account is unknown — is exactly
- * the kind of unverified assumption a HIGH-RISK money router must not make.
+ * Supersedes the always-UNVERIFIABLE stub this function used to be. That stub
+ * made the router HOLD the PayPal leg with a CRITICAL alert on EVERY tick, so
+ * the escrow PayPal rail could never pay anyone at all. Everything about
+ * failing CLOSED is preserved — network error, bad credentials, missing
+ * permission, malformed payload and unparseable amounts all still return the
+ * not-ok shape and still HOLD the leg. The one and only new outcome is
+ * `ok: true` after a balance was ACTUALLY read.
  *
- * Router policy: UNVERIFIABLE is treated identically to a confirmed SHORT
- * balance — the PayPal leg HOLDS with a CRITICAL alert rather than ever
- * guessing "probably fine" and sending money. This is a documented, honest
- * v1 scope gap (flagged in the PR description) for a follow-up unit to
- * close once real balance-read scopes are granted to the platform PayPal
- * app.
+ * UNVERIFIABLE is retained for precisely the case it was coined for, now
+ * detected instead of assumed: the platform REST app authenticates fine but
+ * PayPal refuses the balance read for want of the Transaction Search feature.
+ * That is "credentials configured, no reliable way to read the balance" — a
+ * standing config gap an admin must close in the PayPal dashboard, not a
+ * transient provider error, so it keeps its own distinct reason rather than
+ * hiding inside PROVIDER_ERROR.
+ *
+ * Environment: `paypalGetBalances` resolves its host through
+ * `getPayPalBaseUrl`, so the existing double gate still holds — PayPal's LIVE
+ * API is contacted only when `PLATFORM_PAYPAL_MODE` AND the app-wide
+ * `PAYMENT_MODE` BOTH say live. This is a READ-ONLY endpoint; it cannot move
+ * money in either environment.
+ *
+ * Latency: called inside `withTreasuryCheckLock`, so it is bounded — two
+ * sequential calls (OAuth token, then balances), each capped by the same
+ * `REQUEST_TIMEOUT_MS` the Wise sibling uses, with no retry loop.
  */
 export async function checkPlatformPayPalBalance(
   requiredCents: number,
@@ -169,7 +192,58 @@ export async function checkPlatformPayPalBalance(
   if (!creds.configured) {
     return { ok: false, reason: "NOT_CONFIGURED", availableCents: null };
   }
-  return { ok: false, reason: "UNVERIFIABLE", availableCents: null };
+  try {
+    const result = await paypalGetBalances(
+      creds.value.clientId,
+      creds.value.clientSecret,
+      creds.value.mode === "live",
+    );
+    if (!result.ok) {
+      return {
+        ok: false,
+        reason: result.kind === "PERMISSION" ? "UNVERIFIABLE" : "PROVIDER_ERROR",
+        availableCents: null,
+        error: result.error,
+      };
+    }
+
+    // Escrow is USD-only (spec §5) — PayPal reports one row per currency held,
+    // so the USD row is selected explicitly. An unreadable USD amount is a
+    // failure, never a zero.
+    const usd = selectAvailableBalanceCents(result.balances, "USD");
+    if (!usd.ok) {
+      return {
+        ok: false,
+        reason: "PROVIDER_ERROR",
+        availableCents: null,
+        error: usd.error,
+      };
+    }
+
+    const { availableCents } = usd;
+    if (availableCents < requiredCents) {
+      return {
+        ok: false,
+        reason: "SHORT",
+        availableCents,
+        // Both are honest SHORTs, but "holds no USD balance at all" almost
+        // always means this rail was never funded, not that it ran low — worth
+        // saying out loud in the CRITICAL alert rather than leaving an
+        // operator to infer it from a bare 0.
+        ...(usd.found
+          ? {}
+          : { error: "Ripple's PayPal account holds no USD balance" }),
+      };
+    }
+    return { ok: true, availableCents };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      reason: "PROVIDER_ERROR",
+      availableCents: null,
+      error: err instanceof Error ? err.message : "Unknown PayPal balance error",
+    };
+  }
 }
 
 // ─── Live-mode parity guard (H11/M16) ─────────────────────────────────────

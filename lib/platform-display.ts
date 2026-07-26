@@ -216,6 +216,51 @@ export function getPlatformProfileUrl(
   return null;
 }
 
+/**
+ * Two-letter badge label for a stored platform — IG / TT / YT / FB.
+ *
+ * Exists because the admin creator list derived its badge with a BINARY
+ * `platform === "INSTAGRAM" ? "IG" : "TT"`, which silently labelled every
+ * YouTube AND Facebook row "TT". Admins then clicked refresh on what looked
+ * like a TikTok creator and got back "YouTube scraping is not yet
+ * implemented…" (the 501 from PATCH /api/admin/inspiration) — the row's
+ * stored platform was correct all along, the BADGE was lying. Same bug class
+ * this module's header calls out for post URLs and styling: a
+ * YouTube/Facebook row must never fall through to the TikTok branch.
+ *
+ * Unknown/unsupported values fall back to "?" rather than to any real
+ * platform's label — an unrecognized value must look unrecognized, never
+ * masquerade as TikTok.
+ */
+export function platformShortLabel(platform: string): string {
+  switch (platform.toUpperCase()) {
+    case "INSTAGRAM":
+      return "IG";
+    case "TIKTOK":
+      return "TT";
+    case "YOUTUBE":
+      return "YT";
+    case "FACEBOOK":
+      return "FB";
+    default:
+      return "?";
+  }
+}
+
+/**
+ * Platforms the Railway scrape worker can actually fetch videos for.
+ * INSTAGRAM (looter2) and TIKTOK (tiktok-api23) have per-account scrapers;
+ * YOUTUBE hits the explicit skip in lib/scrape/refresh-public-creator.ts and
+ * app/api/admin/inspiration's 501, FACEBOOK hits the `unsupported-platform:`
+ * fallback. Surfaces that offer a per-creator refresh consult this so the
+ * affordance matches reality instead of promising a refresh that always
+ * fails.
+ */
+export function isScrapablePlatform(platform: string): boolean {
+  const p = platform.toUpperCase();
+  return p === "INSTAGRAM" || p === "TIKTOK";
+}
+
 /** Per-platform icon tint + badge background, generic across all 3 platforms. */
 export interface PlatformStyle {
   iconClass: string;

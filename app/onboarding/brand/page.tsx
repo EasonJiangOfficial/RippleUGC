@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { driver, type Driver } from "driver.js";
+import { driver, type Driver, type Side, type Alignment } from "driver.js";
 import "driver.js/dist/driver.css";
 import "@/app/tutorial.css";
 import { motion, AnimatePresence } from "framer-motion";
@@ -237,8 +237,13 @@ interface BrandDriveStep {
   popover: {
     title: string;
     description: string;
-    side: "over" | "bottom" | "top" | "left" | "right";
-    align: "start" | "center" | "end";
+    // driver.js 1.8 dropped "over" from `Side` — centering for steps with no
+    // `element` is now automatic (driven by the dummy-element fallback
+    // internally), not by an explicit popover.side value. See the intro
+    // step of each phase below, which previously passed side: "over" and
+    // has no `element`.
+    side?: Side;
+    align: Alignment;
   };
 }
 
@@ -255,7 +260,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           popover: {
             title: "Welcome to your Brand Dashboard!",
             description: progressHtml("This is your command center: track creators, views, spending, and payments at a glance. We've populated it with demo data so you can see how everything works."),
-            side: "over",
             align: "center",
           },
         },
@@ -303,7 +307,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           popover: {
             title: "Your Creators",
             description: progressHtml("Manage every creator in your UGC program from one place. Track their performance, see how much you've paid, and invite new creators."),
-            side: "over",
             align: "center",
           },
         },
@@ -342,7 +345,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           popover: {
             title: "Deep-dive Creator Analytics",
             description: progressHtml("The full creator profile: identity, payout method, 90-day view trend, platform split, monthly earnings, post frequency, and top videos."),
-            side: "over",
             align: "center",
           },
         },
@@ -381,7 +383,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           popover: {
             title: "Creator Payments",
             description: progressHtml("Manage pay cycles and creator payouts from one dashboard: PayPal, Wise, wire, and manual. Everything your finance team needs in one spot."),
-            side: "over",
             align: "center",
           },
         },
@@ -438,7 +439,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           popover: {
             title: "Team",
             description: progressHtml("Invite teammates to help manage campaigns, approve content, and run pay cycles."),
-            side: "over",
             align: "center",
           },
         },
@@ -468,7 +468,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
           popover: {
             title: "Brand Settings",
             description: progressHtml("Final stop. This is where you fine-tune your brand identity: profile, logo, colors, and program defaults."),
-            side: "over",
             align: "center",
           },
         },

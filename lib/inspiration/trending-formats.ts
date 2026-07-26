@@ -118,6 +118,11 @@ interface FormatRecord {
     fetchStatus: string;
     fetchError: string | null;
     updatedAt: Date;
+    /** NULL = alive. Set only after confirmed-dead recovery attempts agree
+     *  the post is gone — see lib/inspiration/thumbnail-dead-state.ts. A row
+     *  can ingest fine (fetchStatus="OK") and still die LATER, which
+     *  fetchStatus alone can never reflect. */
+    thumbnailDeadAt: Date | null;
   }>;
 }
 
@@ -249,9 +254,16 @@ export async function listTrendingFormatsForAdmin(): Promise<
 /**
  * List published trending formats for the public Inspiration page, optionally
  * filtered by niche (matches CURRENT or EXPERIMENTAL tags). Only example
- * videos with fetchStatus === "OK" AND a non-empty thumbnail are returned —
- * a fetch can succeed yet yield a null thumbnail (yt-dlp/oEmbed extracted no
- * image), which would otherwise render as a broken empty placeholder card.
+ * videos with fetchStatus === "OK" AND a non-empty thumbnail AND no
+ * confirmed-dead marker are returned:
+ *   - a fetch can succeed yet yield a null thumbnail (yt-dlp/oEmbed extracted
+ *     no image), which would otherwise render as a broken empty placeholder
+ *     card.
+ *   - fetchStatus only reflects the row's ORIGINAL ingestion outcome — a row
+ *     that ingested fine weeks ago can still have its source post vanish
+ *     later, which fetchStatus can never reflect. thumbnailDeadAt (see
+ *     lib/inspiration/thumbnail-dead-state.ts) is the ongoing-liveness
+ *     signal fetchStatus was never meant to be.
  */
 export async function listPublishedTrendingFormats(
   nicheId?: string,
@@ -273,13 +285,20 @@ export async function listPublishedTrendingFormats(
     // no longer produced (see ALLOW_SINGLE_VIDEO_VIRAL_FORMATS in
     // format-discovery.ts); this also hides any already in the DB.
     .filter((f) => f.clusterMemberCount === null || f.clusterMemberCount >= 2)
-    .map(toFormatView)
     .map((f) => ({
       ...f,
+      // Filter the RAW rows (which carry thumbnailDeadAt) BEFORE toFormatView
+      // maps them to the public view shape below — TrendingFormatExampleVideoView
+      // itself stays unchanged (admin-facing callers of toFormatView never
+      // need this filter).
       exampleVideos: f.exampleVideos.filter(
-        (v) => v.fetchStatus === "OK" && Boolean(v.thumbnailUrl?.trim()),
+        (v) =>
+          v.fetchStatus === "OK" &&
+          Boolean(v.thumbnailUrl?.trim()) &&
+          v.thumbnailDeadAt === null,
       ),
-    }));
+    }))
+    .map(toFormatView);
 }
 
 // ─── Write ──────────────────────────────────────────────────────────────────

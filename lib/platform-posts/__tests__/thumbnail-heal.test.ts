@@ -22,6 +22,15 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { platformPost: { update: postUpdate } },
 }));
 
+const { mirrorBytesMock } = vi.hoisted(() => ({ mirrorBytesMock: vi.fn() }));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Stub ONLY the S3-touching calls; keep the pure helpers real.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return { ...actual, mirrorThumbnailBytes: mirrorBytesMock };
+});
+
 const decryptMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/encrypt", () => ({
   decrypt: (...args: unknown[]) => decryptMock(...args),
@@ -65,6 +74,10 @@ function tiktokPost(overrides: Partial<HealablePost> = {}): HealablePost {
 beforeEach(() => {
   vi.clearAllMocks();
   __resetThumbnailHealStateForTests();
+  // Default: the durable byte-mirror fails, so the pre-existing cases below
+  // assert ONLY the ephemeral first write. The durable-upgrade suite at the
+  // bottom opts into a successful mirror explicitly.
+  mirrorBytesMock.mockResolvedValue(null);
   decryptMock.mockImplementation(() => {
     throw new Error("not decryptable");
   });
@@ -111,7 +124,10 @@ describe("TikTok refresh (expired stored URL)", () => {
     expect(postUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "pp-1" },
-        data: { mediaUrl: FRESH_URL },
+        // `thumbnailMirroredAt: null` is the TRUTH at this instant: the fresh
+        // url is still an EPHEMERAL platform CDN url. The durable mirror
+        // lands in a second write, below.
+        data: { mediaUrl: FRESH_URL, thumbnailMirroredAt: null },
       }),
     );
   });
@@ -191,6 +207,7 @@ describe("Instagram refresh", () => {
       expect.objectContaining({
         data: {
           mediaUrl: FRESH_URL,
+          thumbnailMirroredAt: null,
           permalinkUrl: "https://www.instagram.com/reel/DAbCd123xYz/",
         },
       }),
@@ -255,7 +272,10 @@ describe("YouTube refresh", () => {
     expect(axiosGet).toHaveBeenCalledTimes(2); // stored + bytes, NO oEmbed
     expect(postUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { mediaUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" },
+        data: {
+          mediaUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+          thumbnailMirroredAt: null,
+        },
       }),
     );
   });
@@ -319,6 +339,66 @@ describe("persist is best-effort", () => {
     postUpdate.mockRejectedValueOnce(new Error("db hiccup"));
     axiosGet
       .mockRejectedValueOnce(new Error("expired"))
+      .mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } })
+      .mockResolvedValueOnce(imageResponse());
+
+    const res = await servePlatformPostThumbnail(tiktokPost());
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("durable byte-mirror after a heal (PlatformPost)", () => {
+  const DURABLE =
+    "https://media.rippleugc.com/inspiration/example-videos/pp-1.jpg";
+
+  it("mirrors the bytes it JUST fetched and repoints the row at the durable url", async () => {
+    // Before this, the heal only ever swapped one EXPIRING url for another,
+    // so the same post rotted again on the next signature expiry and needed
+    // healing forever. The mirror reuses the bytes already in hand — it must
+    // NOT trigger a second download.
+    mirrorBytesMock.mockResolvedValue(DURABLE);
+    axiosGet
+      .mockRejectedValueOnce(new Error("403 signature expired")) // stored
+      .mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } }) // oEmbed
+      .mockResolvedValueOnce(imageResponse()); // fresh bytes
+
+    const res = await servePlatformPostThumbnail(tiktokPost());
+
+    expect(res.status).toBe(200);
+    // Exactly 3 upstream calls: stored + oEmbed + bytes. No 4th download.
+    expect(axiosGet).toHaveBeenCalledTimes(3);
+    expect(mirrorBytesMock).toHaveBeenCalledTimes(1);
+    expect(mirrorBytesMock.mock.calls[0][0]).toBe("pp-1");
+
+    // Two writes: the ephemeral improvement, then the durable upgrade.
+    expect(postUpdate).toHaveBeenCalledTimes(2);
+    expect(postUpdate).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: { id: "pp-1" },
+        data: { mediaUrl: DURABLE, thumbnailMirroredAt: expect.any(Date) },
+      }),
+    );
+  });
+
+  it("leaves the row on the fresh ephemeral url when the mirror fails — and never throws", async () => {
+    mirrorBytesMock.mockResolvedValue(null);
+    axiosGet
+      .mockRejectedValueOnce(new Error("403 signature expired"))
+      .mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } })
+      .mockResolvedValueOnce(imageResponse());
+
+    const res = await servePlatformPostThumbnail(tiktokPost());
+
+    expect(res.status).toBe(200); // bytes still served
+    expect(postUpdate).toHaveBeenCalledTimes(1); // no durable upgrade write
+  });
+
+  it("a THROWING mirror still serves the bytes (best-effort, never blocks)", async () => {
+    mirrorBytesMock.mockRejectedValue(new Error("S3 down"));
+    axiosGet
+      .mockRejectedValueOnce(new Error("403 signature expired"))
       .mockResolvedValueOnce({ data: { thumbnail_url: FRESH_URL } })
       .mockResolvedValueOnce(imageResponse());
 

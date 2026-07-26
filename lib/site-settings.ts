@@ -40,6 +40,12 @@ function defaultSiteSettings(): SiteSettings {
     stripeConnectEnabled: true,
     wiseAutoBatchEnabled: false,
     wiseAllSendsEnabled: false,
+    // ⚠️ true, unlike every other payout switch here — this is the PayPal
+    // emergency BRAKE, and PayPal sends are LIVE today. See the schema comment
+    // and `getPayPalAllSendsEnabled`. Flipping this literal to false stops
+    // PayPal payouts platform-wide, which is exactly the regression the owner
+    // ruled out when they asked for a kill switch and not a launch gate.
+    paypalAllSendsEnabled: true,
     payoutLaunchAllowlist: [],
     // Platform default for cycle payout maturity (pay stack 3) — CYCLE_ONLY
     // is the byte-identical-to-today behavior; new brand campaigns opt in
@@ -80,6 +86,20 @@ function defaultSiteSettings(): SiteSettings {
  * (fail-closed launch posture) and the allowlist defaults empty, so the only value
  * this still needs to flip is `stripeConnectEnabled` (schema default ON → OFF here).
  * The Wise overrides are kept explicit so the fail-closed intent is self-documenting.
+ *
+ * ⚠️ `paypalAllSendsEnabled` is DELIBERATELY NOT overridden to false here, and it is
+ * the one payout switch that stays ALLOWING on an absent row. The rule this function
+ * implements is "a missing settings row must never ENABLE money movement" — but
+ * brand-credentialed PayPal sends are enabled TODAY, with no settings row required
+ * and no column in existence. Forcing this to false would therefore not preserve
+ * today's behaviour; it would CHANGE it, halting every PayPal payout on any DB where
+ * the singleton has not been seeded (a fresh environment, or the window between an
+ * app deploy and its migration). That is a self-inflicted outage, and it is precisely
+ * the "do not block anything that works today" constraint the owner set when they
+ * asked for a kill switch rather than a launch gate. Same reasoning as
+ * lib/escrow/kill-switch.ts, where an absent row means NOT ENGAGED: a BRAKE that
+ * engages itself when its own state is missing is a worse failure than one that
+ * needs an operator to pull it.
  */
 function absentRowFailClosedSettings(): SiteSettings {
   return {
@@ -181,6 +201,41 @@ export async function getWiseAllSendsEnabled(opts?: {
 }): Promise<boolean> {
   const settings = await getSiteSettings(opts);
   return settings.wiseAllSendsEnabled;
+}
+
+/**
+ * Returns the GLOBAL PayPal emergency-stop switch
+ * (`SiteSettings.paypalAllSendsEnabled`, **default ON**). When false, no
+ * brand-credentialed PayPal payout may be dispatched.
+ *
+ * ⚠️ This is a KILL SWITCH, NOT a launch gate — the inverse posture of
+ * `getWiseAllSendsEnabled`, and the difference is deliberate. PayPal payouts are
+ * live and deliberately uncapped; this exists so an operator can STOP them within
+ * one payment without a deploy, and its default must therefore be ALLOW. Nothing
+ * that works today may be blocked by shipping it.
+ *
+ * `!== false` rather than a bare truthy read, on purpose: only an explicit stored
+ * `false` — an operator pulling the brake — refuses. A row that predates the
+ * column (a stale cached row, or a read that raced the migration) yields
+ * `undefined` and is treated as ALLOW, matching the absent-row reasoning in
+ * `absentRowFailClosedSettings` and lib/escrow/kill-switch.ts. A brake must be
+ * PULLED to engage; it must never engage itself because its own state was
+ * unavailable.
+ *
+ * Note this concerns a SUCCESSFUL read that produced no value. A read that THROWS
+ * is a different case and fails CLOSED at both enforcement points: the
+ * pre-dispatch gate propagates (no send), and the pre-send `beforeSend` hook in
+ * lib/payout/paypal-payouts.ts treats a throw as `false`.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: every money seam MUST pass `{ fresh: true }` — an
+ * operator flipping it OFF must halt sends within one payment, not up to 30 s
+ * later.
+ */
+export async function getPayPalAllSendsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.paypalAllSendsEnabled !== false;
 }
 
 /**

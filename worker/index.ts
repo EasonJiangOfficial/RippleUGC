@@ -213,6 +213,7 @@ import {
 } from "@/lib/va/warmup-reminder";
 import { runUltraScriptDrop } from "./ultra-script-drop";
 import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
+import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
 import {
   withWorkerAlerts,
@@ -285,6 +286,9 @@ if (roles.has("enrich")) require("./format-discover");           // Phase 3 form
 // scrape modules (scrape-creator + transcribe-video) — without this NO process
 // on the railway.toml start command runs the scrape worker.
 if (roles.has("scrape")) require("./scrape");
+// Lazy play-triggered video mirror — an Instagram CDN byte fetch, so it belongs
+// with the other platform-network work rather than on Vercel.
+if (roles.has("scrape")) require("./video-mirror");
 // enrich (kept in original file order):
 if (roles.has("enrich")) require("./inspiration-ask");
 // housekeeping modules:
@@ -1970,6 +1974,71 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   });
 });
 if (roles.has("housekeeping")) console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
+
+// ─── Dead-thumbnail confirmation backfill (2026-07-24) ──────────────────────
+//
+// Runs `scripts/backfill-mirror-thumbnails.ts`'s callable core on a
+// schedule. Before this cron existed, that script had NO trigger anywhere in
+// the repo except a manual/externally-scheduled run — so
+// lib/inspiration/thumbnail-dead-state.ts's confirmation count never
+// advanced (nothing else calls recordRecoveryAttempt) and no row was ever
+// marked dead, no matter how many rows were genuinely gone.
+//
+// Cadence (every 6h) is deliberately INDEPENDENT of the safety property that
+// makes a dead-mark trustworthy: THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS (20h,
+// lib/inspiration/thumbnail-dead-state.ts) is what actually enforces "3
+// SEPARATE occasions" before a row can be marked dead, at the decision-logic
+// level — not this schedule. That split means neither a faster cadence here
+// nor a manually re-run backfill script can ever confirm a transient outage
+// as permanent death; 6h just controls how promptly a recoverable tile gets
+// repaired.
+//
+// Role: housekeeping — this is corpus-wide bookkeeping (same family as
+// stripe-connect-payouts / wise-batch-payouts / media-url-backfill /
+// email-outbox, its ROLE_QUEUES role-mates), not user-facing scrape/enrich
+// work. Concretely, Scheduler-Poster (WORKER_ROLES=publish,housekeeping,
+// warmup) is the service that runs this in production today —
+// Inspiration-Scraper (WORKER_ROLES=scrape,enrich) does NOT have
+// housekeeping active, so it correctly never registers this cron. See
+// lib/worker/roles.ts's coverage invariant.
+//
+// Budget: mirroring an already-valid stored URL to durable storage is a
+// plain HTTP GET (zero RapidAPI spend, the overwhelming majority of rows);
+// only a row whose direct fetch fails falls through to the budget-gated
+// ("bulk" tier, negative-cached) heal rung in
+// lib/inspiration/heal-thumbnail.ts — the EXISTING budget/deferral
+// convention, unchanged by this cron. THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL
+// bounds rows scanned per model per tick so one run stays comfortably inside
+// the cron-lock TTL below even in the worst case (every scanned row needs a
+// heal attempt).
+const THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL = (() => {
+  const raw = Number(process.env.THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL);
+  return Number.isFinite(raw) && raw > 0 ? raw : 300;
+})();
+
+if (roles.has("housekeeping")) cron.schedule("0 */6 * * *", () => {
+  void safeWithCronLock("thumbnail-dead-confirmation", 15 * 60 * 1000, async () => {
+    const summary = await runBackfillMirrorThumbnails({
+      limit: THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL,
+    });
+    console.log(
+      `[cron] thumbnail-dead-confirmation: ${summary.totalRepaired} thumbnail(s) durable, ` +
+        `${summary.totalNeedsRescrape} row(s) still need a fresh scrape`,
+    );
+    // Corruption detector (see Stats.malformedUrl in the backfill core). The
+    // core already console.errors its own detail line; this re-states it at
+    // the cron boundary so the alert is visible in the `[cron]` log stream a
+    // human actually watches, not only in the script's verbose output.
+    if (summary.totalMalformedUrl > 0) {
+      console.error(
+        `[cron] thumbnail-dead-confirmation: ${summary.totalMalformedUrl} row(s) store a ` +
+          `MALFORMED thumbnail url — a write-path bug (check MEDIA_CDN_URL on the ` +
+          `producer services). See the [backfill-mirror-thumbnails] MALFORMED-URL ALERT above.`,
+      );
+    }
+  });
+});
+if (roles.has("housekeeping")) console.log("[thumbnail-dead-confirmation] cron registered (every 6h)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
 // REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not

@@ -208,11 +208,15 @@ beforeEach(() => {
   // here alongside the other persistent mocks.
   mirrorThumbnailsMock.mockImplementation(
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
-      items.map(({ key, url }) =>
-        !url || realIsDurable(url)
-          ? url
-          : `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
-      ),
+      items.map(({ key, url }) => {
+        if (!url) return { url: null, durable: false, reason: "no-url" as const };
+        // Already durable → returned unchanged, no "download".
+        if (realIsDurable(url)) return { url, durable: true };
+        return {
+          url: `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+          durable: true,
+        };
+      }),
   );
   // Default to a present RapidAPI key so the IG sync path runs its primary
   // RapidAPI strategy (igScrapeMock). Tests exercising the missing-key WARN /
@@ -1072,7 +1076,11 @@ describe("syncCreator thumbnail mirroring", () => {
     // ORIGINAL url rather than throwing, so the sync must never abort.
     mirrorThumbnailsMock.mockImplementation(
       async (items: ReadonlyArray<{ url: string | null }>) =>
-        items.map((it) => it.url),
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
     );
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", platform: "INSTAGRAM" }),
