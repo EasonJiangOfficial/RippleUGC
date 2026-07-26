@@ -346,6 +346,8 @@ export async function GET(req: NextRequest) {
           periodStart: cycle.periodStart,
           periodEnd: cycle.periodEnd,
           campaign: cycle.campaign,
+          campaignId: cycle.campaignId,
+          payCycleId: cycle.id,
         });
         liveEntriesByCycle.set(cycle.id, Array.from(liveEntries.values()));
       }),

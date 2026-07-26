@@ -43,6 +43,8 @@ const INFO: CampaignPayInfo = {
   viewFreezeDays: null,
   retainerEnabled: false,
   retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
   brandName: null,
 };
 
@@ -141,13 +143,16 @@ describe("CampaignPayEditor — saving through PATCH /api/campaigns/[id]", () =>
         { views: 100_000, bonus: 250 },
       ],
       viewBonusMode: "REPLACE",
-      // Stack 2 counting rules + retainer ride in EVERY form body now (the
-      // shared editor always emits them). The retainer lane is off here, so
-      // it clears to (false, null); aggregation defaults to HIGHEST.
+      // Stack 2 counting rules + retainer + flat rate ride in EVERY form body
+      // now (the shared editor always emits them). Both fixed-amount lanes are
+      // off here, so each clears to (false, null); aggregation defaults to
+      // HIGHEST and the freeze window carries the form's prefilled 14.
       viewAggregationMode: "HIGHEST",
-      viewFreezeDays: null,
+      viewFreezeDays: 14,
       retainerEnabled: false,
       retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
     // Editor collapsed back to the summary row.
     await waitFor(() =>
