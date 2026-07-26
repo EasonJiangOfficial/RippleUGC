@@ -35,11 +35,16 @@ const {
     roadmap: { findUnique: vi.fn(), create: vi.fn() },
     roadmapStep: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     roadmapStepField: { findMany: vi.fn() },
-    // Retargeting a step to a MODULE clears its lesson links in the same
-    // transaction (the lesson/module XOR now covers the join table too).
+    // #79: retargeting a step's module NO LONGER clears its lesson links — a
+    // MODULE step may carry BOTH its module and its own gating lessons now.
+    // `roadmapStepLesson` is exercised directly by the "MODULE step + linked
+    // lessons COEXIST" describe block below.
     roadmapStepLesson: { findMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
     roadmapStepProgress: { updateMany: vi.fn() },
     roadmapWeek: { findMany: vi.fn() },
+    // Which of a step's linked lessons THIS member has finished — needed once
+    // a MODULE step carries its own gating `lessons` (#79), not just LESSON.
+    lessonProgress: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
     // PATCH now bundles the scalar step update (+ reminder-clear + field
     // reconcile, when present) into ONE $transaction (fix round 1: all-or-
@@ -175,6 +180,48 @@ describe("POST /roadmap/steps — MODULE step create", () => {
     expect(arg.data.lessonId).toBeNull();
     expect(arg.data.moduleId).toBeNull();
   });
+
+  // #79: a MODULE step can be born with BOTH its module AND its own gating
+  // lessons at once — the case the old XOR forbade.
+  it("a MODULE step created WITH lessonIds persists both the module and the gating lessons", async () => {
+    primeCreatePath();
+    findOwnedModuleMock.mockResolvedValue({ id: "mod-1", courseId: "c-1" });
+    findLinkableLessonsMock.mockResolvedValue(["les-1"]);
+
+    const res = await createStep(
+      jsonReq({
+        kind: "MODULE",
+        title: "Finish week 1",
+        dueDayOffset: 2,
+        moduleId: "mod-1",
+        lessonIds: ["les-1"],
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    const arg = prismaMock.roadmapStep.create.mock.calls[0][0];
+    expect(arg.data.moduleId).toBe("mod-1");
+    expect(arg.data.lessons).toEqual({ create: [{ lessonId: "les-1", sortOrder: 0 }] });
+  });
+
+  it("a MODULE step's own lessonIds are IDOR-guarded exactly like a LESSON step's", async () => {
+    primeCreatePath();
+    findOwnedModuleMock.mockResolvedValue({ id: "mod-1", courseId: "c-1" });
+    findLinkableLessonsMock.mockResolvedValue([]); // not linkable
+
+    const res = await createStep(
+      jsonReq({
+        kind: "MODULE",
+        title: "x",
+        dueDayOffset: 1,
+        moduleId: "mod-1",
+        lessonIds: ["other-org-lesson"],
+      }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(prismaMock.roadmapStep.create).not.toHaveBeenCalled();
+  });
 });
 
 // ───────────────────────── PATCH retarget ─────────────────────────
@@ -218,6 +265,76 @@ describe("PATCH /roadmap/steps/[id] — module retarget IDOR", () => {
     expect(res.status).toBe(200);
     expect(findOwnedModuleMock).not.toHaveBeenCalled();
     expect(prismaMock.roadmapStep.update.mock.calls[0][0].data.moduleId).toBeNull();
+  });
+});
+
+// ───────────────────────── #79: MODULE + its own gating lessons coexist ─────────────────────────
+describe("PATCH /roadmap/steps/[id] — MODULE step + linked lessons COEXIST (#79)", () => {
+  const params = (id = "step-1") => ({ params: Promise.resolve({ id }) });
+  function ownModuleStep() {
+    prismaMock.roadmapStep.findFirst.mockResolvedValue({
+      id: "step-1",
+      kind: "MODULE",
+      dueDayOffset: 2,
+      startDayOffset: null,
+    });
+  }
+  function echoUpdate() {
+    prismaMock.roadmapStep.update.mockImplementation(({ data }: { data: unknown }) =>
+      Promise.resolve({ id: "step-1", ...(data as object) }),
+    );
+  }
+
+  // THE case the old lesson/module XOR forbade outright (400 "not both").
+  it("retargeting a MODULE step's module does NOT wipe its EXISTING lesson links — the old XOR is gone", async () => {
+    ownModuleStep();
+    echoUpdate();
+    findOwnedModuleMock.mockResolvedValue({ id: "mod-2", courseId: "c-1" });
+
+    const res = await patchStep(jsonReq({ moduleId: "mod-2" }, "PATCH"), params());
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.roadmapStep.update.mock.calls[0][0].data.moduleId).toBe("mod-2");
+    // No `lessonIds` in THIS request ⇒ the lesson-links branch never fires at
+    // all — no delete, no upsert. Attaching/retargeting a module must never
+    // implicitly touch the step's gating lessons.
+    expect(prismaMock.roadmapStepLesson.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.roadmapStepLesson.upsert).not.toHaveBeenCalled();
+  });
+
+  it("a single PATCH can retarget the module AND full-replace its gating lessons together", async () => {
+    ownModuleStep();
+    echoUpdate();
+    findOwnedModuleMock.mockResolvedValue({ id: "mod-2", courseId: "c-1" });
+    findLinkableLessonsMock.mockResolvedValue(["l1"]);
+    prismaMock.roadmapStepLesson.findMany.mockResolvedValue([]); // no pre-existing links
+
+    const res = await patchStep(
+      jsonReq({ moduleId: "mod-2", lessonIds: ["l1"] }, "PATCH"),
+      params(),
+    );
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.roadmapStep.update.mock.calls[0][0].data.moduleId).toBe("mod-2");
+    expect(prismaMock.roadmapStepLesson.upsert).toHaveBeenCalledWith({
+      where: { stepId_lessonId: { stepId: "step-1", lessonId: "l1" } },
+      update: { sortOrder: 0 },
+      create: { stepId: "step-1", lessonId: "l1", sortOrder: 0 },
+    });
+  });
+
+  it("an EMPTY lessonIds array on a MODULE step unlinks everything (legitimate — lessons are an optional prerequisite here)", async () => {
+    ownModuleStep();
+    echoUpdate();
+    findLinkableLessonsMock.mockResolvedValue([]); // requested is also [] — 0 === 0, passes
+    prismaMock.roadmapStepLesson.findMany.mockResolvedValue([{ lessonId: "l1" }]);
+
+    const res = await patchStep(jsonReq({ lessonIds: [] }, "PATCH"), params());
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.roadmapStepLesson.deleteMany).toHaveBeenCalledWith({
+      where: { stepId: "step-1", lessonId: { in: ["l1"] } },
+    });
   });
 });
 
@@ -284,6 +401,63 @@ describe("getMemberRoadmapView — MODULE step resolves to published lessons onl
     });
     const view = await getMemberRoadmapView("comm-1", "member-1", JOIN, NOW);
     expect(view!.steps[0].module).toBeNull();
+  });
+
+  // #79: a MODULE step's OWN gating `lessons` (the RoadmapStepLesson join —
+  // the prerequisite) are a SEPARATE list from `module.lessons` (the
+  // module's informational lesson list) and must surface with per-member
+  // finish state, exactly like a LESSON step's lessons do.
+  it("a MODULE step's own gating lessons (#79) surface with per-member finish state, independent of its module's lesson list", async () => {
+    prismaMock.roadmap.findUnique.mockResolvedValue({ id: "rm-1", title: "R", published: true });
+    prismaMock.roadmapStep.findMany.mockResolvedValue([
+      {
+        id: "s-mod",
+        kind: "MODULE",
+        title: "Complete week 1",
+        description: null,
+        week: 1,
+        dueDayOffset: 2,
+        startDayOffset: null,
+        lesson: null,
+        lessons: [
+          {
+            lesson: {
+              id: "gate-1",
+              title: "Prereq A",
+              moduleId: "mod-x",
+              videoPath: null,
+              pdfPath: null,
+              textContent: "x",
+            },
+          },
+          {
+            lesson: {
+              id: "gate-2",
+              title: "Prereq B",
+              moduleId: "mod-x",
+              videoPath: null,
+              pdfPath: null,
+              textContent: "x",
+            },
+          },
+        ],
+        module: null, // no module attached in THIS fixture — isolates the gating-lessons path
+        progress: [],
+        fields: [],
+      },
+    ]);
+    prismaMock.roadmapWeek.findMany.mockResolvedValue([]);
+    prismaMock.lessonProgress.findMany.mockResolvedValue([{ lessonId: "gate-1" }]); // only gate-1 finished
+
+    const view = await getMemberRoadmapView("comm-1", "member-1", JOIN, NOW);
+    const step = view!.steps[0];
+
+    expect(step.lessonsTotal).toBe(2);
+    expect(step.lessonsFinished).toBe(1);
+    expect(step.lessons.map((l) => ({ id: l.id, finished: l.finished }))).toEqual([
+      { id: "gate-1", finished: true },
+      { id: "gate-2", finished: false },
+    ]);
   });
 
   it("a deleted/absent module also resolves to null (fallback)", async () => {

@@ -112,17 +112,35 @@ describe("POST /roadmap/steps — a LESSON step may require MANY lessons", () =>
     expect(mocks.recomputeStepsForAllMembers).toHaveBeenCalledWith(["step-new"]);
   });
 
-  it("400s lessonIds on a TODO step — the create route now answers this exactly like PATCH does", async () => {
+  // Owner 2026-07-25 (#79): TODO/MODULE steps may now link lessons too — as a
+  // manual-completion PREREQUISITE, never the completion trigger. This used to
+  // 400 with "Only lesson steps can link lessons"; that guard is gone.
+  it("accepts lessonIds on a TODO step — an OPTIONAL prerequisite, not the completion trigger", async () => {
+    mocks.findLinkableLessons.mockResolvedValue(["l1"]);
+
     const res = await createStep(
       jsonReq({ kind: "TODO", title: "x", dueDayOffset: 0, lessonIds: ["l1"] }),
     );
 
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Only lesson steps can link lessons" });
+    expect(res.status).toBe(201);
+    expect(mocks.findLinkableLessons).toHaveBeenCalledWith("org-1", ["l1"]);
+    expect(mocks.prisma.roadmapStep.create.mock.calls[0][0].data.lessons).toEqual({
+      create: [{ lessonId: "l1", sortOrder: 0 }],
+    });
+  });
+
+  it("still enforces the IDOR/D8 guard for lessonIds on a TODO step — cross-tenant/empty lessons are rejected exactly as on LESSON", async () => {
+    mocks.findLinkableLessons.mockResolvedValue([]); // not linkable — another org's or empty
+
+    const res = await createStep(
+      jsonReq({ kind: "TODO", title: "x", dueDayOffset: 0, lessonIds: ["other-org-lesson"] }),
+    );
+
+    expect(res.status).toBe(404);
     expect(mocks.prisma.roadmapStep.create).not.toHaveBeenCalled();
   });
 
-  it("does not recompute for a TODO step (no lesson requirements exist)", async () => {
+  it("does not recompute for a TODO step with no lesson requirements at all", async () => {
     const res = await createStep(jsonReq({ kind: "TODO", title: "x", dueDayOffset: 0 }));
 
     expect(res.status).toBe(201);
@@ -238,18 +256,32 @@ describe("PATCH /roadmap/steps/[id] — full-replace of the required lessons", (
     expect(mocks.recomputeStepsForAllMembers).not.toHaveBeenCalled();
   });
 
-  it("400s a PATCH sending BOTH moduleId and lessonIds instead of silently discarding the links", async () => {
+  // Owner 2026-07-25 (#79): the old lesson/module XOR is GONE — a step may now
+  // carry BOTH a module and its own gating lessons at once. This used to 400
+  // with "not both"; see roadmap-module-step.test.ts for the full MODULE +
+  // lessons coexistence coverage (module attach no longer wipes links).
+  it("no longer 400s a PATCH sending BOTH moduleId and lessonIds — both land in the SAME transaction", async () => {
     ownLessonStep();
     mocks.findLinkableLessons.mockResolvedValue(["l1"]);
+    mocks.findOwnedModule.mockResolvedValue({ id: "mod-1", courseId: "c-1" });
+    mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([]);
 
     const res = await patchStep(
       jsonReq({ moduleId: "mod-1", lessonIds: ["l1"] }, "PATCH"),
       ctx(),
     );
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/not both/i);
-    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.roadmapStep.update.mock.calls[0][0].data).toMatchObject({
+      kind: "MODULE",
+      moduleId: "mod-1",
+      lessonId: null,
+    });
+    expect(mocks.prisma.roadmapStepLesson.upsert).toHaveBeenCalledWith({
+      where: { stepId_lessonId: { stepId: STEP_ID, lessonId: "l1" } },
+      update: { sortOrder: 0 },
+      create: { stepId: STEP_ID, lessonId: "l1", sortOrder: 0 },
+    });
   });
 
   it("no longer accepts a per-item sortOrder — ordering belongs to the reorder endpoint", async () => {
@@ -305,18 +337,61 @@ describe("PATCH /roadmap/steps/[id] — full-replace of the required lessons", (
     expect(mocks.prisma.roadmapStepLesson.deleteMany).not.toHaveBeenCalled();
   });
 
-  it("400s lessonIds on a TODO step (only LESSON steps link lessons)", async () => {
+  function ownTodoStep() {
     mocks.prisma.roadmapStep.findFirst.mockResolvedValue({
       id: STEP_ID,
       kind: "TODO",
       dueDayOffset: 2,
       startDayOffset: null,
     });
+  }
+
+  // #79: TODO steps accept lessonIds now — an OPTIONAL manual-completion
+  // prerequisite, never the completion trigger. This used to 400 with "Only
+  // lesson steps can link lessons"; that guard is gone.
+  it("PATCHes lessonIds onto a TODO step — an OPTIONAL prerequisite, not derived completion", async () => {
+    ownTodoStep();
+    mocks.findLinkableLessons.mockResolvedValue(["l1"]);
+    mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([]);
 
     const res = await patchStep(jsonReq({ lessonIds: ["l1"] }, "PATCH"), ctx());
 
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Only lesson steps can link lessons" });
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.roadmapStepLesson.upsert).toHaveBeenCalledWith({
+      where: { stepId_lessonId: { stepId: STEP_ID, lessonId: "l1" } },
+      update: { sortOrder: 0 },
+      create: { stepId: STEP_ID, lessonId: "l1", sortOrder: 0 },
+    });
+    // Recompute still fires — but recomputeStepsForAllMembers itself stays
+    // hard-scoped to kind=LESSON, so for a TODO step this is a harmless no-op.
+    expect(mocks.recomputeStepsForAllMembers).toHaveBeenCalledWith([STEP_ID]);
+  });
+
+  // TODO/MODULE lessons are OPTIONAL — an empty array legitimately means
+  // "unlink everything", unlike the LESSON case below which stays forbidden.
+  it("allows an EXPLICIT empty lessonIds array on a TODO step — unlinks everything", async () => {
+    ownTodoStep();
+    mocks.findLinkableLessons.mockResolvedValue([]); // requested is also [] — 0 === 0, passes
+    mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([
+      { lessonId: "l1" },
+      { lessonId: "l2" },
+    ]);
+
+    const res = await patchStep(jsonReq({ lessonIds: [] }, "PATCH"), ctx());
+
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.roadmapStepLesson.deleteMany).toHaveBeenCalledWith({
+      where: { stepId: STEP_ID, lessonId: { in: ["l1", "l2"] } },
+    });
+  });
+
+  it("still enforces the IDOR/D8 guard on a TODO step's lessonIds, exactly as on LESSON", async () => {
+    ownTodoStep();
+    mocks.findLinkableLessons.mockResolvedValue([]); // not linkable
+
+    const res = await patchStep(jsonReq({ lessonIds: ["other-org-lesson"] }, "PATCH"), ctx());
+
+    expect(res.status).toBe(404);
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 

@@ -5215,15 +5215,32 @@ model RoadmapStep {
   lessonId     String?
   lesson       Lesson?               @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   // set when kind = MODULE — attaches a WHOLE course module (a group of lessons).
-  // A step links lessons OR a module OR neither (TODO). onDelete SetNull mirrors
-  // the lesson link: deleting the module just unlinks the step, never deletes it.
+  //
+  // RELAXED 2026-07-25 (owner, #79): it USED to be "a step links lessons OR a
+  // module OR neither (TODO)" — mutually exclusive. Now a step may link a
+  // module AND its own gating `lessons` at the same time: a TODO/MODULE step's
+  // linked lessons are a manual-completion PREREQUISITE (finish every one
+  // before the checkbox is accepted), never the completion trigger itself —
+  // only a LESSON step derives completion from its lessons. So a MODULE step's
+  // moduleId (informational — its lessons render for the member to work
+  // through) and its `lessons` join rows (the gate) serve different jobs and
+  // no longer need to be exclusive. onDelete SetNull mirrors the lesson link:
+  // deleting the module just unlinks the step, never deletes it.
   moduleId     String?
   module       CourseModule?         @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   roadmap      Roadmap               @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
   progress     RoadmapStepProgress[]
-  // The lessons a LESSON step requires (ONE row per linked lesson). ALL of them
-  // must be finished before the step completes — see recomputeLessonStepsForMember
-  // in lib/community/roadmap.ts.
+  // The lessons this step links (ONE row per linked lesson). Meaning depends on
+  // `kind` — this is the asymmetry the whole #79 feature rests on:
+  //   - LESSON: the DERIVED completion source. ALL of them must be finished for
+  //     the step to complete — see recomputeLessonStepsForMember in
+  //     lib/community/roadmap.ts. Completion is never a manual member click.
+  //   - TODO/MODULE: an OPTIONAL manual-completion PREREQUISITE. The member
+  //     still ticks the step themselves (and submits any `fields`); the tick
+  //     is just refused (409) until every linked published lesson is
+  //     finished. Finishing the last one does NOT auto-complete the step —
+  //     recomputeStepsForAllMembers / recomputeLessonStepsForMember stay
+  //     scoped to kind=LESSON on purpose (see their own comments).
   lessons      RoadmapStepLesson[]
   // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
   // your portfolio URL"). FORBIDDEN on LESSON steps.
@@ -5253,9 +5270,12 @@ model RoadmapStep {
   @@index([moduleId])
 }
 
-/// Join table: which lessons a LESSON roadmap step requires. Replaces the single
+/// Join table: which lessons a roadmap step links. Replaces the single
 /// `RoadmapStep.lessonId` scalar so one step can require MANY lessons ("finish
-/// all N of these"), per the owner's 2026-07-24 request.
+/// all N of these"), per the owner's 2026-07-24 request. Originally LESSON-step
+/// only; widened 2026-07-25 (#79) to TODO/MODULE too, where it gates the
+/// step's manual checkbox as a prerequisite instead of driving derived
+/// completion (see the `lessons` field comment on RoadmapStep).
 ///
 /// Delete semantics, deliberately asymmetric and consistent with the sibling
 /// `moduleId`/`lessonId` SetNull comments above: deleting the STEP cascades its
