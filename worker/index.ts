@@ -100,6 +100,8 @@ import { isVideoFile } from "@/lib/drive/video-file";
 import {
   getValidDriveAccessToken,
   ensureDriveTokenFresh,
+  isDriveTokenAuthError,
+  describeDriveTokenAuthFailure,
 } from "@/lib/drive/access-token";
 import {
   ensureInstagramCompatible,
@@ -3724,6 +3726,60 @@ interface DriveFile {
 // (getValidDriveAccessToken for the on-demand poll below; ensureDriveTokenFresh
 // for the proactive cron — both single-flight under one per-folder lock).
 
+/**
+ * Raise the auth-class Drive alert when (and only when) a failure is one that
+ * retrying can never fix.
+ *
+ * Why this exists: an `invalid_client` outage ran across a dozen watch folders
+ * while the ONLY signal was a `console.error` inside a per-folder catch. The
+ * poll kept reporting "Poll cycle complete" and the folders that still had an
+ * unexpired access token kept succeeding, so nothing looked broken from the
+ * outside — the integration could only be found to be rotting by grepping
+ * Railway logs. Every auth-class refusal now records an alert.
+ *
+ * Severity mirrors who can act: a CONFIG fault (our OAuth client is wrong on
+ * this service) is CRITICAL and operator-fixable; a GRANT fault (one user's
+ * consent died) is ERROR and only that user can fix it. Entity-scoped per
+ * folder so repeated ticks dedupe into occurrenceCount.
+ *
+ * Returns true when the error WAS auth-class (caller may use it for counting).
+ * Never throws — alerting must not break the poll.
+ */
+async function alertOnDriveTokenAuthFailure(
+  err: unknown,
+  folder: { id: string; folderName: string | null; userId?: string | null },
+): Promise<boolean> {
+  if (!isDriveTokenAuthError(err)) return false;
+  const cause = describeDriveTokenAuthFailure(err);
+  const label = folder.folderName || folder.id;
+  try {
+    await recordAlert({
+      severity: err.kind === "CONFIG" ? "CRITICAL" : "ERROR",
+      source: ALERT_SOURCES.DRIVE_WATCH,
+      code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+      message:
+        `Google Drive imports are STOPPED for folder "${label}" — ` +
+        `Google refused the token refresh (${err.googleError}). ${cause}`,
+      error: err,
+      entityType: "driveWatchFolder",
+      entityId: folder.id,
+      context: {
+        folderId: folder.id,
+        folderName: folder.folderName,
+        userId: folder.userId ?? null,
+        googleError: err.googleError,
+        kind: err.kind,
+        operatorFixable: err.kind === "CONFIG",
+        cause,
+      },
+    });
+  } catch {
+    // recordAlert is self-bounded and non-throwing, but never let alerting
+    // failure take down the poll.
+  }
+  return true;
+}
+
 // getNextScheduleTime + parseCustomTimes live in lib/drive/schedule-time.ts
 // (pure, unit-tested) and are imported at the top of this file.
 
@@ -3776,14 +3832,28 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
 
     console.log(`[drive-watch] Processing ${folders.length} folder(s)...`);
 
+    // Per-cycle failure tally. Without it the cycle ends on an unconditional
+    // "Poll cycle complete", which reads identically whether every folder
+    // imported cleanly or every folder failed to authenticate — the exact
+    // ambiguity that let an invalid_client outage hide in plain sight.
+    let failedFolders = 0;
+    let authFailedFolders = 0;
+
     for (const folder of folders) {
       try {
         await processDriveWatchFolder(folder);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
+        failedFolders++;
         console.error(
           `[drive-watch] Error processing folder "${folder.folderName}" (${folder.id}): ${message}`
         );
+        // AUTH-class failures are terminal (see DriveTokenAuthError): the
+        // folder imports NOTHING until an operator or the user acts, so it
+        // must page rather than scroll past as one more log line.
+        if (await alertOnDriveTokenAuthFailure(err, folder)) {
+          authFailedFolders++;
+        }
       }
       // RAW-arrival footage signal (Ultra) — rides THIS same folder iteration
       // (no sibling repeatable job → no duplicate token handling). Kept in its
@@ -3800,7 +3870,32 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
       }
     }
 
-    console.log("[drive-watch] Poll cycle complete");
+    // Always state the outcome in the SAME line an operator already greps for,
+    // so a broken cycle can never be mistaken for a quiet one.
+    console.log(
+      `[drive-watch] Poll cycle complete — ${folders.length - failedFolders}/${folders.length} folder(s) OK` +
+        (failedFolders > 0
+          ? `, ${failedFolders} FAILED (${authFailedFolders} auth-class, imports stopped until fixed)`
+          : ""),
+    );
+
+    // A cycle in which EVERY folder failed on auth is an integration-wide
+    // outage, not N independent folder problems. Record it once, at the source
+    // level (not entity-scoped), so it surfaces as a single unmistakable
+    // CRITICAL even if the per-folder alerts are throttled or deduped away.
+    if (authFailedFolders > 0 && authFailedFolders === folders.length) {
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.DRIVE_WATCH,
+        code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+        message:
+          `ALL ${folders.length} Google Drive watch folder(s) failed to authenticate this cycle — ` +
+          "Drive auto-import is fully down. This is almost always GOOGLE_CLIENT_ID / " +
+          "GOOGLE_CLIENT_SECRET missing or wrong on the worker service running the " +
+          "`scrape` role, not a per-user problem.",
+        context: { folderCount: folders.length, authFailedFolders },
+      }).catch(() => {});
+    }
   },
   ),
   { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
@@ -5325,7 +5420,7 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
     try {
       const folders = await prisma.driveWatchFolder.findMany({
         where: { isActive: true, driveRefreshToken: { not: null } },
-        select: { id: true, folderName: true },
+        select: { id: true, folderName: true, userId: true },
       });
 
       for (const folder of folders) {
@@ -5340,6 +5435,12 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Unknown error";
           console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
+          // This cron is what keeps tokens fresh AHEAD of the poll, so it is
+          // usually the FIRST place an auth-class fault becomes observable —
+          // and it runs on a different role (`housekeeping`) than the poll
+          // (`scrape`), which means it can be healthy while the poll is not.
+          // Alerting from both sides is what makes that split visible.
+          await alertOnDriveTokenAuthFailure(err, folder);
         }
       }
     } catch (err) {

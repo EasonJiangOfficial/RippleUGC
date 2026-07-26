@@ -67,6 +67,7 @@ import { useEffect, useState } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
 import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
+import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscriptSection";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 export interface VideoPreviewItem {
@@ -114,6 +115,13 @@ export function VideoPreviewSlideout({
   );
   if (item !== null && item !== renderedItem) setRenderedItem(item);
 
+  // The stored script, handed up by VideoInsightsPanel from the insights
+  // payload it already fetches (no second request). Lives HERE rather than in
+  // the keyed child so it can be rendered full-width below both columns;
+  // VideoInsightsPanel clears it to null at the start of every fetch, so
+  // switching videos can never show the previous one's script.
+  const [transcript, setTranscript] = useState<string | null>(null);
+
   // Esc support — SlideoutPanel doesn't listen for Escape itself.
   useEffect(() => {
     if (!open) return;
@@ -125,59 +133,73 @@ export function VideoPreviewSlideout({
   }, [open, onClose]);
 
   return (
-    // Widened from max-w-xl: a single portrait video column at max-w-xl left
-    // roughly half the panel's width as dead space (see VideoInsightsPanel's
-    // module doc) — max-w-3xl gives the insights column beside it real room
-    // on desktop while `width` only ever caps `w-full`, so mobile is
-    // unaffected (SlideoutPanel is still the full viewport width below the
-    // lg breakpoint the layout switches on, right below).
-    <SlideoutPanel open={open} onClose={onClose} title="Preview" width="max-w-3xl">
+    // Widened twice. First from max-w-xl: a single portrait video column left
+    // roughly half the panel as dead space (see VideoInsightsPanel's module
+    // doc). Now from max-w-3xl to max-w-5xl, because the SCRIPT moved out of
+    // the insights column into a full-width row below (VideoTranscriptSection)
+    // — the owner's word for the old arrangement was "cramped". `width` only
+    // ever caps `w-full`, so mobile is unaffected: SlideoutPanel is still the
+    // full viewport width below the lg breakpoint the layout switches on.
+    <SlideoutPanel
+      open={open}
+      onClose={onClose}
+      title="Preview"
+      width="max-w-5xl"
+    >
       {renderedItem && (
         // Keyed by video id so switching videos resets InlineVideoPlayer's
         // internal retry/error state even if the panel never fully closed.
-        // Stacked (video, then insights) below lg; side-by-side at lg+ —
-        // "beside the video" only means something once there's a column to
-        // put it in, and a narrow viewport never has one.
-        <div
-          key={renderedItem.id}
-          className="flex flex-col gap-5 lg:flex-row lg:items-start"
-        >
-          <div className="space-y-4 lg:w-[280px] lg:shrink-0">
-            {/* Plays ON RippleUGC; no link alongside a working player. On a
+        <div key={renderedItem.id} className="space-y-5">
+          {/* Stacked (video, then insights) below lg; side-by-side at lg+ —
+              "beside the video" only means something once there's a column to
+              put it in, and a narrow viewport never has one. */}
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+            <div className="space-y-4 lg:w-[280px] lg:shrink-0">
+              {/* Plays ON RippleUGC; no link alongside a working player. On a
                 playback FAILURE, InlineVideoPlayer offers an "Open on
                 <Platform>" fallback built from postUrl below, so a failure
                 isn't a dead end — see its doc comment. */}
-            <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
-              <InlineVideoPlayer
-                id={renderedItem.id}
-                source={renderedItem.source}
-                posterUrl={selfHealingThumbUrl(
-                  renderedItem.id,
-                  renderedItem.source,
-                  renderedItem.thumbnailUrl,
-                )}
-                platform={renderedItem.platform}
-                postUrl={renderedItem.postUrl}
+              <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
+                <InlineVideoPlayer
+                  id={renderedItem.id}
+                  source={renderedItem.source}
+                  posterUrl={selfHealingThumbUrl(
+                    renderedItem.id,
+                    renderedItem.source,
+                    renderedItem.thumbnailUrl,
+                  )}
+                  platform={renderedItem.platform}
+                  postUrl={renderedItem.postUrl}
+                />
+              </div>
+              {(renderedItem.title || renderedItem.subtitle) && (
+                <div className="space-y-1">
+                  {renderedItem.title && (
+                    <div className="text-sm font-medium text-themed">
+                      {renderedItem.title}
+                    </div>
+                  )}
+                  {renderedItem.subtitle && (
+                    <div className="text-xs text-themed-dim">
+                      {renderedItem.subtitle}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <VideoInsightsPanel
+                item={renderedItem}
+                onTranscript={setTranscript}
               />
             </div>
-            {(renderedItem.title || renderedItem.subtitle) && (
-              <div className="space-y-1">
-                {renderedItem.title && (
-                  <div className="text-sm font-medium text-themed">
-                    {renderedItem.title}
-                  </div>
-                )}
-                {renderedItem.subtitle && (
-                  <div className="text-xs text-themed-dim">
-                    {renderedItem.subtitle}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
-          <div className="min-w-0 flex-1">
-            <VideoInsightsPanel item={renderedItem} />
-          </div>
+
+          {/* The script, full-width beneath both columns — it is the one thing
+              on this panel that genuinely wants the room, and it had ~400px of
+              measure inside the insights column before. Renders nothing at all
+              when the video has no stored transcript. */}
+          <VideoTranscriptSection transcript={transcript} />
         </div>
       )}
     </SlideoutPanel>

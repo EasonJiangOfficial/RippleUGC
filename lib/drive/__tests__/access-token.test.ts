@@ -81,6 +81,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.updateMany.mockResolvedValue({ count: 1 });
   mockGoogleOk();
+  // refreshDriveTokenFromGoogle preflights the OAuth client credentials and
+  // refuses to POST without them (a missing GOOGLE_CLIENT_ID used to be sent
+  // to Google as the literal string "undefined"). Every real deployment has
+  // these set; stub them so the happy paths below exercise the Google
+  // exchange rather than the preflight. The preflight has its own test.
+  vi.stubEnv("GOOGLE_CLIENT_ID", "test-client-id");
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-client-secret");
 });
 
 describe("tokenIsFresh", () => {
