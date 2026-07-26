@@ -186,6 +186,7 @@ export function InspirationCard({
                 thumbnailUrl,
                 postUrl,
                 viewCount,
+                postedAt,
                 velocity: 0,
                 trendScore: 0,
                 direction: "steady",

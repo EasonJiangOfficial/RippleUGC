@@ -1,10 +1,14 @@
 /**
  * GET /api/inspiration/trending?nicheId=&recencyDays=&limit= — the velocity-
  * ranked "Trending Now" feed of discovered UGC videos. Pro-gated.
+ *
+ * Uses lib/inspiration/trending-feed.ts, NOT lib/inspiration/search.ts's
+ * getTrendingFeed — see that module's doc comment for why (the fixed
+ * primary+pad ranking lives there now; search.ts's copy is unedited/dead).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireProUser } from "@/lib/plan";
-import { getTrendingFeed } from "@/lib/inspiration/search";
+import { getTrendingFeed } from "@/lib/inspiration/trending-feed";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireProUser();

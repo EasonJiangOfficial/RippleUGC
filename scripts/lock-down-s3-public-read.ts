@@ -49,6 +49,12 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { prisma } from "@/lib/prisma";
+import {
+  BARE_CANDIDATE_LIKE,
+  BARE_CANDIDATE_LIKE_OPERATOR,
+  classifyMediaUrl,
+  resolveCdnOriginOrDefault,
+} from "./s3-cdn-rewrite-plan";
 
 const APPLY = process.argv.includes("--apply");
 
@@ -59,6 +65,12 @@ const TARGETS: { table: string; column: string }[] = [
   { table: "PlatformPost", column: "mediaUrl" },
   { table: "TrendingFormatExampleVideo", column: "thumbnailUrl" },
   { table: "SapientScan", column: "videoUrl" },
+  // ADDED 2026-07-26 — mirrored creator avatars. Was absent from BOTH this list
+  // and the rewrite script's, so 84 bare-bucket rows were invisible to the
+  // rewrite AND counted as zero by this precondition. Found by
+  // scripts/audit-s3-url-shapes.ts, which re-derives the column set from
+  // information_schema instead of trusting a hand-maintained list.
+  { table: "PublicCreator", column: "profilePicUrl" },
 ];
 
 type PolicyStatement = {
@@ -90,18 +102,49 @@ function isAnonymousReadStatement(s: PolicyStatement): boolean {
   return Boolean(wildcard);
 }
 
-async function countBareBucketRows(bucketHostFragment: string): Promise<number> {
+/**
+ * Count rows that still hold a bare-bucket URL FOR THIS BUCKET.
+ *
+ * The precondition and the rewrite MUST use the same definition of "bare",
+ * otherwise this script can report a clean precondition for rows the rewrite
+ * never touched — two scripts agreeing with each other and both being wrong.
+ * So the row set comes from `BARE_CANDIDATE_LIKE` (deliberately wide) and the
+ * decision comes from `classifyMediaUrl` — the same unit-tested predicate
+ * `scripts/rewrite-bare-s3-urls-to-cdn.ts` uses.
+ *
+ * The previous implementation hand-rolled `LIKE '%<bucket>.s3.%'`, which could
+ * not match the legacy dash-region host (`<bucket>.s3-us-west-2.amazonaws.com`)
+ * that the shared host predicate accepts. Such a row would have been counted as
+ * zero here — a green precondition for a URL that 403s the moment the grant is
+ * removed.
+ *
+ * Still scoped to THIS bucket: a bare URL for some other bucket is not made
+ * unreadable by the policy change this script performs, so it must not block.
+ */
+async function countBareBucketRows(bucket: string): Promise<number> {
+  // Validated, never a bare truthiness check — see resolveCdnOriginOrDefault.
+  // A garbage value here would misclassify every row this precondition counts,
+  // which is the number that decides whether public read may be removed.
+  const cdnOrigin = resolveCdnOriginOrDefault(process.env.MEDIA_CDN_URL);
   let total = 0;
   for (const t of TARGETS) {
     // Table/column come from the closed list above, never from argv or the DB.
-    const rows = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
-      `SELECT COUNT(*)::bigint AS n FROM "${t.table}"
+    const rows = await prisma.$queryRawUnsafe<{ value: string; n: bigint }[]>(
+      `SELECT "${t.column}" AS value, COUNT(*)::bigint AS n FROM "${t.table}"
         WHERE "${t.column}" IS NOT NULL
-          AND "${t.column}" LIKE $1
-          AND "${t.column}" NOT LIKE '%X-Amz-Signature%'`,
-      `%${bucketHostFragment}%`,
+          AND "${t.column}" ${BARE_CANDIDATE_LIKE_OPERATOR} $1
+        GROUP BY 1`,
+      BARE_CANDIDATE_LIKE,
     );
-    const n = Number(rows[0].n);
+    let n = 0;
+    for (const r of rows) {
+      if (classifyMediaUrl(r.value, cdnOrigin).kind !== "rewritable") continue;
+      // `new URL` cannot throw here: `rewritable` implies it already parsed.
+      if (!new URL(r.value.trim()).hostname.toLowerCase().startsWith(`${bucket.toLowerCase()}.`)) {
+        continue;
+      }
+      n += Number(r.n);
+    }
     if (n > 0) console.log(`    ${t.table}.${t.column}: ${n} still bare`);
     total += n;
   }
@@ -121,7 +164,7 @@ async function main() {
 
   // ── Precondition: the S3->CDN rewrite must be COMPLETE ────────────────────
   console.log("  Precondition — bare-bucket URLs still persisted:");
-  const remaining = await countBareBucketRows(`${bucket}.s3.`);
+  const remaining = await countBareBucketRows(bucket);
   console.log(`    TOTAL still bare: ${remaining}\n`);
 
   if (remaining > 0) {

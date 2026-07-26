@@ -3,8 +3,14 @@
  *
  * Processes "trend-ingest" jobs. A repeatable scheduler job (`fanout: true`)
  * fans out one per-niche job for every Niche; each per-niche job runs
- * `ingestNiche` to scrape trending TikTok + Instagram videos and upsert
- * TrendVideo + TrendVideoMetric rows.
+ * `ingestNiche` to discover trending TikTok videos and upsert TrendVideo +
+ * TrendVideoMetric rows.
+ *
+ * TikTok-ONLY since #984 removed Instagram hashtag discovery along with the
+ * IPRoyal proxy it depended on — see lib/scrape/hashtag-discovery.ts's
+ * bottom-of-file note for the 2026-07-26 live-probe evidence that the IG
+ * surface this repo already pays for (instagram-looter2 `/tag-feeds`) carries
+ * no video posts at all and so cannot restore that leg.
  *
  * Runs on the Railway worker (registered via a side-effect import from
  * worker/index.ts) so scraping happens off Vercel IPs.
@@ -137,11 +143,13 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
     async (job: Job<TrendIngestJobData>) => {
     // ─── Fan-out tick: enqueue one job per niche ─────────────────────────
     if (job.data.fanout) {
-      // Spend guardrail / kill switch: hashtag trend ingestion sweeps every
-      // niche every tick (hourly) and falls back to RapidAPI when yt-dlp
-      // returns nothing — the closest thing to a "scrape everything on a
-      // timer" cost driver. Set TREND_INGEST_ENABLED=false to halt it without
-      // a redeploy (mirrors the other crons' kill switches).
+      // Spend guardrail / kill switch: trend ingestion sweeps every niche
+      // every tick (hourly), and every seed term costs 1-4 metered
+      // tiktok-api23 `/api/search/video` calls — the closest thing to a
+      // "scrape everything on a timer" cost driver. Set
+      // TREND_INGEST_ENABLED=false to halt it without a redeploy (mirrors the
+      // other crons' kill switches); the per-call bulk budget gate in
+      // lib/scrape/tiktok-api23-budget.ts is the finer-grained guard.
       if (process.env.TREND_INGEST_ENABLED === "false") {
         console.log("[trend-ingest] disabled via TREND_INGEST_ENABLED=false — skipping fan-out");
         return { fannedOut: 0, disabled: true };
