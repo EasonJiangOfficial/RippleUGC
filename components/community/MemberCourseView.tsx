@@ -306,6 +306,9 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const [finishError, setFinishError] = useState<string | null>(null);
 
   const lastSent = useRef(lesson.lastPositionSec);
+  // Has the FIRST ping of this playback gone out yet? See onTimeUpdate — that
+  // first one is an ANCHOR and is deliberately NOT throttled.
+  const anchored = useRef(false);
   // The Finish affordance sits in a sticky footer INSIDE the lesson card, so on
   // a long lesson (video + PDF + text can run ~2000px) it stays reachable from
   // wherever the member actually is — the owner's rule is that a button
@@ -454,7 +457,36 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
               }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
-                // Throttle progress pings to ~every 15s.
+                // ANCHOR PING — the first one goes out as soon as playback
+                // starts, NOT 15 seconds in. This is load-bearing, not a nicety.
+                //
+                // The server's wall-clock allowance (allowedMaxPosition) only
+                // begins accruing from the FIRST ping it has stored, and that
+                // first ping is clamped to INITIAL_MAX_POSITION_SEC (10s)
+                // because EMPTY_LESSON_PROGRESS has `updatedAt: null` — there is
+                // no earlier timestamp to measure elapsed time against.
+                // Withholding the first ping until playhead 15 therefore threw
+                // away 5 seconds of genuinely-watched time permanently, and the
+                // mark only recovers 1.5s of that per further second of 1x
+                // playback (the 2.5x rate cap minus the 1x it is spending). On a
+                // video short enough to end before the deficit clears,
+                // `maxPositionSec` never reaches
+                // `durationSec - VIDEO_END_TOLERANCE_SEC` and Finish NEVER
+                // unlocks: a lesson of roughly 13-18 seconds was unfinishable on
+                // a first watch, however honestly it was watched. Pinging
+                // immediately starts the server's clock at the same moment the
+                // member's does. See the ping-schedule suite in
+                // app/api/community/courses/lessons/[id]/__tests__/finish-gate-bypass.test.ts.
+                if (!anchored.current) {
+                  // Wait for the resume seek (onLoadedMetadata) to land first,
+                  // so the anchor can never rewrite the resume point back to 0.
+                  if (v.currentTime + 0.5 < lesson.lastPositionSec) return;
+                  anchored.current = true;
+                  lastSent.current = v.currentTime;
+                  void reportProgress(v.currentTime);
+                  return;
+                }
+                // Thereafter, throttle progress pings to ~every 15s.
                 if (v.currentTime - lastSent.current >= 15) {
                   lastSent.current = v.currentTime;
                   void reportProgress(v.currentTime);

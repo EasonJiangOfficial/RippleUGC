@@ -82,11 +82,11 @@ export function lessonContentFlags(lesson: LessonContentColumns): LessonContentF
  *   3. `PATCH /api/community/courses/lessons/[id]` — a mutation may never take a
  *      lesson that HAS content down to zero content (no-regression rule).
  *
- * Deliberately NOT enforced as a create-time or publish-time invariant: 24 of the
- * 35 lessons in production are empty today and one of the two courses is
- * published, so a blanket rejection (or a publish-time block) would strand real
- * rows and break a live course. A lesson is allowed to be empty; it is simply
- * invisible and unlinkable until the leader puts something in it.
+ * Deliberately NOT enforced as a create-time or publish-time invariant: 25 of the
+ * 36 lessons in production are empty today (re-counted 2026-07-26) and one of the
+ * two courses is published, so a blanket rejection (or a publish-time block) would
+ * strand real rows and break a live course. A lesson is allowed to be empty; it is
+ * simply invisible and unlinkable until the leader puts something in it.
  */
 export function lessonHasContent(lesson: LessonContentColumns): boolean {
   const f = lessonContentFlags(lesson);
@@ -123,6 +123,27 @@ export const MAX_PLAYBACK_RATE = 2.5;
  * How far the high-water mark may jump on the member's VERY FIRST ping, when
  * there is no prior timestamp to measure elapsed time against. Small enough that
  * a single fabricated ping can't unlock anything but the shortest clip.
+ *
+ * COUPLED TO THE PLAYER'S FIRST PING — do not read this constant in isolation.
+ * Whatever playhead the first ping reports is clamped to this value, and the
+ * difference is banked NOWHERE: from then on the mark only recovers
+ * (MAX_PLAYBACK_RATE - 1) = 1.5 seconds of the shortfall per second of 1x
+ * playback. So if the player's first ping arrives at playhead P, the member is
+ * P - 10 seconds behind and needs (P - 10) / 1.5 further seconds of video to
+ * catch up. A player that withheld its first ping until playhead 15 (the
+ * throttle interval) therefore made every video roughly 13-18 seconds long
+ * UNFINISHABLE on a first watch, no matter how honestly it was watched — the
+ * video ended before the deficit cleared. Fixed on the client, which now sends
+ * an unthrottled ANCHOR ping the moment playback starts
+ * (components/community/MemberCourseView.tsx). The server rule is unchanged and
+ * deliberately so: there is no evidence here that the first P seconds elapsed,
+ * and inventing some would hand back the fabricated-playhead bypass this whole
+ * mechanism exists to close.
+ *
+ * If the player's ping cadence is ever changed, re-check that boundary — the
+ * ping-schedule tests in
+ * app/api/community/courses/lessons/[id]/__tests__/finish-gate-bypass.test.ts
+ * pin it.
  */
 export const INITIAL_MAX_POSITION_SEC = 10;
 
@@ -197,8 +218,15 @@ export function allowedMaxPosition(
  * set opportunistically, by the browser, at upload time) the server has no
  * denominator and CANNOT verify the end was reached. It falls back to requiring
  * at least one non-zero playhead ping — weak, but strictly better than allowing
- * a finish with no evidence of playback at all, and it does not strand the 34
- * existing video lessons whose duration may be null.
+ * a finish with no evidence of playback at all.
+ *
+ * That fallback is currently DEAD CODE in production and the earlier claim here
+ * that it spared "the 34 existing video lessons whose duration may be null" was
+ * simply wrong. Measured 2026-07-26: of 36 lessons, 11 carry a video and ZERO of
+ * them have a null `durationSec` (the 11 durations are 38, 89, 92, 131, 230, 279,
+ * 280, 359, 382, 392 and 609 seconds). The branch is kept anyway — the column is
+ * nullable and an upload whose browser never reported a duration would otherwise
+ * be permanently unfinishable — but nothing in production depends on it today.
  */
 export function canFinishLesson(
   lesson: LessonContentColumns & { durationSec: number | null },
