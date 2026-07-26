@@ -211,15 +211,20 @@ describe("buildReviewLinkSurface — eligibility (null = render nothing)", () =>
 
 describe("REVIEW_LINK_RAW_COLUMNS", () => {
   it("blanks every raw link column so a response spread cannot leak the token", () => {
+    // The overwrite IS the behaviour under test: a route that spreads a raw
+    // post row must have every link column blanked by REVIEW_LINK_RAW_COLUMNS
+    // coming last. Written as two spreads rather than literal keys + a spread
+    // purely so TypeScript doesn't flag TS2783 ("specified more than once") —
+    // the key order, and therefore what this asserts, is unchanged.
+    const rawRow = {
+      id: "post_1",
+      reviewPublicId: TOKEN,
+      reviewLinkCreatedAt: NOW,
+      reviewLinkExpiresAt: NOW,
+      reviewLinkRevokedAt: NOW,
+    };
     const serialized = JSON.parse(
-      JSON.stringify({
-        id: "post_1",
-        reviewPublicId: TOKEN,
-        reviewLinkCreatedAt: NOW,
-        reviewLinkExpiresAt: NOW,
-        reviewLinkRevokedAt: NOW,
-        ...REVIEW_LINK_RAW_COLUMNS,
-      }),
+      JSON.stringify({ ...rawRow, ...REVIEW_LINK_RAW_COLUMNS }),
     );
     expect(serialized).toEqual({ id: "post_1" });
     expect(JSON.stringify(serialized)).not.toContain(TOKEN);
