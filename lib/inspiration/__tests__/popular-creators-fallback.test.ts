@@ -10,25 +10,38 @@
  * Fix: when the recency window yields zero videos for a creator, fall back to
  * that creator's all-time top 3 (by viewCount) + all-time count, flagged via
  * `recencyFallback` so the UI can add a small staleness signal. The fallback
- * data for every empty-window creator on the page is fetched in ONE batched
- * `publicCreatorVideo.findMany` — never one query per creator — so a page full
- * of dormant creators doesn't turn into an N+1.
+ * data for every empty-window creator on the page is fetched via TWO batched
+ * queries (a bounded `$queryRaw` for the top-N-per-creator rows, a cheap
+ * `publicCreatorVideo.groupBy` for the all-time count) — never one query per
+ * creator — so a page full of dormant creators doesn't turn into an N+1.
  *
  * Prisma is fully mocked; we exercise the service in isolation, following the
  * house pattern in videos-list-edge-cases.test.ts (hoisted prismaMock,
  * asserted directly rather than through the mocked module import).
+ *
+ * The `$queryRaw` mock reads the REAL `Prisma.Sql` object's `.values` array
+ * (creatorIds followed by the per-creator cap) — it doesn't parse the SQL
+ * text, but it does exercise the actual `Prisma.sql`/`Prisma.join` call the
+ * production code makes, and applies the SAME per-creator cap the query
+ * asks for, so `ALL_TIME_TOP_N_PER_CREATOR-per-creator-boundedness` tests
+ * below fail if the production code stops asking for a bounded result.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { Prisma } from "@prisma/client";
 
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     publicCreator: { findMany: vi.fn() },
-    publicCreatorVideo: { findMany: vi.fn() },
+    publicCreatorVideo: { groupBy: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
-import { listPopularCreators } from "@/lib/inspiration/popular-creators";
+import {
+  listPopularCreators,
+  ALL_TIME_TOP_N_PER_CREATOR,
+} from "@/lib/inspiration/popular-creators";
 
 interface CreatorFixture {
   id: string;
@@ -80,13 +93,40 @@ beforeEach(() => {
   vi.clearAllMocks();
   allTimeVideosByCreator = new Map();
 
-  prismaMock.publicCreatorVideo.findMany.mockImplementation(
+  // Mimics the ROW_NUMBER()-windowed raw query: per-creator top-N by
+  // viewCount, capped at whatever the production code asked for (read off
+  // the REAL Prisma.Sql object's `.values`, not re-derived independently).
+  prismaMock.$queryRaw.mockImplementation(async (query: Prisma.Sql) => {
+    const values = query.values as unknown[];
+    const cap = values[values.length - 1] as number;
+    const ids = values.slice(0, -1) as string[];
+    const perCreatorCount = new Map<string, number>();
+    const capped: ReturnType<typeof video>[] = [];
+    for (const id of ids) {
+      const rows = [...(allTimeVideosByCreator.get(id) ?? [])].sort(
+        (a, b) => b.viewCount - a.viewCount,
+      );
+      for (const row of rows) {
+        const seen = perCreatorCount.get(id) ?? 0;
+        if (seen >= cap) break;
+        capped.push(row);
+        perCreatorCount.set(id, seen + 1);
+      }
+    }
+    return capped;
+  });
+
+  // Mimics groupBy's real behavior: only creators with ≥1 matching row
+  // appear in the result at all.
+  prismaMock.publicCreatorVideo.groupBy.mockImplementation(
     async ({ where }: { where: { creatorId: { in: string[] } } }) => {
       const ids = where.creatorId.in;
-      const rows = ids.flatMap((id) => allTimeVideosByCreator.get(id) ?? []);
-      // Real Prisma call is `orderBy: { viewCount: "desc" }` — mimic that so
-      // the per-creator grouping-in-JS under test sees rank-ordered input.
-      return [...rows].sort((a, b) => b.viewCount - a.viewCount);
+      return ids
+        .map((id) => ({
+          creatorId: id,
+          _count: { _all: (allTimeVideosByCreator.get(id) ?? []).length },
+        }))
+        .filter((g) => g._count._all > 0);
     },
   );
 });
@@ -123,7 +163,8 @@ describe("listPopularCreators — recency-window fallback", () => {
     expect(result[0].videoCount).toBe(2);
     expect(result[0].recencyFallback).toBe(false);
     expect(result[0].topVideos.map((v) => v.id)).toEqual(["v1", "v2"]);
-    expect(prismaMock.publicCreatorVideo.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.groupBy).not.toHaveBeenCalled();
   });
 
   it("window-empty: falls back to all-time top 3 + all-time count", async () => {
@@ -143,8 +184,11 @@ describe("listPopularCreators — recency-window fallback", () => {
     expect(result[0].recencyFallback).toBe(true);
     expect(result[0].videoCount).toBe(5); // all-time count, not window count
     expect(result[0].topVideos.map((v) => v.id)).toEqual(["v1", "v2", "v3"]);
-    expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
-    expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledWith(
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    const rawQuery = prismaMock.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(rawQuery.values).toEqual(["b", ALL_TIME_TOP_N_PER_CREATOR]);
+    expect(prismaMock.publicCreatorVideo.groupBy).toHaveBeenCalledTimes(1);
+    expect(prismaMock.publicCreatorVideo.groupBy).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { creatorId: { in: ["b"] }, thumbnailDeadAt: null },
       }),
@@ -169,9 +213,15 @@ describe("listPopularCreators — recency-window fallback", () => {
 
     const result = await listPopularCreators();
 
-    // Efficiency: exactly ONE batched fallback query for BOTH empty creators.
-    expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
-    const call = prismaMock.publicCreatorVideo.findMany.mock.calls[0][0];
+    // Efficiency: exactly ONE batched fallback query (of each kind) for BOTH
+    // empty creators.
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    const rawQuery = prismaMock.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(new Set(rawQuery.values.slice(0, -1))).toEqual(
+      new Set(["empty1", "empty2"]),
+    );
+    expect(prismaMock.publicCreatorVideo.groupBy).toHaveBeenCalledTimes(1);
+    const call = prismaMock.publicCreatorVideo.groupBy.mock.calls[0][0];
     expect(new Set(call.where.creatorId.in)).toEqual(
       new Set(["empty1", "empty2"]),
     );
@@ -212,7 +262,7 @@ describe("listPopularCreators — recency-window fallback", () => {
     expect(result[0].topVideos).toEqual([]);
     // The service can't know in advance a creator is truly dead — it still
     // issues the one batched query for the empty-window set.
-    expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it("caps the fallback preview at 3 videos even against a large all-time catalog", async () => {
@@ -226,8 +276,46 @@ describe("listPopularCreators — recency-window fallback", () => {
 
     const result = await listPopularCreators();
 
+    // The COUNT still reflects the true all-time catalog size (from the
+    // cheap groupBy aggregate)...
     expect(result[0].videoCount).toBe(199);
-    expect(result[0].topVideos).toHaveLength(3);
+    // ...but the raw query asks the DB for a BOUNDED number of rows per
+    // creator — it is the query itself that is bounded, not a client-side
+    // slice after fetching all 199 rows over the wire.
+    expect(result[0].topVideos).toHaveLength(ALL_TIME_TOP_N_PER_CREATOR);
     expect(result[0].topVideos.map((v) => v.id)).toEqual(["c0", "c1", "c2"]);
+    const rawQuery = prismaMock.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(rawQuery.values[rawQuery.values.length - 1]).toBe(
+      ALL_TIME_TOP_N_PER_CREATOR,
+    );
+  });
+
+  it("boundedness: one creator's huge historical catalog never crowds out another dormant creator's top videos", async () => {
+    // Regression guard for the original bug: a single global `findMany` +
+    // "keep first 3 seen" trick relied on a GLOBAL sort, so a prolific
+    // creator's huge catalog could, in principle, entirely dominate a
+    // shared row budget. The per-creator ROW_NUMBER() partition means each
+    // creator gets its own top-N regardless of how large any OTHER
+    // creator's catalog is.
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      creator({ id: "prolific", _count: { videos: 0 }, videos: [] }),
+      creator({ id: "quiet", _count: { videos: 0 }, videos: [] }),
+    ]);
+    allTimeVideosByCreator.set(
+      "prolific",
+      // 500 videos, all with higher viewCounts than "quiet"'s single video.
+      Array.from({ length: 500 }, (_, i) => video(`p${i}`, "prolific", 10_000 - i)),
+    );
+    allTimeVideosByCreator.set("quiet", [video("q1", "quiet", 5)]);
+
+    const result = await listPopularCreators();
+    const byId = Object.fromEntries(result.map((r) => [r.id, r]));
+
+    expect(byId.prolific.videoCount).toBe(500);
+    expect(byId.prolific.topVideos).toHaveLength(ALL_TIME_TOP_N_PER_CREATOR);
+    // "quiet" still gets its own (small) top-videos slice, unaffected by
+    // "prolific" having 500x the catalog size.
+    expect(byId.quiet.videoCount).toBe(1);
+    expect(byId.quiet.topVideos.map((v) => v.id)).toEqual(["q1"]);
   });
 });

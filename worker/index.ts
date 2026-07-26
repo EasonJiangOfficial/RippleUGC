@@ -104,6 +104,10 @@ import {
   describeDriveTokenAuthFailure,
 } from "@/lib/drive/access-token";
 import {
+  oauthConfigGaps,
+  formatOAuthConfigGap,
+} from "@/lib/worker/oauth-config-check";
+import {
   ensureInstagramCompatible,
   assertDecodableVideo,
   VideoDecodeError,
@@ -268,6 +272,33 @@ for (const role of ALL_ROLES) {
   if (!roles.has(role)) {
     console.log(`[worker] role '${role}' inactive — skipping its workers/crons`);
   }
+}
+
+// ─── OAuth client-credential startup check ─────────────────────────────────
+// GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET and TIKTOK_CLIENT_KEY /
+// TIKTOK_CLIENT_SECRET are process-global credentials read on EVERY token
+// refresh — Drive's (lib/drive/access-token.ts) and every social account's
+// (lib/token-refresh.ts). Both modules run the same absent/blank preflight at
+// request time (DriveTokenAuthError / TokenRefreshAuthError, CONFIG-class —
+// those are the authoritative, always-correct guards); this just surfaces the
+// SAME misconfiguration earlier, in Railway's boot log, on a service that
+// might run for hours before any token happens to expire.
+//
+// The role→subsystem mapping lives in lib/worker/oauth-config-check.ts so it
+// is unit-testable and so this stays a two-line call site. IMPORTANT: the
+// first version of this check named only Drive ("the drive-watch poll and/or
+// the drive-token-refresh cron"), which told an operator the YouTube refreshes
+// these SAME vars gate were unaffected. That is exactly the kind of confident
+// wrong statement that leaves an integration rotting — the message now
+// enumerates every subsystem the ACTIVE roles actually lose.
+//
+// Deliberately NON-FATAL (no process.exit): unlike an invalid WORKER_ROLES
+// token, a missing OAuth credential is one integration's config, not a
+// repo-wide typo — crashing the whole worker (and with it publish/enrich/every
+// unrelated housekeeping task) would itself be a worse outage than the partial
+// one this exists to make loud instead of silent.
+for (const gap of oauthConfigGaps(roles)) {
+  console.error(formatOAuthConfigGap(gap, roles));
 }
 
 // Side-effect module registrations — formerly static `import "./x"` (which ran

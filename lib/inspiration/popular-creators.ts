@@ -3,6 +3,7 @@
  * the Inspiration page, grouped by niche. All DB access lives here.
  */
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
 import {
@@ -274,54 +275,92 @@ export async function listPopularCreators(
 }
 
 /**
+ * Cap on all-time top videos fetched PER CREATOR in {@link fetchAllTimeTopVideos}.
+ * Exported so tests can pin the exact bound.
+ */
+export const ALL_TIME_TOP_N_PER_CREATOR = 3;
+
+/**
  * Batched all-time (no recency filter) top-3-by-viewCount + total count per
  * creator, for exactly the creators whose recency window came back empty.
  *
- * ONE `findMany` for the whole batch — ordered by viewCount desc so grouping
- * by creatorId in JS preserves each creator's videos in rank order, which
- * lets us derive BOTH the top-3 slice and the all-time count from a single
- * pass without a second query. This scales with the number of empty-window
- * creators, never with the total popular-creator list, so it stays a fixed
- * ~1 extra query regardless of how many cards need the fallback.
+ * TWO queries for the whole batch (never one per creator — still a fixed
+ * ~2 extra queries regardless of how many cards need the fallback):
+ *
+ *   1. A raw `ROW_NUMBER() OVER (PARTITION BY "creatorId" ...)` query that
+ *      returns AT MOST {@link ALL_TIME_TOP_N_PER_CREATOR} rows PER creator —
+ *      genuinely bounded (previously: the creator's ENTIRE all-time video
+ *      list, unbounded, since a plain `findMany` + in-JS "keep first 3 seen"
+ *      still has to fetch every row server-side to sort them). A dormant
+ *      creator with a large historical catalog no longer pulls that whole
+ *      catalog over the wire just to keep 3 rows of it.
+ *   2. A cheap `groupBy` COUNT for the all-time video count (used for
+ *      `videoCount` on the fallback card) — an aggregate, so it costs nothing
+ *      proportional to catalog size either.
  */
 async function fetchAllTimeTopVideos(
   creatorIds: string[],
 ): Promise<Map<string, { count: number; topVideos: PopularVideoPreview[] }>> {
-  const videos = await prisma.publicCreatorVideo.findMany({
-    // thumbnailDeadAt: null — same dead-row exclusion as the recency-window
-    // query above.
-    where: { creatorId: { in: creatorIds }, thumbnailDeadAt: null },
-    orderBy: { viewCount: "desc" },
-    select: {
-      id: true,
-      creatorId: true,
-      thumbnailUrl: true,
-      postUrl: true,
-      viewCount: true,
-      likeCount: true,
-    },
-  });
+  if (creatorIds.length === 0) {
+    return new Map();
+  }
+
+  const [topRows, counts] = await Promise.all([
+    prisma.$queryRaw<
+      Array<{
+        id: string;
+        creatorId: string;
+        thumbnailUrl: string | null;
+        postUrl: string;
+        viewCount: number;
+        likeCount: number;
+      }>
+    >(Prisma.sql`
+      SELECT id, "creatorId", "thumbnailUrl", "postUrl", "viewCount", "likeCount"
+      FROM (
+        SELECT
+          id, "creatorId", "thumbnailUrl", "postUrl", "viewCount", "likeCount",
+          ROW_NUMBER() OVER (
+            PARTITION BY "creatorId" ORDER BY "viewCount" DESC
+          ) AS rn
+        FROM "PublicCreatorVideo"
+        WHERE "creatorId" IN (${Prisma.join(creatorIds)})
+          AND "thumbnailDeadAt" IS NULL
+      ) ranked
+      WHERE rn <= ${ALL_TIME_TOP_N_PER_CREATOR}
+      ORDER BY "creatorId" ASC, rn ASC
+    `),
+    prisma.publicCreatorVideo.groupBy({
+      by: ["creatorId"],
+      where: { creatorId: { in: creatorIds }, thumbnailDeadAt: null },
+      _count: { _all: true },
+    }),
+  ]);
 
   const byCreator = new Map<
     string,
     { count: number; topVideos: PopularVideoPreview[] }
   >();
-  for (const v of videos) {
-    let entry = byCreator.get(v.creatorId);
+  // topRows already arrive rn-ordered (1..N) per creator courtesy of the
+  // window function, so pushing in array order preserves rank.
+  for (const row of topRows) {
+    let entry = byCreator.get(row.creatorId);
     if (!entry) {
       entry = { count: 0, topVideos: [] };
-      byCreator.set(v.creatorId, entry);
+      byCreator.set(row.creatorId, entry);
     }
-    entry.count += 1;
-    if (entry.topVideos.length < 3) {
-      entry.topVideos.push({
-        id: v.id,
-        thumbnailUrl: v.thumbnailUrl,
-        postUrl: v.postUrl,
-        viewCount: v.viewCount,
-        likeCount: v.likeCount,
-      });
-    }
+    entry.topVideos.push({
+      id: row.id,
+      thumbnailUrl: row.thumbnailUrl,
+      postUrl: row.postUrl,
+      viewCount: row.viewCount,
+      likeCount: row.likeCount,
+    });
+  }
+  for (const c of counts) {
+    const entry = byCreator.get(c.creatorId) ?? { count: 0, topVideos: [] };
+    entry.count = c._count._all;
+    byCreator.set(c.creatorId, entry);
   }
   return byCreator;
 }

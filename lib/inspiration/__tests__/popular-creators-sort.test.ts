@@ -14,12 +14,13 @@ import { describe, it, expect, vi } from "vitest";
 
 const findManyMock = vi.hoisted(() => vi.fn());
 // The recency-fallback path (lib/inspiration/popular-creators.ts's
-// `fetchAllTimeTopVideos`) queries `publicCreatorVideo.findMany` for any
-// creator whose recency window comes back empty — every fixture row below
-// has `_count.videos: 0`, so all three ordering tests exercise that path.
-// Resolving empty here keeps this file scoped to ORDER, not fallback
+// `fetchAllTimeTopVideos`) queries `$queryRaw` + `publicCreatorVideo.groupBy`
+// for any creator whose recency window comes back empty — every fixture row
+// below has `_count.videos: 0`, so all three ordering tests exercise that
+// path. Resolving empty here keeps this file scoped to ORDER, not fallback
 // content (that's popular-creators-fallback's job).
-const videoFindManyMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const queryRawMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const groupByMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -27,8 +28,9 @@ vi.mock("@/lib/prisma", () => ({
       findMany: findManyMock,
     },
     publicCreatorVideo: {
-      findMany: videoFindManyMock,
+      groupBy: groupByMock,
     },
+    $queryRaw: queryRawMock,
   },
 }));
 

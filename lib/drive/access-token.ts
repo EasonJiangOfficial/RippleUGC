@@ -19,6 +19,11 @@ import { randomUUID } from "crypto";
 import IORedis from "ioredis";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
+import {
+  missingOAuthEnvVars,
+  OAUTH_CONFIG_FAULT_ERRORS,
+  MISSING_CLIENT_CREDENTIALS,
+} from "@/lib/oauth/credential-guard";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -129,8 +134,12 @@ export function isDriveTokenAuthError(err: unknown): err is DriveTokenAuthError 
  * as the client_id, and Google answers `invalid_client — The OAuth client was
  * not found.` — which reads like a Google Cloud Console problem but is purely
  * a missing env var on that service.
+ *
+ * Shared with `lib/token-refresh.ts` (YouTube/TikTok) via
+ * lib/oauth/credential-guard.ts — the whole point of that module is that a
+ * second call site cannot drift away from this table the way it did once.
  */
-const CONFIG_FAULT_ERRORS = new Set(["invalid_client", "unauthorized_client"]);
+const CONFIG_FAULT_ERRORS = OAUTH_CONFIG_FAULT_ERRORS;
 
 /**
  * Operator-facing explanation of an auth-class refresh failure. Names the
@@ -138,7 +147,7 @@ const CONFIG_FAULT_ERRORS = new Set(["invalid_client", "unauthorized_client"]);
  * anyone having to re-derive the OAuth semantics from the raw Google code.
  */
 export function describeDriveTokenAuthFailure(err: DriveTokenAuthError): string {
-  if (err.googleError === "missing_client_credentials") {
+  if (err.googleError === MISSING_CLIENT_CREDENTIALS) {
     return (
       "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are missing or blank on this " +
       "service. Every Drive token refresh here fails. Set them to the SAME " +
@@ -161,6 +170,28 @@ export function describeDriveTokenAuthFailure(err: DriveTokenAuthError): string 
   );
 }
 
+/** The two env vars every Drive token refresh puts on the wire. */
+export const DRIVE_OAUTH_ENV_VARS = [
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+] as const;
+
+/**
+ * Names (in fixed order) of Drive OAuth env vars that are missing, empty, or
+ * whitespace-only right now — `[]` when both are configured. Pure and
+ * side-effect-free so it can be unit-tested and also called at process
+ * startup (worker/index.ts), not just from the request-time preflight below,
+ * which uses this exact same absent/blank test on `GOOGLE_CLIENT_ID` /
+ * `GOOGLE_CLIENT_SECRET`.
+ *
+ * Delegates to the repo-wide predicate in lib/oauth/credential-guard.ts so
+ * Drive, YouTube and TikTok literally cannot disagree about what "configured"
+ * means.
+ */
+export function missingDriveOAuthEnvVars(): string[] {
+  return missingOAuthEnvVars(DRIVE_OAUTH_ENV_VARS);
+}
+
 /**
  * Raw Google refresh — exchanges an encrypted refresh token for a new access
  * token. Does NOT persist. Exported for tests and any future direct caller.
@@ -176,16 +207,18 @@ export async function refreshDriveTokenFromGoogle(
   // this, a deployment missing the env vars gets Google's `invalid_client — The
   // OAuth client was not found.`, which points investigators at Google Cloud
   // Console instead of at the unset variable that actually caused it.
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  if (!clientId?.trim() || !clientSecret?.trim()) {
+  if (missingDriveOAuthEnvVars().length > 0) {
     throw new DriveTokenAuthError(
       "CONFIG",
-      "missing_client_credentials",
+      MISSING_CLIENT_CREDENTIALS,
       "Google token refresh failed: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET " +
         "are not configured on this service",
     );
   }
+  // Past the guard both are non-blank strings; `?? ""` keeps the type `string`
+  // WITHOUT a non-null assertion — the very operator that caused this outage.
+  const clientId = process.env.GOOGLE_CLIENT_ID ?? "";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET ?? "";
 
   const refreshToken = decrypt(encryptedRefreshToken);
   const res = await fetch(GOOGLE_TOKEN_URL, {
