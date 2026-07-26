@@ -49,6 +49,7 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
+import { getMediaCdnOrigin, isS3StorageHost } from "@/lib/storage-url";
 
 /**
  * Known storage key prefixes. CLOSED allowlist — the key is only ever taken
@@ -64,25 +65,43 @@ const KEY_PREFIXES = [
 
 const APPLY = process.argv.includes("--apply");
 
+/**
+ * Resolve the CDN origin through the ONE validated resolver.
+ *
+ * Deliberately NOT `getPublicUrl()` and deliberately NOT a direct env read:
+ *
+ *   - `getPublicUrl()` falls back to the bare-bucket host when the CDN origin
+ *     is unusable. That fallback is correct for a request path (it degrades to
+ *     a URL that still resolves today) but WRONG here: this script's whole job
+ *     is to write CDN URLs, and silently writing bare-bucket URLs would create
+ *     exactly the rows `scripts/rewrite-bare-s3-urls-to-cdn.ts` exists to
+ *     remove. A migration script must throw, not degrade.
+ *   - Reading `process.env` directly and concatenating is the line that
+ *     corrupted 1,018 production rows, and `lib/__tests__/
+ *     media-cdn-url-hardening.test.ts` rightly fails the build for it.
+ *
+ * `getMediaCdnOrigin()` gates the read through `isValidMediaCdnOrigin()` and
+ * returns null on unset-or-invalid, so throwing on null gives a validated
+ * origin with no second implementation of the validation.
+ */
 function resolveCdnBase(): string {
-  const raw = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
-  if (!raw) {
+  const cdn = getMediaCdnOrigin();
+  if (!cdn) {
     throw new Error(
-      "MEDIA_CDN_URL is not set. This script rewrites rows TO that host; " +
-        "without it there is nothing to rewrite to.",
+      "No valid CDN origin. MEDIA_CDN_URL is unset or failed validation " +
+        "(see getMediaCdnOrigin). This script rewrites rows TO that host, and " +
+        "must not fall back to the bare bucket — refusing rather than writing " +
+        "URLs the S3->CDN migration would just have to undo.",
     );
   }
-  const parsed = new URL(raw);
-  if (parsed.protocol !== "https:") {
-    throw new Error(`MEDIA_CDN_URL must be https, got "${parsed.protocol}"`);
-  }
-  if (/\.s3[.-]|\.amazonaws\.com$/i.test(parsed.host)) {
+  const host = new URL(cdn).host;
+  if (isS3StorageHost(host)) {
     throw new Error(
-      `MEDIA_CDN_URL points at the bare S3 host ("${parsed.host}"). That is the ` +
-        `host we are migrating AWAY from.`,
+      `CDN origin resolves to the bare S3 host ("${host}") — that is the host ` +
+        `we are migrating AWAY from.`,
     );
   }
-  return raw;
+  return cdn;
 }
 
 /** Everything from the first known key prefix onward, or null if none matches. */
