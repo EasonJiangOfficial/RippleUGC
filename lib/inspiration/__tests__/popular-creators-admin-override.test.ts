@@ -1,20 +1,34 @@
 /**
- * Tests for the admin-override stamp on PLATFORM-sourced (connected-account
- * auto-joined) PublicCreator rows — owner ruling 2026-07-23: "admin can
- * still un-popular an auto row... don't resurrect a row an admin removed."
+ * Tests for the admin-override stamps on PublicCreator rows.
  *
- * Covers both admin "turn off popular" write paths
- * (removeCreatorFromInspiration — the trash button / checkbox uncheck, and
- * setCreatorPopular({isPopular:false}) — the secondary path) and the
- * symmetric re-include behavior on setCreatorPopular({isPopular:true}).
+ * Original scope (owner ruling 2026-07-23): the NEGATIVE arm on
+ * PLATFORM-sourced (connected-account auto-joined) rows — "admin can still
+ * un-popular an auto row... don't resurrect a row an admin removed."
+ *
+ * Widened 2026-07-26 on two owner rulings:
+ *   - The >=10k auto-promotion now applies to EVERY source, so the exclusion
+ *     stamp must be source-agnostic too. Without that, an admin removing a
+ *     42k-view external creator would see it resurrected by the very next
+ *     popularity reconcile. The "does NOT stamp for ADMIN rows" assertion
+ *     this file used to carry is therefore INVERTED below.
+ *   - `promotedByAdmin` is the new POSITIVE arm (the manual promote button).
+ *     Every write path keeps the two mutually exclusive, which is what the
+ *     round-trip tests at the bottom pin.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+interface Row {
+  id: string;
+  source: "ADMIN" | "PLATFORM";
+  excludedByAdmin: boolean;
+  promotedByAdmin: boolean;
+  isPopular: boolean;
+  autoActive: boolean;
+  maxVideoViews: number;
+}
+
 const store = vi.hoisted(() => ({
-  creators: new Map<
-    string,
-    { id: string; source: "ADMIN" | "PLATFORM"; excludedByAdmin: boolean }
-  >(),
+  creators: new Map<string, Record<string, unknown>>(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -43,7 +57,27 @@ vi.mock("@/lib/prisma", () => ({
 import {
   removeCreatorFromInspiration,
   setCreatorPopular,
+  setCreatorPopularOverride,
 } from "@/lib/inspiration/popular-creators";
+
+function seed(id: string, overrides: Partial<Row> = {}): Row {
+  const row: Row = {
+    id,
+    source: "PLATFORM",
+    excludedByAdmin: false,
+    promotedByAdmin: false,
+    isPopular: false,
+    autoActive: true,
+    maxVideoViews: 0,
+    ...overrides,
+  };
+  store.creators.set(id, row as unknown as Record<string, unknown>);
+  return row;
+}
+
+function read(id: string): Row {
+  return store.creators.get(id) as unknown as Row;
+}
 
 beforeEach(() => {
   store.creators = new Map();
@@ -51,40 +85,174 @@ beforeEach(() => {
 
 describe("removeCreatorFromInspiration — admin override", () => {
   it("stamps excludedByAdmin: true when removing a PLATFORM (auto-sourced) row", async () => {
-    store.creators.set("pc-1", { id: "pc-1", source: "PLATFORM", excludedByAdmin: false });
+    seed("pc-1", { source: "PLATFORM", isPopular: true });
 
     await removeCreatorFromInspiration({ creatorId: "pc-1" });
 
-    expect(store.creators.get("pc-1")!.excludedByAdmin).toBe(true);
+    expect(read("pc-1").excludedByAdmin).toBe(true);
   });
 
-  it("does NOT stamp excludedByAdmin when removing an ADMIN-curated row", async () => {
-    store.creators.set("pc-2", { id: "pc-2", source: "ADMIN", excludedByAdmin: false });
+  // INVERTED 2026-07-26 — see this file's header. ADMIN rows now auto-promote
+  // at the same bar, so their removals need the same durable stamp.
+  it("ALSO stamps excludedByAdmin when removing an ADMIN-curated row", async () => {
+    seed("pc-2", { source: "ADMIN", isPopular: true, maxVideoViews: 42_195 });
 
     await removeCreatorFromInspiration({ creatorId: "pc-2" });
 
-    expect(store.creators.get("pc-2")!.excludedByAdmin).toBe(false);
+    expect(read("pc-2").excludedByAdmin).toBe(true);
+  });
+
+  it("clears a prior manual promotion (the two override arms stay exclusive)", async () => {
+    seed("pc-3", { source: "ADMIN", isPopular: true, promotedByAdmin: true });
+
+    await removeCreatorFromInspiration({ creatorId: "pc-3" });
+
+    expect(read("pc-3").promotedByAdmin).toBe(false);
+    expect(read("pc-3").excludedByAdmin).toBe(true);
   });
 });
 
 describe("setCreatorPopular — admin override", () => {
   it("isPopular:false stamps excludedByAdmin on a PLATFORM row (mirrors removeCreatorFromInspiration)", async () => {
-    store.creators.set("pc-3", { id: "pc-3", source: "PLATFORM", excludedByAdmin: false });
+    seed("pc-4", { source: "PLATFORM" });
 
-    await setCreatorPopular({ creatorId: "pc-3", isPopular: false });
+    await setCreatorPopular({ creatorId: "pc-4", isPopular: false });
 
-    expect(store.creators.get("pc-3")!.excludedByAdmin).toBe(true);
+    expect(read("pc-4").excludedByAdmin).toBe(true);
+  });
+
+  it("isPopular:false stamps excludedByAdmin on an ADMIN row too", async () => {
+    seed("pc-5", { source: "ADMIN" });
+
+    await setCreatorPopular({ creatorId: "pc-5", isPopular: false });
+
+    expect(read("pc-5").excludedByAdmin).toBe(true);
   });
 
   it("isPopular:true clears a prior exclusion — an explicit admin re-include wins", async () => {
-    store.creators.set("pc-4", { id: "pc-4", source: "PLATFORM", excludedByAdmin: true });
+    seed("pc-6", { source: "PLATFORM", excludedByAdmin: true });
 
     await setCreatorPopular({
-      creatorId: "pc-4",
+      creatorId: "pc-6",
       isPopular: true,
       popularNicheId: "n1",
     });
 
-    expect(store.creators.get("pc-4")!.excludedByAdmin).toBe(false);
+    expect(read("pc-6").excludedByAdmin).toBe(false);
+  });
+
+  // The checkbox HAS to record a manual promotion now. Before the bar was
+  // widened to ADMIN rows, ticking a 500-view external creator popular simply
+  // stuck; now an unstamped tick would be demoted by the next reconcile.
+  it("isPopular:true stamps promotedByAdmin so a sub-threshold tick is durable", async () => {
+    seed("pc-7", { source: "ADMIN", maxVideoViews: 500 });
+
+    await setCreatorPopular({
+      creatorId: "pc-7",
+      isPopular: true,
+      popularNicheId: "n1",
+    });
+
+    expect(read("pc-7").promotedByAdmin).toBe(true);
+    expect(read("pc-7").excludedByAdmin).toBe(false);
+  });
+});
+
+describe("setCreatorPopularOverride — the manual promote/demote control", () => {
+  it("PROMOTE sets isPopular and promotedByAdmin regardless of view count", async () => {
+    seed("pc-8", { source: "ADMIN", maxVideoViews: 12 });
+
+    const result = await setCreatorPopularOverride({
+      creatorId: "pc-8",
+      override: "PROMOTE",
+    });
+
+    expect(read("pc-8").isPopular).toBe(true);
+    expect(read("pc-8").promotedByAdmin).toBe(true);
+    expect(read("pc-8").excludedByAdmin).toBe(false);
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("PROMOTE clears a prior exclusion", async () => {
+    seed("pc-9", { source: "PLATFORM", excludedByAdmin: true });
+
+    await setCreatorPopularOverride({ creatorId: "pc-9", override: "PROMOTE" });
+
+    expect(read("pc-9").excludedByAdmin).toBe(false);
+    expect(read("pc-9").promotedByAdmin).toBe(true);
+  });
+
+  it("EXCLUDE clears isPopular, the promotion, and the niche/campaign/rank state", async () => {
+    seed("pc-10", {
+      source: "ADMIN",
+      isPopular: true,
+      promotedByAdmin: true,
+      maxVideoViews: 999_999,
+    });
+
+    await setCreatorPopularOverride({ creatorId: "pc-10", override: "EXCLUDE" });
+
+    const row = store.creators.get("pc-10")!;
+    expect(row.isPopular).toBe(false);
+    expect(row.excludedByAdmin).toBe(true);
+    expect(row.promotedByAdmin).toBe(false);
+    expect(row.popularNicheId).toBeNull();
+    expect(row.popularCampaignId).toBeNull();
+    expect(row.popularRank).toBe(0);
+  });
+
+  // AUTO must evaluate the SAME derivation the sync uses, immediately, so the
+  // admin sees where the row actually lands rather than waiting a tick.
+  it("AUTO clears both overrides and promotes when the row is over the bar", async () => {
+    seed("pc-11", {
+      source: "ADMIN",
+      isPopular: false,
+      excludedByAdmin: true,
+      maxVideoViews: 42_195,
+    });
+
+    const result = await setCreatorPopularOverride({
+      creatorId: "pc-11",
+      override: "AUTO",
+    });
+
+    expect(read("pc-11").excludedByAdmin).toBe(false);
+    expect(read("pc-11").promotedByAdmin).toBe(false);
+    expect(read("pc-11").isPopular).toBe(true);
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("AUTO demotes a manually-promoted row that is under the bar", async () => {
+    seed("pc-12", {
+      source: "ADMIN",
+      isPopular: true,
+      promotedByAdmin: true,
+      maxVideoViews: 500,
+    });
+
+    await setCreatorPopularOverride({ creatorId: "pc-12", override: "AUTO" });
+
+    expect(read("pc-12").promotedByAdmin).toBe(false);
+    expect(read("pc-12").isPopular).toBe(false);
+  });
+
+  it("AUTO leaves a churned PLATFORM row (autoActive false) unpopular even over the bar", async () => {
+    seed("pc-13", {
+      source: "PLATFORM",
+      autoActive: false,
+      promotedByAdmin: true,
+      isPopular: true,
+      maxVideoViews: 999_999,
+    });
+
+    await setCreatorPopularOverride({ creatorId: "pc-13", override: "AUTO" });
+
+    expect(read("pc-13").isPopular).toBe(false);
+  });
+
+  it("throws 'Creator not found' for an unknown id (route maps it to a 404)", async () => {
+    await expect(
+      setCreatorPopularOverride({ creatorId: "nope", override: "PROMOTE" }),
+    ).rejects.toThrow("Creator not found");
   });
 });

@@ -111,6 +111,8 @@ function joinableMaster(over: Partial<Master> = {}): Master {
     viewFreezeDays: 30,
     retainerEnabled: true,
     retainerAmount: new Prisma.Decimal(250),
+    flatRateEnabled: true,
+    flatRateAmount: new Prisma.Decimal(750),
     ...over,
   };
 }
@@ -162,6 +164,8 @@ describe("preview GET — happy path", () => {
       viewFreezeDays: 30,
       retainerEnabled: true,
       retainerAmount: 250,
+      flatRateEnabled: true,
+      flatRateAmount: 750,
     });
     // ZERO writes at entry — the whole point of Resolution B.
     expect(campaignCreateMock).not.toHaveBeenCalled();
@@ -194,6 +198,8 @@ describe("preview GET — the whole pay structure reaches the wizard (M3)", () =
     "viewFreezeDays",
     "retainerEnabled",
     "retainerAmount",
+    "flatRateEnabled",
+    "flatRateAmount",
   ] as const;
 
   it.each(FORM_FIELDS)("selects %s from the master row", async (field) => {
@@ -237,10 +243,14 @@ describe("preview GET — the whole pay structure reaches the wizard (M3)", () =
       viewFreezeDays: null,
       retainerEnabled: false,
       retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
     const body = await (await GET(reqFor("master-off"), params("master-off"))).json();
     expect(body.retainerEnabled).toBe(false);
     expect(body.retainerAmount).toBeNull();
+    expect(body.flatRateEnabled).toBe(false);
+    expect(body.flatRateAmount).toBeNull();
     expect(body.viewFreezeDays).toBeNull();
     expect(body.cpmTiers).toBeNull();
   });

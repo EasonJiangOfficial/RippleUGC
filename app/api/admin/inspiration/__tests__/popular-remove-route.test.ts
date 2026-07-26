@@ -101,6 +101,12 @@ describe("DELETE /api/admin/inspiration/popular", () => {
     // directly — is the product's real "turn off popular" path (the trash
     // button, and the Popular checkbox's uncheck handler), so it must not
     // leave a stale campaign assignment behind.
+    //
+    // 2026-07-26: the two admin-override flags joined this write, and are now
+    // UNCONDITIONAL (they used to be spread in only for `source: "PLATFORM"`).
+    // isPopular alone is no longer durable — the >=10k auto-promotion applies
+    // to every source, so without `excludedByAdmin: true` the next popularity
+    // reconcile would put a >=10k creator straight back on the page.
     expect(updateMock).toHaveBeenCalledTimes(1);
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -110,6 +116,8 @@ describe("DELETE /api/admin/inspiration/popular", () => {
           popularNicheId: null,
           popularCampaignId: null,
           popularRank: 0,
+          promotedByAdmin: false,
+          excludedByAdmin: true,
         },
       }),
     );
