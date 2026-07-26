@@ -539,6 +539,26 @@ export const ALERT_CODES = {
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
+  // Google refused a Drive token refresh for an AUTH reason — retrying can
+  // NEVER fix it, so the folder stops importing until someone acts. Raised by
+  // both the drive-watch poll and the proactive drive-token-refresh cron.
+  //
+  // Severity encodes WHO must act (lib/drive/access-token.ts DriveTokenAuthError):
+  //   CONFIG (`invalid_client` / `unauthorized_client` / our missing-env
+  //     preflight) => CRITICAL. Our OAuth client is wrong ON THIS SERVICE —
+  //     typically GOOGLE_CLIENT_ID/SECRET unset on the worker that runs the
+  //     `scrape` role. Every folder on the process is affected and NO user can
+  //     fix it; an operator sets the env vars. This is the failure that went
+  //     unnoticed for lack of an alert: a whole integration rotted behind a
+  //     `console.error` in a per-folder catch, visible only by grepping logs.
+  //   GRANT (`invalid_grant`) => ERROR. One user's consent was revoked/expired;
+  //     only that user reconnecting Drive fixes it.
+  //
+  // Entity-scoped per folder so a persistent failure collapses into
+  // occurrenceCount across the 2-min poll ticks instead of spamming; `context`
+  // carries folderId/folderName/userId, the raw Google error, and the
+  // actionable cause string.
+  DRIVE_TOKEN_AUTH_FAILED: "DRIVE_TOKEN_AUTH_FAILED",
   // ULTRA RAW-arrival footage signal: the metadata-only RAW poll saw NEW footage
   // for an Ultra creator who has ZERO open script rows AND zero live pool tasks
   // (nothing to attach the footage to). Non-ERROR (WARN) — footage arrived early

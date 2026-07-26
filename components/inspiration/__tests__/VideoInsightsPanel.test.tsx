@@ -137,15 +137,26 @@ describe("VideoInsightsPanel — full data", () => {
     expect(section.textContent).not.toMatch(/2026-07-20T12:00:00/);
   });
 
-  it("renders the transcript in its own scrollable container", async () => {
-    render(<VideoInsightsPanel item={ITEM} />);
-    await screen.findByTestId("insights-section-transcript");
-    const scrollBox = screen.getByTestId("insights-transcript-scroll");
-    expect(scrollBox.className).toMatch(/overflow-y-auto/);
-    expect(scrollBox.className).toMatch(/max-h-/);
-    expect(screen.getByTestId("insights-transcript-text").textContent).toMatch(
-      /This is the hook/,
+  it("hands the stored transcript UP via onTranscript instead of rendering it locally", async () => {
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-section-performance");
+    await waitFor(() =>
+      expect(onTranscript).toHaveBeenCalledWith(
+        "This is the hook. This is the rest of the script.",
+      ),
     );
+    // The panel itself renders no transcript UI anymore — it moved to
+    // VideoTranscriptSection, rendered full-width by the slide-out.
+    expect(
+      screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-scroll"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-text"),
+    ).not.toBeInTheDocument();
   });
 
   it("never renders an acceleration stat anywhere — it is not computable for either source this panel serves", async () => {
@@ -184,8 +195,9 @@ describe("VideoInsightsPanel — sparse data (sections absent, not empty)", () =
     ).not.toBeInTheDocument();
   });
 
-  it("omits the transcript section ENTIRELY (no empty box) when transcript is null", async () => {
-    render(<VideoInsightsPanel item={ITEM} />);
+  it("omits the transcript section ENTIRELY (no empty box) when transcript is null, and calls onTranscript(null)", async () => {
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
     await screen.findByTestId("insights-section-performance");
     expect(
       screen.queryByTestId("insights-section-transcript"),
@@ -193,6 +205,7 @@ describe("VideoInsightsPanel — sparse data (sections absent, not empty)", () =
     expect(
       screen.queryByTestId("insights-transcript-scroll"),
     ).not.toBeInTheDocument();
+    await waitFor(() => expect(onTranscript).toHaveBeenLastCalledWith(null));
   });
 });
 
@@ -246,19 +259,50 @@ describe("VideoInsightsPanel — TREND_VIDEO item (AddToPlannerSlideout's source
   });
 });
 
-describe("VideoInsightsPanel — showTranscript opt-out (AddToPlannerSlideout)", () => {
-  it("defaults to showing the transcript section when the prop is omitted (VideoPreviewSlideout's usage is unchanged)", async () => {
+describe("VideoInsightsPanel — onTranscript hand-off (no local transcript rendering)", () => {
+  it("calls onTranscript with the stored transcript once the fetch resolves", async () => {
     mockFetchOnce(200, FULL_DATA);
-    render(<VideoInsightsPanel item={ITEM} />);
-    await screen.findByTestId("insights-section-transcript");
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await waitFor(() =>
+      expect(onTranscript).toHaveBeenCalledWith(
+        "This is the hook. This is the rest of the script.",
+      ),
+    );
   });
 
-  it("suppresses the transcript section entirely when showTranscript={false}, even though data.transcript is present", async () => {
+  it("calls onTranscript with null when the payload has no transcript", async () => {
+    mockFetchOnce(200, EMPTY_DATA);
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-section-performance");
+    await waitFor(() => expect(onTranscript).toHaveBeenLastCalledWith(null));
+  });
+
+  it("calls onTranscript with null when the fetch fails", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("network down"));
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-panel-error");
+    await waitFor(() => expect(onTranscript).toHaveBeenLastCalledWith(null));
+  });
+
+  it("clears to null at the start of every fetch, before the payload arrives", () => {
+    fetchMock.mockReturnValue(new Promise(() => {})); // never resolves
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    expect(onTranscript).toHaveBeenCalledWith(null);
+  });
+
+  it("never renders a transcript section of its own, even when the payload has one and onTranscript is omitted (VideoPreviewSlideout's original usage is unaffected)", async () => {
     mockFetchOnce(200, FULL_DATA);
-    render(<VideoInsightsPanel item={ITEM} showTranscript={false} />);
+    render(<VideoInsightsPanel item={ITEM} />);
     await screen.findByTestId("insights-section-performance");
     expect(
       screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-scroll"),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("insights-transcript-text"),

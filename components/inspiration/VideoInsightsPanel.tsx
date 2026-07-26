@@ -27,7 +27,7 @@
  * TREND_VIDEO (its play route has no such source). Both callers' item types
  * structurally satisfy `VideoInsightsItem` already, no cast needed.
  *
- * Four sections, each OMITTED ENTIRELY (not rendered empty/zeroed) when its
+ * Three sections, each OMITTED ENTIRELY (not rendered empty/zeroed) when its
  * data isn't there — see lib/inspiration/video-insights.ts's module doc for
  * the full per-field availability audit against production:
  *   1. Performance — views, likes, comments, views/hour (the exact
@@ -43,13 +43,21 @@
  *      just never there.
  *   3. Post details — full caption, #hashtags, posted date, creator handle,
  *      follower count, platform.
- *   4. Transcript — bounded, independently scrollable so a long transcript
- *      can't push the other sections (or the whole slide-out) off-screen.
- *      OMITTED when `showTranscript={false}` (see prop doc below) — used by
- *      AddToPlannerSlideout, which has its OWN on-demand transcribe control
- *      and must not stack a second, passive transcript block under it.
+ *
+ * This panel NO LONGER renders the transcript. It used to, as a fourth
+ * section, and that was the wrong home for it: this panel lives in the narrow
+ * RIGHT column of a two-column slide-out, which gave a script ~400px of prose
+ * measure inside a short scroll box. The owner called it cramped on both
+ * slide-outs. Prose is the one thing here that wants width, so the transcript
+ * moved OUT to `VideoTranscriptSection`, rendered full-width beneath both
+ * columns — a child of this column could never span its parent's sibling.
+ *
+ * What remains is the `onTranscript` callback: this panel is already the one
+ * thing fetching `/api/inspiration/video/[id]/insights`, whose payload carries
+ * the stored transcript, so it hands that text UP to the slide-out rather than
+ * making the parent issue a second request for data already in flight.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Eye,
   Heart,
@@ -59,15 +67,16 @@ import {
   Hash,
   Calendar,
   Users,
-  FileText,
   Instagram,
   Youtube,
 } from "lucide-react";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { ErrorRetry } from "./ErrorRetry";
 import { formatCompact } from "./format";
-import type { VideoInsightsSource, VideoInsights } from "@/lib/inspiration/video-insights";
+import type {
+  VideoInsightsSource,
+  VideoInsights,
+} from "@/lib/inspiration/video-insights";
 
 /**
  * Minimal shape this panel needs from its caller. Deliberately NOT
@@ -85,15 +94,19 @@ export interface VideoInsightsItem {
 interface VideoInsightsPanelProps {
   readonly item: VideoInsightsItem;
   /**
-   * Whether to render section 4 (Transcript). Defaults to `true` so
-   * VideoPreviewSlideout's existing behavior is unchanged. AddToPlannerSlideout
-   * passes `false` — it has its own interactive, on-demand transcribe control
-   * (fetches a transcript on click) and stacking this panel's PASSIVE
-   * read-only-if-present transcript section underneath it would duplicate the
-   * same content in two different widgets on one screen. See
-   * AddToPlannerSlideout.tsx's module doc for the full reasoning.
+   * Called with the stored transcript from the insights payload once it
+   * resolves — `null` when the video has none, or when the fetch failed.
+   *
+   * This exists so the slide-out can render the script FULL-WIDTH beneath both
+   * columns (see VideoTranscriptSection) without issuing its own request: the
+   * insights payload already carries the text, and this panel is already
+   * fetching it. It is a data hand-off, not a rendering hook — this panel draws
+   * no transcript of its own.
+   *
+   * Callers must keep the identity of this callback stable (useCallback) or
+   * memoize on their side; it is invoked from the fetch effect.
    */
-  readonly showTranscript?: boolean;
+  readonly onTranscript?: (transcript: string | null) => void;
 }
 
 /** Views/hour, abbreviated — identical formatting to TrendingNowSection's flame figure. */
@@ -122,7 +135,11 @@ function platformLabel(platform: VideoInsightsItem["platform"]): string {
   return "Instagram";
 }
 
-function PlatformGlyph({ platform }: { platform: VideoInsightsItem["platform"] }) {
+function PlatformGlyph({
+  platform,
+}: {
+  platform: VideoInsightsItem["platform"];
+}) {
   if (platform === "TIKTOK") return <TikTokIcon className="h-3.5 w-3.5" />;
   if (platform === "YOUTUBE") return <Youtube className="h-3.5 w-3.5" />;
   return <Instagram className="h-3.5 w-3.5 text-instagram" />;
@@ -161,7 +178,7 @@ function StatTile({
 
 export function VideoInsightsPanel({
   item,
-  showTranscript = true,
+  onTranscript,
 }: VideoInsightsPanelProps) {
   const [data, setData] = useState<VideoInsights | null>(null);
   const [loading, setLoading] = useState(true);
@@ -170,11 +187,23 @@ export function VideoInsightsPanel({
   // separate fetch function ref.
   const [retryToken, setRetryToken] = useState(0);
 
+  // Held in a ref, deliberately: putting `onTranscript` in the effect's
+  // dependency array would re-issue the insights FETCH every time a parent
+  // re-rendered with a fresh closure. The ref keeps the latest callback
+  // reachable without making it a fetch trigger.
+  const onTranscriptRef = useRef(onTranscript);
+  useEffect(() => {
+    onTranscriptRef.current = onTranscript;
+  }, [onTranscript]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setData(null);
+    // Clear any previous video's script the moment the item changes, so the
+    // slide-out can never show video A's transcript beside video B.
+    onTranscriptRef.current?.(null);
     (async () => {
       try {
         const res = await fetch(
@@ -182,12 +211,22 @@ export function VideoInsightsPanel({
         );
         if (!res.ok) throw new Error("Couldn't load video details");
         const json = (await res.json()) as VideoInsights;
-        if (!cancelled) setData(json);
+        if (!cancelled) {
+          setData(json);
+          // Hand the stored script up for full-width display. Empty/whitespace
+          // is reported as null so a caller never renders an empty box.
+          const text =
+            typeof json.transcript === "string" && json.transcript.trim()
+              ? json.transcript
+              : null;
+          onTranscriptRef.current?.(text);
+        }
       } catch (err) {
         if (!cancelled) {
           setError(
             err instanceof Error ? err.message : "Couldn't load video details",
           );
+          onTranscriptRef.current?.(null);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -285,9 +324,7 @@ export function VideoInsightsPanel({
         <SectionLabel>Performance</SectionLabel>
         <div
           className={
-            performanceStats.length > 1
-              ? "grid grid-cols-2 gap-2"
-              : "flex"
+            performanceStats.length > 1 ? "grid grid-cols-2 gap-2" : "flex"
           }
         >
           {performanceStats.map((stat) => (
@@ -295,7 +332,11 @@ export function VideoInsightsPanel({
               key={stat.key}
               className={performanceStats.length > 1 ? undefined : "w-36"}
             >
-              <StatTile icon={stat.icon} value={stat.value} label={stat.label} />
+              <StatTile
+                icon={stat.icon}
+                value={stat.value}
+                label={stat.label}
+              />
             </div>
           ))}
         </div>
@@ -384,34 +425,9 @@ export function VideoInsightsPanel({
         </div>
       )}
 
-      {/* Transcript — bounded + independently scrollable so a long
-          transcript can't push the sections above (or the whole slide-out)
-          off-screen. Same sentence-per-line reflow AddToPlannerSlideout uses
-          for its transcript display. Suppressed via `showTranscript={false}`
-          on AddToPlannerSlideout, which has its OWN interactive transcribe
-          control — see this component's + AddToPlannerSlideout's module docs. */}
-      {showTranscript && data.transcript && (
-        <div
-          className="space-y-2 border-t border-themed pt-4"
-          data-testid="insights-section-transcript"
-        >
-          <div className="flex items-center gap-1.5">
-            <FileText className="h-3.5 w-3.5 text-themed-dim" />
-            <SectionLabel>Transcript</SectionLabel>
-          </div>
-          <div
-            className="max-h-56 overflow-y-auto rounded-lg border border-themed bg-black/5 p-3 dark:bg-white/5"
-            data-testid="insights-transcript-scroll"
-          >
-            <pre
-              data-testid="insights-transcript-text"
-              className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-themed-muted"
-            >
-              {normalizeScriptSentences(data.transcript)}
-            </pre>
-          </div>
-        </div>
-      )}
+      {/* No transcript section here by design — it is handed UP via
+          `onTranscript` and rendered full-width by the slide-out. See the
+          module doc. */}
     </div>
   );
 }

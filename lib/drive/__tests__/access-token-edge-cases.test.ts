@@ -90,6 +90,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.updateMany.mockResolvedValue({ count: 1 });
   mockGoogleOk();
+  // See access-token.test.ts: the Google exchange preflights the OAuth client
+  // credentials, so these must be present for the non-preflight paths.
+  vi.stubEnv("GOOGLE_CLIENT_ID", "test-client-id");
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-client-secret");
 });
 
 describe("tokenIsFresh — boundary around the 60s skew", () => {
