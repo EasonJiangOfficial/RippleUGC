@@ -37,11 +37,14 @@ const patchSchema = z
     // Retarget (or clear, with null) the attached course module. Ownership-checked
     // below against the acting org (IDOR guard, same as the create route).
     moduleId: z.string().nullable().optional(),
-    // FULL-REPLACE the lessons a LESSON step requires. Same semantics as
-    // `fields`: whatever is sent becomes the complete set, in this order.
-    // Rejected on a non-LESSON step, and an EMPTY array is rejected too — a
-    // zero-lesson LESSON step is only ever meant to arise from a lesson being
-    // DELETED, never from a leader deliberately emptying it here.
+    // FULL-REPLACE the lessons this step links. Same semantics as `fields`:
+    // whatever is sent becomes the complete set, in this order. Meaning
+    // depends on `kind` (#79): on a LESSON step these are the DERIVED
+    // completion source, and an EMPTY array is rejected — a zero-lesson
+    // LESSON step is only ever meant to arise from a lesson being DELETED,
+    // never from a leader deliberately emptying it here. On TODO/MODULE
+    // they're an OPTIONAL manual-completion prerequisite, so an empty array
+    // there is legitimate — it means "unlink everything."
     lessonIds: z.array(z.string().min(1)).max(50).optional(),
     // Typed input fields — FULL-REPLACE semantics: present entries with an
     // `id` are updated, entries without an `id` are created, and any existing
@@ -94,34 +97,27 @@ async function patchHandler(
     );
   }
 
-  // Lesson links are meaningful only on a LESSON step.
-  if (parsed.data.lessonIds !== undefined) {
-    if (current.kind !== "LESSON") {
-      return NextResponse.json(
-        { error: "Only lesson steps can link lessons" },
-        { status: 400 },
-      );
-    }
-    if (parsed.data.lessonIds.length === 0) {
-      return NextResponse.json(
-        { error: "A lesson step must reference at least one lesson" },
-        { status: 400 },
-      );
-    }
-    // The lesson/module XOR, enforced on the REQUEST rather than resolved
-    // silently. Attaching a module below flips the step to kind=MODULE and drops
-    // every lesson link, so a PATCH asking for both would have had its
-    // `lessonIds` written and then immediately discarded — a caller told "200"
-    // for a change that did not survive its own request.
-    if (parsed.data.moduleId != null) {
-      return NextResponse.json(
-        {
-          error:
-            "A step links lessons or a module, not both. Send moduleId or lessonIds, not both.",
-        },
-        { status: 400 },
-      );
-    }
+  // Lesson links (#79): allowed on any kind now. Only a LESSON step still
+  // requires at least one — its lessons are the DERIVED completion source, and
+  // a zero-lesson LESSON step must only ever arise from a lesson being
+  // DELETED, never from a leader deliberately emptying it here via PATCH. An
+  // empty array on TODO/MODULE is legitimate (it means "unlink everything" —
+  // their lessons are an OPTIONAL prerequisite, not a required completion
+  // source).
+  //
+  // The old lesson/module XOR ("a step links lessons or a module, not both")
+  // is GONE on purpose: a MODULE step may now carry BOTH its module and its
+  // own gating lessons at once (see the moduleId comment on RoadmapStep in
+  // schema.prisma) — attaching a module below no longer wipes lesson links.
+  if (
+    parsed.data.lessonIds !== undefined &&
+    current.kind === "LESSON" &&
+    parsed.data.lessonIds.length === 0
+  ) {
+    return NextResponse.json(
+      { error: "A lesson step must reference at least one lesson" },
+      { status: 400 },
+    );
   }
 
   // Resolve the EFFECTIVE window (the incoming value or the stored one) so a
@@ -186,17 +182,23 @@ async function patchHandler(
 
   const data = {
     ...scalarPatch,
-    // XOR invariant (module vs lesson): attaching a module makes this a MODULE
-    // step and clears any lesson link — a PATCH must never leave a LESSON/TODO
-    // step also carrying a moduleId (Codex). `moduleId: null` (clear) leaves the
-    // kind untouched; the member view falls back to null for an empty target.
+    // Attaching a module makes this a MODULE step (Codex). `moduleId: null`
+    // (clear) leaves the kind untouched; the member view falls back to null
+    // for an empty target.
+    //
+    // #79: this NO LONGER clears the step's lesson links. The old XOR ("a
+    // step links lessons or a module, not both") is gone — a MODULE step may
+    // carry BOTH its module and its own gating `lessons` (the manual-
+    // completion prerequisite), so attaching/retargeting a module must leave
+    // any existing lesson links untouched. Only an explicit `lessonIds: []`
+    // in THIS SAME patch clears them (via `lessonLinksToRemove` below).
+    // `lessonId` (the deprecated scalar) is still nulled defensively even
+    // though it's already null by construction — never read, never written
+    // elsewhere.
     ...(scalarPatch.moduleId != null
       ? { kind: "MODULE" as const, lessonId: null }
       : {}),
   };
-  // The same XOR: a step that becomes a MODULE step drops every lesson link too,
-  // otherwise it would keep a set of requirements nothing reads.
-  const clearingLessonLinks = scalarPatch.moduleId != null;
   // Recanonicalize the start whenever either end of the window moved — a single
   // day stores null, and moving the deadline can collapse a range to one day.
   if (
@@ -277,16 +279,16 @@ async function patchHandler(
               }),
         )
       : []),
-    // FULL-REPLACE the lesson links, in the SAME transaction as everything else.
-    ...(clearingLessonLinks
-      ? [prisma.roadmapStepLesson.deleteMany({ where: { stepId: id } })]
-      : lessonLinksToRemove.length > 0
-        ? [
-            prisma.roadmapStepLesson.deleteMany({
-              where: { stepId: id, lessonId: { in: lessonLinksToRemove } },
-            }),
-          ]
-        : []),
+    // FULL-REPLACE the lesson links, in the SAME transaction as everything
+    // else. Only fires when THIS patch actually sent `lessonIds` (computed
+    // above); attaching/retargeting a module no longer implicitly wipes links.
+    ...(lessonLinksToRemove.length > 0
+      ? [
+          prisma.roadmapStepLesson.deleteMany({
+            where: { stepId: id, lessonId: { in: lessonLinksToRemove } },
+          }),
+        ]
+      : []),
     // Upsert, not create: re-sending an already-linked lesson must RENUMBER it,
     // not collide with the [stepId, lessonId] unique index.
     ...requestedLessonIds.map((lessonId, i) =>
@@ -309,6 +311,11 @@ async function patchHandler(
   // ago (working through the already-published course) completes the step right
   // now, and skipping the recompute would leave it showing "2 of 2" with
   // completedAt null and no way for the member to fix it.
+  //
+  // Not kind-gated here (#79) — `recomputeStepsForAllMembers` stays hard-
+  // scoped to `where: { kind: "LESSON" }` internally, so this call is simply a
+  // no-op when `id` is a TODO/MODULE step: their completion is manual and must
+  // NEVER be driven by finishing a linked lesson.
   if (lessonIds !== undefined) {
     await recomputeStepsForAllMembers([id]);
   }
@@ -324,7 +331,7 @@ async function patchHandler(
         })
       : undefined;
   const stepLessons =
-    lessonIds !== undefined || clearingLessonLinks
+    lessonIds !== undefined
       ? await prisma.roadmapStepLesson.findMany({
           where: { stepId: id },
           orderBy: { sortOrder: "asc" },

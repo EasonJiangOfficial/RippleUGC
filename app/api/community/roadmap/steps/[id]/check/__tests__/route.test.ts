@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   },
   requireCommunityMember: vi.fn(),
   getStepForMember: vi.fn(),
+  finishedLessonIdsFor: vi.fn(),
   recordRoadmapCompletion: vi.fn(),
 }));
 
@@ -25,6 +26,7 @@ vi.mock("@/lib/community/member-access", () => ({
 }));
 vi.mock("@/lib/community/roadmap", () => ({
   getStepForMember: mocks.getStepForMember,
+  finishedLessonIdsFor: mocks.finishedLessonIdsFor,
 }));
 vi.mock("@/lib/community/roadmap-completion", () => ({
   recordRoadmapCompletion: mocks.recordRoadmapCompletion,
@@ -74,6 +76,8 @@ beforeEach(() => {
   mocks.recordRoadmapCompletion.mockResolvedValue(undefined);
   mocks.prisma.roadmapStepProgress.upsert.mockResolvedValue({});
   mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: true });
+  // Default: no finished lessons at all — individual tests override.
+  mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
 });
 
 describe("POST /api/community/roadmap/steps/[id]/check", () => {
@@ -242,6 +246,81 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
       undefined,
       [],
     );
+  });
+
+  // ─── #79: TODO/MODULE steps that link lessons (PREREQUISITE, not derived) ───
+  describe("TODO/MODULE steps with linked lessons — gate, not auto-complete (#79)", () => {
+    function stepWithLessons(kind: "TODO" | "MODULE", lessonIds: string[]) {
+      return {
+        ...todoStep(),
+        kind,
+        lessons: lessonIds.map((lessonId) => ({ lessonId })),
+      };
+    }
+
+    it("REFUSES the tick (409) while any linked lesson is unfinished", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("TODO", ["l1", "l2"]));
+      mocks.finishedLessonIdsFor.mockResolvedValue(new Set(["l1"])); // l2 not finished
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: "Finish every linked lesson before you can check this off.",
+      });
+      expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
+      expect(mocks.finishedLessonIdsFor).toHaveBeenCalledWith(MEMBER_ID, ["l1", "l2"]);
+    });
+
+    it("SUCCEEDS once every linked lesson is finished", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("TODO", ["l1", "l2"]));
+      mocks.finishedLessonIdsFor.mockResolvedValue(new Set(["l1", "l2"]));
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(200);
+      expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+        STEP_ID,
+        MEMBER_ID,
+        undefined,
+        [],
+      );
+    });
+
+    it("also gates a MODULE step's own linked lessons the same way", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("MODULE", ["l1"]));
+      mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(409);
+    });
+
+    // D5 empty-set rule inherited: getStepForMember already scopes `lessons`
+    // to PUBLISHED courses, so a TODO/MODULE step whose linked lessons are
+    // ALL in an unpublished course reports an EMPTY `lessons` array here —
+    // indistinguishable from "links nothing" — and must stay checkable
+    // exactly like a plain TODO, never permanently gated.
+    it("D5 empty-set: a TODO step whose linked lessons are all unpublished (reported as []) stays checkable", async () => {
+      mocks.getStepForMember.mockResolvedValue(stepWithLessons("TODO", []));
+
+      const res = await POST(req({ completed: true }), params());
+
+      expect(res.status).toBe(200);
+      expect(mocks.finishedLessonIdsFor).not.toHaveBeenCalled();
+      expect(mocks.recordRoadmapCompletion).toHaveBeenCalledWith(
+        STEP_ID,
+        MEMBER_ID,
+        undefined,
+        [],
+      );
+    });
+
+    it("a plain TODO with no linked lessons at all is unaffected by the new gate", async () => {
+      const res = await POST(req({ completed: true }), params()); // todoStep(): lessons: []
+      expect(res.status).toBe(200);
+      expect(mocks.finishedLessonIdsFor).not.toHaveBeenCalled();
+    });
   });
 
   // Enforcement site 3 of 3 for "no RoadmapStepField on a LESSON step": a LESSON

@@ -41,6 +41,7 @@ afterEach(() => {
 interface StepOverrides {
   id?: string;
   title?: string;
+  kind?: "LESSON" | "TODO" | "MODULE";
   completedAt?: string | null;
   lessons?: Array<{
     id: string;
@@ -54,6 +55,7 @@ interface StepOverrides {
   }>;
   lessonsTotal?: number;
   lessonsFinished?: number;
+  fields?: unknown[];
 }
 
 function lessonStep(overrides: StepOverrides = {}) {
@@ -68,7 +70,7 @@ function lessonStep(overrides: StepOverrides = {}) {
   }));
   return {
     id: overrides.id ?? "step-1",
-    kind: "LESSON" as const,
+    kind: overrides.kind ?? ("LESSON" as const),
     title: overrides.title ?? "Watch onboarding",
     description: null,
     week: 1,
@@ -84,7 +86,7 @@ function lessonStep(overrides: StepOverrides = {}) {
     lessonsTotal: overrides.lessonsTotal ?? lessons.length,
     lessonsFinished: overrides.lessonsFinished ?? lessons.filter((l) => l.finished).length,
     module: null,
-    fields: [] as never[],
+    fields: (overrides.fields ?? []) as never[],
   };
 }
 
@@ -259,5 +261,164 @@ describe("MemberRoadmapView · multi-lesson steps", () => {
     render(<MemberRoadmapView communityId="c1" />);
     await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
     expect(screen.queryByText(/🎬/)).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * #79: TODO/MODULE steps that link lessons — a manual-completion PREREQUISITE,
+ * never the completion trigger (the asymmetry vs. the LESSON suite above). The
+ * checkbox must be DISABLED with a visible reason while any linked lesson is
+ * outstanding, and clicking it (or the fields-submit button) must never fire a
+ * request that's guaranteed to 409. Finishing the last lesson must NEVER flip
+ * `completedAt` on its own — the member still has to tick the step themselves.
+ */
+describe("MemberRoadmapView · TODO/MODULE steps with linked lessons (#79)", () => {
+  it("disables the checkbox with a visible reason while a linked lesson is unfinished, on a TODO step", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "TODO",
+        lessons: [
+          { id: "l1", title: "One", finished: true },
+          { id: "l2", title: "Two", finished: false },
+        ],
+        lessonsFinished: 1,
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    expect(screen.getByText("1 of 2 lessons")).toBeInTheDocument();
+    expect(
+      screen.getByText("Finish every linked lesson before you can check this off."),
+    ).toBeInTheDocument();
+
+    const checkbox = screen.getByLabelText(
+      "Finish every linked lesson before you can check this off.",
+    );
+    expect(checkbox).toBeDisabled();
+
+    const fetchSpy = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+    fireEvent.click(checkbox);
+    expect(fetchSpy).not.toHaveBeenCalled(); // never fires a request guaranteed to 409
+  });
+
+  it("enables the checkbox once every linked lesson is finished, on a TODO step — and a click actually calls /check", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "TODO",
+        lessons: [
+          { id: "l1", title: "One", finished: true },
+          { id: "l2", title: "Two", finished: true },
+        ],
+        lessonsFinished: 2,
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    const checkbox = screen.getByLabelText("Mark complete");
+    expect(checkbox).not.toBeDisabled();
+    expect(
+      screen.queryByText("Finish every linked lesson before you can check this off."),
+    ).not.toBeInTheDocument();
+
+    const fetchSpy = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+    fireEvent.click(checkbox);
+    await waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/check"),
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
+
+  // THE anti-regression test for the crux: finishing the last linked lesson
+  // must NOT auto-complete a TODO step — only a LESSON step derives
+  // completion this way. The server never sends completedAt for this case
+  // (recomputeStepsForAllMembers stays LESSON-scoped); this pins the CLIENT
+  // side of that contract — it must render the step as still-incomplete-but-
+  // now-checkable, never as already done.
+  it("finishing the last linked lesson does NOT auto-complete a TODO step — it becomes checkABLE, not checkED", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "TODO",
+        lessons: [{ id: "l1", title: "One", finished: true }],
+        lessonsFinished: 1,
+        completedAt: null, // the server never sets this from finishing lessons alone
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    expect(screen.getByText("1 of 1 lesson")).toBeInTheDocument();
+    // Enabled (not gated — nothing outstanding) but NOT auto-ticked.
+    const checkbox = screen.getByLabelText("Mark complete");
+    expect(checkbox).not.toBeDisabled();
+    expect(screen.queryByLabelText("Mark incomplete")).not.toBeInTheDocument();
+  });
+
+  it("also gates a MODULE step's own linked lessons the same way", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "MODULE",
+        lessons: [{ id: "l1", title: "One", finished: false }],
+        lessonsFinished: 0,
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    expect(
+      screen.getByLabelText("Finish every linked lesson before you can check this off."),
+    ).toBeDisabled();
+  });
+
+  it("a TODO step with NO linked lessons is completely unaffected by the gate", async () => {
+    stubFetchWithSteps([lessonStep({ kind: "TODO", lessons: [], lessonsTotal: 0 })]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    expect(screen.getByLabelText("Mark complete")).not.toBeDisabled();
+    expect(screen.queryByText(/of.*lesson/)).not.toBeInTheDocument();
+  });
+
+  // A TODO/MODULE step's linked lessons render as a checklist (not the LESSON
+  // single-thumbnail shortcut) even with exactly ONE linked lesson, so there's
+  // always a way to click through to it.
+  it("a TODO step with exactly ONE linked lesson still renders the per-lesson checklist (not the LESSON single-thumbnail shortcut)", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "TODO",
+        lessons: [{ id: "l1", title: "Solo prerequisite", finished: false }],
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    // The row itself is not a deep-link (unlike the LESSON single-lesson case).
+    const listItem = screen.getByText("Watch onboarding").closest("li")!;
+    expect(listItem).not.toHaveAttribute("role", "button");
+
+    // But the lesson is still reachable via its own checklist entry.
+    const lessonButton = screen.getByText("Solo prerequisite");
+    fireEvent.click(lessonButton);
+    expect(pushMock).toHaveBeenCalledWith("/community-view/c1?tab=course&lesson=l1");
+  });
+
+  it("disables the fields-submit button too while a linked lesson is outstanding", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "TODO",
+        lessons: [{ id: "l1", title: "One", finished: false }],
+        fields: [{ id: "f1", label: "Portfolio URL", type: "URL", required: true, value: null }],
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    const submitButton = screen.getByText("Finish linked lessons first");
+    expect(submitButton).toBeDisabled();
   });
 });
