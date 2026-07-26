@@ -11,18 +11,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
   VideoInsightsPanel,
+  type VideoInsightsItem,
 } from "@/components/inspiration/VideoInsightsPanel";
-import type { VideoPreviewItem } from "@/components/inspiration/VideoPreviewSlideout";
 import type { VideoInsights } from "@/lib/inspiration/video-insights";
 
-const ITEM: VideoPreviewItem = {
+// The minimal shape both VideoPreviewSlideout and AddToPlannerSlideout
+// structurally satisfy — see VideoInsightsPanel.tsx's module doc for why this
+// isn't VideoPreviewItem.
+const ITEM: VideoInsightsItem = {
   id: "v1",
   platform: "INSTAGRAM",
   source: "PUBLIC_CREATOR_VIDEO",
-  thumbnailUrl: null,
-  title: null,
-  subtitle: "@creator",
-  postUrl: "https://www.instagram.com/p/v1/",
 };
 
 const FULL_DATA: VideoInsights = {
@@ -214,7 +213,7 @@ describe("VideoInsightsPanel — refetch on item change", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
     mockFetchOnce(200, EMPTY_DATA);
-    const OTHER: VideoPreviewItem = {
+    const OTHER: VideoInsightsItem = {
       ...ITEM,
       id: "v2",
       source: "TRENDING_FORMAT_EXAMPLE",
@@ -224,5 +223,45 @@ describe("VideoInsightsPanel — refetch on item change", () => {
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/inspiration/video/v2/insights?source=TRENDING_FORMAT_EXAMPLE",
     );
+  });
+});
+
+describe("VideoInsightsPanel — TREND_VIDEO item (AddToPlannerSlideout's source)", () => {
+  const TREND_ITEM: VideoInsightsItem = {
+    id: "t1",
+    platform: "TIKTOK",
+    source: "TREND_VIDEO",
+  };
+
+  it("fetches scoped by id and source=TREND_VIDEO and renders performance/why-trending/post-details", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={TREND_ITEM} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/inspiration/video/t1/insights?source=TREND_VIDEO",
+    );
+    await screen.findByTestId("insights-section-performance");
+    await screen.findByTestId("insights-section-why-trending");
+    await screen.findByTestId("insights-section-post-details");
+  });
+});
+
+describe("VideoInsightsPanel — showTranscript opt-out (AddToPlannerSlideout)", () => {
+  it("defaults to showing the transcript section when the prop is omitted (VideoPreviewSlideout's usage is unchanged)", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-transcript");
+  });
+
+  it("suppresses the transcript section entirely when showTranscript={false}, even though data.transcript is present", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} showTranscript={false} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(
+      screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-text"),
+    ).not.toBeInTheDocument();
   });
 });
