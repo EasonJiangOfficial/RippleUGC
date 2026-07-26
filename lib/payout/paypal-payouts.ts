@@ -12,6 +12,13 @@
 import { decrypt } from "@/lib/encrypt";
 import { prisma } from "@/lib/prisma";
 import { sendPartnerPayout } from "@/lib/payout/paypal-partner";
+import {
+  classifyPayPalHttpFailure,
+  classifyPayPalTransportError,
+  payPalRequestId,
+  PAYPAL_DUPLICATE_BATCH_ERROR,
+  type PayPalSendOutcome,
+} from "@/lib/payout/paypal-send-outcome";
 
 const PAYPAL_SANDBOX_BASE = "https://api-m.sandbox.paypal.com";
 const PAYPAL_LIVE_BASE = "https://api-m.paypal.com";
@@ -123,6 +130,20 @@ export interface PayPalPayoutResult {
   responsePayload?: Record<string, unknown>;
   error?: string;
   /**
+   * WHAT HAPPENED TO THE MONEY — see lib/payout/paypal-send-outcome.ts.
+   *
+   * `ok: false` alone is NOT "money never left": a POST that timed out or came
+   * back 5xx may have been fully accepted by PayPal. Callers MUST branch on
+   * this before reverting a claim, marking a Payment FAILED, or reopening an
+   * escrow reservation — `isUnresolvedPayPalSend(result.sendOutcome)` is the
+   * predicate for "do none of those things".
+   *
+   * Optional so that any result shape predating this classification (and every
+   * existing test double) keeps its previous meaning: an absent value is
+   * treated exactly as the code behaved before.
+   */
+  sendOutcome?: PayPalSendOutcome;
+  /**
    * The `beforeSend` emergency-stop hook refused (or threw), so NO PayPal
    * request was made at all. Distinct from every other `ok:false` on this type:
    * those mean PayPal was asked and something went wrong, this means PayPal was
@@ -194,6 +215,10 @@ export async function sendPayPalPayout(
   input: PayPalPayoutInput,
   opts: SendPayPalPayoutOptions = {},
 ): Promise<PayPalPayoutResult> {
+  // Flipped the instant we hand off to a provider client. It is the difference
+  // between "we never asked PayPal" (safe to revert) and "we asked and then
+  // something unexpected blew up" (the batch may be live — never revert).
+  let dispatched = false;
   try {
     const integration = (await prisma.paymentIntegration.findUnique({
       where: { brandId_provider: { brandId, provider: "PAYPAL" } },
@@ -209,7 +234,11 @@ export async function sendPayPalPayout(
     })) as PayPalIntegrationRow | null;
 
     if (!integration || integration.status !== "CONNECTED") {
-      return { ok: false, error: "Brand hasn't connected PayPal" };
+      return {
+        ok: false,
+        error: "Brand hasn't connected PayPal",
+        sendOutcome: "REJECTED",
+      };
     }
 
     // ── FINAL EMERGENCY STOP, immediately before the provider call chain ─────
@@ -234,6 +263,8 @@ export async function sendPayPalPayout(
           ok: false,
           error: PAYPAL_SEND_HALTED_ERROR,
           haltedBeforeSend: true,
+          // Nothing was sent at all — the strongest form of "money did not move".
+          sendOutcome: "REJECTED",
         };
       }
     }
@@ -250,8 +281,10 @@ export async function sendPayPalPayout(
         return {
           ok: false,
           error: "PayPal onboarding is incomplete for this brand",
+          sendOutcome: "REJECTED",
         };
       }
+      dispatched = true;
       const partnerResult = await sendPartnerPayout({
         merchantId: integration.paypalMerchantId,
         paymentId: input.paymentId,
@@ -267,7 +300,11 @@ export async function sendPayPalPayout(
 
     // ── Manual flow (legacy, brand pastes their own client ID/secret) ───────
     if (!integration.paypalClientId || !integration.paypalClientSecret) {
-      return { ok: false, error: "Brand hasn't connected PayPal" };
+      return {
+        ok: false,
+        error: "Brand hasn't connected PayPal",
+        sendOutcome: "REJECTED",
+      };
     }
 
     let clientId: string;
@@ -276,9 +313,14 @@ export async function sendPayPalPayout(
       clientId = decrypt(integration.paypalClientId);
       clientSecret = decrypt(integration.paypalClientSecret);
     } catch {
-      return { ok: false, error: "PayPal credentials could not be decrypted" };
+      return {
+        ok: false,
+        error: "PayPal credentials could not be decrypted",
+        sendOutcome: "REJECTED",
+      };
     }
 
+    dispatched = true;
     return await sendPayPalPayoutCore(
       { clientId, clientSecret, live: integration.paypalLive },
       input,
@@ -290,7 +332,15 @@ export async function sendPayPalPayout(
       "[paypal-payouts] Unhandled error in sendPayPalPayout:",
       err instanceof Error ? err.message : "unknown",
     );
-    return { ok: false, error: "Unexpected PayPal payout error" };
+    // Both clients are written never to throw, so reaching here means something
+    // unexpected escaped. If it escaped AFTER we handed off to a provider client
+    // we cannot prove the POST never landed — refuse to call that "money never
+    // left". Pre-dispatch failures (the prisma read, decrypt) stay REJECTED.
+    return {
+      ok: false,
+      error: "Unexpected PayPal payout error",
+      sendOutcome: dispatched ? "INDETERMINATE" : "REJECTED",
+    };
   }
 }
 
@@ -329,7 +379,10 @@ async function sendPayPalPayoutCore(
     token = await getAccessToken(tokenCacheKey, clientId, clientSecret, live);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "PayPal auth failed";
-    return { ok: false, error: message };
+    // REJECTED even for a timeout: this is the OAuth token call, so the payout
+    // POST was never issued. Money definitively did not move and the row is
+    // cleanly retryable — the pre-existing revert path is correct here.
+    return { ok: false, error: message, sendOutcome: "REJECTED" };
   }
 
   const senderBatchId = `ripple-${input.paymentId}`;
@@ -354,13 +407,19 @@ async function sendPayPalPayoutCore(
     ],
   };
 
-  const result = await postPayoutWithRetry(base, token, requestBody);
+  const result = await postPayoutWithRetry(
+    base,
+    token,
+    requestBody,
+    payPalRequestId(input.paymentId),
+  );
   if (!result.ok) {
     return {
       ok: false,
       error: result.error,
       requestPayload: redactRequestPayload(requestBody),
       responsePayload: result.responsePayload,
+      sendOutcome: result.sendOutcome,
     };
   }
 
@@ -371,6 +430,10 @@ async function sendPayPalPayoutCore(
       error: "PayPal did not return a payout batch ID",
       requestPayload: redactRequestPayload(requestBody),
       responsePayload: result.responsePayload,
+      // PayPal ANSWERED 2xx — it accepted the batch — we simply cannot read the
+      // id out of the body. Money has almost certainly moved, so this must never
+      // be reverted; it is reconciled by hand against sender_batch_id.
+      sendOutcome: "INDETERMINATE",
     };
   }
 
@@ -379,6 +442,7 @@ async function sendPayPalPayoutCore(
     payoutBatchId: batchId,
     requestPayload: redactRequestPayload(requestBody),
     responsePayload: result.responsePayload,
+    sendOutcome: "ACCEPTED",
   };
 }
 
@@ -406,7 +470,13 @@ export async function sendPayPalPayoutWithCredentials(
       "[paypal-payouts] Unhandled error in sendPayPalPayoutWithCredentials:",
       err instanceof Error ? err.message : "unknown",
     );
-    return { ok: false, error: "Unexpected PayPal payout error" };
+    // The core is written never to throw; anything escaping it happened at or
+    // after the POST, so the batch's fate is unknown. Never revert on this.
+    return {
+      ok: false,
+      error: "Unexpected PayPal payout error",
+      sendOutcome: "INDETERMINATE",
+    };
   }
 }
 
@@ -415,38 +485,65 @@ interface PostPayoutAttempt {
   response?: PayPalPayoutResponse;
   responsePayload?: Record<string, unknown>;
   error?: string;
+  sendOutcome: PayPalSendOutcome;
 }
 
 async function postPayoutWithRetry(
   base: string,
   token: string,
   requestBody: Record<string, unknown>,
+  requestId: string,
 ): Promise<PostPayoutAttempt> {
   // Single retry on transient errors (timeout / 429 / 5xx).
+  //
+  // STICKY INDETERMINACY: once ANY attempt failed indeterminately, the batch may
+  // already be live at PayPal, and NOTHING a later attempt says can prove
+  // otherwise — a second attempt's 4xx describes the SECOND request, not the
+  // first. Without this the worst case silently reappeared: attempt 1 accepted
+  // but timed out, attempt 2 refused 4xx, overall "definitively rejected", claim
+  // reverted, money gone. Only an ACCEPTED or a DUPLICATE (which is itself proof
+  // the first attempt landed) may resolve an indeterminate run.
+  let sawIndeterminate = false;
+  let last: PostPayoutAttempt | null = null;
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const result = await postPayoutOnce(base, token, requestBody);
+    const result = await postPayoutOnce(base, token, requestBody, requestId);
     if (result.ok) return result;
+    // PayPal refused as a replay — an earlier attempt WAS accepted. Decisive;
+    // stop retrying and let the caller resolve toward reconciling, never FAILED.
+    if (result.sendOutcome === "DUPLICATE") return result;
 
+    if (result.sendOutcome === "INDETERMINATE") sawIndeterminate = true;
+    last = result;
+
+    // Same retry set as before: timeout / unreachable / 5xx (now all folded into
+    // INDETERMINATE) plus an explicit rate limit.
     const retriable =
-      result.error === "PayPal request timed out" ||
-      result.error === "Unable to reach PayPal" ||
-      result.error?.startsWith("PayPal rate limit") ||
-      result.error?.startsWith("PayPal server error");
+      result.sendOutcome === "INDETERMINATE" ||
+      result.error?.startsWith("PayPal rate limit") === true;
 
-    if (!retriable || attempt === 1) {
-      return result;
-    }
+    if (!retriable || attempt === 1) break;
 
     const backoffMs = 500 * (attempt + 1);
     await new Promise((resolve) => setTimeout(resolve, backoffMs));
   }
-  return { ok: false, error: "PayPal payout failed after retry" };
+
+  const final: PostPayoutAttempt = last ?? {
+    ok: false,
+    error: "PayPal payout failed after retry",
+    sendOutcome: "INDETERMINATE",
+  };
+  if (sawIndeterminate && final.sendOutcome !== "INDETERMINATE") {
+    return { ...final, sendOutcome: "INDETERMINATE" };
+  }
+  return final;
 }
 
 async function postPayoutOnce(
   base: string,
   token: string,
   requestBody: Record<string, unknown>,
+  requestId: string,
 ): Promise<PostPayoutAttempt> {
   let res: Response;
   try {
@@ -456,14 +553,18 @@ async function postPayoutOnce(
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json",
+        // Transport-level idempotency: a retried POST (in-process or from a
+        // later tick) is the SAME request to PayPal, not a second payout.
+        "PayPal-Request-Id": requestId,
       },
       body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err: unknown) {
-    const name = err instanceof Error ? err.name : "";
-    if (name === "TimeoutError") return { ok: false, error: "PayPal request timed out" };
-    return { ok: false, error: "Unable to reach PayPal" };
+    // Timeout or connection failure: the request may have been written and
+    // accepted before the failure. INDETERMINATE, never "money never left".
+    const { outcome, error } = classifyPayPalTransportError(err);
+    return { ok: false, error, sendOutcome: outcome };
   }
 
   let parsed: PayPalPayoutResponse | null = null;
@@ -475,28 +576,50 @@ async function postPayoutOnce(
 
   const responsePayload = (parsed ?? {}) as Record<string, unknown>;
 
-  if (res.status === 429) {
-    return { ok: false, error: "PayPal rate limit exceeded", responsePayload };
-  }
-  if (res.status >= 500) {
-    return {
-      ok: false,
-      error: `PayPal server error (status ${res.status})`,
-      responsePayload,
-    };
-  }
-
   if (!res.ok) {
+    const sendOutcome = classifyPayPalHttpFailure({
+      status: res.status,
+      body: parsed,
+    });
+    if (sendOutcome === "DUPLICATE") {
+      return {
+        ok: false,
+        error: PAYPAL_DUPLICATE_BATCH_ERROR,
+        responsePayload,
+        sendOutcome,
+      };
+    }
+    if (res.status === 429) {
+      return {
+        ok: false,
+        error: "PayPal rate limit exceeded",
+        responsePayload,
+        sendOutcome,
+      };
+    }
+    if (res.status >= 500) {
+      return {
+        ok: false,
+        error: `PayPal server error (status ${res.status})`,
+        responsePayload,
+        sendOutcome,
+      };
+    }
     const detailMsg =
       parsed?.details?.[0]?.description ||
       parsed?.details?.[0]?.issue ||
       parsed?.message ||
       parsed?.name ||
       `PayPal error (status ${res.status})`;
-    return { ok: false, error: detailMsg, responsePayload };
+    return { ok: false, error: detailMsg, responsePayload, sendOutcome };
   }
 
-  return { ok: true, response: parsed ?? undefined, responsePayload };
+  return {
+    ok: true,
+    response: parsed ?? undefined,
+    responsePayload,
+    sendOutcome: "ACCEPTED",
+  };
 }
 
 function redactRequestPayload(

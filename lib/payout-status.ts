@@ -42,17 +42,32 @@ export type PayoutStatus =
   | "UNPAID";
 
 /**
+ * The marker for "we asked the provider to move the money and never got a
+ * decisive answer". Exported so the writers spell it exactly once rather than
+ * repeating a string literal a typo could silently break.
+ *
+ * Written by:
+ *   - the Wise lanes' AMBIGUOUS branch (lib/payout/wise-batch.ts + both manual
+ *     Pay-Now routes), and
+ *   - every PayPal lane's INDETERMINATE/DUPLICATE send outcome
+ *     (lib/payout/paypal-send-outcome.ts) — the escrow disbursement router and
+ *     the manual + maturity PayPal routes.
+ */
+export const FUNDING_INDETERMINATE = "FUNDING_INDETERMINATE";
+
+/**
  * PaymentTransaction.providerStatus values that mean "the provider transfer was
  * CREATED but its funding was never confirmed". Money may or may not have moved,
  * so the row is neither PAID nor FAILED — it is reconciling.
  *
- * Written by both Wise lanes:
+ * Written by:
  *   - `HALTED_BEFORE_FUND`     — lib/payout/wise-batch.ts + the manual Pay-Now route
- *   - `FUNDING_INDETERMINATE`  — both lanes' AMBIGUOUS branch
+ *   - `FUNDING_INDETERMINATE`  — both Wise lanes' AMBIGUOUS branch, and every
+ *                                PayPal lane's indeterminate send outcome
  */
 const UNFUNDED_PROVIDER_STATUSES: ReadonlySet<string> = new Set([
   "HALTED_BEFORE_FUND",
-  "FUNDING_INDETERMINATE",
+  FUNDING_INDETERMINATE,
 ]);
 
 /**

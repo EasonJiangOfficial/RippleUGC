@@ -752,6 +752,197 @@ describe("disburseEscrowCycle — PayPal leg (repointed to Ripple's platform cre
   });
 });
 
+/**
+ * The PayPal re-credit bug.
+ *
+ * The leg used to revert the claim on ANY `ok:false`, on the premise that
+ * "PayPal's payout create call is synchronous with no ambiguous state exposed by
+ * this wrapper — any !ok means the batch was never accepted, so money never
+ * left". A POST that times out may have been fully accepted, so the real failure
+ * mode was: batch accepted -> read timed out -> retry timed out -> row FAILED,
+ * NO PAYOUT ledger entry posted, reservation left OPEN. Those cents stayed
+ * available/reservable — a re-credit of money that had already left — while the
+ * creator read as unpaid despite having been paid.
+ *
+ * The ledger assertions are the load-bearing ones: no PAYOUT entry may be posted
+ * (we cannot claim the money moved) AND no release/reopen may happen (we cannot
+ * claim it didn't).
+ */
+describe("disburseEscrowCycle — PayPal leg never re-credits after an INDETERMINATE send", () => {
+  beforeEach(() => {
+    mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-p1", amount: 25 })]);
+    mockCreatorPayoutInfoFindMany.mockResolvedValue([
+      { creatorId: "creator-1", method: "PAYPAL", details: JSON.stringify({ paypalEmail: "creator@example.com" }) },
+    ]);
+    mockGetPlatformPayPalCreds.mockReturnValue({
+      configured: true,
+      value: { clientId: "cid", clientSecret: "sec", mode: "live" },
+    });
+    mockCheckPayPal.mockResolvedValue({ ok: true, availableCents: 10_000_000 });
+  });
+
+  it("timeout-after-accept: row is NOT reverted, NOT FAILED, and NO ledger entry is posted", async () => {
+    // Exactly the shape the client now returns when the POST timed out twice:
+    // the batch may be live at PayPal and we cannot tell.
+    mockSendPayPal.mockResolvedValue({
+      ok: false,
+      error: "PayPal request timed out",
+      sendOutcome: "INDETERMINATE",
+    });
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 0, failedCount: 1 });
+
+    // NOT reverted: the ONLY payment.updateMany is the initial claim. A revert
+    // would show up as a second call writing status FAILED.
+    expect(mockPaymentUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }),
+    );
+
+    // NO ledger entry: we must not claim the money moved...
+    expect(mockPostLedgerEntryInTx).not.toHaveBeenCalled();
+    // ...and the reservation is untouched, so we do not claim it didn't either.
+    // This is the re-credit that used to happen.
+    expect(mockReleaseReservation).not.toHaveBeenCalled();
+  });
+
+  it("timeout-after-accept: marks the PaymentTransaction FUNDING_INDETERMINATE so the brand sees PROCESSING, not Paid and not Failed", async () => {
+    mockSendPayPal.mockResolvedValue({
+      ok: false,
+      error: "PayPal request timed out",
+      sendOutcome: "INDETERMINATE",
+    });
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockPaymentTransactionUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { paymentId: "pay-p1" },
+        create: expect.objectContaining({ providerStatus: "FUNDING_INDETERMINATE" }),
+        update: expect.objectContaining({ providerStatus: "FUNDING_INDETERMINATE" }),
+      }),
+    );
+    // NEVER "CREATED" — that is the TERMINAL SUCCESS marker on this rail, and
+    // writing it here would show a green "Paid" for unconfirmed money.
+    expect(mockPaymentTransactionUpsert).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ providerStatus: "CREATED" }),
+      }),
+    );
+  });
+
+  it("timeout-after-accept: raises a CRITICAL reconciliation alert naming the sender_batch_id", async () => {
+    mockSendPayPal.mockResolvedValue({
+      ok: false,
+      error: "PayPal request timed out",
+      sendOutcome: "INDETERMINATE",
+    });
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: "CRITICAL",
+        code: "PAYPAL_SEND_INDETERMINATE",
+        entityId: "pay-p1",
+        message: expect.stringContaining("ripple-pay-p1"),
+        context: expect.objectContaining({ sendOutcome: "INDETERMINATE" }),
+      }),
+    );
+  });
+
+  it("DUPLICATE batch rejection is treated as evidence of SUCCESS — never FAILED", async () => {
+    // PayPal refuses because sender_batch_id already exists, which proves the
+    // first attempt was accepted and the money left.
+    mockSendPayPal.mockResolvedValue({
+      ok: false,
+      error: "PayPal already has this payout batch",
+      sendOutcome: "DUPLICATE",
+    });
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockPaymentUpdateMany).toHaveBeenCalledTimes(1); // claim only
+    expect(mockPaymentUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }),
+    );
+    expect(mockPaymentTransactionUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ providerStatus: "FUNDING_INDETERMINATE" }),
+      }),
+    );
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "PAYPAL_SEND_INDETERMINATE",
+        message: expect.stringContaining("DUPLICATE"),
+      }),
+    );
+    expect(mockReleaseReservation).not.toHaveBeenCalled();
+  });
+
+  it("REGRESSION — a genuine 4xx rejection still reverts to FAILED exactly as before", async () => {
+    mockSendPayPal.mockResolvedValue({
+      ok: false,
+      error: "RECEIVER_UNREGISTERED",
+      sendOutcome: "REJECTED",
+    });
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ paidCount: 0, failedCount: 1 });
+    expect(mockPaymentUpdateMany).toHaveBeenCalledWith({
+      where: { id: "pay-p1", status: "SENT" },
+      data: { status: "FAILED", failureReason: "RECEIVER_UNREGISTERED" },
+    });
+    // Still no release — money never left, but the reservation stays OPEN so a
+    // later tick can retry this exact creator.
+    expect(mockReleaseReservation).not.toHaveBeenCalled();
+    expect(mockPostLedgerEntryInTx).not.toHaveBeenCalled();
+  });
+
+  it("REGRESSION — an UNCLASSIFIED ok:false (no sendOutcome) keeps the old revert behaviour", async () => {
+    // Fail-open on `undefined`: any caller or test double predating the
+    // classification must behave exactly as it did before.
+    mockSendPayPal.mockResolvedValue({ ok: false, error: "Brand hasn't connected PayPal" });
+
+    await disburseEscrowCycle("cycle-1");
+
+    expect(mockPaymentUpdateMany).toHaveBeenCalledWith({
+      where: { id: "pay-p1", status: "SENT" },
+      data: { status: "FAILED", failureReason: "Brand hasn't connected PayPal" },
+    });
+  });
+
+  it("REGRESSION — a successful send is completely unchanged: CREATED + a PAYOUT debit", async () => {
+    mockSendPayPal.mockResolvedValue({
+      ok: true,
+      payoutBatchId: "batch-1",
+      sendOutcome: "ACCEPTED",
+    });
+
+    const result = await disburseEscrowCycle("cycle-1");
+
+    expect(result.legs[0]).toMatchObject({ rail: "PAYPAL", paidCount: 1, paidCents: 2_500 });
+    expect(mockPaymentTransactionUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          providerStatus: "CREATED",
+          providerPayoutId: "batch-1",
+        }),
+      }),
+    );
+    expect(mockPostLedgerEntryInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: "PAYOUT", amountCents: -2_500 }),
+    );
+    expect(mockRecordAlert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ code: "PAYPAL_SEND_INDETERMINATE" }),
+    );
+  });
+});
+
 describe("disburseEscrowCycle — payout launch gate is consulted at the point of dispatch", () => {
   beforeEach(() => {
     mockPaymentFindMany.mockResolvedValue([payment({ id: "pay-p1", amount: 25 })]);

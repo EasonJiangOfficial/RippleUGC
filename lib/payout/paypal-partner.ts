@@ -15,6 +15,13 @@
  * All functions return sanitized errors and never throw for expected failures.
  */
 import { randomUUID } from "crypto";
+import {
+  classifyPayPalHttpFailure,
+  classifyPayPalTransportError,
+  payPalRequestId,
+  PAYPAL_DUPLICATE_BATCH_ERROR,
+  type PayPalSendOutcome,
+} from "@/lib/payout/paypal-send-outcome";
 
 const PAYPAL_SANDBOX_BASE = "https://api-m.sandbox.paypal.com";
 const PAYPAL_LIVE_BASE = "https://api-m.paypal.com";
@@ -382,12 +389,22 @@ export type PartnerPayoutResult =
       payoutBatchId: string;
       requestPayload?: Record<string, unknown>;
       responsePayload?: Record<string, unknown>;
+      sendOutcome?: PayPalSendOutcome;
     }
   | {
       ok: false;
       error: string;
       requestPayload?: Record<string, unknown>;
       responsePayload?: Record<string, unknown>;
+      /**
+       * Whether the money's fate is actually known — see
+       * lib/payout/paypal-send-outcome.ts. The Partner flow is the one live
+       * brands onboard onto, and it is a SINGLE POST with no retry, so an
+       * unclassified `ok:false` here was the same re-credit hazard as the
+       * platform client's: a timeout marked the row FAILED for money that had
+       * already left.
+       */
+      sendOutcome?: PayPalSendOutcome;
     };
 
 interface PayPalPayoutResponse {
@@ -413,6 +430,7 @@ export async function sendPartnerPayout(
     return {
       ok: false,
       error: "PayPal Partner credentials not configured",
+      sendOutcome: "REJECTED",
     };
   }
 
@@ -422,7 +440,8 @@ export async function sendPartnerPayout(
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "PayPal partner auth failed";
-    return { ok: false, error: message };
+    // The OAuth token call, not the payout POST — nothing was sent.
+    return { ok: false, error: message, sendOutcome: "REJECTED" };
   }
 
   const base = getPartnerBase();
@@ -452,7 +471,8 @@ export async function sendPartnerPayout(
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "Failed to build auth assertion";
-    return { ok: false, error: message };
+    // Thrown before the POST — nothing was sent.
+    return { ok: false, error: message, sendOutcome: "REJECTED" };
   }
 
   let res: Response;
@@ -465,16 +485,18 @@ export async function sendPartnerPayout(
         Accept: "application/json",
         "PayPal-Partner-Attribution-Id": env.bnCode,
         "PayPal-Auth-Assertion": authAssertion,
+        // Transport-level idempotency, derived deterministically from the
+        // paymentId (same seed as sender_batch_id) so a re-drive of this exact
+        // payment is the SAME request to PayPal, not a second payout.
+        "PayPal-Request-Id": payPalRequestId(params.paymentId),
       },
       body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err: unknown) {
-    const name = err instanceof Error ? err.name : "";
-    if (name === "TimeoutError") {
-      return { ok: false, error: "PayPal request timed out" };
-    }
-    return { ok: false, error: "Unable to reach PayPal" };
+    // Timeout or connection failure AFTER the request may have been accepted.
+    const { outcome, error } = classifyPayPalTransportError(err);
+    return { ok: false, error, sendOutcome: outcome };
   }
 
   let parsed: PayPalPayoutResponse | null = null;
@@ -488,17 +510,24 @@ export async function sendPartnerPayout(
   const redactedRequest = redactPartnerRequest(requestBody);
 
   if (!res.ok) {
+    const sendOutcome = classifyPayPalHttpFailure({
+      status: res.status,
+      body: parsed,
+    });
     const detailMsg =
-      parsed?.details?.[0]?.description ||
-      parsed?.details?.[0]?.issue ||
-      parsed?.message ||
-      parsed?.name ||
-      `PayPal error (status ${res.status})`;
+      sendOutcome === "DUPLICATE"
+        ? PAYPAL_DUPLICATE_BATCH_ERROR
+        : parsed?.details?.[0]?.description ||
+          parsed?.details?.[0]?.issue ||
+          parsed?.message ||
+          parsed?.name ||
+          `PayPal error (status ${res.status})`;
     return {
       ok: false,
       error: detailMsg,
       requestPayload: redactedRequest,
       responsePayload,
+      sendOutcome,
     };
   }
 
@@ -509,6 +538,9 @@ export async function sendPartnerPayout(
       error: "PayPal did not return a payout batch ID",
       requestPayload: redactedRequest,
       responsePayload,
+      // 2xx with an unreadable body: PayPal accepted the batch, we just cannot
+      // read its id. Never revert this.
+      sendOutcome: "INDETERMINATE",
     };
   }
 
@@ -517,6 +549,7 @@ export async function sendPartnerPayout(
     payoutBatchId: batchId,
     requestPayload: redactedRequest,
     responsePayload,
+    sendOutcome: "ACCEPTED",
   };
 }
 
