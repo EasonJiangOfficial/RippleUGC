@@ -92,6 +92,8 @@ async function getHandler(_req: Request, { params }: Params) {
       viewFreezeDays: true,
       retainerEnabled: true,
       retainerAmount: true,
+      flatRateEnabled: true,
+      flatRateAmount: true,
       // brand.orgType — REQUIRED to compute `brandSponsored` below via the
       // canonical isBrandSponsoredCampaign predicate (a COMMUNITY-org master
       // carries a brandId but is NOT brand-sponsored, so its joiner controls
@@ -168,6 +170,8 @@ async function getHandler(_req: Request, { params }: Params) {
     viewFreezeDays: master.viewFreezeDays,
     retainerEnabled: master.retainerEnabled,
     retainerAmount: toNumOrNull(master.retainerAmount),
+    flatRateEnabled: master.flatRateEnabled,
+    flatRateAmount: toNumOrNull(master.flatRateAmount),
   });
 }
 

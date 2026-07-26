@@ -20,6 +20,7 @@ import {
   type SelfHealingThumbSource,
 } from "@/lib/inspiration/thumbnail-proxy";
 import type { ReferenceVideoType } from "@/lib/planner/reference-video";
+import { timeAgo } from "@/lib/relative-time";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -73,6 +74,13 @@ export interface TrendingItem {
   velocity: number;
   trendScore: number;
   direction: "rising" | "played-out" | "steady";
+  /**
+   * ISO 8601 — when the video was actually POSTED, not when we scraped the
+   * row. Null when unknown (never happened in production as of 2026-07-26,
+   * but the API stays defensive — see trending-feed.ts). A null MUST render
+   * as omitted, never as a scrape date or an epoch-derived "56 years ago".
+   */
+  postedAt: string | null;
   /**
    * Which model this row came from. The feed is PRIMARILY TrendVideo, but it
    * pads with admin-curated PublicCreatorVideos when the trend corpus is thin
@@ -377,9 +385,18 @@ function TrendingVideoCard({
       </button>
 
       <div className="flex flex-col gap-1.5 p-2.5">
-        <p className="truncate text-xs font-medium text-themed">
-          @{item.creatorHandle}
-        </p>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-xs font-medium text-themed">
+            @{item.creatorHandle}
+          </p>
+          {/* Posted date, not scrape date — omitted entirely when unknown
+              rather than showing a misleading or epoch-derived age. */}
+          {item.postedAt && timeAgo(item.postedAt) && (
+            <span className="shrink-0 text-[10px] text-themed-dim">
+              {timeAgo(item.postedAt)}
+            </span>
+          )}
+        </div>
         {item.hook && (
           <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
             {item.hook}

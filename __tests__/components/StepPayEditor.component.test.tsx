@@ -64,6 +64,8 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   viewFreezeDays: null,
   retainerEnabled: false,
   retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
   requiredPlatforms: [],
 };
 
@@ -146,9 +148,14 @@ describe("StepPay — saving", () => {
       viewBonuses: [{ views: 10_000, bonus: 50 }],
       viewBonusMode: "ADD",
       viewAggregationMode: "HIGHEST",
-      viewFreezeDays: null,
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
       retainerEnabled: false,
       retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 
@@ -168,9 +175,14 @@ describe("StepPay — saving", () => {
       viewBonuses: [],
       viewBonusMode: "ADD",
       viewAggregationMode: "HIGHEST",
-      viewFreezeDays: null,
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
       retainerEnabled: false,
       retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 
@@ -198,9 +210,14 @@ describe("StepPay — saving", () => {
       cpmMode: "ADD",
       tierEvaluationMode: "PER_VIDEO",
       viewAggregationMode: "HIGHEST",
-      viewFreezeDays: null,
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
       retainerEnabled: false,
       retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 
@@ -229,9 +246,14 @@ describe("StepPay — saving", () => {
       cpmMode: "ADD",
       tierEvaluationMode: "PER_VIDEO",
       viewAggregationMode: "HIGHEST",
-      viewFreezeDays: null,
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
       retainerEnabled: false,
       retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 

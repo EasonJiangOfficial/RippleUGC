@@ -185,6 +185,8 @@ type MasterRow = Pick<
   | "viewFreezeDays"
   | "retainerEnabled"
   | "retainerAmount"
+  | "flatRateEnabled"
+  | "flatRateAmount"
   | "defaultHashtags"
   | "dailyVideos"
   | "requireApproval"
@@ -249,6 +251,12 @@ function buildReplicaData(
     viewFreezeDays: master.viewFreezeDays,
     retainerEnabled: master.retainerEnabled,
     retainerAmount: master.retainerAmount,
+    // One-time flat rate — brand-controlled, copied verbatim like the
+    // retainer. The engine pays it from the BRAND'S MASTER campaign and keys
+    // CampaignFlatRateClaim by that master id, so this replica copy is
+    // display parity only and can never mint a second claim.
+    flatRateEnabled: master.flatRateEnabled,
+    flatRateAmount: master.flatRateAmount,
     defaultHashtags: master.defaultHashtags,
     dailyVideos: master.dailyVideos,
     // notes is the creator's OWN field — honoured for BOTH cases.
@@ -341,6 +349,8 @@ function buildLegacyPayFields(
     viewFreezeDays: master.viewFreezeDays,
     retainerEnabled: master.retainerEnabled,
     retainerAmount: master.retainerAmount,
+    flatRateEnabled: master.flatRateEnabled,
+    flatRateAmount: master.flatRateAmount,
     defaultHashtags: master.defaultHashtags,
     dailyVideos: master.dailyVideos,
     logo: master.logo,
@@ -465,6 +475,8 @@ const MASTER_SELECT = {
   viewFreezeDays: true,
   retainerEnabled: true,
   retainerAmount: true,
+  flatRateEnabled: true,
+  flatRateAmount: true,
   defaultHashtags: true,
   dailyVideos: true,
   requireApproval: true,

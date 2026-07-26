@@ -33,6 +33,7 @@ import { POST, GET } from "../route";
 
 const BRAND_ID = "brand-1";
 const CYCLE_ID = "cycle-1";
+const CAMPAIGN_ID = "camp-1";
 const PERIOD_START = new Date("2026-05-01T00:00:00.000Z");
 const PERIOD_END = new Date("2026-06-01T00:00:00.000Z");
 
@@ -50,9 +51,13 @@ function cycleRow(over: Partial<Record<string, unknown>> = {}) {
   return {
     id: CYCLE_ID,
     brandId: BRAND_ID,
+    // The route's own select carries campaignId (it takes the campaign
+    // boundary lock on it); the live-owed call needs it for the one-time
+    // flat-rate claim lookup.
+    campaignId: CAMPAIGN_ID,
     periodStart: PERIOD_START,
     periodEnd: PERIOD_END,
-    campaign: { id: "camp-1", paymentPerVideo: 25 },
+    campaign: { id: CAMPAIGN_ID, paymentPerVideo: 25 },
     ...over,
   };
 }
@@ -166,6 +171,11 @@ describe("POST /api/brand/pay-cycles/[id]/snapshot", () => {
       periodStart: PERIOD_START,
       periodEnd: PERIOD_END,
       campaign: cycleRow().campaign,
+      // Cycle identity — the one-time flat rate is owed only to creators with
+      // no claim from ANOTHER cycle, so the preview cannot resolve the lane
+      // without knowing which campaign and which cycle it is previewing.
+      campaignId: CAMPAIGN_ID,
+      payCycleId: CYCLE_ID,
     });
 
     expect(mocks.prisma.payCycleViewSnapshot.create).toHaveBeenCalledWith(
