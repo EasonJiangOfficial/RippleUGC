@@ -93,9 +93,24 @@ import type { TrendingFormatCardData } from "@/components/inspiration/TrendingFo
 /** 1 day ago — safely inside every recency window ("week"/"month"/"all"). */
 const RECENT_POSTED_AT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-function makeFormat(id: string, postedAt: string | null = RECENT_POSTED_AT): TrendingFormatCardData {
+/**
+ * What the formats API actually returns: the card's data plus the format-level
+ * recency stamp (`trendingSince` = lastTrendingAt ?? discoveredAt ?? createdAt,
+ * resolved server-side in lib/inspiration/trending-formats.ts). Mirrors
+ * `SectionFormat` in the component. Left OPTIONAL here so the existing
+ * paging/state suites below keep exercising the payload shape a pre-column
+ * deployment would send.
+ */
+type FormatPayload = TrendingFormatCardData & { trendingSince?: string | null };
+
+function makeFormat(
+  id: string,
+  postedAt: string | null = RECENT_POSTED_AT,
+  trendingSince?: string | null,
+): FormatPayload {
   return {
     id,
+    ...(trendingSince === undefined ? {} : { trendingSince }),
     name: `Format ${id}`,
     description: `Description for ${id}`,
     currentNicheIds: [],
@@ -118,7 +133,7 @@ function makeFormat(id: string, postedAt: string | null = RECENT_POSTED_AT): Tre
  *  plus InlineVideoPlayer's own probe route (see InlineVideoPlayer.tsx's module doc) —
  *  resolved straight to "playable" so a clicked example-video tile's player reaches its
  *  working <video> state, exactly like the old synchronous-mount player did. */
-function mockFetch(formats: TrendingFormatCardData[]) {
+function mockFetch(formats: FormatPayload[]) {
   return vi.fn(async (url: string) => {
     if (url.startsWith("/api/inspiration/trending-formats")) {
       return {
@@ -397,5 +412,114 @@ describe("TrendingFormatsSection · example-video tile opens the on-RippleUGC pr
     // No external navigation affordance anywhere in the section once the
     // preview is open.
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
+describe("TrendingFormatsSection · Week/Month measure format trendiness, not clip age", () => {
+  /** 21 days ago — outside "week", inside "month". Mirrors production's real
+   *  newest example-video postedAt on 2026-07-26 (2026-07-05). */
+  const STALE_POSTED_AT = new Date(
+    Date.now() - 21 * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  /** 2 days ago — inside "week". */
+  const RECENT_TRENDING_SINCE = new Date(
+    Date.now() - 2 * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  /** 60 days ago — outside every finite window. */
+  const STALE_TRENDING_SINCE = new Date(
+    Date.now() - 60 * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  it("shows a format confirmed trending this week even when every example clip is old", async () => {
+    // THE REPORTED BUG (owner, 2026-07-26: "for trending formats why are there
+    // none this week?"). Production had 35 published formats, ZERO example
+    // videos posted in the previous 7 days, and a format discovered the day
+    // before. The old filter read only clip post dates, so "Week" was empty
+    // while discovery was demonstrably working.
+    const formats = [makeFormat("fresh", STALE_POSTED_AT, RECENT_TRENDING_SINCE)];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format fresh");
+
+    // Synchronous tab click — no fetch, no timer. See file-header comment.
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getByText("Format fresh")).toBeInTheDocument();
+    expect(screen.queryByText("No formats trending this week")).toBeNull();
+  });
+
+  it("still admits a format whose stamp is cold but which has a fresh example clip", async () => {
+    // The secondary clause is genuinely additive, not legacy cruft: a format
+    // that has not re-clustered recently but just picked up a fresh viral
+    // exemplar is still trending in the sense a reader cares about.
+    const formats = [
+      makeFormat("revived", RECENT_POSTED_AT, STALE_TRENDING_SINCE),
+    ];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format revived");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getByText("Format revived")).toBeInTheDocument();
+  });
+
+  it("keeps the empty state honest when NEITHER signal is in the window", async () => {
+    // Never pad the window with content that isn't trending — a genuinely
+    // empty week must still say so.
+    const formats = [makeFormat("cold", STALE_POSTED_AT, STALE_TRENDING_SINCE)];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format cold");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getByText("No formats trending this week")).toBeInTheDocument();
+    expect(screen.queryByText("Format cold")).toBeNull();
+
+    // "All" still shows the full playbook — the filter hides, never deletes.
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+    expect(screen.getByText("Format cold")).toBeInTheDocument();
+  });
+
+  it("separates the week and month windows on the format stamp alone", async () => {
+    // 21 days: outside "week", inside "month" — proves the stamp is read
+    // against the same WINDOW_DAYS table the clip clause uses, not hardcoded.
+    const formats = [makeFormat("mid", null, STALE_POSTED_AT)];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format mid");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getByText("No formats trending this week")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Month" }));
+    expect(screen.getByText("Format mid")).toBeInTheDocument();
+  });
+
+  it("falls back to clip recency when the payload carries no stamp at all", async () => {
+    // Back-compat: a cached/older API response has no `trendingSince`. The
+    // section must not blank the section out — it degrades to the previous
+    // example-video behaviour rather than excluding everything.
+    const formats = [makeFormat("legacy", RECENT_POSTED_AT)];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format legacy");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getByText("Format legacy")).toBeInTheDocument();
+  });
+
+  it("ignores an unparseable stamp instead of admitting the format", async () => {
+    const formats = [makeFormat("garbage", STALE_POSTED_AT, "not-a-date")];
+    vi.stubGlobal("fetch", mockFetch(formats));
+    render(<TrendingFormatsSection {...defaultProps} />);
+
+    await screen.findByText("Format garbage");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Week" }));
+    expect(screen.getByText("No formats trending this week")).toBeInTheDocument();
   });
 });

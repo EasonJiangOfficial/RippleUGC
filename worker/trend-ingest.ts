@@ -19,16 +19,102 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 
 
 /** How often the repeatable fan-out job ticks (default hourly). */
 const INGEST_INTERVAL_MS =
   Number(process.env.TREND_INGEST_INTERVAL_MS) || 60 * 60 * 1000;
 
+/**
+ * How stale the ingested corpus may get before the fan-out tick files a
+ * TREND_INGEST_STALLED alert. A healthy run appends one TrendVideoMetric
+ * sample per discovered video across every niche, so 48h of ZERO samples is
+ * far outside normal variance (it is not a quiet weekend — the tick is
+ * hourly and niche-independent). Escalates to ERROR after a full week.
+ * Both overridable so ops can retune without a redeploy.
+ */
+const STALL_WARN_HOURS =
+  Number(process.env.TREND_INGEST_STALL_WARN_HOURS) || 48;
+const STALL_ERROR_HOURS =
+  Number(process.env.TREND_INGEST_STALL_ERROR_HOURS) || 24 * 7;
+
 /** Per-niche video cap — overridable via env to control API spend. */
 function maxVideosPerNiche(): number {
   const v = Number(process.env.TREND_INGEST_MAX_VIDEOS_PER_NICHE);
   return Number.isFinite(v) && v > 0 ? v : undefined!;
+}
+
+/**
+ * Silent-zero watchdog, run once per fan-out tick.
+ *
+ * Every layer beneath the fan-out is best-effort: `discoverTikTokByHashtag`
+ * swallows provider errors and returns `[]`, and `ingestNiche` collects
+ * per-hashtag failures into `result.errors` instead of throwing. That means
+ * `withWorkerAlerts` — which only fires on a THROW — records a clean success
+ * on a tick that ingested absolutely nothing. Without this probe the pipeline
+ * can write zero rows for weeks while every health signal stays green.
+ *
+ * Freshness is measured from `max(TrendVideoMetric.capturedAt)` rather than
+ * TrendVideo's own timestamps because lib/inspiration/ingest.ts is the ONLY
+ * writer of that table. The admin corpus tool (POST
+ * /api/admin/inspiration/seed-trend-from-creators) mints TrendVideo rows with
+ * no metric sample, so a manual seed cannot make a dead cron look alive.
+ *
+ * NEVER throws and never blocks the fan-out — a watchdog that can break the
+ * job it watches is worse than no watchdog.
+ *
+ * Exported so its decision table (no samples / recovered / WARN / ERROR) can
+ * be driven directly by tests without standing up a queue.
+ */
+export async function checkIngestFreshness(niches: number): Promise<void> {
+  try {
+    const agg = await prisma.trendVideoMetric.aggregate({
+      _max: { capturedAt: true },
+    });
+    const lastIngestAt = agg._max.capturedAt;
+
+    // No samples have EVER been written — a fresh deployment with nothing to
+    // be stale relative to. Staying silent here is deliberate: alerting on an
+    // empty table would page on day one of every new environment.
+    if (!lastIngestAt) return;
+
+    const ageHours = (Date.now() - lastIngestAt.getTime()) / 3_600_000;
+    if (ageHours < STALL_WARN_HOURS) {
+      // Recovered (or never stalled). Close any open incident so a LATER
+      // stall reopens as a fresh one instead of deduping into a stale row.
+      await resolveAlert({
+        source: ALERT_SOURCES.TREND_INGEST,
+        code: ALERT_CODES.TREND_INGEST_STALLED,
+      });
+      return;
+    }
+
+    const severity = ageHours >= STALL_ERROR_HOURS ? "ERROR" : "WARN";
+    await recordAlert({
+      severity,
+      source: ALERT_SOURCES.TREND_INGEST,
+      code: ALERT_CODES.TREND_INGEST_STALLED,
+      message:
+        `Niche trend ingestion has written no rows for ${Math.floor(ageHours)}h ` +
+        `(last sample ${lastIngestAt.toISOString()}, threshold ${STALL_WARN_HOURS}h). ` +
+        `The fan-out is still ticking over ${niches} niche(s), so the failure is ` +
+        `downstream in discovery — check lib/scrape/hashtag-discovery.ts's ` +
+        `provider legs before assuming the worker is down.`,
+      context: {
+        lastIngestAt: lastIngestAt.toISOString(),
+        ageHours: Math.floor(ageHours),
+        thresholdHours: STALL_WARN_HOURS,
+        niches,
+      },
+    });
+  } catch (err) {
+    // A broken watchdog must never take the fan-out with it.
+    console.error(
+      "[trend-ingest] freshness check failed:",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 const trendIngestWorker = new Worker<TrendIngestJobData>(
@@ -61,6 +147,10 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
         return { fannedOut: 0, disabled: true };
       }
       const niches = await prisma.niche.findMany({ select: { id: true } });
+      // Silent-zero watchdog — see checkIngestFreshness. Deliberately placed
+      // AFTER the kill-switch return above: a pipeline halted on purpose is a
+      // deferral, not a failure, and must not alert.
+      await checkIngestFreshness(niches.length);
       for (const niche of niches) {
         await trendIngestQueue.add(
           `niche-${niche.id}`,
