@@ -61,7 +61,7 @@
  * scrapeQueue worker already lacks a YouTube branch). Marked TODO inline.
  */
 import { prisma } from "@/lib/prisma";
-import type { Prisma, PublicCreatorSource } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
@@ -70,7 +70,10 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
-import { qualifiesAsPopular } from "@/lib/inspiration/popular-view-threshold";
+import {
+  deriveAutoIsPopular,
+  type AutoPopularityInputs,
+} from "@/lib/inspiration/popular-view-threshold";
 
 /**
  * SHARED eligibility predicate — the single source of truth for "is this
@@ -414,44 +417,32 @@ export async function retireStaleVideos(
 }
 
 /**
- * Derive the `isPopular` write for a PLATFORM row after a (re)computed
- * `maxVideoViews` — the auto view-threshold promotion (owner ruling
- * 2026-07-23). Returns `undefined` for ADMIN rows, meaning "don't touch
- * isPopular at all" — admin curation is exclusively manual (setCreatorPopular
- * / removeCreatorFromInspiration), never derived. `excludedByAdmin` is a
- * PERMANENT override: once set, a PLATFORM row never auto-promotes again
- * regardless of view count, until an admin explicitly re-includes it
- * (setCreatorPopular clears the flag — see lib/inspiration/popular-creators.ts).
+ * Re-exported from lib/inspiration/popular-view-threshold.ts, which is where
+ * the derivation now lives so that light consumers (the admin service, the
+ * DB-only reconcile pass) can import it without pulling this module's scrape
+ * dependencies into their bundle. Kept exported here because this is the
+ * module every existing call site and test already imports it from.
  */
-export function deriveAutoIsPopular(
-  source: PublicCreatorSource,
-  excludedByAdmin: boolean,
-  maxVideoViews: number,
-): boolean | undefined {
-  if (source !== "PLATFORM") return undefined;
-  if (excludedByAdmin) return false;
-  return qualifiesAsPopular(maxVideoViews);
-}
+export { deriveAutoIsPopular, type AutoPopularityInputs };
 
 /**
  * Recompute the two things a video sync can change about a creator's
  * popular-corpus standing: the denormalized `maxVideoViews` (drives the
- * "most viral" sort — see listPopularCreators) and, for PLATFORM rows only,
- * the auto `isPopular` derivation. Aggregates across ALL of the creator's
- * PublicCreatorVideo rows (including soft-retired ones) — a creator's
- * all-time best video is what "gotten a video over 10,000 views" means, not
- * just its currently-active refresh-window rows.
+ * "most viral" sort — see listPopularCreators) and the `isPopular`
+ * derivation. Aggregates across ALL of the creator's PublicCreatorVideo rows
+ * (including soft-retired ones) — a creator's all-time best video is what
+ * "gotten a video over 10,000 views" means, not just its currently-active
+ * refresh-window rows.
  *
- * Called from BOTH syncCreator success paths (see below) so an ADMIN row's
- * maxVideoViews stays fresh too (it's already in the scrape target set via
- * isPopular=true, and the "most viral" sort applies to every popular row
- * regardless of source).
+ * Called from BOTH syncCreator success paths and from refreshPublicCreator's
+ * stray-rotation path. `isPopular` is now always defined (see
+ * deriveAutoIsPopular) — as of 2026-07-26 it is derived for ADMIN rows too,
+ * so callers write it unconditionally.
  */
 export async function recomputeAutoPopularity(
   creatorId: string,
-  source: PublicCreatorSource,
-  excludedByAdmin: boolean,
-): Promise<{ maxVideoViews: number; isPopular?: boolean }> {
+  flags: Omit<AutoPopularityInputs, "maxVideoViews">,
+): Promise<{ maxVideoViews: number; isPopular: boolean }> {
   const agg = await prisma.publicCreatorVideo.aggregate({
     where: { creatorId },
     _max: { viewCount: true },
@@ -459,7 +450,7 @@ export async function recomputeAutoPopularity(
   const maxVideoViews = agg._max.viewCount ?? 0;
   return {
     maxVideoViews,
-    isPopular: deriveAutoIsPopular(source, excludedByAdmin, maxVideoViews),
+    isPopular: deriveAutoIsPopular({ ...flags, maxVideoViews }),
   };
 }
 
@@ -498,6 +489,7 @@ export async function syncCreator(
       // qualification derivation at the bottom of this function).
       source: true,
       excludedByAdmin: true,
+      promotedByAdmin: true,
       autoActive: true,
       // Needed only to evaluate the "campaign-linked" branch of the guard
       // below — do we count as an inspiration source for at least one
@@ -690,8 +682,7 @@ export async function syncCreator(
     // updated (not new) rows can qualify even on a sync with zero new posts.
     const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
       creator.id,
-      creator.source,
-      creator.excludedByAdmin,
+      creator,
     );
     await prisma.publicCreator.update({
       where: { id: creator.id },
@@ -699,7 +690,7 @@ export async function syncCreator(
         lastScrapedAt: now,
         scrapeError: null,
         maxVideoViews,
-        ...(isPopular !== undefined ? { isPopular } : {}),
+        isPopular,
       },
     });
     // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
@@ -807,11 +798,10 @@ export async function syncCreator(
   // Recompute AFTER the video upserts above so a video that just crossed
   // POPULAR_VIEW_THRESHOLD this exact sync is reflected immediately — this
   // IS the "promoted automatically on next sync" mechanism (owner ruling
-  // 2026-07-23).
+  // 2026-07-23, widened to ADMIN-sourced rows 2026-07-26).
   const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
     creator.id,
-    creator.source,
-    creator.excludedByAdmin,
+    creator,
   );
   await prisma.publicCreator.update({
     where: { id: creator.id },
@@ -819,7 +809,7 @@ export async function syncCreator(
       lastScrapedAt: now,
       scrapeError: null,
       maxVideoViews,
-      ...(isPopular !== undefined ? { isPopular } : {}),
+      isPopular,
     },
   });
 

@@ -7,10 +7,11 @@
  *      clears to (false, null) when toggled OFF — mirroring the CPM lane's
  *      whole-lane clear, so "retainer off" can never leave a live amount
  *      behind server-side.
- *   2. VIEW COUNTING — viewAggregationMode HIGHEST|COMBINED plus viewFreezeDays
- *      with the brand page's inherit-default semantics (blank input === null
- *      === "inherit the admin site setting"). These are NOT a toggle-off lane:
- *      both ride in EVERY submitted body.
+ *   2. VIEW COUNTING — viewAggregationMode HIGHEST|COMBINED plus viewFreezeDays.
+ *      The freeze field PREFILLS DEFAULT_VIEW_FREEZE_DAYS (14) as a real,
+ *      editable value (owner 2026-07-26), and a CLEARED field still submits
+ *      null === "inherit the admin site setting". These are NOT a toggle-off
+ *      lane: both ride in EVERY submitted body.
  *
  * Both lanes are money-affecting (they change what a creator is paid and which
  * views count), so the bounds are pinned here as well as server-side: the
@@ -30,6 +31,7 @@ import {
   type PayStructureFormProps,
   type PayStructureValues,
 } from "@/components/campaigns/PayStructureForm";
+import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
 
 /** Base pay only — both bonus lanes quiet, both new lanes at their defaults. */
 const BASE: PayStructureValues = {
@@ -48,6 +50,8 @@ const BASE: PayStructureValues = {
   viewFreezeDays: null,
   retainerEnabled: false,
   retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
 };
 
 function renderForm(
@@ -231,17 +235,47 @@ describe("PayStructureForm — view aggregation mode", () => {
   });
 });
 
-describe("PayStructureForm — view freeze window (inherit-default)", () => {
-  it("renders blank with a 'Default' placeholder when the campaign inherits", () => {
+describe("PayStructureForm — view freeze window (14 prefilled, blank = inherit)", () => {
+  // CHANGED (owner 2026-07-26: "for the view window it should have 14 in the
+  // spot, like in the field, as default"). The field used to render EMPTY with
+  // a "Default" placeholder; it now prefills the platform default as a real,
+  // editable value. The inherit path is unchanged and still reachable — it is
+  // now reached by CLEARING the field rather than by leaving it untouched,
+  // which is what the two tests below pin.
+  it("prefills 14 as a real value when the campaign inherits", () => {
     renderForm();
+    expect(freezeInput().value).toBe(String(DEFAULT_VIEW_FREEZE_DAYS));
+    expect(freezeInput().value).toBe("14");
+  });
+
+  it("keeps the 'Default' placeholder for the cleared state", () => {
+    renderForm();
+    fireEvent.change(freezeInput(), { target: { value: "" } });
     expect(freezeInput().value).toBe("");
     expect(freezeInput().getAttribute("placeholder")).toBe("Default");
+  });
+
+  it("submits the prefilled 14 as an explicit value when left untouched", () => {
+    const onSubmit = vi.fn();
+    renderForm({}, { onSubmit });
+    expect(submitBody(onSubmit).viewFreezeDays).toBe(14);
   });
 
   it("submits null for a blank input — inherit the admin site setting", () => {
     const onSubmit = vi.fn();
     renderForm({}, { onSubmit });
+    fireEvent.change(freezeInput(), { target: { value: "" } });
     expect(submitBody(onSubmit).viewFreezeDays).toBeNull();
+  });
+
+  it("an explicitly-saved 14 round-trips as 14, not as inherit", () => {
+    // Saving 14 and inheriting 14 resolve to the same window TODAY (the site
+    // default is also 14) but they are different rows, and the form must not
+    // quietly convert one into the other in either direction.
+    const onSubmit = vi.fn();
+    renderForm({ viewFreezeDays: 14 }, { onSubmit });
+    expect(freezeInput().value).toBe("14");
+    expect(submitBody(onSubmit).viewFreezeDays).toBe(14);
   });
 
   it("seeds and submits an explicit per-campaign override", () => {

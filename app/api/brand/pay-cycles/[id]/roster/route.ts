@@ -424,6 +424,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
           periodEnd: payCycle.periodEnd,
           campaign: payCycle.campaign,
           creatorIds,
+          campaignId: payCycle.campaignId,
+          payCycleId: payCycle.id,
         })
       : new Map();
 

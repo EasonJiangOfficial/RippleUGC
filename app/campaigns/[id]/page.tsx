@@ -232,6 +232,15 @@ interface Campaign {
    * with Number() before any math. null/0 = the retainer lane is inactive.
    */
   retainerAmount?: number | string | null;
+  /** One-time flat rate lane — paid ONCE per creator per campaign. Excluded
+   *  from lifetime earnings estimates for the same reason as the retainer. */
+  flatRateEnabled?: boolean;
+  /**
+   * Flat rate amount. Decimal on the server and NOT numeric-serialized by the
+   * API, so it may arrive as a string — coerce with Number() before any math.
+   * null/0 = the flat rate lane is inactive.
+   */
+  flatRateAmount?: number | string | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
@@ -1536,6 +1545,8 @@ export default function CampaignDetailPage() {
                 viewFreezeDays: updated.viewFreezeDays,
                 retainerEnabled: updated.retainerEnabled,
                 retainerAmount: updated.retainerAmount,
+                flatRateEnabled: updated.flatRateEnabled,
+                flatRateAmount: updated.flatRateAmount,
               }
             : prev,
         );
@@ -2682,6 +2693,11 @@ export default function CampaignDetailPage() {
                 retainerAmount:
                   campaign.retainerAmount != null
                     ? Number(campaign.retainerAmount)
+                    : null,
+                flatRateEnabled: campaign.flatRateEnabled ?? false,
+                flatRateAmount:
+                  campaign.flatRateAmount != null
+                    ? Number(campaign.flatRateAmount)
                     : null,
               }}
               saving={savingRevenue}

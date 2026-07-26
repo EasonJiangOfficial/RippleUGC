@@ -34,6 +34,8 @@ const campaign: WizardCampaign = {
   viewFreezeDays: null,
   retainerEnabled: false,
   retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
   requiredPlatforms: [],
 };
 

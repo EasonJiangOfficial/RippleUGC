@@ -53,6 +53,7 @@ import {
   isDriveTokenAuthError,
   describeDriveTokenAuthFailure,
   DriveTokenAuthError,
+  missingDriveOAuthEnvVars,
 } from "@/lib/drive/access-token";
 
 /** Google's error-shaped refusal body. */
@@ -76,7 +77,40 @@ beforeEach(() => {
 });
 
 describe("credential preflight (the outage's root cause)", () => {
-  it("throws a CONFIG auth error WITHOUT calling Google when client id is unset", async () => {
+  // This is the ACTUAL production shape of the outage: the Railway service
+  // never had the variable at all (`process.env.GOOGLE_CLIENT_ID` is
+  // `undefined`, not `""`). `vi.stubEnv(name, "")` below is a DIFFERENT,
+  // also-real failure mode (a variable that exists but was cleared) — both
+  // need their own case because `?.trim()` must reject both, and a fix that
+  // only special-cased `""` would still let a truly-absent var slip through
+  // if it were ever guarded with `?? ""` instead of `?.trim()`.
+  it("throws a CONFIG auth error WITHOUT calling Google when client id is truly absent from the environment (not merely empty)", async () => {
+    // vi.stubEnv only accepts strings, so simulate real absence with `delete`
+    // directly and restore it in this test so later tests' beforeEach isn't
+    // affected by a stub vi.unstubAllEnvs() wouldn't know how to undo.
+    const original = process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_ID;
+    try {
+      expect(process.env.GOOGLE_CLIENT_ID).toBeUndefined();
+
+      const err = await refreshDriveTokenFromGoogle("renc").catch((e) => e);
+
+      expect(isDriveTokenAuthError(err)).toBe(true);
+      expect((err as DriveTokenAuthError).kind).toBe("CONFIG");
+      expect((err as DriveTokenAuthError).googleError).toBe(
+        "missing_client_credentials",
+      );
+      // The whole point: we never put the string "undefined" on the wire —
+      // fetch must not be called at all, so there is no request body for the
+      // literal string "undefined" to appear in.
+      expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+      if (original === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = original;
+    }
+  });
+
+  it("throws a CONFIG auth error WITHOUT calling Google when client id is set to the empty string", async () => {
     vi.stubEnv("GOOGLE_CLIENT_ID", "");
 
     const err = await refreshDriveTokenFromGoogle("renc").catch((e) => e);
@@ -122,7 +156,7 @@ describe("credential preflight (the outage's root cause)", () => {
     expect(text).toMatch(/no user action/i);
   });
 
-  it("sends the configured credentials when they ARE present", async () => {
+  it("sends the configured credentials when they ARE present (both-set happy path)", async () => {
     await refreshDriveTokenFromGoogle("renc");
 
     expect(global.fetch).toHaveBeenCalledTimes(1);
@@ -131,6 +165,10 @@ describe("credential preflight (the outage's root cause)", () => {
     expect(body.get("client_id")).toBe("test-client-id");
     expect(body.get("client_secret")).toBe("test-client-secret");
     expect(body.get("grant_type")).toBe("refresh_token");
+    // Regression pin: the outage's literal signature was `client_id=undefined`
+    // — assert the serialized body can never contain that string, on the one
+    // code path that actually reaches `fetch`.
+    expect(body.toString()).not.toContain("undefined");
   });
 });
 
@@ -199,5 +237,36 @@ describe("Google refusal classification", () => {
 
     expect(err).toBeInstanceOf(Error);
     expect(isDriveTokenAuthError(err)).toBe(false);
+  });
+});
+
+describe("missingDriveOAuthEnvVars (worker/index.ts startup check)", () => {
+  it("returns [] when both vars are present (both-set happy path)", () => {
+    expect(missingDriveOAuthEnvVars()).toEqual([]);
+  });
+
+  it("reports GOOGLE_CLIENT_ID when it is truly unset (deleted, not empty)", () => {
+    const original = process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_ID;
+    try {
+      expect(missingDriveOAuthEnvVars()).toEqual(["GOOGLE_CLIENT_ID"]);
+    } finally {
+      if (original === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = original;
+    }
+  });
+
+  it("reports GOOGLE_CLIENT_SECRET when it is set to the empty string", () => {
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "");
+    expect(missingDriveOAuthEnvVars()).toEqual(["GOOGLE_CLIENT_SECRET"]);
+  });
+
+  it("reports both when both are whitespace-only", () => {
+    vi.stubEnv("GOOGLE_CLIENT_ID", "   ");
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "\t");
+    expect(missingDriveOAuthEnvVars()).toEqual([
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+    ]);
   });
 });

@@ -17,6 +17,15 @@
  * 2026-07-22: mix and match); a lane toggled OFF is cleared on submit so
  * disabling it cleanly removes its config.
  *
+ * THREE fixed-amount lanes coexist and are deliberately NOT interchangeable:
+ *   - base pay  — per VIDEO (paymentPerVideo + basePayMinViews)
+ *   - retainer  — a fixed amount EVERY pay cycle (recurring)
+ *   - flat rate — a ONE-TIME amount, paid on a creator's first pay cycle and
+ *                 never again (owner 2026-07-26). Once-only is enforced
+ *                 server-side by CampaignFlatRateClaim's
+ *                 UNIQUE(campaignId, creatorId), written inside closePayCycle's
+ *                 boundary-locked transaction — never by this form.
+ *
  * THIS FORM IS THE ONLY EDITOR for every pay field it renders. The
  * hand-rolled brand/campaign-page editors it replaced are gone, so anything
  * NOT rendered here has no editor anywhere in the product. That is why the
@@ -37,6 +46,9 @@ import { useId, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Eye, Lock, Plus, X } from "lucide-react";
 import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { MAX_PAY_RATE, MAX_PAY_VIEWS } from "@/lib/pay-validation";
+// The PURE constants module, deliberately NOT "@/lib/view-freeze" — that one
+// imports PrismaClient and this is a client component.
+import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
 
 /** How the CPM lane composes against the base+bonus lane. */
 export type CpmMode = "ADD" | "REPLACE";
@@ -52,14 +64,15 @@ export type TierEvaluationMode =
  *
  *   - "counting" — viewAggregationMode + viewFreezeDays
  *   - "retainer" — retainerEnabled + retainerAmount
+ *   - "flatRate" — flatRateEnabled + flatRateAmount
  *
- * The JOIN wizard locks BOTH: finish-join copies the master's values onto the
- * replica verbatim (lib/campaign/finish-join-campaign.ts), and neither
+ * The JOIN wizard locks ALL THREE: finish-join copies the master's values onto
+ * the replica verbatim (lib/campaign/finish-join-campaign.ts), and neither
  * finishSchema nor JoinEdits declares these keys — so an editable control
  * there would take money input, drop it silently in zod's unknown-key strip,
  * and then display the master's value anyway.
  */
-export type PayLaneKey = "counting" | "retainer";
+export type PayLaneKey = "counting" | "retainer" | "flatRate";
 
 /** The pay-structure slice of a campaign the form edits. */
 export interface PayStructureValues {
@@ -100,8 +113,10 @@ export interface PayStructureValues {
   viewAggregationMode: "HIGHEST" | "COMBINED";
   /**
    * Stack 2 — per-campaign view-counting freeze window in days (1-365).
-   * null = inherit the admin site-setting default (the inherit-default the
-   * brand payments page uses; blank input === null here too).
+   * null = inherit the admin site-setting default. The INPUT prefills with
+   * DEFAULT_VIEW_FREEZE_DAYS when this is null (owner 2026-07-26: "it should
+   * have 14 in the spot, like in the field, as default"), but a CLEARED input
+   * still submits null === inherit — see draftFreezeDays below.
    */
   viewFreezeDays: number | null;
   /**
@@ -112,6 +127,18 @@ export interface PayStructureValues {
    */
   retainerEnabled: boolean;
   retainerAmount: number | null;
+  /**
+   * One-time flat rate — a SINGLE payment per creator per campaign. Distinct
+   * from BOTH neighbours: the retainer repeats every cycle, base pay is per
+   * video; this pays once and never again. flatRateAmount null/0 = the lane is
+   * inactive even when enabled.
+   *
+   * Turning the lane off and back on does NOT re-pay anyone: once-only is
+   * enforced server-side by CampaignFlatRateClaim's UNIQUE(campaignId,
+   * creatorId), not by this config.
+   */
+  flatRateEnabled: boolean;
+  flatRateAmount: number | null;
 }
 
 /** True when the CPM lane is active on these values — a positive flat rate
@@ -206,6 +233,26 @@ function checkRetainerArmed(raw: string): string | null {
   return null;
 }
 
+/**
+ * An ARMED flat rate must carry a real amount — the exact hazard
+ * `checkRetainerArmed` above exists for, on the exact same shape.
+ * `checkMoney` passes a blank input and `num("")` → null, so without this an
+ * armed toggle saved `flatRateEnabled: true, flatRateAmount: null`, which zod
+ * accepts (no cross-field refine) and `activeFlatRateAmount` in
+ * lib/pay-cycle-service.ts reads as the lane being OFF. The UI would claim
+ * "Flat rate ON, $X" while the engine paid $0 — and because the flat rate is
+ * ONCE-ONLY, that silent $0 is worse than the retainer's: no CampaignFlatRateClaim
+ * is written for a $0 lane, so the error is at least recoverable, but the brand
+ * would have believed a one-time payment already went out.
+ */
+function checkFlatRateArmed(raw: string): string | null {
+  const n = Number(raw);
+  if (raw.trim() === "" || !Number.isFinite(n) || n <= 0) {
+    return "Flat rate amount must be more than $0 while the flat rate lane is on";
+  }
+  return null;
+}
+
 /** View-freeze window: blank = inherit the admin default; otherwise a whole
  *  number of days in [1, 365] (mirrors the server zod bound). */
 function checkFreezeDays(raw: string): string | null {
@@ -275,6 +322,7 @@ export function PayStructureForm({
   const uid = useId();
   const countingLocked = lockedLanes?.includes("counting") ?? false;
   const retainerLocked = lockedLanes?.includes("retainer") ?? false;
+  const flatRateLocked = lockedLanes?.includes("flatRate") ?? false;
   // Independently toggleable bonus lanes (owner 2026-07-22: mix and match).
   // Seeding preserves the old single-lane defaults: CPM on when configured;
   // the bonus-tier lane on when it has tiers OR when nothing is configured
@@ -331,8 +379,28 @@ export function PayStructureForm({
   const [draftAggMode, setDraftAggMode] = useState<"HIGHEST" | "COMBINED">(
     initial.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
   );
+  // Freeze window. Owner 2026-07-26: the field must SHOW 14, not render an
+  // empty box with a "Default" placeholder — so an unset campaign prefills the
+  // platform default as a real, editable value.
+  //
+  // The constant is DEFAULT_VIEW_FREEZE_DAYS (lib/view-freeze-defaults.ts), NOT
+  // DEFAULT_MATURITY_WINDOW_DAYS. Both are 14 today, but they are different
+  // settings — this field controls how long a POST keeps counting views; the
+  // maturity window controls how long after a CYCLE CLOSES a post keeps
+  // earning top-ups. Importing the wrong one would silently retarget this
+  // field the first time an admin moved either value apart.
+  //
+  // Behaviour note (deliberate, and the one real semantic change): prefilling
+  // means a save now persists an EXPLICIT 14 where it previously persisted
+  // null === "inherit SiteSettings.viewFreezeDays". Those resolve identically
+  // today (the site default is also 14), and they diverge only if an admin
+  // later changes the site-wide value — at which point a campaign saved
+  // through this form keeps 14 instead of following. Clearing the field still
+  // submits null, so inherit remains reachable on purpose.
   const [draftFreezeDays, setDraftFreezeDays] = useState(
-    initial.viewFreezeDays !== null ? String(initial.viewFreezeDays) : "",
+    initial.viewFreezeDays !== null
+      ? String(initial.viewFreezeDays)
+      : String(DEFAULT_VIEW_FREEZE_DAYS),
   );
   // Retainer — an independently toggleable fixed per-cycle lane.
   const [retainerOn, setRetainerOn] = useState<boolean>(
@@ -340,6 +408,13 @@ export function PayStructureForm({
   );
   const [draftRetainer, setDraftRetainer] = useState(
     initial.retainerAmount !== null ? String(initial.retainerAmount) : "",
+  );
+  // Flat rate — an independently toggleable ONE-TIME lane.
+  const [flatRateOn, setFlatRateOn] = useState<boolean>(
+    initial.flatRateEnabled === true,
+  );
+  const [draftFlatRate, setDraftFlatRate] = useState(
+    initial.flatRateAmount !== null ? String(initial.flatRateAmount) : "",
   );
 
   // Only ACTIVE lanes are validated — a lane toggled OFF is cleared on
@@ -353,6 +428,10 @@ export function PayStructureForm({
     (retainerOn && !retainerLocked
       ? (checkMoney(draftRetainer, "Retainer amount") ??
         checkRetainerArmed(draftRetainer))
+      : null) ??
+    (flatRateOn && !flatRateLocked
+      ? (checkMoney(draftFlatRate, "Flat rate amount") ??
+        checkFlatRateArmed(draftFlatRate))
       : null) ??
     (cpmOn
       ? (checkMoney(draftCpmRate, "CPM rate") ??
@@ -444,6 +523,16 @@ export function PayStructureForm({
     if (!retainerLocked) {
       body.retainerEnabled = retainerOn;
       body.retainerAmount = retainerOn ? num(draftRetainer) : null;
+    }
+    // Flat rate clears to (false, null) when OFF, mirroring the retainer. An
+    // ARMED lane always carries a positive amount (checkFlatRateArmed gates
+    // submit), so `flatRateEnabled: true, flatRateAmount: null` is unreachable.
+    // Clearing the lane does NOT refund or un-pay anyone already paid — the
+    // CampaignFlatRateClaim rows are permanent — it only stops FUTURE creators
+    // from earning it.
+    if (!flatRateLocked) {
+      body.flatRateEnabled = flatRateOn;
+      body.flatRateAmount = flatRateOn ? num(draftFlatRate) : null;
     }
     void onSubmit(body);
   };
@@ -855,6 +944,10 @@ export function PayStructureForm({
       <div className="flex items-center gap-2">
         <label className="text-xs text-themed-dim shrink-0 w-28">Freeze after (days)</label>
         <div className="relative flex-1 max-w-[120px]">
+          {/* The field carries 14 as a real prefilled VALUE (owner request),
+              so the placeholder only ever shows once a user clears it — at
+              which point "Default" is exactly right: blank submits null and
+              the campaign inherits the admin site setting. */}
           <input inputMode="numeric" placeholder="Default" aria-label="View freeze days" value={draftFreezeDays} onChange={(e) => setDraftFreezeDays(e.target.value)} className={inputCls} />
         </div>
       </div>
@@ -888,6 +981,45 @@ export function PayStructureForm({
           </div>
           <p className="text-[11px] text-themed-dim leading-snug">
             Paid every pay cycle to each active roster member, regardless of views.
+          </p>
+        </div>
+      )}
+      </fieldset>
+
+      {/* Flat rate — a ONE-TIME amount, paid once per creator and never again.
+          Its own fieldset (not folded into the retainer's) so the join wizard
+          can freeze it independently, exactly like the two lanes above. */}
+      <fieldset disabled={flatRateLocked} className="space-y-2.5 min-w-0 m-0 p-0 border-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-themed-dim w-28 shrink-0">One-time pay</span>
+        <div className="inline-flex flex-wrap rounded-lg border border-themed overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setFlatRateOn((v) => !v)}
+            aria-pressed={flatRateOn}
+            className={pillCls(flatRateOn, readOnly || flatRateLocked)}
+          >
+            Flat rate
+          </button>
+        </div>
+        {flatRateLocked && lockNote}
+      </div>
+
+      {flatRateOn && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <label className="text-xs text-themed-dim shrink-0 w-28">Amount (once)</label>
+            <div className="relative flex-1 max-w-[120px]">
+              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
+              <input inputMode="decimal" placeholder="0.00" aria-label="Flat rate amount" value={draftFlatRate} onChange={(e) => setDraftFlatRate(e.target.value)} className={inputCls + " pl-6"} />
+            </div>
+          </div>
+          {/* Spell out the once-only contract: this is the ONLY thing that
+              distinguishes this lane from the retainer directly above it, and
+              a brand who misreads it over-commits real money. */}
+          <p className="text-[11px] text-themed-dim leading-snug">
+            Paid <strong className="font-medium">once</strong> to each active roster member — on
+            their first pay cycle, then never again. Not per cycle, not per video.
           </p>
         </div>
       )}

@@ -165,9 +165,19 @@ describe("selfHealingThumbUrl — durable rows bypass the proxy", () => {
 
   it("still proxies a raw S3 host: durable, but NOT browser-trusted", () => {
     // *.amazonaws.com is durable per isDurableThumbnailUrl, but it is
-    // deliberately absent from THUMBNAIL_HOST_ALLOWLIST, and in production the
-    // bucket sits behind CloudFront OAC with public access blocked — a direct
-    // browser fetch could 403. It must keep the healing path.
+    // deliberately absent from THUMBNAIL_HOST_ALLOWLIST, so it must keep the
+    // healing path rather than being handed to the browser directly.
+    //
+    // CORRECTED 2026-07-26: this comment used to assert that "in production the
+    // bucket sits behind CloudFront OAC with public access blocked". That is
+    // NOT true. The bucket policy still carries an unconditional
+    // `Allow s3:GetObject` to `Principal: "*"`, and an anonymous HEAD on the
+    // bare-bucket host answered HTTP 200 when re-verified on 2026-07-26.
+    // Removing that grant is the tail end of #56 and is gated on the persisted
+    // bare-bucket URLs being rewritten first
+    // (`scripts/rewrite-bare-s3-urls-to-cdn.ts`). The assertions below are
+    // unchanged and still correct — only the stated REASON was wrong. Do not
+    // "simplify" this back into claiming the bucket is already private.
     const s3 = "https://ripple-media.s3.us-east-1.amazonaws.com/inspiration/a.jpg";
     expect(isDurableThumbnailUrl(s3)).toBe(true);
     expect(isDirectServableThumbnailUrl(s3)).toBe(false);
