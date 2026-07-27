@@ -57,6 +57,11 @@ export async function GET(_req: NextRequest) {
         autoActive: true,
         isPopular: true,
         excludedByAdmin: true,
+        // The durable promotion flag — the ONLY thing that makes a creator
+        // popular since 2026-07-26. The hub's per-row "Promote" control needs
+        // it to know whether the control applies at all (an already-promoted
+        // row must not offer it) and to render the right tag.
+        promotedByAdmin: true,
         maxVideoViews: true,
         lastScrapedAt: true,
         scrapeError: true,
@@ -82,6 +87,7 @@ export async function GET(_req: NextRequest) {
       autoActive: c.autoActive,
       isPopular: c.isPopular,
       excludedByAdmin: c.excludedByAdmin,
+      promotedByAdmin: c.promotedByAdmin,
       maxVideoViews: c.maxVideoViews,
       videoCount: c._count.videos,
       usedByCampaigns: c.refreshTargets.reduce(

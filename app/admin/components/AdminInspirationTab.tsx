@@ -19,6 +19,12 @@ import {
   Sparkles,
   Database,
   Wand2,
+  UserCheck,
+  ArrowDownCircle,
+  Ban,
+  ExternalLink,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import { AllCreatorsSection } from "@/components/inspiration/AllCreatorsSection";
@@ -69,6 +75,12 @@ interface AdminCreator {
   derivedNicheId: string | null;
   derivedCampaignId: string | null;
   derivedCampaignName: string | null;
+  // Whether `derivedCampaignName` names a COMMUNITY's program or an ordinary
+  // campaign. The owner misread this tag himself — "some popular creators have
+  // community tags, communities arent the same thing as campaigns" — so the
+  // kind is rendered next to the name instead of leaving one blue word to
+  // guess at. Null when nothing was derived.
+  derivedCampaignKind: "COMMUNITY" | "CAMPAIGN" | null;
   popularRank: number;
   videoCount: number;
   lastScrapedAt: string | null;
@@ -77,72 +89,73 @@ interface AdminCreator {
   // reconciler (lib/inspiration/connected-account-popular-sync.ts) from a
   // creator's own connected social account, not hand-curated by an admin.
   source: "ADMIN" | "PLATFORM";
-  // True once an admin has explicitly un-popularized this row — the
-  // reconciler, the sync-time derivation and the daily popularity reconcile
-  // all permanently respect it, so the creator never resurfaces on its own.
-  // Source-agnostic as of 2026-07-26 (it used to be stamped for PLATFORM rows
-  // only).
+  // PLATFORM rows only: false once the backing connected account is gone,
+  // which forces a promoted row off the page until it reconnects.
+  autoActive: boolean;
+  // True once an admin REMOVED this row. Permanent: the popularity derivation
+  // refuses it and the review queue never suggests it again.
   excludedByAdmin: boolean;
-  // The positive twin: true once an admin manually promoted this row, which
-  // OVERRIDES the >=10k view threshold. Mutually exclusive with
+  // True once an admin PROMOTED this row. Since 2026-07-26 this is the only
+  // input that makes a creator popular. Mutually exclusive with
   // excludedByAdmin — see prisma/schema.prisma.
   promotedByAdmin: boolean;
-  // Denormalized MAX(video viewCount) — the number the threshold is judged
-  // against. Rendered so the admin can see WHY a row is (or isn't)
-  // auto-qualified before overriding it.
+  // Denormalized MAX(video viewCount) — context for the decision, and the
+  // number the review queue's bar is measured against.
   maxVideoViews: number;
 }
 
 /**
- * The >=10k popular-creators bar, mirrored from
- * lib/inspiration/popular-view-threshold.ts. Display only — every actual
- * decision is made server-side by deriveAutoIsPopular; this drives the
- * "Auto-qualified" vs "Below bar" chip copy so the admin can see which rows
- * genuinely need a manual override.
+ * The review bar, mirrored from lib/inspiration/popular-view-threshold.ts.
+ * Display only. It no longer promotes anyone — crossing it just puts a
+ * creator in the admin review queue.
  */
 const POPULAR_VIEW_THRESHOLD_DISPLAY = 10_000;
 
-type PopularOverride = "PROMOTE" | "EXCLUDE" | "AUTO";
+type PopularOverride = "PROMOTE" | "DEMOTE" | "EXCLUDE";
 
 /**
- * The four visibly-distinct states a row can be in. Auto-qualified, manually
- * promoted and admin-excluded are three genuinely different things and the
- * old UI collapsed all of them into one checkbox — an admin could not tell
- * whether a popular creator was popular because it cleared the bar or because
- * someone had promoted it, nor whether a non-popular one was merely below the
- * bar or deliberately excluded.
+ * The state chip for one row, in plain words.
+ *
+ * There used to be four states, two of which ("Auto-qualified", "Below bar")
+ * described an automatic rule that no longer exists. What is left is what an
+ * admin actually did: promoted it, removed it, or neither.
  */
 function popularState(c: AdminCreator): {
   label: string;
   title: string;
   className: string;
 } {
-  if (c.promotedByAdmin) {
+  if (c.promotedByAdmin && !c.isPopular) {
+    // Only reachable for a connected-account row whose account went away —
+    // the promotion is intact and resumes on reconnect, so saying "Popular"
+    // would be a lie and saying "Not popular" would look like data loss.
     return {
-      label: "Manual",
-      title: `Manually promoted by an admin — overrides the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view requirement. Survives every sync; use "Auto" to hand it back to the threshold.`,
-      className:
-        "bg-amber-500/15 text-amber-400 border-amber-500/30",
-    };
-  }
-  if (c.excludedByAdmin) {
-    return {
-      label: "Excluded",
+      label: "Paused",
       title:
-        "Removed from Popular by an admin. Permanent — never re-promotes on view count alone.",
-      className: "bg-red-500/15 text-red-400 border-red-500/30",
+        "You promoted this creator, but the connected account behind it was disconnected, so it is off the Inspiration page for now. It comes back by itself if the account reconnects.",
+      className: "bg-amber-500/15 text-amber-400 border-amber-500/30",
     };
   }
   if (c.isPopular) {
     return {
-      label: "Auto-qualified",
-      title: `Best video has ${c.maxVideoViews.toLocaleString()} views — at or over the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view bar, so it promoted automatically.`,
+      label: "Popular",
+      title:
+        "You promoted this creator. It shows on the Inspiration page and stays there until you demote or remove it.",
       className: "bg-green-500/15 text-green-400 border-green-500/30",
     };
   }
+  if (c.excludedByAdmin) {
+    return {
+      label: "Removed",
+      title:
+        "You removed this creator. It will never be suggested again — promoting it here is the only way back.",
+      className: "bg-red-500/15 text-red-400 border-red-500/30",
+    };
+  }
   return {
-    label: "Below bar",
-    title: `Best video has ${c.maxVideoViews.toLocaleString()} views — under the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view bar. Use Promote to override.`,
+    label: "Not popular",
+    title:
+      "In the library, but not shown on the Inspiration page. Promote it any time.",
     className: "surface-secondary text-themed/50 border-themed",
   };
 }
@@ -152,13 +165,18 @@ function popularState(c: AdminCreator): {
 // preserves the original prop spelling used elsewhere in this file.
 type TrendingFormat = TrendingFormatView;
 
-type SubView = "niches" | "popular" | "formats" | "all-creators";
+type SubView = "niches" | "popular" | "review" | "formats" | "all-creators";
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export default function AdminInspirationTab() {
   const [subView, setSubView] = useState<SubView>("niches");
   const [niches, setNiches] = useState<Niche[]>([]);
+  // Count of creators waiting for an approve/reject decision. Owned here (not
+  // inside the review view) because the BADGE has to be visible from every
+  // sub-view — "notify me in admin page" is the whole point, and a notice you
+  // only see once you've navigated to it isn't a notice.
+  const [reviewCount, setReviewCount] = useState(0);
 
   const loadNiches = useCallback(async () => {
     try {
@@ -172,9 +190,24 @@ export default function AdminInspirationTab() {
     }
   }, []);
 
+  const loadReviewCount = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/inspiration/popular-review");
+      if (!res.ok) return;
+      const data = (await res.json()) as { count?: number };
+      setReviewCount(data.count ?? 0);
+    } catch {
+      /* non-fatal — the badge just stays at its last value */
+    }
+  }, []);
+
   useEffect(() => {
     loadNiches();
   }, [loadNiches]);
+
+  useEffect(() => {
+    loadReviewCount();
+  }, [loadReviewCount]);
 
   return (
     <motion.div
@@ -183,11 +216,12 @@ export default function AdminInspirationTab() {
       className="space-y-6"
     >
       {/* Sub-view switcher */}
-      <div className="flex gap-1 surface-secondary rounded-xl p-1 w-fit">
+      <div className="flex flex-wrap gap-1 surface-secondary rounded-xl p-1 w-fit">
         {(
           [
             { id: "niches", label: "Niches", icon: Tags },
             { id: "popular", label: "Popular Creators", icon: Star },
+            { id: "review", label: "To review", icon: UserCheck },
             { id: "formats", label: "Trending Formats", icon: TrendingUp },
             { id: "all-creators", label: "All Creators", icon: Users },
           ] as const
@@ -203,6 +237,14 @@ export default function AdminInspirationTab() {
           >
             <v.icon className="w-4 h-4 inline mr-1.5" />
             {v.label}
+            {v.id === "review" && reviewCount > 0 && (
+              <span
+                className="ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-black"
+                aria-label={`${reviewCount} creators waiting for review`}
+              >
+                {reviewCount}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -211,6 +253,9 @@ export default function AdminInspirationTab() {
         <NichesView niches={niches} onChanged={loadNiches} />
       )}
       {subView === "popular" && <PopularCreatorsView niches={niches} />}
+      {subView === "review" && (
+        <PopularReviewQueueView onCountChange={setReviewCount} />
+      )}
       {subView === "formats" && <TrendingFormatsView niches={niches} />}
       {/* Consolidated creators hub — every account in the corpus (connected
           + external), with the refresh/delete tools. Moved here (owner ask
@@ -411,7 +456,6 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rescrapingId, setRescrapingId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const [syncingGroups, setSyncingGroups] = useState(false);
   const [showPopularOnly, setShowPopularOnly] = useState(true);
 
   // Add-creator form state.
@@ -515,65 +559,21 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     }
   };
 
-  // ── Update popular flag / niche / rank for an existing creator ──
-  const update = async (
+  // ── Set the niche on an already-popular creator ──
+  //
+  // Only offered for popular rows (the <select> is disabled otherwise): the
+  // niche decides which members see the creator on the Inspiration page, so it
+  // is meaningless for a creator that isn't on it. That also removes the old
+  // "pick a niche locally, then tick the box to persist it" dance, which was
+  // the only reason niche edits used to be held in component state and
+  // silently lost if you never ticked the box.
+  const setNiche = async (
     creator: AdminCreator,
-    patch: { isPopular?: boolean; popularNicheId?: string | null },
+    popularNicheId: string | null,
   ) => {
-    const isPopular = patch.isPopular ?? creator.isPopular;
-    // The niche the admin has explicitly set/picked (manual override).
-    const manualNiche =
-      patch.popularNicheId !== undefined
-        ? patch.popularNicheId
-        : creator.popularNicheId;
-    // Fall back to the campaign-derived niche when none is set manually — the
-    // dropdown defaults to it, so marking a tracked creator popular "just
-    // works" without the admin re-picking a niche the campaign already implies.
-    const effectiveNiche = manualNiche ?? creator.derivedNicheId ?? null;
-
-    // Niche-only updates (toggling the dropdown without flipping isPopular)
-    // are stored locally — no API call needed since the row isn't surfaced
-    // to users yet. This lets the admin pick a niche FIRST, then check the
-    // box. Without this, the dropdown is gated behind isPopular and the
-    // checkbox is gated behind the niche being set → deadlock.
-    if (patch.isPopular === undefined && patch.popularNicheId !== undefined) {
-      setCreators((prev) =>
-        prev.map((c) =>
-          c.id === creator.id
-            ? {
-                ...c,
-                popularNicheId: manualNiche,
-                // A hand-picked niche has no campaign backing it — clear the
-                // stale campaign assignment so the "Assign to campaign…"
-                // dropdown doesn't keep showing a campaign that no longer
-                // matches. Matches the server: any future save through this
-                // niche never re-sends campaignId, so it always persists null.
-                popularCampaignId: null,
-              }
-            : c,
-        ),
-      );
-      return;
-    }
-
-    // Unchecking removes from the popular list (durable DELETE — same as trash).
-    if (patch.isPopular === false && creator.isPopular) {
-      const removed = await removeFromInspiration(creator, { skipConfirm: true });
-      if (!removed) {
-        // Revert checkbox — removal failed.
-        setCreators((prev) =>
-          prev.map((c) =>
-            c.id === creator.id ? { ...c, isPopular: true } : c,
-          ),
-        );
-      }
-      return;
-    }
-
-    // Checking the box requires a niche — manual OR campaign-derived. Guidance,
-    // not a hard block.
-    if (isPopular && !effectiveNiche) {
-      alert("Pick a niche before marking a creator as popular.");
+    const effectiveNiche = popularNicheId ?? creator.derivedNicheId ?? null;
+    if (!effectiveNiche) {
+      toast.error("Pick a niche — there is no campaign-derived one to fall back on.");
       return;
     }
     setBusyId(creator.id);
@@ -583,53 +583,42 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           creatorId: creator.id,
-          isPopular,
-          // Persist the effective niche (manual override, else the
-          // campaign-derived default) so re-checking never forces a re-pick.
+          isPopular: true,
           popularNicheId: effectiveNiche,
         }),
       });
-      if (res.ok) {
-        setCreators((prev) =>
-          prev.map((c) =>
-            c.id === creator.id
-              ? {
-                  ...c,
-                  isPopular,
-                  popularNicheId: isPopular ? effectiveNiche : null,
-                  // This save never sends campaignId, so the server always
-                  // persists popularCampaignId: null here — mirror it locally
-                  // so a stale campaign assignment doesn't linger in state.
-                  popularCampaignId: null,
-                  popularRank: isPopular ? c.popularRank : 0,
-                  // setCreatorPopular now stamps the durable override flags
-                  // too (checking the box IS a manual promotion, and it has
-                  // to be recorded as one or the next reconcile would demote
-                  // a below-the-bar creator). Mirror them so the state chip
-                  // is correct without a refetch.
-                  promotedByAdmin: isPopular,
-                  excludedByAdmin: !isPopular,
-                }
-              : c,
-          ),
-        );
-      }
+      await readAdminApiResponse(res);
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.id === creator.id
+            ? {
+                ...c,
+                popularNicheId: effectiveNiche,
+                // A hand-picked niche has no campaign backing it, and the
+                // server persists popularCampaignId: null for this save —
+                // mirror that so the campaign <select> doesn't keep showing a
+                // campaign that no longer matches.
+                popularCampaignId: null,
+              }
+            : c,
+        ),
+      );
+    } catch (err) {
+      toast.error(
+        `Couldn't set the niche for @${creator.username}: ${describeAdminApiError(err)}`,
+      );
     } finally {
       setBusyId(null);
     }
   };
 
-  // ── Manual popular override: promote / exclude / hand back to auto ──
+  // ── The three curation decisions: promote / demote / remove ──
   //
-  // The owner's explicit ask (2026-07-26): "Also allow me to just promote
-  // someone to popular creator. I just add a button there that overrides the
-  // 10k requirement."
-  //
-  // Routes to POST (not PATCH) because this is the pure popularity override:
-  // no niche required, and the >=10k view bar does not apply. The server
-  // writes the durable `promotedByAdmin` / `excludedByAdmin` columns that the
-  // popularity derivation reads, so the change survives the next sync and the
-  // daily reconcile pass rather than being silently rewritten by them.
+  // All three route to POST because they are pure curation: no niche needed,
+  // and no view bar involved. The server writes the durable `promotedByAdmin`
+  // / `excludedByAdmin` columns the popularity derivation reads, so every one
+  // of them survives the next sync and the daily reconcile pass rather than
+  // being silently rewritten by them.
   const setOverride = async (
     creator: AdminCreator,
     override: PopularOverride,
@@ -648,9 +637,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           excludedByAdmin: boolean;
         };
       }>(res);
-      // Mirror the SERVER's resolved state, never an optimistic guess — the
-      // AUTO branch in particular decides isPopular from the view threshold,
-      // so the client cannot know the outcome ahead of the response.
+      // Mirror the SERVER's resolved state, never an optimistic guess — a
+      // PROMOTE on a disconnected connected-account row keeps the stamp but
+      // does NOT go live, and only the server knows that.
       setCreators((prev) =>
         prev.map((c) =>
           c.id === creator.id && data?.creator
@@ -659,28 +648,26 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 isPopular: data.creator.isPopular,
                 promotedByAdmin: data.creator.promotedByAdmin,
                 excludedByAdmin: data.creator.excludedByAdmin,
-                // EXCLUDE clears niche/campaign/rank server-side (same
-                // invariant as removeCreatorFromInspiration) — mirror it so a
-                // stale assignment doesn't linger in the dropdowns.
-                ...(override === "EXCLUDE"
-                  ? {
+                // DEMOTE and EXCLUDE both clear niche/campaign/rank
+                // server-side — mirror it so a stale assignment doesn't
+                // linger in the dropdowns.
+                ...(override === "PROMOTE"
+                  ? {}
+                  : {
                       popularNicheId: null,
                       popularCampaignId: null,
                       popularRank: 0,
-                    }
-                  : {}),
+                    }),
               }
             : c,
         ),
       );
       toast.success(
         override === "PROMOTE"
-          ? `@${creator.username} promoted to Popular (view requirement overridden).`
-          : override === "EXCLUDE"
-            ? `@${creator.username} removed from Popular. It won't re-promote on views alone.`
-            : `@${creator.username} handed back to the automatic ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view rule — now ${
-                data?.creator?.isPopular ? "popular" : "not popular"
-              }.`,
+          ? `@${creator.username} is now a Popular Creator.`
+          : override === "DEMOTE"
+            ? `@${creator.username} is no longer popular. It stays in the library — promote it again any time.`
+            : `@${creator.username} removed. It won't be suggested for review again.`,
       );
     } catch (err) {
       toast.error(
@@ -749,20 +736,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     }
   };
 
-  // ── Remove a creator from the inspiration list ──
+  // ── Remove a creator (the HARD option) ──
   //
-  // Clears isPopular (durable — the daily sync only scrapes isPopular
-  // creators, so it won't re-add them). The PublicCreator row + videos are
-  // kept, so re-adding later is one checkbox click. We update local state
-  // immutably to reflect the removal without a full refetch.
-  const removeFromInspiration = async (
-    creator: AdminCreator,
-    opts?: { skipConfirm?: boolean },
-  ) => {
+  // Distinct from Demote in exactly one way, and it is the difference the
+  // owner asked for: this stamps `excludedByAdmin`, so the creator is not just
+  // off the page — it will never be offered in the review queue again either.
+  // Confirmed, because it is the irreversible-feeling one; Demote is not,
+  // because it isn't. The PublicCreator row and its videos are kept, so a
+  // later Promote brings it straight back.
+  const removeFromInspiration = async (creator: AdminCreator) => {
     if (
-      !opts?.skipConfirm &&
       !confirm(
-        `Remove @${creator.username} from the popular creators list? They'll no longer show on the Inspiration page. (Their scraped videos are kept, so you can re-add them anytime.)`,
+        `Remove @${creator.username}?\n\nThey come off the Inspiration page AND stop being suggested for review — permanently, until you promote them by hand.\n\nIf you only want them off the page for now, use Demote instead.`,
       )
     ) {
       return false;
@@ -795,9 +780,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             : c,
         ),
       );
-      if (!opts?.skipConfirm) {
-        toast.success(`Removed @${creator.username} from the inspiration list.`);
-      }
+      toast.success(
+        `Removed @${creator.username}. They won't be suggested for review again.`,
+      );
       return true;
     } catch (err) {
       toast.error(
@@ -837,30 +822,19 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     }
   };
 
-
-  const syncGroupInspiration = async () => {
-    setSyncingGroups(true);
-    try {
-      const res = await fetch(
-        "/api/admin/inspiration/sync-group-inspiration",
-        { method: "POST" },
-      );
-      const data = await readAdminApiResponse<{
-        groupsScanned?: number;
-        syncsRun?: number;
-      }>(res);
-      toast.success(
-        `Synced ${data?.groupsScanned ?? 0} campaign group(s) (${data?.syncsRun ?? 0} member syncs). Refreshing list…`,
-      );
-      await load(search.trim());
-    } catch (err) {
-      toast.error(
-        `Group inspiration sync failed: ${describeAdminApiError(err)}`,
-      );
-    } finally {
-      setSyncingGroups(false);
-    }
-  };
+  // NOTE — the "Sync groups" button that used to live here is gone (owner
+  // 2026-07-26: "I dont even understand all these actions in the admin
+  // dashboard ... or what this means"). It POSTed to
+  // /api/admin/inspiration/sync-group-inspiration, which runs
+  // `reconcileAllGroupInspirations` — a backfill of the inspiration links
+  // between creators who share a master campaign. That reconcile is ALREADY
+  // automatic on both ends: worker/index.ts schedules it daily, and
+  // /api/campaigns/[id]/accounts (+ .../[accountId]) run it on every account
+  // add and remove, which is when the links actually change. The button could
+  // therefore only ever make a scheduled job happen a few hours early. The
+  // ROUTE is deliberately left in place — it is a useful one-off ops lever
+  // via curl and costs nothing sitting there; it just no longer needs a
+  // button nobody can explain.
 
   const formatLastScraped = (iso: string | null): string => {
     if (!iso) return "never scraped";
@@ -874,7 +848,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
 
   return (
     <div className="space-y-4">
-      {/* Corpus tools — bulk enrich + seed TrendVideo from popular creators */}
+      {/* Corpus tools — refresh now, plus the advanced repair levers */}
       <CorpusToolsPanel niches={niches} />
 
       {/* Add creator form — paste any IG/TikTok/YouTube URL or @handle */}
@@ -882,13 +856,17 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         <p className="text-xs uppercase tracking-wider text-themed/40">
           Add a public creator
         </p>
-        <div className="flex items-center gap-2">
+        {/* `flex-wrap` + a min-width on the input: PRE-EXISTING mobile bug,
+            not introduced by the curation work — at 390px the un-wrapped row
+            pushed "Add & scrape" past the card's right edge, clipping it.
+            Caught by the 390px visual pass on the adjacent panel. */}
+        <div className="flex flex-wrap items-center gap-2">
           <input
             value={addInput}
             onChange={(e) => setAddInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !adding && addCreator()}
             placeholder="Paste a profile URL or type @handle (e.g. https://instagram.com/babblershii or @khaby.lame)"
-            className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
             disabled={adding}
           />
           <select
@@ -954,19 +932,6 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         >
           <RefreshCw className="w-4 h-4" />
         </button>
-        <button
-          onClick={syncGroupInspiration}
-          disabled={syncingGroups}
-          className="flex items-center gap-1.5 surface-secondary border border-themed text-themed-muted hover:text-blue-400 px-3 py-2 rounded-lg text-sm disabled:opacity-50"
-          title="Backfill inspiration links for creators in the same master campaign group"
-        >
-          {syncingGroups ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Database className="w-4 h-4" />
-          )}
-          Sync groups
-        </button>
         <label className="flex items-center gap-2 ml-auto text-xs text-themed-muted cursor-pointer select-none">
           <input
             type="checkbox"
@@ -976,6 +941,20 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           />
           Popular only
         </label>
+      </div>
+
+      {/* What the two removal-ish actions actually do. Spelled out here rather
+          than left to hover text: the owner asked for Demote precisely because
+          he could not tell what the single existing button would do. */}
+      <div className="rounded-lg border border-themed surface-secondary px-3 py-2.5 text-[11px] leading-relaxed text-themed-muted">
+        <span className="font-semibold text-themed">Demote</span> takes a
+        creator off the Inspiration page but keeps them in your library — you
+        can promote them again whenever you like.{" "}
+        <span className="font-semibold text-themed">Remove</span> does that{" "}
+        <em>and</em> blocks them: they will never appear in{" "}
+        <span className="font-semibold text-themed">To review</span> again
+        unless you promote them by hand. Nothing here deletes a creator or
+        their videos.
       </div>
 
       {loadError && (
@@ -1020,17 +999,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
               key={c.id}
               className="surface-card rounded-lg px-3 py-2.5 space-y-1"
             >
-              <div className="flex items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={c.isPopular}
-                  onChange={(e) =>
-                    update(c, { isPopular: e.target.checked })
-                  }
-                  disabled={busyId === c.id}
-                  className="w-4 h-4 accent-blue-600"
-                />
-                <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="flex-1 min-w-0 basis-full sm:basis-auto">
                   <span className="text-sm font-medium text-themed">
                     @{c.username}
                   </span>
@@ -1042,16 +1012,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       Connected
                     </span>
                   )}
-                  {/* Popularity state — auto-qualified vs manually promoted vs
-                      admin-excluded vs below-the-bar are four different
-                      things, and the checkbox alone showed none of them.
-                      NOTE the provenance chip above says "Connected", not
-                      "Auto": rendered side by side, an "Auto" provenance chip
-                      next to an "Auto-qualified" state chip next to a "Clear
-                      override" button read as three unrelated meanings of the
-                      same word. Provenance and popularity are orthogonal —
-                      a connected-account row can be in any of the four
-                      popularity states. */}
+                  {/* Curation state — what an admin DID, in plain words.
+                      Provenance ("Connected") and curation are orthogonal:
+                      a connected-account row can be in any curation state. */}
                   {(() => {
                     const s = popularState(c);
                     return (
@@ -1067,24 +1030,37 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     {c.platform} · {c.videoCount} videos ·{" "}
                     <span
                       className="tabular-nums"
-                      title="Best single video's view count — what the 10,000-view auto-promotion bar is measured against."
+                      title={`Best single video's view count. Crossing ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()} is what puts a creator in "To review" — it never promotes anyone on its own.`}
                     >
                       {c.maxVideoViews.toLocaleString()} top views
                     </span>{" "}
                     · {formatLastScraped(c.lastScrapedAt)}
-                    {c.derivedCampaignName ? (
-                      <>
-                        {" "}
-                        ·{" "}
-                        <span
-                          className="text-blue-400/80"
-                          title="Auto-assigned from master campaign group inspiration sync"
-                        >
-                          {c.derivedCampaignName}
-                        </span>
-                      </>
-                    ) : null}
                   </span>
+                  {/* The blue tag the owner misread. It is NOT the campaign
+                      assignment (that's the dropdown on the right) — it is
+                      just "who already tracks this creator", and it is very
+                      often a COMMUNITY's programme rather than a campaign.
+                      So the kind is spelled out and the tag is visually
+                      separated from the assignment control. */}
+                  {c.derivedCampaignName ? (
+                    <span
+                      className={`ml-2 inline-flex max-w-full items-center gap-1 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                        c.derivedCampaignKind === "COMMUNITY"
+                          ? "border-purple-500/30 bg-purple-500/10 text-purple-300"
+                          : "border-blue-500/30 bg-blue-500/10 text-blue-300"
+                      }`}
+                      title={
+                        c.derivedCampaignKind === "COMMUNITY"
+                          ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign — this does NOT assign the creator to anything. Use the campaign dropdown for that.`
+                          : `Already tracked by the campaign "${c.derivedCampaignName}". Informational only — it does NOT assign the creator. Use the campaign dropdown for that.`
+                      }
+                    >
+                      {c.derivedCampaignKind === "COMMUNITY"
+                        ? "Community"
+                        : "Campaign"}
+                      :&nbsp;{c.derivedCampaignName}
+                    </span>
+                  ) : null}
                 </div>
                 {campaigns.length > 0 && (
                   <select
@@ -1100,8 +1076,15 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                         : ""
                     }
                     onChange={(e) => assignToCampaign(c, e.target.value)}
-                    disabled={busyId === c.id}
-                    title="Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
+                    // Assigning implies "show this creator to that campaign's
+                    // members", which only means anything once the creator is
+                    // actually on the page. Promote first.
+                    disabled={busyId === c.id || !c.isPopular}
+                    title={
+                      c.isPopular
+                        ? "Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
+                        : "Promote this creator first, then assign a campaign."
+                    }
                     className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                   >
                     <option value="">Assign to campaign…</option>
@@ -1114,14 +1097,14 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 )}
                 <select
                   value={c.popularNicheId ?? ""}
-                  onChange={(e) =>
-                    update(c, { popularNicheId: e.target.value || null })
-                  }
-                  disabled={busyId === c.id}
+                  onChange={(e) => setNiche(c, e.target.value || null)}
+                  disabled={busyId === c.id || !c.isPopular}
                   title={
-                    !c.popularNicheId && c.derivedNicheId
-                      ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
-                      : undefined
+                    !c.isPopular
+                      ? "Promote this creator first — the niche only decides who sees them on the Inspiration page."
+                      : !c.popularNicheId && c.derivedNicheId
+                        ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
+                        : undefined
                   }
                   className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
                     !c.popularNicheId && c.derivedNicheId
@@ -1159,51 +1142,64 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <RefreshCw className="w-4 h-4" />
                   )}
                 </button>
-                {/* Manual promote — the owner's threshold override. Offered
-                    whenever the row is not already popular, INCLUDING rows an
-                    admin previously excluded (promoting clears the exclusion
-                    server-side). Needs no niche, exactly like automatic
-                    promotion. */}
+                {/* ── The curation controls ──────────────────────────────
+                    Exactly one of these two groups shows per row, and the
+                    two removal-ish ones are deliberately built to look
+                    different at a glance: Demote is an outlined, neutral
+                    button with a down-arrow; Remove is a filled red button
+                    with a ban icon. They used to be one button that always
+                    did the strong thing.
+
+                    Grouped in their own non-wrapping flex box on purpose: the
+                    row is one `flex-wrap` container, so as direct siblings
+                    Demote and Remove wrapped INDEPENDENTLY — Remove dropped to
+                    its own line under the handle, reading as though it
+                    belonged to the creator's name rather than to the action
+                    cluster. The two buttons the owner has to tell apart must
+                    stay adjacent, so they wrap together or not at all. */}
+                <div className="flex items-center gap-2 shrink-0">
                 {!c.isPopular && (
                   <button
                     onClick={() => setOverride(c, "PROMOTE")}
                     disabled={busyId === c.id}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-amber-400/90 hover:text-amber-300 hover:bg-amber-500/10 disabled:opacity-40"
-                    title={`Promote to Popular now — overrides the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view requirement. Durable: the next sync won't undo it.`}
+                    className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                    title={
+                      c.excludedByAdmin
+                        ? "Put this creator back on the Inspiration page. This also clears the earlier removal."
+                        : "Show this creator on the Inspiration page."
+                    }
                   >
                     <Star className="w-3.5 h-3.5" />
                     Promote
                   </button>
                 )}
-                {/* Hand back to the automatic rule. Only meaningful while an
-                    override is actually in force — otherwise the row is
-                    already on the threshold and the button would be a no-op. */}
-                {(c.promotedByAdmin || c.excludedByAdmin) && (
-                  <button
-                    onClick={() => setOverride(c, "AUTO")}
-                    disabled={busyId === c.id}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-themed/50 hover:text-blue-400 hover:bg-blue-500/10 disabled:opacity-40"
-                    title={`Clear the manual override and let the ${POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()}-view rule decide again.`}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Clear override
-                  </button>
-                )}
                 {c.isPopular && (
-                  <button
-                    onClick={() => removeFromInspiration(c)}
-                    disabled={removingId === c.id}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-red-400/80 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                    title="Remove from the popular creators list on the Inspiration page. Durable — it won't re-promote on views alone."
-                  >
-                    {removingId === c.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-3.5 h-3.5" />
-                    )}
-                    Remove
-                  </button>
+                  <>
+                    <button
+                      onClick={() => setOverride(c, "DEMOTE")}
+                      disabled={busyId === c.id}
+                      className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1 text-xs font-medium text-themed-muted hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+                      title="Take them off the Inspiration page but keep them in the library. You can promote them again any time."
+                    >
+                      <ArrowDownCircle className="w-3.5 h-3.5" />
+                      Demote
+                    </button>
+                    <button
+                      onClick={() => removeFromInspiration(c)}
+                      disabled={removingId === c.id}
+                      className="flex items-center gap-1 rounded-lg border border-red-500/50 bg-red-500/15 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/25 disabled:opacity-40"
+                      title="Take them off the page AND stop suggesting them for review. Permanent until you promote them by hand."
+                    >
+                      {removingId === c.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Ban className="w-3.5 h-3.5" />
+                      )}
+                      Remove
+                    </button>
+                  </>
                 )}
+                </div>
                 {busyId === c.id && (
                   <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
                 )}
@@ -1222,6 +1218,282 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         </div>
           );
         })()}
+    </div>
+  );
+}
+
+// ─── Popular-creator review queue ───────────────────────────────────────────
+
+/** One row of the queue, mirroring PopularReviewCandidate on the server. */
+interface ReviewCandidate {
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  username: string;
+  displayName: string | null;
+  profilePicUrl: string | null;
+  followerCount: number | null;
+  maxVideoViews: number;
+  videoCount: number;
+  lastScrapedAt: string | null;
+  profileUrl: string | null;
+  placeholderHandle: boolean;
+  source: "ADMIN" | "PLATFORM";
+}
+
+/**
+ * The approve/reject queue (owner ruling 2026-07-26: "notify me in admin page
+ * and I manually get to reject or approve them to be a popular creator").
+ *
+ * Rows have to be identifiable BY SIGHT — the owner decides by recognising the
+ * account ("that's Sky News", "that's F1, reject") — so every row carries an
+ * avatar, the handle, the display name, the platform, the follower count, the
+ * view count that triggered the suggestion, and a working profile link. A
+ * `ref:`-placeholder handle gets NO link (it 404s) and says so instead.
+ */
+function PopularReviewQueueView({
+  onCountChange,
+}: {
+  onCountChange: (count: number) => void;
+}) {
+  const toast = useToast();
+  const [candidates, setCandidates] = useState<ReviewCandidate[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/admin/inspiration/popular-review");
+      const data = await readAdminApiResponse<{
+        count?: number;
+        truncated?: boolean;
+        candidates?: ReviewCandidate[];
+      }>(res);
+      setCandidates(data?.candidates ?? []);
+      setTruncated(Boolean(data?.truncated));
+      onCountChange(data?.count ?? 0);
+    } catch (err) {
+      setLoadError(describeAdminApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [onCountChange]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  /**
+   * Approve = PROMOTE, Reject = EXCLUDE. Both reuse the existing override
+   * endpoint rather than inventing a second write path, so a decision made
+   * here is byte-identical to the same decision made on the Popular Creators
+   * tab, and both survive the reconcile for the same reason.
+   */
+  const decide = async (c: ReviewCandidate, approve: boolean) => {
+    setBusyId(c.id);
+    try {
+      const res = await fetch("/api/admin/inspiration/popular", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          creatorId: c.id,
+          override: approve ? "PROMOTE" : "EXCLUDE",
+        }),
+      });
+      await readAdminApiResponse(res);
+      // Either decision removes the row from the queue's predicate, so drop it
+      // locally instead of refetching the whole list mid-triage.
+      setCandidates((prev) => {
+        const next = prev.filter((x) => x.id !== c.id);
+        onCountChange(next.length);
+        return next;
+      });
+      toast.success(
+        approve
+          ? `@${c.username} is now a Popular Creator.`
+          : `@${c.username} rejected. They won't be suggested again.`,
+      );
+    } catch (err) {
+      toast.error(
+        `Couldn't ${approve ? "approve" : "reject"} @${c.username}: ${describeAdminApiError(err)}`,
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="surface-card rounded-xl p-4 space-y-1">
+        <div className="flex items-center gap-2">
+          <UserCheck className="w-4 h-4 text-amber-400" />
+          <p className="text-xs uppercase tracking-wider text-themed/40">
+            Creators to review
+          </p>
+        </div>
+        <p className="text-[11px] leading-relaxed text-themed-muted">
+          When a creator in your library gets a video past{" "}
+          {POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()} views, they show up
+          here for you to approve or reject. Nothing is added to the Inspiration
+          page automatically any more.{" "}
+          <span className="text-themed">Approve</span> puts them on the page;{" "}
+          <span className="text-themed">Reject</span> means you never get asked
+          about them again.
+        </p>
+      </div>
+
+      {loadError && (
+        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="flex-1">
+            Couldn&apos;t load the review queue: {loadError}
+          </span>
+          <button
+            onClick={load}
+            className="text-red-300 hover:text-red-200 underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex justify-center py-8">
+          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+        </div>
+      ) : candidates.length === 0 ? (
+        // Deliberate empty state, not a broken one. The queue was genuinely
+        // empty the day this shipped (everything already over the bar had been
+        // grandfathered in), so it has to read as "all caught up" rather than
+        // "something failed to load".
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-themed surface-secondary px-6 py-10 text-center">
+          <Check className="h-6 w-6 text-emerald-400" />
+          <p className="text-sm font-medium text-themed">Nothing to review</p>
+          <p className="max-w-md text-xs leading-relaxed text-themed-muted">
+            Every creator over{" "}
+            {POPULAR_VIEW_THRESHOLD_DISPLAY.toLocaleString()} views has already
+            been approved or rejected. New ones appear here on their own as they
+            cross the line — there is nothing to do until then.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {truncated && (
+            <p className="text-xs text-themed/40">
+              Showing the first {candidates.length}. Decide on these and reload
+              for the rest.
+            </p>
+          )}
+          {candidates.map((c) => (
+            <div
+              key={c.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 surface-card rounded-lg px-3 py-2.5"
+            >
+              {/* Avatar — the fastest recognition signal there is. Plain <img>
+                  on purpose: these are third-party CDN URLs that expire, and
+                  next/image would need every social CDN allow-listed. */}
+              {c.profilePicUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={c.profilePicUrl}
+                  alt=""
+                  className="h-10 w-10 shrink-0 rounded-full object-cover"
+                />
+              ) : (
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-semibold uppercase text-themed/40">
+                  {c.username.slice(0, 2)}
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {c.profileUrl ? (
+                    <a
+                      href={c.profileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-sm font-medium text-blue-400 hover:text-blue-300 hover:underline"
+                    >
+                      @{c.username}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <span className="text-sm font-medium text-themed">
+                      @{c.username}
+                    </span>
+                  )}
+                  {c.displayName && (
+                    <span className="truncate text-xs text-themed-muted">
+                      {c.displayName}
+                    </span>
+                  )}
+                  <span className="rounded border border-themed px-1.5 py-0.5 text-[10px] font-bold uppercase text-themed/50">
+                    {c.platform}
+                  </span>
+                  {c.source === "PLATFORM" && (
+                    <span
+                      className="rounded-full border border-blue-500/30 bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-400"
+                      title="Auto-joined from a creator's own connected social account."
+                    >
+                      Connected
+                    </span>
+                  )}
+                  {c.placeholderHandle && (
+                    <span
+                      className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300"
+                      title="This creator's real handle hasn't been resolved yet, so there's no profile to open. Safe to leave for now — it'll come back with a proper handle once it's fixed."
+                    >
+                      Handle unresolved
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-themed/40">
+                  <span className="tabular-nums">
+                    {c.maxVideoViews.toLocaleString()}
+                  </span>{" "}
+                  top views · {c.videoCount} videos
+                  {c.followerCount !== null && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <span className="tabular-nums">
+                        {c.followerCount.toLocaleString()}
+                      </span>{" "}
+                      followers
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <button
+                onClick={() => decide(c, true)}
+                disabled={busyId === c.id}
+                className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                title="Add this creator to the Inspiration page."
+              >
+                {busyId === c.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                Approve
+              </button>
+              <button
+                onClick={() => decide(c, false)}
+                disabled={busyId === c.id}
+                className="flex items-center gap-1 rounded-lg border border-red-500/50 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/25 disabled:opacity-40"
+                title="Never suggest this creator again."
+              >
+                <Ban className="h-3.5 w-3.5" />
+                Reject
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1761,29 +2033,73 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
     </div>
   );
 }
-
 // ─── Corpus tools panel ─────────────────────────────────────────────────────
 /**
- * Three admin buttons that grow the Inspiration corpus:
- *   1. Sync popular creators now — triggers a one-shot daily-sync run
- *      across every popular creator (the worker normally ticks once every
- *      24 hours). Newly-inserted videos auto-enqueue for enrichment.
- *   2. Bulk-enrich popular-creator videos — nudges the worker to transcribe /
- *      embed every un-enriched PublicCreatorVideo from popular creators.
- *      Optional niche scope.
- *   3. Seed Trend index from popular creators — upserts each popular-creator
- *      video for a chosen niche into TrendVideo so it lands in the
- *      vector-indexed primary retrieval path. Niche pick required.
+ * Manual levers over the Inspiration corpus.
+ *
+ * ─── What was here before, and why most of it went ─────────────────────────
+ *
+ * Owner, 2026-07-26: "I dont even understand all these actions in the admin
+ * dashboard ... or what this means, make this whole system simpler." There
+ * were FOUR buttons under a caption that began "Both tools are rate-limited"
+ * — the caption had not been updated in two features and was describing a
+ * panel that no longer existed.
+ *
+ * Each button was checked against `origin/main` for whether an automatic
+ * process already covers its work. Only one was genuinely covered:
+ *
+ *   REMOVED — "Bulk enrich popular-creator videos" (+ its "All niches"
+ *     select). worker/popular-creator-enrich.ts is a REPEATABLE job that polls
+ *     every 15 minutes for un-enriched PublicCreatorVideo rows belonging to
+ *     popular creators and runs the transcribe → hook → classify → embed
+ *     pipeline over them. The button enqueued one extra tick of exactly that
+ *     poll. Nothing is lost by deleting it: the backlog drains on its own, and
+ *     a click could only ever save fifteen minutes. (The ROUTE is untouched —
+ *     see below.)
+ *
+ *   KEPT — "Sync popular creators now", relabelled "Fetch new videos now".
+ *     worker/popular-creator-daily-sync.ts ticks every 24 HOURS, which is a
+ *     long time to wait after curating a batch of creators, and this is the
+ *     only whole-corpus lever there is (the per-row refresh button does one
+ *     creator). Automatic, but not immediate — so it stays.
+ *
+ *   KEPT — "Backfill missing mediaUrls" and "Seed Trend index from popular
+ *     creators", moved behind an "Advanced" disclosure. NEITHER is covered by
+ *     any automatic process on main today: there is no cron that re-scrapes
+ *     mediaUrl=null rows, and trend seeding from popular creators is manual
+ *     and niche-scoped by design. They are genuine one-off repair/ops tools,
+ *     so they are kept — just not in the owner's face, and relabelled in
+ *     plain language.
+ *
+ * NOTE ON COORDINATION: two concurrent branches were in flight — one making
+ * enrichment automatic on every scrape, one restricting Trending Now to
+ * popular creators. Nothing here was deleted on the strength of either: the
+ * enrichment removal above rests only on the 15-minute repeatable poll
+ * (worker/popular-creator-enrich.ts, ENRICH_INTERVAL_MS) that was already on
+ * main independently.
+ *
+ * The enrichment branch has since MERGED (#1103, "automatic two-phase
+ * enrichment on scrape, from any source"), which only strengthens that
+ * removal — enrichment now happens on every scrape from any source, so the
+ * button's backlog is drained from both ends.
+ *
+ * The Trending-Now branch has NOT merged, which is exactly why "Seed Trend
+ * index from popular creators" is still here. When it lands, that button
+ * becomes redundant (its ingest reads popular creators' own videos hourly at
+ * zero provider cost) and should be deleted then — not before.
+ *
+ * Every removed BUTTON leaves its API route in place
+ * (/api/admin/inspiration/bulk-enrich-creators, .../sync-group-inspiration).
+ * They are admin-gated, rate-limited, and reachable by curl if ever needed;
+ * deleting them would break their existing route tests for no gain.
  */
 function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
   const toast = useToast();
-  const [enrichNicheId, setEnrichNicheId] = useState<string>("");
   const [seedNicheId, setSeedNicheId] = useState<string>("");
-  const [enriching, setEnriching] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
-  const [lastEnrichCount, setLastEnrichCount] = useState<number | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [lastSeed, setLastSeed] = useState<{ seeded: number; skipped: number } | null>(
     null,
@@ -1810,40 +2126,12 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       }
       setLastSync(new Date().toLocaleTimeString());
       toast.success(
-        "Popular-creator sync queued. New videos will appear over the next couple minutes.",
+        "Started. New videos will appear over the next couple of minutes.",
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Network error");
     } finally {
       setSyncing(false);
-    }
-  };
-
-  const runEnrich = async () => {
-    setEnriching(true);
-    try {
-      const qs = enrichNicheId
-        ? `?nicheId=${encodeURIComponent(enrichNicheId)}`
-        : "";
-      const res = await fetch(
-        `/api/admin/inspiration/bulk-enrich-creators${qs}`,
-        { method: "POST" },
-      );
-      const data = (await res.json()) as { queued?: number; error?: string };
-      if (!res.ok) {
-        toast.error(data.error || `Failed (HTTP ${res.status})`);
-        return;
-      }
-      setLastEnrichCount(data.queued ?? 0);
-      if ((data.queued ?? 0) === 0) {
-        toast.info("Nothing to enrich: all popular-creator videos are done.");
-      } else {
-        toast.success(`Queued ${data.queued} videos for enrichment.`);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Network error");
-    } finally {
-      setEnriching(false);
     }
   };
 
@@ -1869,12 +2157,10 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       });
       const pool = data.candidatePool ?? 0;
       if (pool === 0) {
-        toast.info(
-          "No rows need backfilling: every PublicCreatorVideo already has a mediaUrl or is marked unEnrichable.",
-        );
+        toast.info("Nothing to repair — every video already has a playable file.");
       } else {
         toast.success(
-          `Backfill queued: up to 50 of ${pool} pending rows will be re-scraped (~100 s).`,
+          `Repairing up to 50 of ${pool} videos (takes about two minutes).`,
         );
       }
     } catch (err) {
@@ -1908,7 +2194,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       const skipped = data.skipped ?? 0;
       setLastSeed({ seeded, skipped });
       toast.success(
-        `Seeded ${seeded} videos into the Trend index${skipped ? ` (${skipped} skipped)` : ""}.`,
+        `Added ${seeded} videos to search${skipped ? ` (${skipped} already there)` : ""}.`,
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Network error");
@@ -1922,135 +2208,124 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       <div className="flex items-center gap-2">
         <Sparkles className="w-4 h-4 text-blue-400" />
         <p className="text-xs uppercase tracking-wider text-themed/40">
-          Corpus tools
+          Manual tools
         </p>
       </div>
 
-      {/* Sync popular creators now — triggers an immediate daily-sync run */}
+      {/* The one button worth having in front of you. */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={runSyncPopular}
           disabled={syncing}
-          className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
-          title="Run an incremental scrape across every popular creator. New videos auto-enqueue for enrichment."
+          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
+          title="Check every popular creator for videos they've posted since the last check."
         >
           {syncing ? (
             <Loader2 className="w-4 h-4 animate-spin" />
           ) : (
             <RefreshCw className="w-4 h-4" />
           )}
-          Sync popular creators now
+          Fetch new videos now
         </button>
         {lastSync && !syncing && (
-          <span className="text-xs text-themed/60">
-            Last queued at {lastSync}.
-          </span>
+          <span className="text-xs text-themed/60">Started at {lastSync}.</span>
         )}
       </div>
 
-      {/* Bulk enrich */}
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={enrichNicheId}
-          onChange={(e) => setEnrichNicheId(e.target.value)}
-          disabled={enriching}
-          className="surface-secondary border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-          title="Optional. Leave blank to enrich every niche."
-        >
-          <option value="">All niches</option>
-          {niches.map((n) => (
-            <option key={n.id} value={n.id}>
-              {n.name}
-            </option>
-          ))}
-        </select>
-        <button
-          onClick={runEnrich}
-          disabled={enriching}
-          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
-        >
-          {enriching ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Sparkles className="w-4 h-4" />
-          )}
-          Bulk enrich popular-creator videos
-        </button>
-        {lastEnrichCount !== null && !enriching && (
-          <span className="text-xs text-themed/60">
-            Last run queued {lastEnrichCount} videos.
-          </span>
-        )}
-      </div>
-
-      {/* Backfill missing mediaUrls (post-mortem #2) */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={runBackfillMediaUrls}
-          disabled={backfilling}
-          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
-          title={
-            "Re-scrape PublicCreatorVideo rows with mediaUrl=null. " +
-            "Found rows get their mediaUrl restored; deleted/private posts get " +
-            "marked unEnrichable so the enrich worker stops re-scanning them."
-          }
-        >
-          {backfilling ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Wand2 className="w-4 h-4" />
-          )}
-          Backfill missing mediaUrls
-        </button>
-        {lastBackfill && !backfilling && (
-          <span className="text-xs text-themed/60">
-            Queued at {lastBackfill.queuedAt} ·{" "}
-            {lastBackfill.candidatePool} pending.
-          </span>
-        )}
-      </div>
-
-      {/* Seed trend index */}
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={seedNicheId}
-          onChange={(e) => setSeedNicheId(e.target.value)}
-          disabled={seeding}
-          className="surface-secondary border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-          title="Niche scope is required for seeding."
-        >
-          <option value="">Pick a niche</option>
-          {niches.map((n) => (
-            <option key={n.id} value={n.id}>
-              {n.name}
-            </option>
-          ))}
-        </select>
-        <button
-          onClick={runSeed}
-          disabled={seeding || !seedNicheId}
-          className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
-        >
-          {seeding ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Database className="w-4 h-4" />
-          )}
-          Seed Trend index from popular creators
-        </button>
-        {lastSeed && !seeding && (
-          <span className="text-xs text-themed/60">
-            Last run seeded {lastSeed.seeded}
-            {lastSeed.skipped ? ` · ${lastSeed.skipped} skipped` : ""}.
-          </span>
-        )}
-      </div>
-
-      <p className="text-[11px] text-themed/40">
-        Both tools are rate-limited to one call per minute. Enrichment is
-        best-effort and runs in the background; seeding upserts by
-        platform+videoId so re-running is safe.
+      <p className="text-[11px] leading-relaxed text-themed/40">
+        This happens by itself once a day — the button just makes it happen now,
+        which is worth it right after you add or approve creators. You can only
+        press it once a minute. Everything else (transcribing new videos,
+        keeping view counts fresh) is fully automatic and has no button.
       </p>
+
+      {/* Rarely-needed repair tools, out of the way but not hidden. */}
+      <button
+        type="button"
+        onClick={() => setShowAdvanced((v) => !v)}
+        className="flex items-center gap-1 text-[11px] font-medium text-themed/40 hover:text-themed-muted"
+        aria-expanded={showAdvanced}
+      >
+        {showAdvanced ? (
+          <ChevronDown className="h-3 w-3" />
+        ) : (
+          <ChevronRight className="h-3 w-3" />
+        )}
+        Advanced repair tools
+      </button>
+
+      {showAdvanced && (
+        <div className="space-y-3 rounded-lg border border-themed surface-secondary p-3">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={runBackfillMediaUrls}
+                disabled={backfilling}
+                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-50"
+              >
+                {backfilling ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Wand2 className="w-4 h-4" />
+                )}
+                Repair videos that won&apos;t play
+              </button>
+              {lastBackfill && !backfilling && (
+                <span className="text-xs text-themed/60">
+                  Started {lastBackfill.queuedAt} · {lastBackfill.candidatePool}{" "}
+                  needed repair.
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-themed/40">
+              Some scraped videos lose their playable file link. This re-fetches
+              them; the ones whose posts were deleted get marked so we stop
+              retrying. Nothing else runs this automatically.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={seedNicheId}
+                onChange={(e) => setSeedNicheId(e.target.value)}
+                disabled={seeding}
+                className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+              >
+                <option value="">Pick a niche</option>
+                {niches.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={runSeed}
+                disabled={seeding || !seedNicheId}
+                className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
+              >
+                {seeding ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Database className="w-4 h-4" />
+                )}
+                Add these creators&apos; videos to search
+              </button>
+              {lastSeed && !seeding && (
+                <span className="text-xs text-themed/60">
+                  Added {lastSeed.seeded}
+                  {lastSeed.skipped ? ` · ${lastSeed.skipped} already there` : ""}.
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-themed/40">
+              Copies a niche&apos;s popular-creator videos into the searchable
+              trends index, so the AI assistant can quote them. Safe to run
+              again — duplicates are skipped.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
