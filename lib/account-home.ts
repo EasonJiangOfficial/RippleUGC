@@ -71,7 +71,7 @@ export function resolveAccountHomePath(user: AccountHomeUser): string {
  * `callbackUrl` into a creator/brand page would just be bounced back there by
  * the role-confinement middleware anyway, so this skips the extra hop.
  * Everyone else honors an explicit `callbackUrl` over the account-home
- * default (note: an explicit-but-INVALID callbackUrl still take the
+ * default (note: an explicit-but-INVALID callbackUrl still takes the
  * `/posts/create` fallback over a coaching account's workspace home — that
  * quirk is preserved verbatim from the original logic, not introduced here).
  */
