@@ -35,6 +35,7 @@ const store = vi.hoisted(() => ({
     id: string;
     scheduledPostId: string;
     connectedAccount: { id: string; platform: string; username: string };
+    scheduledPost: { _count: { targets: number } };
   }>,
 }));
 
@@ -211,7 +212,11 @@ describe("recoverStuckPublishingTarget (path #4 — PFM-confirmed outcome)", () 
 });
 
 describe("recoverStuckPublishingTargetsWithoutProviderId (path #5 — no providerPostId, always FAILED)", () => {
-  function seedStuckTarget() {
+  // `targetCount` mirrors scheduledPost._count.targets — the fan-out of
+  // PostTarget rows for this ScheduledPost (one per connected account).
+  // Defaults to 1 (the single-target/single-account case) unless a test
+  // overrides it to exercise the multi-target attribution guard.
+  function seedStuckTarget(targetCount = 1) {
     store.targets.set("pt_2", {
       id: "pt_2",
       status: "PUBLISHING",
@@ -222,6 +227,7 @@ describe("recoverStuckPublishingTargetsWithoutProviderId (path #5 — no provide
         id: "pt_2",
         scheduledPostId: "sp_2",
         connectedAccount: { id: "acc_2", platform: "FACEBOOK", username: "bob" },
+        scheduledPost: { _count: { targets: targetCount } },
       },
     ];
     store.accounts.set("acc_2", { id: "acc_2", needsReauthAt: null });
@@ -290,5 +296,41 @@ describe("recoverStuckPublishingTargetsWithoutProviderId (path #5 — no provide
     await recoverStuckPublishingTargetsWithoutProviderId();
 
     expect(store.accounts.get("acc_2")?.needsReauthAt).toBeInstanceOf(Date);
+  });
+
+  it("still stamps on a SINGLE-target post (unambiguous attribution) — companion to the multi-target guard below", async () => {
+    seedStuckTarget(1);
+    store.postLogs.push({
+      scheduledPostId: "sp_2",
+      level: "ERROR",
+      message: "Refresh token is invalid or expired.",
+    });
+
+    await recoverStuckPublishingTargetsWithoutProviderId();
+
+    expect(store.accounts.get("acc_2")?.needsReauthAt).toBeInstanceOf(Date);
+  });
+
+  it("does NOT stamp on a MULTI-target post — PostLog has no account discriminator, so a DIFFERENT target's hard-credential error on the same post must never be attributed to this (healthy) account", async () => {
+    // Post P has two targets: Instagram account A (dead token, logs a hard-
+    // credential ERROR) and TikTok account B (healthy — acc_2 here) whose
+    // target independently gets stuck PUBLISHING with no providerPostId from
+    // an unrelated worker crash. "Most recent ERROR on post P" belongs to A,
+    // not B — stamping B would hard-block a perfectly healthy account's
+    // future retries via retryPublishTarget's terminal precheck.
+    seedStuckTarget(2);
+    store.postLogs.push({
+      scheduledPostId: "sp_2",
+      level: "ERROR",
+      message: "Refresh token is invalid or expired.", // belongs to account A, not acc_2
+    });
+
+    const touched = await recoverStuckPublishingTargetsWithoutProviderId();
+
+    // The stuck target (account B / acc_2) still resolves FAILED either way —
+    // only the needsReauthAt attribution is suppressed.
+    expect(touched.has("sp_2")).toBe(true);
+    expect(store.targets.get("pt_2")?.status).toBe("FAILED");
+    expect(store.accounts.get("acc_2")?.needsReauthAt).toBeNull();
   });
 });

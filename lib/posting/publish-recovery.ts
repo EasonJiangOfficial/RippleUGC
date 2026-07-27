@@ -21,10 +21,33 @@
  * failure-recording paths per the module docs in lib/posts/needs-reauth.ts —
  * a confirmed-published recovery clears any prior needsReauthAt flag (proof
  * the credential is alive); a confirmed-failed recovery stamps it when the
- * failure text matches a known hard-credential shape. The no-providerPostId
- * path carries no provider error text of its own (the worker crashed before
- * recording one) — it looks at the most recent ERROR PostLog for the SAME
- * post (if any) for a real hard-failure message to classify, best-effort.
+ * failure text matches a known hard-credential shape.
+ *
+ * The no-providerPostId path (recoverStuckPublishingTargetsWithoutProviderId)
+ * carries NO provider error text of its own — the worker crashed before
+ * recording one — so it has no per-account signal to classify at all. The
+ * only thing it can look at is the most recent ERROR PostLog for the SAME
+ * ScheduledPost. That is a SAFE classification source ONLY when the post has
+ * exactly one PostTarget: PostLog has no account discriminator (its only
+ * scoping column is scheduledPostId — prisma/schema.prisma's PostLog model),
+ * while a ScheduledPost fans out to one PostTarget PER connected account
+ * (ScheduledPost.targets). On a multi-target (multi-account) post, "most
+ * recent ERROR log on this post" can belong to a DIFFERENT account than the
+ * one being recovered — e.g. post P targets Instagram account A (dead token,
+ * logs a hard-credential ERROR) and TikTok account B (healthy, but its
+ * target gets stuck PUBLISHING with no providerPostId from an unrelated
+ * worker crash); attributing A's error text to B would stamp needsReauthAt
+ * on a perfectly healthy account, which retryPublishTarget's terminal
+ * precheck would then use to hard-block B's future retries. So this path
+ * classifies ONLY when scheduledPost._count.targets === 1 (unambiguous
+ * attribution); on a multi-target post it still resolves the target FAILED
+ * but skips the stamp lookup entirely. Deliberately NOT attributed by
+ * parsing `@username` out of the log message prose — brittle (breaks
+ * silently if the string is ever edited) and usernames aren't unique across
+ * platforms. recoverStuckPublishingTarget (the providerPostId-present twin)
+ * doesn't have this problem: PFM's own per-account result (`result.error`,
+ * resolved via `providerAccountId` for batched posts) genuinely belongs to
+ * `t.connectedAccountId`.
  */
 import { prisma } from "@/lib/prisma";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
@@ -169,6 +192,10 @@ export async function recoverStuckPublishingTargetsWithoutProviderId(): Promise<
       id: true,
       scheduledPostId: true,
       connectedAccount: { select: { id: true, platform: true, username: true } },
+      // Needed to gate the needsReauthAt classification lookup below to
+      // single-target posts only — see the module docblock's cross-account
+      // attribution hazard.
+      scheduledPost: { select: { _count: { select: { targets: true } } } },
     },
     take: 50,
   });
@@ -197,17 +224,30 @@ export async function recoverStuckPublishingTargetsWithoutProviderId(): Promise<
     // before recording one) — but a PRIOR real ERROR PostLog on this SAME
     // post may hold the actual provider failure text from an earlier failed
     // attempt (e.g. a manual retry that crashed again before confirming a
-    // post). Look it up BEFORE writing our own synthetic recovery-log line
-    // below, so that line never shadows a genuine earlier failure as "most
-    // recent". Best-effort classification, mirrors retryPublishTarget's
-    // terminal-precheck lookup.
-    const recentError = await prisma.postLog
-      .findFirst({
-        where: { scheduledPostId: t.scheduledPostId, level: "ERROR" },
-        orderBy: { createdAt: "desc" },
-        select: { message: true },
-      })
-      .catch(() => null);
+    // post). PostLog has no account discriminator (only scheduledPostId), so
+    // this classification source is ONLY safe to trust when the post has
+    // exactly ONE target — otherwise "most recent ERROR on this post" could
+    // belong to a DIFFERENT account than the one being recovered here, and
+    // stamping needsReauthAt on that unrelated (possibly perfectly healthy)
+    // account would hard-block its future retries via retryPublishTarget's
+    // terminal precheck. See the module docblock for the full failure
+    // scenario. On a multi-target post, skip classification entirely — the
+    // target still resolves FAILED either way.
+    const isSingleTargetPost = t.scheduledPost._count.targets === 1;
+
+    // Look this up BEFORE writing our own synthetic recovery-log line below,
+    // so that line never shadows a genuine earlier failure as "most recent".
+    // Best-effort classification, mirrors retryPublishTarget's terminal-
+    // precheck lookup (which is itself single-post-scoped the same way).
+    const recentError = isSingleTargetPost
+      ? await prisma.postLog
+          .findFirst({
+            where: { scheduledPostId: t.scheduledPostId, level: "ERROR" },
+            orderBy: { createdAt: "desc" },
+            select: { message: true },
+          })
+          .catch(() => null)
+      : null;
 
     await prisma.postLog
       .create({
@@ -223,8 +263,9 @@ export async function recoverStuckPublishingTargetsWithoutProviderId(): Promise<
     // Hard provider-credential failure (dead refresh token, invalidated/
     // revoked session)? Flag the account for reconnect (health-sweep #40) —
     // first detection wins. Best-effort: must not abort the recovery sweep.
-    // No-op when there's no prior ERROR log to classify (recentError null)
-    // or it doesn't match a hard-failure shape.
+    // No-op when there's no prior ERROR log to classify (recentError null,
+    // including the multi-target-post case above) or it doesn't match a
+    // hard-failure shape.
     if (recentError) {
       await stampNeedsReauthIfHardFailure(
         t.connectedAccount.id,
