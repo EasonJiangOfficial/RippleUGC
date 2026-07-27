@@ -12,10 +12,15 @@
  * platform) out of a turn. A production simulation found TikTok receiving
  * ZERO slots for 22 consecutive ticks for exactly this reason.
  *
- * AFTER the fix: the 402 branch stamps `lastScrapedAt` (never `scrapeError`
- * — a 402 is a billing signal about OUR account, not evidence the creator is
- * broken, so no red "Couldn't fetch" chip may appear) before rethrowing the
- * typed error. This is proven two ways below:
+ * AFTER the fix: the 402 branch stamps BOTH `lastScrapedAt` AND
+ * `scrapeError` (`PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR`) before rethrowing
+ * the typed error. `scrapeError` must be non-null here — a follow-up
+ * verifier finding caught that `lastScrapedAt` set + `scrapeError` null is
+ * exactly the state app/api/campaigns/[id]/inspiration/route.ts's
+ * `needsScrape` check documents as impossible: a creator that 402'd (0
+ * videos) and got added to a campaign during the outage would read as
+ * "already scraped, no error" and never be retried. This is proven two ways
+ * below:
  *   1. Direct unit test of `refreshPublicCreator`'s 402 branch.
  *   2. A rotation SIMULATION: N consecutive "pick the oldest, scrape it"
  *      cycles against an in-memory creator set where creator A always 402s —
@@ -94,6 +99,7 @@ vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
 }));
 
 let refreshPublicCreator: typeof import("@/lib/scrape/refresh-public-creator").refreshPublicCreator;
+let PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR: string;
 
 const IG_CREATOR = { id: "c-ig", platform: "INSTAGRAM", username: "ig-user" };
 const TT_CREATOR = { id: "c-tt", platform: "TIKTOK", username: "tt-user" };
@@ -104,10 +110,11 @@ beforeEach(async () => {
   findManyVideos.mockResolvedValue([]);
   const mod = await import("@/lib/scrape/refresh-public-creator");
   refreshPublicCreator = mod.refreshPublicCreator;
+  PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR = mod.PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR;
 });
 
 describe("refreshPublicCreator — terminal HTTP 402 (Looter2PaymentRequiredError)", () => {
-  it("stamps lastScrapedAt, does NOT stamp scrapeError, and still rethrows the typed error", async () => {
+  it("stamps lastScrapedAt AND scrapeError (PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR), and still rethrows the typed error", async () => {
     findUniqueMock.mockResolvedValueOnce(IG_CREATOR);
     const err402 = new Looter2PaymentRequiredError(
       "/user-feeds",
@@ -121,14 +128,19 @@ describe("refreshPublicCreator — terminal HTTP 402 (Looter2PaymentRequiredErro
     const [call] = updateMock.mock.calls;
     expect(call[0]).toEqual({
       where: { id: "c-ig" },
-      data: { lastScrapedAt: expect.any(Date) },
+      data: {
+        lastScrapedAt: expect.any(Date),
+        scrapeError: PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR,
+      },
     });
-    // Explicitly NOT present — a 402 must never produce a red "Couldn't
-    // fetch" chip for a healthy account.
-    expect(call[0].data).not.toHaveProperty("scrapeError");
+    // scrapeError MUST be non-null — app/api/campaigns/[id]/inspiration/
+    // route.ts's `needsScrape` check treats lastScrapedAt-set +
+    // scrapeError-null as "already scraped, healthy", so a 402 row that left
+    // scrapeError null would never be retried once added to a campaign.
+    expect(call[0].data.scrapeError).toBeTruthy();
   });
 
-  it("still stamps lastScrapedAt even on the interactive tier (the branch does not depend on tier)", async () => {
+  it("still stamps lastScrapedAt and scrapeError even on the interactive tier (the branch does not depend on tier)", async () => {
     findUniqueMock.mockResolvedValueOnce(IG_CREATOR);
     const err402 = new Looter2PaymentRequiredError("/user-feeds", "exhausted");
     igCreatorPostsRapidWithCutoff.mockRejectedValueOnce(err402);
@@ -137,10 +149,16 @@ describe("refreshPublicCreator — terminal HTTP 402 (Looter2PaymentRequiredErro
       err402,
     );
 
+    expect(PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR).toBeTruthy();
     expect(updateMock).toHaveBeenCalledWith({
       where: { id: "c-ig" },
-      data: { lastScrapedAt: expect.any(Date) },
+      data: {
+        lastScrapedAt: expect.any(Date),
+        scrapeError: PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR,
+      },
     });
+    const [call] = updateMock.mock.calls;
+    expect(call[0].data.scrapeError).toBeTruthy();
   });
 
   it("a DB write failure while stamping lastScrapedAt is swallowed — the 402 still propagates", async () => {
