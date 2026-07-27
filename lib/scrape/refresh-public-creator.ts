@@ -466,21 +466,54 @@ export async function refreshPublicCreator(
     //
     // Handled here, ahead of everything else, for the task-#46 reason: a
     // budget/quota denial is NOT a creator failure. Stamping `scrapeError` on
-    // the creator would (a) show a red "Couldn't fetch" chip for a healthy
-    // account, and (b) advance `lastScrapedAt`, quietly demoting a creator we
-    // never actually scraped to the BACK of the oldest-first rotation — the
-    // precise shape of the bug where budget exhaustion suppressed recoverable
-    // content. So: no scrapeError, no lastScrapedAt bump, and rethrow the
-    // TYPED error so worker/scrape.ts can give up without retrying (every
-    // retry is another metered call that cannot succeed) and the alert layer
-    // can file it as SCRAPE_PROVIDER_PAYMENT_REQUIRED rather than as
-    // throttling.
+    // the creator would show a red "Couldn't fetch" chip for a healthy
+    // account, so that never happens here — no scrapeError, ever, on this
+    // path.
+    //
+    // `lastScrapedAt`, however, DOES need to advance — this is the
+    // scrape-402 fix (distinct from the BULK-tier budget-exhaustion branch
+    // below, which correctly leaves lastScrapedAt untouched; see that
+    // branch's own comment for why the two must NOT be handled the same way).
+    // `isBudgetExhaustedError` fires from OUR OWN daily-spend gate BEFORE any
+    // request goes out — every creator drawn into a blocked tier is equally
+    // "never actually attempted", so leaving lastScrapedAt alone there is
+    // fair: the whole tier gets an equal shot again once the gate resets.
+    // `Looter2PaymentRequiredError` is different: the request WAS sent and
+    // the PROVIDER answered 402 for THIS specific creator's attempt. Because
+    // the underlying cause (the RapidAPI account's plan) does not clear
+    // itself between ticks, every future attempt at this SAME creator hits
+    // 402 again — and with `orderBy: lastScrapedAt asc nulls first`
+    // (refreshAllPublicCreators) never advancing lastScrapedAt pins this
+    // creator at the very head of the rotation FOREVER, monopolizing every
+    // capped-batch slot on every subsequent tick. A production simulation
+    // found TikTok — an entirely different, separately-budgeted provider —
+    // received ZERO rotation slots for 22 consecutive ticks because 402-
+    // failing Instagram creators never rotated out of the head. Stamping
+    // lastScrapedAt here (with NO scrapeError) rotates this creator to the
+    // back of the queue exactly like a real attempt would, so the next N
+    // creators — regardless of platform — get their turn, while the 402
+    // itself is still reported honestly: no chip, no fabricated success, and
+    // the TYPED error still propagates below so worker/scrape.ts gives up
+    // without retrying (every retry is another metered call that cannot
+    // succeed) and the alert layer files it as SCRAPE_PROVIDER_PAYMENT_REQUIRED
+    // rather than as throttling.
     if (err instanceof Looter2PaymentRequiredError) {
       console.error(
         `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
           `provider payment required (HTTP 402) — owner action needed, not a ` +
           `creator problem (${errMsg})`,
       );
+      await prisma.publicCreator
+        .update({
+          where: { id: creator.id },
+          data: { lastScrapedAt: new Date() },
+        })
+        .catch((updateErr: unknown) => {
+          console.warn(
+            `[PublicCreator Refresh] Failed to stamp lastScrapedAt on 402 for @${creator.username}:`,
+            updateErr instanceof Error ? updateErr.message : String(updateErr),
+          );
+        });
       throw err;
     }
 
