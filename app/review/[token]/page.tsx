@@ -482,8 +482,16 @@ export default function PublicReviewPage({
         </div>
         </div>
 
+        {/* The footer must not promise an action the page is not offering.
+            Since links are minted on video attach, MOST visitors land on a post
+            that is not awaiting a decision — telling them "anyone with this
+            link can respond" while showing no buttons reads as a broken page
+            rather than a finished review. */}
         <p className="mt-6 text-center text-xs text-slate-400 dark:text-slate-500">
-          Anyone with this link can respond. It expires{" "}
+          {isPending
+            ? "Anyone with this link can respond."
+            : "Anyone with this link can view this video."}{" "}
+          It expires{" "}
           {new Date(review.expiresAt).toLocaleDateString(undefined, {
             month: "short",
             day: "numeric",

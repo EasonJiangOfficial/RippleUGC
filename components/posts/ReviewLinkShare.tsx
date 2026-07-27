@@ -297,7 +297,13 @@ export function ReviewLinkShare({
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
           data-testid="review-link-url"
-          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+          // A DOTTED UNDERLINE AT REST, solid + blue on hover. The owner's
+          // reason for showing the URL at all is "so a creator can just click
+          // on it and view it themself" — and a monospace string in a grey
+          // field reads as inert text, not as something to click. The dotted
+          // rule is the cheapest honest signal that it is interactive without
+          // turning a 60-character token into a loud blue banner.
+          className="flex-1 min-w-0 truncate rounded-md py-1 font-mono text-[11px] leading-5 text-themed-muted underline decoration-dotted decoration-1 underline-offset-2 transition-colors hover:text-blue-600 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:text-blue-400"
         >
           {url}
         </a>

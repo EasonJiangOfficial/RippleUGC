@@ -1907,8 +1907,10 @@ export function PlannerSlideout({
         {/* Brand-reviewer share link — directly under the video, because the
             link IS the video's shareable form and that is where someone looks
             for it after attaching one. Renders nothing unless the server said
-            this post is eligible (video attached, brand campaign, both
-            parties' auto-feedback on). */}
+            this post is eligible (a video is attached and neither kill switch
+            is thrown). Since 2026-07-26 the link is minted automatically on
+            attach, so for a row with a video this is normally a live URL the
+            creator can click to preview and copy — not an empty affordance. */}
         {existingPost.reviewLink && (
           <ReviewLinkShare link={existingPost.reviewLink} variant="detail" />
         )}

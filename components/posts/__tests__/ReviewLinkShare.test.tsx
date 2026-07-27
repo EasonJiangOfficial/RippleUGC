@@ -191,3 +191,128 @@ describe("PostCard integration", () => {
     vi.unstubAllGlobals();
   });
 });
+
+/**
+ * THE OWNER SPECIFIED THIS UI PRECISELY. These pin the three parts of it that
+ * are easy to get subtly, silently wrong.
+ */
+describe("ReviewLinkShare — the owner's slide-out spec", () => {
+  it("the URL is a real link the creator can click, opening in a NEW tab", () => {
+    // "The link should appear in the slide-out so a creator can just click on
+    // it and view it themself." New tab so opening the preview does not
+    // destroy the slide-out they are working in.
+    render(<ReviewLinkShare link={ACTIVE} variant="detail" />);
+    const anchor = screen.getByTestId("review-link-url");
+    expect(anchor.tagName).toBe("A");
+    expect(anchor.getAttribute("href")).toBe(URL_ACTIVE);
+    expect(anchor.getAttribute("target")).toBe("_blank");
+    // `noopener` is not optional on a target=_blank link: without it the opened
+    // page gets a handle on this window via `window.opener`.
+    expect(anchor.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("COPIES THE FULL URL even though the display is truncated", async () => {
+    // THE classic silent bug in this pattern: truncate the string in JS for
+    // display and then copy the truncated value, handing the brand a broken
+    // half-link that looks fine on screen. Truncation here is CSS-only, so the
+    // href and the clipboard both carry the complete URL — asserted against
+    // the exact full string, not a prefix.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(<ReviewLinkShare link={ACTIVE} variant="detail" />);
+    fireEvent.click(screen.getByTestId("review-link-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied).toBe(URL_ACTIVE);
+    expect(copied).toContain(TOKEN);
+    expect(copied.endsWith("…")).toBe(false);
+    expect(copied.endsWith("...")).toBe(false);
+    // The DOM text and the copied value must be the SAME string — if a future
+    // change starts shortening the rendered text in JS, this catches it.
+    expect(screen.getByTestId("review-link-url").textContent).toBe(copied);
+  });
+
+  /**
+   * Force the HOVER-REVEAL branch on.
+   *
+   * jsdom ships no `matchMedia`, so without this the component always takes its
+   * fail-visible path and every assertion about the reveal silently passes
+   * against ANY implementation — including a hover-only one that is unreachable
+   * by keyboard. Stubbing the query is what makes these tests able to fail.
+   */
+  function withHoverCapablePointer() {
+    const matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: matchMedia,
+    });
+    return matchMedia;
+  }
+
+  it("hides the copy button until hover ONLY on a hover-capable wide viewport", async () => {
+    withHoverCapablePointer();
+    render(<ReviewLinkShare link={ACTIVE} variant="detail" />);
+    const btn = screen.getByTestId("review-link-copy");
+    await waitFor(() => expect(btn.className).toContain("opacity-0"));
+
+    // THE ACCESSIBILITY CONTRACT. A control revealed only by `:hover` does not
+    // exist for a keyboard user — they can tab to it but never see it. Every
+    // reveal must therefore come with BOTH escape hatches: focus landing
+    // anywhere in the field, and focus landing on the button itself.
+    expect(btn.className).toContain("group-hover:opacity-100");
+    expect(btn.className).toContain("group-focus-within:opacity-100");
+    expect(btn.className).toContain("focus-visible:opacity-100");
+  });
+
+  it("shows the copy button PERMANENTLY on touch / narrow viewports", async () => {
+    // `matches: false` = a coarse pointer or a sub-640px viewport. Getting this
+    // wrong means the copy button does not exist at all on a phone, which is
+    // silent: no error, no missing element, just a control nobody can find.
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    render(<ReviewLinkShare link={ACTIVE} variant="detail" />);
+    const btn = screen.getByTestId("review-link-copy");
+    await waitFor(() => expect(btn.className).not.toContain("opacity-0"));
+  });
+
+  it("keeps the copy button in the tab order and named, whatever the reveal mode", () => {
+    // A hover-revealed control that is removed from the DOM, or given
+    // `pointer-events: none`, does not exist for keyboard or touch users. The
+    // reveal is a PAINT state only, so the button is always present, always
+    // focusable, and always has an accessible name.
+    render(<ReviewLinkShare link={ACTIVE} variant="detail" />);
+    const btn = screen.getByTestId("review-link-copy");
+    expect(btn.getAttribute("aria-label")).toBe("Copy brand review link");
+    expect(btn.hasAttribute("disabled")).toBe(false);
+    expect(btn.getAttribute("tabindex")).not.toBe("-1");
+    expect(btn.className).not.toContain("pointer-events-none");
+    expect(btn.className).not.toContain("hidden");
+  });
+
+  it("the field reveals the copy button on focus-within, not only on hover", () => {
+    const { container } = render(
+      <ReviewLinkShare link={ACTIVE} variant="detail" />,
+    );
+    const field = screen.getByTestId("review-link-field");
+    // `group` is what lets the button react to focus landing on the LINK
+    // beside it — tabbing to the URL reveals the control that copies it.
+    expect(field.className).toContain("group");
+    expect(container.querySelector('[data-testid="review-link-copy"]')).toBeTruthy();
+  });
+});
