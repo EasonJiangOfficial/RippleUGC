@@ -21,7 +21,8 @@
  * matches on `id = ANY(...)` and keeps only the `enrichedAt IS NULL AND
  * unEnrichable = false` + claim-sentinel + `asrDeferredUntil` guards. That is
  * precisely "from any source": a stray creator's video (a pasted reference,
- * say) is reachable through this branch and through nothing else.
+ * say) is reachable through this branch — never through the recurring
+ * poll's default (unscoped-id) query, which excludes strays on purpose.
  *
  * ## Cost
  *
@@ -40,8 +41,35 @@
  * Never throws. A Redis outage must not turn a successful scrape — or a user's
  * successful "paste a reference link" — into an error, and must not hang it
  * either (see `AUTO_ENRICH_ENQUEUE_TIMEOUT_MS`). A `false` return is not worth
- * surfacing: the row is still `enrichedAt = null`, so the next producer run,
- * the recurring poll, or `scripts/backfill-auto-enrich.ts` picks it up.
+ * surfacing: the row is still `enrichedAt = null`, so it stays reachable —
+ * it does NOT strand.
+ *
+ * FINDING 1 (post-#1103 repair) — the corrected version of the claim above.
+ * This module fires this enqueue AT MOST ONCE per write (create-branch only,
+ * best-effort, <=`AUTO_ENRICH_ENQUEUE_TIMEOUT_MS`). Before the fix below, the
+ * comment here asserted a safety net for a lost enqueue that provably did NOT
+ * exist for the population this module exists to serve: an `isPopular`/
+ * campaign-linked row genuinely does get picked up by "the recurring poll"
+ * (its default, unscoped-id branch matches it), but a STRAY row — a pasted
+ * reference's synthetic never-popular creator, or any other creator that is
+ * neither popular nor campaign-linked — matches NEITHER that poll's scope
+ * NOR (on a re-paste) `resolvePublicCreatorVideoFromUrl`'s own early-return
+ * on `findExistingReference`. And "`scripts/backfill-auto-enrich.ts` picks it
+ * up" was equally false: that script is registered in no worker, cron, or
+ * queue — it does nothing unless a human runs it.
+ *
+ * The actual, now-true safety net for a lost enqueue:
+ *   - popular / campaign-linked row → the recurring 15-minute poll
+ *     (`worker/popular-creator-enrich.ts`'s default, unscoped-id branch).
+ *   - EVERY OTHER row (stray creators — pasted references chief among them)
+ *     → the low-frequency repeatable stray sweep
+ *     (`lib/inspiration/auto-enrich-sweep.ts`, registered as
+ *     `STRAY_SWEEP_JOB_NAME` in `worker/popular-creator-enrich.ts`), which
+ *     re-finds any row still `enrichedAt IS NULL` and re-enqueues it through
+ *     this SAME `videoIds` branch, on its own, without a human.
+ * `scripts/backfill-auto-enrich.ts` still exists for manual/ops use (e.g. an
+ * immediate bounded catch-up), but it is no longer load-bearing for
+ * correctness — the sweep is.
  */
 import { popularCreatorEnrichQueue } from "@/lib/queue";
 import {

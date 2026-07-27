@@ -138,7 +138,13 @@ describe("POST /api/admin/inspiration/popular — PROMOTE", () => {
   });
 });
 
-describe("POST /api/admin/inspiration/popular — EXCLUDE and AUTO", () => {
+// REWRITTEN 2026-07-26 — the `AUTO` override ("hand this row back to the
+// >=10k view rule") no longer exists; the owner deleted the rule it handed
+// back to. `DEMOTE` replaces it. The two AUTO cases below are inverted: what
+// was "clears both arms and applies the threshold to the stored views"
+// (asserting isPopular TRUE for a 42,195-view row) now asserts FALSE, because
+// no view count can promote.
+describe("POST /api/admin/inspiration/popular — EXCLUDE and DEMOTE", () => {
   it("EXCLUDE writes the durable negative arm and clears the positive one", async () => {
     updateMock.mockResolvedValue({
       id: "c-1",
@@ -163,8 +169,8 @@ describe("POST /api/admin/inspiration/popular — EXCLUDE and AUTO", () => {
     });
   });
 
-  it("AUTO clears both arms and applies the threshold to the stored views", async () => {
-    // 42,195 — the real @aahir_hacks figure, comfortably over the bar.
+  it("DEMOTE clears the promotion WITHOUT excluding, even far over the bar", async () => {
+    // 42,195 — the real @aahir_hacks figure, comfortably over the old bar.
     findUniqueMock.mockResolvedValue({
       id: "c-1",
       source: "ADMIN",
@@ -175,23 +181,25 @@ describe("POST /api/admin/inspiration/popular — EXCLUDE and AUTO", () => {
       id: "c-1",
       username: "aahir_hacks",
       platform: "INSTAGRAM",
-      isPopular: true,
+      isPopular: false,
       promotedByAdmin: false,
       excludedByAdmin: false,
       maxVideoViews: 42_195,
     });
 
-    const res = await POST(makeReq({ creatorId: "c-1", override: "AUTO" }));
+    const res = await POST(makeReq({ creatorId: "c-1", override: "DEMOTE" }));
 
     expect(res.status).toBe(200);
     expect(updateData()).toMatchObject({
-      isPopular: true,
+      isPopular: false,
       promotedByAdmin: false,
+      // THE difference from EXCLUDE — this is what makes it re-promotable and
+      // keeps it eligible for the review queue.
       excludedByAdmin: false,
     });
   });
 
-  it("AUTO on a sub-threshold creator resolves to not-popular", async () => {
+  it("DEMOTE on a sub-threshold creator also resolves to not-popular", async () => {
     updateMock.mockResolvedValue({
       id: "c-1",
       username: "aahir_hacks",
@@ -202,8 +210,13 @@ describe("POST /api/admin/inspiration/popular — EXCLUDE and AUTO", () => {
       maxVideoViews: 12,
     });
 
-    await POST(makeReq({ creatorId: "c-1", override: "AUTO" }));
+    await POST(makeReq({ creatorId: "c-1", override: "DEMOTE" }));
 
     expect(updateData()).toMatchObject({ isPopular: false });
+  });
+
+  it("rejects the retired AUTO override with a 400", async () => {
+    const res = await POST(makeReq({ creatorId: "c-1", override: "AUTO" }));
+    expect(res.status).toBe(400);
   });
 });

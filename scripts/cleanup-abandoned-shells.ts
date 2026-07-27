@@ -3,7 +3,8 @@
  * lib/posts/recover-scheduled.ts's cron sweep fires the WARN
  * SCHEDULED_SHELLS_ABANDONED alert for (status SCHEDULED, no video and/or no
  * targets, and NO sign of active production — no campaign, script,
- * reference video, or Ultra provenance). That cron's alert bucket has NO
+ * reference video, Ultra provenance, and creativePhase still at its
+ * NOT_STARTED default). That cron's alert bucket has NO
  * age floor by design (an abandoned shell is abandoned regardless of age —
  * see recover-scheduled.ts's `skippedAbandoned` docblock), but a script that
  * actually MUTATES rows should only ever touch ones old enough to be
@@ -64,11 +65,18 @@ export interface AbandonedShellCandidate {
 /**
  * Exact mirror of lib/posts/recover-scheduled.ts's `skippedAbandoned` where
  * clause (status SCHEDULED, videoless OR targetless, no
- * campaign/script/reference/Ultra marker), narrowed to rows at least
- * `minAgeMs` past their scheduledAt. Exported so a test can assert this
- * stays byte-for-byte aligned with the cron's own predicate (minus the age
- * floor, which the cron intentionally omits for its alert but this cleanup
- * intentionally adds for safety).
+ * campaign/script/reference/Ultra marker, creativePhase still NOT_STARTED),
+ * narrowed to rows at least `minAgeMs` past their scheduledAt. Exported so a
+ * test can assert this stays byte-for-byte aligned with the cron's own
+ * predicate (minus the age floor, which the cron intentionally omits for its
+ * alert but this cleanup intentionally adds for safety).
+ *
+ * `creativePhase: "NOT_STARTED"` (added 2026-07-26) matters MORE here than it
+ * does in the cron: this predicate is the CAS guard on a write that flips rows
+ * to CANCELLED. Without it, a creator's planner row sitting in FILMING or
+ * FEEDBACK — 5 of the 7 rows the alert was firing on in production — was
+ * eligible to be cancelled out from under them. See the
+ * ACTIVE_PRODUCTION_MARKERS docblock in lib/posts/recover-scheduled.ts.
  */
 export function buildAbandonedShellWhere(
   now: number,
@@ -83,6 +91,7 @@ export function buildAbandonedShellWhere(
     ultraScriptDroppedAt: null,
     script: null,
     referenceVideoId: null,
+    creativePhase: "NOT_STARTED",
   };
 }
 

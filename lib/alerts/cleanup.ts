@@ -19,8 +19,16 @@
  * `runAlertCleanup` is called by a daily node-cron tick (added in the
  * follow-up alerts-wiring PR). Returns counts so the heartbeat log
  * captures what was pruned.
+ *
+ * It also runs the staleness AUTO-RESOLVE sweep first (lib/alerts/auto-resolve.ts).
+ * The two belong on the same tick and in that order: auto-resolve closes open
+ * rows whose condition has demonstrably cleared, and the TTL prune below only
+ * ever deletes rows that are already resolved — so a row auto-resolved now
+ * simply starts its retention clock now, and becomes prunable a full TTL later.
+ * Running the prune first would just mean waiting a day for the same outcome.
  */
 import { prisma } from "@/lib/prisma";
+import { runStaleAlertAutoResolve } from "./auto-resolve";
 
 const TTL_DAYS_BY_SEVERITY: Record<string, number> = {
   INFO: 30,
@@ -35,9 +43,14 @@ export interface CleanupResult {
   deletedByTtl: number;
   deletedByCap: number;
   remaining: number;
+  /** Open rows closed by the staleness sweep (lib/alerts/auto-resolve.ts). */
+  autoResolvedStale: number;
 }
 
 export async function runAlertCleanup(now: Date = new Date()): Promise<CleanupResult> {
+  // Hygiene before retention — see the module header for the ordering rationale.
+  const { resolved: autoResolvedStale } = await runStaleAlertAutoResolve(now);
+
   let deletedByTtl = 0;
 
   // Per-severity TTL prune. ONLY resolved rows are deleted (codex HIGH #8).
@@ -76,5 +89,5 @@ export async function runAlertCleanup(now: Date = new Date()): Promise<CleanupRe
     }
   }
 
-  return { deletedByTtl, deletedByCap, remaining };
+  return { deletedByTtl, deletedByCap, remaining, autoResolvedStale };
 }

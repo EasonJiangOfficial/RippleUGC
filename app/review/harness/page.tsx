@@ -44,6 +44,10 @@ export default function HarnessIndex() {
       label: "Trending Now — empty state (no popular-creator posts in range)",
     },
     {
+      href: "/review/harness/alert-groups",
+      label: "Admin alert feed — grouped rows, drill-down, empty state",
+    },
+    {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
     },

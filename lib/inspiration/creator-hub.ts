@@ -83,6 +83,8 @@ export interface CreatorHubRow {
   autoActive: boolean;
   isPopular: boolean;
   excludedByAdmin: boolean;
+  /** Durable admin promotion — the only input that makes a creator popular. */
+  promotedByAdmin: boolean;
   maxVideoViews: number;
   videoCount: number;
   usedByCampaigns: number;
@@ -250,10 +252,10 @@ export function creatorTags(creator: CreatorHubRow): CreatorTag[] {
   if (creator.excludedByAdmin) {
     tags.push({
       key: "excluded",
-      label: "Excluded",
+      label: "Removed",
       tone: "danger",
       title:
-        "An admin removed this creator from the popular list. Auto-promotion will never put it back.",
+        "Removed from Popular Creators by an admin. It will never be suggested for review again — promoting it here is the only way back.",
     });
   }
 
@@ -262,7 +264,7 @@ export function creatorTags(creator: CreatorHubRow): CreatorTag[] {
       key: "popular",
       label: "Popular",
       tone: "warn",
-      title: "Surfaced in the Popular Creators section.",
+      title: "Shown in the Popular Creators section of the Inspiration page.",
     });
   }
 
@@ -329,4 +331,48 @@ export function refreshableIds(
     if (canRefreshCreator(row)) ids.push(row.id);
   }
   return ids;
+}
+
+// ─── Promotion (owner ask 2026-07-26) ───────────────────────────────────────
+
+/**
+ * Whether the per-row "Promote to Popular" control applies to this creator.
+ *
+ * Owner ask: "for all creators section in admin add but in the row of each
+ * creator to promote them to popular creator manually if I want". The control
+ * is hidden — not disabled — for rows that are ALREADY popular, since
+ * promoting them is a no-op and an inert button on a third of the list is
+ * noise on a screen the owner already called confusing.
+ *
+ * An `excludedByAdmin` row DOES get the control: promoting clears the
+ * exclusion server-side, which is exactly how an admin undoes a removal.
+ */
+export function canPromoteCreator(creator: {
+  isPopular: boolean;
+  promotedByAdmin: boolean;
+}): boolean {
+  return !creator.isPopular && !creator.promotedByAdmin;
+}
+
+/**
+ * Why promoting this creator would produce a dead card, or null when it
+ * wouldn't.
+ *
+ * A Creator Card renders the creator's scraped videos. A creator on a platform
+ * the worker has no scraper for (YouTube, Facebook — see `isScrapablePlatform`)
+ * that ALSO has zero videos today can never acquire any, so promoting it puts
+ * a permanently empty card on the public Inspiration page. The owner must not
+ * be able to create one of those by accident, so the UI confirms with this
+ * exact reason rather than silently accepting the click.
+ *
+ * Returns null (no warning) when the creator has videos — an unscrapable row
+ * with a back catalogue still renders a real card, it just never grows.
+ */
+export function promotionEmptyCardWarning(creator: {
+  platform: string;
+  videoCount: number;
+}): string | null {
+  if (isScrapablePlatform(creator.platform)) return null;
+  if (creator.videoCount > 0) return null;
+  return `${creator.platform} has no scraper yet and this creator has 0 videos, so its Creator Card would be permanently empty.`;
 }

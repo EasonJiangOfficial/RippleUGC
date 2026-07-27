@@ -2604,7 +2604,7 @@ if (roles.has("housekeeping")) cron.schedule("30 3 * * *", () => {
       await heartbeat(
         "alert-cleanup",
         "ok",
-        `Deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
+        `Auto-resolved ${result.autoResolvedStale} stale; deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
         Date.now() - start,
       );
     } catch (err) {
