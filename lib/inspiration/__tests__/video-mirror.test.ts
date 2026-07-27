@@ -26,6 +26,8 @@ import {
   isFinalMirrorAttempt,
   MIRROR_MAX_BYTES,
   MIRROR_FAILURE_COOLDOWN_MS,
+  TIKTOK_RESOLVE_ATTEMPTS,
+  TIKTOK_RESOLVE_RETRY_DELAY_MS,
   type VideoMirrorDb,
   type VideoMirrorResult,
 } from "@/lib/inspiration/video-mirror";
@@ -403,7 +405,15 @@ function tiktokDeps(overrides: {
           contentType: "video/mp4",
         }) as VideoMirrorResult),
   );
-  return { resolve, mirrorDirect, logger: silentLogger };
+  // The resolve retry loop (TIKTOK_RESOLVE_ATTEMPTS) sleeps between attempts in
+  // production. Injecting an instantly-resolving sleep keeps this suite fast
+  // while RECORDING the delays, so a test can assert the loop actually paced
+  // itself rather than hammering RapidAPI back-to-back.
+  const sleeps: number[] = [];
+  const sleep = vi.fn(async (ms: number) => {
+    sleeps.push(ms);
+  });
+  return { resolve, mirrorDirect, sleep, sleeps, logger: silentLogger };
 }
 
 describe("mirrorTikTokVideoToStorage", () => {
@@ -427,7 +437,16 @@ describe("mirrorTikTokVideoToStorage", () => {
     expect(res.status === "mirrored" && res.key).toBe(
       videoMirrorObjectKey("TREND_VIDEO", "vid-1", "video/mp4"),
     );
-    expect(d.resolve).toHaveBeenCalledWith(TIKTOK_PAGE_URL, "test-rapidapi-key");
+    // Third argument is the daily-budget TIER. A live/default mirror spends
+    // against "interactive"; warm-at-ingest passes "warm" instead (see
+    // lib/inspiration/warm-mirror.ts). Asserted here so the tier can never be
+    // silently dropped back to resolveTikTokPlayableUrl's own default, which
+    // is what made every mirror job invisible to the bulk reserve before.
+    expect(d.resolve).toHaveBeenCalledWith(
+      TIKTOK_PAGE_URL,
+      "test-rapidapi-key",
+      "interactive",
+    );
     expect(d.mirrorDirect).toHaveBeenCalledWith(
       "TREND_VIDEO",
       "vid-1",
@@ -446,6 +465,106 @@ describe("mirrorTikTokVideoToStorage", () => {
 
     expect(res).toMatchObject({ status: "failed", reason: "fetch-failed" });
     expect(d.mirrorDirect).not.toHaveBeenCalled();
+  });
+
+  // ── in-process resolve retry ──────────────────────────────────────────────
+  /**
+   * The in-process resolve retry — the fix for the single largest chunk of
+   * first-play latency.
+ *
+   * tiktok-api23's `/api/download/video` answers HTTP 204 with an empty body
+   * for most calls (measured 2026-07-26 across 15 production post urls / 49
+   * calls: ~24-31% per-call success, failures ~0.43 s, successes ~3.6 s) and
+   * those failures are close to INDEPENDENT between calls — a tight loop
+   * cleared a 204 on 4 of 4 urls within 2-4 calls. Before this loop, one 204
+   * failed the whole job and the user paid the queue's fixed backoff (then
+   * 10 s) with NOTHING running, for a retry worth exactly one more call.
+   *
+   * Two properties matter and both are asserted below: the loop must actually
+   * RETRY (or ~70% of first plays regress to a doomed job), and it must be
+   * BOUNDED — a retry loop that becomes a request storm would burn the daily
+   * RapidAPI budget on a single unmirrorable video.
+   */
+  it("retries a failed resolve and succeeds without ever reaching the queue's backoff", async () => {
+    let calls = 0;
+    const d = tiktokDeps({
+      resolve: async () => {
+        calls += 1;
+        // Fails twice, then answers — the exact shape measured in production.
+        return calls < 3 ? null : { url: RESOLVED_CDN_URL, contentType: "video/mp4" };
+      },
+    });
+
+    const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
+
+    expect(res).toMatchObject({ status: "mirrored" });
+    expect(d.resolve).toHaveBeenCalledTimes(3);
+    // Downloaded exactly once, from the url the successful attempt returned.
+    expect(d.mirrorDirect).toHaveBeenCalledTimes(1);
+    expect(d.mirrorDirect).toHaveBeenCalledWith("TREND_VIDEO", "vid-1", RESOLVED_CDN_URL);
+    // Paced between attempts, not hammered: one gap per retry, no trailing gap
+    // after the attempt that succeeded.
+    expect(d.sleeps).toEqual([
+      TIKTOK_RESOLVE_RETRY_DELAY_MS,
+      TIKTOK_RESOLVE_RETRY_DELAY_MS,
+    ]);
+  });
+
+  it("spends exactly TIKTOK_RESOLVE_ATTEMPTS calls before giving up — never a request storm", async () => {
+    const d = tiktokDeps({ resolve: async () => null });
+
+    const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
+
+    expect(res).toMatchObject({ status: "failed", reason: "fetch-failed" });
+    // The bound is the whole point: an unbounded loop against a 6,000/day
+    // RapidAPI budget would drain it on one video.
+    expect(d.resolve).toHaveBeenCalledTimes(TIKTOK_RESOLVE_ATTEMPTS);
+    // N attempts means N-1 gaps — never a sleep after the final failure, which
+    // would just delay the honest answer.
+    expect(d.sleeps).toHaveLength(TIKTOK_RESOLVE_ATTEMPTS - 1);
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
+  });
+
+  it("does not sleep at all when the first resolve succeeds", async () => {
+    const d = tiktokDeps();
+
+    const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
+
+    expect(res).toMatchObject({ status: "mirrored" });
+    expect(d.resolve).toHaveBeenCalledTimes(1);
+    // The ~31% of plays that resolve first try must pay NOTHING for the retry
+    // loop existing.
+    expect(d.sleep).not.toHaveBeenCalled();
+  });
+
+  it("reports how many attempts were spent, so the alert can tell bad luck from a dead endpoint", async () => {
+    const d = tiktokDeps({ resolve: async () => null });
+
+    const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
+
+    // Previously EVERY resolve failure collapsed to one opaque string, so the
+    // WORKER_JOB_FAILED alert could not distinguish a one-off 204 from an
+    // endpoint that is genuinely down for this post.
+    expect(res).toMatchObject({
+      status: "failed",
+      reason: "fetch-failed",
+      detail: `rapidapi download-endpoint resolve failed after ${TIKTOK_RESOLVE_ATTEMPTS} attempts`,
+    });
+  });
+
+  it("does not retry the BYTE download — only the resolve", async () => {
+    // A download failure is a different failure with a different fix (the
+    // queue's own attempt), and re-downloading megabytes in-process is exactly
+    // the bandwidth waste the retry budget is not for.
+    const d = tiktokDeps({
+      mirrorDirect: async () => ({ status: "failed", reason: "upstream-error", detail: "503" }),
+    });
+
+    const res = await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
+
+    expect(res).toEqual({ status: "failed", reason: "upstream-error", detail: "503" });
+    expect(d.resolve).toHaveBeenCalledTimes(1);
+    expect(d.mirrorDirect).toHaveBeenCalledTimes(1);
   });
 
   it("never calls resolve or mirrorDirect when RAPIDAPI_KEY is not configured", async () => {
@@ -484,13 +603,26 @@ describe("mirrorTikTokVideoToStorage", () => {
   });
 
   it("never falls back to a second engine — there is no fallback to fall back to", async () => {
-    // The whole point of the owner ruling: a RapidAPI failure is the end of
-    // the road, not a signal to try something else. There is nothing in
+    // The whole point of the owner ruling (PR #78): a RapidAPI failure is the
+    // end of the road, not a signal to try something else. There is nothing in
     // MirrorTikTokVideoDeps a caller could even inject as a second engine.
+    //
+    // This used to be asserted as `resolve` being called exactly once, which
+    // was only ever a PROXY for "nothing else was tried" — true when a single
+    // resolve was all the function did. The in-process retry loop now makes
+    // several resolve calls, so the ruling is asserted DIRECTLY instead, and
+    // more strictly than before: every attempt goes to the SAME RapidAPI
+    // resolve with the SAME page url, and no bytes are ever fetched.
     const d = tiktokDeps({ resolve: async () => null });
     await mirrorTikTokVideoToStorage("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL, d);
 
-    expect(d.resolve).toHaveBeenCalledTimes(1);
+    expect(d.resolve.mock.calls.length).toBeGreaterThan(0);
+    for (const call of d.resolve.mock.calls) {
+      expect(call).toEqual([TIKTOK_PAGE_URL, "test-rapidapi-key", "interactive"]);
+    }
+    // No second engine, and specifically no attempt to fetch the PAGE url as
+    // if it were media — the failure mode PR #78's deletion was guarding.
+    expect(d.mirrorDirect).not.toHaveBeenCalled();
   });
 });
 
@@ -627,7 +759,13 @@ describe("runVideoMirrorJob — strategy dispatch", () => {
       d,
     );
 
-    expect(d.mirrorTikTok).toHaveBeenCalledWith("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL);
+    // Fourth argument is the budget tier, defaulted from the job payload.
+    expect(d.mirrorTikTok).toHaveBeenCalledWith(
+      "TREND_VIDEO",
+      "vid-1",
+      TIKTOK_PAGE_URL,
+      "interactive",
+    );
     expect(d.mirrorDirect).not.toHaveBeenCalled();
     expect(out).toEqual({ status: "mirrored", key: MIRRORED.key, bytes: 1024 });
   });

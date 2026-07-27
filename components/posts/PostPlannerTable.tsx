@@ -155,6 +155,8 @@ import {
 } from "@/lib/planner/ultra-script";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { VideoThumbnail } from "./VideoThumbnail";
+import { ReviewLinkShare } from "./ReviewLinkShare";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 
 export interface PostPlannerTableProps {
   onRowClick: (
@@ -235,6 +237,16 @@ interface ApiPost {
   /** Fallback source for the format context's "why this works" line when the
    *  format's own description is blank (lib/planner/format-context.ts). */
   script?: string | null;
+  /**
+   * Server-derived brand review link (owner ruling 2026-07-26: "the link
+   * itself should be just on all posts, on all Ripple rows if a Creator has a
+   * video attached to the row").
+   *
+   * Derived by `GET /api/posts` via `lib/review-link/surface.ts` — NEVER the
+   * raw token, and `null` both when the row is ineligible (no video, kill
+   * switch) and when the planner is being read under "View as".
+   */
+  reviewLink?: ReviewLinkSurface | null;
 }
 
 function PlatformGlyph({ platform }: { platform: string }) {
@@ -2388,6 +2400,10 @@ function Row({
   // Ultra viral-script P3 — "why this works" format context. Null (renders
   // nothing) for every row with no trendingFormatId, matching today exactly.
   const formatContext = !isPlaceholder ? formatContextFor(post) : null;
+  // Brand review link. Placeholder rows are synthetic (no ScheduledPost, so no
+  // video and no token); everything else is the server's decision verbatim —
+  // this component never decides eligibility, and it never sees a raw token.
+  const reviewLink = !isPlaceholder ? (post.reviewLink ?? null) : null;
   // FIX 2 — X icon visibility delegated to the pure decision helper so
   // the rule stays consistent with handleRowDeleteRequest's branching.
   const showDelete =
@@ -2549,6 +2565,27 @@ function Row({
             <Sparkles className="w-3 h-3" aria-hidden="true" />
             {formatContext.name}
           </span>
+        )}
+        {/* Brand review link — the owner's "link on all Ripple rows with a
+            video, with a hover copy button". Renders nothing at all unless the
+            server said this row is eligible AND has a token. The copy button
+            inside reveals on THIS row's `group` hover (and on keyboard focus);
+            the "Review link" label itself is always visible, because it is
+            also the creator's only signal that a live public URL exists for
+            their video. */}
+        {reviewLink && (
+          <ReviewLinkShare
+            link={reviewLink}
+            variant="row"
+            // The row's own post id, which is what makes the affordance
+            // PERMANENT rather than a 7-day pulse: a link whose TTL lapsed is
+            // re-minted by the copy click (POST /api/posts/[id]/review-link).
+            // Safe here because this table only ever renders the signed-in
+            // creator's OWN rows — under "View as" the list ships
+            // `reviewLink: null`, so nothing is rendered at all.
+            postId={post.id}
+            className="mt-0.5 max-w-full"
+          />
         )}
       </div>
 

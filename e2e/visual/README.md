@@ -42,6 +42,11 @@ production credentials.
      classes under test are copied, driven by props instead of fetch/state.
      Every copy's header comment names its source file, branch, and the exact
      SHA it was copied from.
+  3. **Real import + stubbed transport** (`InlineVideoPlayerStates.tsx`) — the
+     preferred option whenever it is reachable, because it CANNOT drift. The
+     real component is imported and rendered; only `window.fetch` is stubbed,
+     during the wrapper's render body so the stub is in place before the child
+     fires its mount-time probe. Reach for this before writing a recreation.
 - **These copies are snapshots, not imports.** The source branches
   (`feat/popular-creator-manual-promote`, `fix/inspiration-picker-tabs`,
   `feat/pay-flat-rate-and-freeze-default`) had not merged to `origin/main`
@@ -53,7 +58,8 @@ production credentials.
 ## Running it
 
 ```bash
-npx tsx e2e/visual/capture.ts
+npx tsx e2e/visual/capture.ts             # every surface
+npx tsx e2e/visual/capture.ts alert-groups  # just one (or several) by slug
 ```
 
 This starts its own `next dev` on port 4173 (won't collide with a dev server
@@ -64,7 +70,13 @@ to `e2e/visual/screenshots/*.png` (gitignored — regenerate, don't commit
 images) for every `(surface, viewport, theme)` combination:
 
 - Surfaces: `popular-creator-panel`, `pay-flat-rate`, `inspiration-picker-tabs`
-  (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case).
+  (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case),
+  `inline-video-player` (preparing / failed / unsupported shells), the anonymous
+  review page in six states (`review-pending`, `review-already-published`,
+  `review-approved`, `review-changes-requested`, `review-revoked`,
+  `review-expired`, plus `review-after-deny` which drives the REAL Deny button),
+  the share affordance (`review-link-share`, `-hover`, `-copied`), and
+  `alert-groups` (grouped admin alert feed: collapsed, drilled-in, empty).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).
@@ -84,6 +96,13 @@ judge (spacing, contrast, truncation, wrapping, dark/light parity).
    any existing harness page.
 4. Add it to the `SURFACES` array in `e2e/visual/capture.ts` and to the index
    at `app/review/harness/page.tsx`.
+
+A surface may also declare `action` (a Playwright callback driven before the
+screenshot) and `viewports` (skip viewports where the state cannot exist). Use
+`action` for states that only exist as a RESULT of interaction — a hover-revealed
+control, a "Copied" confirmation, the screen after Approve/Deny. Driving the real
+control proves the interaction produces the state; hand-feeding a different
+fixture only proves the fixture renders.
 
 ## What this is NOT
 

@@ -30,7 +30,12 @@
  * bumped forward by a later, unrelated failure of the same account.
  */
 import { prisma } from "@/lib/prisma";
-import { isHardCredentialFailureMessage } from "@/lib/posts/session-invalidated";
+import {
+  isHardCredentialFailureMessage,
+  isNeverGrantedPagePermissionMessage,
+  isTikTokRefreshTokenDeadMessage,
+  isSessionInvalidatedMessage,
+} from "@/lib/posts/session-invalidated";
 
 /**
  * Stamp `needsReauthAt = now()` on `connectedAccountId` when `failureText`
@@ -72,4 +77,69 @@ export async function clearNeedsReauth(
     where: { id: connectedAccountId, needsReauthAt: { not: null } },
     data: { needsReauthAt: null },
   });
+}
+
+const REAUTH_PLATFORM_LABELS: Record<string, string> = {
+  FACEBOOK: "Facebook",
+  INSTAGRAM: "Instagram",
+  TIKTOK: "TikTok",
+  YOUTUBE: "YouTube",
+};
+
+/**
+ * Build the actionable "reconnect" message for `retryPublishTarget`'s
+ * terminal precheck (an account already flagged `needsReauthAt`, whose next
+ * retry can only fail the exact same way). Names the SPECIFIC failure class
+ * via the existing per-class matchers in session-invalidated.ts — a "Reconnect
+ * Facebook — Ripple needs page permissions" style message — instead of a
+ * generic "reconnect" nudge, when a recent hard-failure message is available
+ * to classify. Falls back to a generic-but-still-actionable message when none
+ * is (e.g. the flag was set from an older post whose PostLog isn't in scope).
+ *
+ * `recentFailureText` should be the most recent hard-credential-shaped ERROR
+ * PostLog message observed for this target/account, if any — callers decide
+ * how far back to look.
+ */
+/**
+ * The label an expired-token account row should show — shared by
+ * app/accounts/page.tsx and app/campaigns/[id]/page.tsx so the two surfaces
+ * never disagree about the same account. PR #1113 taught the accounts page
+ * to distinguish these two classes but only reached that ONE page (the
+ * campaign detail page's connected-account cards were out of its owned
+ * paths and kept showing a generic, occasionally-misleading "Expired" for
+ * both classes until this fix).
+ *
+ * POST_FOR_ME: PFM auto-refreshes the underlying OAuth token transparently,
+ * so a flagged PFM row (tokenExpired driven by needsReauthAt — health-sweep
+ * #40) is NEVER an actual token expiry — it's a dead refresh token, revoked
+ * permission, or invalidated session. "Token Expired" would be misleading
+ * (and gives the creator no explanation of what to do); name the actual
+ * state instead.
+ * Direct-provider accounts (META_DIRECT/TIKTOK_DIRECT/YOUTUBE_DIRECT): the
+ * flag reflects a real `tokenExpiresAt`-based expiry (see
+ * app/api/accounts/route.ts / app/api/campaigns/[id]/route.ts), so the
+ * literal label is accurate.
+ */
+export function reconnectBadgeLabel(provider: string): string {
+  return provider === "POST_FOR_ME" ? "Needs Reconnect" : "Token Expired";
+}
+
+export function reauthActionMessage(
+  platform: string,
+  username: string,
+  recentFailureText?: string | null,
+): string {
+  const label = REAUTH_PLATFORM_LABELS[platform.toUpperCase()] ?? platform;
+  if (recentFailureText) {
+    if (isNeverGrantedPagePermissionMessage(recentFailureText)) {
+      return `Reconnect ${label} — Ripple needs a Page permission @${username} didn't grant last time. Reconnect and approve every requested permission.`;
+    }
+    if (isTikTokRefreshTokenDeadMessage(recentFailureText)) {
+      return `Reconnect TikTok — @${username}'s access expired and can't auto-refresh. Reconnect the account to keep posting.`;
+    }
+    if (isSessionInvalidatedMessage(recentFailureText)) {
+      return `Reconnect ${label} — @${username}'s session was invalidated. Reconnect the account to keep posting.`;
+    }
+  }
+  return `Reconnect ${label} — @${username} needs to be reconnected before Ripple can publish to it again.`;
 }

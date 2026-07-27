@@ -8,13 +8,14 @@
  * forever via `deriveAutoIsPopular` never writing `isPopular` for it — but
  * once `isPopular` became a DERIVED column applied to every `source` (not
  * just PLATFORM rows), a `ref:` stub carrying one real high-view video
- * auto-promoted itself. `deriveAutoIsPopular`'s rung-0 structural guard
- * (lib/inspiration/popular-view-threshold.ts) stops that going forward and
- * `listPopularCreators`'s exclusion filter hides the 33 already-live rows
- * immediately — but the underlying `PublicCreator` rows and their possibly
- * duplicate video content are still sitting in the DB. This module is the
- * PURE decision logic for cleaning that up; `scripts/repair-ref-placeholder-
- * creators.ts` does the actual Prisma I/O around it.
+ * auto-promoted itself. Killing view-based promotion outright
+ * (`deriveAutoIsPopular` now reads `promotedByAdmin` alone) stops that going
+ * forward, and `listPopularCreators`'s exclusion filter hides the 33
+ * already-live rows immediately — but the underlying `PublicCreator` rows and
+ * their possibly duplicate video content are still sitting in the DB. This
+ * module is the PURE decision logic for cleaning that up;
+ * `scripts/repair-ref-placeholder-creators.ts` does the actual Prisma I/O
+ * around it.
  *
  * A 2026-07-26 read-only production probe found 44 `ref:` stub rows (38
  * INSTAGRAM, 6 TIKTOK), each with exactly one video, all `source: ADMIN`,
@@ -51,8 +52,9 @@
  *
  *   DEMOTE (no twin) — set `isPopular: false` ONLY. Never `excludedByAdmin`
  *   (that column means "an admin removed this"; stamping it here would be a
- *   semantic lie — the rung-0 structural guard in `deriveAutoIsPopular`
- *   already keeps a `ref:` row un-promotable forever, admin stamp or not).
+ *   semantic lie — and it is unnecessary, since nothing can re-promote the row
+ *   without an admin clicking, and `listPopularCreators` filters `ref:`
+ *   handles off the public page even if one did).
  *   Never `promotedByAdmin`, `popularNicheId`, or any video row. All content
  *   is preserved; only the popularity flag changes. Emitted ONLY when the
  *   stub is CURRENTLY `isPopular: true` — a stub already demoted (or one that

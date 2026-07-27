@@ -8,9 +8,10 @@
  * handle could be recovered from the scrape. Until 2026-07-26 the CREATE
  * path always isolated the video under this synthetic, namespaced creator —
  * even when the real handle was recoverable — specifically to keep a pasted
- * video off the popular-creators / trending pages; that isolation is now
- * achieved structurally (see `deriveAutoIsPopular`'s rung 0), so
- * `resolvePublicCreatorVideoFromUrl` prefers the video's REAL author handle
+ * video off the popular-creators / trending pages. That blanket isolation is
+ * no longer needed now that only an explicit admin promotion can make any row
+ * popular, so `resolvePublicCreatorVideoFromUrl` prefers the video's REAL
+ * author handle
  * whenever one is recoverable and only falls back to this synthetic shape
  * for the residual unresolved case. See that module's "Pollution guard
  * (codex HIGH-1)" doc comment for the full rationale.

@@ -91,8 +91,12 @@ export default function InviteCodeLandingPage({
         return;
       }
       toast.success(data.message ?? `Joined ${invite?.brand.brandName ?? "the brand"}!`);
+      // A COMMUNITY-org invite reports redirectTo=/community-view/{id} — the
+      // surface the invite link actually pointed the creator at — so honor it
+      // before falling back to the generic campaign detail.
       router.push(
-        data.campaign?.id ? `/campaigns/${data.campaign.id}` : "/campaigns",
+        data.redirectTo ??
+          (data.campaign?.id ? `/campaigns/${data.campaign.id}` : "/campaigns"),
       );
     } catch {
       toast.error("Could not join campaign");

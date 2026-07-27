@@ -9,8 +9,11 @@
  * 500 ("Couldn't join"). This suite pins the recovery: on P2002 from THAT
  * create only, re-run the same existing-replica lookup the alreadyLinked
  * branch uses and hand back its row with alreadyLinked ("linked") semantics —
- * no second create, no re-run of the winner's membership/inspiration/niche
- * side effects (those already ran on the winning call).
+ * no second create, no re-run of the winner's inspiration/niche side effects
+ * (those already ran on the winning call). The BrandMembership upsert DOES
+ * re-run on the loser path (PR #1120 repair): it is idempotent by design, and
+ * a brand-linked master's redirect (e.g. /community-view/{brandId}) 404s for
+ * a non-member, so the loser must still end up a member.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
@@ -141,10 +144,17 @@ describe("joinBrandCampaign — graceful concurrent first-join (F2)", () => {
     }
     // The loser must not retry the create — the winner's row is authoritative.
     expect(campaignCreateMock).toHaveBeenCalledTimes(1);
-    // The winner's own call already ran these — the loser must NOT duplicate
-    // them (would race the still-in-flight winner and double-run best-effort
-    // side effects for the same creator/campaign).
-    expect(brandMembershipUpsertMock).not.toHaveBeenCalled();
+    // BrandMembership is idempotent by design, so the loser re-running it is
+    // safe and required — it's what makes the loser an actual member (PR
+    // #1120 repair: a brand-scoped redirect otherwise 404s a non-member).
+    expect(brandMembershipUpsertMock).toHaveBeenCalledTimes(1);
+    expect(brandMembershipUpsertMock).toHaveBeenCalledWith({
+      where: { brandId_creatorId: { brandId: BRAND_ID, creatorId: CREATOR } },
+      create: { brandId: BRAND_ID, creatorId: CREATOR },
+      update: {},
+    });
+    // The winner's own call already ran these best-effort side effects — the
+    // loser must NOT duplicate them (would race the still-in-flight winner).
     expect(autoAddInspirationMock).not.toHaveBeenCalled();
     expect(stampNicheMock).not.toHaveBeenCalled();
   });

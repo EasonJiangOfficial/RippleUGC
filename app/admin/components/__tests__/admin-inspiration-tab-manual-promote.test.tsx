@@ -1,22 +1,31 @@
 // @vitest-environment jsdom
 /**
- * Admin → Inspiration → Popular Creators — the manual promote/demote control
- * (owner ask 2026-07-26: "Also allow me to just promote someone to popular
- * creator. I just add a button there that overrides the 10k requirement").
+ * Admin → Inspiration → Popular Creators — the promote / demote / remove
+ * controls.
+ *
+ * REWRITTEN 2026-07-26 (owner's second ruling that day). This suite used to
+ * pin a FOUR-state chip vocabulary built around automatic promotion —
+ * "Auto-qualified", "Below bar", "Manual", "Excluded" — plus a "Clear
+ * override" button that handed a row back to the >=10k view rule. The owner
+ * deleted view-based auto-promotion ("dont auto put creators with over 10k
+ * views per vid as a popular creator") and asked for a demote that is NOT a
+ * removal ("right now theres an option to just remove them but I want that as
+ * an option aswell"). So:
+ *
+ *   "Auto-qualified" / "Below bar" -> "Popular" / "Not popular"
+ *   "Manual"                       -> "Popular" (there is no other way to be)
+ *   "Excluded"                     -> "Removed"
+ *   "Clear override" (AUTO)        -> "Demote" (DEMOTE)
+ *
+ * Every assertion below is the successor of one of those, not a relaxation —
+ * in particular "an over-the-bar popular creator reads 'Auto-qualified'" is
+ * now "an over-the-bar creator that nobody promoted reads 'Not popular'",
+ * which is a STRICTER statement about the same fixture.
  *
  * The admin panel is behind auth and is NOT reachable from a local dev server
- * (AppLayout redirects to /login client-side), so this component test is the
- * only rendered verification these states get. It deliberately asserts on what
- * an admin would actually SEE and click:
- *
- *   - the four popularity states render as four distinguishable chips
- *     (auto-qualified / manual / excluded / below bar)
- *   - a below-bar creator offers "Promote", and clicking it POSTs
- *     { override: "PROMOTE" } and re-renders as "Manual"
- *   - an override in force offers "Clear override"; a row already on the
- *     threshold does not
- *   - a popular creator offers "Remove", a non-popular one does not
- *   - the top-views figure the bar is judged against is on screen
+ * (AppLayout redirects to /login client-side), so this component test plus the
+ * `/review/harness/*` screenshots are the rendered verification these states
+ * get. It deliberately asserts on what an admin would actually SEE and click.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
@@ -52,11 +61,13 @@ function creator(overrides: Partial<Record<string, unknown>> = {}) {
     derivedNicheId: null,
     derivedCampaignId: null,
     derivedCampaignName: null,
+    derivedCampaignKind: null,
     popularRank: 0,
     videoCount: 40,
     lastScrapedAt: null,
     scrapeError: null,
     source: "ADMIN",
+    autoActive: true,
     excludedByAdmin: false,
     promotedByAdmin: false,
     maxVideoViews: 1_989,
@@ -80,7 +91,7 @@ function renderTab() {
 
 async function openPopularCreatorsTab() {
   fireEvent.click(screen.getByRole("button", { name: /Popular Creators/i }));
-  // "Popular only" defaults to ON, and most fixtures here are deliberately
+  // "Popular only" defaults to ON, and several fixtures here are deliberately
   // NOT popular (a Promote button only exists on those), so the filter has to
   // come off BEFORE waiting for the row — otherwise the wait races against a
   // row the filter is hiding on purpose.
@@ -111,6 +122,9 @@ beforeEach(() => {
       if (url === "/api/admin/campaigns") {
         return jsonResponse({ masters: [] });
       }
+      if (url.startsWith("/api/admin/inspiration/popular-review")) {
+        return jsonResponse({ count: 0, truncated: false, candidates: [] });
+      }
       if (url.startsWith("/api/admin/inspiration/popular")) {
         if (init?.method === "POST") {
           overridePosts.push(JSON.parse(init.body as string));
@@ -137,48 +151,66 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("AdminInspirationTab — popularity state is visible", () => {
-  it("a below-the-bar creator reads 'Below bar' and shows its top-view count", async () => {
+describe("AdminInspirationTab — curation state is visible", () => {
+  it("a creator nobody promoted reads 'Not popular' and shows its top-view count", async () => {
     creatorsPayload = [creator({ isPopular: false, maxVideoViews: 1_989 })];
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).getByText("Below bar")).toBeInTheDocument();
+    expect(within(row()).getByText("Not popular")).toBeInTheDocument();
     expect(within(row()).getByText(/1,989 top views/)).toBeInTheDocument();
   });
 
-  it("an over-the-bar popular creator reads 'Auto-qualified'", async () => {
-    creatorsPayload = [creator({ isPopular: true, maxVideoViews: 42_195 })];
+  // The successor to "an over-the-bar popular creator reads 'Auto-qualified'".
+  // Same fixture shape, opposite meaning: being over the bar is no longer a
+  // reason to be popular, so the chip must not imply it is.
+  it("an over-the-bar creator that nobody promoted still reads 'Not popular'", async () => {
+    creatorsPayload = [creator({ isPopular: false, maxVideoViews: 42_195 })];
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).getByText("Auto-qualified")).toBeInTheDocument();
+    expect(within(row()).getByText("Not popular")).toBeInTheDocument();
+    expect(within(row()).queryByText("Popular")).toBeNull();
   });
 
-  it("a manually-promoted creator reads 'Manual', not 'Auto-qualified'", async () => {
+  it("a promoted creator reads 'Popular'", async () => {
     creatorsPayload = [
       creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 12 }),
     ];
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).getByText("Manual")).toBeInTheDocument();
-    expect(within(row()).queryByText("Auto-qualified")).toBeNull();
+    expect(within(row()).getByText("Popular")).toBeInTheDocument();
   });
 
-  it("an admin-excluded creator reads 'Excluded' even though it is over the bar", async () => {
+  it("a removed creator reads 'Removed' even though it is far over the bar", async () => {
     creatorsPayload = [
       creator({ isPopular: false, excludedByAdmin: true, maxVideoViews: 999_999 }),
     ];
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).getByText("Excluded")).toBeInTheDocument();
+    expect(within(row()).getByText("Removed")).toBeInTheDocument();
+  });
+
+  it("a promoted but disconnected connected-account row reads 'Paused'", async () => {
+    creatorsPayload = [
+      creator({
+        source: "PLATFORM",
+        autoActive: false,
+        promotedByAdmin: true,
+        isPopular: false,
+      }),
+    ];
+    renderTab();
+    await openPopularCreatorsTab();
+
+    expect(within(row()).getByText("Paused")).toBeInTheDocument();
   });
 });
 
-describe("AdminInspirationTab — manual promote", () => {
-  it("offers Promote on a below-bar creator and POSTs the PROMOTE override", async () => {
+describe("AdminInspirationTab — promote", () => {
+  it("offers Promote on a non-popular creator and POSTs the PROMOTE override", async () => {
     creatorsPayload = [creator({ isPopular: false, maxVideoViews: 1_989 })];
     overrideResponse = {
       id: "creator-1",
@@ -198,11 +230,11 @@ describe("AdminInspirationTab — manual promote", () => {
     });
     // And the row re-renders from the SERVER's resolved state.
     await waitFor(() => {
-      expect(within(row()).getByText("Manual")).toBeInTheDocument();
+      expect(within(row()).getByText("Popular")).toBeInTheDocument();
     });
   });
 
-  it("promoting sends no niche — the manual control is not gated on one", async () => {
+  it("promoting sends no niche — the control is not gated on one", async () => {
     creatorsPayload = [creator({ isPopular: false, popularNicheId: null })];
     overrideResponse = {
       id: "creator-1",
@@ -219,16 +251,7 @@ describe("AdminInspirationTab — manual promote", () => {
     expect(overridePosts[0]).not.toHaveProperty("popularNicheId");
   });
 
-  it("a creator that is already popular offers Remove, not Promote", async () => {
-    creatorsPayload = [creator({ isPopular: true, maxVideoViews: 42_195 })];
-    renderTab();
-    await openPopularCreatorsTab();
-
-    expect(within(row()).queryByRole("button", { name: /^Promote$/i })).toBeNull();
-    expect(within(row()).getByRole("button", { name: /Remove/i })).toBeInTheDocument();
-  });
-
-  it("an excluded creator can still be promoted (the button clears the exclusion)", async () => {
+  it("a removed creator can still be promoted (the button clears the removal)", async () => {
     creatorsPayload = [
       creator({ isPopular: false, excludedByAdmin: true, maxVideoViews: 50_000 }),
     ];
@@ -244,36 +267,39 @@ describe("AdminInspirationTab — manual promote", () => {
     fireEvent.click(within(row()).getByRole("button", { name: /Promote/i }));
 
     await waitFor(() => {
-      expect(within(row()).getByText("Manual")).toBeInTheDocument();
+      expect(within(row()).getByText("Popular")).toBeInTheDocument();
     });
   });
 });
 
-describe("AdminInspirationTab — hand back to auto", () => {
-  // The provenance chip reads "Connected" (not "Auto") specifically so it
-  // cannot be confused with the "Auto-qualified" state chip or this button.
-  it("a connected-account row shows the Connected provenance chip alongside its state", async () => {
+describe("AdminInspirationTab — Demote and Remove are distinct", () => {
+  it("a popular creator offers BOTH Demote and Remove, and no Promote", async () => {
     creatorsPayload = [
-      creator({ source: "PLATFORM", isPopular: true, maxVideoViews: 25_000 }),
+      creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 42_195 }),
     ];
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).getByText("Connected")).toBeInTheDocument();
-    expect(within(row()).getByText("Auto-qualified")).toBeInTheDocument();
+    expect(
+      within(row()).getByRole("button", { name: /^Demote$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(row()).getByRole("button", { name: /^Remove$/i }),
+    ).toBeInTheDocument();
+    expect(within(row()).queryByRole("button", { name: /^Promote$/i })).toBeNull();
   });
 
-  it("an externally-curated (ADMIN) row shows NO provenance chip", async () => {
-    creatorsPayload = [
-      creator({ source: "ADMIN", isPopular: true, maxVideoViews: 42_195 }),
-    ];
+  it("a non-popular creator offers neither Demote nor Remove", async () => {
+    creatorsPayload = [creator({ isPopular: false })];
     renderTab();
     await openPopularCreatorsTab();
 
-    expect(within(row()).queryByText("Connected")).toBeNull();
+    expect(within(row()).queryByRole("button", { name: /^Demote$/i })).toBeNull();
+    expect(within(row()).queryByRole("button", { name: /^Remove$/i })).toBeNull();
   });
 
-  it("offers Clear override while an override is in force and POSTs the AUTO override", async () => {
+  // The successor to "offers Clear override ... and POSTs the AUTO override".
+  it("Demote POSTs DEMOTE (not EXCLUDE) and re-renders as 'Not popular'", async () => {
     creatorsPayload = [
       creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 12 }),
     ];
@@ -286,51 +312,149 @@ describe("AdminInspirationTab — hand back to auto", () => {
     renderTab();
     await openPopularCreatorsTab();
 
-    fireEvent.click(within(row()).getByRole("button", { name: /Clear override/i }));
+    fireEvent.click(within(row()).getByRole("button", { name: /^Demote$/i }));
 
     await waitFor(() => {
       expect(overridePosts).toEqual([
-        { creatorId: "creator-1", override: "AUTO" },
+        { creatorId: "creator-1", override: "DEMOTE" },
       ]);
     });
-    // 12 views → the threshold demotes it, and the chip says so.
+    // NOT "Removed" — that is the whole distinction the owner asked for.
     await waitFor(() => {
-      expect(within(row()).getByText("Below bar")).toBeInTheDocument();
+      expect(within(row()).getByText("Not popular")).toBeInTheDocument();
     });
+    expect(within(row()).queryByText("Removed")).toBeNull();
   });
 
-  it("does NOT offer Clear override when no override is in force", async () => {
+  it("a demoted creator immediately offers Promote again", async () => {
     creatorsPayload = [
-      creator({
-        isPopular: true,
-        promotedByAdmin: false,
-        excludedByAdmin: false,
-        maxVideoViews: 42_195,
-      }),
-    ];
-    renderTab();
-    await openPopularCreatorsTab();
-
-    expect(within(row()).queryByRole("button", { name: /Clear override/i })).toBeNull();
-  });
-
-  it("offers Clear override on an excluded creator so the exclusion can be lifted", async () => {
-    creatorsPayload = [
-      creator({ isPopular: false, excludedByAdmin: true, maxVideoViews: 50_000 }),
+      creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 12 }),
     ];
     overrideResponse = {
       id: "creator-1",
-      isPopular: true,
+      isPopular: false,
       promotedByAdmin: false,
       excludedByAdmin: false,
     };
     renderTab();
     await openPopularCreatorsTab();
 
-    fireEvent.click(within(row()).getByRole("button", { name: /Clear override/i }));
+    fireEvent.click(within(row()).getByRole("button", { name: /^Demote$/i }));
 
     await waitFor(() => {
-      expect(within(row()).getByText("Auto-qualified")).toBeInTheDocument();
+      expect(
+        within(row()).getByRole("button", { name: /^Promote$/i }),
+      ).toBeInTheDocument();
     });
+  });
+
+  it("Remove confirms first and then re-renders as 'Removed'", async () => {
+    creatorsPayload = [
+      creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 42_195 }),
+    ];
+    // Typed parameter, not `vi.fn(() => true)`: without it TypeScript infers
+    // the call tuple as `[]` and `mock.calls[0][0]` is a compile error.
+    const confirmSpy = vi.fn((_message?: string) => true);
+    vi.stubGlobal("confirm", confirmSpy);
+    renderTab();
+    await openPopularCreatorsTab();
+
+    fireEvent.click(within(row()).getByRole("button", { name: /^Remove$/i }));
+
+    await waitFor(() => {
+      expect(within(row()).getByText("Removed")).toBeInTheDocument();
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    // The confirm has to explain the difference, since that confusion is why
+    // Demote exists at all.
+    expect(String(confirmSpy.mock.calls[0][0])).toMatch(/Demote/);
+  });
+
+  it("cancelling the Remove confirm changes nothing", async () => {
+    creatorsPayload = [
+      creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 42_195 }),
+    ];
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    renderTab();
+    await openPopularCreatorsTab();
+
+    fireEvent.click(within(row()).getByRole("button", { name: /^Remove$/i }));
+
+    await waitFor(() => {
+      expect(within(row()).getByText("Popular")).toBeInTheDocument();
+    });
+  });
+
+  it("the panel explains Demote vs Remove in words, not just hover text", async () => {
+    creatorsPayload = [creator({ isPopular: true, promotedByAdmin: true })];
+    renderTab();
+    await openPopularCreatorsTab();
+
+    expect(
+      screen.getByText(/keeps them in your library/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/never appear in/i)).toBeInTheDocument();
+  });
+});
+
+describe("AdminInspirationTab — provenance vs community tag", () => {
+  it("a connected-account row shows the Connected provenance chip alongside its state", async () => {
+    creatorsPayload = [
+      creator({
+        source: "PLATFORM",
+        isPopular: true,
+        promotedByAdmin: true,
+        maxVideoViews: 25_000,
+      }),
+    ];
+    renderTab();
+    await openPopularCreatorsTab();
+
+    expect(within(row()).getByText("Connected")).toBeInTheDocument();
+    expect(within(row()).getByText("Popular")).toBeInTheDocument();
+  });
+
+  it("an externally-curated (ADMIN) row shows NO provenance chip", async () => {
+    creatorsPayload = [
+      creator({ source: "ADMIN", isPopular: true, maxVideoViews: 42_195 }),
+    ];
+    renderTab();
+    await openPopularCreatorsTab();
+
+    expect(within(row()).queryByText("Connected")).toBeNull();
+  });
+
+  // The owner read this tag as a campaign assignment and it is neither a
+  // campaign nor an assignment. The word "Community" has to be on screen.
+  it("labels a community programme tag as a Community, not a campaign", async () => {
+    creatorsPayload = [
+      creator({
+        isPopular: true,
+        promotedByAdmin: true,
+        derivedCampaignName: "Creator Catalyst UGC Program",
+        derivedCampaignKind: "COMMUNITY",
+      }),
+    ];
+    renderTab();
+    await openPopularCreatorsTab();
+
+    expect(
+      within(row()).getByText(/Community:\s*Creator Catalyst UGC Program/),
+    ).toBeInTheDocument();
+  });
+
+  it("labels a real campaign tag as a Campaign", async () => {
+    creatorsPayload = [
+      creator({
+        isPopular: true,
+        promotedByAdmin: true,
+        derivedCampaignName: "Phrasly",
+        derivedCampaignKind: "CAMPAIGN",
+      }),
+    ];
+    renderTab();
+    await openPopularCreatorsTab();
+
+    expect(within(row()).getByText(/Campaign:\s*Phrasly/)).toBeInTheDocument();
   });
 });

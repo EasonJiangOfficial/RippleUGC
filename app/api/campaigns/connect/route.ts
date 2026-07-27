@@ -16,6 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { joinBrandCampaign } from "@/lib/campaign/join-campaign";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { toNumOrNull } from "@/lib/money";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 const schema = z.object({
   inviteCode: z.string().min(1),
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
       id: true,
       name: true,
       brandId: true,
-      brand: { select: { id: true, brandName: true } },
+      brand: { select: { id: true, brandName: true, orgType: true } },
     },
   });
   if (!campaign || !campaign.brandId) {
@@ -116,16 +117,28 @@ export async function POST(req: NextRequest) {
     cpmRate: toNumOrNull(result.campaign.cpmRate),
   };
 
+  // A COMMUNITY-org join lands the creator on the community's own
+  // CREATOR-FACING member view (leaderboard/courses/roadmap — no
+  // money/posting), not the generic campaign detail: that's the surface the
+  // invite link/code actually pointed them at. A regular UGC-program brand
+  // keeps the existing /campaigns/{id} destination.
+  const redirectTo =
+    campaign.brand?.orgType === COMMUNITY_ORG_TYPE
+      ? `/community-view/${campaign.brandId}`
+      : `/campaigns/${result.campaign.id}`;
+
   if (result.status === "linked") {
     return NextResponse.json({
       message: `Campaign "${campaign.name}" linked to ${brandName}`,
       campaign: serialized,
+      redirectTo,
     });
   }
   return NextResponse.json(
     {
       message: `Joined "${campaign.name}" by ${brandName}`,
       campaign: serialized,
+      redirectTo,
     },
     { status: 201 }
   );

@@ -36,6 +36,7 @@ import {
   resolveInstagramUserId,
   isUserNotFoundMessage,
   Looter2RateLimitError,
+  Looter2PaymentRequiredError,
 } from "./looter2";
 import {
   Looter2BudgetExhaustedError,
@@ -252,6 +253,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     // loops on the typed error (instanceof check).
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     if (err instanceof Looter2RateLimitError) throw err;
+    // HTTP 402 must propagate UN-wrapped for the same reason: re-wrapping it
+    // in a plain Error erased the type AND the structural `status`, leaving
+    // the alert layer to guess from message text — which is how a billing
+    // outage got filed as SCRAPE_RATE_LIMITED for 422 occurrences.
+    if (err instanceof Looter2PaymentRequiredError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Looter2 user-id resolution failed: ${msg}`);
   }
@@ -308,6 +314,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
           } catch (resolveErr) {
             if (resolveErr instanceof Looter2BudgetExhaustedError) throw resolveErr;
             if (resolveErr instanceof Looter2RateLimitError) throw resolveErr;
+            if (resolveErr instanceof Looter2PaymentRequiredError) throw resolveErr;
             const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
             throw new Error(
               `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
@@ -346,6 +353,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     // now (the creator re-syncs after the worker/provider backoff).
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     if (err instanceof Looter2RateLimitError) throw err;
+    // HTTP 402 must propagate UN-wrapped for the same reason: re-wrapping it
+    // in a plain Error erased the type AND the structural `status`, leaving
+    // the alert layer to guess from message text — which is how a billing
+    // outage got filed as SCRAPE_RATE_LIMITED for 422 occurrences.
+    if (err instanceof Looter2PaymentRequiredError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     reelsError = err instanceof Error ? err : new Error(msg);
     // /reels is best-effort: if it fails, log and continue with
@@ -364,6 +376,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   } catch (err) {
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     if (err instanceof Looter2RateLimitError) throw err;
+    // HTTP 402 must propagate UN-wrapped for the same reason: re-wrapping it
+    // in a plain Error erased the type AND the structural `status`, leaving
+    // the alert layer to guess from message text — which is how a billing
+    // outage got filed as SCRAPE_RATE_LIMITED for 422 occurrences.
+    if (err instanceof Looter2PaymentRequiredError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     // /user-feeds is the primary path — if it fails AND /reels also
     // returned nothing, surface the provider error. If we have /reels

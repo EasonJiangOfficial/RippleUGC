@@ -15,6 +15,13 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+// ask-links resolves pasted links through lib/posts/reference-from-url, which
+// now auto-enqueues phase-2 enrichment. Stub the queue so this suite never
+// opens a real Redis connection.
+vi.mock("@/lib/queue", () => ({
+  popularCreatorEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
+
 // ─── reference-from-url mock (resolvePublicCreatorVideoFromUrl) ───────────
 const {
   resolvePublicCreatorVideoFromUrlMock,

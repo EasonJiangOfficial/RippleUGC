@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ─── Prisma mock ────────────────────────────────────────────────────────────
 const { prismaMock } = vi.hoisted(() => ({
@@ -10,9 +10,21 @@ const { prismaMock } = vi.hoisted(() => ({
       create: vi.fn(),
     },
     trendVideoMetric: { create: vi.fn() },
+    // Popular-creator lane (default discovery source) + the popularity gate.
+    publicCreatorVideo: { findMany: vi.fn() },
+    publicCreator: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+// ─── Queue mock ─────────────────────────────────────────────────────────────
+// ingestNiche now nudges trendEnrichQueue when new rows land
+// (lib/inspiration/auto-enrich-trend.ts). Stubbed so this suite never opens a
+// real Redis connection; the nudge BEHAVIOUR is asserted in
+// lib/inspiration/__tests__/ingest-auto-enrich.test.ts.
+vi.mock("@/lib/queue", () => ({
+  trendEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
 
 // ─── Hashtag discovery mock ─────────────────────────────────────────────────
 // Instagram hashtag discovery (discoverInstagramByHashtag) was removed along
@@ -55,6 +67,19 @@ import { ingestNiche } from "@/lib/inspiration/ingest";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The metered hashtag/keyword lane is OFF by default now (owner ruling —
+  // it has never once ingested a popular creator's video). The pre-existing
+  // suite below exercises that lane, so it is opted in here explicitly rather
+  // than any of its assertions being weakened.
+  process.env.TREND_INGEST_HASHTAG_DISCOVERY = "true";
+  // The popular-creator lane returns nothing unless a test says otherwise, so
+  // hashtag-lane tests see exactly the pool they staged.
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  // …and the popularity gate admits `sampleVideo`'s creator, so those tests
+  // measure discovery/upsert behaviour and not the gate.
+  prismaMock.publicCreator.findMany.mockResolvedValue([
+    { platform: "TIKTOK", username: "creator" },
+  ]);
   prismaMock.niche.findUnique.mockResolvedValue({
     id: "n1",
     name: "Fitness",
@@ -72,6 +97,11 @@ beforeEach(() => {
           : { url: null, durable: false, reason: "no-url" as const },
       ),
   );
+});
+
+afterEach(() => {
+  delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+  delete process.env.TREND_INGEST_POPULAR_MAX_AGE_DAYS;
 });
 
 const sampleVideo = (id: string) => ({
@@ -249,5 +279,190 @@ describe("ingestNiche", () => {
     const createArg = prismaMock.trendVideo.create.mock.calls[0][0];
     // Falls back to the original (still-ephemeral) url rather than aborting.
     expect(createArg.data.thumbnailUrl).toBe("https://t/thumb.jpg");
+  });
+});
+
+// ─── Popular creators only (owner ruling, 2026-07-26) ───────────────────────
+describe("ingestNiche — popular creators only", () => {
+  const popularCreatorVideo = (id: string, over: Record<string, unknown> = {}) => ({
+    platformVideoId: id,
+    caption: "c",
+    thumbnailUrl: "https://t/thumb.jpg",
+    mediaUrl: "https://t/clip.mp4",
+    postUrl: `https://tiktok.com/${id}`,
+    viewCount: 5000,
+    likeCount: 10,
+    commentCount: 2,
+    postedAt: new Date(),
+    creator: { platform: "TIKTOK", username: "rence" },
+    ...over,
+  });
+
+  // These tests are about the popular-creator lane, whose fixture creator is
+  // `rence` — the outer default admits `creator` (the hashtag fixture).
+  beforeEach(() => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      { platform: "TIKTOK", username: "rence" },
+    ]);
+  });
+
+  it("does NOT write a TrendVideo for a creator who is not popular", async () => {
+    // The reported bug, at the source: hashtag/keyword search returns whatever
+    // account is winning the tag, so F1 / Sky News / Bleacher Report / BBNaija
+    // land in the corpus. None of them are popular creators.
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      { platform: "TIKTOK", username: "rence" },
+    ]);
+    discoverTikTokMock.mockResolvedValue([
+      { ...sampleVideo("f1"), creatorHandle: "f1" },
+      { ...sampleVideo("sky"), creatorHandle: "skynews" },
+    ]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+    expect(result.discovered).toBe(2);
+    expect(result.skippedNonPopular).toBe(2);
+    expect(result.created).toBe(0);
+    expect(prismaMock.trendVideo.create).not.toHaveBeenCalled();
+  });
+
+  it("matches the gate across case and trailing whitespace", async () => {
+    // PublicCreator holds 74 case-collision pairs plus untrimmed rows, so an
+    // exact-equality gate would reject a genuinely popular creator.
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      { platform: "TIKTOK", username: "Rence " },
+    ]);
+    discoverTikTokMock.mockResolvedValue([
+      { ...sampleVideo("v1"), creatorHandle: "rence" },
+    ]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+    expect(result.skippedNonPopular).toBe(0);
+    expect(result.created).toBe(1);
+  });
+
+  it("does not treat a popular handle on ANOTHER platform as popular", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      { platform: "INSTAGRAM", username: "f1" },
+    ]);
+    discoverTikTokMock.mockResolvedValue([
+      { ...sampleVideo("v1"), creatorHandle: "f1" },
+    ]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+    expect(result.skippedNonPopular).toBe(1);
+    expect(prismaMock.trendVideo.create).not.toHaveBeenCalled();
+  });
+
+  it("FAILS CLOSED — writes nothing when the creator corpus can't be read", async () => {
+    // Degrading to "ingest everything" is the exact state the ruling forbids,
+    // and those rows can't be removed later by a read filter without deletion.
+    prismaMock.publicCreator.findMany.mockRejectedValue(new Error("db down"));
+    discoverTikTokMock.mockResolvedValue([sampleVideo("v1")]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+    expect(prismaMock.trendVideo.create).not.toHaveBeenCalled();
+    expect(result.created).toBe(0);
+    expect(result.errors.some((e) => e.startsWith("popular-creator-gate:"))).toBe(true);
+  });
+
+  it("ingests popular creators' OWN videos with no provider call at all", async () => {
+    delete process.env.TREND_INGEST_HASHTAG_DISCOVERY; // the real default
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      popularCreatorVideo("p1"),
+      popularCreatorVideo("p2"),
+    ]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+    expect(result.discovered).toBe(2);
+    expect(result.created).toBe(2);
+    expect(result.skippedNonPopular).toBe(0);
+    // The whole point: zero metered tiktok-api23 `/api/search/video` calls.
+    expect(discoverTikTokMock).not.toHaveBeenCalled();
+    expect(prismaMock.trendVideo.create.mock.calls[0][0].data.creatorHandle).toBe("rence");
+  });
+
+  it("keeps the metered hashtag lane OFF unless explicitly opted in", async () => {
+    delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+    discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
+
+    await ingestNiche("n1");
+    expect(discoverTikTokMock).not.toHaveBeenCalled();
+  });
+
+  it("scopes the popular-creator lane to popular creators in THIS niche, recent and renderable", async () => {
+    delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+    await ingestNiche("n1", { maxVideos: 7 });
+
+    const arg = prismaMock.publicCreatorVideo.findMany.mock.calls[0][0];
+    expect(arg.where.creator).toEqual({ isPopular: true, popularNicheId: "n1" });
+    expect(arg.where.thumbnailDeadAt).toBeNull();
+    expect(arg.where.postedAt.gte).toBeInstanceOf(Date);
+    expect(arg.take).toBe(7);
+  });
+
+  it("records an error and ingests nothing when the popular-creator lane throws", async () => {
+    delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+    prismaMock.publicCreatorVideo.findMany.mockRejectedValue(new Error("boom"));
+
+    const result = await ingestNiche("n1");
+    expect(result.created).toBe(0);
+    expect(result.errors.some((e) => e.startsWith("popular-creators:"))).toBe(true);
+  });
+
+  it("does NOT append a duplicate metric sample when the counts have not moved", async () => {
+    // The popular-creator lane returns a full pool every hourly tick, so
+    // appending unconditionally would write ~14,400 near-identical rows/day
+    // into a table that currently holds 1,144 in total.
+    delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      popularCreatorVideo("p1"),
+    ]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue({
+      id: "existing",
+      caption: "c",
+      thumbnailUrl: "https://t/thumb.jpg",
+      mediaUrl: "https://t/clip.mp4",
+      viewCount: 5000,
+      likeCount: 10,
+      commentCount: 2,
+    });
+    prismaMock.trendVideo.update.mockResolvedValue({ id: "existing" });
+
+    const result = await ingestNiche("n1");
+    expect(result.updated).toBe(1);
+    expect(result.metricsAppended).toBe(0);
+    expect(prismaMock.trendVideoMetric.create).not.toHaveBeenCalled();
+  });
+
+  it("DOES append a metric sample the moment any count moves", async () => {
+    delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      popularCreatorVideo("p1", { viewCount: 5001 }),
+    ]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue({
+      id: "existing",
+      caption: "c",
+      thumbnailUrl: "https://t/thumb.jpg",
+      mediaUrl: "https://t/clip.mp4",
+      viewCount: 5000,
+      likeCount: 10,
+      commentCount: 2,
+    });
+    prismaMock.trendVideo.update.mockResolvedValue({ id: "existing" });
+    prismaMock.trendVideoMetric.create.mockResolvedValue({ id: "m1" });
+
+    const result = await ingestNiche("n1");
+    expect(result.metricsAppended).toBe(1);
+    expect(prismaMock.trendVideoMetric.create).toHaveBeenCalledTimes(1);
   });
 });

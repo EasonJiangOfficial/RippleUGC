@@ -12,7 +12,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 interface Row {
   id: string;
-  username: string;
   source: "ADMIN" | "PLATFORM";
   isPopular: boolean;
   promotedByAdmin: boolean;
@@ -54,7 +53,6 @@ import { reconcileAutoPopularity } from "@/lib/inspiration/auto-popularity-recon
 
 function row(overrides: Partial<Row> & { id: string }): Row {
   return {
-    username: `user-${overrides.id}`,
     source: "ADMIN",
     isPopular: false,
     promotedByAdmin: false,
@@ -76,17 +74,23 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("reconcileAutoPopularity — external-creator promotion", () => {
-  // The reported bug, verbatim from production: @aahir_hacks, source ADMIN,
-  // best video 42,195 views, isPopular false.
-  it("promotes an ADMIN creator whose best video is over the bar", async () => {
+// REWRITTEN 2026-07-26 (second ruling). This block was
+// "reconcileAutoPopularity — external-creator promotion" and asserted that the
+// pass PROMOTED any row over the 10k bar (@aahir_hacks / 42,195 views was the
+// worked example). The owner deleted view-based auto-promotion, so those
+// assertions are inverted: the pass must now leave an over-the-bar row exactly
+// where it is, and the grandfathered/manually-promoted rows are the only ones
+// it keeps popular.
+describe("reconcileAutoPopularity — views never promote", () => {
+  it("does NOT promote an ADMIN creator whose best video is over the bar", async () => {
     store.creators = [row({ id: "aahir", source: "ADMIN", maxVideoViews: 42_195 })];
     store.videoMax.set("aahir", 42_195);
 
     const result = await reconcileAutoPopularity();
 
-    expect(updateFor("aahir")).toMatchObject({ isPopular: true });
-    expect(result.promoted).toBe(1);
+    // Nothing changed: views already agreed, and the flag stays false.
+    expect(updateFor("aahir")).toBeUndefined();
+    expect(result.promoted).toBe(0);
     expect(result.demoted).toBe(0);
   });
 
@@ -101,13 +105,57 @@ describe("reconcileAutoPopularity — external-creator promotion", () => {
     expect(result.scanned).toBe(1);
   });
 
-  it("promotes a PLATFORM creator over the bar too (unchanged behaviour)", async () => {
+  it("does NOT promote a PLATFORM creator over the bar either", async () => {
     store.creators = [row({ id: "plat", source: "PLATFORM", maxVideoViews: 10_000 })];
     store.videoMax.set("plat", 10_000);
 
     await reconcileAutoPopularity();
 
-    expect(updateFor("plat")).toMatchObject({ isPopular: true });
+    expect(updateFor("plat")).toBeUndefined();
+  });
+
+  // THE GRANDFATHERING GUARANTEE, at the layer that would break it. The
+  // migration stamps promotedByAdmin on every currently-popular row; this pass
+  // is the very next thing that touches them. If the derivation ever stopped
+  // reading promotedByAdmin, 116 production rows would vanish from the public
+  // page on the next tick.
+  it("a grandfathered row (isPopular + promotedByAdmin, no views) SURVIVES a reconcile", async () => {
+    store.creators = [
+      row({
+        id: "grandfathered",
+        source: "ADMIN",
+        isPopular: true,
+        promotedByAdmin: true,
+        maxVideoViews: 0,
+      }),
+    ];
+    store.videoMax.set("grandfathered", 0);
+
+    const result = await reconcileAutoPopularity();
+
+    expect(updateFor("grandfathered")).toBeUndefined();
+    expect(result.demoted).toBe(0);
+  });
+
+  // The other half of the migration's predicate: `ref:` placeholder rows are
+  // NOT stamped, so they arrive here popular-but-unpromoted and the pass is
+  // what actually takes them off the page.
+  it("an un-grandfathered popular row (e.g. a ref: placeholder) IS demoted", async () => {
+    store.creators = [
+      row({
+        id: "ref-placeholder",
+        source: "ADMIN",
+        isPopular: true,
+        promotedByAdmin: false,
+        maxVideoViews: 73_068,
+      }),
+    ];
+    store.videoMax.set("ref-placeholder", 73_068);
+
+    const result = await reconcileAutoPopularity();
+
+    expect(updateFor("ref-placeholder")).toMatchObject({ isPopular: false });
+    expect(result.demoted).toBe(1);
   });
 });
 
@@ -129,9 +177,12 @@ describe("reconcileAutoPopularity — maxVideoViews drift repair", () => {
     expect(result.promoted).toBe(0);
   });
 
-  // The compound case: drift that HID a qualifying creator. 34 production rows
-  // were in exactly this state — stored under the bar, live max over it.
-  it("promotes a creator whose STORED views were under the bar but live views are over", async () => {
+  // INVERTED — was "promotes a creator whose STORED views were under the bar
+  // but live views are over" (34 production rows were in that state). Drift
+  // repair still matters just as much, but for a different consumer: the
+  // corrected column is what puts the creator in front of the owner in the
+  // REVIEW QUEUE. It must not promote them.
+  it("repairs the stale view count without promoting the creator", async () => {
     store.creators = [
       row({ id: "hidden", source: "ADMIN", isPopular: false, maxVideoViews: 8_000 }),
     ];
@@ -141,22 +192,30 @@ describe("reconcileAutoPopularity — maxVideoViews drift repair", () => {
 
     expect(updateFor("hidden")).toMatchObject({
       maxVideoViews: 25_000,
-      isPopular: true,
+      isPopular: false,
     });
     expect(result.viewsCorrected).toBe(1);
-    expect(result.promoted).toBe(1);
+    expect(result.promoted).toBe(0);
     expect(result.updated).toBe(1); // one row, one write — not double-counted
   });
 
   it("treats a creator with no video rows as 0 views", async () => {
     store.creators = [
-      row({ id: "empty", source: "ADMIN", isPopular: true, maxVideoViews: 50_000 }),
+      row({
+        id: "empty",
+        source: "ADMIN",
+        isPopular: true,
+        promotedByAdmin: true,
+        maxVideoViews: 50_000,
+      }),
     ];
     // deliberately absent from videoMax
 
     await reconcileAutoPopularity();
 
-    expect(updateFor("empty")).toMatchObject({ maxVideoViews: 0, isPopular: false });
+    // Views are corrected to 0, but the ADMIN's promotion still holds — the
+    // creator does not fall off the page just because the aggregate moved.
+    expect(updateFor("empty")).toMatchObject({ maxVideoViews: 0, isPopular: true });
   });
 });
 
@@ -247,32 +306,6 @@ describe("reconcileAutoPopularity — overrides are respected", () => {
     const result = await reconcileAutoPopularity();
 
     expect(updateFor("faded")).toMatchObject({ isPopular: false });
-    expect(result.demoted).toBe(1);
-  });
-
-  // The self-heal mechanism for the 33 live production rows this fix targets:
-  // this pass is what ACTUALLY flips isPopular back to false for a `ref:`
-  // stub that auto-promoted itself before the rung-0 guard existed.
-  it("demotes a ref: placeholder stub whose one video is over the bar, WITHOUT stamping excludedByAdmin (structural guard, not an admin action)", async () => {
-    store.creators = [
-      row({
-        id: "stub",
-        username: "ref:instagram:3917425314200894411",
-        source: "ADMIN",
-        isPopular: true,
-        maxVideoViews: 500_000,
-      }),
-    ];
-    store.videoMax.set("stub", 500_000);
-
-    const result = await reconcileAutoPopularity();
-
-    const written = updateFor("stub");
-    expect(written).toMatchObject({ isPopular: false });
-    // Only the two derived columns are ever written by this pass — asserting
-    // the exact key set additionally pins that excludedByAdmin/promotedByAdmin
-    // are never touched (a semantic lie / unrelated field respectively).
-    expect(Object.keys(written!).sort()).toEqual(["isPopular", "maxVideoViews"]);
     expect(result.demoted).toBe(1);
   });
 });

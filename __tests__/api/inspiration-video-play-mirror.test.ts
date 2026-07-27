@@ -295,6 +295,119 @@ describe("TikTok `preparing` — the route kicks off the yt-dlp mirror", () => {
     expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
   });
 
+  /**
+   * `retry=1` — the escape hatch that makes the player's Retry button real.
+   *
+   * The 24h cooldown above is correct for a genuinely dead post and WRONG for
+   * the failure that actually dominates: tiktok-api23 answering an empty HTTP
+   * 204. Measured 2026-07-26, 5 of 6 production posts whose resolve failed
+   * resolved fine within the following minute. Without this branch, Retry
+   * re-probed, hit the cooldown, and re-rendered the identical failure panel
+   * for a full day — a button that named an action it could not perform.
+   */
+  it("retry=1 overrides the cooldown, enqueues a FORCED job, and answers preparing again", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ videoMirrorAttemptedAt: new Date(Date.now() - 60_000) }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(
+      new NextRequest(
+        "http://localhost/api/inspiration/video/vid-1/play?source=TREND_VIDEO&probe=1&retry=1",
+      ),
+      params(),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      state: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    // `force` is not cosmetic: the cooldown-bucketed jobId is byte-identical to
+    // the retained failed job's, and bullmq's add() on an existing key is a
+    // silent no-op — so without it this enqueue would resolve "successfully"
+    // and run nothing at all.
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledWith(
+      {
+        videoId: "vid-1",
+        source: "TREND_VIDEO",
+        pageUrl: "https://www.tiktok.com/@creator/video/123456",
+        strategy: "yt-dlp",
+      },
+      { force: true },
+    );
+  });
+
+  it("retry=1 costs its own narrow rate-limit bucket, and falls back to the honest failure when spent", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue(
+      tiktokRow({ videoMirrorAttemptedAt: new Date(Date.now() - 60_000) }),
+    );
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    // The ordinary probe bucket still allows; only the force bucket is spent.
+    checkRateLimitMock.mockImplementation(async (key: string) =>
+      key.startsWith("inspiration-video-mirror-force:")
+        ? { allowed: false }
+        : { allowed: true },
+    );
+
+    const res = await GET(
+      new NextRequest(
+        "http://localhost/api/inspiration/video/vid-1/play?source=TREND_VIDEO&probe=1&retry=1",
+      ),
+      params(),
+    );
+
+    // Never a `preparing` state nothing is working on — that would be the
+    // infinite-spinner bug this whole route exists to prevent.
+    expect(await res.json()).toEqual({
+      state: "unavailable",
+      reason: "tiktok-mirror-failed",
+    });
+    expect(enqueueVideoMirrorMock).not.toHaveBeenCalled();
+    expect(checkRateLimitMock).toHaveBeenCalledWith(
+      "inspiration-video-mirror-force:user-1",
+      { maxRequests: 10, windowSec: 60 },
+    );
+  });
+
+  it("retry=1 on a row that is NOT in cooldown takes the ordinary path — one job, unforced", async () => {
+    // The force branch must be reachable only when the cooldown is what is
+    // blocking. Otherwise every retry would burn the force budget and mint a
+    // second jobId namespace for no reason.
+    trendVideoFindUniqueMock.mockResolvedValue(tiktokRow());
+    resolvePlayableVideoUrlMock.mockResolvedValue({
+      status: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+
+    const res = await GET(
+      new NextRequest(
+        "http://localhost/api/inspiration/video/vid-1/play?source=TREND_VIDEO&retry=1",
+      ),
+      params(),
+    );
+
+    expect(res.status).toBe(202);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledTimes(1);
+    expect(enqueueVideoMirrorMock).toHaveBeenCalledWith({
+      videoId: "vid-1",
+      source: "TREND_VIDEO",
+      pageUrl: "https://www.tiktok.com/@creator/video/123456",
+      strategy: "yt-dlp",
+    });
+    expect(checkRateLimitMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("inspiration-video-mirror-force:"),
+      expect.anything(),
+    );
+  });
+
   it("rejects a postUrl that is not a TikTok page url instead of handing it to yt-dlp", async () => {
     // `pageUrl` becomes an argument to a subprocess on the worker. A row whose
     // postUrl points anywhere else must never become a job — yt-dlp would

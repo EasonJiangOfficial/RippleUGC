@@ -689,22 +689,34 @@ export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
     //     network/S3 blip — and a slow backoff would just let the URL expire.
     //     More attempts would burn bandwidth re-downloading a URL already gone.
     //   - "yt-dlp" (TikTok): the payload carries a PAGE url, which never
-    //     expires, so expiry is not the limiter here. Two stays anyway because
-    //     a yt-dlp failure is USUALLY not transient and is UNDIAGNOSABLE from
-    //     the error text: TikTok answers a deleted post and a datacenter-IP
-    //     block with the byte-identical string "Your IP address is blocked
-    //     from accessing this post" (measured 2026-07-24). Retrying such a job
-    //     harder cannot tell those apart and just spends bandwidth. The real
-    //     retry governor is the row's 24h `videoMirrorAttemptedAt` cooldown
+    //     expires, so expiry is not the limiter here. Two stays because the
+    //     RapidAPI flakiness this queue used to absorb with a long backoff is
+    //     now absorbed IN-PROCESS instead — see
+    //     lib/inspiration/video-mirror.ts#TIKTOK_RESOLVE_ATTEMPTS, which makes
+    //     five resolve calls inside ONE job attempt. What is left for this
+    //     retry to cover is a genuinely different failure (a CDN blip on the
+    //     byte download, an S3 hiccup), not a 204 from the resolve endpoint.
+    //     The real retry governor for a doomed post is still the row's 24h
+    //     `videoMirrorAttemptedAt` cooldown
     //     (lib/inspiration/video-mirror.ts#MIRROR_FAILURE_COOLDOWN_MS), which
     //     re-opens the job on a later play — not this attempt count.
+    //
+    // WHY 5 s AND NOT 10 s. The old 10 s existed to space out RapidAPI resolve
+    // retries, and it was the single largest block of dead air on a first
+    // TikTok play: production timings (2026-07-26, complete BullMQ history)
+    // showed 15 of 22 TikTok jobs retrying, with enqueue→last-attempt-start of
+    // 10.6–13.7 s — i.e. ~10 s during which NOTHING ran while the user watched
+    // "Preparing this video…". That spacing job moved in-process, so this
+    // backoff only needs to outlast a transient network/S3 blip. 5 s is also
+    // strictly better for the Instagram "direct-fetch" case, whose payload is a
+    // signed CDN URL actively expiring while we wait.
     //
     // `removeOnFail` RETAINS an exhausted job's key, which is why the jobId is
     // bucketed by that same cooldown — see `videoMirrorJobId` below. Re-adding
     // a retained jobId is a silent no-op in bullmq, so a static id would make
     // the cooldown above unreachable.
     attempts: 2,
-    backoff: { type: "fixed", delay: 10_000 },
+    backoff: { type: "fixed", delay: 5_000 },
     removeOnComplete: { count: 200 },
     removeOnFail: { count: 500 },
   },
@@ -735,6 +747,36 @@ export interface VideoMirrorJobData {
     | "TREND_VIDEO"
     | "PUBLIC_CREATOR_VIDEO"
     | "TRENDING_FORMAT_EXAMPLE";
+  /**
+   * Which tiktok-api23 daily-budget tier this job's resolve spends against.
+   *
+   * ABSENT MEANS `"interactive"`, matching `resolveTikTokPlayableUrl`'s own
+   * parameter default — so every in-flight job already in Redis, and every
+   * live play, behaves exactly as it did before this field existed.
+   *
+   * This field exists because its absence was a real, silent defect: before
+   * it, `mirrorTikTokVideoToStorage` called `resolve(pageUrl, apiKey)` with no
+   * tier at all, so EVERY mirror job — including any speculative/backfill work
+   * routed through this queue — landed on the INTERACTIVE ceiling (6,000/day)
+   * and was invisible to the bulk reserve. A warm pass on that path would have
+   * eaten the exact top-1,200-calls/day reserve that exists to protect
+   * user-facing scraping, and nothing at the enqueue site would have shown it.
+   * Warm work now passes `"warm"` (blocked at 45% of the daily limit, see
+   * lib/scrape/tiktok-api23-budget.ts), leaving bulk discovery and interactive
+   * plays untouched.
+   */
+  readonly tier?: "interactive" | "bulk" | "warm";
+  /**
+   * True when this job is SPECULATIVE — enqueued at ingest or by the backfill
+   * script, for a video nobody has asked to watch yet.
+   *
+   * The only thing it changes downstream is which cooldown column a FAILURE
+   * stamps (see lib/inspiration/video-mirror.ts#runVideoMirrorJob and
+   * PublicCreatorVideo.videoMirrorWarmAttemptedAt). That single bit is what
+   * keeps a warm failure from converting a merely-cold row into a 24h dead end
+   * for a real user. Absent === false === a live, user-triggered mirror.
+   */
+  readonly warm?: boolean;
   /**
    * Direct CDN URL (Instagram). Present iff strategy is "direct-fetch".
    *
@@ -801,6 +843,21 @@ export interface VideoMirrorJobData {
  * single-flight is exactly as strong as it was. (`matchJobId` above applies the
  * same trick with a 60s bucket, for the same underlying reason.)
  *
+ * ## The `force` bucket — what makes the Retry button honest
+ *
+ * A user who hits Retry on a `tiktok-mirror-failed` panel is asking for
+ * ANOTHER attempt right now, inside the 24h cooldown. Both de-dup layers stand
+ * in the way: `shouldEnqueueVideoMirror` says no (the route overrides that
+ * explicitly), and — the subtler one — the cooldown-bucketed id above is still
+ * the SAME string as the failed job whose key `removeOnFail` retained, so
+ * `add()` would be the silent no-op documented above and the button would do
+ * visibly nothing for a full day. `force` therefore switches to a SEPARATE id
+ * namespace (`video-mirror-force-…`) bucketed at
+ * {@link VIDEO_MIRROR_FORCE_BUCKET_MS}, so a forced retry is a genuinely new
+ * job while repeated clicks inside one bucket still collapse into one download.
+ * The distinct `force-` prefix (rather than just a different bucket width)
+ * keeps the two namespaces from ever colliding on an integer.
+ *
  * `now` is injectable so a test can sit either side of a bucket boundary
  * deterministically; production always passes the real clock.
  */
@@ -808,10 +865,20 @@ export function videoMirrorJobId(
   videoId: string,
   source: VideoMirrorJobData["source"],
   now: number = Date.now(),
+  opts: { force?: boolean } = {},
 ): string {
-  const bucket = Math.floor(now / MIRROR_FAILURE_COOLDOWN_MS);
-  return `video-mirror-${source}-${videoId}-${bucket}`;
+  const width = opts.force ? VIDEO_MIRROR_FORCE_BUCKET_MS : MIRROR_FAILURE_COOLDOWN_MS;
+  const bucket = Math.floor(now / width);
+  const ns = opts.force ? "force-" : "";
+  return `video-mirror-${ns}${source}-${videoId}-${bucket}`;
 }
+
+/**
+ * Bucket width for USER-FORCED mirror retries (the Retry button). Ten minutes
+ * is short enough that a person who waits and tries again gets a real new
+ * attempt, and long enough that mashing the button is one job, not twenty.
+ */
+export const VIDEO_MIRROR_FORCE_BUCKET_MS = 10 * 60 * 1000;
 
 /**
  * Hard cap on how long a playback request will wait for the mirror enqueue.
@@ -843,6 +910,7 @@ const VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS = 1_000;
  */
 export async function enqueueVideoMirror(
   data: VideoMirrorJobData,
+  opts: { force?: boolean } = {},
 ): Promise<boolean> {
   try {
     // `.catch` here (rather than relying on the outer try) guarantees the race
@@ -851,7 +919,9 @@ export async function enqueueVideoMirror(
     // repo means a green suite that still exits 1 (the `Errors N error` class).
     const accepted = videoMirrorQueue
       .add("inspiration-video-mirror", data, {
-        jobId: videoMirrorJobId(data.videoId, data.source),
+        jobId: videoMirrorJobId(data.videoId, data.source, Date.now(), {
+          force: opts.force,
+        }),
       })
       .then(() => true)
       .catch((err: unknown) => {
@@ -879,6 +949,137 @@ export async function enqueueVideoMirror(
     // Only reachable if `.add()` throws synchronously (e.g. a closed queue).
     console.warn(
       `[video-mirror] enqueue failed for ${data.source}/${data.videoId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
+}
+
+// ─── Warm (speculative, pre-play) video mirror queue ────────────────────────
+
+/**
+ * The SEPARATE queue every speculative mirror goes to — warm-at-ingest and the
+ * backfill script alike. Live plays keep {@link videoMirrorQueue} to
+ * themselves.
+ *
+ * ## Why a second queue and not `priority` on the existing one
+ *
+ * BullMQ priority WOULD have given the right FETCH order, and that part is not
+ * in doubt — verified in the shipped Lua rather than taken from the docs
+ * (bullmq 5.81.2, `scripts/moveToActive-11.js`):
+ *
+ *     local jobId = rcall("RPOPLPUSH", waitKey, activeKey)
+ *     ...
+ *     if jobId then prepareJobForProcessing(...)
+ *     else jobId = moveJobFromPrioritizedToActive(KEYS[3], activeKey, ...) end
+ *
+ * An UNPRIORITIZED job goes on the `wait` LIST and is drained STRICTLY BEFORE
+ * anything in the `prioritized` ZSET. `enqueueVideoMirror` passes no priority,
+ * so every live play is already unprioritized — giving warm jobs `priority: 1`
+ * would put an arbitrarily deep warm backlog behind every live play at the
+ * fetch step, as a hard ordering guarantee rather than a weighted heuristic.
+ *
+ * That is necessary and NOT sufficient, which is the whole reason this queue
+ * exists: **priority orders the fetch, it does not preempt work already in a
+ * slot.** The live worker runs `concurrency: 4`, and since #1101 a TikTok job
+ * holds its slot for up to ~7 s of in-process resolve retries
+ * (`TIKTOK_RESOLVE_ATTEMPTS`) plus the byte download. With warm jobs sharing
+ * that pool, a live play arriving when all 4 slots hold warm work waits for a
+ * slot to drain — plausibly 10–15 s, i.e. WORSE than the ~10.3 s first-play
+ * latency #1101 just bought. No priority value can fix that; only a separate
+ * concurrency pool can.
+ *
+ * A separate queue also gives independent Redis key spaces (so the two
+ * jobId namespaces cannot collide) and lets the warm worker carry its own
+ * `limiter` — which on a SHARED queue would have been actively harmful, since
+ * `WorkerOptions.limiter` throttles the whole worker and would have rate-
+ * limited live plays identically.
+ *
+ * Warm jobs are ALSO given an explicit low priority below, purely as
+ * defence-in-depth: it costs nothing, and if these two queues are ever
+ * merged by a later refactor the ordering guarantee survives the mistake.
+ */
+export const VIDEO_MIRROR_WARM_QUEUE_NAME = "inspiration-video-mirror-warm";
+
+/**
+ * Priority for warm jobs. Any value ≥ 1 puts a job in the `prioritized` ZSET,
+ * which BullMQ drains only after the unprioritized `wait` list is empty — see
+ * the Lua quoted above. The specific number is immaterial; being non-zero is
+ * the whole point.
+ */
+export const VIDEO_MIRROR_WARM_PRIORITY = 1;
+
+export const videoMirrorWarmQueue = new Queue(VIDEO_MIRROR_WARM_QUEUE_NAME, {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // ONE attempt, unlike the live queue's two. A warm job has no user waiting
+    // on it and no expiring URL to race, so the reason the live queue retries
+    // does not apply; and the cost of being wrong is asymmetric — a second
+    // attempt would double the metered RapidAPI spend of the failure case
+    // (5 more resolve calls) to rescue work that will simply be re-picked by a
+    // later warm pass anyway, for free, once the warm cooldown lapses.
+    attempts: 1,
+    // Keep far fewer completed jobs than the live queue: a backfill can push
+    // thousands of jobs through here in a day and the retained hashes are pure
+    // Redis memory. Failures are retained a little longer because they are the
+    // ones worth inspecting.
+    removeOnComplete: { count: 50 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+/**
+ * Enqueue a SPECULATIVE mirror. Same never-throws / bounded-wait contract as
+ * {@link enqueueVideoMirror}, and the same deterministic-jobId single-flight —
+ * but on the warm queue, at the warm budget tier, flagged `warm: true`.
+ *
+ * The jobId reuses {@link videoMirrorJobId} unchanged. Sharing the string
+ * across two queues is safe and deliberate: BullMQ namespaces every key by
+ * queue name (`bull:<queue>:<jobId>`), so the two never collide, while reusing
+ * the cooldown-bucketed scheme means a warm enqueue inherits exactly the same
+ * burst single-flight and the same "a retained failed job's key does not
+ * wedge the id forever" property the live path depends on.
+ *
+ * Note what this does NOT do: it does not de-dup against a job already sitting
+ * in the LIVE queue for the same video. That is intentional — the two queues
+ * are independent by design — and it is covered where it actually matters, in
+ * the worker, which re-reads the row and skips a video that has been mirrored
+ * since the job was enqueued. Queue-time de-dup could not have covered it
+ * anyway: a warm job enqueued at ingest may not run for hours.
+ */
+export async function enqueueVideoMirrorWarm(
+  data: Omit<VideoMirrorJobData, "warm" | "tier">,
+): Promise<boolean> {
+  const payload: VideoMirrorJobData = { ...data, warm: true, tier: "warm" };
+  try {
+    const accepted = videoMirrorWarmQueue
+      .add(VIDEO_MIRROR_WARM_QUEUE_NAME, payload, {
+        jobId: videoMirrorJobId(data.videoId, data.source, Date.now()),
+        priority: VIDEO_MIRROR_WARM_PRIORITY,
+      })
+      .then(() => true)
+      .catch((err: unknown) => {
+        console.warn(
+          `[video-mirror-warm] enqueue failed for ${data.source}/${data.videoId}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        return false;
+      });
+
+    const timedOut = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(
+        () => resolve(false),
+        VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS,
+      );
+      if (typeof timer === "object" && typeof timer.unref === "function") {
+        timer.unref();
+      }
+    });
+
+    return await Promise.race([accepted, timedOut]);
+  } catch (err) {
+    console.warn(
+      `[video-mirror-warm] enqueue failed for ${data.source}/${data.videoId}:`,
       err instanceof Error ? err.message : String(err),
     );
     return false;

@@ -121,6 +121,32 @@ describe("selectErroredCreatorIds", () => {
     });
   });
 
+  it("orders BOTH queries NULLS FIRST — a never-scraped creator must not be starved out of a --limit'd batch", async () => {
+    // Postgres's ASC default is NULLS LAST. The (b) stale query's own
+    // where-clause explicitly matches creators with zero videos EVER
+    // (including never-scraped ones, lastScrapedAt === null), so NULLS LAST
+    // would push exactly the rows this selector most needs to surface to the
+    // back of the list. The (a) errored query is included too for
+    // consistency/defense-in-depth: scrapeError is normally only stamped
+    // alongside a fresh lastScrapedAt, but app/api/admin/inspiration/
+    // route.ts's PUT handler can set scrapeError on a brand-new
+    // (lastScrapedAt-still-null) creator when scrapeQueue.add() throws.
+    findManyMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    await selectErroredCreatorIds(prismaMock);
+
+    const erroredOrderBy = findManyMock.mock.calls[0][0].orderBy;
+    const staleOrderBy = findManyMock.mock.calls[1][0].orderBy;
+    expect(erroredOrderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    expect(staleOrderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    // The reverted (buggy) shape must fail this.
+    expect(staleOrderBy).not.toEqual({ lastScrapedAt: "asc" });
+  });
+
   it("EXCLUDES healthy creators — a non-errored creator with recent videos is in neither query result", async () => {
     // The mock returns ONLY what each query's where-clause would match. A
     // healthy creator (scrapeError null + recent video) matches neither the

@@ -79,19 +79,29 @@ vi.mock("@/lib/prisma", () => {
             }
             row = existing;
           } else {
+            // Schema defaults first, then SPREAD `create` over them. This
+            // branch used to hand-list every column, which meant any column
+            // the service newly wrote was silently dropped by the mock — a
+            // test asserting it would fail for a reason that has nothing to
+            // do with the service. (It hid exactly that: the missing
+            // `promotedByAdmin` stamp on markPopular.) Spreading mirrors real
+            // Prisma, where `create` is the row.
             row = {
               id: `pc-${++store.seq}`,
-              platform: create.platform,
-              username: create.username,
               displayName: null,
               followerCount: null,
-              isPopular: create.isPopular ?? false,
-              popularNicheId: create.popularNicheId ?? null,
-              popularCampaignId: create.popularCampaignId ?? null,
-              popularRank: create.popularRank ?? 0,
+              isPopular: false,
+              promotedByAdmin: false,
+              excludedByAdmin: false,
+              popularNicheId: null,
+              popularCampaignId: null,
+              popularRank: 0,
               lastScrapedAt: null,
               scrapeError: null,
               videos: 0,
+              ...Object.fromEntries(
+                Object.entries(create).filter(([, v]) => v !== undefined),
+              ),
             };
             store.creators.set(row.id, row);
           }
@@ -167,6 +177,73 @@ describe("addPublicCreator", () => {
       isPopular: true,
       popularNicheId: "fitness",
       popularRank: 3,
+    });
+  });
+
+  /**
+   * REGRESSION (2026-07-26). `markPopular` used to write `isPopular: true`
+   * and nothing durable. `isPopular` is a DERIVED column, and since the view
+   * bar was retired `deriveAutoIsPopular` returns `promotedByAdmin` and
+   * nothing else — so an unstamped row is reset to false by the very next
+   * whole-corpus reconcile tick. The flag would expire within 24h, always.
+   *
+   * Asserted on the STORE, not just the returned object: the return value is
+   * assembled from the service's own patch, so it would look right even if
+   * the column never reached the database.
+   */
+  it("markPopular stamps the durable promotedByAdmin flag on create", async () => {
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    const row = [...store.creators.values()].find(
+      (c) => c.username === "babblershii",
+    )!;
+    expect(row).toMatchObject({
+      isPopular: true,
+      promotedByAdmin: true,
+      excludedByAdmin: false,
+    });
+  });
+
+  it("re-adding a REMOVED creator with markPopular clears the exclusion", async () => {
+    // excludedByAdmin beats promotedByAdmin in deriveAutoIsPopular, so if the
+    // update branch failed to clear it the creator would come back
+    // permanently un-promotable — silently, since isPopular is written true.
+    store.niches.set("fitness", { id: "fitness", name: "Fitness" });
+    store.creators.set("pc-removed", {
+      id: "pc-removed",
+      platform: "INSTAGRAM",
+      username: "babblershii",
+      displayName: null,
+      followerCount: null,
+      isPopular: false,
+      popularNicheId: null,
+      popularCampaignId: null,
+      popularRank: 0,
+      lastScrapedAt: null,
+      scrapeError: null,
+      videos: 0,
+      promotedByAdmin: false,
+      excludedByAdmin: true,
+    } as never);
+
+    const result = await addPublicCreator({
+      handle: "babblershii",
+      platform: "INSTAGRAM",
+      markPopular: true,
+      popularNicheId: "fitness",
+    });
+
+    expect(result.alreadyExisted).toBe(true);
+    expect(store.creators.get("pc-removed")).toMatchObject({
+      isPopular: true,
+      promotedByAdmin: true,
+      excludedByAdmin: false,
     });
   });
 

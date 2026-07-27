@@ -27,6 +27,11 @@ import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder"
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import {
+  buildReviewLinkSurface,
+  REVIEW_LINK_RAW_COLUMNS,
+} from "@/lib/review-link/surface";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -577,6 +582,14 @@ export async function POST(req: NextRequest) {
     console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
   }
 
+  // ATTACH PATH 1 of 7 — creator direct upload, row born WITH a video.
+  // `POST /api/posts` requires a non-null videoId by schema, so every row this
+  // route creates qualifies for a link the moment it exists. Awaited (not
+  // fire-and-forget) so the very next GET of this post already shows the URL in
+  // the slide-out; `...Safe` keeps a mint failure from failing a post that was
+  // already created and enqueued.
+  await syncReviewLinkForPostSafe(post.id);
+
   // `campaign.paymentPerVideo` is a Decimal money column — serialize it to a
   // plain number so it doesn't JSON-stringify to a quoted string (audit P1-8).
   const serializedPost = post.campaign
@@ -588,7 +601,14 @@ export async function POST(req: NextRequest) {
         },
       }
     : post;
-  return NextResponse.json(serializedPost, { status: 201 });
+  return NextResponse.json(
+    // `post` was read BEFORE the mint above, so its `reviewPublicId` is still
+    // null — but stripping the raw link columns makes that a structural
+    // guarantee rather than an ordering coincidence. The token reaches a client
+    // only as the derived `reviewLink` URL on the post-detail GET.
+    { ...serializedPost, ...REVIEW_LINK_RAW_COLUMNS },
+    { status: 201 },
+  );
   } catch (err: unknown) {
     console.error("[posts] POST error:", err);
     return NextResponse.json(
@@ -717,6 +737,48 @@ export async function GET(req: NextRequest) {
     formats.map((f) => [f.id, { name: f.name, description: f.description }]),
   );
 
+  /**
+   * ── THE REVIEW LINK ON EVERY ROW WITH A VIDEO (owner ruling 2026-07-26) ──
+   *
+   * This list is what draws the planner — the "Ripple rows" the owner meant by
+   * "the link itself should be just on all posts, on all Ripple rows if a
+   * Creator has a video attached to the row". Until now it was the ONE post
+   * surface that shipped no link at all: the post-detail GET and the campaign
+   * GET both derive `reviewLink`, this one only stripped the raw columns. The
+   * feature was therefore invisible on the screen the ruling was about.
+   *
+   * WHAT IS SHIPPED IS STILL THE DERIVED SURFACE, NEVER THE BARE TOKEN.
+   * `REVIEW_LINK_RAW_COLUMNS` below is UNCHANGED and still strips
+   * `reviewPublicId` &c from the `...post` spread. `buildReviewLinkSurface`
+   * emits a URL only for an ACTIVE link, so an expired or revoked token never
+   * reaches the browser in any form.
+   *
+   * IMPERSONATION STILL GETS NOTHING — `null`, so the row renders no
+   * affordance. This is the leak #1111 closed and it stays closed: under
+   * "View as", `actingUserId` is the MEMBER, so every row here belongs to the
+   * member while the human at the keyboard is the org leader. Handing that
+   * leader a live, approve-capable capability URL for a member's video is not
+   * something the owner's ruling asked for — the ruling is about the creator
+   * seeing and sharing links on their OWN rows.
+   *
+   * ONE extra query, not 500. Every row in this response has the same
+   * `userId` (see the `where` above), so the account-wide kill switch is a
+   * single PK lookup, skipped entirely when no row has a video and when
+   * impersonating. Loading it through `include: { user: ... }` would instead
+   * have attached a `user` object to all 500 rows AND shipped it to the client
+   * via the `...post` spread.
+   */
+  const needsOwnerKillSwitch =
+    !impersonating && scopedPosts.some((p) => p.videoId != null);
+  const ownerLinksDisabled = needsOwnerKillSwitch
+    ? ((
+        await prisma.user.findUnique({
+          where: { id: userId! },
+          select: { reviewLinksDisabled: true },
+        })
+      )?.reviewLinksDisabled ?? false)
+    : false;
+
   const postsWithThumbnails = scopedPosts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
@@ -732,6 +794,30 @@ export async function GET(req: NextRequest) {
       trendingFormat: post.trendingFormatId
         ? (formatById.get(post.trendingFormatId) ?? null)
         : null,
+      // The planner row's affordance. `null` means "this row may not have a
+      // public link at all" (no video, or a kill switch) OR "you are viewing
+      // somebody else's planner" — the row renders nothing in both cases.
+      reviewLink: impersonating
+        ? null
+        : buildReviewLinkSurface({
+            videoId: post.videoId,
+            autoFeedbackOverride: post.autoFeedbackOverride,
+            ownerLinksDisabled,
+            reviewPublicId: post.reviewPublicId,
+            reviewLinkExpiresAt: post.reviewLinkExpiresAt,
+            reviewLinkRevokedAt: post.reviewLinkRevokedAt,
+          }),
+      // LAST, so it wins over the `...post` spread above. The fetch is an
+      // `include:` (the FULL row, no `select`), so every schema column rides
+      // the wire by default — and since this branch auto-mints on attach,
+      // `reviewPublicId` is now populated on ordinary rows instead of being
+      // null everywhere. This list is the most-requested post endpoint (every
+      // board load and poll), and it runs under View-as: without this strip an
+      // org leader viewing member M would be handed M's live approve-capable
+      // capability URLs. The client's shareable link is the derived,
+      // ACTIVE-only `reviewLink` above — never a bare token, and never one at
+      // all under impersonation.
+      ...REVIEW_LINK_RAW_COLUMNS,
     };
   });
 

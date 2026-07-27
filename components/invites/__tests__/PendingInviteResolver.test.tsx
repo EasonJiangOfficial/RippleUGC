@@ -130,6 +130,38 @@ describe("PendingInviteResolver", () => {
     expect(window.localStorage.getItem(PENDING_INVITE_TOKEN_KEY)).toBeNull();
   });
 
+  it("lands on the community's member view when the accept reports a COMMUNITY redirectTo", async () => {
+    authed();
+    stashPendingInviteToken("tok_abc");
+    fetchMock.mockResolvedValueOnce(
+      jsonRes(200, {
+        success: true,
+        redirectTo: "/community-view/community-1",
+        campaign: { id: "c1", name: "Program" },
+      }),
+    );
+
+    render(<PendingInviteResolver />);
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Joined Program!"));
+    // The whole point of the invite link: land on the community itself, not
+    // the generic /dashboard.
+    expect(replace).toHaveBeenCalledWith("/community-view/community-1");
+  });
+
+  it("lands on the community's member view when the connect reports a COMMUNITY redirectTo", async () => {
+    authed();
+    stashPendingInviteCode("CODE123");
+    fetchMock.mockResolvedValueOnce(
+      jsonRes(200, { message: "Joined!", redirectTo: "/community-view/community-1" }),
+    );
+
+    render(<PendingInviteResolver />);
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Joined!"));
+    expect(replace).toHaveBeenCalledWith("/community-view/community-1");
+  });
+
   it("surfaces the wrong-email failure and clears the token (no infinite retry)", async () => {
     authed();
     stashPendingInviteToken("tok_abc");

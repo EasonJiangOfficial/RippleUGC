@@ -31,6 +31,61 @@ export default function HarnessIndex() {
       href: "/review/harness/inspiration-picker-tabs-no-campaign",
       label: "Inspiration picker — three-tab row (no campaign)",
     },
+    {
+      href: "/review/harness/inline-video-player",
+      label: "InlineVideoPlayer — preparing / failed / unsupported shells",
+    },
+    {
+      href: "/review/harness/account-reconnect-banner",
+      label:
+        "AccountReconnectBanner — identity checkpoint vs. reconnect classes",
+    },
+    {
+      href: "/review/harness/trending-now",
+      label: "Trending Now — full feed (paginated)",
+    },
+    {
+      href: "/review/harness/trending-now-thin",
+      label: "Trending Now — thin feed (Daily range, one page)",
+    },
+    {
+      href: "/review/harness/trending-now-empty",
+      label: "Trending Now — empty state (no popular-creator posts in range)",
+    },
+    {
+      href: "/review/harness/lesson-finish-footer",
+      label:
+        "Lesson Finish — beside the title, disabled+tooltip, gate, unlock, and write-failure states",
+    },
+    {
+      href: "/review/harness/public-review?state=pending",
+      label: "Public review page — awaiting a decision (Approve / Deny)",
+    },
+    {
+      href: "/review/harness/public-review?state=already-published",
+      label: "Public review page — already live (honest status, no buttons)",
+    },
+    {
+      href: "/review/harness/public-review?state=revoked",
+      label: "Public review page — revoked link",
+    },
+    {
+      href: "/review/harness/review-link-share",
+      label: "Brand review link — slide-out + post-card share affordance",
+    },
+    {
+      href: "/review/harness/alert-groups",
+      label: "Admin alert feed — grouped rows, drill-down, empty state",
+    },
+    {
+      href: "/review/harness/creator-identity-cards",
+      label: "Creator card identity — displayName null vs populated",
+    },
+    {
+      href: "/review/harness/campaign-account-status",
+      label:
+        "Campaign vs accounts page — expired-account label agreement",
+    },
   ];
 
   return (

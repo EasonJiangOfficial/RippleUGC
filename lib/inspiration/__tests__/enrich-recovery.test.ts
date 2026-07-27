@@ -105,6 +105,7 @@ describe("enrichVideo + recovery (real detector chain)", () => {
       likeCount: 0,
       commentCount: 0,
       postedAt: null,
+      owner: null,
     });
 
     const p = persist();
@@ -209,6 +210,7 @@ describe("enrichVideo + recovery (real detector chain)", () => {
       likeCount: 0,
       commentCount: 0,
       postedAt: null,
+      owner: null,
     });
 
     const p = persist();

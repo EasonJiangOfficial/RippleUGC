@@ -196,6 +196,39 @@ export class Looter2RateLimitError extends Error {
 }
 
 /**
+ * HTTP 402 Payment Required from RapidAPI — the plan's quota is exhausted or
+ * the subscription is unpaid. This is a BILLING condition, not throttling:
+ * no amount of waiting or retrying clears it, only the account owner can.
+ *
+ * Why a distinct typed error rather than "just another failure":
+ *   - 402 was being filed under SCRAPE_RATE_LIMITED (see
+ *     lib/scrape/scrape-alert-severity.ts), which reads as routine backpressure
+ *     and gets ignored. 422 occurrences of a real billing outage sat in the
+ *     WARN tier looking like throttling.
+ *   - Retrying a payment failure is pure waste — every attempt is a metered
+ *     RapidAPI call that cannot succeed. Callers key off this type to give up
+ *     immediately (worker/scrape.ts converts it to an UnrecoverableError).
+ *
+ * Deliberately NOT modelled as a "permanent scrape failure" for the CREATOR:
+ * the account is fine, our plan is not. Conflating a budget/quota denial with
+ * a deleted/private account is the exact bug that suppressed recoverable
+ * content for 4h in task #46 — a 402 must never stamp a creator as dead.
+ */
+export class Looter2PaymentRequiredError extends Error {
+  readonly statusCode = 402;
+  readonly endpoint: string;
+
+  constructor(endpoint: string, providerMessage: string) {
+    super(
+      `Looter2 ${endpoint} payment required (HTTP 402) — the RapidAPI plan is ` +
+        `exhausted or unpaid; retrying cannot help: ${providerMessage}`,
+    );
+    this.name = "Looter2PaymentRequiredError";
+    this.endpoint = endpoint;
+  }
+}
+
+/**
  * Trim any string-coercible value to a bounded length before logging.
  * Looter2 (and the upstream IG payloads it relays) can echo huge
  * provider error messages or HTML response bodies — passing those
@@ -272,6 +305,20 @@ function looter2RequestError(
       `[Looter2 ${endpoint}] rate limited: status=429 retryAfterMs=${retryAfterMs} ${context}`,
     );
     return new Looter2RateLimitError(endpoint, retryAfterMs, message);
+  }
+
+  // 402 Payment Required — the RapidAPI plan is exhausted/unpaid. Typed
+  // separately from 429 so the alert layer can call it what it is (a billing
+  // condition needing the OWNER, not a transient throttle) and so callers stop
+  // retrying it. Header capture still runs: the quota snapshot from a 402
+  // response is exactly the number the capacity report wants.
+  if (status === 402) {
+    captureRapidApiHeaders(LOOTER2_HOST, axErr?.response?.headers);
+    console.error(
+      `[Looter2 ${endpoint}] PAYMENT REQUIRED: status=402 — RapidAPI plan ` +
+        `exhausted or unpaid; owner action needed ${context}`,
+    );
+    return new Looter2PaymentRequiredError(endpoint, message);
   }
 
   // Attach the real axios `.response.status` (HTTP failure) or `.code`

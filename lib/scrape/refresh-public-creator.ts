@@ -8,7 +8,6 @@
  *
  * Writes scraped videos to PublicCreatorVideo (shared across all users).
  */
-import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { fetchInstagramCreatorPostsViaRapidApiWithCutoff } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
@@ -16,14 +15,18 @@ import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget"
 import { TikTokApi23BudgetExhaustedError } from "./tiktok-api23-budget";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
-import { Looter2RateLimitError } from "./looter2";
+import {
+  Looter2RateLimitError,
+  Looter2PaymentRequiredError,
+} from "./looter2";
 import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
-import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
-import { utcDateKey } from "@/lib/date-utc";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
+import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
@@ -56,6 +59,20 @@ interface RefreshResult {
  */
 export const INTERACTIVE_BUDGET_SCRAPE_ERROR =
   "Daily fetch budget reached — retries automatically tomorrow";
+
+/**
+ * User-facing scrapeError stamped when the PROVIDER answers HTTP 402
+ * Payment Required for THIS creator's specific attempt
+ * (Looter2PaymentRequiredError). Honest ("provider billing issue", not a
+ * fabricated "couldn't find this account") while still being a real
+ * `scrapeError` — see the 402 branch below for why it MUST be non-null:
+ * app/api/campaigns/[id]/inspiration/route.ts's `needsScrape` check treats
+ * `lastScrapedAt` set + `scrapeError` null as "already scraped, healthy,
+ * nothing to do", so a 402 row that stamped only `lastScrapedAt` would read
+ * as a clean scrape and never retry. Exported for tests + UI copy checks.
+ */
+export const PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR =
+  "Provider billing issue — retries automatically once resolved";
 
 /** True when `err` is a provider daily-budget-exhausted gate throw. */
 function isBudgetExhaustedError(err: unknown): boolean {
@@ -287,6 +304,13 @@ export async function refreshPublicCreator(
           platformVideoId: video.platformVideoId,
           caption: video.caption,
           ...thumbnailMirrorFields(thumbnail),
+          // Phase-1 (fast path) enrichment scalars — pure, zero-cost functions
+          // of the caption, written in the same statement as the row instead
+          // of waiting on the background pass. Create-branch ONLY: the
+          // `update` branch below must never overwrite a transcript-derived
+          // hook with a caption-derived one on re-scrape. Does NOT set
+          // `enrichedAt` — the row still owes a transcript + embedding.
+          ...fastFields({ caption: video.caption }),
           mediaUrl: video.mediaUrl ?? null,
           postUrl: video.postUrl,
           viewCount: video.viewCount,
@@ -404,6 +428,30 @@ export async function refreshPublicCreator(
     // Best-effort: a queue hiccup here must not turn a successful scrape into
     // an error result.
     if (newVideoIds.length > 0) {
+      // ─── Warm-at-ingest for brand-new rows ─────────────────────────────
+      // `newVideoIds` is exactly the set of rows this scrape INSERTED (see
+      // `wasExisting` above), which is what makes a re-sync free: an unchanged
+      // row is not new, so it is never even considered for warming.
+      //
+      // Instagram rows here are the best deal in the whole feature — their
+      // `mediaUrl` is a freshly-signed, currently-ALIVE cdninstagram.com /
+      // fbcdn.net url, so a direct-fetch mirror costs ZERO provider calls.
+      // Today those same bytes cost a paid instagram-looter2 single-post
+      // re-scrape on first play, out of the budget genuinely under pressure
+      // (looter2 hit exactly 6,000/6,000 on 2026-07-25). TikTok rows have no
+      // mediaUrl at all and cost ~3.2 metered calls each, so the callee
+      // restricts them to popular creators' top-3-by-views.
+      //
+      // Never throws; a queue hiccup must not turn a successful scrape into an
+      // error result (same posture as the enrichment enqueue below).
+      const warmed = await warmMirrorPublicCreatorVideos(newVideoIds);
+      if (warmed.enqueued > 0) {
+        console.log(
+          `[PublicCreator Refresh] @${creator.username}: warmed ${warmed.enqueued} ` +
+            `video mirror(s) (~${warmed.projectedTikTokCalls} projected tiktok-api23 calls)`,
+        );
+      }
+
       try {
         await upsertEnrichmentBatch(newVideoIds);
       } catch (err) {
@@ -412,37 +460,35 @@ export async function refreshPublicCreator(
           err instanceof Error ? err.message : String(err),
         );
       }
-      try {
-        const dateKey = utcDateKey(new Date());
-        // verifier round 1, item 2 — the previous jobId
-        // `rotation-enrich-<id>-<dateKey>` deduped-to-noop against a
-        // RETAINED COMPLETED job (BullMQ treats `add()` with an existing
-        // jobId as a silent no-op — see lib/queue.ts:86-102 for the same
-        // failure pattern's original writeup). A stray creator (never
-        // covered by the enrich worker's default poll — PR-A item 3) that
-        // gets scraped TWICE the same day, finding NEW videos the second
-        // time, would collide on that jobId and silently drop the second
-        // batch from enrichment forever — a stray has no poll safety-net to
-        // pick it up later. Folding a short deterministic content hash of
-        // the sorted videoIds into the jobId means two same-day calls with
-        // DIFFERENT videoIds get DIFFERENT jobIds (both enqueue), while two
-        // calls with the SAME videoIds still collapse to the same jobId
-        // (a genuine duplicate/retry with identical content still dedupes).
-        const videoIdsHash = createHash("sha256")
-          .update([...newVideoIds].sort().join(","))
-          .digest("hex")
-          .slice(0, 12);
-        await popularCreatorEnrichQueue.add(
-          "rotation-enrich",
-          { videoIds: newVideoIds },
-          { jobId: `rotation-enrich-${creator.id}-${dateKey}-${videoIdsHash}` },
-        );
-      } catch (err) {
-        console.warn(
-          `[PublicCreator Refresh] Failed to enqueue enrichment for ${newVideoIds.length} new videos (@${creator.username}):`,
-          err instanceof Error ? err.message : String(err),
-        );
-      }
+      // verifier round 1, item 2 — the jobId is `rotation-enrich-<id>-
+      // <dateKey>-<contentHash>`. An earlier `rotation-enrich-<id>-<dateKey>`
+      // deduped-to-noop against a RETAINED COMPLETED job (BullMQ treats
+      // `add()` with an existing jobId as a silent no-op — see
+      // lib/inspiration/auto-enrich-policy.ts "Rule 3" and `videoMirrorJobId`
+      // in lib/queue.ts for the bullmq lua that does it). A stray creator
+      // (never covered by the enrich worker's default poll — PR-A item 3)
+      // that gets scraped TWICE the same day, finding NEW videos the second
+      // time, would collide on that jobId and silently drop the second batch
+      // from enrichment forever — a stray has no poll safety-net to pick it
+      // up later. Folding a short deterministic content hash of the sorted
+      // videoIds into the jobId means two same-day calls with DIFFERENT
+      // videoIds get DIFFERENT jobIds (both enqueue), while two calls with the
+      // SAME videoIds still collapse (a genuine duplicate/retry still dedupes).
+      //
+      // Now routed through the shared `enqueueAutoEnrich` helper so this path,
+      // the pasted-reference path, and the backfill script share ONE copy of
+      // the jobId rule and ONE copy of the no-scraper platform gate. The
+      // helper also bounds the wait: the producer Redis connection leaves
+      // ioredis's offline queue enabled, so a bare `add()` HANGS rather than
+      // rejecting during an outage — which in this loop would stall the whole
+      // rotation, not just this creator. The jobId SHAPE is unchanged.
+      await enqueueAutoEnrich({
+        jobName: "rotation-enrich",
+        logPrefix: `[PublicCreator Refresh] @${creator.username}:`,
+        jobIdPrefix: `rotation-enrich-${creator.id}`,
+        platform: creator.platform,
+        videoIds: newVideoIds,
+      });
     }
 
     return {
@@ -454,6 +500,75 @@ export async function refreshPublicCreator(
     };
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : "Unknown error";
+
+    // HTTP 402 Payment Required — the PROVIDER's plan is exhausted/unpaid.
+    //
+    // Handled here, ahead of everything else, for the task-#46 reason: a
+    // budget/quota denial is NOT a creator failure, so it must not be
+    // reported as one — but it also must not be reported as a SUCCESS.
+    //
+    // `lastScrapedAt` DOES need to advance — this is the scrape-402 fix
+    // (distinct from the BULK-tier budget-exhaustion branch below, which
+    // correctly leaves lastScrapedAt untouched; see that branch's own
+    // comment for why the two must NOT be handled the same way).
+    // `isBudgetExhaustedError` fires from OUR OWN daily-spend gate BEFORE any
+    // request goes out — every creator drawn into a blocked tier is equally
+    // "never actually attempted", so leaving lastScrapedAt alone there is
+    // fair: the whole tier gets an equal shot again once the gate resets.
+    // `Looter2PaymentRequiredError` is different: the request WAS sent and
+    // the PROVIDER answered 402 for THIS specific creator's attempt. Because
+    // the underlying cause (the RapidAPI account's plan) does not clear
+    // itself between ticks, every future attempt at this SAME creator hits
+    // 402 again — and with `orderBy: lastScrapedAt asc nulls first`
+    // (refreshAllPublicCreators) never advancing lastScrapedAt pins this
+    // creator at the very head of the rotation FOREVER, monopolizing every
+    // capped-batch slot on every subsequent tick. A production simulation
+    // found TikTok — an entirely different, separately-budgeted provider —
+    // received ZERO rotation slots for 22 consecutive ticks because 402-
+    // failing Instagram creators never rotated out of the head. Stamping
+    // lastScrapedAt here rotates this creator to the back of the queue
+    // exactly like a real attempt would, so the next N creators —
+    // regardless of platform — get their turn.
+    //
+    // `scrapeError` ALSO must be stamped (verifier finding, this fix) — with
+    // `PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR`, not left null. A row with
+    // `lastScrapedAt` set and `scrapeError` null is EXACTLY the state
+    // app/api/campaigns/[id]/inspiration/route.ts's `needsScrape` check
+    // (line ~157) documents as impossible ("a failed scrape still stamps
+    // lastScrapedAt, so without the scrapeError check a creator that errored
+    // would be stuck"): a creator with 0 videos that a user adds to a
+    // campaign during a 402 outage would read as "already scraped, no
+    // error" and never be retried. Stamping scrapeError here keeps that
+    // invariant true — the row honestly says "attempted, failed for a
+    // billing reason, retry later" (surfaces the existing "Couldn't fetch" +
+    // Retry affordance in InspirationSection.tsx, which is correct: this
+    // creator DOES need a retry, unlike a genuinely healthy 0-video scrape).
+    // The TYPED error still propagates below so worker/scrape.ts gives up
+    // without retrying (every retry is another metered call that cannot
+    // succeed) and the alert layer files it as SCRAPE_PROVIDER_PAYMENT_REQUIRED
+    // rather than as throttling.
+    if (err instanceof Looter2PaymentRequiredError) {
+      console.error(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `provider payment required (HTTP 402) — owner action needed, not a ` +
+          `creator problem (${errMsg})`,
+      );
+      await prisma.publicCreator
+        .update({
+          where: { id: creator.id },
+          data: {
+            lastScrapedAt: new Date(),
+            scrapeError: PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR,
+          },
+        })
+        .catch((updateErr: unknown) => {
+          console.warn(
+            `[PublicCreator Refresh] Failed to stamp lastScrapedAt/scrapeError on 402 for @${creator.username}:`,
+            updateErr instanceof Error ? updateErr.message : String(updateErr),
+          );
+        });
+      throw err;
+    }
 
     // Daily-budget deferral is NOT a failure (inspiration-fix): the gate
     // throws when the day's provider budget is spent — routine cost-control,
@@ -540,7 +655,10 @@ export async function refreshAllPublicCreators(
   maxCreators = 100
 ): Promise<RefreshResult[]> {
   const creators = await prisma.publicCreator.findMany({
-    orderBy: { lastScrapedAt: "asc" }, // oldest-scraped first
+    // never-scraped first, then oldest-scraped. Postgres orders NULLs LAST for
+    // ASC, which starved never-scraped creators out of every capped window —
+    // see the long note in worker/refresh-orchestrator-tick.ts.
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: maxCreators,
   });
 

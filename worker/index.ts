@@ -19,7 +19,6 @@ import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import {
-  getPostForMePublishStatus,
   PfmPublishPendingError,
   isTikTokRateCapError,
   findExistingPfmPostByExternalId,
@@ -33,6 +32,14 @@ import {
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
+import {
+  recoverStuckPublishingTarget,
+  recoverStuckPublishingTargetsWithoutProviderId,
+} from "@/lib/posting/publish-recovery";
+// Review-link auto-mint. A PURE lib module (prisma + sibling review-link files
+// only) — the same shape as `lib/drive/slot-fill.ts`, which this worker already
+// imports. The worker imports lib; lib never imports worker.
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 
 /**
  * Batched cross-post (PR2). ON by default: a batch-eligible post (all
@@ -200,7 +207,10 @@ import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
-import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
+import {
+  runAutoRefreshViewsTick,
+  runInspirationRotationTick,
+} from "./refresh-orchestrator-tick";
 import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
@@ -1601,73 +1611,10 @@ if (worker) {
 // gate above), polls every PUBLISHING target older than 3min that has a
 // providerPostId, and settles it to PUBLISHED / FAILED based on PFM's
 // answer. PFM "still pending" → leave alone, try again next tick.
-async function recoverStuckPublishingTarget(t: {
-  id: string;
-  providerPostId: string;
-  providerAccountId: string | null;
-  scheduledPostId: string;
-  platform: string;
-  username: string;
-}): Promise<"published" | "failed" | "pending" | "error"> {
-  try {
-    // Pass providerAccountId so a BATCHED post (N targets share one
-    // providerPostId) resolves THIS target's result by social_account_id.
-    const result = await getPostForMePublishStatus(
-      t.providerPostId,
-      t.providerAccountId ?? undefined,
-    );
-    if (result.status === "pending") return "pending";
-
-    if (result.status === "published") {
-      // Atomic claim — only flip from PUBLISHING so concurrent recovery
-      // ticks can't both write the same row.
-      const claim = await prisma.postTarget.updateMany({
-        where: { id: t.id, status: "PUBLISHING" },
-        data: {
-          status: "PUBLISHED",
-          platformPostId: result.platformPostId,
-          publishedAt: new Date(),
-        },
-      });
-      if (claim.count === 0) return "error";
-      console.log(
-        `[publish-recovery] ${t.platform} @${t.username} → PUBLISHED via PFM recovery (${result.platformPostId})`,
-      );
-      await prisma.postLog.create({
-        data: {
-          scheduledPostId: t.scheduledPostId,
-          level: "INFO",
-          message: `Recovered stuck ${t.platform} @${t.username} — post is live on platform (${result.platformPostId})`,
-        },
-      });
-      return "published";
-    }
-
-    // status === "failed"
-    const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "PUBLISHING" },
-      data: { status: "FAILED" },
-    });
-    if (claim.count === 0) return "error";
-    console.log(
-      `[publish-recovery] ${t.platform} @${t.username} → FAILED via PFM recovery (${result.error})`,
-    );
-    await prisma.postLog.create({
-      data: {
-        scheduledPostId: t.scheduledPostId,
-        level: "ERROR",
-        message: `Recovered stuck ${t.platform} @${t.username} — PFM reports failure: ${result.error}`,
-      },
-    });
-    return "failed";
-  } catch (err) {
-    console.error(
-      `[publish-recovery] PFM lookup failed for ${t.platform} target ${t.id}:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    return "error";
-  }
-}
+// recoverStuckPublishingTarget moved to lib/posting/publish-recovery.ts (see
+// that module's docblock) so its PFM-settlement + needsReauthAt stamp/clear
+// logic is unit-testable without importing this file's module-level BullMQ
+// Worker/cron side effects. Imported above.
 
 async function recomputeScheduledPostStatusAfterRecovery(
   scheduledPostId: string,
@@ -1718,72 +1665,9 @@ async function recomputeScheduledPostStatusAfterRecovery(
   });
 }
 
-// Minutes a PUBLISHING target may sit with a NULL providerPostId before the
-// recovery cron gives up on it. A null providerPostId means the worker was
-// hard-killed (OOM/SIGKILL) between the PUBLISHING claim commit and PFM
-// returning the social_post_id — nothing was ever confirmed posted, and PFM
-// can't be queried (no id). After this window we revert the target to FAILED
-// so the user can retry. Set well above the publish job's own timeouts so a
-// legitimately in-flight worker (mid-POST) is never clobbered.
-const STUCK_NULL_PROVIDER_RECOVERY_MS = 10 * 60 * 1000;
-
-/**
- * Recover targets stuck in PUBLISHING with a NULL providerPostId. Unlike the
- * providerPostId-present path (which asks PFM the real outcome), these have no
- * id to query: the worker died before recording one, so nothing was confirmed
- * live. The safe, retry-friendly resolution is FAILED. Returns the set of
- * scheduledPostIds touched so the caller can recompute parent post status.
- */
-async function recoverStuckPublishingTargetsWithoutProviderId(): Promise<Set<string>> {
-  const cutoff = new Date(Date.now() - STUCK_NULL_PROVIDER_RECOVERY_MS);
-  const stuck = await prisma.postTarget.findMany({
-    where: {
-      status: "PUBLISHING",
-      providerPostId: null,
-      scheduledPost: {
-        updatedAt: { lt: cutoff, gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-      },
-    },
-    select: {
-      id: true,
-      scheduledPostId: true,
-      connectedAccount: { select: { platform: true, username: true } },
-    },
-    take: 50,
-  });
-
-  const touched = new Set<string>();
-  if (stuck.length === 0) return touched;
-  console.log(
-    `[publish-recovery] scanning ${stuck.length} stuck PUBLISHING target(s) with no providerPostId`,
-  );
-
-  for (const t of stuck) {
-    // Atomic claim — only flip from PUBLISHING *and* still-null providerPostId
-    // so a worker that just recorded an id (and is mid-POST) is never reverted.
-    const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "PUBLISHING", providerPostId: null },
-      data: { status: "FAILED" },
-    });
-    if (claim.count === 0) continue;
-    const platform = t.connectedAccount.platform;
-    const username = t.connectedAccount.username ?? "(unknown)";
-    console.log(
-      `[publish-recovery] ${platform} @${username} → FAILED (stuck PUBLISHING, no providerPostId — worker died before confirming a post)`,
-    );
-    await prisma.postLog
-      .create({
-        data: {
-          scheduledPostId: t.scheduledPostId,
-          level: "ERROR",
-          message: `Recovered stuck ${platform} @${username} — was PUBLISHING with no provider post id (worker likely crashed before posting). Marked FAILED so it can be retried.`,
-        },
-      })
-      .catch(() => {});
-    touched.add(t.scheduledPostId);
-  }
-  return touched;
-}
+// recoverStuckPublishingTargetsWithoutProviderId moved to
+// lib/posting/publish-recovery.ts alongside recoverStuckPublishingTarget —
+// same testability rationale. Imported above.
 
 async function recoverStuckPublishingTargets(): Promise<void> {
   // Only resolve rows that have been PUBLISHING for >3min — anything
@@ -1805,7 +1689,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
       providerPostId: true,
       scheduledPostId: true,
       connectedAccount: {
-        select: { platform: true, username: true, providerAccountId: true },
+        select: { id: true, platform: true, username: true, providerAccountId: true },
       },
     },
     take: 50,
@@ -1822,6 +1706,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
         id: t.id,
         providerPostId: t.providerPostId,
         providerAccountId: t.connectedAccount.providerAccountId,
+        connectedAccountId: t.connectedAccount.id,
         scheduledPostId: t.scheduledPostId,
         platform: t.connectedAccount.platform,
         username: t.connectedAccount.username ?? "(unknown)",
@@ -2604,7 +2489,7 @@ if (roles.has("housekeeping")) cron.schedule("30 3 * * *", () => {
       await heartbeat(
         "alert-cleanup",
         "ok",
-        `Deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
+        `Auto-resolved ${result.autoResolvedStale} stale; deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
         Date.now() - start,
       );
     } catch (err) {
@@ -3664,22 +3549,36 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
-// ─── Unified refresh orchestrator (Phase 2) ─────────────────────────────────
-// Single hourly tick replaces separate inspiration + auto-refresh enqueue logic.
+// ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
+//
+// These two used to be ONE tick: a single `withCronLock("refresh-orchestrator")`
+// body that ran the heavy all-user view sync FIRST and the stray-creator
+// rotation second. Measured in production on 2026-07-26 that body took
+// 2,946,427 ms (49 minutes), and all three heartbeats
+// (`refresh-orchestrator`, `auto-refresh-views`, `inspiration-scraper`)
+// carried the identical timestamp and duration because one combined body
+// wrote them all — so a stall was unattributable, and any throw from the view
+// sync skipped the rotation entirely for the rest of the UTC day.
+//
+// Now: two crons, two Redis locks, two heartbeats, two independent day gates.
+// A slow or failing view sync cannot delay, skip, or fail the rotation, and
+// vice versa. See worker/refresh-orchestrator-tick.ts for the full rationale.
+//
+// The legacy cron that wrapped this same body in an outer 5-minute
+// inspiration-refresh cron lock is DELETED: a 5-minute TTL around a 49-minute
+// critical section is a lock an order of magnitude shorter than the section it
+// guards, and it was a third redundant caller of the same tick.
+//
 // Metric refresh and payday refresh stay on their own crons.
 
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  // Lock lives inside runRefreshOrchestratorTick so legacy cron names can
-  // delegate to the same body without double-acquiring refresh-orchestrator.
-  void runRefreshOrchestratorTick();
+  // Lane 1 — enqueue-only, seconds. Lock + heartbeat live inside the tick.
+  void runInspirationRotationTick();
 });
 
-// ─── Inspiration cron (legacy name — delegates to orchestrator) ─────────────
-
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
-    await runRefreshOrchestratorTick();
-  });
+  // Lane 2 — the heavy all-user view sync, deadline-bounded inside the tick.
+  void runAutoRefreshViewsTick();
 });
 
 // ─── Facebook metrics refresh (Apify facebook-posts-scraper) ────────────────
@@ -4897,6 +4796,11 @@ async function processDriveWatchFolder(
         label,
       });
 
+      // ATTACH PATH 6 of 7 — Drive poller creates a NEW row already holding the
+      // video (Railway). Past the empty-targets cleanup above, so the row and
+      // its Video are both durable by the time a token is minted for them.
+      await syncReviewLinkForPostSafe(post.id);
+
       // Track for the next file in this batch.
       ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
         isUltra,
@@ -5215,6 +5119,16 @@ async function fillPlannedSlot(args: {
       label,
     });
 
+    // ATTACH PATH 5 of 7 — Drive slot-fill onto an EXISTING videoless planner
+    // row (Railway). Deliberately placed INSIDE the try, AFTER the dispatch and
+    // immediately before the success return: everything from the atomic claim
+    // to here is compensated by `rollbackDriveSlotFill`, and minting from here
+    // means a fill that fails later has its videoId released before any
+    // subsequent attach re-reads the row. (Even in the worst interleaving the
+    // link is inert: `resolveReviewLink` re-checks `videoId != null` on every
+    // public request, so a token on a rolled-back row resolves to nothing.)
+    await syncReviewLinkForPostSafe(claimed.id);
+
     return {
       postId: claimed.id,
       scheduledAt,
@@ -5480,13 +5394,12 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
   });
 });
 
-// ─── Daily auto-refresh views (legacy name — delegates to orchestrator) ─────
-
-if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  void safeWithCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
-    await runRefreshOrchestratorTick();
-  });
-});
+// ─── Daily auto-refresh views ───────────────────────────────────────────────
+// REMOVED — this was a SECOND hourly cron delegating to the same combined
+// tick, taking an outer 50-minute auto-refresh-views cron lock nested inside
+// the tick's own 55-minute refresh-orchestrator lock. The view sync now has
+// its own dedicated cron + lock + deadline registered above; see
+// "Refresh crons — TWO INDEPENDENT LANES".
 
 // ─── Stale session cleanup on startup ───────────────────────────────────────
 // REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not

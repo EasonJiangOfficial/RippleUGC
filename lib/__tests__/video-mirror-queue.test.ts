@@ -61,7 +61,8 @@ vi.mock("@/lib/redis-connection", () => ({
 
 vi.mock("@/lib/inspiration/ask", () => ({}));
 
-const { videoMirrorJobId, enqueueVideoMirror } = await import("@/lib/queue");
+const { videoMirrorJobId, enqueueVideoMirror, VIDEO_MIRROR_FORCE_BUCKET_MS } =
+  await import("@/lib/queue");
 const { MIRROR_FAILURE_COOLDOWN_MS } = await import("@/lib/inspiration/video-mirror");
 
 const CDN_URL = "https://scontent.cdninstagram.com/v/clip.mp4";
@@ -73,6 +74,76 @@ beforeEach(() => {
   stored.clear();
   addShouldThrow = null;
   addShouldHang = false;
+});
+
+/**
+ * The FORCED-retry id namespace — what makes the player's Retry button real.
+ *
+ * A `tiktok-mirror-failed` panel is shown for the whole 24h cooldown, and the
+ * dominant cause of that failure is a TRANSIENT tiktok-api23 204 (measured
+ * 2026-07-26: 5 of 6 posts whose resolve failed resolved fine within the next
+ * minute). So Retry must be able to enqueue a genuinely new job — and the
+ * cooldown-bucketed id CANNOT, because it is byte-identical to the retained
+ * failed job's id and `add()` on an existing key is the documented silent
+ * no-op. That is the exact trap this file already locks for the non-forced
+ * path; these cases lock the escape hatch from it.
+ */
+describe("videoMirrorJobId — forced retries", () => {
+  it("uses a SEPARATE id namespace, so a force can never collide with the retained failed job", () => {
+    const normal = videoMirrorJobId("vid-1", "TREND_VIDEO", T0);
+    const forced = videoMirrorJobId("vid-1", "TREND_VIDEO", T0, { force: true });
+    expect(forced).not.toBe(normal);
+    // A distinct PREFIX rather than merely a different bucket integer: two
+    // bucket widths over the same clock can land on the same number, and a
+    // collision here silently un-does the whole point.
+    expect(forced).toContain("force-");
+    expect(normal).not.toContain("force-");
+  });
+
+  it("still collapses button-mashing inside one force bucket into a single job", () => {
+    const first = videoMirrorJobId("vid-1", "TREND_VIDEO", T0, { force: true });
+    expect(videoMirrorJobId("vid-1", "TREND_VIDEO", T0 + 1_000, { force: true })).toBe(first);
+    // T0 sits 5 s into its bucket (see its definition), so the last instant
+    // still inside that bucket is -5_001 from the next boundary — the same
+    // arithmetic the cooldown-bucket cases below use.
+    expect(
+      videoMirrorJobId("vid-1", "TREND_VIDEO", T0 + VIDEO_MIRROR_FORCE_BUCKET_MS - 5_001, {
+        force: true,
+      }),
+    ).toBe(first);
+  });
+
+  it("rotates on the force bucket — far sooner than the 24h cooldown, which is the point", () => {
+    const first = videoMirrorJobId("vid-1", "TREND_VIDEO", T0, { force: true });
+    const later = videoMirrorJobId("vid-1", "TREND_VIDEO", T0 + VIDEO_MIRROR_FORCE_BUCKET_MS, {
+      force: true,
+    });
+    expect(later).not.toBe(first);
+    expect(VIDEO_MIRROR_FORCE_BUCKET_MS).toBeLessThan(MIRROR_FAILURE_COOLDOWN_MS);
+  });
+
+  it("enqueueVideoMirror({force}) actually stores a job the un-forced enqueue would have swallowed", async () => {
+    const data = {
+      videoId: "vid-1",
+      source: "TREND_VIDEO" as const,
+      pageUrl: "https://www.tiktok.com/@c/video/1",
+      strategy: "yt-dlp" as const,
+    };
+
+    // A first, ordinary enqueue — this is the job that later failed and whose
+    // key `removeOnFail` retained.
+    await expect(enqueueVideoMirror(data)).resolves.toBe(true);
+    expect(stored.size).toBe(1);
+
+    // Retry WITHOUT force: the modelled BullMQ semantic makes this a no-op —
+    // the button would appear to work and do nothing, for 24h.
+    await enqueueVideoMirror(data);
+    expect(stored.size).toBe(1);
+
+    // Retry WITH force: a real second job.
+    await expect(enqueueVideoMirror(data, { force: true })).resolves.toBe(true);
+    expect(stored.size).toBe(2);
+  });
 });
 
 describe("videoMirrorJobId", () => {

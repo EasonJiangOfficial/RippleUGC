@@ -92,6 +92,38 @@ const SWEEP_BATCH = 100;
  */
 const ALERT_SAMPLE_IDS = 20;
 
+/**
+ * The signals that mean a videoless/targetless SCHEDULED shell is MID-PIPELINE
+ * rather than abandoned. Declared once because four predicates consume it (the
+ * two awaiting-production buckets here, the abandoned bucket's negation, and
+ * `buildAbandonedShellWhere` in scripts/cleanup-abandoned-shells.ts, which
+ * CANCELS rows) and a marker present in three of them is a false positive that
+ * cancels live work.
+ *
+ * ── WHY `creativePhase` IS IN THIS LIST (added 2026-07-26) ────────────────
+ * The `SCHEDULED_SHELLS_ABANDONED` alert says the rows have "no sign of active
+ * production". Measured against production on 2026-07-26, 5 of the 7 rows it
+ * was firing on sat in `creativePhase` FILMING (3) or FEEDBACK (2) — a column
+ * ONLY a human writes (the planner's phase dropdown / drag, or an explicit
+ * `creativePhase` on POST /api/posts/draft; the worker writes only POSTED on
+ * full publish and ERROR on partial). A creator who has dragged a row into
+ * "Filming" has given the clearest possible sign of active production, and the
+ * detector was not looking at it. Those rows are planner work in flight, not
+ * partial-create junk.
+ *
+ * `NOT_STARTED` is the DEFAULT, so it is deliberately NOT a marker: it means
+ * "nobody has touched this", which is exactly the abandoned case. The two
+ * remaining production rows (both `NOT_STARTED`, both empty) stay alerted,
+ * which is the correct, much quieter signal.
+ */
+const ACTIVE_PRODUCTION_MARKERS: Prisma.ScheduledPostWhereInput[] = [
+  { campaignId: { not: null } },
+  { ultraScriptDroppedAt: { not: null } },
+  { script: { not: null } },
+  { referenceVideoId: { not: null } },
+  { creativePhase: { not: "NOT_STARTED" } },
+];
+
 export interface RecoverResult {
   /** Overdue rows examined this tick (after the grace cutoff, before the cap). */
   scanned: number;
@@ -109,8 +141,10 @@ export interface RecoverResult {
   /**
    * ANCIENT + NOT PUBLISHABLE + STILL MID-PIPELINE: SCHEDULED rows overdue beyond
    * MAX_OVERDUE_MS with no video and/or no targets that ALSO carry an
-   * active-production marker (campaignId / ultraScriptDroppedAt / script /
-   * referenceVideoId) — Ultra script shells / planner grid slots that were never
+   * active-production marker (see {@link ACTIVE_PRODUCTION_MARKERS}: campaignId /
+   * ultraScriptDroppedAt / script / referenceVideoId / a creativePhase the
+   * creator moved off NOT_STARTED) — Ultra script shells / planner grid slots
+   * and in-flight planner rows that were never
    * finished but are legitimately mid-pipeline, NOT stranded content and NOT
    * abandoned. TRUE total (a `count()`). INFO-logged only, NEVER alerted — paging an
    * operator about unstarted script slots is the noise this split removes.
@@ -129,8 +163,10 @@ export interface RecoverResult {
   skippedAwaitingProduction: number;
   /**
    * Overdue SCHEDULED shells the worker can never publish (videoless/targetless)
-   * AND that carry NO sign of active production (no campaign, script, reference
-   * video, or Ultra provenance) — genuine abandoned/partial-create rows. Spans
+   * AND that carry NO sign of active production — the exact negation of
+   * {@link ACTIVE_PRODUCTION_MARKERS}: no campaign, script, reference video, or
+   * Ultra provenance, AND still sitting at the default `creativePhase`
+   * NOT_STARTED. Genuine abandoned/partial-create rows. Spans
    * in-window AND ancient (`scheduledAt <= cutoff`, with NO lower floor bound) so
    * the WARN alert persists as long as the broken row does, instead of flipping to
    * RESOLVED the moment the row merely ages past the MAX_OVERDUE_MS floor. Surfaced
@@ -388,14 +424,7 @@ export async function recoverOverdueScheduledPosts(
       scheduledAt: { lt: floor },
       AND: [
         { OR: [{ videoId: null }, { targets: { none: {} } }] },
-        {
-          OR: [
-            { campaignId: { not: null } },
-            { ultraScriptDroppedAt: { not: null } },
-            { script: { not: null } },
-            { referenceVideoId: { not: null } },
-          ],
-        },
+        { OR: ACTIVE_PRODUCTION_MARKERS },
       ],
     },
   });
@@ -462,14 +491,7 @@ export async function recoverOverdueScheduledPosts(
       scheduledAt: { lte: cutoff, gte: floor },
       AND: [
         { OR: [{ videoId: null }, { targets: { none: {} } }] },
-        {
-          OR: [
-            { campaignId: { not: null } },
-            { ultraScriptDroppedAt: { not: null } },
-            { script: { not: null } },
-            { referenceVideoId: { not: null } },
-          ],
-        },
+        { OR: ACTIVE_PRODUCTION_MARKERS },
       ],
     },
   });
@@ -497,27 +519,25 @@ export async function recoverOverdueScheduledPosts(
   // not two: the operator's action — investigate/delete the partial-create — is the
   // same whether the shell is 3 days or 30 days old, and the message claims no time
   // window, so folding in-window + ancient into one count stays truthful.
+  // Exact negation of ACTIVE_PRODUCTION_MARKERS — every marker absent. The
+  // `creativePhase: "NOT_STARTED"` clause is what stopped this bucket from
+  // claiming a row a creator has moved into FILMING/EDITING/FEEDBACK has "no
+  // sign of active production"; see the constant's docblock for the production
+  // measurement behind it.
+  const abandonedSampleWhere = {
+    status: "SCHEDULED" as const,
+    scheduledAt: { lte: cutoff },
+    OR: [{ videoId: null }, { targets: { none: {} } }],
+    campaignId: null,
+    ultraScriptDroppedAt: null,
+    script: null,
+    referenceVideoId: null,
+    creativePhase: "NOT_STARTED" as const,
+  };
   const skippedAbandoned = await prisma.scheduledPost.count({
-    where: {
-      status: "SCHEDULED",
-      scheduledAt: { lte: cutoff },
-      OR: [{ videoId: null }, { targets: { none: {} } }],
-      campaignId: null,
-      ultraScriptDroppedAt: null,
-      script: null,
-      referenceVideoId: null,
-    },
+    where: abandonedSampleWhere,
   });
   if (skippedAbandoned > 0) {
-    const abandonedSampleWhere = {
-      status: "SCHEDULED" as const,
-      scheduledAt: { lte: cutoff },
-      OR: [{ videoId: null }, { targets: { none: {} } }],
-      campaignId: null,
-      ultraScriptDroppedAt: null,
-      script: null,
-      referenceVideoId: null,
-    };
     // Both-ends sample: the count spans all ages (`lte: cutoff`, no floor), so a
     // single oldest-first `take` would let ~20 ancient shells occupy the sample
     // forever and hide a shell abandoned TODAY — the sample IS the actionable
@@ -555,7 +575,8 @@ export async function recoverOverdueScheduledPosts(
     if (!suppressDecision.suppress) {
       console.warn(
         `[scheduled-recovery] ${skippedAbandoned} overdue SCHEDULED shell(s) with no video/targets and no ` +
-          `campaign/script/reference — likely abandoned drafts, not publishable. Sample (oldest+newest, ` +
+          `campaign/script/reference and still in the NOT_STARTED creative phase — likely abandoned ` +
+          `drafts, not publishable. Sample (oldest+newest, ` +
           `${sampleIds.length} of ${skippedAbandoned}): ${sampleIds.join(", ")}` +
           (skippedAbandoned > sampleIds.length ? ` (+${skippedAbandoned - sampleIds.length} more)` : ""),
       );
@@ -565,7 +586,8 @@ export async function recoverOverdueScheduledPosts(
         code: ALERT_CODES.SCHEDULED_SHELLS_ABANDONED,
         message:
           `${skippedAbandoned} overdue SCHEDULED shell(s) have no video/targets and no sign of active ` +
-          `production (no campaign, script, reference video, or Ultra provenance) — likely abandoned.`,
+          `production (no campaign, script, reference video, Ultra provenance, or creative-phase ` +
+          `movement — still NOT_STARTED) — likely abandoned.`,
         context: {
           count: skippedAbandoned,
           sampleIds,

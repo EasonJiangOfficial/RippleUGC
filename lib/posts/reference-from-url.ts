@@ -22,22 +22,25 @@
  * paste only ever *reads* TrendVideo (step 2) or *creates* a plain
  * PublicCreatorVideo (step 3).
  *
- * That guarantee used to rest entirely on this module's own restraint —
- * simply never writing `isPopular` here. It stopped being sufficient
- * 2026-07-26, when `isPopular` became a DERIVED column that OTHER code
- * (deriveAutoIsPopular / the daily reconcile pass) recomputes for every
- * PublicCreator row regardless of who created it or why: a `ref:` stub
- * defaults to `source: ADMIN`, and once ADMIN rows stopped being exempt from
- * the >=10k view-count bar, a stub that isolates one real high-view video
- * (exactly the case this module exists to handle) auto-promoted itself onto
- * Popular Creators despite never being WRITTEN `isPopular` here — 33 of 44
- * production `ref:` rows were found live `isPopular: true` this way. This
- * module's omission is now enforced STRUCTURALLY instead: `isPlaceholderHandle`
- * (lib/inspiration/placeholder-handle.ts) recognizes the `ref:` prefix minted
- * below, and `deriveAutoIsPopular` treats that as its highest-precedence rung
- * — a data-integrity fact about the row, not a curation choice this module (or
- * an admin override) could accidentally or deliberately undo. See that
- * function's PRECEDENCE doc in lib/inspiration/popular-view-threshold.ts.
+ * That guarantee briefly stopped resting on this module's own restraint.
+ * When `isPopular` became a DERIVED column recomputed for every row by the
+ * daily reconcile pass, a `ref:` stub — which defaults to `source: ADMIN` and
+ * isolates one real, often high-view video — promoted ITSELF onto Popular
+ * Creators without this module ever writing the column: 33 of 44 production
+ * `ref:` rows were found live `isPopular: true` that way. The owner then
+ * reversed view-based promotion entirely (2026-07-26), so `deriveAutoIsPopular`
+ * now reads `promotedByAdmin` and nothing else, and that specific escape route
+ * is closed for every row, placeholder or not.
+ *
+ * Two guards remain, because "nothing auto-promotes" is not the same as "a
+ * broken card can never appear":
+ *   - `listPopularCreators` (lib/inspiration/popular-creators.ts) filters
+ *     `ref:` handles out of the public page outright, so neither a not-yet-
+ *     reconciled legacy row nor an admin's stray click on the review queue can
+ *     put a dead profile link in front of a user.
+ *   - The real fix is upstream, below: a pasted reference now finds-or-creates
+ *     under the video's REAL author handle whenever the scrape recovers one,
+ *     so new `ref:` stubs are only minted when no author is recoverable at all.
  *
  * The route layer attaches the resolved row to the post by calling the same
  * `linkReferenceVideo` helper the existing PATCH route uses, so the snapshot
@@ -57,6 +60,9 @@ import {
 } from "@/lib/inspiration/thumbnail-mirror";
 import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 import { extractTikTokHandle } from "@/lib/platform-display";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
+import { warmMirrorPastedReference } from "@/lib/inspiration/warm-mirror";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -105,31 +111,32 @@ function toPrismaPlatform(platform: VideoPlatform): Platform {
  * path — see {@link resolvePublicCreatorVideoFromUrl}, which prefers the
  * video's real author handle whenever `fetchSingleVideo` recovers one.
  *
- * Pollution guard (codex HIGH-1) — historical, now structural
- * ─────────────────────────────────────────────────────────────
+ * Pollution guard (codex HIGH-1) — why it no longer needs to be universal
+ * ────────────────────────────────────────────────────────────────────────
  * Until 2026-07-26 the CREATE path ALWAYS isolated the pasted video under a
  * synthetic creator — even for TikTok, whose permalink carries the real
  * author handle — specifically so a paste of some popular creator's clip
  * could never attach a PublicCreatorVideo to that creator's row (which could
  * later be picked up by the popular-creator enrich / metric-refresh /
- * format-discovery surfaces). That guarantee is no longer achieved by
- * ALWAYS minting a synthetic handle: `resolvePublicCreatorVideoFromUrl` now
- * prefers the video's REAL author handle whenever `fetchSingleVideo` can
- * recover one (Instagram's `/post?url=` `owner`, TikTok's permalink
- * `@handle`) — a resolved paste is INTENDED to behave like any other corpus
- * row from here on, including becoming eligible for the same >=10k
- * auto-promotion every other creator gets (owner ruling, 2026-07-26). The
- * isolation guarantee that used to rest on "this row's handle is synthetic"
- * now rests STRUCTURALLY on rung 0 of `deriveAutoIsPopular`
- * (lib/inspiration/popular-view-threshold.ts) for the residual case this
- * function still covers: a video whose author genuinely cannot be recovered
- * (the Instagram fetch didn't surface an `owner`, or a TikTok short link
- * with no `@handle` in the URL). That row still gets the
- * `ref:<platform>:<id>` synthetic handle below, and `isPlaceholderHandle` +
- * rung 0 keep it off Popular Creators forever regardless of view count — see
- * that function's PRECEDENCE doc in lib/inspiration/popular-view-threshold.ts.
- * (`scripts/repair-ref-placeholder-creators.ts` retroactively resolves the
- * `ref:` rows this function minted before this fix landed.)
+ * format-discovery surfaces). The cost of that blanket rule was the bug this
+ * change fixes: every paste minted a handle-less stub whose Creator Card
+ * links to a profile that 404s.
+ *
+ * What made the blanket rule affordable to drop is that popularity is no
+ * longer inferable from corpus membership. `deriveAutoIsPopular` now returns
+ * true for `promotedByAdmin` and nothing else (owner ruling 2026-07-26 killed
+ * the >=10k view bar), so attaching a pasted video to a real creator's row
+ * cannot promote that creator — an admin has to click. The enrich /
+ * metric-refresh surfaces the guard was really protecting are all gated on
+ * `isPopular` / `popularNicheId`, which that click alone controls.
+ *
+ * This function therefore now covers only the residual case: a video whose
+ * author genuinely cannot be recovered (the Instagram fetch surfaced no
+ * `owner`, or a TikTok short link with no `@handle` in the URL). Those rows
+ * still get the `ref:<platform>:<id>` handle below, and
+ * `listPopularCreators` filters them off the public page outright so a dead
+ * profile link can never render. (`scripts/repair-ref-placeholder-creators.ts`
+ * retroactively resolves the `ref:` rows minted before this fix landed.)
  *
  * The synthetic handle is intentionally namespaced (`ref:<platform>:<id>`)
  * so it can never collide with a real scraped handle and is obvious in the
@@ -214,21 +221,16 @@ export async function resolvePublicCreatorVideoFromUrl(
   }
 
   // Find-or-create the creator. We still never WRITE isPopular / popular*
-  // here — but as of 2026-07-26 that omission alone is no longer what keeps
-  // an UNRESOLVED row off Popular Creators. isPopular is now DERIVED
-  // elsewhere (deriveAutoIsPopular) for every PublicCreator regardless of
-  // provenance; a synthetic `ref:` username is structurally ineligible there
-  // (rung 0) — see the module docstring above and popular-view-threshold.ts's
-  // PRECEDENCE doc.
+  // here, and under the admin-only promotion rule (deriveAutoIsPopular reads
+  // `promotedByAdmin` and nothing else) no downstream pass can set it either
+  // — becoming popular now takes an explicit admin click, never a view count.
   //
-  // 2026-07-26: prefer the video's REAL author handle when the scrape
-  // recovered one — Instagram's `/post?url=` `owner`, or TikTok's permalink
-  // `@handle` (see fetch-single-video.ts's SingleVideoAuthor). A resolved
-  // paste finds-or-creates under THAT handle and is intentionally treated
-  // like any other corpus row from here on (including normal auto-promotion
-  // eligibility) — deriveCreatorUsername's synthetic `ref:` handle is now
-  // only the fallback for the residual case where no real handle is
-  // recoverable at all.
+  // Prefer the video's REAL author handle when the scrape recovered one —
+  // Instagram's `/post?url=` `owner`, or TikTok's permalink `@handle` (see
+  // fetch-single-video.ts's SingleVideoAuthor). A resolved paste finds-or-
+  // creates under THAT handle and behaves like any other corpus row from here
+  // on; deriveCreatorUsername's synthetic `ref:` handle is now only the
+  // fallback for the residual case where no real handle is recoverable at all.
   const authorUsername = metadata.author?.username?.trim();
   const hasRealHandle = Boolean(authorUsername) && !isPlaceholderHandle(authorUsername);
   const username = hasRealHandle
@@ -315,6 +317,14 @@ export async function resolvePublicCreatorVideoFromUrl(
       platformVideoId,
       caption: metadata.caption,
       ...thumbnailMirrorFields(thumbnail),
+      // Phase-1 (fast path) enrichment scalars — `hook` + `format` are PURE
+      // functions of the caption (no I/O, no provider, no cost), so there is
+      // no reason to make this card wait up to 15 min for them. Create-branch
+      // only: the background pass recomputes both from the TRANSCRIPT later,
+      // and a re-paste must never clobber that better value with a
+      // caption-derived guess. Does NOT set `enrichedAt` — the row still owes
+      // a transcript + embedding and must stay claimable.
+      ...fastFields({ caption: metadata.caption }),
       // No direct CDN URL from the single-video fetch — leave null. The
       // viewer falls back to the post-URL embed via the snapshot.
       mediaUrl: null,
@@ -333,8 +343,74 @@ export async function resolvePublicCreatorVideoFromUrl(
       likeCount: metadata.likeCount,
       commentCount: metadata.commentCount,
     },
-    select: { id: true },
+    select: {
+      id: true,
+      enrichedAt: true,
+      unEnrichable: true,
+      postUrl: true,
+      mediaUrl: true,
+      mirroredVideoKey: true,
+      videoMirrorAttemptedAt: true,
+      videoMirrorWarmAttemptedAt: true,
+    },
   });
+
+  // ── Phase 2: automatic background enrichment ("from any source") ──────────
+  //
+  // THIS WAS THE ONE REAL PRODUCER GAP. A pasted reference link creates a
+  // PublicCreatorVideo under a find-or-created creator that deliberately never
+  // sets `isPopular` (see the module doc), and it is not campaign-linked
+  // either — so it matches NEITHER arm of the recurring enrich poll's creator
+  // scope in worker/popular-creator-enrich.ts. With nothing enqueueing it, a
+  // pasted video could never be transcribed, embedded, or vector-indexed, ever
+  // (1,231 such rows in production at the time of writing, 686 of which
+  // already have a usable mediaUrl). The `videoIds` job branch bypasses that
+  // scope filter, which makes this enqueue ONE path to enrichment for this row
+  // — but, on its own, a ONE-SHOT path: nothing before FINDING 1's fix below
+  // could ever re-reach this row a second time (a re-paste short-circuits on
+  // findExistingReference above, before this code even runs again).
+  //
+  // Best-effort and non-blocking by construction: `enqueueAutoEnrich` never
+  // throws and never waits longer than AUTO_ENRICH_ENQUEUE_TIMEOUT_MS, because
+  // a Redis hiccup must not fail — or stall — a user's paste. Losing THIS
+  // enqueue costs latency only, not correctness: the row stays
+  // `enrichedAt = null`, and — FINDING 1 fix, post-#1103 repair — is
+  // re-discovered and re-enqueued by the low-frequency repeatable stray sweep
+  // (`lib/inspiration/auto-enrich-sweep.ts`, registered as
+  // `STRAY_SWEEP_JOB_NAME` in worker/popular-creator-enrich.ts), which is the
+  // thing that actually makes this safety net real. (The recurring 15-minute
+  // poll and `scripts/backfill-auto-enrich.ts` do NOT cover this population —
+  // the former by design, per its creator-scope comment; the latter because
+  // it is a human-run CLI script wired into no worker, cron, or queue.)
+  await enqueueAutoEnrich({
+    jobName: "reference-enrich",
+    logPrefix: "[reference-from-url]",
+    jobIdPrefix: `reference-enrich-${prismaPlatform}-${platformVideoId}`,
+    platform: prismaPlatform,
+    videoIds: [video.id],
+    // Re-paste of an already-finished (or terminally dead) row: nothing to do.
+    // `undefined` (a partial select in a test double) reads as NOT resolved,
+    // which is the safe direction — the worker's claim query re-checks
+    // `enrichedAt IS NULL AND unEnrichable = false` and no-ops authoritatively.
+    alreadyResolved: Boolean(video.enrichedAt) || Boolean(video.unEnrichable),
+  });
+
+  // Start the mirror at PASTE time rather than at PLAY time. This is the
+  // highest-intent surface in the product — someone pasting a reference link
+  // is usually watching it within seconds — so it buys most or all of the
+  // ~10 s first-play resolve as head start.
+  //
+  // Deliberately on the LIVE queue at the INTERACTIVE tier, NOT the warm one:
+  // pacing a video a user is actively waiting for behind the warm limiter, and
+  // billing it to a tier that cuts off at 45% of the day, would be exactly
+  // backwards. See warmMirrorPastedReference's doc.
+  //
+  // Never throws (enqueueVideoMirror races a 1s timeout and swallows errors),
+  // and nothing below depends on it.
+  await warmMirrorPastedReference(
+    { ...video, platform: prismaPlatform },
+    "PUBLIC_CREATOR_VIDEO",
+  );
 
   return {
     type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,

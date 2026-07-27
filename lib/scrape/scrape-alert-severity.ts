@@ -43,16 +43,91 @@ import { isPermanentScrapeError } from "@/lib/inspiration/backfill-mediaurls";
  * defaults (code SCRAPE_FAILED, severity ERROR) — reserved for UNEXPECTED
  * failures that warrant a human look.
  */
+/**
+ * Read an HTTP status off an error STRUCTURALLY.
+ *
+ * `lib/scrape/looter2.ts:looter2RequestError` attaches the real
+ * `axios.response.status` to the Error object, and the typed subclasses
+ * (Looter2RateLimitError / Looter2PaymentRequiredError) carry `statusCode`.
+ * Reading the number beats pattern-matching the message for the reason this
+ * module's whole 402 bug existed: message text contains OTHER numbers.
+ */
+function httpStatusOf(err: unknown): number | undefined {
+  if (typeof err !== "object" || err === null) return undefined;
+  const e = err as { status?: unknown; statusCode?: unknown };
+  for (const v of [e.statusCode, e.status]) {
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+  }
+  return undefined;
+}
+
+/**
+ * True when the message mentions HTTP `code` as a STANDALONE token rather than
+ * as digits embedded in some longer number.
+ *
+ * This is the fix for a real, confirmed production mis-classification: the old
+ * test was a bare `/429/` substring match, and the Instagram user id in
+ *
+ *   "Looter2 /user-feeds failed (id=34296334179, status=402): …"
+ *
+ * contains "429" at offset 88 (34_"429"_6334179). Every one of those HTTP-402
+ * billing failures was therefore filed as SCRAPE_RATE_LIMITED. Requiring the
+ * digits not to be flanked by other digits makes `id=34296334179` a non-match
+ * while `status=429`, `(429)`, `HTTP 429` and `429:` all still match.
+ *
+ * Exported (verifier finding, scrape-402 follow-up) so other classifiers of
+ * scrape/ingest errors can reuse this ONE hardened check instead of each
+ * growing their own bare `/429/`-style substring test — worker/trend-ingest.ts
+ * previously carried exactly that duplicated, unguarded pattern.
+ */
+export function mentionsHttpCode(msg: string, code: number): boolean {
+  return new RegExp(`(?<![0-9])${code}(?![0-9])`).test(msg);
+}
+
+/**
+ * Stricter variant used for 402. A standalone "429" in a scrape error is
+ * overwhelmingly an HTTP status; a standalone "402" is rarer and the cost of a
+ * false positive is higher (it would page the owner about a billing problem
+ * that isn't). So the text fallback requires the number to appear in an
+ * explicit status context — `status=402`, `status code 402`, `HTTP 402`,
+ * `(402)`. The structural `status === 402` check is the primary signal; this
+ * only rescues errors that were re-wrapped and lost their object shape.
+ */
+function mentionsHttpStatusInContext(msg: string, code: number): boolean {
+  return new RegExp(
+    `(?:status|http|code)\\W{0,12}(?<![0-9])${code}(?![0-9])|\\((?<![0-9])${code}(?![0-9])\\)`,
+    "i",
+  ).test(msg);
+}
+
 export function classifyScrapeError(
   err: unknown,
 ): { code?: AlertCode; severity?: AlertSeverity } | undefined {
   const msg = err instanceof Error ? err.message : String(err);
+  const status = httpStatusOf(err);
+
+  // HTTP 402 Payment Required — the metered provider's plan is exhausted or
+  // unpaid. Checked FIRST and kept at ERROR: this is a billing condition that
+  // needs the OWNER, and it must never be softened into the WARN "routine
+  // throttling" bucket the way it was before (see mentionsHttpCode).
+  //
+  // It is emphatically NOT a permanent CREATOR failure either — the account is
+  // fine, our plan is not. Task #46's bug was exactly that conflation.
+  if (status === 402 || mentionsHttpStatusInContext(msg, 402)) {
+    return {
+      code: ALERT_CODES.SCRAPE_PROVIDER_PAYMENT_REQUIRED,
+      severity: "ERROR",
+    };
+  }
 
   // Provider rate-limits are expected transient backpressure, not a bug.
-  // (Preserves the previous inline behavior exactly — same regex, same code.)
-  // Checked FIRST so a rate-limit envelope keeps the specific
-  // SCRAPE_RATE_LIMITED code even if it also mentions "methods failed".
-  if (/rate.?limit|429|too many requests/i.test(msg)) {
+  // Structural status first, message text only as a fallback for wrapped
+  // errors that lost the object shape.
+  if (
+    status === 429 ||
+    /rate.?limit|too many requests/i.test(msg) ||
+    mentionsHttpCode(msg, 429)
+  ) {
     return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
   }
 

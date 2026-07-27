@@ -6,14 +6,18 @@
  * un-popular an auto row... don't resurrect a row an admin removed."
  *
  * Widened 2026-07-26 on two owner rulings:
- *   - The >=10k auto-promotion now applies to EVERY source, so the exclusion
- *     stamp must be source-agnostic too. Without that, an admin removing a
- *     42k-view external creator would see it resurrected by the very next
- *     popularity reconcile. The "does NOT stamp for ADMIN rows" assertion
- *     this file used to carry is therefore INVERTED below.
- *   - `promotedByAdmin` is the new POSITIVE arm (the manual promote button).
- *     Every write path keeps the two mutually exclusive, which is what the
- *     round-trip tests at the bottom pin.
+ *   - The exclusion stamp is source-agnostic. The "does NOT stamp for ADMIN
+ *     rows" assertion this file used to carry is INVERTED below.
+ *   - `promotedByAdmin` is the POSITIVE arm (the promote button). Every write
+ *     path keeps the two mutually exclusive, which is what the round-trip
+ *     tests at the bottom pin.
+ *
+ * Rewritten again LATER on 2026-07-26, when the owner reversed the
+ * auto-promotion ruling entirely ("dont auto put creators with over 10k views
+ * per vid as a popular creator"). The `AUTO` override — "hand this row back to
+ * the view threshold" — became meaningless and was replaced by `DEMOTE`. See
+ * the block comment above the DEMOTE cases for exactly which assertions
+ * changed and why that is an inversion, not a weakening.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -158,7 +162,7 @@ describe("setCreatorPopular — admin override", () => {
   });
 });
 
-describe("setCreatorPopularOverride — the manual promote/demote control", () => {
+describe("setCreatorPopularOverride — promote / demote / remove", () => {
   it("PROMOTE sets isPopular and promotedByAdmin regardless of view count", async () => {
     seed("pc-8", { source: "ADMIN", maxVideoViews: 12 });
 
@@ -182,6 +186,21 @@ describe("setCreatorPopularOverride — the manual promote/demote control", () =
     expect(read("pc-9").promotedByAdmin).toBe(true);
   });
 
+  it("PROMOTE on a churned PLATFORM row keeps the stamp but does NOT go live", async () => {
+    seed("pc-9b", { source: "PLATFORM", autoActive: false, maxVideoViews: 0 });
+
+    const result = await setCreatorPopularOverride({
+      creatorId: "pc-9b",
+      override: "PROMOTE",
+    });
+
+    // The stamp persists so the creator returns by itself on reconnect...
+    expect(read("pc-9b").promotedByAdmin).toBe(true);
+    // ...but the response must not claim it is on the page, because it isn't.
+    expect(read("pc-9b").isPopular).toBe(false);
+    expect(result.isPopular).toBe(false);
+  });
+
   it("EXCLUDE clears isPopular, the promotion, and the niche/campaign/rank state", async () => {
     seed("pc-10", {
       source: "ADMIN",
@@ -201,53 +220,69 @@ describe("setCreatorPopularOverride — the manual promote/demote control", () =
     expect(row.popularRank).toBe(0);
   });
 
-  // AUTO must evaluate the SAME derivation the sync uses, immediately, so the
-  // admin sees where the row actually lands rather than waiting a tick.
-  it("AUTO clears both overrides and promotes when the row is over the bar", async () => {
+  // ─── DEMOTE — the soft option the owner asked for ───────────────────────
+  //
+  // REWRITTEN 2026-07-26. These three cases replace the former `AUTO` cases
+  // ("AUTO clears both overrides and promotes when the row is over the bar",
+  // "AUTO demotes a manually-promoted row that is under the bar", "AUTO
+  // leaves a churned PLATFORM row unpopular even over the bar"). Those
+  // asserted that clearing the overrides handed the row back to the >=10k
+  // view rule — the exact behaviour the owner deleted. The assertions are not
+  // weakened, they are inverted and extended: the first one's whole point was
+  // that a 42,195-view row auto-promotes, and its replacement pins that it
+  // now does NOT.
+
+  it("DEMOTE takes the creator off the page WITHOUT excluding it", async () => {
     seed("pc-11", {
       source: "ADMIN",
-      isPopular: false,
-      excludedByAdmin: true,
+      isPopular: true,
+      promotedByAdmin: true,
       maxVideoViews: 42_195,
     });
 
     const result = await setCreatorPopularOverride({
       creatorId: "pc-11",
-      override: "AUTO",
+      override: "DEMOTE",
     });
 
-    expect(read("pc-11").excludedByAdmin).toBe(false);
+    expect(read("pc-11").isPopular).toBe(false);
     expect(read("pc-11").promotedByAdmin).toBe(false);
-    expect(read("pc-11").isPopular).toBe(true);
-    expect(result.isPopular).toBe(true);
+    // THE distinction from Remove. A demoted creator is still reviewable and
+    // still promotable; an excluded one is neither.
+    expect(read("pc-11").excludedByAdmin).toBe(false);
+    expect(result.isPopular).toBe(false);
   });
 
-  it("AUTO demotes a manually-promoted row that is under the bar", async () => {
+  it("a DEMOTED creator can be promoted again", async () => {
+    seed("pc-11b", {
+      source: "ADMIN",
+      isPopular: true,
+      promotedByAdmin: true,
+      maxVideoViews: 42_195,
+    });
+
+    await setCreatorPopularOverride({ creatorId: "pc-11b", override: "DEMOTE" });
+    expect(read("pc-11b").isPopular).toBe(false);
+
+    await setCreatorPopularOverride({ creatorId: "pc-11b", override: "PROMOTE" });
+
+    expect(read("pc-11b").isPopular).toBe(true);
+    expect(read("pc-11b").promotedByAdmin).toBe(true);
+    expect(read("pc-11b").excludedByAdmin).toBe(false);
+  });
+
+  it("DEMOTE does NOT re-promote an over-the-bar row (view count no longer promotes)", async () => {
     seed("pc-12", {
       source: "ADMIN",
       isPopular: true,
       promotedByAdmin: true,
-      maxVideoViews: 500,
-    });
-
-    await setCreatorPopularOverride({ creatorId: "pc-12", override: "AUTO" });
-
-    expect(read("pc-12").promotedByAdmin).toBe(false);
-    expect(read("pc-12").isPopular).toBe(false);
-  });
-
-  it("AUTO leaves a churned PLATFORM row (autoActive false) unpopular even over the bar", async () => {
-    seed("pc-13", {
-      source: "PLATFORM",
-      autoActive: false,
-      promotedByAdmin: true,
-      isPopular: true,
       maxVideoViews: 999_999,
     });
 
-    await setCreatorPopularOverride({ creatorId: "pc-13", override: "AUTO" });
+    await setCreatorPopularOverride({ creatorId: "pc-12", override: "DEMOTE" });
 
-    expect(read("pc-13").isPopular).toBe(false);
+    expect(read("pc-12").promotedByAdmin).toBe(false);
+    expect(read("pc-12").isPopular).toBe(false);
   });
 
   it("throws 'Creator not found' for an unknown id (route maps it to a 404)", async () => {

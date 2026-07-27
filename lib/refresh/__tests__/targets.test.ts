@@ -60,6 +60,65 @@ describe("publicCreatorDedupKey", () => {
       "pc:INSTAGRAM:foobar",
     );
   });
+
+  // ─── Finding 2 (2026-07-26): dedupKey must canonicalize IDENTICALLY to
+  // PublicCreator.username's own canonical form (lower(btrim(...))), not a
+  // bare .toLowerCase(). Before this fix, a trailing-space handle produced a
+  // DIFFERENT key than its trimmed form — `pc:FACEBOOK:hushenry ` vs
+  // `pc:FACEBOOK:hushenry` — so the moment a rename/canonicalize rewrote
+  // `PublicCreator.username` from "hushenry " to "hushenry" (without an
+  // equivalent RefreshTarget.dedupKey realignment), the NEXT
+  // `ensurePublicCreatorTarget("hushenry")` call looked up the NEW key,
+  // missed, and minted a SECOND RefreshTarget for a creator that already had
+  // one. Four production rows carried the drifted key on 2026-07-26 (see
+  // scripts/repair-refresh-target-dedupkey-drift.ts).
+
+  it("trims surrounding whitespace — a canonicalizing rename produces the SAME key as its pre-trim form", () => {
+    expect(publicCreatorDedupKey("FACEBOOK", "hushenry ")).toBe(
+      publicCreatorDedupKey("FACEBOOK", "hushenry"),
+    );
+    expect(publicCreatorDedupKey("FACEBOOK", "hushenry ")).toBe(
+      "pc:FACEBOOK:hushenry",
+    );
+  });
+
+  it("trims AND lowercases together (the production 'autonomotion joshua ' drift case)", () => {
+    expect(publicCreatorDedupKey("FACEBOOK", "Autonomotion Joshua ")).toBe(
+      publicCreatorDedupKey("FACEBOOK", "autonomotion joshua"),
+    );
+  });
+
+  it("strips a leading '@', matching PublicCreator's own canonical form", () => {
+    expect(publicCreatorDedupKey("INSTAGRAM", "@creator")).toBe(
+      publicCreatorDedupKey("INSTAGRAM", "creator"),
+    );
+  });
+});
+
+// ─── Finding 2 regression: a canonicalizing rename keeps exactly one
+// RefreshTarget. `ensurePublicCreatorTarget` upserts on `dedupKey`, so once
+// the key computation is stable across a rename (the fix above), calling it
+// with the PRE-rename raw username and again with the POST-rename canonical
+// username must resolve to the identical key — and therefore, against a real
+// database, to the SAME row every time, never a second one.
+
+describe("ensurePublicCreatorTarget — a canonicalizing rename keeps exactly one RefreshTarget", () => {
+  it("upserts against the IDENTICAL dedupKey before and after a trim/case-only rename", async () => {
+    await ensurePublicCreatorTarget("pc-1", "FACEBOOK", "Autonomotion Joshua ");
+    const preRenameKey = upsertTarget.mock.calls[0][0].where.dedupKey;
+
+    vi.clearAllMocks();
+    upsertTarget.mockResolvedValue({ id: "target-1", publicCreatorId: "pc-1" });
+
+    await ensurePublicCreatorTarget("pc-1", "FACEBOOK", "autonomotion joshua");
+    const postRenameKey = upsertTarget.mock.calls[0][0].where.dedupKey;
+
+    // Same key ⇒ the second call's upsert conflict arm ADOPTS the first
+    // call's row (its `update: {}` no-op) rather than minting a new one —
+    // exactly one RefreshTarget ever exists for this creator across the
+    // rename, which is the property finding 2's bug violated.
+    expect(postRenameKey).toBe(preRenameKey);
+  });
 });
 
 describe("linkPublicCreatorToCampaign", () => {

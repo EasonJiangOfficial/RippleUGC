@@ -1,10 +1,12 @@
 /**
  * Repair the `ref:` placeholder-creator rows that leaked onto Popular
- * Creators before `deriveAutoIsPopular` grew its rung-0 structural guard
- * (lib/inspiration/popular-view-threshold.ts) and `listPopularCreators` grew
- * its defence-in-depth exclusion (lib/inspiration/popular-creators.ts).
- * Those two fixes stop the bleeding going forward and hide the bad rows
- * immediately — this script cleans up the underlying data.
+ * Creators while view count alone could promote a row. Two changes stop the
+ * bleeding: view-based promotion is gone (`deriveAutoIsPopular` reads
+ * `promotedByAdmin` alone — lib/inspiration/popular-view-threshold.ts), and
+ * `listPopularCreators` filters `ref:` handles off the page outright
+ * (lib/inspiration/popular-creators.ts) so the already-live rows disappear on
+ * deploy rather than on the next reconcile tick. This script cleans up the
+ * underlying data.
  *
  * 2026-07-26: quarantine (demote) alone is not enough — the owner asked to
  * actually RESOLVE every stub to a real handle where possible. Resolution

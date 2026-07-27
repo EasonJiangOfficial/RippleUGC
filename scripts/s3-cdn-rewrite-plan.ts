@@ -294,10 +294,16 @@ export function validateCdnOrigin(raw: string | null | undefined): string {
  * That is a TRUTHINESS check, and it is the precise shape that put
  * `[SENSITIVE]/inspiration/…` into 1,018 production rows — the placeholder is
  * truthy, so it wins over the fallback and becomes the "CDN origin" every row
- * is then classified against. `lib/__tests__/media-cdn-url-hardening.test.ts`
- * catches that pattern repo-wide; this is the fix it asks for, not an
- * exemption from it. `??` (not `||`) so an explicitly-blank value is a loud
- * error rather than a silent fallback.
+ * is then classified against.
+ *
+ * `lib/__tests__/media-cdn-url-hardening.test.ts` now genuinely catches that
+ * pattern repo-wide: its "NO file falls back on the CDN origin with `||`"
+ * assertion scans every non-test source line. UNTIL 2026-07-26 this sentence
+ * was an over-claim — the only structural check that existed was an allowlist
+ * of files permitted to READ the env var, which would not have noticed a `||`
+ * reintroduced inside an already-allowlisted file. This is the fix that
+ * assertion asks for, not an exemption from it. `??` (not `||`) so an
+ * explicitly-blank value is a loud error rather than a silent fallback.
  */
 export function resolveCdnOriginOrDefault(raw: string | null | undefined): string {
   return validateCdnOrigin(raw ?? `https://${MEDIA_CDN_HOST}`);

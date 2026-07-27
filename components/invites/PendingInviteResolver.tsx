@@ -9,6 +9,7 @@ import {
   clearPendingInvite,
   setResolvingPendingInvite,
 } from "@/lib/invites/pending-invite-storage";
+import { safeInternalPath } from "@/lib/safe-redirect";
 
 /**
  * Consumes a pending brand/community invite the moment the user authenticates.
@@ -65,6 +66,11 @@ export function PendingInviteResolver() {
 
     void (async () => {
       let joined = false;
+      // Both accept/connect now report a `redirectTo` — /community-view/{id}
+      // for a COMMUNITY-org invite (the actual surface the link pointed the
+      // creator at), or /campaigns/{id} for a regular UGC-program brand.
+      // Falls back to null when the response omits it (older shape / error).
+      let joinRedirect: string | null = null;
       try {
       if (token) {
         try {
@@ -75,6 +81,9 @@ export function PendingInviteResolver() {
           const data = await res.json().catch(() => ({}));
           if (res.ok) {
             joined = true;
+            if (typeof data?.redirectTo === "string") {
+              joinRedirect = data.redirectTo;
+            }
             toast.success(
               data?.campaign?.name
                 ? `Joined ${data.campaign.name}!`
@@ -106,6 +115,9 @@ export function PendingInviteResolver() {
           const data = await res.json().catch(() => ({}));
           if (res.ok) {
             joined = true;
+            if (typeof data?.redirectTo === "string") {
+              joinRedirect = data.redirectTo;
+            }
             toast.success(data?.message ?? "Joined!");
           }
           // errors → silent (best-effort auto-join)
@@ -115,13 +127,24 @@ export function PendingInviteResolver() {
       }
 
       } finally {
-        // Land the creator on the dashboard, where the Ripple "Getting started"
-        // roadmap and the org's own roadmap co-render. The join just completed
-        // the creator's onboarding server-side (accept/connect routes); navigate
-        // BEFORE releasing the resolving flag so AppLayout's next effect (now on
-        // /dashboard) reads the fresh, completed profile instead of racing.
+        // Land the creator where the invite actually pointed: a COMMUNITY join
+        // goes straight to its member view (/community-view/{id}) — the whole
+        // point of the invite link — while every other join keeps the existing
+        // /dashboard landing, where the Ripple "Getting started" roadmap and
+        // the brand's own roadmap co-render. The join just completed the
+        // creator's onboarding server-side (accept/connect routes); navigate
+        // BEFORE releasing the resolving flag so AppLayout's next effect (now
+        // on the new path) reads the fresh, completed profile instead of
+        // racing. safeInternalPath is reused as belt-and-suspenders even
+        // though redirectTo is server-constructed, never client input.
         if (joined) {
-          router.replace("/dashboard");
+          const isCommunityRedirect =
+            typeof joinRedirect === "string" &&
+            joinRedirect.startsWith("/community-view/");
+          const dest = isCommunityRedirect
+            ? safeInternalPath(joinRedirect, "/dashboard")
+            : "/dashboard";
+          router.replace(dest);
           router.refresh();
         }
         // Always release the suppression flag — even on a failed/no-op join, so

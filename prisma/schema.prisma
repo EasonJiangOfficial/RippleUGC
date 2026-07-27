@@ -109,19 +109,40 @@ model User {
   // Admin role — separate from the CREATOR/BRAND role field below
   adminRole UserRole @default(USER)
 
-  // ─── Auto-feedback default (public review links) ──────────────────────────
-  // Per-PARTY default for the anonymous public review link (see
-  // `lib/review-link/gate.ts`). One column serves BOTH roles because a brand
-  // is itself a User row: read off the post's CREATOR it is the creator
-  // default; read off `campaign.brandId` it is the brand default. A post's
-  // `autoFeedbackOverride` overrides this per post.
+  // ─── DEPRECATED 2026-07-26: auto-feedback opt-in (public review links) ────
+  // WAS: the per-PARTY opt-in that gated the anonymous public review link. The
+  // gate required creator AND brand to have this true; it defaulted false, no
+  // UI or API ever wrote it, and the result was 0 links minted across 3,985
+  // posts. Owner ruling 2026-07-26: "There shouldn't be auto feedback. The link
+  // itself should be just on all posts, on all Ripple rows if a Creator has a
+  // video attached to the row." The two-party AND is gone (see
+  // `lib/review-link/gate.ts`); this column now has ZERO readers.
   //
-  // Default FALSE is deliberate and fail-closed. This gates a fully
-  // unauthenticated surface whose approve action publishes to a live social
-  // account, so it must be opted INTO — a default-on toggle would silently
-  // mint a public capability URL for every existing post in the database the
-  // moment this migration lands.
+  // KEPT, NOT DROPPED, deliberately: dropping a column is a separate,
+  // irreversible migration and this one ships behaviour change already. It is
+  // NOT a safety control any more — do not add a reader expecting it to gate
+  // anything. The live off-switches are `User.reviewLinksDisabled` (account
+  // wide) and `ScheduledPost.autoFeedbackOverride` (per post).
+  //
+  // A LATER CLEANUP MIGRATION would need to: (1) confirm zero readers remain
+  // (`grep -rn autoFeedbackEnabled` over .ts/.tsx/.prisma), (2) drop this
+  // column, and (3) drop `ScheduledPost.autoFeedbackOverride` ONLY if the
+  // per-post kill switch is retired at the same time (it is still read).
+  /// @deprecated 2026-07-26 — no readers. See lib/review-link/gate.ts.
   autoFeedbackEnabled Boolean @default(false)
+
+  // ─── Review-link master off-switch (account wide) ─────────────────────────
+  // Replaces the bulk kill capability the two-party toggle used to provide.
+  // `resolveReviewLink` re-reads this on EVERY public request, so flipping it
+  // true instantly kills every already-minted link for every post this user
+  // owns — without hunting down and revoking each one. At ~41 new links/day,
+  // per-post revocation alone does not scale to a leak.
+  //
+  // Polarity is deliberately INVERTED relative to the dead `autoFeedbackEnabled`
+  // above: default FALSE means links WORK, which is what the owner asked for.
+  // A default-off flag would reproduce exactly the dead-on-arrival gate this
+  // change removes.
+  reviewLinksDisabled Boolean @default(false)
 
   // Per-user opt-outs for the post-publish email pipeline (worker fires
   // these after a ScheduledPost finalises). Defaults ON so existing users
@@ -1184,6 +1205,18 @@ model ScheduledPost {
   reviewPublicId String? @unique
   // When the link was first minted (display only — "shared 3 days ago").
   reviewLinkCreatedAt DateTime?
+  // WHICH video the live token was minted for — the identity that makes
+  // mint-on-attach idempotent AND makes "replaced with a different video"
+  // distinguishable from "the same video re-imported".
+  //
+  // Without this column the two are indistinguishable: `videoId` can go
+  // null -> set -> null -> set on the SAME row (VA revision detach in
+  // `lib/va/brand-decision.ts`, slot-fill claim/rollback in `worker/index.ts`),
+  // so "videoId is now non-null" alone cannot tell a re-attach of the same file
+  // from a genuine replacement. Keeping the token when they match honours "a
+  // link the brand already pasted into an email must not break"; rotating when
+  // they differ honours the owner's "a new link for that generated".
+  reviewLinkVideoId String?
   // Hard expiry, 7 days from mint/rotate (REVIEW_LINK_TTL_MS). A forwarded
   // link stops working on its own; the brand can regenerate to extend.
   reviewLinkExpiresAt DateTime?
@@ -1191,10 +1224,18 @@ model ScheduledPost {
   // even before expiry. Rotating mints a new token and clears this.
   reviewLinkRevokedAt DateTime?
 
-  // Per-post override of the two-party auto-feedback default (see
-  // `lib/review-link/gate.ts`). null = inherit the creator+brand defaults;
-  // true/false = this post explicitly opts in/out. An override can only
-  // narrow, never widen, a party's "off" — see `resolvePublicReviewAllowed`.
+  // REPURPOSED 2026-07-26 (name retained to avoid a rename migration): the
+  // PER-POST kill switch for the public review link. `false` = never give THIS
+  // video a link (a sensitive cut the brand does not want circulating); it
+  // suppresses minting AND kills an already-minted token at resolve time.
+  // null/true = normal, link allowed.
+  //
+  // It used to be an override of the two-party auto-feedback default, which no
+  // longer exists. It is kept — rather than dropped alongside
+  // `User.autoFeedbackEnabled` — because it is the ONLY per-post "don't share
+  // this one" control, and a live capability URL needs a narrower off-switch
+  // than "revoke after the fact". Still has no UI writer; settable via SQL and
+  // read on every mint and every public request.
   autoFeedbackOverride Boolean?
 
   // ─── Link-decision provenance ─────────────────────────────────────────────
@@ -1791,7 +1832,26 @@ enum PublicCreatorSource {
 model PublicCreator {
   id                  String    @id @default(cuid())
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
-  username            String // public account username
+  // The creator's public account HANDLE, stored in CANONICAL form:
+  // `lower(btrim(strip-leading-@(raw)))`. Every producer must write it
+  // through lib/inspiration/creator-identity.ts::canonicalCreatorUsername —
+  // never a bare `.toLowerCase()`, which is what allowed `"Lokiemployed "`
+  // and `"lokiemployed"` to become two rows.
+  //
+  // NOT a display name. See displayName below; storing display strings here
+  // is the 2026-07-26 bug this contract exists to prevent.
+  username            String
+  // The creator's human-readable name — a YouTube channel title, a TikTok
+  // nickname, an Instagram full_name. Written by
+  // lib/scrape/public-creator-profile-sync.ts (IG + TikTok, from the same
+  // billed profile call that fetches followerCount/profilePicUrl) and by
+  // lib/inspiration/connected-account-popular-sync.ts (from the backing
+  // ConnectedAccount, which is where YouTube's channel title lives).
+  //
+  // Measured NULL on 630/630 rows on 2026-07-26 — never written by anything
+  // since the column was added, which is why creator cards fell back to
+  // rendering raw usernames (and, for the `ref:instagram:<id>` synthetic
+  // stubs, rendered the placeholder twice).
   displayName         String?
   profilePicUrl       String?   @db.Text
   followerCount       Int?
@@ -1921,6 +1981,25 @@ model PublicCreator {
   popularCampaign               Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
   sourcedFromConnectedAccount ConnectedAccount?    @relation("PublicCreatorSourceAccount", fields: [sourcedFromConnectedAccountId], references: [id], onDelete: SetNull)
 
+  // NOTE — this is NOT the only uniqueness guarantee on (platform, username).
+  //
+  // Postgres unique indexes are CASE-SENSITIVE, so this constraint happily
+  // admits ("YOUTUBE","Eason Jiang") alongside ("YOUTUBE","eason jiang"). A
+  // 2026-07-26 production probe found 76 such two-row collision groups.
+  // Migration 20260726140000_public_creator_ci_unique_username therefore adds
+  // a SECOND, case-insensitive index that this schema file CANNOT express:
+  //
+  //   CREATE UNIQUE INDEX "PublicCreator_platform_username_ci_key"
+  //     ON "PublicCreator" (platform, lower(btrim(username)))
+  //     WHERE username = lower(btrim(username));
+  //
+  // Prisma has no syntax for a functional OR partial index, so that index is
+  // raw SQL in the migration and is INVISIBLE to `prisma migrate diff` /
+  // `prisma db pull` — it will not round-trip into this file, and a future
+  // `migrate dev` will not report its absence as drift. Read that migration
+  // before touching creator identity; it explains why the index is partial
+  // (nine legacy YouTube pairs are genuinely ambiguous and must not be
+  // merged) and what has to happen before it can be made unconditional.
   @@unique([platform, username])
   @@index([isPopular, popularNicheId])
   @@index([popularCampaignId])
@@ -1986,7 +2065,40 @@ model PublicCreatorVideo {
   /// Last time a mirror attempt FAILED (worker-written). Gates a cooldown so a
   /// permanently-unmirrorable row (deleted post, geo-blocked media) is not
   /// re-enqueued on every single play forever. NULL means "never failed".
+  ///
+  /// Written ONLY by a mirror attempt a real user was waiting on (the play
+  /// route's live enqueue). A speculative WARM attempt must never write it —
+  /// see `videoMirrorWarmAttemptedAt` below for why that distinction is
+  /// load-bearing rather than tidy.
   videoMirrorAttemptedAt DateTime?
+  /// Last time a speculative WARM (pre-play) mirror attempt failed — see
+  /// lib/inspiration/warm-mirror.ts.
+  ///
+  /// ## Why this is a SEPARATE column and not a reuse of the one above
+  ///
+  /// `shouldEnqueueVideoMirror` reads `videoMirrorAttemptedAt` as "a previous
+  /// attempt failed, we are inside the 24h cooldown", and the play route turns
+  /// that into a TERMINAL `unavailable` / `tiktok-mirror-failed` answer with no
+  /// live attempt at all. That contract is correct for a failure a user
+  /// actually witnessed, and catastrophic for one they did not: warming runs
+  /// against thousands of rows nobody has clicked, and the measured
+  /// post-retry failure rate is ~2.4–6%. Had warm failures shared that column,
+  /// a single backfill pass over the cold TikTok corpus would have stamped
+  /// roughly 90–225 rows into an instant 24h dead end for every real user —
+  /// strictly WORSE than leaving them cold, because a cold row at least tries.
+  ///
+  /// So the two cooldowns are deliberately asymmetric, and the asymmetry only
+  /// works in one direction:
+  ///   - the WARM selector honours BOTH columns (don't re-spend a metered
+  ///     resolve on a row that just failed either way);
+  ///   - `shouldEnqueueVideoMirror` — the live play path — honours only
+  ///     `videoMirrorAttemptedAt` and ignores this column ENTIRELY, so a warm
+  ///     failure leaves the row exactly as playable as it found it.
+  ///
+  /// Also what makes the backfill genuinely resumable: a re-run skips rows it
+  /// already tried and failed, instead of re-burning ~3.2 metered calls each on
+  /// the same doomed posts.
+  videoMirrorWarmAttemptedAt DateTime?
   viewCount             Int                          @default(0)
   likeCount             Int                          @default(0)
   commentCount          Int                          @default(0)
@@ -2317,6 +2429,10 @@ model TrendingFormatExampleVideo {
   mirroredVideoKey       String?   @db.Text
   mirroredVideoAt        DateTime?
   videoMirrorAttemptedAt DateTime?
+  /// Speculative WARM (pre-play) mirror failure stamp — see
+  /// PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full rationale.
+  /// Read by the warm selector, IGNORED by the live play path on purpose.
+  videoMirrorWarmAttemptedAt DateTime?
   viewCount       Int       @default(0)
   likeCount       Int       @default(0)
   commentCount    Int       @default(0)
@@ -2408,6 +2524,10 @@ model TrendVideo {
   mirroredVideoKey       String?   @db.Text
   mirroredVideoAt        DateTime?
   videoMirrorAttemptedAt DateTime?
+  /// Speculative WARM (pre-play) mirror failure stamp — see
+  /// PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full rationale.
+  /// Read by the warm selector, IGNORED by the live play path on purpose.
+  videoMirrorWarmAttemptedAt DateTime?
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)
   commentCount    Int      @default(0)
