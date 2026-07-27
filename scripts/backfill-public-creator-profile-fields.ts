@@ -85,9 +85,12 @@ async function main(): Promise<void> {
       profileSyncedAt: null,
       platform: { in: ["INSTAGRAM", "TIKTOK"] },
     },
-    // Oldest-scraped first — mirrors refreshAllPublicCreators' own rotation
-    // priority, so a --limit'd first batch covers the most stale rows.
-    orderBy: { lastScrapedAt: "asc" },
+    // Never-scraped first, then oldest-scraped — mirrors refreshAllPublicCreators'
+    // own rotation priority, so a --limit'd first batch covers the most stale
+    // rows. Postgres's ASC default sorts NULLs LAST, which would otherwise push
+    // never-scraped creators (lastScrapedAt: null) — the rows this backfill most
+    // needs to reach — to the back of a capped batch.
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     ...(limit ? { take: limit } : {}),
     select: {
       id: true,

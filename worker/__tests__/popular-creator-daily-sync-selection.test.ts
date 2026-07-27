@@ -180,9 +180,29 @@ describe("runDailySync — creator selection where-shape", () => {
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: EXPECTED_SELECTION_WHERE,
-        orderBy: { lastScrapedAt: "asc" },
+        orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
       }),
     );
+  });
+
+  it("orders NULLS FIRST so a never-scraped creator can't be permanently stranded behind the already-scraped pool (rotation-starvation regression)", async () => {
+    // Postgres's ASC default puts NULLs LAST. If a budget-exhaustion `break`
+    // (see runDailySync's Looter2BudgetExhaustedError handling) stops the
+    // tick partway through, every creator after the cut point is deferred to
+    // tomorrow — and under NULLS LAST, never-scraped creators sort dead last,
+    // so they are never the ones that get through. NULLS FIRST is the fix:
+    // the reverted `{ lastScrapedAt: "asc" }` shape must fail this assertion.
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
+
+    await runDailySync();
+
+    const arg = prismaMock.publicCreator.findMany.mock.calls[0][0] as {
+      orderBy: unknown;
+    };
+    expect(arg.orderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    expect(arg.orderBy).not.toEqual({ lastScrapedAt: "asc" });
   });
 
   it("scoped (admin manual-trigger) tick stays isPopular-only — matches its caller's up-front validation", async () => {
