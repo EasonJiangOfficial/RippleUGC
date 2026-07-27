@@ -454,17 +454,39 @@ describe("GET /api/inspiration/video/[id]/play?probe=1 — always 200 JSON, neve
     });
   });
 
-  it("200s with state=playable instead of redirecting", async () => {
+  it("200s with state=playable instead of redirecting, AND hands back the resolved url", async () => {
+    // The url is what deletes a whole round trip from every play: without it
+    // the client pointed <video src> back at this same route minus `probe=1`,
+    // re-running session + rate limit + the DB read + a fresh presign purely to
+    // 302 to a url THIS response already held. It is not a new disclosure —
+    // that 302 hands the identical url to the identical browser one hop later.
+    const signed = "https://bucket.s3.us-east-1.amazonaws.com/signed?X-Amz-Signature=x";
     resolvePlayableVideoUrlMock.mockResolvedValue({
       status: "playable",
-      url: "https://bucket.s3.us-east-1.amazonaws.com/signed?X-Amz-Signature=x",
+      url: signed,
       origin: "mirror",
     });
     const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
     expect(res.status).toBe(200);
     expect(res.headers.get("location")).toBeNull();
     const body = await res.json();
-    expect(body).toEqual({ state: "playable", reason: "mirror" });
+    expect(body).toEqual({ state: "playable", reason: "mirror", url: signed });
+  });
+
+  it("never leaks a url on a NON-playable state", async () => {
+    // `url` is meaningful only alongside `state: "playable"`. A `preparing` or
+    // `unavailable` body carrying one would be a client bug waiting to happen
+    // (mounting a <video> against a url nothing resolved).
+    for (const resolution of [
+      { status: "preparing", reason: "tiktok-mirror-pending" },
+      { status: "unavailable", reason: "dead" },
+      { status: "unsupported", reason: "no-playable-media-for-YOUTUBE" },
+    ]) {
+      resolvePlayableVideoUrlMock.mockResolvedValue(resolution);
+      const res = await GET(makeReq("v1", "source=TREND_VIDEO&probe=1"), ctx("v1"));
+      const body = await res.json();
+      expect(body).not.toHaveProperty("url");
+    }
   });
 
   it("200s with state=preparing", async () => {

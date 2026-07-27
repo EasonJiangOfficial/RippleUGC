@@ -38,8 +38,13 @@ describe("limits — defaults", () => {
     expect(ids).toContain("rapidapi:tiktok-api23");
   });
 
-  it("resend default limit is 3000", () => {
-    expect(providerLimit("resend")!.limit).toBe(3000);
+  it("resend default limit is the CONFIRMED Pro-plan 50,000 — NOT the 3,000 free-tier placeholder", () => {
+    // The stale 3,000 default was the entire content of the daily
+    // CAPACITY_NEAR_LIMIT ERROR ("Resend … 120%"): a healthy account was
+    // being divided by the free tier's ceiling. Asserting the old value is
+    // gone is the regression tripwire — a revert makes this red.
+    expect(providerLimit("resend")!.limit).toBe(50_000);
+    expect(providerLimit("resend")!.limit).not.toBe(3000);
   });
 
   it("verifier round 1, item 6: tiktok-api23 default monthly limit is the CONFIRMED 200,000 (Pro plan, owner's 2026-07-12 pricing screenshot) — not the old 100,000 placeholder", () => {
@@ -121,7 +126,7 @@ describe("limits — fail-open parsing", () => {
 
   it("malformed numeric limit falls back to default", () => {
     process.env.RESEND_MONTHLY_LIMIT = "abc";
-    expect(providerLimit("resend")!.limit).toBe(3000);
+    expect(providerLimit("resend")!.limit).toBe(50_000);
   });
 
   it("negative numeric limit falls back to default", () => {

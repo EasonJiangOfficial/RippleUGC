@@ -16,7 +16,10 @@ import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget"
 import { TikTokApi23BudgetExhaustedError } from "./tiktok-api23-budget";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
-import { Looter2RateLimitError } from "./looter2";
+import {
+  Looter2RateLimitError,
+  Looter2PaymentRequiredError,
+} from "./looter2";
 import {
   mirrorThumbnails,
   thumbnailMirrorFields,
@@ -455,6 +458,28 @@ export async function refreshPublicCreator(
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : "Unknown error";
 
+    // HTTP 402 Payment Required — the PROVIDER's plan is exhausted/unpaid.
+    //
+    // Handled here, ahead of everything else, for the task-#46 reason: a
+    // budget/quota denial is NOT a creator failure. Stamping `scrapeError` on
+    // the creator would (a) show a red "Couldn't fetch" chip for a healthy
+    // account, and (b) advance `lastScrapedAt`, quietly demoting a creator we
+    // never actually scraped to the BACK of the oldest-first rotation — the
+    // precise shape of the bug where budget exhaustion suppressed recoverable
+    // content. So: no scrapeError, no lastScrapedAt bump, and rethrow the
+    // TYPED error so worker/scrape.ts can give up without retrying (every
+    // retry is another metered call that cannot succeed) and the alert layer
+    // can file it as SCRAPE_PROVIDER_PAYMENT_REQUIRED rather than as
+    // throttling.
+    if (err instanceof Looter2PaymentRequiredError) {
+      console.error(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `provider payment required (HTTP 402) — owner action needed, not a ` +
+          `creator problem (${errMsg})`,
+      );
+      throw err;
+    }
+
     // Daily-budget deferral is NOT a failure (inspiration-fix): the gate
     // throws when the day's provider budget is spent — routine cost-control,
     // handled exactly like worker/popular-creator-daily-sync.ts's deferral.
@@ -540,7 +565,10 @@ export async function refreshAllPublicCreators(
   maxCreators = 100
 ): Promise<RefreshResult[]> {
   const creators = await prisma.publicCreator.findMany({
-    orderBy: { lastScrapedAt: "asc" }, // oldest-scraped first
+    // never-scraped first, then oldest-scraped. Postgres orders NULLs LAST for
+    // ASC, which starved never-scraped creators out of every capped window —
+    // see the long note in worker/refresh-orchestrator-tick.ts.
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: maxCreators,
   });
 
