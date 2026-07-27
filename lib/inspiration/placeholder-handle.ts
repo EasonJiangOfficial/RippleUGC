@@ -4,11 +4,15 @@
  *
  * The `ref:<platform>:<platformVideoId>` shape is minted by
  * `deriveCreatorUsername` (lib/posts/reference-from-url.ts) when a member
- * pastes a video URL that isn't already in our library: rather than find-or-
- * create under the video's REAL author handle (which would attach the pasted
- * video to that creator's row and risk it surfacing on the popular-creators /
- * trending pages), the CREATE path always isolates the video under this
- * synthetic, namespaced creator instead. See that module's "Pollution guard
+ * pastes a video URL that isn't already in our library AND no real author
+ * handle could be recovered from the scrape. Until 2026-07-26 the CREATE
+ * path always isolated the video under this synthetic, namespaced creator —
+ * even when the real handle was recoverable — specifically to keep a pasted
+ * video off the popular-creators / trending pages; that isolation is now
+ * achieved structurally (see `deriveAutoIsPopular`'s rung 0), so
+ * `resolvePublicCreatorVideoFromUrl` prefers the video's REAL author handle
+ * whenever one is recoverable and only falls back to this synthetic shape
+ * for the residual unresolved case. See that module's "Pollution guard
  * (codex HIGH-1)" doc comment for the full rationale.
  *
  * Such a row carries no linkable public identity — there is no real account

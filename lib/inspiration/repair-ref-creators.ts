@@ -60,6 +60,42 @@
  *   makes a second run against a converged DB idempotent (a MERGEd stub is
  *   idempotent for a different reason: the I/O layer deletes the row, so a
  *   fresh read on the next run simply no longer includes it).
+ *
+ * ── 2026-07-26 extension: RESOLVE, don't just quarantine ────────────────────
+ * The above (DB-twin merge / demote) was the first pass: it stops a stub
+ * from surfacing as popular but leaves it a `ref:` placeholder forever. The
+ * owner asked to actually resolve every stub to a real handle where
+ * possible. A THIRD outcome is added — RENAME — plus a new match kind for
+ * MERGE, driven by an optional `resolvedHandle` the caller can attach to a
+ * stub that has NO content twin:
+ *
+ *   - TikTok stubs (free): the real handle is already in the stored
+ *     `postUrl` permalink — extract with `extractTikTokHandle`
+ *     (lib/platform-display.ts). No API call, ever.
+ *   - Instagram orphans (billed, ~1 call each): the caller resolves via
+ *     `classifyLooter2PostFetch`'s `owner` field (see
+ *     lib/scrape/instagram-inspiration.ts#extractLooter2Owner), gated behind
+ *     an explicit flag so a plain `--dry-run` never spends a call.
+ *
+ * Given a `resolvedHandle`, this module decides RENAME vs MERGE purely from
+ * data: if `existingCreatorsByHandle` already has a row at
+ * (platform, handle) — a collision independent of any shared video content,
+ * since a resolved handle can match a creator that shares no videos with the
+ * stub at all — it's a MERGE (honouring the exact same per-video
+ * repoint/duplicate-delete rule content-twin merges use, against the
+ * target's full video set); otherwise the stub is RENAMED in place
+ * (username + displayName/profilePicUrl/igUserId updated, id unchanged, zero
+ * video rows touched). Two stubs resolving to the SAME handle in one batch
+ * (plausible: `deriveCreatorUsername` keys on platformVideoId, so the same
+ * author's two separate pastes get two separate stub rows) merge onto each
+ * other rather than both trying to rename to the same (platform, username) —
+ * `existingCreatorsByHandle` is treated as a seed, grown with each planned
+ * rename as the stub list is walked.
+ *
+ * A stub with NO `resolvedHandle` is planned exactly as before this
+ * extension (content-twin merge, or demote-if-popular) — this keeps every
+ * pre-2026-07-26 caller and test byte-identical when the new fields are
+ * simply omitted.
  */
 
 /** One video owned by a `ref:` stub PublicCreator, as read from the DB. */
@@ -67,6 +103,23 @@ export interface RefStubVideoInput {
   id: string;
   platformVideoId: string;
   postUrl: string;
+}
+
+/**
+ * A real author handle recovered for a stub INDEPENDENT of shared video
+ * content — TikTok's stored postUrl permalink (free, `source: "permalink"`)
+ * or Instagram's `/post?url=` owner lookup (billed, one call per orphan,
+ * `source: "api"`). Only consulted when the stub has no content twin (see
+ * `findTwin`) — a content twin always takes priority since it's free and
+ * already-identified. Optional; a stub without one plans exactly as before
+ * this extension (content-twin merge or demote-if-popular).
+ */
+export interface ResolvedStubHandle {
+  handle: string;
+  source: "permalink" | "api";
+  displayName: string | null;
+  profilePicUrl: string | null;
+  platformUserId: string | null;
 }
 
 /** A `ref:` placeholder PublicCreator row and its owned videos. */
@@ -79,6 +132,12 @@ export interface RefStubCreatorInput {
   /** Current `PublicCreator.isPopular` — gates whether a demote is needed. */
   isPopular: boolean;
   videos: RefStubVideoInput[];
+  /** See {@link ResolvedStubHandle}. */
+  resolvedHandle?: ResolvedStubHandle;
+  /** Overrides the generic demote reason — e.g. when the caller already
+   *  spent a billed call and got back Instagram's `confirmed-gone` signal,
+   *  rather than simply "no twin was found". */
+  demoteReason?: string;
 }
 
 /**
@@ -100,6 +159,16 @@ export interface CandidateTwinVideoInput {
 export interface RefCreatorRepairInput {
   stubs: RefStubCreatorInput[];
   candidates: CandidateTwinVideoInput[];
+  /** Non-placeholder creators to check a `resolvedHandle` collision against
+   *  — independent of `candidates` (which is scoped to shared VIDEO content;
+   *  a resolved handle can collide with a creator that shares no videos with
+   *  the stub at all). Only consulted for stubs carrying `resolvedHandle`;
+   *  optional, defaults to none. */
+  existingCreatorsByHandle?: {
+    id: string;
+    username: string;
+    platform: string;
+  }[];
 }
 
 export type RefRepairAction =
@@ -114,6 +183,26 @@ export type RefRepairAction =
       /** Stub video ids to DELETE — each has an identified twin row on the
        *  target (see the invariant check in `planRefCreatorRepair`). */
       deleteDuplicateVideos: string[];
+      /** "content" — the original, free DB-twin match (shared
+       *  platformVideoId/postUrl). "handle" — a resolved real handle
+       *  collided with an existing creator's username, independent of any
+       *  shared video content. */
+      matchedVia: "content" | "handle";
+      /** Only set when `matchedVia === "handle"` — how that handle was
+       *  recovered. */
+      resolvedVia?: "permalink" | "api";
+    }
+  | {
+      kind: "rename";
+      stubCreatorId: string;
+      stubUsername: string;
+      newUsername: string;
+      displayName: string | null;
+      profilePicUrl: string | null;
+      platformUserId: string | null;
+      /** FREE (TikTok's stored postUrl permalink) or BILLED (Instagram
+       *  `/post?url=` owner lookup). */
+      resolvedVia: "permalink" | "api";
     }
   | {
       kind: "demote";
@@ -125,7 +214,8 @@ export type RefRepairAction =
 export interface RefRepairSummary {
   /** Stub creators examined. */
   stubsScanned: number;
-  /** Stubs with an identified twin (each becomes a "merge" action). */
+  /** Stubs merged (content-twin OR resolved-handle collision) — see each
+   *  merge action's `matchedVia` to split the two. */
   merges: number;
   /** Total stub videos re-pointed onto a twin, across all merges. */
   repoints: number;
@@ -134,8 +224,12 @@ export interface RefRepairSummary {
   /** Stubs with no twin AND currently isPopular (each becomes a "demote"). */
   demotes: number;
   /** Stub PublicCreator rows this plan removes (== merges — every merge
-   *  empties and removes its stub; a demote never removes the row). */
+   *  empties and removes its stub; a demote never removes the row, and a
+   *  rename keeps the SAME row alive under a new username). */
   stubsRemoved: number;
+  /** Stubs renamed in place to a resolved real handle (no existing
+   *  collision) — see each rename action's `resolvedVia`. */
+  renames: number;
 }
 
 export interface RefCreatorRepairPlan {
@@ -167,6 +261,69 @@ function findTwin(
   return undefined;
 }
 
+/**
+ * True when `stub` already has a FREE, video-content-based twin (the exact
+ * match `findTwin` performs). Exported for the repair script's orphan
+ * selection: a stub with a content twin never needs a BILLED Instagram
+ * `/post?url=` call to resolve, since the free merge already resolves it.
+ * Pure — no I/O.
+ */
+export function hasContentTwin(
+  stub: RefStubCreatorInput,
+  candidates: readonly CandidateTwinVideoInput[],
+): boolean {
+  return (
+    findTwin(
+      stub,
+      candidates.filter((c) => c.platform === stub.platform),
+    ) !== undefined
+  );
+}
+
+/** Decide the per-video repoint-vs-delete-duplicate split against a
+ *  target's full video set — shared by BOTH merge match kinds (content-twin
+ *  and resolved-handle collision), since "honour the existing collision
+ *  rules" applies identically either way. Also runs the rule-5 invariant
+ *  check (never delete a video with no identified surviving twin). */
+function splitRepointVsDuplicate(
+  stub: RefStubCreatorInput,
+  targetCreatorId: string,
+  targetVideos: readonly CandidateTwinVideoInput[],
+): { repoint: string[]; deleteDuplicateVideos: string[] } {
+  const repoint: string[] = [];
+  const deleteDuplicateVideos: string[] = [];
+
+  for (const v of stub.videos) {
+    const hasIdDupe = targetVideos.some((t) => t.platformVideoId === v.platformVideoId);
+    const hasUrlDupe = targetVideos.some((t) => t.postUrl === v.postUrl);
+    if (hasIdDupe || hasUrlDupe) {
+      deleteDuplicateVideos.push(v.id);
+    } else {
+      repoint.push(v.id);
+    }
+  }
+
+  // Rule 5 sanity net: this can only fail if the loop above has a bug —
+  // asserted explicitly rather than trusted silently, since destroying
+  // content with no surviving twin is exactly the failure mode this whole
+  // repair must never cause.
+  for (const id of deleteDuplicateVideos) {
+    const v = stub.videos.find((sv) => sv.id === id)!;
+    const hasSurvivingTwin = targetVideos.some(
+      (t) => t.platformVideoId === v.platformVideoId || t.postUrl === v.postUrl,
+    );
+    if (!hasSurvivingTwin) {
+      throw new Error(
+        `planRefCreatorRepair invariant violated: stub video ${v.id} ` +
+          `(creator ${stub.id}) was marked for deletion with no identified ` +
+          `twin row on target creator ${targetCreatorId}.`,
+      );
+    }
+  }
+
+  return { repoint, deleteDuplicateVideos };
+}
+
 /** Plan the repair for every stub in `input`. No Prisma access — pure data in, actions out. */
 export function planRefCreatorRepair(input: RefCreatorRepairInput): RefCreatorRepairPlan {
   const actions: RefRepairAction[] = [];
@@ -174,6 +331,20 @@ export function planRefCreatorRepair(input: RefCreatorRepairInput): RefCreatorRe
   let duplicateVideoDeletions = 0;
   let merges = 0;
   let demotes = 0;
+  let renames = 0;
+
+  // Handle-collision lookup, keyed on `${platform}:${lowercased handle}` —
+  // seeded from `existingCreatorsByHandle` and GROWN as this pass plans
+  // renames, so two stubs resolving to the SAME real handle in one batch
+  // merge onto each other instead of both trying to claim the same
+  // (platform, username) unique key.
+  const handleIndex = new Map<string, { creatorId: string; username: string }>();
+  for (const c of input.existingCreatorsByHandle ?? []) {
+    handleIndex.set(`${c.platform}:${c.username.toLowerCase()}`, {
+      creatorId: c.id,
+      username: c.username,
+    });
+  }
 
   for (const stub of input.stubs) {
     const sameplatformCandidates = input.candidates.filter(
@@ -181,71 +352,100 @@ export function planRefCreatorRepair(input: RefCreatorRepairInput): RefCreatorRe
     );
     const twin = findTwin(stub, sameplatformCandidates);
 
-    if (!twin) {
-      // Orphan. Only emit a demote when there's actually something to change
-      // — an already-false (or never-popular) stub plans no action, which is
-      // what keeps a second run against a converged DB a no-op.
-      if (stub.isPopular) {
-        demotes++;
-        actions.push({
-          kind: "demote",
-          stubCreatorId: stub.id,
-          stubUsername: stub.username,
-          reason: "no real-handle twin creator found for this stub's video(s)",
-        });
-      }
+    if (twin) {
+      // Twin found — decide re-point vs delete PER stub video against the
+      // TARGET's full existing video set on this platform, not just
+      // whichever video happened to identify the twin above.
+      const targetVideos = sameplatformCandidates.filter(
+        (c) => c.creatorId === twin.creatorId,
+      );
+      const { repoint, deleteDuplicateVideos } = splitRepointVsDuplicate(
+        stub,
+        twin.creatorId,
+        targetVideos,
+      );
+
+      merges++;
+      repoints += repoint.length;
+      duplicateVideoDeletions += deleteDuplicateVideos.length;
+      actions.push({
+        kind: "merge",
+        stubCreatorId: stub.id,
+        stubUsername: stub.username,
+        targetCreatorId: twin.creatorId,
+        targetUsername: twin.username,
+        repoint,
+        deleteDuplicateVideos,
+        matchedVia: "content",
+      });
       continue;
     }
 
-    // Twin found — decide re-point vs delete PER stub video against the
-    // TARGET's full existing video set on this platform, not just whichever
-    // video happened to identify the twin above.
-    const targetVideos = sameplatformCandidates.filter(
-      (c) => c.creatorId === twin.creatorId,
-    );
-    const repoint: string[] = [];
-    const deleteDuplicateVideos: string[] = [];
+    // No content twin — check a resolved real handle, if the caller
+    // supplied one (TikTok permalink, or a billed Instagram API result).
+    if (stub.resolvedHandle) {
+      const key = `${stub.platform}:${stub.resolvedHandle.handle.toLowerCase()}`;
+      const collision = handleIndex.get(key);
 
-    for (const v of stub.videos) {
-      const hasIdDupe = targetVideos.some((t) => t.platformVideoId === v.platformVideoId);
-      const hasUrlDupe = targetVideos.some((t) => t.postUrl === v.postUrl);
-      if (hasIdDupe || hasUrlDupe) {
-        deleteDuplicateVideos.push(v.id);
-      } else {
-        repoint.push(v.id);
-      }
-    }
-
-    // Rule 5 sanity net: this can only fail if the loop above has a bug —
-    // asserted explicitly rather than trusted silently, since destroying
-    // content with no surviving twin is exactly the failure mode this whole
-    // repair must never cause.
-    for (const id of deleteDuplicateVideos) {
-      const v = stub.videos.find((sv) => sv.id === id)!;
-      const hasSurvivingTwin = targetVideos.some(
-        (t) => t.platformVideoId === v.platformVideoId || t.postUrl === v.postUrl,
-      );
-      if (!hasSurvivingTwin) {
-        throw new Error(
-          `planRefCreatorRepair invariant violated: stub video ${v.id} ` +
-            `(creator ${stub.id}) was marked for deletion with no identified ` +
-            `twin row on target creator ${twin.creatorId}.`,
+      if (collision) {
+        const targetVideos = sameplatformCandidates.filter(
+          (c) => c.creatorId === collision.creatorId,
         );
+        const { repoint, deleteDuplicateVideos } = splitRepointVsDuplicate(
+          stub,
+          collision.creatorId,
+          targetVideos,
+        );
+
+        merges++;
+        repoints += repoint.length;
+        duplicateVideoDeletions += deleteDuplicateVideos.length;
+        actions.push({
+          kind: "merge",
+          stubCreatorId: stub.id,
+          stubUsername: stub.username,
+          targetCreatorId: collision.creatorId,
+          targetUsername: collision.username,
+          repoint,
+          deleteDuplicateVideos,
+          matchedVia: "handle",
+          resolvedVia: stub.resolvedHandle.source,
+        });
+        continue;
       }
+
+      // No collision — rename the stub in place, and register the new
+      // handle so a LATER stub in this same batch resolving to the same
+      // handle merges onto THIS one instead of double-renaming.
+      renames++;
+      handleIndex.set(key, { creatorId: stub.id, username: stub.resolvedHandle.handle });
+      actions.push({
+        kind: "rename",
+        stubCreatorId: stub.id,
+        stubUsername: stub.username,
+        newUsername: stub.resolvedHandle.handle,
+        displayName: stub.resolvedHandle.displayName,
+        profilePicUrl: stub.resolvedHandle.profilePicUrl,
+        platformUserId: stub.resolvedHandle.platformUserId,
+        resolvedVia: stub.resolvedHandle.source,
+      });
+      continue;
     }
 
-    merges++;
-    repoints += repoint.length;
-    duplicateVideoDeletions += deleteDuplicateVideos.length;
-    actions.push({
-      kind: "merge",
-      stubCreatorId: stub.id,
-      stubUsername: stub.username,
-      targetCreatorId: twin.creatorId,
-      targetUsername: twin.username,
-      repoint,
-      deleteDuplicateVideos,
-    });
+    // No content twin, no resolved handle — original demote-if-popular gate.
+    // Only emit a demote when there's actually something to change — an
+    // already-false (or never-popular) stub plans no action, which is what
+    // keeps a second run against a converged DB a no-op.
+    if (stub.isPopular) {
+      demotes++;
+      actions.push({
+        kind: "demote",
+        stubCreatorId: stub.id,
+        stubUsername: stub.username,
+        reason:
+          stub.demoteReason ?? "no real-handle twin creator found for this stub's video(s)",
+      });
+    }
   }
 
   return {
@@ -257,6 +457,7 @@ export function planRefCreatorRepair(input: RefCreatorRepairInput): RefCreatorRe
       duplicateVideoDeletions,
       demotes,
       stubsRemoved: merges,
+      renames,
     },
   };
 }

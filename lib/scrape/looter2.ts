@@ -66,6 +66,7 @@ import {
   Looter2BudgetExhaustedError,
   type Looter2Tier,
 } from "./looter2-budget";
+import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 // Instagram media ids (`pk`) are 19-digit 64-bit integers that a plain
 // `JSON.parse` — axios's default response transform — silently rounds to a
 // float64. Every looter2 call below therefore parses with the
@@ -388,6 +389,15 @@ function unwrapLooterResponse<T extends Record<string, unknown>>(
  *   - The /id endpoint returns no usable numeric id after a successful
  *     HTTP response (genuine "user does not exist" — surface to caller).
  *   - The /id endpoint errors out (network / 4xx-5xx with no fallback id).
+ *   - `handle` is an unresolved `ref:<platform>:<id>` placeholder (see
+ *     {@link isPlaceholderHandle}) — NOT a real Instagram username, so
+ *     issuing `/id?username=ref:instagram:…` can only ever be a guaranteed,
+ *     billed failure (2026-07-26: this was happening on every refresh
+ *     attempt of an unresolved `ref:` stub — see
+ *     lib/posts/reference-from-url.ts for how those handles get resolved to
+ *     a real one instead). Thrown BEFORE the DB cache read and before any
+ *     network call — mirrors the posture `isValidTikTokUsername`
+ *     (lib/scrape/tiktok-username.ts) already takes for TikTok.
  */
 export async function resolveInstagramUserId(
   handle: string,
@@ -401,6 +411,12 @@ export async function resolveInstagramUserId(
   const rawHandle = handle.replace(/^@/, "").trim();
   if (!rawHandle) {
     throw new Error("resolveInstagramUserId: empty handle");
+  }
+  if (isPlaceholderHandle(rawHandle)) {
+    throw new Error(
+      `resolveInstagramUserId: "${rawHandle}" is an unresolved placeholder handle, ` +
+        `not a real Instagram username — resolve it via /post?url= first`,
+    );
   }
   // Lower-case form used ONLY for the post-resolution username-match
   // check (IG normalizes to lower-case on its own side, so the

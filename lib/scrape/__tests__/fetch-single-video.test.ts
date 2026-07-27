@@ -126,6 +126,15 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     expect(meta.likeCount).toBe(678);
     expect(meta.commentCount).toBe(90);
     expect(meta.postedAt).toEqual(new Date(1_700_000_000 * 1000));
+    // The payload's `owner` is mapped into `author` — this is what lets
+    // resolvePublicCreatorVideoFromUrl create the pasted reference's
+    // PublicCreator under the REAL handle instead of a synthetic one.
+    expect(meta.author).toEqual({
+      username: "creator_handle",
+      displayName: null,
+      profilePicUrl: null,
+      platformUserId: null,
+    });
 
     // RapidAPI should be the only network call — no oEmbed, no yt-dlp.
     expect(mockAxiosGet).toHaveBeenCalledTimes(1);
@@ -137,6 +146,78 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     );
     expect(mockExecFile).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("maps a full owner (username + full_name + profile_pic_url + id) into author", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        body: {
+          pk: "987654321",
+          display_url: "https://cdn.instagram.com/thumb.jpg",
+          owner: {
+            username: "aymaranursingstudent",
+            full_name: "Aymara the nursing student",
+            id: "16320616845",
+            profile_pic_url: "https://cdn.instagram.com/pic.jpg",
+            is_private: false,
+            is_verified: false,
+            edge_followed_by: { count: null },
+          },
+        },
+      },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+
+    expect(meta.author).toEqual({
+      username: "aymaranursingstudent",
+      displayName: "Aymara the nursing student",
+      profilePicUrl: "https://cdn.instagram.com/pic.jpg",
+      platformUserId: "16320616845",
+    });
+  });
+
+  it("returns author: null when the payload has no owner field at all", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        body: { pk: "111", display_url: "https://cdn/x.jpg" },
+      },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+
+    expect(meta.author).toBeNull();
+  });
+
+  it("treats a blank/whitespace owner.username as absent (author: null)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        body: {
+          pk: "222",
+          display_url: "https://cdn/y.jpg",
+          owner: { username: "   ", full_name: "Someone" },
+        },
+      },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+
+    expect(meta.author).toBeNull();
   });
 
   it("falls back to oEmbed → yt-dlp when RapidAPI returns an error payload", async () => {
@@ -174,6 +255,8 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     expect(meta.caption).toBe("ytdlp caption");
     expect(meta.thumbnailUrl).toBe("https://cdn/ytdlp_thumb.jpg");
     expect(meta.viewCount).toBe(100);
+    // Neither oEmbed nor yt-dlp carries author identity.
+    expect(meta.author).toBeNull();
 
     // Sanity: yt-dlp was invoked AND a fallback log line was emitted.
     expect(mockExecFile).toHaveBeenCalledTimes(1);
@@ -477,6 +560,15 @@ describe("fetchSingleVideo — TikTok via RapidAPI, oEmbed-only fallback, NEVER 
     expect(meta.likeCount).toBe(100);
     expect(meta.commentCount).toBe(10);
     expect(meta.postedAt).toEqual(new Date(1_700_000_002 * 1000));
+    // Author comes from the PERMALINK's `@handle`, not the API's `author`
+    // object (which only carries a display name — see fetch-single-video.ts's
+    // fetchTikTokSingleVideo doc comment).
+    expect(meta.author).toEqual({
+      username: "user",
+      displayName: null,
+      profilePicUrl: null,
+      platformUserId: null,
+    });
 
     // RapidAPI is the ONE network call — no oEmbed, and (the load-bearing
     // property) no yt-dlp.
@@ -486,6 +578,47 @@ describe("fetchSingleVideo — TikTok via RapidAPI, oEmbed-only fallback, NEVER 
     expect(String(url)).toContain("/api/post/detail");
     expect(mockFetch).not.toHaveBeenCalled();
     expect(mockExecFile).not.toHaveBeenCalled();
+  });
+
+  it("still populates author from the permalink on the oEmbed fallback path", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({ data: {}, headers: {} });
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ title: "oembed caption" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(TT_URL);
+
+    expect(meta.author).toEqual({
+      username: "user",
+      displayName: null,
+      profilePicUrl: null,
+      platformUserId: null,
+    });
+  });
+
+  it("returns author: null for a short link with no @handle in the URL", async () => {
+    // Short links (vm./vt.tiktok.com) carry no @handle at all — parseVideoUrl
+    // returns a null platformVideoId for these, so RapidAPI is skipped
+    // entirely and oEmbed is the only path; extractTikTokHandle has nothing
+    // to extract either way.
+    const SHORT_URL = "https://vm.tiktok.com/ZMabc123/";
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ title: "short link caption" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(SHORT_URL);
+
+    expect(meta.author).toBeNull();
   });
 
   it("falls back to oEmbed (NEVER yt-dlp) when the RapidAPI result is empty", async () => {

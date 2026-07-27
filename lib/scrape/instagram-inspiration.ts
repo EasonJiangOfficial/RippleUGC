@@ -545,6 +545,65 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   return { videos, cutoffApplied: cutoffSkipCount > 0 };
 }
 
+/**
+ * A recovered Instagram post's real author, mapped from looter2 `/post`'s
+ * `owner` object. See {@link extractLooter2Owner} for the guarded extraction.
+ */
+export interface RapidApiOwner {
+  username: string;
+  fullName: string | null;
+  profilePicUrl: string | null;
+  platformUserId: string | null;
+}
+
+/**
+ * Extract the real author out of a looter2 `/post?url=` payload's `owner`
+ * object, or `null` when it can't be recovered.
+ *
+ * Verified live (2026-07-26 probe against
+ * https://www.instagram.com/reel/DZMQVoIOQl9/): `owner` carries `username`,
+ * `full_name`, `id`, `profile_pic_url`, `is_private`, `is_verified`,
+ * `edge_followed_by` — but `edge_followed_by.count` was `null` on that
+ * probe, so this deliberately does NOT surface a follower count; callers
+ * must not try to populate one from this source.
+ *
+ * Guards every field: `owner` may be absent or not an object, and
+ * `username` may be an empty/whitespace string — either case is treated as
+ * "no author recoverable" (`null`), never a garbage/blank handle. Used by
+ * both {@link fetchInstagramPostViaRapidApi} (the single-video-metadata
+ * path — see lib/scrape/fetch-single-video.ts) and the `ref:` placeholder
+ * repair script (scripts/repair-ref-placeholder-creators.ts), which spends
+ * this SAME endpoint's owner to resolve an orphan stub to a real handle.
+ */
+export function extractLooter2Owner(
+  media: Record<string, unknown>,
+): RapidApiOwner | null {
+  const raw = media.owner;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const owner = raw as Record<string, unknown>;
+
+  const username = typeof owner.username === "string" ? owner.username.trim() : "";
+  if (!username) return null;
+
+  const fullName =
+    typeof owner.full_name === "string" && owner.full_name.trim()
+      ? owner.full_name.trim()
+      : null;
+  const profilePicUrl =
+    typeof owner.profile_pic_url === "string" && owner.profile_pic_url.trim()
+      ? owner.profile_pic_url.trim()
+      : null;
+  const rawId = owner.id;
+  const platformUserId =
+    typeof rawId === "string" && rawId.trim()
+      ? rawId.trim()
+      : typeof rawId === "number" && Number.isFinite(rawId)
+        ? String(rawId)
+        : null;
+
+  return { username, fullName, profilePicUrl, platformUserId };
+}
+
 /** Result shape for a single Instagram post fetched via RapidAPI. */
 export interface RapidApiSinglePostResult {
   platformVideoId: string | null;
@@ -556,6 +615,8 @@ export interface RapidApiSinglePostResult {
   likeCount: number;
   commentCount: number;
   postedAt: Date | null;
+  /** The post's real author, when recoverable — see {@link extractLooter2Owner}. */
+  owner: RapidApiOwner | null;
 }
 
 /**
@@ -802,6 +863,7 @@ export async function fetchInstagramPostViaRapidApi(
     likeCount,
     commentCount,
     postedAt,
+    owner: extractLooter2Owner(media),
   };
 }
 

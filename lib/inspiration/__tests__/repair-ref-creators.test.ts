@@ -13,6 +13,7 @@
 import { describe, it, expect } from "vitest";
 import {
   planRefCreatorRepair,
+  hasContentTwin,
   type RefCreatorRepairInput,
   type RefStubCreatorInput,
 } from "@/lib/inspiration/repair-ref-creators";
@@ -313,6 +314,372 @@ describe("planRefCreatorRepair — content preservation invariant", () => {
   });
 });
 
+describe("planRefCreatorRepair — resolvedHandle: rename (2026-07-26)", () => {
+  it("renames an orphan stub with a resolved handle and no existing collision", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "tt1", platform: "TIKTOK" }),
+          resolvedHandle: {
+            handle: "andy.learns8",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      candidates: [],
+    };
+
+    const { actions, summary } = planRefCreatorRepair(input);
+
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toEqual({
+      kind: "rename",
+      stubCreatorId: "tt1",
+      stubUsername: "ref:instagram:tt1",
+      newUsername: "andy.learns8",
+      displayName: null,
+      profilePicUrl: null,
+      platformUserId: null,
+      resolvedVia: "permalink",
+    });
+    expect(summary.renames).toBe(1);
+    expect(summary.merges).toBe(0);
+    expect(summary.demotes).toBe(0);
+    // A rename keeps the SAME row alive (just re-keyed) — it must NOT count
+    // toward stubsRemoved the way a merge does.
+    expect(summary.stubsRemoved).toBe(0);
+  });
+
+  it("carries displayName/profilePicUrl/platformUserId through from an API-resolved handle", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "ig1" }),
+          resolvedHandle: {
+            handle: "aymaranursingstudent",
+            source: "api",
+            displayName: "Aymara the nursing student",
+            profilePicUrl: "https://cdn/pic.jpg",
+            platformUserId: "16320616845",
+          },
+        },
+      ],
+      candidates: [],
+    };
+
+    const { actions } = planRefCreatorRepair(input);
+    const action = actions[0];
+    if (action.kind !== "rename") throw new Error("expected rename");
+    expect(action.newUsername).toBe("aymaranursingstudent");
+    expect(action.displayName).toBe("Aymara the nursing student");
+    expect(action.profilePicUrl).toBe("https://cdn/pic.jpg");
+    expect(action.platformUserId).toBe("16320616845");
+    expect(action.resolvedVia).toBe("api");
+  });
+
+  it("a content twin takes priority over a resolvedHandle — merge wins, not rename", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "s1" }),
+          resolvedHandle: {
+            handle: "shouldnotbeused",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      candidates: [
+        {
+          id: "twin-vid",
+          platformVideoId: "pvid-s1",
+          postUrl: "https://ex.com/s1",
+          platform: "INSTAGRAM",
+          creatorId: "twin-1",
+          creatorUsername: "realhandle",
+        },
+      ],
+    };
+
+    const { actions, summary } = planRefCreatorRepair(input);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].kind).toBe("merge");
+    if (actions[0].kind !== "merge") throw new Error("expected merge");
+    expect(actions[0].matchedVia).toBe("content");
+    expect(summary.renames).toBe(0);
+  });
+});
+
+describe("planRefCreatorRepair — resolvedHandle: merge on collision (uniqueness)", () => {
+  // NOTE: a handle-collision's target video set necessarily shares the SAME
+  // `candidates` array findTwin searches — so a video that duplicates the
+  // stub's by platformVideoId/postUrl would ALSO be found (for free) by the
+  // content-twin search above, and correctly get classified `matchedVia:
+  // "content"` instead (content evidence, when present, is strictly
+  // stronger than an identity/handle match, and is checked first). This
+  // scenario therefore tests the genuinely-distinct case: the resolved
+  // handle collides with an existing creator that shares NO video content
+  // with the stub at all, so every stub video is new to the target and gets
+  // re-pointed.
+  it("merges onto an EXISTING creator sharing the resolved handle, re-pointing every stub video onto it", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({
+            id: "tt2",
+            platform: "TIKTOK",
+            videos: [
+              { id: "tt2-v1", platformVideoId: "tt2-pvid-1", postUrl: "https://tiktok.com/@andy.learns8/video/1" },
+              { id: "tt2-v2", platformVideoId: "tt2-pvid-2", postUrl: "https://tiktok.com/@andy.learns8/video/2" },
+            ],
+          }),
+          resolvedHandle: {
+            handle: "andy.learns8",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      // The target's OWN existing video — distinct content from the stub's,
+      // supplied here as the repair script would (a targeted read of the
+      // colliding creator's videos), so the repoint/dedupe split has a real
+      // (non-overlapping) target set to run against.
+      candidates: [
+        {
+          id: "target-existing-vid",
+          platformVideoId: "andys-other-video",
+          postUrl: "https://tiktok.com/@andy.learns8/video/99",
+          platform: "TIKTOK",
+          creatorId: "real-andy",
+          creatorUsername: "andy.learns8",
+        },
+      ],
+      existingCreatorsByHandle: [
+        { id: "real-andy", username: "andy.learns8", platform: "TIKTOK" },
+      ],
+    };
+
+    const { actions, summary } = planRefCreatorRepair(input);
+
+    expect(actions).toHaveLength(1);
+    const action = actions[0];
+    if (action.kind !== "merge") throw new Error("expected merge");
+    expect(action.matchedVia).toBe("handle");
+    expect(action.resolvedVia).toBe("permalink");
+    expect(action.targetCreatorId).toBe("real-andy");
+    expect(action.targetUsername).toBe("andy.learns8");
+    expect(action.deleteDuplicateVideos).toEqual([]);
+    expect(action.repoint).toEqual(["tt2-v1", "tt2-v2"]);
+    expect(summary.merges).toBe(1);
+    expect(summary.renames).toBe(0);
+    expect(summary.stubsRemoved).toBe(1);
+  });
+
+  it("a video that duplicates the collision target's content is caught by the (free) content-twin path instead — matchedVia: content, not handle", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({
+            id: "tt3",
+            platform: "TIKTOK",
+            videos: [
+              { id: "tt3-v1", platformVideoId: "shared-pvid", postUrl: "https://tiktok.com/@andy.learns8/video/1" },
+            ],
+          }),
+          resolvedHandle: {
+            handle: "andy.learns8",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      candidates: [
+        {
+          id: "target-existing-vid",
+          platformVideoId: "shared-pvid",
+          postUrl: "https://tiktok.com/@andy.learns8/video/1",
+          platform: "TIKTOK",
+          creatorId: "real-andy",
+          creatorUsername: "andy.learns8",
+        },
+      ],
+      existingCreatorsByHandle: [
+        { id: "real-andy", username: "andy.learns8", platform: "TIKTOK" },
+      ],
+    };
+
+    const { actions } = planRefCreatorRepair(input);
+    expect(actions).toHaveLength(1);
+    const action = actions[0];
+    if (action.kind !== "merge") throw new Error("expected merge");
+    expect(action.matchedVia).toBe("content");
+    expect(action.targetCreatorId).toBe("real-andy");
+    expect(action.deleteDuplicateVideos).toEqual(["tt3-v1"]);
+  });
+
+  it("the collision check is scoped to the SAME platform", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "s9", platform: "INSTAGRAM" }),
+          resolvedHandle: {
+            handle: "samehandle",
+            source: "api",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      candidates: [],
+      existingCreatorsByHandle: [
+        // Same handle text, but a DIFFERENT platform — must not collide.
+        { id: "tt-creator", username: "samehandle", platform: "TIKTOK" },
+      ],
+    };
+
+    const { actions } = planRefCreatorRepair(input);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].kind).toBe("rename");
+  });
+
+  it("two stubs resolving to the SAME handle in one batch merge onto each other instead of double-renaming", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "first", platform: "TIKTOK", videos: [{ id: "first-v1", platformVideoId: "pv1", postUrl: "https://tiktok.com/@same/video/1" }] }),
+          resolvedHandle: {
+            handle: "same",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+        {
+          ...stub({ id: "second", platform: "TIKTOK", videos: [{ id: "second-v1", platformVideoId: "pv2", postUrl: "https://tiktok.com/@same/video/2" }] }),
+          resolvedHandle: {
+            handle: "same",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      candidates: [],
+      existingCreatorsByHandle: [],
+    };
+
+    const { actions, summary } = planRefCreatorRepair(input);
+
+    expect(actions).toHaveLength(2);
+    expect(actions[0].kind).toBe("rename");
+    if (actions[0].kind !== "rename") throw new Error("expected rename");
+    expect(actions[0].stubCreatorId).toBe("first");
+
+    expect(actions[1].kind).toBe("merge");
+    if (actions[1].kind !== "merge") throw new Error("expected merge");
+    // The SECOND stub merges onto the FIRST stub's own id (its rename target
+    // is planned, not yet applied — but the id is stable either way).
+    expect(actions[1].targetCreatorId).toBe("first");
+    expect(actions[1].matchedVia).toBe("handle");
+    // Its one video has no dupe on the (empty, brand-new) target — re-point.
+    expect(actions[1].repoint).toEqual(["second-v1"]);
+    expect(actions[1].deleteDuplicateVideos).toEqual([]);
+
+    expect(summary.renames).toBe(1);
+    expect(summary.merges).toBe(1);
+  });
+});
+
+describe("planRefCreatorRepair — demoteReason override", () => {
+  it("uses the caller-supplied demoteReason instead of the generic message", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "gone1", isPopular: true }),
+          demoteReason: "Instagram confirms this post no longer exists (/post?url= status=false: deleted)",
+        },
+      ],
+      candidates: [],
+    };
+
+    const { actions } = planRefCreatorRepair(input);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      kind: "demote",
+      reason: "Instagram confirms this post no longer exists (/post?url= status=false: deleted)",
+    });
+  });
+
+  it("falls back to the generic reason when no override is supplied (unchanged default)", () => {
+    const input: RefCreatorRepairInput = {
+      stubs: [stub({ id: "gone2", isPopular: true })],
+      candidates: [],
+    };
+
+    const { actions } = planRefCreatorRepair(input);
+    expect(actions[0]).toMatchObject({
+      kind: "demote",
+      reason: "no real-handle twin creator found for this stub's video(s)",
+    });
+  });
+});
+
+describe("hasContentTwin", () => {
+  it("returns true when the stub has a video-content twin among the candidates", () => {
+    const s = stub({
+      id: "s1",
+      videos: [{ id: "s1-v1", platformVideoId: "pvid-s1", postUrl: "https://ex.com/s1" }],
+    });
+    const candidates = [
+      {
+        id: "twin-vid",
+        platformVideoId: "pvid-s1",
+        postUrl: "https://ex.com/twin",
+        platform: "INSTAGRAM",
+        creatorId: "twin-1",
+        creatorUsername: "realhandle",
+      },
+    ];
+    expect(hasContentTwin(s, candidates)).toBe(true);
+  });
+
+  it("returns false for a genuine orphan (no matching candidate)", () => {
+    const s = stub({ id: "orphan" });
+    expect(hasContentTwin(s, [])).toBe(false);
+  });
+
+  it("scopes to the same platform — a candidate match on a different platform doesn't count", () => {
+    const s = stub({
+      id: "s5",
+      platform: "INSTAGRAM",
+      videos: [{ id: "s5-v1", platformVideoId: "shared-id", postUrl: "https://ex.com/shared" }],
+    });
+    const candidates = [
+      {
+        id: "tiktok-vid",
+        platformVideoId: "shared-id",
+        postUrl: "https://ex.com/shared",
+        platform: "TIKTOK",
+        creatorId: "tiktok-creator",
+        creatorUsername: "tiktokreal",
+      },
+    ];
+    expect(hasContentTwin(s, candidates)).toBe(false);
+  });
+});
+
 describe("planRefCreatorRepair — idempotency", () => {
   it("a second run against the post-merge/post-demote state plans zero actions", () => {
     const initial: RefCreatorRepairInput = {
@@ -350,6 +717,35 @@ describe("planRefCreatorRepair — idempotency", () => {
 
     const second = planRefCreatorRepair({ stubs: secondStubs, candidates: initial.candidates });
 
+    expect(second.actions).toHaveLength(0);
+  });
+
+  it("a second run after a resolved-handle rename plans zero actions — the renamed row no longer reads as a ref: stub", () => {
+    const initial: RefCreatorRepairInput = {
+      stubs: [
+        {
+          ...stub({ id: "tt-idem" }),
+          resolvedHandle: {
+            handle: "andy.learns8",
+            source: "permalink",
+            displayName: null,
+            profilePicUrl: null,
+            platformUserId: null,
+          },
+        },
+      ],
+      candidates: [],
+    };
+
+    const first = planRefCreatorRepair(initial);
+    expect(first.actions).toHaveLength(1);
+    expect(first.actions[0].kind).toBe("rename");
+
+    // Simulate applying the rename: the row's username is no longer
+    // `ref:`-prefixed, so a fresh DB read (scoped to `startsWith: "ref:"`)
+    // simply no longer includes it — the stub disappears from the input
+    // entirely, exactly like a merged/deleted stub does.
+    const second = planRefCreatorRepair({ stubs: [], candidates: [] });
     expect(second.actions).toHaveLength(0);
   });
 });

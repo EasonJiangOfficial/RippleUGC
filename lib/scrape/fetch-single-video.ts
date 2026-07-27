@@ -29,6 +29,7 @@ import { execFile } from "child_process";
 import { fetchInstagramPostViaRapidApi } from "./instagram-inspiration";
 import { fetchTikTokPostDetailViaRapidApi } from "./tiktok-inspiration";
 import type { Looter2Tier } from "./looter2-budget";
+import { extractTikTokHandle } from "@/lib/platform-display";
 
 export type VideoPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -40,6 +41,24 @@ export interface ParsedVideoUrl {
   normalizedUrl: string;
 }
 
+/**
+ * The video's real author, when recoverable from the fetch response.
+ * INSTAGRAM populates this from the RapidAPI `/post?url=` `owner` object;
+ * TIKTOK populates `username` from the permalink's `@handle` (the API
+ * response carries no reliably-real handle, only a display name); YOUTUBE
+ * and every oEmbed/yt-dlp fallback path leave this `null` — they don't
+ * carry author identity. See lib/posts/reference-from-url.ts, which uses
+ * this to find-or-create the pasted-reference's PublicCreator under the
+ * REAL handle instead of a synthetic `ref:<platform>:<id>` one whenever
+ * one is recoverable.
+ */
+export interface SingleVideoAuthor {
+  username: string;
+  displayName: string | null;
+  profilePicUrl: string | null;
+  platformUserId: string | null;
+}
+
 export interface SingleVideoMetadata {
   platform: VideoPlatform;
   platformVideoId: string | null;
@@ -49,6 +68,8 @@ export interface SingleVideoMetadata {
   likeCount: number;
   commentCount: number;
   postedAt: Date | null;
+  /** The video's real author, when recoverable — see {@link SingleVideoAuthor}. */
+  author?: SingleVideoAuthor | null;
 }
 
 // ─── URL parsing ────────────────────────────────────────────────────────────
@@ -357,6 +378,8 @@ export async function fetchSingleVideo(
     likeCount: ytdlp?.likeCount ?? 0,
     commentCount: ytdlp?.commentCount ?? 0,
     postedAt: ytdlp?.postedAt ?? null,
+    // YouTube's oEmbed/yt-dlp fetch carries no author identity.
+    author: null,
   };
 }
 
@@ -378,6 +401,25 @@ async function fetchTikTokSingleVideo(
   parsed: ParsedVideoUrl,
   options: { tier?: Looter2Tier } = {},
 ): Promise<SingleVideoMetadata> {
+  // The real author handle for TikTok comes from the permalink, not the
+  // API response: tiktok-api23's `/api/post/detail` only carries a display
+  // NAME (`author.nickname`), not the account's actual `@handle` — the
+  // permalink is the one reliable source (same rationale as
+  // lib/platform-display.ts's own `extractTikTokHandle`, which this reuses
+  // rather than re-deriving). Computed once and attached to EVERY return
+  // path below (RapidAPI success and the oEmbed fallback) — a null result
+  // (short link with no `@handle` in the URL) simply means no author is
+  // recoverable, same as any other "can't recover it" case.
+  const authorHandle = extractTikTokHandle(parsed.normalizedUrl);
+  const author: SingleVideoAuthor | null = authorHandle
+    ? {
+        username: authorHandle,
+        displayName: null,
+        profilePicUrl: null,
+        platformUserId: null,
+      }
+    : null;
+
   const apiKey = process.env.RAPIDAPI_KEY;
   if (apiKey && parsed.platformVideoId) {
     try {
@@ -396,6 +438,7 @@ async function fetchTikTokSingleVideo(
           likeCount: rapid.likeCount,
           commentCount: rapid.commentCount,
           postedAt: rapid.postedAt,
+          author,
         };
       }
       console.warn(
@@ -429,6 +472,7 @@ async function fetchTikTokSingleVideo(
     likeCount: 0,
     commentCount: 0,
     postedAt: null,
+    author,
   };
 }
 
@@ -472,6 +516,14 @@ async function fetchInstagramSingleVideo(
           likeCount: rapid.likeCount,
           commentCount: rapid.commentCount,
           postedAt: rapid.postedAt,
+          author: rapid.owner
+            ? {
+                username: rapid.owner.username,
+                displayName: rapid.owner.fullName,
+                profilePicUrl: rapid.owner.profilePicUrl,
+                platformUserId: rapid.owner.platformUserId,
+              }
+            : null,
         };
       }
       console.warn(
@@ -526,5 +578,7 @@ async function fetchInstagramSingleVideo(
     likeCount: ytdlp?.likeCount ?? 0,
     commentCount: ytdlp?.commentCount ?? 0,
     postedAt: ytdlp?.postedAt ?? null,
+    // Neither oEmbed nor yt-dlp carries author identity.
+    author: null,
   };
 }
