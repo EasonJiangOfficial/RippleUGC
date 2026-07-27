@@ -43,6 +43,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { recordAlert } from "@/lib/alerts/record";
 import { classifyEnrichError } from "@/lib/inspiration/enrich-error-classifier";
 
 /** How often the repeatable enrichment job ticks (default every 15 min). */
@@ -314,6 +315,46 @@ export async function enrichClaimedVideo(
             markErr instanceof Error ? markErr.message : String(markErr),
           );
         });
+
+      // Observability for the automatic-enrichment pipeline. A terminal row is
+      // permanently removed from every selector (`unEnrichable = true` is
+      // filtered out of BOTH the videoIds branch and the default poll), so
+      // without this it vanishes with nothing but a console line — and console
+      // lines on Railway are not a health signal anyone watches.
+      //
+      // AGGREGATED ON PURPOSE: no entityType/entityId, so every terminal row
+      // across the whole corpus collapses into ONE SystemAlert whose
+      // occurrenceCount is the magnitude and whose ring buffer holds the most
+      // recent ids + reasons. One deleted creator can strand a whole batch;
+      // filing per-video would turn that into hundreds of rows. See the
+      // ENRICHMENT_ROW_UNENRICHABLE entry in lib/alerts/registry.ts.
+      //
+      // ONLY on the TERMINAL branch. A budget denial is NOT a failure — it is
+      // routine cost control that stamps `asrDeferredUntil` and re-runs after
+      // the UTC reset — and alerting on it would both cry wolf and re-commit
+      // the "record a retryable condition as permanent" bug.
+      //
+      // `.catch` because recordAlert must never be able to convert a handled
+      // enrichment failure into an unhandled rejection.
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.POPULAR_CREATOR_ENRICH,
+        code: ALERT_CODES.ENRICHMENT_ROW_UNENRICHABLE,
+        message: `Video ${video.id} marked permanently unenrichable (${verdict.reason})`,
+        context: {
+          videoId: video.id,
+          platform: video.platform,
+          platformVideoId: video.platformVideoId,
+          reason: verdict.reason,
+          hadMediaUrl: Boolean(video.mediaUrl),
+        },
+        error: err,
+      }).catch((alertErr) => {
+        console.warn(
+          `[popular-creator-enrich] failed to record unEnrichable alert for ${video.id}:`,
+          alertErr instanceof Error ? alertErr.message : String(alertErr),
+        );
+      });
     }
 
     // ── Terminal-failure classification (post-mortem #8): regardless of

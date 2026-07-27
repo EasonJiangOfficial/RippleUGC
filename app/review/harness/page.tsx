@@ -43,6 +43,10 @@ export default function HarnessIndex() {
       href: "/review/harness/trending-now-empty",
       label: "Trending Now — empty state (no popular-creator posts in range)",
     },
+    {
+      href: "/review/harness/creator-identity-cards",
+      label: "Creator card identity — displayName null vs populated",
+    },
   ];
 
   return (

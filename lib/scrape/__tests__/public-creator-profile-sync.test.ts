@@ -77,6 +77,7 @@ import {
   fetchInstagramProfileSnapshot,
   fetchTikTokProfileSnapshot,
   syncPublicCreatorProfile,
+  extractDisplayName,
   PROFILE_SYNC_INTERVAL_MS,
 } from "@/lib/scrape/public-creator-profile-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
@@ -131,6 +132,11 @@ describe("extractInstagramProfileSnapshot", () => {
     expect(extractInstagramProfileSnapshot(payload, "natgeo")).toEqual({
       followerCount: 269_348_508,
       avatarUrl: "https://scontent.cdninstagram.com/signed/avatar.jpg",
+      // REWRITTEN 2026-07-26: ProfileSnapshot now also carries displayName.
+      // `full_name` was already sitting in this exact fixture and we were
+      // throwing it away, which is why displayName measured NULL on 630/630
+      // production rows. Same billed call, zero extra cost.
+      displayName: "National Geographic",
     });
   });
 
@@ -139,6 +145,7 @@ describe("extractInstagramProfileSnapshot", () => {
     expect(extractInstagramProfileSnapshot(payload, "emptyacct")).toEqual({
       followerCount: null,
       avatarUrl: null,
+      displayName: null,
     });
   });
 
@@ -171,6 +178,79 @@ describe("extractInstagramProfileSnapshot", () => {
   });
 });
 
+// ─── displayName capture (2026-07-26) ───────────────────────────────────────
+//
+// PublicCreator.displayName measured NULL on 630/630 production rows — never
+// written by any code path since the column was added. Both providers already
+// return the name inside a payload these extractors already parse, so this is
+// a pure "stop discarding it" fix: zero extra API calls, same cadence gate.
+
+describe("extractDisplayName", () => {
+  it("takes a real name", () => {
+    expect(extractDisplayName("National Geographic", "natgeo")).toBe(
+      "National Geographic",
+    );
+  });
+
+  it("trims surrounding whitespace", () => {
+    expect(extractDisplayName("  Ryan Vee Thomas  ", "ryanvee")).toBe(
+      "Ryan Vee Thomas",
+    );
+  });
+
+  it("rejects a value that is just the handle echoed back", () => {
+    // Both providers do this for accounts that set no real name. Storing it
+    // would make displayName look populated while carrying nothing the
+    // username column does not already have — which then defeats every
+    // "displayName is still null, try to fill it" backfill query.
+    expect(extractDisplayName("maria_lifts", "maria_lifts")).toBeNull();
+    expect(extractDisplayName("Maria_Lifts", "maria_lifts")).toBeNull();
+    expect(extractDisplayName("@maria_lifts", "maria_lifts")).toBeNull();
+  });
+
+  it("rejects empty, whitespace-only, and non-string values", () => {
+    expect(extractDisplayName("", "x")).toBeNull();
+    expect(extractDisplayName("   ", "x")).toBeNull();
+    expect(extractDisplayName(undefined, "x")).toBeNull();
+    expect(extractDisplayName(null, "x")).toBeNull();
+    expect(extractDisplayName(42, "x")).toBeNull();
+  });
+});
+
+describe("displayName extraction from provider payloads", () => {
+  it("Instagram: reads full_name", () => {
+    expect(
+      extractInstagramProfileSnapshot(
+        { username: "natgeo", full_name: "National Geographic" },
+        "natgeo",
+      )?.displayName,
+    ).toBe("National Geographic");
+  });
+
+  it("Instagram: null when full_name merely echoes the handle", () => {
+    expect(
+      extractInstagramProfileSnapshot(
+        { username: "natgeo", full_name: "natgeo" },
+        "natgeo",
+      )?.displayName,
+    ).toBeNull();
+  });
+
+  it("TikTok: reads userInfo.user.nickname", () => {
+    expect(
+      extractTikTokProfileSnapshot(tiktokUserInfo(), "taylorswift")?.displayName,
+    ).toBe("Taylor Swift");
+  });
+
+  it("TikTok: null when nickname is absent", () => {
+    const noNick = tiktokUserInfo();
+    delete (noNick.userInfo.user as Record<string, unknown>).nickname;
+    expect(
+      extractTikTokProfileSnapshot(noNick, "taylorswift")?.displayName,
+    ).toBeNull();
+  });
+});
+
 // ─── extractTikTokProfileSnapshot ───────────────────────────────────────────
 
 function tiktokUserInfo(overrides: Record<string, unknown> = {}) {
@@ -179,6 +259,7 @@ function tiktokUserInfo(overrides: Record<string, unknown> = {}) {
     userInfo: {
       user: {
         uniqueId: "taylorswift",
+        nickname: "Taylor Swift",
         avatarLarger: "https://p16.tiktokcdn.com/signed/large.jpg",
         avatarMedium: "https://p16.tiktokcdn.com/signed/medium.jpg",
         avatarThumb: "https://p16.tiktokcdn.com/signed/thumb.jpg",
@@ -194,6 +275,9 @@ describe("extractTikTokProfileSnapshot", () => {
     expect(extractTikTokProfileSnapshot(tiktokUserInfo(), "taylorswift")).toEqual({
       followerCount: 12_345,
       avatarUrl: "https://p16.tiktokcdn.com/signed/large.jpg",
+      // REWRITTEN 2026-07-26: `nickname` is TikTok's display name and rides
+      // along in the same response — see the IG note above.
+      displayName: "Taylor Swift",
     });
   });
 
@@ -222,6 +306,7 @@ describe("extractTikTokProfileSnapshot", () => {
     expect(extractTikTokProfileSnapshot(bare, "bare")).toEqual({
       followerCount: null,
       avatarUrl: null,
+      displayName: null,
     });
   });
 
@@ -262,6 +347,7 @@ describe("fetchInstagramProfileSnapshot", () => {
     expect(await fetchInstagramProfileSnapshot("natgeo", "interactive")).toEqual({
       followerCount: 100,
       avatarUrl: "https://cdn/avatar.jpg",
+      displayName: null,
     });
   });
 });
@@ -290,6 +376,7 @@ describe("fetchTikTokProfileSnapshot", () => {
     expect(await fetchTikTokProfileSnapshot("taylorswift", "interactive")).toEqual({
       followerCount: 12_345,
       avatarUrl: "https://p16.tiktokcdn.com/signed/large.jpg",
+      displayName: "Taylor Swift",
     });
   });
 
@@ -356,7 +443,44 @@ describe("syncPublicCreatorProfile", () => {
       profilePicUrl:
         "https://media.rippleugc.com/inspiration/example-videos/creator-avatar-c1.jpg",
       profileSyncedAt: now,
+      // REWRITTEN 2026-07-26: displayName now rides the same profile call.
+      displayName: "Taylor Swift",
     });
+  });
+
+  it("writes displayName into the PublicCreator field payload when the provider has one", async () => {
+    mocks.fetchLooter2Profile.mockResolvedValueOnce({
+      username: "natgeo",
+      full_name: "National Geographic",
+      edge_followed_by: { count: 500 },
+    });
+
+    const result = await syncPublicCreatorProfile(
+      { id: "c1", platform: "INSTAGRAM", username: "natgeo", profileSyncedAt: null },
+      "interactive",
+      now,
+    );
+
+    expect(result?.displayName).toBe("National Geographic");
+  });
+
+  it("OMITS displayName rather than writing null when the provider has none — a name we already hold is never blanked", async () => {
+    // Same contract followerCount/profilePicUrl already follow: the field is
+    // absent from the payload, so the surrounding `...(profileFields ?? {})`
+    // spread in refreshPublicCreator leaves the column untouched.
+    mocks.fetchLooter2Profile.mockResolvedValueOnce({
+      username: "natgeo",
+      edge_followed_by: { count: 500 },
+    });
+
+    const result = await syncPublicCreatorProfile(
+      { id: "c1", platform: "INSTAGRAM", username: "natgeo", profileSyncedAt: null },
+      "interactive",
+      now,
+    );
+
+    expect(result).not.toBeNull();
+    expect(result).not.toHaveProperty("displayName");
   });
 
   it("does NOT re-mirror an avatar URL that is already durable", async () => {

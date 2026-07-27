@@ -17,6 +17,15 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+// ─── Queue mock ─────────────────────────────────────────────────────────────
+// ingestNiche now nudges trendEnrichQueue when new rows land
+// (lib/inspiration/auto-enrich-trend.ts). Stubbed so this suite never opens a
+// real Redis connection; the nudge BEHAVIOUR is asserted in
+// lib/inspiration/__tests__/ingest-auto-enrich.test.ts.
+vi.mock("@/lib/queue", () => ({
+  trendEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
+
 // ─── Hashtag discovery mock ─────────────────────────────────────────────────
 // Instagram hashtag discovery (discoverInstagramByHashtag) was removed along
 // with the IPRoyal proxy it depended on — see lib/scrape/hashtag-discovery.ts's
