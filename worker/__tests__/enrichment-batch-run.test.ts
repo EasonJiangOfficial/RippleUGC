@@ -117,6 +117,7 @@ describe("upsertEnrichmentBatch", () => {
 describe("markVideoCompleted / markVideoTerminal", () => {
   it("appends a completed video id to today's row", async () => {
     prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["v1", "v2"],
       completedVideoIds: ["v1"],
     });
     prismaMock.enrichmentBatchRun.update.mockResolvedValueOnce({});
@@ -128,6 +129,7 @@ describe("markVideoCompleted / markVideoTerminal", () => {
 
   it("appends a terminal video id to today's row", async () => {
     prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["v9"],
       terminalVideoIds: [],
     });
     prismaMock.enrichmentBatchRun.update.mockResolvedValueOnce({});
@@ -139,6 +141,7 @@ describe("markVideoCompleted / markVideoTerminal", () => {
 
   it("is idempotent — re-marking the same id is a no-op", async () => {
     prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["v1", "v2"],
       completedVideoIds: ["v1", "v2"],
     });
     await markVideoCompleted("v1", NOW);
@@ -149,6 +152,49 @@ describe("markVideoCompleted / markVideoTerminal", () => {
     prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce(null);
     await markVideoCompleted("v1", NOW);
     expect(prismaMock.enrichmentBatchRun.update).not.toHaveBeenCalled();
+  });
+
+  // ─── FINDING 2 regression (write side) ──────────────────────────────────
+  //
+  // A video claimed and enriched through the explicit-`videoIds` branch
+  // (strays, pasted references, backfill/sweep rows) is not necessarily part
+  // of today's registered batch. Recording it anyway would let non-expected
+  // completions accumulate and cross `expected.length`, tripping
+  // tryTriggerFormatDiscovery's atomic flip while the real batch is still in
+  // flight. See lib/inspiration/enrichment-batch-run.ts's module doc.
+  it("FINDING 2 (write side): does NOT record a completion for a video that is not in today's expectedVideoIds (a stray/paste/backfill/sweep row)", async () => {
+    prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["e1", "e2", "e3"],
+      completedVideoIds: [],
+    });
+
+    await markVideoCompleted("stray-x", NOW);
+
+    expect(prismaMock.enrichmentBatchRun.update).not.toHaveBeenCalled();
+  });
+
+  it("FINDING 2 (write side): does NOT record a terminal id that is not in today's expectedVideoIds either", async () => {
+    prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["e1", "e2", "e3"],
+      terminalVideoIds: [],
+    });
+
+    await markVideoTerminal("stray-y", NOW);
+
+    expect(prismaMock.enrichmentBatchRun.update).not.toHaveBeenCalled();
+  });
+
+  it("FINDING 2 (write side): DOES still record a completion for a video that IS in expectedVideoIds — the guard only excludes strangers", async () => {
+    prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["e1", "e2", "e3"],
+      completedVideoIds: [],
+    });
+    prismaMock.enrichmentBatchRun.update.mockResolvedValueOnce({});
+
+    await markVideoCompleted("e2", NOW);
+
+    const update = prismaMock.enrichmentBatchRun.update.mock.calls[0][0];
+    expect(update.data.completedVideoIds).toEqual(["e2"]);
   });
 });
 
@@ -270,6 +316,55 @@ describe("tryTriggerFormatDiscovery", () => {
     const result = await tryTriggerFormatDiscovery(NOW);
     expect(result.triggered).toBe(false);
     expect(result).toMatchObject({ reason: "no-batch" });
+  });
+
+  // ─── FINDING 2 regression (read side) ────────────────────────────────────
+  //
+  // Verbatim reproduction of the verifier's scenario: today's batch expects
+  // 3 videos, NONE of which have resolved — but `completedVideoIds` holds 3
+  // stray ids that were never part of `expectedVideoIds` (e.g. drained via a
+  // paste + backfill/sweep run). Before the fix, `resolved =
+  // completed.length + terminal.length` == 3 == expected.length, so this
+  // fired `triggered: true` and flipped the once-per-day gate even though
+  // the real batch had barely started.
+  it("FINDING 2 (read side): stray completions NOT in expectedVideoIds must not inflate resolved or trigger the flip", async () => {
+    prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["expected-1", "expected-2", "expected-3"],
+      completedVideoIds: ["stray-a", "stray-b", "stray-c"],
+      terminalVideoIds: [],
+      formatDiscoveryTriggered: false,
+    });
+
+    const result = await tryTriggerFormatDiscovery(NOW);
+
+    expect(result.triggered).toBe(false);
+    expect(result).toMatchObject({
+      reason: "incomplete",
+      expected: 3,
+      resolved: 0,
+    });
+    expect(prismaMock.enrichmentBatchRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("FINDING 2 (read side): a MIX of expected and stray completions counts only the expected ones", async () => {
+    // 2 of 3 expected have genuinely resolved; a 4th, non-expected stray id
+    // is also present in completedVideoIds (drained concurrently). resolved
+    // must read 2, not 3.
+    prismaMock.enrichmentBatchRun.findUnique.mockResolvedValueOnce({
+      expectedVideoIds: ["e1", "e2", "e3"],
+      completedVideoIds: ["e1", "e2", "stray-z"],
+      terminalVideoIds: [],
+      formatDiscoveryTriggered: false,
+    });
+
+    const result = await tryTriggerFormatDiscovery(NOW);
+
+    expect(result.triggered).toBe(false);
+    expect(result).toMatchObject({
+      reason: "incomplete",
+      expected: 3,
+      resolved: 2,
+    });
   });
 
   it("does not trigger on a zero-expected batch", async () => {
