@@ -26,6 +26,7 @@ import {
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { fastFields } from "@/lib/inspiration/fast-fields";
 import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
+import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
@@ -413,6 +414,30 @@ export async function refreshPublicCreator(
     // Best-effort: a queue hiccup here must not turn a successful scrape into
     // an error result.
     if (newVideoIds.length > 0) {
+      // ─── Warm-at-ingest for brand-new rows ─────────────────────────────
+      // `newVideoIds` is exactly the set of rows this scrape INSERTED (see
+      // `wasExisting` above), which is what makes a re-sync free: an unchanged
+      // row is not new, so it is never even considered for warming.
+      //
+      // Instagram rows here are the best deal in the whole feature — their
+      // `mediaUrl` is a freshly-signed, currently-ALIVE cdninstagram.com /
+      // fbcdn.net url, so a direct-fetch mirror costs ZERO provider calls.
+      // Today those same bytes cost a paid instagram-looter2 single-post
+      // re-scrape on first play, out of the budget genuinely under pressure
+      // (looter2 hit exactly 6,000/6,000 on 2026-07-25). TikTok rows have no
+      // mediaUrl at all and cost ~3.2 metered calls each, so the callee
+      // restricts them to popular creators' top-3-by-views.
+      //
+      // Never throws; a queue hiccup must not turn a successful scrape into an
+      // error result (same posture as the enrichment enqueue below).
+      const warmed = await warmMirrorPublicCreatorVideos(newVideoIds);
+      if (warmed.enqueued > 0) {
+        console.log(
+          `[PublicCreator Refresh] @${creator.username}: warmed ${warmed.enqueued} ` +
+            `video mirror(s) (~${warmed.projectedTikTokCalls} projected tiktok-api23 calls)`,
+        );
+      }
+
       try {
         await upsertEnrichmentBatch(newVideoIds);
       } catch (err) {
