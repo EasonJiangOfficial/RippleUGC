@@ -379,3 +379,215 @@ describe("runWarmVideoMirrorJob — the run-time re-read", () => {
     expect(readDb.trendVideo.findUnique).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * THE BUDGET-EXHAUSTION FAILURE MODE — the one that makes the daily cap safe
+ * instead of destructive.
+ *
+ * Hitting the warm ceiling is this tier's DESIGNED steady state (see
+ * lib/scrape/tiktok-api23-budget.ts#WARM_BLOCK_FRACTION: "warm work is supposed
+ * to consume its allowance and stop, every day, for as long as there is a cold
+ * corpus left"). So the behaviour at the ceiling is not an edge case — it is
+ * what the system does every single day once the backlog is bigger than one
+ * day's allowance, which is the entire premise of a resumable backfill.
+ *
+ * What it did before this guard: `resolveTikTokPlayableUrl` returns `null` for
+ * BOTH a genuine 204 and a budget refusal — they are indistinguishable to the
+ * caller. So a budget-blocked warm job walked the full
+ * TIKTOK_RESOLVE_ATTEMPTS(5) loop, sleeping TIKTOK_RESOLVE_RETRY_DELAY_MS
+ * between each (~4.8 s of a warm slot spent on nothing), returned
+ * `fetch-failed`, and — because the warm queue runs `attempts: 1`, making
+ * attempt 1 the FINAL attempt — stamped `videoMirrorWarmAttemptedAt`. That
+ * stamp is a SEVEN-DAY exclusion (WARM_MIRROR_FAILURE_COOLDOWN_MS) applied to a
+ * row nothing was ever actually spent on.
+ *
+ * The blast radius is the whole deferred tail: every job the backfill queued
+ * beyond today's allowance, plus every top-60 trending row the ingest hook
+ * enqueues after the ceiling is reached. All of them get blacklisted for a week
+ * without a single metered call being made — which silently falsifies the two
+ * claims the feature rests on: the script's "re-run tomorrow; the selector
+ * resumes itself" and the ingest hook's "re-running is free (three de-dup
+ * layers)".
+ *
+ * The fix is a pre-check at the top of the warm job. Note it must be scoped to
+ * METERED work only: Instagram warm jobs are direct-fetch and cost zero
+ * provider calls, so a TikTok budget refusal must not stop them.
+ */
+describe("runWarmVideoMirrorJob — warm budget exhaustion must not blacklist untried rows", () => {
+  const tiktokPayload = {
+    videoId: "v1",
+    source: "TREND_VIDEO" as const,
+    pageUrl: "https://www.tiktok.com/@u/video/1",
+    strategy: "yt-dlp" as const,
+    warm: true,
+    tier: "warm" as const,
+  };
+
+  const WARMABLE_ROW = {
+    mirroredVideoKey: null,
+    videoMirrorAttemptedAt: null,
+    videoMirrorWarmAttemptedAt: null,
+  };
+
+  it("spends nothing and stamps NOTHING when the warm budget is exhausted", async () => {
+    const { db, trendVideo } = makeDb();
+    const mirrorTikTok = vi.fn(FAILING_MIRROR);
+
+    const out = await runWarmVideoMirrorJob(
+      tiktokPayload,
+      { attemptsMade: 0, configuredAttempts: 1 },
+      {
+        db,
+        readDb: makeReadDb(WARMABLE_ROW),
+        mirrorTikTok,
+        checkWarmBudget: async () => ({ allowed: false }),
+      },
+    );
+
+    expect(out).toEqual({
+      status: "skipped-budget",
+      reason: "warm-budget-exhausted",
+    });
+    // Nothing resolved => no metered RapidAPI call, and no ~4.8 s of a warm
+    // slot burned sleeping between five refusals.
+    expect(mirrorTikTok).not.toHaveBeenCalled();
+    // THE REGRESSION THIS FILE EXISTS TO FORBID: no cooldown stamp of any
+    // kind. A row we declined to try is not a row that failed.
+    expect(trendVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("leaves the row fully warmable, so tomorrow's run genuinely resumes it", async () => {
+    const { db } = makeDb();
+    const now = Date.now();
+
+    await runWarmVideoMirrorJob(
+      tiktokPayload,
+      { attemptsMade: 0, configuredAttempts: 1 },
+      {
+        db,
+        readDb: makeReadDb(WARMABLE_ROW),
+        mirrorTikTok: vi.fn(FAILING_MIRROR),
+        checkWarmBudget: async () => ({ allowed: false }),
+      },
+      now,
+    );
+
+    // The row is untouched, so the selector still picks it up — this is the
+    // property `scripts/backfill-warm-video-mirrors.ts` advertises as
+    // "the SELECTOR is the resume state".
+    expect(shouldWarmMirror(WARMABLE_ROW, now)).toBe(true);
+    // And it was never even one day, let alone seven, out of the running.
+    expect(
+      shouldWarmMirror(WARMABLE_ROW, now + WARM_MIRROR_FAILURE_COOLDOWN_MS),
+    ).toBe(true);
+  });
+
+  it("does NOT stop free Instagram warming — the TikTok ceiling is not its ceiling", async () => {
+    const { db } = makeDb();
+    const mirrorDirect = vi.fn(
+      async (_source: VideoMirrorSource, _id: string, _sourceUrl: string) => ({
+        status: "mirrored" as const,
+        key: "k",
+        bytes: 42,
+        contentType: "video/mp4",
+      }),
+    );
+
+    const out = await runWarmVideoMirrorJob(
+      {
+        videoId: "ig1",
+        source: "TREND_VIDEO",
+        sourceUrl: "https://scontent.cdninstagram.com/v/x.mp4",
+        strategy: "direct-fetch",
+        warm: true,
+      },
+      { attemptsMade: 0, configuredAttempts: 1 },
+      {
+        db,
+        readDb: makeReadDb(WARMABLE_ROW),
+        mirrorDirect,
+        // Exhausted — and irrelevant, because this job costs zero calls.
+        checkWarmBudget: async () => ({ allowed: false }),
+      },
+    );
+
+    expect(out).toMatchObject({ status: "mirrored" });
+    expect(mirrorDirect).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs normally when the budget still has room", async () => {
+    const { db } = makeDb();
+    const checkWarmBudget = vi.fn(async () => ({ allowed: true }));
+    const mirrorTikTok = vi.fn(
+      async (
+        _source: VideoMirrorSource,
+        _id: string,
+        _pageUrl: string,
+        _tier?: TikTokApi23Tier,
+      ) => ({
+        status: "mirrored" as const,
+        key: "k",
+        bytes: 42,
+        contentType: "video/mp4",
+      }),
+    );
+
+    const out = await runWarmVideoMirrorJob(
+      tiktokPayload,
+      { attemptsMade: 0, configuredAttempts: 1 },
+      { db, readDb: makeReadDb(WARMABLE_ROW), mirrorTikTok, checkWarmBudget },
+    );
+
+    expect(out).toMatchObject({ status: "mirrored" });
+    expect(mirrorTikTok).toHaveBeenCalledTimes(1);
+    expect(checkWarmBudget).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the budget only AFTER the row re-read rules the job in", async () => {
+    // Ordering matters for cost: an already-mirrored row must short-circuit
+    // before we bother Redis for a budget number at all.
+    const { db } = makeDb();
+    const checkWarmBudget = vi.fn(async () => ({ allowed: true }));
+
+    const out = await runWarmVideoMirrorJob(
+      tiktokPayload,
+      { attemptsMade: 0, configuredAttempts: 1 },
+      {
+        db,
+        readDb: makeReadDb({
+          ...WARMABLE_ROW,
+          mirroredVideoKey: "inspiration/videos/TREND_VIDEO/v1.mp4",
+        }),
+        mirrorTikTok: vi.fn(FAILING_MIRROR),
+        checkWarmBudget,
+      },
+    );
+
+    expect(out).toEqual({ status: "skipped-stale", reason: "not-warmable" });
+    expect(checkWarmBudget).not.toHaveBeenCalled();
+  });
+
+  it("a genuine resolve failure still stamps the warm cooldown", async () => {
+    // The guard must not swallow real failures — a row that was actually tried
+    // and failed still earns its 7-day warm cooldown, which is what stops the
+    // backfill re-burning ~3.2 calls on the same doomed post every run.
+    const { db, trendVideo } = makeDb();
+
+    await expect(
+      runWarmVideoMirrorJob(
+        tiktokPayload,
+        { attemptsMade: 0, configuredAttempts: 1 },
+        {
+          db,
+          readDb: makeReadDb(WARMABLE_ROW),
+          mirrorTikTok: vi.fn(FAILING_MIRROR),
+          checkWarmBudget: async () => ({ allowed: true }),
+        },
+      ),
+    ).rejects.toThrow(/fetch-failed/);
+
+    expect(trendVideo.update).toHaveBeenCalledTimes(1);
+    const args = trendVideo.update.mock.calls[0][0];
+    expect(Object.keys(args.data)).toEqual(["videoMirrorWarmAttemptedAt"]);
+  });
+});

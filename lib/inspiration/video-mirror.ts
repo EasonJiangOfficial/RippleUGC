@@ -926,11 +926,43 @@ export async function readWarmMirrorState(
 export type WarmVideoMirrorJobOutcome =
   | VideoMirrorJobOutcome
   /** The pre-check ruled the job out before spending anything. */
-  | { readonly status: "skipped-stale"; readonly reason: "gone" | "not-warmable" };
+  | { readonly status: "skipped-stale"; readonly reason: "gone" | "not-warmable" }
+  /**
+   * Today's warm allowance is gone. DISTINCT from `skipped-stale` on purpose:
+   * that one means "this row no longer wants warming", whereas this one means
+   * "this row still wants warming and we declined to pay for it today". The
+   * row is left completely untouched so the next pass picks it straight back
+   * up — see {@link runWarmVideoMirrorJob}.
+   */
+  | { readonly status: "skipped-budget"; readonly reason: "warm-budget-exhausted" };
+
+/** Just the field {@link runWarmVideoMirrorJob} reads off a budget check. */
+export interface WarmBudgetVerdict {
+  readonly allowed: boolean;
+}
 
 export interface RunWarmVideoMirrorJobDeps extends RunVideoMirrorJobDeps {
   /** Injectable read seam — defaults to `deps.db` narrowed to findUnique. */
   readonly readDb: VideoMirrorReadDb;
+  /**
+   * Injectable warm-budget probe. Defaults to
+   * `checkTikTokApi23Budget("warm")`, imported lazily so this module's
+   * "importing it performs NO I/O" promise (and the Next.js app's import
+   * graph) are unchanged — only a metered warm job on the worker ever loads it.
+   */
+  readonly checkWarmBudget?: () => Promise<WarmBudgetVerdict>;
+}
+
+/**
+ * Does this job's strategy spend METERED provider calls?
+ *
+ * Only the TikTok path does. Instagram (`direct-fetch`) mirrors a CDN url the
+ * payload already carries — zero provider calls of any kind — which is why the
+ * budget gate below is scoped rather than blanket: refusing free work because
+ * a paid budget is gone would throw away the cheapest half of the feature.
+ */
+function isMeteredMirrorJob(data: VideoMirrorJobPayload): boolean {
+  return (data.strategy ?? "direct-fetch") === "yt-dlp";
 }
 
 /**
@@ -953,6 +985,44 @@ export interface RunWarmVideoMirrorJobDeps extends RunVideoMirrorJobDeps {
  * This is also, concretely, what makes the backfill script's "never re-mirror
  * an already-mirrored video" guarantee hold at RUN time rather than only at
  * selection time.
+ *
+ * ## Why it then checks the BUDGET, and why that check is not optional
+ *
+ * Hitting the warm ceiling is this tier's DESIGNED steady state, not an
+ * incident (lib/scrape/tiktok-api23-budget.ts#WARM_BLOCK_FRACTION says so
+ * explicitly, and suppresses the alert for exactly that reason). So whatever
+ * happens at the ceiling happens EVERY DAY the cold backlog is bigger than one
+ * day's allowance — which is the whole premise of a resumable backfill.
+ *
+ * Without this gate, what happened there was actively destructive.
+ * `resolveTikTokPlayableUrl` returns `null` both for a genuine 204 and for a
+ * budget refusal — indistinguishable to its caller — so a budget-blocked job
+ * walked the entire {@link TIKTOK_RESOLVE_ATTEMPTS} loop (~4.8 s of a warm slot
+ * spent sleeping between five refusals), returned `fetch-failed`, and, because
+ * the warm queue runs `attempts: 1` and so attempt 1 IS the final attempt,
+ * stamped `videoMirrorWarmAttemptedAt` — a SEVEN-DAY exclusion
+ * ({@link WARM_MIRROR_FAILURE_COOLDOWN_MS}) applied to a row nothing had been
+ * spent on. The blast radius was the entire deferred tail: every job the
+ * backfill queued past today's allowance, plus every trending-head row the
+ * ingest hook enqueued after the ceiling was reached, blacklisted for a week
+ * without a single metered call. That silently falsified both claims the
+ * feature rests on — the script's "re-run tomorrow; the selector resumes
+ * itself" and the ingest hook's "re-running is free".
+ *
+ * Declining EARLY and stamping NOTHING is what makes the daily cap a pause
+ * instead of a delete.
+ *
+ * Ordering is deliberate: the row re-read comes first, so an already-mirrored
+ * row short-circuits without so much as a Redis read for a budget number.
+ *
+ * RESIDUAL, stated honestly: a job that passes this gate and then crosses the
+ * ceiling MID-JOB (the counter is incremented per resolve call, and one job
+ * makes up to five) still takes the old path and still stamps. That is bounded
+ * by the warm pool's concurrency — at most `WARM_MIRROR_CONCURRENCY` rows per
+ * ceiling crossing, i.e. ~2 rows a day — and self-heals after the cooldown.
+ * Closing it completely would mean changing `resolveTikTokPlayableUrl`'s
+ * `null`-means-both return contract, which is shared with the LIVE play path;
+ * that is a wider blast radius than the ~2 rows it would buy back.
  */
 export async function runWarmVideoMirrorJob(
   data: VideoMirrorJobPayload,
@@ -992,7 +1062,51 @@ export async function runWarmVideoMirrorJob(
     return { status: "skipped-stale", reason: "not-warmable" };
   }
 
+  // Metered work only — free Instagram direct-fetch warming keeps running when
+  // the TikTok allowance is gone. See {@link isMeteredMirrorJob}.
+  if (isMeteredMirrorJob(data)) {
+    let allowed: boolean;
+    try {
+      const check = deps.checkWarmBudget
+        ? await deps.checkWarmBudget()
+        : await defaultWarmBudgetCheck();
+      allowed = check.allowed;
+    } catch (err) {
+      // Match `checkTikTokApi23Budget`'s own fail-open contract: a counter
+      // hiccup must not stall warming. The real ceiling is still enforced
+      // per-call inside `resolveTikTokPlayableUrl`, and the warm worker's
+      // limiter bounds the burst a fail-open window can produce.
+      logger.warn(
+        `[video-mirror-warm] warm budget check failed for ${source}/${videoId} — proceeding: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      allowed = true;
+    }
+
+    if (!allowed) {
+      logger.log(
+        `[video-mirror-warm] ${source}/${videoId} deferred — today's warm ` +
+          "allowance is spent. Nothing stamped; the next pass picks it up.",
+      );
+      return { status: "skipped-budget", reason: "warm-budget-exhausted" };
+    }
+  }
+
   return runVideoMirrorJob(data, attempt, deps);
+}
+
+/**
+ * The production warm-budget probe. Lazily imported so `lib/inspiration/video-
+ * mirror.ts` keeps its "importing performs NO I/O" property and the Next.js
+ * app's import graph is untouched — only a metered warm job on the Railway
+ * worker ever loads the budget module through this path.
+ */
+async function defaultWarmBudgetCheck(): Promise<WarmBudgetVerdict> {
+  const { checkTikTokApi23Budget } = await import(
+    "@/lib/scrape/tiktok-api23-budget"
+  );
+  return checkTikTokApi23Budget("warm");
 }
 
 /**
