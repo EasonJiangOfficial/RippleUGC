@@ -19,7 +19,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { AddToPlannerSlideout } from "@/components/inspiration/AddToPlannerSlideout";
-import type { TrendingItem } from "@/components/inspiration/TrendingNowSection";
+import type { TrendingItem } from "@/components/inspiration/trending-item";
 import { useToast } from "@/lib/toast-context";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
