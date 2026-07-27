@@ -60,6 +60,20 @@ interface RefreshResult {
 export const INTERACTIVE_BUDGET_SCRAPE_ERROR =
   "Daily fetch budget reached — retries automatically tomorrow";
 
+/**
+ * User-facing scrapeError stamped when the PROVIDER answers HTTP 402
+ * Payment Required for THIS creator's specific attempt
+ * (Looter2PaymentRequiredError). Honest ("provider billing issue", not a
+ * fabricated "couldn't find this account") while still being a real
+ * `scrapeError` — see the 402 branch below for why it MUST be non-null:
+ * app/api/campaigns/[id]/inspiration/route.ts's `needsScrape` check treats
+ * `lastScrapedAt` set + `scrapeError` null as "already scraped, healthy,
+ * nothing to do", so a 402 row that stamped only `lastScrapedAt` would read
+ * as a clean scrape and never retry. Exported for tests + UI copy checks.
+ */
+export const PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR =
+  "Provider billing issue — retries automatically once resolved";
+
 /** True when `err` is a provider daily-budget-exhausted gate throw. */
 function isBudgetExhaustedError(err: unknown): boolean {
   return (
@@ -490,15 +504,13 @@ export async function refreshPublicCreator(
     // HTTP 402 Payment Required — the PROVIDER's plan is exhausted/unpaid.
     //
     // Handled here, ahead of everything else, for the task-#46 reason: a
-    // budget/quota denial is NOT a creator failure. Stamping `scrapeError` on
-    // the creator would show a red "Couldn't fetch" chip for a healthy
-    // account, so that never happens here — no scrapeError, ever, on this
-    // path.
+    // budget/quota denial is NOT a creator failure, so it must not be
+    // reported as one — but it also must not be reported as a SUCCESS.
     //
-    // `lastScrapedAt`, however, DOES need to advance — this is the
-    // scrape-402 fix (distinct from the BULK-tier budget-exhaustion branch
-    // below, which correctly leaves lastScrapedAt untouched; see that
-    // branch's own comment for why the two must NOT be handled the same way).
+    // `lastScrapedAt` DOES need to advance — this is the scrape-402 fix
+    // (distinct from the BULK-tier budget-exhaustion branch below, which
+    // correctly leaves lastScrapedAt untouched; see that branch's own
+    // comment for why the two must NOT be handled the same way).
     // `isBudgetExhaustedError` fires from OUR OWN daily-spend gate BEFORE any
     // request goes out — every creator drawn into a blocked tier is equally
     // "never actually attempted", so leaving lastScrapedAt alone there is
@@ -514,11 +526,24 @@ export async function refreshPublicCreator(
     // found TikTok — an entirely different, separately-budgeted provider —
     // received ZERO rotation slots for 22 consecutive ticks because 402-
     // failing Instagram creators never rotated out of the head. Stamping
-    // lastScrapedAt here (with NO scrapeError) rotates this creator to the
-    // back of the queue exactly like a real attempt would, so the next N
-    // creators — regardless of platform — get their turn, while the 402
-    // itself is still reported honestly: no chip, no fabricated success, and
-    // the TYPED error still propagates below so worker/scrape.ts gives up
+    // lastScrapedAt here rotates this creator to the back of the queue
+    // exactly like a real attempt would, so the next N creators —
+    // regardless of platform — get their turn.
+    //
+    // `scrapeError` ALSO must be stamped (verifier finding, this fix) — with
+    // `PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR`, not left null. A row with
+    // `lastScrapedAt` set and `scrapeError` null is EXACTLY the state
+    // app/api/campaigns/[id]/inspiration/route.ts's `needsScrape` check
+    // (line ~157) documents as impossible ("a failed scrape still stamps
+    // lastScrapedAt, so without the scrapeError check a creator that errored
+    // would be stuck"): a creator with 0 videos that a user adds to a
+    // campaign during a 402 outage would read as "already scraped, no
+    // error" and never be retried. Stamping scrapeError here keeps that
+    // invariant true — the row honestly says "attempted, failed for a
+    // billing reason, retry later" (surfaces the existing "Couldn't fetch" +
+    // Retry affordance in InspirationSection.tsx, which is correct: this
+    // creator DOES need a retry, unlike a genuinely healthy 0-video scrape).
+    // The TYPED error still propagates below so worker/scrape.ts gives up
     // without retrying (every retry is another metered call that cannot
     // succeed) and the alert layer files it as SCRAPE_PROVIDER_PAYMENT_REQUIRED
     // rather than as throttling.
@@ -531,11 +556,14 @@ export async function refreshPublicCreator(
       await prisma.publicCreator
         .update({
           where: { id: creator.id },
-          data: { lastScrapedAt: new Date() },
+          data: {
+            lastScrapedAt: new Date(),
+            scrapeError: PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR,
+          },
         })
         .catch((updateErr: unknown) => {
           console.warn(
-            `[PublicCreator Refresh] Failed to stamp lastScrapedAt on 402 for @${creator.username}:`,
+            `[PublicCreator Refresh] Failed to stamp lastScrapedAt/scrapeError on 402 for @${creator.username}:`,
             updateErr instanceof Error ? updateErr.message : String(updateErr),
           );
         });
