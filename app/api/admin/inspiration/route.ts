@@ -418,11 +418,21 @@ export async function POST(_req: NextRequest) {
   const settings = await getSiteSettings();
   const maxCreators = settings.inspirationMaxScrapePerRun;
 
-  // Pick the oldest-scraped creators first so each bulk run cycles through.
-  // Skip YouTube creators — the worker can't scrape them yet (codex-review-P1-v3).
+  // Pick the never-scraped-first, then oldest-scraped creators so each bulk
+  // run cycles through. Skip YouTube creators — the worker can't scrape them
+  // yet (codex-review-P1-v3).
+  //
+  // `ORDER BY "lastScrapedAt" ASC` in Postgres puts NULLs LAST, so the plain
+  // `{ lastScrapedAt: "asc" }` shape sorted never-scraped creators BEHIND
+  // every creator that had been scraped, including ones scraped seconds
+  // earlier. Once the `take` window filled with already-scraped rows, a
+  // never-scraped creator could never be reached by this endpoint — not
+  // "slow to get to", structurally unreachable. Same defect class as the
+  // worker rotation fixed in #1102 (worker/refresh-orchestrator-tick.ts) —
+  // that PR fixed the cron rotation but missed this admin-triggered path.
   const creators = await prisma.publicCreator.findMany({
     where: { platform: { not: "YOUTUBE" } },
-    orderBy: { lastScrapedAt: "asc" },
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: maxCreators,
     select: { id: true, username: true },
   });
