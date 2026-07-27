@@ -749,6 +749,16 @@ export async function GET(req: NextRequest) {
       trendingFormat: post.trendingFormatId
         ? (formatById.get(post.trendingFormatId) ?? null)
         : null,
+      // LAST, so it wins over the `...post` spread above. The fetch is an
+      // `include:` (the FULL row, no `select`), so every schema column rides
+      // the wire by default — and since this branch auto-mints on attach,
+      // `reviewPublicId` is now populated on ordinary rows instead of being
+      // null everywhere. This list is the most-requested post endpoint (every
+      // board load and poll), and it runs under View-as: without this strip an
+      // org leader viewing member M would be handed M's live approve-capable
+      // capability URLs. A client that needs a shareable link gets the derived,
+      // ACTIVE-only `reviewLink` from the post-detail GET — never a bare token.
+      ...REVIEW_LINK_RAW_COLUMNS,
     };
   });
 

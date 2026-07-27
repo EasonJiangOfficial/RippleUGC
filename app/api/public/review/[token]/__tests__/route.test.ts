@@ -503,4 +503,37 @@ describe("the token is never logged", () => {
       spy.mockRestore();
     }
   });
+
+  // ── THE 500 PATH ─────────────────────────────────────────────────────────
+  // The happy/refusal paths above never throw, so they never reach the shared
+  // JSON error boundary. A transient Prisma failure DOES: the boundary logs a
+  // `(params {...})` label built from the dynamic route params, and on these
+  // three routes that param IS the bearer credential. Every write route here
+  // is wrapped, so this is the one code path that could put ~290 steady-state
+  // live approve-capable tokens into runtime logs.
+  it.each([
+    ["approve", APPROVE],
+    ["deny", DENY],
+    ["feedback", FEEDBACK],
+  ])(
+    "keeps the token out of the 500 error log when %s throws mid-handler",
+    async (_name, route) => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.resolveReviewLink.mockRejectedValue(
+        new Error("Prisma: connection reset by peer"),
+      );
+
+      const res = await route(postReq(TOKEN, { feedback: "hi" }), params());
+
+      // The boundary still does its job — a JSON 500, never a bodyless one.
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "Internal server error" });
+      // ...and it does it without writing the credential to the log.
+      expect(errorSpy).toHaveBeenCalled();
+      for (const call of errorSpy.mock.calls) {
+        expect(JSON.stringify(call)).not.toContain(TOKEN);
+      }
+      errorSpy.mockRestore();
+    },
+  );
 });
