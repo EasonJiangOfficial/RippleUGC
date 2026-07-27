@@ -70,14 +70,21 @@ describe("dailyLimit", () => {
     expect(dailyLimit()).toBe(Math.floor((10000 / 30) * 0.9)); // 300
   });
 
-  it("falls back to 2,250 when neither env is set — the REAL 75k plan, NOT the 100k capacity placeholder", () => {
+  it("falls back to 7,500 when neither env is set — the REAL 250k plan, NOT the 100k capacity placeholder", () => {
     // lib/capacity/limits.ts ships a 100,000/month placeholder default;
-    // deriving from it would yield 3,000/day and overshoot the plan. The hard
-    // fallback tracks the real contracted plan (75,000/month → 2,250/day) so a
-    // runtime missing the env (the Railway scrape worker) doesn't false-alarm
-    // the CRITICAL budget-exhausted alert.
-    expect(dailyLimit()).toBe(2250);
+    // deriving from it would yield 3,000/day and UNDERSHOOT the plan. The hard
+    // fallback tracks the real contracted plan (250,000/month "Mega" → 7,500/
+    // day) so a runtime missing the env doesn't false-alarm the CRITICAL
+    // budget-exhausted alert.
+    //
+    // This is a regression pin, not a formality: while this constant still
+    // read 2,250 (the superseded 75k plan), a local maintenance run with no
+    // env var refused after ONE billed call and aborted the ref-placeholder
+    // orphan repair — with the real plan ~17% consumed. Update this number
+    // and the module constant together whenever the plan changes.
+    expect(dailyLimit()).toBe(7500);
     expect(dailyLimit()).not.toBe(3000);
+    expect(dailyLimit()).not.toBe(2250); // the stale 75k-plan value is gone
     expect(dailyLimit()).not.toBe(450); // the stale 15k-plan value is gone
   });
 
@@ -87,9 +94,9 @@ describe("dailyLimit", () => {
     expect(dailyLimit()).toBe(450);
   });
 
-  it("a zero/negative daily env is rejected (falls back to the hard 2,250)", () => {
+  it("a zero/negative daily env is rejected (falls back to the hard 7,500)", () => {
     process.env.RAPIDAPI_INSTAGRAM_LOOTER2_DAILY_LIMIT = "0";
-    expect(dailyLimit()).toBe(2250);
+    expect(dailyLimit()).toBe(7500);
   });
 });
 

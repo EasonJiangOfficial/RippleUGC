@@ -27,16 +27,25 @@
  *          floor(monthly / 30 × 0.9)
  *      The ×0.9 derate absorbs 31-day months and the inherent raciness of a
  *      check-then-increment gate (concurrent in-flight requests can slightly
- *      overshoot the check). 75,000/month → 2,250/day.
- *   3. Hard fallback 2,250 (= floor(75,000 / 30 × 0.9)). NOTE: we deliberately
+ *      overshoot the check). 250,000/month → 7,500/day.
+ *   3. Hard fallback 7,500 (= floor(250,000 / 30 × 0.9)). NOTE: we deliberately
  *      do NOT derive from lib/capacity/limits.ts' built-in 100,000 default —
  *      that figure is a placeholder ("CONFIRM real contracted value"), and
- *      deriving from it would yield a 3,000/day budget that overshoots the
+ *      deriving from it would yield a 3,000/day budget that UNDERSHOOTS the
  *      plan. The fallback must track the REAL contracted plan so a runtime
- *      that is missing the env var (e.g. the Railway scrape worker — Instagram
- *      scrapes run there, not on Vercel) computes the right budget instead of
- *      false-alarming the CRITICAL "budget exhausted" alert. The plan was
- *      upgraded 15,000 → 75,000/month (2026-06), hence 2,250.
+ *      that is missing the env var computes the right budget instead of
+ *      false-alarming the CRITICAL "budget exhausted" alert. Plan history:
+ *      15,000 → 75,000/month (2026-06) → 250,000/month ("Mega", $75.90/mo,
+ *      60 req/s, verified on the RapidAPI dashboard 2026-07-27).
+ *
+ *      This constant going stale is not hypothetical — it already bit. The
+ *      Railway services DO set RAPIDAPI_INSTAGRAM_LOOTER2_MONTHLY_LIMIT
+ *      (=250000), so production computed 7,500/day correctly and burned 3,988
+ *      calls on 2026-07-27 without tripping. But a LOCAL maintenance run
+ *      (`.env.local` has no such var) fell back to the then-stale 2,250 and
+ *      refused after a single call, aborting the ref-placeholder orphan
+ *      repair with "billed-call budget exhausted" while the real plan sat at
+ *      ~17% consumed. Whoever upgrades the plan next must move this number.
  *
  * Fail-open contract (mirrors lib/inspiration/asr-budget.ts): a Redis error
  * on the read side logs a warning and ALLOWS the request — this is a cost
@@ -52,9 +61,9 @@ export const LOOTER2_PROVIDER_ID = "rapidapi:instagram-looter2";
 /** Priority tier for a looter2 request — see module doc for the thresholds. */
 export type Looter2Tier = "interactive" | "bulk";
 
-/** floor(75,000 / 30 × 0.9) — the contracted plan's derated daily share.
+/** floor(250,000 / 30 × 0.9) — the contracted plan's derated daily share.
  *  Tracks the real plan so an env-less runtime doesn't false-alarm (see doc). */
-const HARD_FALLBACK_DAILY_LIMIT = 2250;
+const HARD_FALLBACK_DAILY_LIMIT = 7500;
 
 /** Bulk requests are blocked at this fraction of the daily limit. */
 const BULK_BLOCK_FRACTION = 0.8;
