@@ -47,6 +47,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-tabs-no-campaign",
     settleMs: 500,
   },
+  { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
 ];
 
 const VIEWPORTS = [

@@ -27,6 +27,10 @@ export default function HarnessIndex() {
       href: "/review/harness/inspiration-picker-tabs-no-campaign",
       label: "Inspiration picker — three-tab row (no campaign)",
     },
+    {
+      href: "/review/harness/lesson-finish-footer",
+      label: "Lesson Finish footer — gate, unlock, and write-failure states",
+    },
   ];
 
   return (

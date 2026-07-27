@@ -502,3 +502,57 @@ async function alertChallengeInfoDead(sampleTag: string): Promise<void> {
 // rows — ingestion that looks restored and is not. It is deliberately left
 // unwired; `fetchTagFeed` stays in looter2-discovery.ts as the un-wired helper
 // it has always been.
+//
+// ─── RE-CONFIRMED INDEPENDENTLY, 2026-07-26 ─────────────────────────────────
+//
+// The finding above was re-probed from scratch rather than taken on trust,
+// because everything below hangs off it. ONE call per endpoint, against the
+// production key. instagram-looter2 and tiktok-api23 are the ONLY two RapidAPI
+// hosts this repo references at all, so instagram-looter2 IS the Instagram
+// budget — there is no other subscribed host to fall back to.
+//
+//   GET /tag-feeds?query=skincare
+//     → HTTP 200, 164,720 bytes
+//     → hashtag block keys: edge_hashtag_to_media, edge_hashtag_to_top_posts,
+//       edge_hashtag_to_content_advisory. There is NO reels/clips edge.
+//     → recent: 32 nodes — GraphSidecar ×19, GraphImage ×13.
+//       `is_video === true` ×0. `video_view_count` present ×0.
+//       every node's `owner` object carries exactly one key: `id`.
+//     → top: 0 nodes.
+//
+// Identical to the earlier probe on a different tag: zero videos, zero view
+// counts, zero usernames. This surface returns PHOTOS, and TrendVideo is a video
+// corpus. (It is also the origin of the `ref:instagram:<numeric_id>` placeholder
+// creators another branch is repairing — `owner.id` with no username is all IG's
+// tag feed has ever given us.)
+//
+// The one remaining mechanically-viable route on this host was measured too, and
+// rejected on cost and on what it actually is:
+//
+//   GET /search?query=skincare&select=users
+//     → HTTP 200, 55 users, 55/55 carrying BOTH a lossless string `pk` and a
+//       `username`. Feeding those pks to the already-proven `/reels?id=` endpoint
+//       WOULD yield real reels with real handles and real play counts.
+//
+// It is still the wrong thing to ship:
+//   * It is not trend discovery. `/search?select=users` matches ACCOUNT NAMES,
+//     not content — "skincare" returns accounts called skincare-something. The
+//     TikTok replacement searches VIDEOS by keyword; this searches handles.
+//   * The spend does not fit. It costs 1 search + N reels calls per seed term,
+//     and `hashtagsForNiche` emits up to 4 seeds per niche on an HOURLY cron
+//     across 15 niches: ~1,080 looter2 calls/day at the most restrained setting
+//     (1 seed, 2 creators) and ~5,760 at 4 seeds × 3 creators. The looter2 daily
+//     budget is 2,250 with a bulk ceiling of 1,800 (lib/scrape/looter2-budget.ts),
+//     and that ceiling exists to protect INTERACTIVE creator refreshes. A trend
+//     lane cannot eat half-to-triple the whole account's daily budget.
+//
+// CONCLUSION: Instagram niche discovery cannot currently be restored, and the
+// honest deliverable is to say so rather than half-wire it. What would change
+// the answer: a different provider (an IG hashtag/Reels API returning video
+// nodes with owner usernames and play counts) — NOT a code change here, and NOT
+// yt-dlp or a scrape proxy (owner ruling, PR #78).
+//
+// The absence is not silent. worker/trend-ingest.ts's per-platform watchdog
+// (checkPlatformFreshness) is armed for INSTAGRAM and stays quiet only for as
+// long as the platform has never produced a metric sample; the day IG discovery
+// starts writing and then silently drops back to zero, it alerts.

@@ -24,6 +24,14 @@ import {
 export const IMPERSONATION_EXIT_PATH = "/api/community/impersonate/exit";
 
 /**
+ * Body `code` on the read-only wall's 403, so a client can tell a DELIBERATE
+ * preview refusal apart from a genuine write failure without string-matching the
+ * human message. Exported so the (Edge-safe) producer and any consumer share one
+ * literal — this module stays Edge-safe because the constant is a plain string.
+ */
+export const READ_ONLY_SESSION_CODE = "read_only_session";
+
+/**
  * Hard read-only boundary for the impersonation surface.
  *
  * If an impersonation cookie is present AND the request method is non-GET (and
@@ -73,8 +81,19 @@ export function assertNotImpersonatingMutation(
     return null;
   }
 
+  // The `code` is a MACHINE-READABLE tag for the same refusal the message
+  // already spells out — it grants nothing. The response is still a 403 with no
+  // payload, and the only client that can ever receive it is the one that sent
+  // the preview cookie in the first place, i.e. the leader/admin who started the
+  // preview and already knows they are in one. It exists so a UI can tell "the
+  // write was refused ON PURPOSE because you are previewing" apart from "the
+  // write failed", and stop reporting a designed refusal as a fault — see
+  // components/community/MemberCourseView.tsx.
   return NextResponse.json(
-    { error: "Read-only session: action blocked while viewing as a member" },
+    {
+      error: "Read-only session: action blocked while viewing as a member",
+      code: READ_ONLY_SESSION_CODE,
+    },
     { status: 403 },
   );
 }

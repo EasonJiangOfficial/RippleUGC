@@ -270,6 +270,26 @@ export const ALERT_CODES = {
   // a deferral, not a failure. `context` carries { lastIngestAt, ageHours,
   // thresholdHours, niches }.
   TREND_INGEST_STALLED: "TREND_INGEST_STALLED",
+  // Per-PLATFORM companion to TREND_INGEST_STALLED, entity-scoped to
+  // { entityType: "platform", entityId: <Platform> }.
+  //
+  // TREND_INGEST_STALLED measures max(TrendVideoMetric.capturedAt) across the
+  // WHOLE corpus, so one healthy platform hides every other one: with TikTok
+  // discovery restored in #1096 and writing hourly, an Instagram leg that
+  // silently returns zero forever reads as a perfectly fresh pipeline. Measured
+  // 2026-07-26 in production — TIKTOK last sample 0.7h old, INSTAGRAM 1,924
+  // TrendVideo rows and ZERO metric samples ever — and the global watchdog is
+  // green.
+  //
+  // Fires ONLY when the corpus overall is fresh (an all-platform stall is the
+  // global alert's job, not N duplicates of it) and ONLY for a platform that HAS
+  // produced samples before. A platform that has never ingested is not a silent
+  // regression — it is a documented, deliberate absence (Instagram discovery is
+  // unwired; see lib/scrape/hashtag-discovery.ts's bottom-of-file probe
+  // evidence) — and alerting on it every hour forever would be noise nobody can
+  // action. `context` carries { platform, lastIngestAt, ageHours,
+  // thresholdHours }.
+  TREND_INGEST_PLATFORM_STALLED: "TREND_INGEST_PLATFORM_STALLED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",

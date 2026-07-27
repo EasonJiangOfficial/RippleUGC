@@ -21,7 +21,7 @@
  * play (video and/or pdf, each signed independently), /progress (playhead
  * pings), and /finish (the explicit completion action).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
 
@@ -286,14 +286,48 @@ type MediaState = "idle" | "loading" | "ready" | "error";
  * read the same to the member:
  *   - "transient" — no answer at all (offline, DNS, aborted) or a 5xx. Worth
  *     another go, and only worth mentioning once it persists.
- *   - "blocked"   — a 403. Something is refusing the write outright, so progress
- *     genuinely CANNOT be recorded in this session. Retrying is pointless, and
- *     telling the member to keep watching would be a lie.
+ *   - "preview"   — a 403 carrying `code: "read_only_session"`, i.e. the
+ *     middleware's read-only wall (View as / Preview as a role / Student view).
+ *     A DELIBERATE refusal for a viewer who is not the member: nothing is wrong
+ *     with the lesson, and nothing the viewer does can change it inside the
+ *     preview.
+ *   - "blocked"   — any other 403. Something is refusing the write outright, so
+ *     progress genuinely CANNOT be recorded in this session. Retrying is
+ *     pointless, and telling the member to keep watching would be a lie.
  *   - "rejected"  — any other 4xx: a real client/server disagreement. Also not
  *     retryable, also not something more watching can fix.
+ *
+ * ONLY "transient" is retryable. That distinction is the whole reason this is an
+ * enum rather than a boolean: offering a member a "Try again" button on a 403 —
+ * which will answer identically forever — is the dead-end this file already
+ * fixed once for the gate copy, re-created as a button.
  */
-type PingOutcome = "ok" | "transient" | "blocked" | "rejected";
+type PingOutcome = "ok" | "transient" | "preview" | "blocked" | "rejected";
 type PingFailure = Exclude<PingOutcome, "ok">;
+
+/** The one failure a manual retry can actually resolve. */
+function isRetryable(failure: PingFailure): boolean {
+  return failure === "transient";
+}
+
+/**
+ * The colour a ping state is spoken in.
+ *
+ * amber-700 rather than the more obvious amber-600 for the warning tone: this is
+ * 12px text, and amber-600 on the light card lands at ~3.2:1, under the 4.5:1
+ * WCAG AA floor for body text. amber-700 is ~5:1. Dark mode keeps amber-400
+ * (~11:1 on the dark card).
+ *
+ * "preview" is deliberately NOT amber. It is the one state that is not a fault —
+ * a leader or admin previewing the course is being refused on purpose — and
+ * painting a working-as-designed message in warning colours sends the only
+ * person who ever sees it hunting a bug that does not exist.
+ */
+function pingToneClass(failure: PingFailure | null): string {
+  return failure === "preview"
+    ? "text-themed-muted"
+    : "text-amber-700 dark:text-amber-400";
+}
 
 /**
  * What the member is told when pings are failing.
@@ -308,10 +342,32 @@ type PingFailure = Exclude<PingOutcome, "ok">;
 const PING_ERROR_COPY: Record<PingFailure, string> = {
   transient:
     "We can’t reach the server to save your progress. Check your connection — Finish stays locked until it saves.",
+  // Not an error, and deliberately not phrased as one: the ONLY people who ever
+  // see this are a leader/admin previewing the course as a student, and their
+  // writes are refused on purpose. Saying "something went wrong" would send them
+  // hunting a bug that is not there — this is the one failure state that is
+  // working exactly as designed.
+  preview:
+    "You’re previewing this lesson, so watch progress isn’t recorded and Finish stays locked. Members see it unlock normally.",
   blocked:
     "Your progress isn’t being saved in this session, so Finish can’t unlock here. Try reloading the page.",
   rejected: "We couldn’t save your progress on this lesson. Reload the page and try again.",
 };
+
+/**
+ * Shown after a manual retry that the SERVER ACCEPTED and which still did not
+ * open the gate.
+ *
+ * This state is real and is not a bug: `maxPositionSec` may only advance as fast
+ * as the server's own clock allows (lib/community/courses.ts `allowedMaxPosition`),
+ * so playback that happened while pings were failing was never banked and cannot
+ * be claimed retroactively by one catch-up ping. Reverting to "Watch to the end
+ * of the video to unlock Finish." here would be the same lie this component
+ * already removed elsewhere — the member DID watch to the end. Name the real
+ * cause and give the one instruction that works.
+ */
+const RETRY_SAVED_STILL_LOCKED_COPY =
+  "Saved — but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
 
 /**
  * The ANCHOR ping's retry budget: at most this many requests, never closer
@@ -349,6 +405,20 @@ const ANCHOR_RETRY_GAP_SEC = 2;
 const PING_TIMEOUT_MS = 10_000;
 
 /**
+ * The result of one ping, as the UI needs it.
+ *
+ * `canFinish` is the server's gate verdict echoed back by an ACCEPTED ping, and
+ * `null` whenever there is no verdict to report (the ping failed, or a 2xx body
+ * that would not parse). Callers must distinguish `false` from `null`: "the
+ * server says not yet" and "the server never answered" lead to completely
+ * different copy.
+ */
+interface PingResult {
+  outcome: PingOutcome;
+  canFinish: boolean | null;
+}
+
+/**
  * POST one playhead ping and CLASSIFY the result. Pure transport — it holds no
  * component state, so the caller decides what the outcome means for the UI.
  */
@@ -372,7 +442,18 @@ async function deliverPing(
     clearTimeout(timer);
   }
   if (!res.ok) {
-    if (res.status === 403) return { outcome: "blocked" };
+    if (res.status === 403) {
+      // Separate the read-only PREVIEW wall from every other 403. The wall is
+      // lib/community/mutation-guard.ts, which 403s every non-GET /api/ request
+      // while a View-as / Preview-as-a-role / Student-view cookie is present and
+      // tags the body `code: "read_only_session"`. Reading that code does not
+      // widen the boundary by one byte — the request is still refused, and the
+      // only client that can ever receive the response is the one that sent the
+      // cookie. It just lets the UI stop calling a designed refusal a failure.
+      const body = await res.json().catch(() => undefined);
+      const code = (body as { code?: unknown } | undefined)?.code;
+      return { outcome: code === "read_only_session" ? "preview" : "blocked" };
+    }
     return { outcome: res.status >= 500 ? "transient" : "rejected" };
   }
   // A 2xx whose body will not parse still RECORDED the playhead; only the echoed
@@ -410,6 +491,18 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   // everything is landing (and reset the moment one does).
   const [pingError, setPingError] = useState<PingFailure | null>(null);
   const transientRun = useRef(0);
+  // A manual retry is in flight (its own flag — `finishing` is a different
+  // request and must not disable this button, or vice versa).
+  const [retrying, setRetrying] = useState(false);
+  // A manual retry the server ACCEPTED that still left the gate shut. Held
+  // separately from `pingError` because it is not a failure: the write landed.
+  const [savedStillLocked, setSavedStillLocked] = useState(false);
+  // The playhead of the most recent ping that did NOT land — exactly what the
+  // "Try again" button re-sends. Re-sending the failed request (rather than the
+  // live playhead) is what makes the button honest after `onEnded`: the position
+  // that failed to save IS the end of the video, and it stays that way however
+  // the member pokes at the player afterwards.
+  const pendingPosition = useRef<number | null>(null);
 
   // The playhead at which a ping was last DISPATCHED. See onTimeUpdate: this is
   // a rate limiter, not a record of what the server holds, and it advances on
@@ -497,16 +590,23 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   // is exactly how a member ends up staring at "Watch to the end of the video to
   // unlock Finish." on a lesson they just watched end to end.
   const reportProgress = useCallback(
-    async (positionSec: number, opts: { final?: boolean } = {}): Promise<PingOutcome> => {
+    async (positionSec: number, opts: { final?: boolean } = {}): Promise<PingResult> => {
       const { outcome, data } = await deliverPing(lesson.id, positionSec);
 
       if (outcome === "ok") {
-        if (typeof data?.canFinish === "boolean") setCanFinish(data.canFinish);
+        const gate = typeof data?.canFinish === "boolean" ? data.canFinish : null;
+        if (gate !== null) setCanFinish(gate);
         if (typeof data?.finished === "boolean") setFinished(data.finished);
         transientRun.current = 0;
+        pendingPosition.current = null;
         setPingError(null);
-        return outcome;
+        return { outcome, canFinish: gate };
       }
+
+      // Whatever failed, remember WHAT it was trying to say so a retry can say it
+      // again. Set for every failure kind, not just the retryable one — the
+      // button's availability is decided by `isRetryable`, in one place.
+      pendingPosition.current = positionSec;
 
       if (outcome === "transient") {
         transientRun.current += 1;
@@ -518,16 +618,49 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         // quiet would leave the member waiting on an unlock that is never
         // coming.
         if (opts.final || transientRun.current >= 2) setPingError("transient");
-        return outcome;
+        return { outcome, canFinish: null };
       }
 
-      // Blocked or rejected: the server made a DECISION, it did not have an
-      // accident. Say so immediately and stop implying that watching more helps.
+      // Preview, blocked or rejected: the server made a DECISION, it did not have
+      // an accident. Say so immediately and stop implying that watching more helps.
       setPingError(outcome);
-      return outcome;
+      return { outcome, canFinish: null };
     },
     [lesson.id],
   );
+
+  /**
+   * The way out of a failed final ping.
+   *
+   * Re-sends the ping that did not land. This is the ONLY in-page recourse a
+   * member has once `onEnded` has fired: playback is over, so no further
+   * `onTimeUpdate` ping is coming, and the gate cannot move without one. Before
+   * this the member's only options were to reload (which resumes at a stale
+   * position and re-watch from there) or to give up on the lesson.
+   *
+   * Offered ONLY for "transient" (see `isRetryable`). A 403/4xx answers
+   * identically every time, so a button on those states would be a control that
+   * cannot work — the exact defect class this repo fixed in task #47.
+   *
+   * A retry the server ACCEPTS may still leave Finish locked, because
+   * `allowedMaxPosition` will not credit watch time that was never reported. That
+   * is a distinct, honest state (`savedStillLocked`) rather than a silent revert
+   * to the "watch to the end" copy the member has already satisfied.
+   */
+  async function retryPing() {
+    const position = pendingPosition.current;
+    if (position === null || retrying) return;
+    setRetrying(true);
+    setSavedStillLocked(false);
+    try {
+      // `final: true` — a manual retry is the member explicitly asking; a silent
+      // second failure would be worse than the first.
+      const { outcome, canFinish: gate } = await reportProgress(position, { final: true });
+      if (outcome === "ok" && gate === false) setSavedStillLocked(true);
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   async function finish() {
     // Single guarded submit path. `disabled={finishing}` covers the ordinary
@@ -659,7 +792,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                   anchorLastTrySec.current = t;
                   anchorInFlight.current = true;
                   lastSent.current = t;
-                  void reportProgress(t).then((outcome) => {
+                  void reportProgress(t).then(({ outcome }) => {
                     anchorInFlight.current = false;
                     // Latch on success — or on a verdict that retrying cannot
                     // change. A 403 or a 400 will fail identically every time,
@@ -681,6 +814,16 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 // later carries strictly more progress at no extra cost. The
                 // anchor above is the one exception, because it is the only ping
                 // whose TIMING is load-bearing: it starts the server's clock.
+                //
+                // A backwards jump re-arms the interval, for the same reason the
+                // anchor's does: playhead time can move backwards. Without it, a
+                // member who replays a finished lesson (the recourse the footer
+                // offers when a retry banked less than the full video) sends NO
+                // pings at all until the playhead climbs back past the old
+                // dispatch point + 15 — which, on a replay, it never does. The
+                // throttle is still 15 playhead-seconds between dispatches, so
+                // this cannot become a request storm.
+                if (t < lastSent.current) lastSent.current = t;
                 if (t - lastSent.current >= 15) {
                   lastSent.current = t;
                   void reportProgress(t);
@@ -808,57 +951,129 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         </div>
       )}
 
-      {/* Finish — ABSENT until canFinish is true (D2: gated on the video
-          reaching its end whenever the lesson has one at all; a PDF/text-only
-          lesson is finishable immediately). Reads the server's canFinish;
-          never reimplements the gate client-side.
-
-          Sticky so the unlock is perceptible from where the member is standing
-          when the video ends, rather than ~2000px below it. `aria-live` makes
-          the same transition perceptible to a screen reader, and the button is
-          focused on the false→true edge (see the effect above). */}
       {!finished && (
-        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 mt-5 rounded-none border-x-0 border-b-0 border-t border-themed surface-card px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6">
-          <div role="status" aria-live="polite">
-            {canFinish ? (
-              <button
-                ref={finishRef}
-                onClick={() => void finish()}
-                disabled={finishing}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
-              >
-                {finishing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4" />
-                )}
-                {finishing ? "Finishing…" : "Finish"}
-              </button>
-            ) : pingError ? (
-              // The gate copy is FALSE while pings are failing: `canFinish` only
-              // ever changes in a ping response, so no amount of further
-              // watching can unlock anything until one lands. Say what is
-              // actually wrong instead.
-              //
-              // amber-700 rather than the more obvious amber-600: this is 12px
-              // text, and amber-600 on the light card lands at ~3.2:1, under the
-              // 4.5:1 WCAG AA floor for body text. amber-700 is ~5:1. Dark mode
-              // keeps amber-400 (~11:1 on the dark card).
-              <p className="text-xs text-amber-700 dark:text-amber-400">
-                {PING_ERROR_COPY[pingError]}
-              </p>
+        <LessonFinishFooter
+          canFinish={canFinish}
+          finishing={finishing}
+          finishError={finishError}
+          finishRef={finishRef}
+          onFinish={() => void finish()}
+          pingError={pingError}
+          savedStillLocked={savedStillLocked}
+          retrying={retrying}
+          canRetry={pendingPosition.current !== null}
+          onRetry={() => void retryPing()}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The sticky Finish footer — the ONE place a member is told where they stand on
+ * a lesson, and the only control that completes one.
+ *
+ * ABSENT until `canFinish` is true (D2: gated on the video reaching its end
+ * whenever the lesson has one at all; a PDF/text-only lesson is finishable
+ * immediately). Reads the server's `canFinish`; never reimplements the gate
+ * client-side.
+ *
+ * Sticky so the unlock is perceptible from where the member is standing when the
+ * video ends, rather than ~2000px below it. `aria-live` makes the same
+ * transition perceptible to a screen reader, and the button is focused on the
+ * false→true edge (see LessonPlayer's effect).
+ *
+ * Exported and fully props-driven so the visual harness
+ * (app/review/harness/lesson-finish-footer) renders the REAL component in every
+ * state rather than a copy that silently drifts from it — see e2e/visual/README.
+ */
+export function LessonFinishFooter({
+  canFinish,
+  finishing,
+  finishError,
+  finishRef,
+  onFinish,
+  pingError,
+  savedStillLocked,
+  retrying,
+  canRetry,
+  onRetry,
+}: {
+  canFinish: boolean;
+  finishing: boolean;
+  finishError: string | null;
+  finishRef?: Ref<HTMLButtonElement>;
+  onFinish: () => void;
+  pingError: PingFailure | null;
+  savedStillLocked: boolean;
+  retrying: boolean;
+  /** Is there a failed ping to re-send at all? False before anything has failed. */
+  canRetry: boolean;
+  onRetry: () => void;
+}) {
+  // The retry affordance appears ONLY where it can actually work: there has to be
+  // a re-sendable failed ping, and the failure has to be the kind a second
+  // attempt can resolve. A 403 or a 400 answers identically every time, so a
+  // button there would be theatre. `savedStillLocked` gets no button either — the
+  // ping it would re-send has already been accepted, and the thing that is
+  // missing is watch time, which only playback can supply. The copy says exactly
+  // that instead.
+  const showRetry = canRetry && pingError !== null && isRetryable(pingError);
+
+  return (
+    <div className="sticky bottom-0 z-10 -mx-4 -mb-4 mt-5 rounded-none border-x-0 border-b-0 border-t border-themed surface-card px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6">
+      <div role="status" aria-live="polite">
+        {canFinish ? (
+          <button
+            ref={finishRef}
+            onClick={onFinish}
+            disabled={finishing}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
+          >
+            {finishing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <p className="text-xs text-themed-muted">
-                Watch to the end of the video to unlock Finish.
-              </p>
+              <CheckCircle2 className="h-4 w-4" />
+            )}
+            {finishing ? "Finishing…" : "Finish"}
+          </button>
+        ) : pingError || savedStillLocked ? (
+          // The gate copy is FALSE in both of these: `canFinish` only ever changes
+          // in a ping response, so no amount of further watching unlocks anything
+          // until one lands — and once one HAS landed and still said no, the
+          // member has already done the watching the gate copy asks for. Say what
+          // is actually wrong instead, and offer the way out when there is one.
+          //
+          //
+          // Below `sm` the button drops UNDER the copy instead of squeezing it:
+          // at 390px a side-by-side layout leaves the message ~200px wide and
+          // four lines tall, which is the state a member reads when they are
+          // already frustrated.
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+            <p className={`min-w-0 text-xs sm:flex-1 ${pingToneClass(pingError)}`}>
+              {pingError ? PING_ERROR_COPY[pingError] : RETRY_SAVED_STILL_LOCKED_COPY}
+            </p>
+            {showRetry && (
+              <button
+                onClick={onRetry}
+                disabled={retrying}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed hover:surface-secondary disabled:opacity-60"
+              >
+                {retrying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {retrying ? "Saving…" : "Try again"}
+              </button>
             )}
           </div>
-          {finishError && (
-            <p role="alert" className="mt-2 text-xs text-red-500">
-              {finishError}
-            </p>
-          )}
-        </div>
+        ) : (
+          <p className="text-xs text-themed-muted">
+            Watch to the end of the video to unlock Finish.
+          </p>
+        )}
+      </div>
+      {finishError && (
+        <p role="alert" className="mt-2 text-xs text-red-500">
+          {finishError}
+        </p>
       )}
     </div>
   );
