@@ -176,6 +176,37 @@ describe("runBackfill — PublicCreatorVideo", () => {
     expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
   });
 
+  it("scrape-402 fix: leaves the row UNTOUCHED (never DELETED) when TikTok's scrape throws its 'All strategies failed' envelope over a 402", async () => {
+    // This is the EXACT message shape scrapeTikTokInspiration
+    // (lib/scrape/tiktok-inspiration.ts) throws when its sole strategy
+    // (tiktok-api23) hits HTTP 402 — a healthy creator's account, our
+    // RapidAPI plan is the problem. Before the fix, this matched the generic
+    // "Could not scrape @/All strategies failed" permanent-failure pattern
+    // and destroyed the row's enrichability forever.
+    const row = pcv({
+      creator: { id: "c-tt", username: "healthycreator", platform: "TIKTOK" },
+    });
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([row] as never);
+    const ttScraper = vi
+      .fn()
+      .mockRejectedValue(
+        new Error(
+          "Could not scrape @healthycreator. All strategies failed: api23: HTTP 402 (payment required)",
+        ),
+      );
+
+    const summary = await runBackfill({
+      scrapers: { tiktok: ttScraper },
+      logger: SILENT_LOGGER,
+      sleep: NO_SLEEP,
+    });
+
+    expect(summary.fixed).toBe(0);
+    expect(summary.markedUnEnrichable).toBe(0);
+    expect(summary.errors).toBe(1);
+    expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
+  });
+
   it("treats a row not in the feed as deleted-or-private", async () => {
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([pcv()] as never);
     // Scraper returns a feed that doesn't include ig-vid-1 — the post
@@ -435,5 +466,52 @@ describe("isPermanentScrapeError", () => {
     expect(isPermanentScrapeError(new Error("status 500"))).toBe(false);
     expect(isPermanentScrapeError(new Error("ECONNRESET"))).toBe(false);
     expect(isPermanentScrapeError(new Error("timeout"))).toBe(false);
+  });
+
+  // scrape-402 fix: a BILLING/QUOTA failure must never be classified
+  // permanent, even when it arrives wrapped in the generic "Could not scrape
+  // @... All strategies failed" envelope that DOES otherwise mean "the
+  // account/post is gone". scrapeTikTokInspiration
+  // (lib/scrape/tiktok-inspiration.ts) has exactly one strategy, so a 402 (or
+  // a budget-exhausted gate) from that strategy is folded into that exact
+  // envelope — without this guard, a billing outage gets misclassified as
+  // "post-deleted-or-private" and destroys real data for a healthy creator.
+  describe("billing/quota exclusion (scrape-402 fix)", () => {
+    it("does NOT treat a TikTok 402 folded into 'All strategies failed' as permanent", () => {
+      const err = new Error(
+        "Could not scrape @healthycreator. All strategies failed: api23: HTTP 402 (payment required)",
+      );
+      expect(isPermanentScrapeError(err)).toBe(false);
+    });
+
+    it("does NOT treat an Instagram Looter2PaymentRequiredError-shaped message as permanent", () => {
+      const err = new Error(
+        "Looter2 /user-feeds payment required (HTTP 402) — the RapidAPI plan is exhausted or unpaid; retrying cannot help: quota exceeded",
+      );
+      expect(isPermanentScrapeError(err)).toBe(false);
+    });
+
+    it("does NOT treat a tiktok-api23 daily-budget-exhausted message (folded into the same envelope) as permanent", () => {
+      const err = new Error(
+        "Could not scrape @healthycreator. All strategies failed: api23: budget exhausted",
+      );
+      expect(isPermanentScrapeError(err)).toBe(false);
+    });
+
+    it("a bare typed statusCode=402 (no message text) is still recognized structurally", () => {
+      class FakePaymentRequiredError extends Error {
+        readonly statusCode = 402;
+      }
+      expect(isPermanentScrapeError(new FakePaymentRequiredError("x"))).toBe(
+        false,
+      );
+    });
+
+    it("a genuinely gone account WITHOUT any billing signal is still classified permanent (regression guard)", () => {
+      const err = new Error(
+        "Could not scrape @actuallygone. All strategies failed: api23: user does not exist",
+      );
+      expect(isPermanentScrapeError(err)).toBe(true);
+    });
   });
 });

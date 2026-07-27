@@ -165,7 +165,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 47 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 46 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -184,7 +184,13 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // previously nothing in the repo ever triggered it, so
     // thumbnailDeadConfirmedCount never advanced and no row was ever marked
     // dead.
-    expect(cronLineIdxs.length).toBe(47);
+    // 47 -> 46: the refresh-orchestrator lane split replaced THREE hourly
+    // crons that all delegated to the same combined tick (the unified
+    // orchestrator plus the legacy inspiration-refresh and auto-refresh-views
+    // wrappers) with TWO independent lane crons — one for the stray
+    // inspiration rotation, one for the all-user view sync. Net -1. See
+    // worker/refresh-orchestrator-tick.ts.
+    expect(cronLineIdxs.length).toBe(46);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

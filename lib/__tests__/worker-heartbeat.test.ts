@@ -122,6 +122,65 @@ describe("readAllHeartbeats — va-trend-alerts staleness threshold (health-swee
   });
 });
 
+describe("readAllHeartbeats — refresh-lane thresholds after the lane split", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-07-26T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function staleness(
+    service: ServiceHeartbeat["service"],
+    ageMs: number,
+  ): Promise<boolean> {
+    const lastRunAt = new Date(Date.now() - ageMs).toISOString();
+    mockHgetall.mockResolvedValue({
+      [service]: JSON.stringify(hb({ service, lastRunAt })),
+    });
+    const { services } = await readAllHeartbeats();
+    return services[service].stale;
+  }
+
+  const HOUR = 60 * 60 * 1000;
+
+  it("refresh-orchestrator is stale within HOURS, not a day — it is stamped every hourly tick now", async () => {
+    // The umbrella heartbeat used to move once per UTC DAY, so 25h was the
+    // only workable threshold — and it meant a dead enrich worker went
+    // unnoticed for a day. It is now stamped on EVERY hourly tick INCLUDING
+    // skips, precisely so a stale one means "the cron is not firing"; a 25h
+    // threshold would leave that observability win unrealized in the alerting
+    // path (lib/alerts/heartbeat-staleness.ts).
+    expect(await staleness("refresh-orchestrator", 2 * HOUR)).toBe(false);
+    expect(await staleness("refresh-orchestrator", 3 * HOUR)).toBe(false);
+    expect(await staleness("refresh-orchestrator", 4 * HOUR)).toBe(true);
+    // The regression guard: a 25h threshold would call this FRESH.
+    expect(await staleness("refresh-orchestrator", 24 * HOUR)).toBe(true);
+  });
+
+  it("auto-refresh-views tolerates a fast day followed by a long one", async () => {
+    // The heartbeat is written at the END of the run, and the run is now
+    // budgeted per eligible user up to a 4h ceiling (+15m lock slack). So two
+    // consecutive lastRunAt values can legitimately sit 24h + (today's
+    // duration − yesterday's) apart. Under a 25h threshold the first fast-day
+    // → long-day transition fires a false CRITICAL.
+    expect(await staleness("auto-refresh-views", 28 * HOUR)).toBe(false);
+    expect(await staleness("auto-refresh-views", 30 * HOUR)).toBe(false);
+    // A genuine outage still alerts.
+    expect(await staleness("auto-refresh-views", 31 * HOUR)).toBe(true);
+  });
+
+  it("inspiration-scraper keeps a 3h margin over its once-daily cadence", async () => {
+    // Same once/24h + cross-replica-lock shape as va-trend-alerts, whose 1h
+    // margin produced 92 false CRITICALs.
+    expect(await staleness("inspiration-scraper", 26 * HOUR)).toBe(false);
+    expect(await staleness("inspiration-scraper", 27 * HOUR)).toBe(false);
+    expect(await staleness("inspiration-scraper", 28 * HOUR)).toBe(true);
+  });
+});
+
 describe("shouldWriteIdleHeartbeat — main-loop idle-alive throttle (health-sweep finding 4)", () => {
   it("writes on the very first tick (lastWriteAt = 0, i.e. never written)", () => {
     expect(shouldWriteIdleHeartbeat(0, Date.now())).toBe(true);
