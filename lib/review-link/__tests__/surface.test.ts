@@ -32,10 +32,8 @@ const TOKEN = "a".repeat(32);
 function post(over: Partial<Parameters<typeof buildReviewLinkSurface>[0]> = {}) {
   return {
     videoId: "vid_1",
-    campaign: { brandId: "brand_1" },
     autoFeedbackOverride: null,
-    creatorAutoFeedbackEnabled: true,
-    brandAutoFeedbackEnabled: true,
+    ownerLinksDisabled: false,
     reviewPublicId: TOKEN,
     reviewLinkExpiresAt: new Date("2026-07-30T12:00:00.000Z"),
     reviewLinkRevokedAt: null,
@@ -150,62 +148,90 @@ describe("buildReviewLinkSurface — a URL exists ONLY for ACTIVE", () => {
   });
 });
 
+/**
+ * REWRITTEN 2026-07-26. This block used to assert seven eligibility cases, four
+ * of which tested the two-party auto-feedback gate and the brand-campaign
+ * requirement. Those conditions were removed by owner ruling; the cases that
+ * tested them are rewritten to pin the OPPOSITE behaviour so the removal cannot
+ * silently regress, and the three that survive (no video, per-post narrowing,
+ * ineligibility beating a live token) are kept intact.
+ */
 describe("buildReviewLinkSurface — eligibility (null = render nothing)", () => {
   it("returns null when the post has NO VIDEO in Ripple", () => {
-    // `videoId` is the single column both a direct upload and every Drive
-    // path write, so this one check covers both sources.
+    // SURVIVES. `videoId` is the single column both a direct upload and every
+    // Drive path write, so this one check covers all seven attach sources — and
+    // it is now the mint trigger as well as the eligibility test.
     expect(buildReviewLinkSurface(post({ videoId: null }), NOW)).toBeNull();
   });
 
-  it("returns null for a creator-only campaign (no brand to review for)", () => {
-    expect(
-      buildReviewLinkSurface(post({ campaign: { brandId: null } }), NOW),
-    ).toBeNull();
-    expect(buildReviewLinkSurface(post({ campaign: null }), NOW)).toBeNull();
+  it("RENDERS for a creator-only row with no brand campaign (was: null)", () => {
+    // WAS "returns null for a creator-only campaign". Inverted by the owner's
+    // "all Ripple rows" ruling — 1,776 own-campaign rows and 159 campaign-less
+    // rows now get a link. The campaign is not consulted at all any more, so
+    // passing one is meaningless; the surface depends only on the video.
+    const s = buildReviewLinkSurface(post(), NOW);
+    expect(s).not.toBeNull();
+    expect(s!.state).toBe("ACTIVE");
   });
 
-  it("returns null when the CREATOR has auto feedback off", () => {
-    expect(
-      buildReviewLinkSurface(post({ creatorAutoFeedbackEnabled: false }), NOW),
-    ).toBeNull();
-  });
-
-  it("returns null when the BRAND has auto feedback off", () => {
-    expect(
-      buildReviewLinkSurface(post({ brandAutoFeedbackEnabled: false }), NOW),
-    ).toBeNull();
+  it("RENDERS with BOTH parties' auto-feedback flags off (was: null)", () => {
+    // WAS two separate cases ("CREATOR has auto feedback off" / "BRAND has auto
+    // feedback off"). This is THE point of the change: those flags are false on
+    // all 151 users and all 5 brands, and no UI ever wrote them, which is why
+    // the feature was inert. Passing them explicitly proves they are ignored.
+    const withDeadFlags = post({
+      ...({
+        creatorAutoFeedbackEnabled: false,
+        brandAutoFeedbackEnabled: false,
+      } as object),
+    });
+    const s = buildReviewLinkSurface(withDeadFlags, NOW);
+    expect(s).not.toBeNull();
+    expect(s!.state).toBe("ACTIVE");
   });
 
   it("a per-post override of false NARROWS an otherwise-eligible post to null", () => {
+    // SURVIVES verbatim. `autoFeedbackOverride` is now the per-post kill
+    // switch; the narrowing behaviour it had is exactly what is wanted.
     expect(
       buildReviewLinkSurface(post({ autoFeedbackOverride: false }), NOW),
     ).toBeNull();
   });
 
-  it("a per-post override of true CANNOT widen a party's standing off", () => {
-    // The override may only narrow. If this ever returns a surface, the
-    // creator's veto has become decorative.
+  it("the account-wide kill switch NARROWS to null", () => {
     expect(
-      buildReviewLinkSurface(
-        post({ autoFeedbackOverride: true, creatorAutoFeedbackEnabled: false }),
-        NOW,
-      ),
+      buildReviewLinkSurface(post({ ownerLinksDisabled: true }), NOW),
     ).toBeNull();
+  });
+
+  it("a per-post override of true CANNOT widen the account-wide kill switch", () => {
+    // WAS "cannot widen a party's standing off". The property is identical —
+    // a row-level flag must never reverse an account-level "no" — retargeted to
+    // the switch that now exists.
     expect(
       buildReviewLinkSurface(
-        post({ autoFeedbackOverride: true, brandAutoFeedbackEnabled: false }),
+        post({ autoFeedbackOverride: true, ownerLinksDisabled: true }),
         NOW,
       ),
     ).toBeNull();
   });
 
   it("ineligibility beats an existing live token", () => {
-    // Turning a party off must hide a link that was minted while both were on.
-    const s = buildReviewLinkSurface(
-      post({ brandAutoFeedbackEnabled: false, reviewPublicId: TOKEN }),
-      NOW,
-    );
-    expect(s).toBeNull();
+    // SURVIVES. Throwing a kill switch must hide a link minted while it was
+    // off — the surface and the public resolver must agree that the URL is
+    // dead, and neither may fall back to "well, there IS a token".
+    expect(
+      buildReviewLinkSurface(
+        post({ ownerLinksDisabled: true, reviewPublicId: TOKEN }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      buildReviewLinkSurface(
+        post({ videoId: null, reviewPublicId: TOKEN }),
+        NOW,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -222,6 +248,7 @@ describe("REVIEW_LINK_RAW_COLUMNS", () => {
       reviewLinkCreatedAt: NOW,
       reviewLinkExpiresAt: NOW,
       reviewLinkRevokedAt: NOW,
+      reviewLinkVideoId: "vid_1",
     };
     const serialized = JSON.parse(
       JSON.stringify({ ...rawRow, ...REVIEW_LINK_RAW_COLUMNS }),

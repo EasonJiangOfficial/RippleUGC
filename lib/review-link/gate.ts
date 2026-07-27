@@ -2,108 +2,116 @@
  * THE gate for the anonymous public review link.
  *
  * Every surface that mints, serves, or acts on a link funnels through
- * `publicReviewLinkAllowed` — the mint endpoint, the public GET, the approve
- * POST, and the feedback POST. That is the point: the question "may this post
- * have a public link?" is answered in exactly ONE place, so it cannot drift
- * between the endpoint that creates the URL and the endpoints that honour it.
+ * `publicReviewLinkAllowed` — the auto-mint on video attach, the manual mint
+ * endpoint, the public GET, approve, deny, and feedback. That is the point: the
+ * question "may this post have a public link?" is answered in exactly ONE
+ * place, so it cannot drift between the code that creates a URL and the code
+ * that honours it.
  *
  * ────────────────────────────────────────────────────────────────────────────
- * RELATIONSHIP TO THE EXISTING "AUTO FEEDBACK" GATE — two DIFFERENT questions.
+ * WHAT CHANGED ON 2026-07-26, AND WHY — READ THIS BEFORE ADDING A CONDITION.
  *
- * `postNeedsApproval` (lib/approval/gate.ts) answers "must this post be HELD
- * for pre-publish brand approval at all?" from the campaign's configuration
- * (`isBrandSponsoredCampaign` AND `requireApproval` AND `approvalMode !==
- * "NONE"`). That is a BRAND-side, PER-CAMPAIGN, transport-selection decision.
+ * This gate used to require a TWO-PARTY opt-in: `User.autoFeedbackEnabled` true
+ * on BOTH the creator and the brand, plus `campaign.brandId != null`. It
+ * defaulted to false on both sides and no UI or API ever wrote it, so the
+ * result was measurable and total: 0 of 3,985 posts ever minted a link.
  *
- * This module answers a different question: "may an ANONYMOUS LINK HOLDER
- * decide this post?" That is a per-PARTY consent decision, and the creator is
- * a party to it in a way they are not to the campaign's transport config.
+ * Owner ruling (verbatim):
+ *   "There shouldn't be auto feedback. The link itself should be just on all
+ *    posts, on all Ripple rows If a Creator has a video attached to the row"
  *
- * The two compose as UPSTREAM -> DOWNSTREAM, not as substitutes, and this
- * module deliberately does NOT re-check `approvalMode` / `requireApproval`:
- *   - `postNeedsApproval` is what puts a post into PENDING_APPROVAL,
- *   - and acting on the link requires the post to BE in PENDING_APPROVAL
- *     (enforced in `applyReviewLinkDecision`, and again by the atomic claim
- *     inside `handleApprovalDecision`).
- * So the upstream condition is already materialized in the post's STATUS.
- * Re-testing `approvalMode !== "NONE"` here would be a redundant second copy
- * of a rule that lives in exactly one place today — and duplicating it is how
- * the two drift.
+ * So the consent gate is GONE. Three specific conditions were removed, and
+ * each one's disappearance is a deliberate decision, not an oversight:
  *
- * CONSEQUENCE WORTH KNOWING (reported, not hidden): because acting requires
- * PENDING_APPROVAL, this surface is INERT for a campaign whose Auto Feedback
- * is off. A brand turns this on by enabling Auto Feedback on the campaign AND
- * both parties enabling the toggle below. That is inherent to reusing
- * `handleApprovalDecision` rather than forking its rules, which is the right
- * trade — but it does mean shipping this does not by itself make any existing
- * post reviewable.
+ *   1. CREATOR CONSENT (`creatorAutoFeedbackEnabled`). The creator's veto over
+ *      an anonymous stranger publishing to the creator's OWN connected social
+ *      account. Traded away by owner decision. Nothing replaces the veto
+ *      itself; what compensates is that the creator SEES the live link on
+ *      their own post card and slide-out (components/posts/ReviewLinkShare)
+ *      and can have it revoked, plus the account-wide off-switch below.
+ *   2. BRAND CONSENT (`brandAutoFeedbackEnabled`). Same, brand side.
+ *   3. `campaign.brandId != null`. Dropped because the owner said "all Ripple
+ *      rows", and because the slide-out affordance is explicitly for the
+ *      CREATOR ("so a creator can just click on it and view it themself") —
+ *      which only makes sense on their own rows. The safety consequence is
+ *      bounded by construction rather than by this gate: ACTING on a link
+ *      still requires the post to be PENDING_APPROVAL, and only a
+ *      brand-sponsored campaign with approval configured ever puts a post
+ *      there (see `lib/approval/gate.ts`). A creator-own row's link is
+ *      therefore view-only — it can never approve or deny anything.
+ *
+ * WHAT SURVIVED, because removing an opt-in is not the same as removing safety:
+ *   - a video must be attached (below) — checked at MINT time AND re-checked on
+ *     every public request, because `videoId` can be set back to null after a
+ *     link is minted (`lib/va/brand-decision.ts`, slot-fill rollback in
+ *     `worker/index.ts`), which would otherwise leave a live URL pointing at a
+ *     videoless row;
+ *   - the PER-POST kill switch (`autoFeedbackOverride === false`);
+ *   - the ACCOUNT-WIDE kill switch (`User.reviewLinksDisabled`), which is the
+ *     replacement for the bulk off-switch the two-party toggle used to provide:
+ *     one flag kills every already-minted link for that user instantly, because
+ *     `resolveReviewLink` re-evaluates this gate on EVERY request.
  * ────────────────────────────────────────────────────────────────────────────
+ *
+ * RELATIONSHIP TO `postNeedsApproval` (lib/approval/gate.ts) — still two
+ * DIFFERENT questions, and they still compose as UPSTREAM -> DOWNSTREAM.
+ * `postNeedsApproval` decides whether a post is HELD in PENDING_APPROVAL at
+ * all. This module decides whether a link may EXIST. A link exists for far more
+ * posts than can be acted on, and that is intended: the owner wants the URL on
+ * every row with a video so the creator can preview and share what the brand
+ * would see. The action buttons appear only when the post is genuinely awaiting
+ * a decision (`availableActionsFor`, and authoritatively the atomic claim
+ * inside `handleApprovalDecision`).
  */
-import type { TwoPartyToggleInput } from "./types";
+import type { ReviewLinkEligibilityInput } from "./types";
 
 /**
- * Resolve the two-party auto-feedback toggle for one post.
+ * The two kill switches, resolved. Split out from the structural checks so the
+ * "is this deliberately switched off?" question is testable on its own and
+ * reads identically at mint time and at resolve time.
  *
- * CONFLICT RULE — BOTH PARTIES MUST ALLOW. If either the creator or the brand
- * has auto-feedback off, there is no public link. This is an AND, never an OR.
+ * BOTH are OFF-switches, never opt-ins: the default of each is "link allowed".
+ * That polarity is load-bearing — the previous gate's default-off opt-in is
+ * exactly what made the feature dead on arrival, and re-introducing a
+ * default-off condition here would silently do it again.
  *
- * Why the creator gets an effective veto: approving through this link publishes
- * to the CREATOR's own connected social account, and publication is
- * irreversible — no database rollback un-posts an Instagram Reel. The party
- * that bears the irreversible consequence must be able to refuse. The brand
- * likewise vetoes because it owns the campaign and the reviewer relationship.
- * Requiring both means the surface is off unless everyone exposed to it agreed.
- *
- * The per-post override may only NARROW, never widen. `false` turns the link
- * off for this one post even when both parties are on (a sensitive video the
- * brand does not want circulating). `true` does NOT resurrect a link that a
- * party has switched off — a post-level flag must never override a person's
- * standing "no", or the veto above would be decorative.
+ * The per-post switch may only NARROW. There is deliberately no per-post value
+ * that overrides an account-wide `reviewLinksDisabled`: a user who has switched
+ * their links off must not have that reversed by a flag on a single row.
  */
-export function resolvePublicReviewAllowed(input: TwoPartyToggleInput): boolean {
-  const { creatorEnabled, brandEnabled, postOverride } = input;
-
-  // Both parties must allow. Missing/unknown reads as NOT allowed — an absent
-  // brand (a creator-only campaign has no brandId) has nobody to consent on
-  // its behalf, so it fails closed rather than defaulting to permitted.
-  const bothPartiesAllow = creatorEnabled === true && brandEnabled === true;
-  if (!bothPartiesAllow) return false;
-
-  // Override can only narrow. `null`/`undefined` = inherit the defaults.
-  if (postOverride === false) return false;
-
-  return true;
+export function reviewLinkSwitchedOff(input: {
+  /** `ScheduledPost.autoFeedbackOverride` — false = never link THIS post. */
+  readonly postOverride: boolean | null | undefined;
+  /** `User.reviewLinksDisabled` on the post's OWNER — true = kill all links. */
+  readonly ownerLinksDisabled: boolean | null | undefined;
+}): boolean {
+  if (input.ownerLinksDisabled === true) return true;
+  if (input.postOverride === false) return true;
+  return false;
 }
 
 /**
  * Is this post eligible for a public review link at all?
  *
- * Combines the two-party toggle with the structural preconditions. A post that
- * fails ANY of these has no link and no public surface:
+ * Exactly two things are required, and both are re-checked on every public
+ * request rather than trusted from mint time:
  *
- *  - it must belong to a campaign with a brand (the reviewer is reviewing on
- *    the brand's behalf; a creator-only post has no brand-side reviewer), and
- *  - it must have a video to watch (a link to nothing is not reviewable), and
- *  - both parties must have auto-feedback on (see resolvePublicReviewAllowed).
+ *  - a video is attached (`videoId != null`) — the owner's own criterion, and
+ *    the single column every one of the seven attach paths writes, and
+ *  - neither kill switch is thrown.
  *
- * NOTE this deliberately does NOT check post STATUS. Eligibility to HOLD a
- * link is separate from eligibility to ACT on it: a link stays viewable after
- * the post is approved or rejected so the reviewer sees the outcome instead of
- * a 404. The state-machine guard for acting lives in `assertActionable`.
+ * NOTE this deliberately does NOT check post STATUS. Eligibility to HOLD a link
+ * is separate from eligibility to ACT on it: a link stays viewable after the
+ * post is approved, denied, or published so the reviewer sees the outcome
+ * instead of a 404. The state-machine guard for acting lives in
+ * `applyReviewLinkDecision` and, authoritatively, in `handleApprovalDecision`.
  */
-export function publicReviewLinkAllowed(post: {
-  videoId: string | null;
-  campaign: { brandId: string | null } | null;
-  autoFeedbackOverride: boolean | null;
-  creatorAutoFeedbackEnabled: boolean;
-  brandAutoFeedbackEnabled: boolean;
-}): boolean {
+export function publicReviewLinkAllowed(
+  post: ReviewLinkEligibilityInput,
+): boolean {
   if (post.videoId == null) return false;
-  if (post.campaign?.brandId == null) return false;
-
-  return resolvePublicReviewAllowed({
-    creatorEnabled: post.creatorAutoFeedbackEnabled,
-    brandEnabled: post.brandAutoFeedbackEnabled,
+  return !reviewLinkSwitchedOff({
     postOverride: post.autoFeedbackOverride,
+    ownerLinksDisabled: post.ownerLinksDisabled,
   });
 }

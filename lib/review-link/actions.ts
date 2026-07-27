@@ -1,5 +1,13 @@
 /**
- * The two anonymous actions: APPROVE and REQUEST CHANGES (feedback).
+ * The anonymous decisions: APPROVE, DENY, and DENY-WITH-A-REASON (feedback).
+ *
+ * DENY and FEEDBACK are the SAME outcome — `handleApprovalDecision(REJECTED)` —
+ * separated only by whether the reviewer typed a reason. They are two buttons
+ * rather than one because requiring a paragraph to say "no" is how you get
+ * reviewers who say nothing at all, and a bare denial still tells the creator
+ * far more than silence. Nothing about the decision differs between them; only
+ * `rejectionReason` and the resulting public status (DENIED vs
+ * CHANGES_REQUESTED) do.
  *
  * ────────────────────────────────────────────────────────────────────────────
  * REUSE, NOT A FORK. Both actions delegate the business rules to the SAME
@@ -76,7 +84,13 @@ export async function applyReviewLinkDecision(
   // 200 instead of the 409 the core would return.
   const current = await prisma.scheduledPost.findUnique({
     where: { id: postId },
-    select: { status: true, rejectionReason: true, reviewDecidedVia: true },
+    select: {
+      status: true,
+      rejectionReason: true,
+      reviewDecidedVia: true,
+      // The CREATOR, for the in-app denial notification below.
+      userId: true,
+    },
   });
   if (!current) {
     return { ok: false, status: 404, error: "Not found" };
@@ -186,6 +200,7 @@ export async function applyReviewLinkDecision(
   // brand MUST find out immediately — this notification plus the 30-minute
   // hold are what make a mistaken or malicious link decision survivable.
   // Best-effort: the decision has already happened and must stand.
+  const denialWasReasoned = decision === "REJECTED" && Boolean(reason?.trim());
   if (brandId) {
     createNotification({
       userId: brandId,
@@ -193,12 +208,50 @@ export async function applyReviewLinkDecision(
       title:
         decision === "APPROVED"
           ? "A video was approved via public review link"
-          : "Changes were requested via public review link",
+          : denialWasReasoned
+            ? "Changes were requested via public review link"
+            : "A video was denied via public review link",
       body:
         decision === "APPROVED"
           ? "Someone with the public review link approved this video. It publishes in 30 minutes — open the post to cancel if this was not expected."
-          : "Someone with the public review link requested changes on this video.",
+          : denialWasReasoned
+            ? "Someone with the public review link requested changes on this video."
+            : "Someone with the public review link denied this video. No reason was given.",
       linkUrl: `/posts/${postId}`,
+    }).catch(() => {});
+  }
+
+  // ── Creator notification on a DENIAL ────────────────────────────────────
+  // The creator already receives an email (`sendApprovalDecisionEmail`, fired
+  // inside `handleApprovalDecision`'s atomic-claim winner branch) and an SSE
+  // status flip. Neither lands in the bell, and every other creator-facing
+  // event in this codebase does — POST_PUBLISHED alone has 1,499 inbox rows.
+  //
+  // A denial arriving ONLY by email is the gap that matters most here: the
+  // person who made this decision is anonymous and unreachable, so the creator
+  // cannot ask them what happened. They need to see it where they see
+  // everything else. `createNotification` writes the inbox row and honours the
+  // user's per-type email preference in one call, deduped so a replay cannot
+  // double-notify.
+  //
+  // Approvals get no creator notification on purpose: an approved post
+  // publishes, and POST_PUBLISHED already tells that story without adding a
+  // second bell entry for the same event.
+  if (decision === "REJECTED" && current.userId) {
+    createNotification({
+      userId: current.userId,
+      type: "BRAND_REJECTED",
+      title: denialWasReasoned
+        ? "Changes requested on your video"
+        : "Your video was denied",
+      body: denialWasReasoned
+        ? `A reviewer asked for changes: ${reason!.trim()}`
+        : "A reviewer denied this video through the brand review link. No reason was given.",
+      linkUrl: `/posts/${postId}`,
+      // One notification per decision, not per retry. The timestamp is the
+      // decision's, so an idempotent replay (which returns before reaching this
+      // code at all) and a genuine re-decision stay distinguishable.
+      dedupeKey: `review-link-denied:${postId}`,
     }).catch(() => {});
   }
 
@@ -214,6 +267,8 @@ export async function applyReviewLinkDecision(
       ? toPublicStatus(after.status, after.rejectionReason)
       : decision === "APPROVED"
         ? "APPROVED"
-        : "CHANGES_REQUESTED",
+        : denialWasReasoned
+          ? "CHANGES_REQUESTED"
+          : "DENIED",
   };
 }

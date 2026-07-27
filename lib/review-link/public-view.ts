@@ -55,15 +55,18 @@ export const PUBLIC_REVIEW_SELECT = {
   reviewLinkExpiresAt: true,
   reviewLinkRevokedAt: true,
   autoFeedbackOverride: true,
-  // Display name ONLY. `email` is deliberately absent: the brief allows a
-  // display name and nothing further of the creator's PII.
-  user: { select: { name: true, autoFeedbackEnabled: true } },
-  // Name for context + brandId for the gate. No rates, no notes, no budget.
+  // Display name ONLY, plus the owner's account-wide link kill switch (read by
+  // the gate on every request, never serialized). `email` is deliberately
+  // absent: the brief allows a display name and nothing further of the
+  // creator's PII.
+  user: { select: { name: true, reviewLinksDisabled: true } },
+  // Name for context + brandId for the decision notification. No rates, no
+  // notes, no budget. `brand.autoFeedbackEnabled` is gone — the two-party
+  // consent gate it fed was removed on 2026-07-26.
   campaign: {
     select: {
       name: true,
       brandId: true,
-      brand: { select: { autoFeedbackEnabled: true } },
     },
   },
   // Storage paths only — turned into public CDN URLs below.
@@ -81,11 +84,10 @@ export interface PublicReviewRow {
   reviewLinkExpiresAt: Date | null;
   reviewLinkRevokedAt: Date | null;
   autoFeedbackOverride: boolean | null;
-  user: { name: string | null; autoFeedbackEnabled: boolean } | null;
+  user: { name: string | null; reviewLinksDisabled: boolean } | null;
   campaign: {
     name: string;
     brandId: string | null;
-    brand: { autoFeedbackEnabled: boolean } | null;
   } | null;
   video: { storagePath: string; thumbnailPath: string | null } | null;
 }
@@ -106,17 +108,30 @@ export function toPublicStatus(
   switch (status) {
     case "PENDING_APPROVAL":
       return "PENDING";
-    // Every post-approval pipeline state reads as simply "approved" — the
-    // reviewer approved it and it is on its way; the rest is our plumbing.
+    // Approved and on its way, but not out the door yet. The rest of the
+    // pipeline (which queue, which job) is our plumbing and stays internal.
     case "SCHEDULED":
     case "PUBLISHING":
+      return "APPROVED";
+    // ALREADY LIVE — and this MUST NOT read as "APPROVED".
+    //
+    // Before auto-minting, only a deliberately shared post had a link, so
+    // conflating these was invisible. Now every row with a video gets one, and
+    // 94% of rows with a video are already published. Telling a reviewer
+    // "Approved" on a video that shipped without any decision claims a sign-off
+    // that never happened and invites them to close the tab believing they gave
+    // it. "Already published" is the honest answer and is the whole reason this
+    // status exists.
     case "PUBLISHED":
     case "PARTIALLY_PUBLISHED":
-      return "APPROVED";
+      return "ALREADY_PUBLISHED";
     case "REJECTED":
       // A reject WITH a reason is "changes requested" (the reviewer-facing
-      // framing). A reasonless reject is just closed.
-      return rejectionReason ? "CHANGES_REQUESTED" : "CLOSED";
+      // framing). A reasonless reject is a plain DENY — a real, distinct
+      // outcome, not the generic "closed" it used to collapse into. The owner
+      // asked for a Deny button; a Deny that reported back as "closed" would
+      // give the reviewer no confirmation their answer registered.
+      return rejectionReason ? "CHANGES_REQUESTED" : "DENIED";
     // FAILED / CANCELLED / DRAFT and anything future: the review is over and
     // the reason is internal. "CLOSED" says that without saying why.
     default:
@@ -124,11 +139,28 @@ export function toPublicStatus(
   }
 }
 
-/** Actions offered right now. Only a genuinely pending post is actionable. */
+/**
+ * Actions offered right now. Only a genuinely PENDING post is actionable.
+ *
+ * This is the answer to "what about the posts that aren't awaiting a decision?"
+ * — which, in production today, is all of them: every campaign has
+ * `approvalMode = "NONE"` and `requireApproval = false`, so `postNeedsApproval`
+ * is false everywhere and nothing is in PENDING_APPROVAL.
+ *
+ * Those rows get a link that SHOWS the video with an honest status and NO
+ * buttons. The alternative — newly routing posts into PENDING_APPROVAL so the
+ * buttons have something to act on — would change WHEN posts publish and for
+ * whom (115 SCHEDULED rows would become blocked on a stranger's click), which
+ * the owner did not ask for. Turning approval on per campaign stays an explicit
+ * brand decision in campaign settings; when it is on, these buttons light up
+ * with no further change here.
+ */
 export function availableActionsFor(
   status: PublicReviewStatus,
 ): readonly ReviewAction[] {
-  return status === "PENDING" ? (["APPROVE", "FEEDBACK"] as const) : [];
+  return status === "PENDING"
+    ? (["APPROVE", "DENY", "FEEDBACK"] as const)
+    : [];
 }
 
 /**

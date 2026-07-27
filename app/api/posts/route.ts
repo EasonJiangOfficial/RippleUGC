@@ -27,6 +27,8 @@ import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder"
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { REVIEW_LINK_RAW_COLUMNS } from "@/lib/review-link/surface";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -577,6 +579,14 @@ export async function POST(req: NextRequest) {
     console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
   }
 
+  // ATTACH PATH 1 of 7 — creator direct upload, row born WITH a video.
+  // `POST /api/posts` requires a non-null videoId by schema, so every row this
+  // route creates qualifies for a link the moment it exists. Awaited (not
+  // fire-and-forget) so the very next GET of this post already shows the URL in
+  // the slide-out; `...Safe` keeps a mint failure from failing a post that was
+  // already created and enqueued.
+  await syncReviewLinkForPostSafe(post.id);
+
   // `campaign.paymentPerVideo` is a Decimal money column — serialize it to a
   // plain number so it doesn't JSON-stringify to a quoted string (audit P1-8).
   const serializedPost = post.campaign
@@ -588,7 +598,14 @@ export async function POST(req: NextRequest) {
         },
       }
     : post;
-  return NextResponse.json(serializedPost, { status: 201 });
+  return NextResponse.json(
+    // `post` was read BEFORE the mint above, so its `reviewPublicId` is still
+    // null — but stripping the raw link columns makes that a structural
+    // guarantee rather than an ordering coincidence. The token reaches a client
+    // only as the derived `reviewLink` URL on the post-detail GET.
+    { ...serializedPost, ...REVIEW_LINK_RAW_COLUMNS },
+    { status: 201 },
+  );
   } catch (err: unknown) {
     console.error("[posts] POST error:", err);
     return NextResponse.json(
