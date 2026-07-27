@@ -13,10 +13,12 @@ import { describe, it, expect } from "vitest";
 import {
   CREATOR_SORTS,
   DEFAULT_CREATOR_SORT,
+  canPromoteCreator,
   canRefreshCreator,
   creatorGroup,
   creatorTags,
   isCreatorSortKey,
+  promotionEmptyCardWarning,
   refreshableIds,
   sortCreators,
   type CreatorHubRow,
@@ -33,6 +35,7 @@ function row(overrides: Partial<CreatorHubRow> = {}): CreatorHubRow {
     autoActive: true,
     isPopular: false,
     excludedByAdmin: false,
+    promotedByAdmin: false,
     maxVideoViews: 0,
     videoCount: 0,
     usedByCampaigns: 0,
@@ -337,5 +340,61 @@ describe("refresh eligibility", () => {
 
   it("returns an empty batch when nothing is refreshable", () => {
     expect(refreshableIds([row({ platform: "YOUTUBE" })], 10)).toEqual([]);
+  });
+});
+
+// ─── Per-row promotion (owner ask 2026-07-26) ───────────────────────────────
+
+describe("canPromoteCreator", () => {
+  it("offers the control on an ordinary non-popular creator", () => {
+    expect(canPromoteCreator(row())).toBe(true);
+  });
+
+  it("offers it on a REMOVED creator — promoting is how you undo a removal", () => {
+    expect(canPromoteCreator(row({ excludedByAdmin: true }))).toBe(true);
+  });
+
+  it("hides it once the creator is popular", () => {
+    expect(
+      canPromoteCreator(row({ isPopular: true, promotedByAdmin: true })),
+    ).toBe(false);
+  });
+
+  it("hides it on a promoted-but-paused row (the promotion already exists)", () => {
+    // PLATFORM row whose connected account went away: promotedByAdmin holds,
+    // isPopular is false. Offering "Promote" would be a no-op that looks like
+    // it should fix something.
+    expect(
+      canPromoteCreator(row({ isPopular: false, promotedByAdmin: true })),
+    ).toBe(false);
+  });
+});
+
+describe("promotionEmptyCardWarning", () => {
+  it("warns for a no-scraper platform with zero videos (a permanently empty card)", () => {
+    const warning = promotionEmptyCardWarning(
+      row({ platform: "YOUTUBE", videoCount: 0 }),
+    );
+    expect(warning).toBeTruthy();
+    expect(warning).toMatch(/YOUTUBE/);
+    expect(warning).toMatch(/0 videos/);
+  });
+
+  it("does NOT warn for a no-scraper platform that already has videos", () => {
+    expect(
+      promotionEmptyCardWarning(row({ platform: "YOUTUBE", videoCount: 7 })),
+    ).toBeNull();
+  });
+
+  it("does NOT warn for a scrapable platform with zero videos (the scrape will fill it)", () => {
+    expect(
+      promotionEmptyCardWarning(row({ platform: "TIKTOK", videoCount: 0 })),
+    ).toBeNull();
+  });
+
+  it("does NOT warn for a scrapable platform with videos", () => {
+    expect(
+      promotionEmptyCardWarning(row({ platform: "INSTAGRAM", videoCount: 3 })),
+    ).toBeNull();
   });
 });

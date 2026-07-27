@@ -247,7 +247,11 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
     expect(successUpdateData().maxVideoViews).toBe(0);
   });
 
-  it("auto-PROMOTES a live PLATFORM-sourced row whose best video clears 10k", async () => {
+  // INVERTED 2026-07-26 (owner's second ruling that day) — was
+  // "auto-PROMOTES a live PLATFORM-sourced row whose best video clears 10k".
+  // Views no longer promote anyone; the rotation's job is to keep
+  // maxVideoViews honest so the ADMIN REVIEW QUEUE can see the creator.
+  it("writes the crossed view count for a live PLATFORM row but does NOT promote it", async () => {
     // autoActive: true — a LIVE connected account. (Such a row reaches this
     // module via the admin "Scrape now" button rather than the stray
     // rotation, since PLATFORM+autoActive is already in the daily-sync set.)
@@ -261,7 +265,19 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
 
     const data = successUpdateData();
     expect(data.maxVideoViews).toBe(10_500);
-    expect(data.isPopular).toBe(true);
+    expect(data.isPopular).toBe(false);
+  });
+
+  it("keeps a PROMOTED row popular through a rotation refresh", async () => {
+    findUniqueMock.mockResolvedValue(
+      strayCreator({ source: "ADMIN", promotedByAdmin: true, isPopular: true }),
+    );
+    tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 3)]);
+    aggregateVideos.mockResolvedValue({ _max: { viewCount: 3 } });
+
+    await refreshPublicCreator("c1");
+
+    expect(successUpdateData().isPopular).toBe(true);
   });
 
   it("does NOT promote a live PLATFORM row still under the 10k threshold", async () => {
@@ -294,11 +310,13 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
     expect(data.isPopular).toBe(false);
   });
 
-  // INVERTED 2026-07-26 (owner ruling). This assertion used to be
-  // `expect(data).not.toHaveProperty("isPopular")` — the deliberate half-fix
-  // described in this file's header. The external-creator corpus is exactly
-  // the population the owner reported as missing from the page.
-  it("auto-PROMOTES an ADMIN row over the bar (the external-creator fix)", async () => {
+  // INVERTED TWICE. Originally `expect(data).not.toHaveProperty("isPopular")`
+  // (ADMIN rows were exempt from the derivation entirely); then
+  // "auto-PROMOTES an ADMIN row over the bar" when the bar was widened to
+  // every source; now false again, because the bar no longer promotes at all.
+  // The column IS still written for ADMIN rows — that part of the widening
+  // stands — it is just always the override's answer.
+  it("writes isPopular for an ADMIN row over the bar, and it is false", async () => {
     findUniqueMock.mockResolvedValue(strayCreator({ source: "ADMIN" }));
     tiktokScrapeMock.mockResolvedValue([tiktokVideo("v1", 250_000)]);
     aggregateVideos.mockResolvedValue({ _max: { viewCount: 250_000 } });
@@ -307,7 +325,8 @@ describe("refreshPublicCreator — auto-popularity recompute on the rotation pat
 
     const data = successUpdateData();
     expect(data.maxVideoViews).toBe(250_000);
-    expect(data.isPopular).toBe(true);
+    expect(data).toHaveProperty("isPopular");
+    expect(data.isPopular).toBe(false);
   });
 
   it("does NOT promote an ADMIN row under the bar", async () => {
