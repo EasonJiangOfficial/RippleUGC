@@ -27,6 +27,15 @@
  * expiry, and two kill switches are re-evaluated on EVERY public request so a
  * minted token can be killed in bulk without hunting it down.
  *
+ * THE EXPIRY BOUNDS THE URL, NOT THE FEATURE — do not read `REVIEW_LINK_TTL_MS`
+ * as an expiry date on the owner's ruling. Because the mint now fires on
+ * ATTACH, the 7-day clock started measuring the wrong event: a row whose video
+ * landed a fortnight ago would otherwise read "Review link expired" with no
+ * actor in the product able to mint another. `POST /api/posts/[id]/review-link`
+ * is that actor — the creator's own copy click re-mints a lapsed link, so each
+ * URL stays short-lived while the row keeps its link forever. See that route's
+ * header for why a sliding expiry and a TTL-free link were both rejected.
+ *
  * The functions below are unchanged in contract and remain the ONLY writers of
  * `reviewPublicId` besides the CAS in `auto-mint.ts`. `mintReviewLink` is still
  * used by the authenticated brand endpoint for an explicit re-share/rotate.

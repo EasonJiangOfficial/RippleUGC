@@ -23,10 +23,13 @@ export default function PlannerReviewLinkHarness() {
           <p className="mt-1 text-xs text-themed/50">
             The real <code>PostPlannerTable</code>. The &ldquo;Review link&rdquo;
             label is always visible (it is the creator&apos;s indicator that a
-            live public URL exists); the copy button reveals on row hover and on
-            keyboard focus, and is permanently visible on touch pointers and
-            below 640px. Expired and revoked rows show a muted marker with
-            nothing copyable; a row with no video shows nothing at all.
+            public URL exists for their video); the copy button reveals on row
+            hover and on keyboard focus, and is permanently visible on touch
+            pointers and below 640px. A LIVE link is blue and clickable; a row
+            whose 7 days lapsed (or that never got a token) shows the same label
+            dimmed and mints a fresh link when copied — the ruling is about
+            rows, not about a token&apos;s lifecycle. Only REVOKED stays a dead
+            marker, and a row with no video shows nothing at all.
           </p>
         </div>
         <PlannerReviewLinkRows />

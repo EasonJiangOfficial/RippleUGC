@@ -2577,6 +2577,13 @@ function Row({
           <ReviewLinkShare
             link={reviewLink}
             variant="row"
+            // The row's own post id, which is what makes the affordance
+            // PERMANENT rather than a 7-day pulse: a link whose TTL lapsed is
+            // re-minted by the copy click (POST /api/posts/[id]/review-link).
+            // Safe here because this table only ever renders the signed-in
+            // creator's OWN rows — under "View as" the list ships
+            // `reviewLink: null`, so nothing is rendered at all.
+            postId={post.id}
             className="mt-0.5 max-w-full"
           />
         )}

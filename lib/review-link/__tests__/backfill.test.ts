@@ -40,13 +40,55 @@ const h = vi.hoisted(() => {
       return row[k] === v;
     });
 
+  /**
+   * ORDERING IS READ FROM `args.orderBy`, NEVER ASSUMED.
+   *
+   * This fake used to destructure `{ where, take }` and sort by id ascending
+   * unconditionally. That made the paging test structurally incapable of
+   * failing the property it claims to pin: deleting `orderBy: { id: "asc" }`
+   * from the module left all ten tests green, because the MOCK was supplying
+   * the ordering the keyset walk depends on. A keyset walk whose query returns
+   * rows in arbitrary order re-reads and skips rows — and against a real
+   * Postgres, an unordered `findMany` is exactly that.
+   *
+   * So: an absent or unsupported `orderBy` THROWS rather than defaulting.
+   * Silently tolerating it is the whole failure mode being guarded against.
+   */
+  const orderRows = (
+    rows: Record<string, unknown>[],
+    orderBy: unknown,
+  ): Record<string, unknown>[] => {
+    if (orderBy == null) {
+      throw new Error(
+        "fake prisma: findMany without orderBy — the keyset walk needs a total order",
+      );
+    }
+    const spec = orderBy as Record<string, unknown>;
+    const keys = Object.keys(spec);
+    if (keys.length !== 1 || (spec[keys[0]!] !== "asc" && spec[keys[0]!] !== "desc")) {
+      throw new Error(
+        `fake prisma: unsupported orderBy ${JSON.stringify(orderBy)}`,
+      );
+    }
+    const key = keys[0]!;
+    const dir = spec[key] === "desc" ? -1 : 1;
+    return [...rows].sort(
+      (a, b) => dir * String(a[key]).localeCompare(String(b[key])),
+    );
+  };
+
   const prisma = {
     scheduledPost: {
       findMany: vi.fn(
-        async (args: { where: Record<string, unknown>; take?: number }) => {
-          const rows = state.rows
-            .filter((r) => matches(r, args.where))
-            .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        async (args: {
+          where: Record<string, unknown>;
+          take?: number;
+          orderBy?: unknown;
+        }) => {
+          const rows = orderRows(
+            state.rows.filter((r) => matches(r, args.where)),
+            args.orderBy,
+          );
           return rows.slice(0, args.take ?? rows.length).map((r) => ({ id: r.id }));
         },
       ),
@@ -221,7 +263,13 @@ describe("paging", () => {
     // page 2 would jump over an entire untouched batch. With ten rows and a
     // batch of three, an offset walk mints 3 then skips 3 and would leave four
     // rows dark; the cursor walk reaches all ten.
-    for (let i = 0; i < 10; i++) seed(`row-${i}`);
+    //
+    // SEEDED OUT OF ORDER on purpose. `id > lastSeen` is only a walk if the
+    // query returns rows in id order; storage order is not id order in
+    // Postgres, and the fake mirrors that by honouring `args.orderBy` and
+    // nothing else. Seeding ascending would let a query that ordered by the
+    // wrong column (or by nothing) still pass by accident.
+    for (const i of [7, 2, 9, 0, 5, 3, 8, 1, 6, 4]) seed(`row-${i}`);
 
     const report = await runReviewLinkBackfill({ apply: true, batchSize: 3 });
 
@@ -230,6 +278,19 @@ describe("paging", () => {
     for (let i = 0; i < 10; i++) {
       expect(byId(`row-${i}`).reviewPublicId).toMatch(REVIEW_TOKEN_RE);
     }
+  });
+
+  it("asks the database for an ORDERED read — a keyset walk has no meaning without one", async () => {
+    // Pinned directly as well as structurally: the fake throws on a missing
+    // `orderBy`, and this says WHICH order, so a change to `desc` or to another
+    // column has to be a deliberate edit to this line rather than a silent one.
+    seed("a");
+
+    await runReviewLinkBackfill();
+
+    expect(h.prisma.scheduledPost.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { id: "asc" } }),
+    );
   });
 
   it("stops at --limit", async () => {

@@ -28,6 +28,12 @@
  *     scrolling the planner into a token factory and would make the audit
  *     column `reviewLinkCreatedAt` answer "when was this last viewed?" instead
  *     of "when was this exposed?".
+ *
+ *     THE ONE OTHER MINT PATH IS A CLICK, NOT A RENDER: the creator's
+ *     `POST /api/posts/[id]/review-link` re-mints a link whose 7 days lapsed,
+ *     driven by the copy button in `components/posts/ReviewLinkShare`. That is
+ *     what keeps EXPIRED from being a dead end (the TTL bounds each URL; the
+ *     affordance is permanent) without giving a page load the power to write.
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { publicReviewLinkAllowed } from "./gate";

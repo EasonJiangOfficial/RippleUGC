@@ -26,6 +26,9 @@ import {
   PLANNER_POSTS,
 } from "@/e2e/visual/fixtures/planner-review-link";
 
+/** What the stubbed re-mint hands back — a different token from any fixture. */
+const MINTED_TOKEN = "5c1e0a7b93d64f28ae05c7b1f36d9024";
+
 function installStubFetch() {
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = String(
@@ -45,6 +48,19 @@ function installStubFetch() {
     // `/api/posts/...` sub-paths (ensure-daily, rebalance-sort-order) are
     // prefix-siblings of the list, so the list has to be matched last.
     if (url.includes("/api/campaigns")) return json(PLANNER_CAMPAIGNS);
+    // The creator's re-mint. A row whose 7 days lapsed asks for a fresh link
+    // when its copy button is pressed, so the harness has to answer it or the
+    // "copy an expired row" screenshot would capture the failure state.
+    if (url.includes("/review-link")) {
+      return json({
+        reviewLink: {
+          state: "ACTIVE",
+          url: `https://app.rippleugc.com/review/${MINTED_TOKEN}`,
+          expiresAt: "2099-08-09T12:00:00.000Z",
+        },
+        outcome: "ROTATED",
+      });
+    }
     if (url.includes("/api/posts/")) return json({});
     if (url.includes("/api/posts")) return json(PLANNER_POSTS);
     // A stray mutation resolves empty rather than rejecting, so a mis-click can

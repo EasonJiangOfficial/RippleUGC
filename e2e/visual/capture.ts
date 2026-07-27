@@ -205,6 +205,25 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(250);
     },
   },
+  {
+    // THE REPAIR, DRIVEN END TO END: copying a row whose 7 days lapsed mints a
+    // fresh link and copies that. The row's dim, un-clickable label must have
+    // turned into the live blue anchor by the time this lands — otherwise the
+    // feature is still the 7-day pulse this state exists to disprove.
+    slug: "planner-review-link-expired-copied",
+    path: "/review/harness/planner-review-link",
+    viewports: ["desktop"],
+    settleMs: 700,
+    action: async (page) => {
+      const row = page
+        .getByTestId("planner-row")
+        .filter({ hasText: "Gym bag essentials" })
+        .first();
+      await row.hover();
+      await row.getByTestId("review-link-copy").click();
+      await page.waitForTimeout(400);
+    },
+  },
 
   // Admin creator-curation (owner ruling 2026-07-26). These render the REAL
   // AdminInspirationTab with a stubbed `fetch`, and the harness clicks into a

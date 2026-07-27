@@ -8,7 +8,7 @@
  * that shipped no link at all: `GET /api/posts` stripped the raw columns and
  * derived nothing, so the feature was invisible exactly where it was ordered.
  *
- * Three things are pinned here, and each is a way this could ship broken:
+ * Four things are pinned here, and each is a way this could ship broken:
  *
  *  1. THE LABEL IS ALWAYS RENDERED, not hover-gated. It is the creator's only
  *     signal that a live public URL points at a video on their own connected
@@ -17,7 +17,15 @@
  *  2. COPYING DOES NOT OPEN THE SLIDE-OUT. The row is a click target and also
  *     carries dnd-kit's drag listeners; without `stopPropagation` on the copy
  *     button the creator gets a slide-out every time they copy a link.
- *  3. A DEAD LINK IS NOT COPYABLE and its token never reaches the DOM.
+ *  3. THE AFFORDANCE OUTLIVES THE TOKEN. Links carry a 7-day TTL that starts at
+ *     video ATTACH, so a row whose video landed a fortnight ago has a dead
+ *     token — and the ruling is about rows, not about the first week of a row's
+ *     life. Copying an EXPIRED (or never-minted) row therefore re-mints through
+ *     `POST /api/posts/[id]/review-link` and copies THAT. Without this the
+ *     feature is a one-week pulse.
+ *  4. A DEAD LINK THAT CANNOT BE RE-MINTED IS NOT COPYABLE, and no token ever
+ *     reaches the DOM except as the live URL. REVOKED is that case: an
+ *     off-switch a copy button can undo is not an off-switch.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -75,6 +83,9 @@ vi.mock("@/components/posts/ReferenceVideoCell", () => ({
 
 const TOKEN = "b1c2d3e4f5061728394a5b6c7d8e9f00";
 const URL_ACTIVE = `https://app.rippleugc.com/review/${TOKEN}`;
+/** What the re-mint endpoint hands back for a lapsed row. */
+const FRESH_TOKEN = "00f9e8d7c6b5a49382716050f4e3d2c1";
+const URL_FRESH = `https://app.rippleugc.com/review/${FRESH_TOKEN}`;
 
 const CAMPAIGNS = [
   {
@@ -110,15 +121,36 @@ function makePost(overrides: Record<string, unknown> = {}) {
 
 const fetchMock = vi.fn();
 let posts: Array<Record<string, unknown>> = [];
+/** Set false to make the re-mint endpoint refuse (409 / offline / kill switch). */
+let mintAllowed = true;
 
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   posts = [];
+  mintAllowed = true;
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/api/campaigns")) {
       return { ok: true, json: async () => CAMPAIGNS } as Response;
+    }
+    // BEFORE the list: `/api/posts/<id>/review-link` is a prefix-sibling of
+    // `/api/posts`, so matching the list first would answer the mint with an
+    // array of posts.
+    if (url.includes("/review-link")) {
+      return mintAllowed
+        ? ({
+            ok: true,
+            json: async () => ({
+              reviewLink: {
+                state: "ACTIVE",
+                url: URL_FRESH,
+                expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+              },
+              outcome: "ROTATED",
+            }),
+          } as Response)
+        : ({ ok: false, status: 409, json: async () => ({}) } as Response);
     }
     if (url.includes("/api/posts")) {
       return { ok: true, json: async () => posts } as Response;
@@ -191,37 +223,114 @@ describe("the link is on the row", () => {
     expect(screen.queryByTestId("review-link-share")).toBeNull();
   });
 
-  it("stays quiet on a row that has no token yet (NONE)", async () => {
-    // A dense planner row is not the place to explain why a pre-backfill
-    // attach has no token; the slide-out's detail variant does that.
+  it("offers the link on a row that has no token yet (NONE)", async () => {
+    // The ruling is about ROWS, so a row the backfill never reached still gets
+    // the affordance — the mint happens when the creator reaches for it.
     posts = [
       makePost({ reviewLink: { state: "NONE", url: null, expiresAt: null } }),
     ];
     await renderTable();
 
-    expect(screen.queryByTestId("review-link-share")).toBeNull();
+    expect(screen.getByTestId("review-link-label")).toHaveTextContent(
+      "Review link",
+    );
+    expect(screen.getByTestId("review-link-copy")).toBeTruthy();
+    // Nothing to click through to until one exists.
+    expect(screen.queryByTestId("review-link-url")).toBeNull();
   });
 });
 
-describe("dead links are legible but never copyable", () => {
-  it("EXPIRED shows a marker with no copy control and no token", async () => {
+describe("the affordance outlives the token", () => {
+  it("EXPIRED still shows the link, because the ruling is about rows not tokens", async () => {
+    // The old behaviour — a muted "Review link expired" with nothing to click —
+    // made the whole feature a 7-day pulse: every backfilled row read that way
+    // from day 8 and no actor in the product could mint another.
     posts = [
       makePost({ reviewLink: { state: "EXPIRED", url: null, expiresAt: null } }),
     ];
-    const { container } = render(
-      <PostPlannerTable onRowClick={vi.fn()} />,
-    );
+    const { container } = render(<PostPlannerTable onRowClick={vi.fn()} />);
     await waitFor(() => {
       expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
     });
 
-    expect(screen.getByText(/Review link expired/i)).toBeTruthy();
-    expect(screen.queryByTestId("review-link-copy")).toBeNull();
+    expect(screen.queryByText(/Review link expired/i)).toBeNull();
+    expect(screen.getByTestId("review-link-copy")).toBeTruthy();
+    // A dead token is still not on the wire and still not clickable.
     expect(screen.queryByTestId("review-link-url")).toBeNull();
     expect(container.textContent).not.toContain(TOKEN);
   });
 
-  it("REVOKED reads as switched off, not as aged out", async () => {
+  it("copying an EXPIRED row mints a fresh link and copies THAT", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    posts = [
+      makePost({ reviewLink: { state: "EXPIRED", url: null, expiresAt: null } }),
+    ];
+    await renderTable();
+
+    fireEvent.click(screen.getByTestId("review-link-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(URL_FRESH));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/posts/p-1/review-link",
+      expect.objectContaining({ method: "POST" }),
+    );
+    // The row arms itself: the label becomes the real, clickable URL.
+    await waitFor(() => {
+      const anchor = screen.getByTestId("review-link-url") as HTMLAnchorElement;
+      expect(anchor.getAttribute("href")).toBe(URL_FRESH);
+    });
+  });
+
+  it("says so instead of copying nothing when the mint is refused", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    mintAllowed = false;
+    posts = [
+      makePost({ reviewLink: { state: "EXPIRED", url: null, expiresAt: null } }),
+    ];
+    await renderTable();
+
+    fireEvent.click(screen.getByTestId("review-link-copy"));
+
+    await waitFor(() =>
+      expect(screen.getByText(/Try again/i)).toBeTruthy(),
+    );
+    // Never a silent "Copied" over an empty clipboard.
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("copying an ACTIVE row does NOT call the mint endpoint", async () => {
+    // Re-minting a live link would kill the URL a brand may already be holding.
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    posts = [
+      makePost({
+        reviewLink: { state: "ACTIVE", url: URL_ACTIVE, expiresAt: null },
+      }),
+    ];
+    await renderTable();
+
+    fireEvent.click(screen.getByTestId("review-link-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(URL_ACTIVE));
+    expect(
+      fetchMock.mock.calls.some((c) => String(c[0]).includes("/review-link")),
+    ).toBe(false);
+  });
+});
+
+describe("a revoked link stays dead", () => {
+  it("REVOKED reads as switched off, with nothing to copy and no way to re-mint", async () => {
     posts = [
       makePost({ reviewLink: { state: "REVOKED", url: null, expiresAt: null } }),
     ];
@@ -229,6 +338,7 @@ describe("dead links are legible but never copyable", () => {
 
     expect(screen.getByText(/Review link revoked/i)).toBeTruthy();
     expect(screen.queryByTestId("review-link-copy")).toBeNull();
+    expect(screen.queryByTestId("review-link-url")).toBeNull();
   });
 });
 

@@ -1912,7 +1912,16 @@ export function PlannerSlideout({
             attach, so for a row with a video this is normally a live URL the
             creator can click to preview and copy — not an empty affordance. */}
         {existingPost.reviewLink && (
-          <ReviewLinkShare link={existingPost.reviewLink} variant="detail" />
+          <ReviewLinkShare
+            link={existingPost.reviewLink}
+            variant="detail"
+            // Same post, same capability as the planner row this slide-out
+            // opens from: a lapsed link gets a "Get a new link" button rather
+            // than the panel telling the creator to "regenerate one" with no
+            // way to do it. This is the creator's own post detail, so the
+            // creator-scoped mint route applies.
+            postId={existingPost.id}
+          />
         )}
 
         {/* Video replace panel */}

@@ -86,7 +86,12 @@ export interface ReviewLinkBackfillReport {
  *     `syncReviewLinkForPost` guards against for the same-video case.
  *   - An EXPIRED link already had its 7 days. Expiry is a live control, not a
  *     backlog to clear; sweeping expired tokens into fresh ones would turn a
- *     one-shot backfill into a recurring token mill.
+ *     one-shot backfill into a recurring token mill. Nothing is stranded by
+ *     that: the creator's `POST /api/posts/[id]/review-link` re-mints an
+ *     expired link on the copy click, so an expired row is one click from a
+ *     working URL and does NOT need a second sweep to keep the owner's ruling
+ *     true. (That endpoint is also why this backfill is not load-bearing — a
+ *     row it never reached still yields a link the first time anyone asks.)
  *
  * So this is exactly the "never had one" set. Note the mint is re-checked
  * against the gate per row anyway, so a row whose kill switch is thrown is

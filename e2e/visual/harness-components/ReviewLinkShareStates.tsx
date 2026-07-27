@@ -17,6 +17,7 @@
  *  - POST CARD (`variant="card"`): `PostCard` renders it in the card's footer
  *    row, full width, capped at `max-w-xl` by the component itself.
  */
+import { useState } from "react";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 
@@ -26,11 +27,47 @@ export interface ShareCase {
   readonly link: ReviewLinkSurface;
 }
 
+/**
+ * The slide-out is the creator's OWN post, so it passes a `postId` and the
+ * dead-link branches gain a "Get a new link" button (the sentence telling the
+ * creator to regenerate had no control behind it before). The card variant
+ * deliberately does not — `PostCard` is compact and makes no such promise.
+ */
+const SLIDEOUT_POST_ID = "harness-post-1";
+const MINTED_TOKEN = "5c1e0a7b93d64f28ae05c7b1f36d9024";
+
+/**
+ * The component is otherwise fetch-free; the one request it can make is the
+ * re-mint, and only on a click. Stubbed so the screenshot run stays offline and
+ * a stray click renders the real success state instead of an error.
+ */
+function installStubFetch() {
+  window.fetch = (async () =>
+    ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({
+        reviewLink: {
+          state: "ACTIVE",
+          url: `https://app.rippleugc.com/review/${MINTED_TOKEN}`,
+          expiresAt: "2099-08-09T12:00:00.000Z",
+        },
+        outcome: "ROTATED",
+      }),
+    }) as unknown as Response) as typeof fetch;
+}
+
 export function ReviewLinkShareStates({
   cases,
 }: {
   cases: readonly ShareCase[];
 }) {
+  useState(() => {
+    if (typeof window !== "undefined") installStubFetch();
+    return null;
+  });
+
   return (
     <div className="space-y-8">
       <section className="space-y-3">
@@ -51,7 +88,11 @@ export function ReviewLinkShareStates({
               <div className="w-full max-w-md rounded-2xl surface-card p-4">
                 <div className="space-y-4">
                   <div className="rounded-xl bg-black/80 aspect-[9/16] max-h-56 w-32" />
-                  <ReviewLinkShare link={c.link} variant="detail" />
+                  <ReviewLinkShare
+                    link={c.link}
+                    variant="detail"
+                    postId={SLIDEOUT_POST_ID}
+                  />
                 </div>
               </div>
             </div>
