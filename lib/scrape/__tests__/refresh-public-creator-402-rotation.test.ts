@@ -174,9 +174,9 @@ describe("rotation simulation — N consecutive selections do not starve on a pe
    * used by refreshAllPublicCreators / the rotation tick. Picks the row with
    * the OLDEST lastScrapedAt, treating null as "oldest of all".
    */
-  function pickOldest(
-    rows: Array<{ id: string; lastScrapedAt: Date | null }>,
-  ): { id: string; lastScrapedAt: Date | null } {
+  function pickOldest<T extends { id: string; lastScrapedAt: Date | null }>(
+    rows: T[],
+  ): T {
     return [...rows].sort((a, b) => {
       if (a.lastScrapedAt === null && b.lastScrapedAt === null) return 0;
       if (a.lastScrapedAt === null) return -1;
