@@ -27,22 +27,34 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { buildVideoEarningsBreakdown } from "@/lib/video-earnings";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
 
   // The campaign must be the acting user's own (their brand-linked copy or a
   // personal campaign). 404 — never reveal whether a foreign id exists.
+  // `userId`/`brandId`/`masterCampaignId` are also selected to reconcile the
+  // campaign's tenant against the impersonation org under "View as" (guard
+  // below): standalone-master replicas carry brandId null + a masterCampaignId.
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: {
+      userId: true,
+      brandId: true,
+      masterCampaignId: true,
       paymentPerVideo: true,
       basePayMinViews: true,
       viewBonuses: true,
@@ -54,9 +66,23 @@ export async function GET(_req: NextRequest, { params }: Params) {
       cpmMode: true,
       cpmMinViews: true,
       tierEvaluationMode: true,
+      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+      viewAggregationMode: true,
     },
   });
   if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read per-video earnings for a campaign owned by ANOTHER brand M happens to
+  // belong to. Admit the campaign iff its owning org === the org the "View as"
+  // session is bound to (`scopeOrgId`) — brand tenant, or a standalone-master
+  // replica whose master belongs to that org. 404 (not 403) so a foreign
+  // campaign M owns is indistinguishable from a missing one — the guard must not
+  // become an existence oracle (P1-GATE2 F6); matches the ownership miss above.
+  // No-op when not impersonating, so normal creator self-access is byte-identical.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 

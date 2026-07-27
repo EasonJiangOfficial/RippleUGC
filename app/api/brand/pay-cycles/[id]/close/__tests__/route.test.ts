@@ -127,6 +127,8 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
       id: "cycle-1",
       totalAmount: 100,
       entries: [{ id: "entry-1", basePay: 80, bonusPay: 20, totalPay: 100 }],
+      // Phase D: closePayCycle now returns the truthful outbox flag.
+      dispatchPending: false,
     });
   });
 
@@ -145,6 +147,25 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     expect(json.entries[0]).toEqual(
       expect.objectContaining({ basePay: 80, bonusPay: 20, totalPay: 100 }),
     );
+    // Phase D (spec 3.2 / §5 row 1 / G6): the truthful transactional-outbox contract.
+    expect(json.closed).toBe(true);
+    expect(json.dispatchPending).toBe(false);
+  });
+
+  it("Phase D: a committed close whose dispatch is still pending returns 200 { closed:true, dispatchPending:true } — NOT a 500", async () => {
+    mockClosePayCycle.mockResolvedValue({
+      id: "cycle-1",
+      totalAmount: 100,
+      entries: [],
+      dispatchPending: true,
+    });
+
+    const res = await POST(req(), params());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.closed).toBe(true);
+    expect(json.dispatchPending).toBe(true);
   });
 
   it("propagates the auth response when unauthenticated", async () => {
@@ -217,6 +238,41 @@ describe("POST /api/brand/pay-cycles/[id]/close", () => {
     mockPayCycleFindUnique.mockResolvedValue({
       brandId: "brand-1",
       status: "CLOSED",
+    });
+
+    const res = await POST(req(), params());
+
+    expect(res.status).toBe(400);
+    expect(mockClosePayCycle).not.toHaveBeenCalled();
+  });
+
+  // Escrow epic (U3 round 2, M13/M20/L3): HELD is a valid close target on
+  // equal footing with OPEN — a brand's deposit top-up followed by a retried
+  // close is what un-holds a HELD cycle, and closePayCycle itself already
+  // accepts HELD; this route must not 400 it away before ever calling in.
+  it("accepts a HELD cycle (calls closePayCycle, does NOT 400)", async () => {
+    mockPayCycleFindUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "HELD",
+    });
+    mockClosePayCycle.mockResolvedValue({
+      id: "pc-1",
+      status: "CLOSED",
+      dispatchPending: false,
+      totalAmount: 0,
+      entries: [],
+    });
+
+    const res = await POST(req(), params());
+
+    expect(res.status).not.toBe(400);
+    expect(mockClosePayCycle).toHaveBeenCalledTimes(1);
+  });
+
+  it("still 400s PAID (only OPEN/HELD are valid close targets)", async () => {
+    mockPayCycleFindUnique.mockResolvedValue({
+      brandId: "brand-1",
+      status: "PAID",
     });
 
     const res = await POST(req(), params());

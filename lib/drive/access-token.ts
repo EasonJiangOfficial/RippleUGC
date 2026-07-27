@@ -19,6 +19,11 @@ import { randomUUID } from "crypto";
 import IORedis from "ioredis";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
+import {
+  missingOAuthEnvVars,
+  OAUTH_CONFIG_FAULT_ERRORS,
+  MISSING_CLIENT_CREDENTIALS,
+} from "@/lib/oauth/credential-guard";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -83,19 +88,145 @@ async function readFolderTokens(folderId: string): Promise<FolderTokens | null> 
 }
 
 /**
+ * An AUTH-class refusal from Google's token endpoint — the refresh will NEVER
+ * succeed on retry, so callers must alert rather than treat it as transient.
+ *
+ * Two kinds, with completely different fixes — do not collapse them:
+ *
+ *   CONFIG — OUR OAuth client is wrong on THIS process: `invalid_client`,
+ *     `unauthorized_client`, or our own missing-env preflight. The stored
+ *     refresh token is fine; the deployment's GOOGLE_CLIENT_ID/SECRET are
+ *     absent, blank, or from a different Google Cloud project. Fixed by an
+ *     OPERATOR (set the env vars / restore the OAuth client). Affects EVERY
+ *     folder on the process, so it is CRITICAL and users need do nothing.
+ *
+ *   GRANT — THIS user's consent is dead: `invalid_grant`. The client config is
+ *     fine; the individual refresh token was revoked, expired (unused 6 months
+ *     / testing-mode 7 days), or the Google account password changed. Fixed
+ *     only by that USER reconnecting Drive. Affects one folder.
+ *
+ * The distinction matters operationally: a CONFIG fault mass-alerting as
+ * "users must reconnect" would send every creator through a needless re-consent
+ * that fixes nothing.
+ */
+export class DriveTokenAuthError extends Error {
+  readonly kind: "CONFIG" | "GRANT";
+  /** Google's raw `error` field (or `missing_client_credentials` from preflight). */
+  readonly googleError: string;
+
+  constructor(kind: "CONFIG" | "GRANT", googleError: string, message: string) {
+    super(message);
+    this.name = "DriveTokenAuthError";
+    this.kind = kind;
+    this.googleError = googleError;
+  }
+}
+
+/** True for an auth-class refusal that retrying can never fix. */
+export function isDriveTokenAuthError(err: unknown): err is DriveTokenAuthError {
+  return err instanceof DriveTokenAuthError;
+}
+
+/**
+ * Google `error` codes that mean "the OAuth CLIENT is wrong", not "this grant
+ * is dead". `invalid_client` is the one this repo has actually been burned by:
+ * a deployment missing GOOGLE_CLIENT_ID sends the literal string "undefined"
+ * as the client_id, and Google answers `invalid_client — The OAuth client was
+ * not found.` — which reads like a Google Cloud Console problem but is purely
+ * a missing env var on that service.
+ *
+ * Shared with `lib/token-refresh.ts` (YouTube/TikTok) via
+ * lib/oauth/credential-guard.ts — the whole point of that module is that a
+ * second call site cannot drift away from this table the way it did once.
+ */
+const CONFIG_FAULT_ERRORS = OAUTH_CONFIG_FAULT_ERRORS;
+
+/**
+ * Operator-facing explanation of an auth-class refresh failure. Names the
+ * likely cause and who has to fix it, so the alert is actionable without
+ * anyone having to re-derive the OAuth semantics from the raw Google code.
+ */
+export function describeDriveTokenAuthFailure(err: DriveTokenAuthError): string {
+  if (err.googleError === MISSING_CLIENT_CREDENTIALS) {
+    return (
+      "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are missing or blank on this " +
+      "service. Every Drive token refresh here fails. Set them to the SAME " +
+      "values the web app uses, then redeploy. No user action is required."
+    );
+  }
+  if (err.kind === "CONFIG") {
+    return (
+      "Google rejected OUR OAuth client, not the user's grant. The stored " +
+      "refresh tokens are fine. Check that GOOGLE_CLIENT_ID / " +
+      "GOOGLE_CLIENT_SECRET on this service match the Google Cloud project " +
+      "that issued them, and that the OAuth client still exists. No user " +
+      "action is required."
+    );
+  }
+  return (
+    "This user's Google consent is no longer valid (revoked, expired, or the " +
+    "Google password changed). Only this user can fix it, by reconnecting " +
+    "Google Drive."
+  );
+}
+
+/** The two env vars every Drive token refresh puts on the wire. */
+export const DRIVE_OAUTH_ENV_VARS = [
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+] as const;
+
+/**
+ * Names (in fixed order) of Drive OAuth env vars that are missing, empty, or
+ * whitespace-only right now — `[]` when both are configured. Pure and
+ * side-effect-free so it can be unit-tested and also called at process
+ * startup (worker/index.ts), not just from the request-time preflight below,
+ * which uses this exact same absent/blank test on `GOOGLE_CLIENT_ID` /
+ * `GOOGLE_CLIENT_SECRET`.
+ *
+ * Delegates to the repo-wide predicate in lib/oauth/credential-guard.ts so
+ * Drive, YouTube and TikTok literally cannot disagree about what "configured"
+ * means.
+ */
+export function missingDriveOAuthEnvVars(): string[] {
+  return missingOAuthEnvVars(DRIVE_OAUTH_ENV_VARS);
+}
+
+/**
  * Raw Google refresh — exchanges an encrypted refresh token for a new access
  * token. Does NOT persist. Exported for tests and any future direct caller.
+ *
+ * Throws `DriveTokenAuthError` for auth-class refusals (see that class); every
+ * other failure stays a plain Error so existing transient/fail-open handling
+ * is unchanged.
  */
 export async function refreshDriveTokenFromGoogle(
   encryptedRefreshToken: string,
 ): Promise<{ accessToken: string; expiresAt: Date }> {
+  // Preflight: never POST the literal string "undefined" as client_id. Without
+  // this, a deployment missing the env vars gets Google's `invalid_client — The
+  // OAuth client was not found.`, which points investigators at Google Cloud
+  // Console instead of at the unset variable that actually caused it.
+  if (missingDriveOAuthEnvVars().length > 0) {
+    throw new DriveTokenAuthError(
+      "CONFIG",
+      MISSING_CLIENT_CREDENTIALS,
+      "Google token refresh failed: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET " +
+        "are not configured on this service",
+    );
+  }
+  // Past the guard both are non-blank strings; `?? ""` keeps the type `string`
+  // WITHOUT a non-null assertion — the very operator that caused this outage.
+  const clientId = process.env.GOOGLE_CLIENT_ID ?? "";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET ?? "";
+
   const refreshToken = decrypt(encryptedRefreshToken);
   const res = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      client_id: process.env.GOOGLE_CLIENT_ID!,
-      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+      client_id: clientId,
+      client_secret: clientSecret,
       refresh_token: refreshToken,
       grant_type: "refresh_token",
     }),
@@ -104,9 +235,17 @@ export async function refreshDriveTokenFromGoogle(
     | { access_token?: unknown; expires_in?: unknown; error?: string; error_description?: string }
     | null;
   if (!res.ok) {
-    throw new Error(
-      `Google token refresh failed: ${data?.error ?? res.status} — ${data?.error_description ?? ""}`,
-    );
+    const message = `Google token refresh failed: ${data?.error ?? res.status} — ${data?.error_description ?? ""}`;
+    const googleError = data?.error;
+    if (typeof googleError === "string") {
+      if (CONFIG_FAULT_ERRORS.has(googleError)) {
+        throw new DriveTokenAuthError("CONFIG", googleError, message);
+      }
+      if (googleError === "invalid_grant") {
+        throw new DriveTokenAuthError("GRANT", googleError, message);
+      }
+    }
+    throw new Error(message);
   }
   if (
     !data ||

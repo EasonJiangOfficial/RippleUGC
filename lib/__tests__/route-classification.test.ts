@@ -67,12 +67,34 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/portfolios", "creator portfolios list (NOT the public relay)"],
       ["/community/dashboard", "community leader dashboard (protected, only /community/login is public)"],
       ["/admin/users", "admin sub-route"],
+      ["/community-view/brand-1", "community MEMBER view (protected — auth-required, but onboarding-exempt)"],
     ];
     for (const [pathname, label] of cases) {
       it(`treats ${label} (${pathname}) as NON-public`, () => {
         expect(classifyRoute(pathname).isPublicPage).toBe(false);
       });
     }
+  });
+
+  describe("/community-view (member view) — onboarding-exempt, but NOT public/shell-less", () => {
+    const cases: Array<[string, string]> = [
+      ["/community-view/brand-1", "base member-view path"],
+      ["/community-view/brand-1?tab=roadmap", "member-view with a tab query"],
+      ["/community-view", "bare prefix (edge case)"],
+    ];
+    for (const [pathname, label] of cases) {
+      it(`marks ${label} (${pathname}) isCommunityMemberView`, () => {
+        expect(classifyRoute(pathname).isCommunityMemberView).toBe(true);
+      });
+    }
+
+    it("does not mark an unrelated /community/* (leader surface) as member-view", () => {
+      expect(classifyRoute("/community/dashboard").isCommunityMemberView).toBe(false);
+    });
+
+    it("does not mark /community-viewer (mere prefix collision) as member-view", () => {
+      expect(classifyRoute("/community-viewer").isCommunityMemberView).toBe(false);
+    });
   });
 
   describe("portfolio-relay vs portfolio-maker disambiguation", () => {
@@ -190,6 +212,16 @@ describe("isShellLessRoute — sidebar visibility", () => {
         });
       }
     }
+  });
+
+  describe("/community-view (member view) keeps the sidebar for an authenticated visitor", () => {
+    const route = classifyRoute("/community-view/brand-1");
+    it("authenticated → shell-FULL (sidebar visible)", () => {
+      expect(isShellLessRoute(route, "authenticated")).toBe(false);
+    });
+    it("unauthenticated → shell-less (the layout will also redirect)", () => {
+      expect(isShellLessRoute(route, "unauthenticated")).toBe(true);
+    });
   });
 
   describe("marketing root behaves like a public page", () => {

@@ -6,7 +6,7 @@
  * PR #791 (lib/worker/roles.ts) role-gated every registration site in
  * worker/index.ts: originally 7 `new Worker(` sites (now 6 — the Tier B
  * warmup-strip cleanup removed the engagement-session worker), 11 role-gated
- * `require()` calls, 39 cron registrations, and 2 gated boot IIFEs — all
+ * `require()` calls, 40 cron registrations, and 2 gated boot IIFEs — all
  * keyed off ROLE_QUEUES / the `roles` set parsed from WORKER_ROLES.
  *
  * The existing lib/worker/__tests__/worker-roles.test.ts only cross-checks
@@ -165,8 +165,32 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 40 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
-    expect(cronLineIdxs.length).toBe(40);
+  it("registers exactly 46 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+    // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
+    // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
+    // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
+    // hourly cron ("15 * * * *", same gate) to schedule U2's
+    // releaseDueEscrowDeposits().
+    // 43 -> 45: U7 round 2 registered U4's two worker ticks (U4 implemented
+    // them but left worker/index.ts registration to U7's owned file):
+    // "escrow-disburse" ("*/5 * * * *") and "escrow-wise-reconcile"
+    // ("*/30 * * * *"), both gated on roles.has("housekeeping").
+    // 45 -> 46: Pay stack 3 added the "maturity-settlement-sweep" daily cron
+    // ("20 5 * * *", gated on roles.has("housekeeping")) to schedule
+    // sweepMaturitySettlements().
+    // 46 -> 47: wired the "thumbnail-dead-confirmation" cron
+    // ("0 */6 * * *", gated on roles.has("housekeeping")) so
+    // scripts/backfill-mirror-thumbnails.ts's callable core actually runs —
+    // previously nothing in the repo ever triggered it, so
+    // thumbnailDeadConfirmedCount never advanced and no row was ever marked
+    // dead.
+    // 47 -> 46: the refresh-orchestrator lane split replaced THREE hourly
+    // crons that all delegated to the same combined tick (the unified
+    // orchestrator plus the legacy inspiration-refresh and auto-refresh-views
+    // wrappers) with TWO independent lane crons — one for the stray
+    // inspiration rotation, one for the all-user view sync. Net -1. See
+    // worker/refresh-orchestrator-tick.ts.
+    expect(cronLineIdxs.length).toBe(46);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {
@@ -195,6 +219,65 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
   });
 });
 
+// ─── 2b. thumbnail-dead-confirmation cron — registered under housekeeping,  ──
+//         and under housekeeping ONLY ────────────────────────────────────────
+//
+// The generic check above only proves SOME role gates each cron.schedule(
+// site — not that it's the CORRECT role. This is the class of gap Unit 1's
+// brief called out by name ("a job assigned to a role no service owns
+// silently never runs"), so this cron gets its own dedicated, name-anchored
+// assertion rather than relying on the generic scan alone.
+describe("worker/index.ts — thumbnail-dead-confirmation cron is gated on housekeeping, and ONLY housekeeping", () => {
+  // Anchored on the cron-lock NAME (unique, stable) rather than a line
+  // number so this survives unrelated reordering elsewhere in the file.
+  const nameRe = /safeWithCronLock\("thumbnail-dead-confirmation"/;
+
+  it("the cron-lock name appears exactly once in worker/index.ts", () => {
+    const matches = src.match(new RegExp(nameRe.source, "g")) ?? [];
+    expect(matches.length).toBe(1);
+  });
+
+  it("its registration line and the immediately preceding `if (roles.has(...))` are gated on housekeeping — and no other role token appears in either", () => {
+    const lockLineIdx = lines.findIndex((l) => nameRe.test(l));
+    expect(lockLineIdx, "could not find the thumbnail-dead-confirmation cron-lock line").toBeGreaterThanOrEqual(0);
+
+    // Walk upward to the `cron.schedule(` site that owns this lock call,
+    // then confirm ITS line carries the housekeeping gate (inline, per this
+    // cron's actual registration style: `if (roles.has("housekeeping")) cron.schedule(...)`).
+    let scheduleLineIdx = -1;
+    for (let i = lockLineIdx; i >= Math.max(0, lockLineIdx - 10); i--) {
+      if (/cron\.schedule\(/.test(lines[i])) {
+        scheduleLineIdx = i;
+        break;
+      }
+    }
+    expect(scheduleLineIdx, "could not find the owning cron.schedule( site above the lock call").toBeGreaterThanOrEqual(0);
+
+    const scheduleLine = lines[scheduleLineIdx];
+    expect(scheduleLine).toContain('roles.has("housekeeping")');
+
+    for (const otherRole of EVERY_ROLE) {
+      if (otherRole === "housekeeping") continue;
+      expect(
+        scheduleLine.includes(`roles.has("${otherRole}")`),
+        `thumbnail-dead-confirmation's cron.schedule( line references the WRONG role token roles.has("${otherRole}") — got: ${JSON.stringify(scheduleLine)}`,
+      ).toBe(false);
+    }
+  });
+
+  it("the registration-confirmation console.log line is also gated on housekeeping only", () => {
+    const logLineIdx = lines.findIndex((l) =>
+      l.includes('console.log("[thumbnail-dead-confirmation] cron registered'),
+    );
+    expect(logLineIdx).toBeGreaterThanOrEqual(0);
+    expect(lines[logLineIdx]).toContain('roles.has("housekeeping")');
+    for (const otherRole of EVERY_ROLE) {
+      if (otherRole === "housekeeping") continue;
+      expect(lines[logLineIdx].includes(`roles.has("${otherRole}")`)).toBe(false);
+    }
+  });
+});
+
 // ─── 3. role-gated require() sites ───────────────────────────────────────────
 
 describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () => {
@@ -210,6 +293,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./popular-creator-metric-refresh": "enrich",
     "./format-discover": "enrich",
     "./scrape": "scrape",
+    "./video-mirror": "scrape",
     "./inspiration-ask": "enrich",
     "./media-url-backfill": "housekeeping",
     "./email-outbox": "housekeeping",
@@ -229,6 +313,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./popular-creator-metric-refresh": ["popular-creator-metric-refresh"],
     "./format-discover": ["format-discover"],
     "./scrape": ["scrape-creator", "transcribe-video"],
+    "./video-mirror": ["inspiration-video-mirror"],
     "./inspiration-ask": ["inspiration-ask"],
     "./media-url-backfill": ["media-url-backfill"],
     "./email-outbox": ["email-outbox"],
@@ -242,8 +327,8 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     found.push({ role: m[1], modPath: m[2] });
   }
 
-  it("finds exactly 11 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(11);
+  it("finds exactly 12 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(12);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );

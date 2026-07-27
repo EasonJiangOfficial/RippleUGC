@@ -207,7 +207,11 @@ interface ChartCardProps {
   accent?: string;
   /** Optional right-aligned slot (e.g. a metric toggle). */
   action?: ReactNode;
-  /** Chart body height. Default 240px. `"auto"` lets content size itself. */
+  /**
+   * Chart body height. Default 240px. `"auto"` lets content size itself.
+   * A number is a MINIMUM, not a hard cap — see the body-wrapper comment
+   * below for why.
+   */
   height?: number | "auto";
   delay?: number;
   className?: string;
@@ -238,8 +242,8 @@ export function ChartCard({
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
       className={className}
     >
-      <div className="chart-card h-full p-5 sm:p-6">
-        <div className="mb-5 flex items-center gap-3">
+      <div className="chart-card h-full flex flex-col p-5 sm:p-6">
+        <div className="mb-5 flex items-center gap-3 shrink-0">
           <span
             aria-hidden
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
@@ -262,11 +266,50 @@ export function ChartCard({
           </div>
           {action && <div className="ml-auto shrink-0">{action}</div>}
         </div>
-        {height === "auto" ? (
-          <div>{children}</div>
-        ) : (
-          <div style={{ height }}>{children}</div>
-        )}
+        {/* ONE code path for both height modes — never a branch that changes
+            the wrapper depth. Callers may switch `height` between a number
+            and "auto" at runtime (CadenceCard's Calendar↔Bars toggle), and a
+            branch with different nesting would unmount/remount `children` on
+            every toggle, destroying child state (the calendar's opened
+            month — pinned by TrendsSection.test "toggling Calendar→Bars→
+            Calendar PRESERVES the opened month"). */}
+        {
+          // `flex-1` + `minHeight` (NOT a fixed `height`): when this card
+          // sits in a grid row next to a taller sibling (e.g. the Trends
+          // band's Cadence card, whose Calendar view is naturally much
+          // taller), CSS Grid's default stretch grows THIS card's outer
+          // shell to match the row — but a hard-pixel body used to stay
+          // frozen at its old size, leaving dead space below the chart
+          // inside the now-taller card (owner: "the earnings card ends
+          // early leaving a large dead gap"). `flex-1` on a `flex-col`
+          // parent lets the body claim exactly the extra height the grid
+          // gives it. `minHeight` keeps the pre-stretch size as a floor.
+          //
+          // The inner `absolute inset-0` wrapper is load-bearing: children
+          // here are recharts `ResponsiveContainer height="100%"` trees, and
+          // CSS resolves a child's percentage height against the parent's
+          // `height` PROPERTY — which on this body is `auto` (min-height
+          // doesn't participate). Percentage → auto → the chart measures 0
+          // and renders nothing, even though the box itself is 240px tall
+          // (owner: "why are these all empty?"). An absolutely-positioned
+          // box sized by `inset-0` has a definite used height no matter how
+          // the body got its size, so the percentage chain resolves both
+          // when the grid stretches the card and when minHeight is the floor.
+          //
+          // In `height === "auto"` mode both divs are plain blocks (no
+          // positioning) so the body grows with its content — only the
+          // class/style props differ between modes, never the tree shape.
+          <div
+            className={
+              height === "auto" ? undefined : "relative min-h-0 flex-1"
+            }
+            style={height === "auto" ? undefined : { minHeight: height }}
+          >
+            <div className={height === "auto" ? undefined : "absolute inset-0"}>
+              {children}
+            </div>
+          </div>
+        }
       </div>
     </motion.div>
   );
@@ -400,15 +443,22 @@ interface DonutProps {
   /** Tooltip value formatter. Defaults to compact integer. */
   valueFormatter?: (n: number) => string;
   /**
-   * Hide the built-in side legend (the donut then takes the full width).
+   * Hide the built-in legend (the donut then takes the full height).
    * Callers that need a different legend layout — e.g. the creator-share
-   * cards' two-column dot legend — render their own beside/below the donut.
+   * cards' single-column dot legend — render their own below the donut.
    */
   hideLegend?: boolean;
 }
 
 /**
- * Reusable donut with a labelled center + a side legend. Used by the
+ * Reusable donut with a labelled center + a legend BELOW it — full-width
+ * rows (swatch · label · value · %), never a side column. A side legend at
+ * the platform-mix trio's column width (or at half-page width, before the
+ * card reflows to 1-up) squeezed the label into a sliver and truncated every
+ * platform name to its first letter ("I…", "T…", "Y…" — owner: "it's
+ * getting cut off"). Stacking the legend under the chart gives every row the
+ * card's FULL width, so "Instagram"/"TikTok"/"YouTube"/"Facebook" always
+ * render whole, at any card width down to mobile. Used by the
  * active-vs-dormant split (5) and views-by-platform (14). Renders nothing
  * meaningful when every slice is zero — callers show a `ChartEmpty` instead.
  */
@@ -422,8 +472,8 @@ export function Donut({
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
 
   return (
-    <div className="flex h-full items-center gap-4">
-      <div className="relative h-full min-h-[160px] flex-1">
+    <div className="flex h-full flex-col">
+      <div className="relative min-h-[120px] flex-1">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
@@ -459,24 +509,35 @@ export function Donut({
         </div>
       </div>
       {!hideLegend && (
-        <ul className="w-[42%] max-w-[180px] space-y-2.5">
+        <ul className="mt-3 shrink-0 space-y-1.5 border-t border-themed pt-3">
           {slices.map((s) => {
             const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
             return (
-              <li key={s.id} className="flex items-center gap-2 text-sm">
-                <span
-                  aria-hidden
-                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                  style={{ background: s.color }}
-                />
-                <span className="min-w-0 flex-1 truncate text-themed-muted">
-                  {s.label}
+              // `flex-wrap` (NOT `truncate`) is the actual truncation fix: at
+              // a squeezed card width (the trio at a narrow-but-still-lg
+              // viewport, e.g. a sidebar-shrunk ~1024-1150px screen) the
+              // name+value+% no longer fit one line — the value/% group
+              // wraps to its own line instead of clipping the platform name.
+              // The label is NEVER truncated, at any width.
+              <li
+                key={s.id}
+                className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs"
+              >
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <span
+                    aria-hidden
+                    className="h-2 w-2 shrink-0 rounded-sm"
+                    style={{ background: s.color }}
+                  />
+                  <span className="text-themed-muted">{s.label}</span>
                 </span>
-                <span className="nums font-semibold text-themed">
-                  {valueFormatter(s.value)}
-                </span>
-                <span className="nums w-9 text-right text-xs text-themed-dim">
-                  {pct}%
+                <span className="nums inline-flex shrink-0 items-baseline gap-2">
+                  <span className="font-semibold text-themed">
+                    {valueFormatter(s.value)}
+                  </span>
+                  <span className="w-8 text-right text-themed-dim">
+                    {pct}%
+                  </span>
                 </span>
               </li>
             );

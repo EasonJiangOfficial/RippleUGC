@@ -21,6 +21,7 @@ import {
   Trash2,
   Link2,
   BarChart3,
+  ChevronDown,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -31,6 +32,17 @@ import { RemoveCreatorDialog } from "@/components/brand/RemoveCreatorDialog";
 import { CommunityInviteCard } from "@/components/community/CommunityInviteCard";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import type { MarketplacePlatform } from "@/lib/marketplace/types";
+import {
+  MemberStatusPicker,
+  type MemberStatusOption,
+} from "@/components/org/MemberStatusPicker";
+import { CreatorTracker } from "@/components/org/CreatorTracker";
+import type {
+  TrackerFieldsPayload,
+  TrackerPhasePayload,
+} from "@/lib/org/tracker";
+import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
+import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
 
 interface CreatorAccount {
   platform: string;
@@ -57,6 +69,9 @@ interface CreatorRow {
   accounts: CreatorAccount[];
   portfolioUrl: string | null;
   deals: CreatorDeal[];
+  status: MemberStatusOption | null;
+  tracker: TrackerFieldsPayload;
+  latestEntry: LatestProgressLogEntryPayload | null;
 }
 
 type SortKey = "name" | "videoCount" | "totalViews";
@@ -64,6 +79,36 @@ type SortDir = "asc" | "desc";
 
 // Show at most this many deal chips before collapsing to "+N".
 const MAX_VISIBLE_DEALS = 3;
+
+// Short platform labels for the collapsed account summary ("IG ×5 · TT ×6").
+// Canonical order too — the summary always lists platforms in this sequence
+// regardless of the order accounts happen to appear in.
+const PLATFORM_ABBREV: Record<string, string> = {
+  INSTAGRAM: "IG",
+  TIKTOK: "TT",
+  YOUTUBE: "YT",
+  FACEBOOK: "FB",
+};
+const PLATFORM_ORDER = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"];
+
+/** Group accounts by platform (canonical order first) → [{platform, count}]. */
+function summarizeAccounts(
+  accounts: CreatorAccount[],
+): { platform: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const a of accounts) {
+    counts.set(a.platform, (counts.get(a.platform) ?? 0) + 1);
+  }
+  const ordered = [...counts.keys()].sort((a, b) => {
+    const ai = PLATFORM_ORDER.indexOf(a);
+    const bi = PLATFORM_ORDER.indexOf(b);
+    if (ai === -1 && bi === -1) return a.localeCompare(b);
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+  return ordered.map((platform) => ({ platform, count: counts.get(platform)! }));
+}
 
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -84,6 +129,13 @@ export default function CommunityCreatorsPage() {
   // DELETE is in flight (drives the spinner).
   const [pendingRemove, setPendingRemove] = useState<CreatorRow | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  // Org-defined member statuses (populate every card's dropdown; [] → the
+  // picker shows its "Set up statuses…" settings link).
+  const [statusOptions, setStatusOptions] = useState<MemberStatusOption[]>([]);
+  // Org-defined tracker phases (populate the tracker table's Phase dropdowns).
+  const [phaseOptions, setPhaseOptions] = useState<TrackerPhasePayload[]>([]);
+  // Roster (card grid) vs. the traffic-light progress Tracker view.
+  const [view, setView] = useState<"roster" | "tracker">("roster");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,6 +154,71 @@ export default function CommunityCreatorsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Load the org's status definitions once (secondary data — a failure just
+  // leaves the empty-state settings link; no toast).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/org/member-statuses?orgKind=community")
+      .then((r) => (r.ok ? r.json() : { statuses: [] }))
+      .then((d: { statuses?: MemberStatusOption[] }) => {
+        if (active) setStatusOptions(d.statuses ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load the org's tracker phases once (same secondary-data pattern).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/org/tracker-phases?orgKind=community")
+      .then((r) => (r.ok ? r.json() : { phases: [] }))
+      .then((d: { phases?: TrackerPhasePayload[] }) => {
+        if (active) setPhaseOptions(d.phases ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Assign/clear a member's status. Optimistic: swap the pill immediately,
+  // PATCH, roll the roster back + toast on failure (mirrors confirmRemove).
+  const setMemberStatus = useCallback(
+    async (creatorId: string, statusId: string | null) => {
+      const prev = creators;
+      const next = statusId
+        ? (statusOptions.find((o) => o.id === statusId) ?? null)
+        : null;
+      setCreators((cur) =>
+        cur.map((c) => (c.creatorId === creatorId ? { ...c, status: next } : c)),
+      );
+      try {
+        const res = await fetch(
+          `/api/org/members/${creatorId}/status?orgKind=community`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ statusId }),
+          },
+        );
+        if (!res.ok) {
+          const body = await res
+            .json()
+            .catch(() => ({ error: "Could not update status" }));
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+      } catch (err: unknown) {
+        setCreators(prev);
+        toast.error(
+          err instanceof Error ? err.message : "Could not update status",
+        );
+      }
+    },
+    [creators, statusOptions, toast],
+  );
 
   const openAnalytics = useCallback(
     (creatorId: string) => router.push(`/community/creators/${creatorId}`),
@@ -270,47 +387,94 @@ export default function CommunityCreatorsPage() {
         </GlassCard>
       ) : (
         <>
-          {/* Sort control — name / videos / views. No earnings sort (CR-8). */}
-          <div className="flex items-center justify-end gap-2">
-            <label htmlFor="creator-sort" className="text-xs text-themed-dim">
-              Sort by
-            </label>
-            <div className="relative inline-flex items-center">
-              <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
-              <select
-                id="creator-sort"
-                value={`${sortKey}:${sortDir}`}
-                onChange={(e) => {
-                  const [k, d] = e.target.value.split(":") as [SortKey, SortDir];
-                  setSortKey(k);
-                  setSortDir(d);
-                }}
-                className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
-              >
-                <option value="totalViews:desc">Most views</option>
-                <option value="totalViews:asc">Fewest views</option>
-                <option value="videoCount:desc">Most videos</option>
-                <option value="videoCount:asc">Fewest videos</option>
-                <option value="name:asc">Name (A–Z)</option>
-                <option value="name:desc">Name (Z–A)</option>
-              </select>
+          {/* Roster (card grid) | Tracker segmented toggle + (roster only) the
+              sort control. The card-grid roster behavior is untouched. */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Creators view"
+              className="inline-flex shrink-0 rounded-lg surface-secondary p-0.5 text-xs font-medium"
+            >
+              {(["roster", "tracker"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === v}
+                  onClick={() => setView(v)}
+                  className={`rounded-md px-3 py-1.5 capitalize transition-colors ${
+                    view === v
+                      ? "bg-[var(--surface-card)] text-themed shadow-sm"
+                      : "text-themed-muted hover:text-themed"
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
             </div>
+
+            {view === "roster" && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="creator-sort" className="text-xs text-themed-dim">
+                  Sort by
+                </label>
+                <div className="relative inline-flex items-center">
+                  <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
+                  <select
+                    id="creator-sort"
+                    value={`${sortKey}:${sortDir}`}
+                    onChange={(e) => {
+                      const [k, d] = e.target.value.split(":") as [
+                        SortKey,
+                        SortDir,
+                      ];
+                      setSortKey(k);
+                      setSortDir(d);
+                    }}
+                    className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
+                  >
+                    <option value="totalViews:desc">Most views</option>
+                    <option value="totalViews:asc">Fewest views</option>
+                    <option value="videoCount:desc">Most videos</option>
+                    <option value="videoCount:asc">Fewest videos</option>
+                    <option value="name:asc">Name (A–Z)</option>
+                    <option value="name:desc">Name (Z–A)</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {sorted.map((m) => (
-              <CreatorCard
-                key={m.creatorId}
-                creator={m}
-                readOnly={readOnly}
-                viewingAs={viewingAs}
-                removingId={removingId}
-                onOpenAnalytics={openAnalytics}
-                onViewAs={viewAs}
-                onRequestRemove={setPendingRemove}
-              />
-            ))}
-          </div>
+          {view === "roster" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {sorted.map((m) => (
+                <CreatorCard
+                  key={m.creatorId}
+                  creator={m}
+                  readOnly={readOnly}
+                  viewingAs={viewingAs}
+                  removingId={removingId}
+                  statusOptions={statusOptions}
+                  onSetStatus={setMemberStatus}
+                  onOpenAnalytics={openAnalytics}
+                  onViewAs={viewAs}
+                  onRequestRemove={setPendingRemove}
+                />
+              ))}
+            </div>
+          ) : (
+            <CreatorTracker
+              orgKind="community"
+              creators={sorted.map((m) => ({
+                id: m.creatorId,
+                name: m.name,
+                image: m.image,
+                tracker: m.tracker,
+              }))}
+              phaseOptions={phaseOptions}
+              readOnly={readOnly}
+            />
+          )}
         </>
       )}
 
@@ -332,6 +496,8 @@ interface CreatorCardProps {
   readOnly: boolean;
   viewingAs: string | null;
   removingId: string | null;
+  statusOptions: MemberStatusOption[];
+  onSetStatus: (creatorId: string, statusId: string | null) => void;
   onOpenAnalytics: (creatorId: string) => void;
   onViewAs: (creatorId: string) => void;
   onRequestRemove: (creator: CreatorRow) => void;
@@ -342,6 +508,8 @@ function CreatorCard({
   readOnly,
   viewingAs,
   removingId,
+  statusOptions,
+  onSetStatus,
   onOpenAnalytics,
   onViewAs,
   onRequestRemove,
@@ -349,6 +517,15 @@ function CreatorCard({
   const busy = viewingAs !== null || removingId !== null;
   const visibleDeals = m.deals.slice(0, MAX_VISIBLE_DEALS);
   const extraDeals = m.deals.length - visibleDeals.length;
+  // Connected-account chips are collapsed behind a click by default — a
+  // creator with 20+ accounts previously rendered every chip (owner +
+  // community leader Jomar report). Local to the card: each card's toggle
+  // is independent and doesn't need to survive a remount.
+  const [accountsExpanded, setAccountsExpanded] = useState(false);
+  const accountSummary = useMemo(
+    () => summarizeAccounts(m.accounts),
+    [m.accounts],
+  );
 
   return (
     <div
@@ -407,43 +584,95 @@ function CreatorCard({
         <p className="text-xs italic text-themed-dim">No about yet</p>
       )}
 
-      {/* Connected-account handle chips */}
-      {m.accounts.length > 0 && (
+      {/* Org-assigned status — pill + dropdown (pill-only under read-only
+          view-as; a settings link when the org has no definitions yet). */}
+      {(!readOnly || m.status) && (
         <div
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex items-center"
           onClick={(e) => e.stopPropagation()}
         >
-          {m.accounts.map((a) => {
-            const key = `${a.platform}:${a.username}`;
-            const body = (
-              <>
+          <MemberStatusPicker
+            status={m.status}
+            options={statusOptions}
+            readOnly={readOnly}
+            settingsHref="/settings"
+            ariaLabel={`Set status for ${m.name ?? "member"}`}
+            onChange={(statusId) => onSetStatus(m.creatorId, statusId)}
+          />
+        </div>
+      )}
+
+      {/* Progress-log freshness — "who's gone quiet", sourced from the
+          roster embed (no extra fetch per card). */}
+      <ProgressLogFreshnessChip latestEntry={m.latestEntry} />
+
+      {/* Connected-account handle chips — collapsed by default behind a
+          compact platform-icon + count summary; the full @handle chip list
+          only renders once the summary button is clicked. */}
+      {m.accounts.length > 0 && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => setAccountsExpanded((v) => !v)}
+            aria-expanded={accountsExpanded}
+            aria-label={`${accountsExpanded ? "Hide" : "Show"} connected accounts for ${m.name ?? "member"}`}
+            className="inline-flex flex-wrap items-center gap-1.5 rounded-lg surface-secondary px-2 py-1 text-xs text-themed-muted transition hover:text-themed"
+          >
+            {accountSummary.map(({ platform, count }) => (
+              <span key={platform} className="inline-flex items-center gap-1">
                 <PlatformGlyph
-                  platform={a.platform as MarketplacePlatform}
+                  platform={platform as MarketplacePlatform}
                   className="h-3 w-3"
                 />
-                <span className="max-w-[7rem] truncate">@{a.username}</span>
-              </>
-            );
-            return a.profileUrl ? (
-              <a
-                key={key}
-                href={a.profileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
-                aria-label={`Open @${a.username} on ${a.platform}`}
-              >
-                {body}
-              </a>
-            ) : (
-              <span
-                key={key}
-                className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted"
-              >
-                {body}
+                {PLATFORM_ABBREV[platform] ?? platform.slice(0, 2)} ×{count}
               </span>
-            );
-          })}
+            ))}
+            <span aria-hidden className="text-themed-dim">
+              ·
+            </span>
+            <span>
+              {m.accounts.length} account{m.accounts.length === 1 ? "" : "s"}
+            </span>
+            <ChevronDown
+              className={`h-3 w-3 shrink-0 transition-transform ${accountsExpanded ? "rotate-180" : ""}`}
+            />
+          </button>
+
+          {accountsExpanded && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {m.accounts.map((a) => {
+                const key = `${a.platform}:${a.username}`;
+                const body = (
+                  <>
+                    <PlatformGlyph
+                      platform={a.platform as MarketplacePlatform}
+                      className="h-3 w-3"
+                    />
+                    <span className="max-w-[7rem] truncate">@{a.username}</span>
+                  </>
+                );
+                return a.profileUrl ? (
+                  <a
+                    key={key}
+                    href={a.profileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted transition hover:text-themed hover:underline"
+                    aria-label={`Open @${a.username} on ${a.platform}`}
+                  >
+                    {body}
+                  </a>
+                ) : (
+                  <span
+                    key={key}
+                    className="inline-flex items-center gap-1 rounded surface-secondary px-1.5 py-0.5 text-xs text-themed-muted"
+                  >
+                    {body}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -493,7 +722,7 @@ function CreatorCard({
 
       {/* Footer actions */}
       <div
-        className="mt-auto flex items-center gap-2 border-t border-themed pt-3"
+        className="mt-auto flex flex-wrap items-center gap-2 border-t border-themed pt-3"
         onClick={(e) => e.stopPropagation()}
       >
         <Button

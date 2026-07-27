@@ -16,6 +16,8 @@ const PAYOUT_ROUTES: readonly PayoutRoute[] = [
   "CONNECT",
   "WISE_BATCH",
   "LEGACY_MANUAL",
+  // Per-creator rails: both lanes active in one close (split-lane cycle).
+  "MIXED",
 ];
 
 /**
@@ -42,7 +44,29 @@ function parseExpectation(body: unknown): CloseExpectation {
     typeof b.expectedWiseSetDigest === "string" && b.expectedWiseSetDigest.length > 0
       ? b.expectedWiseSetDigest
       : undefined;
-  return { expectedRoute, expectedTotalDebitCents, expectedWiseSetDigest };
+  // Phase D (G11): the CONNECT immutable-PLAN digest the modal previewed. Same fail-closed
+  // parse — a non-string/missing value resolves to undefined → the service enforces
+  // PREVIEW_REQUIRED on a money-moving CONNECT close (never silently downgrade a pay action).
+  const expectedConnectPlanDigest =
+    typeof b.expectedConnectPlanDigest === "string" &&
+    b.expectedConnectPlanDigest.length > 0
+      ? b.expectedConnectPlanDigest
+      : undefined;
+  // Per-creator rails (MIXED): the Wise-lane total the modal previewed. Same
+  // fail-closed parse — missing/garbage resolves undefined → PREVIEW_REQUIRED on
+  // a money-moving Wise lane of a mixed close.
+  const expectedWiseTotalCents =
+    typeof b.expectedWiseTotalCents === "number" &&
+    Number.isFinite(b.expectedWiseTotalCents)
+      ? b.expectedWiseTotalCents
+      : undefined;
+  return {
+    expectedRoute,
+    expectedTotalDebitCents,
+    expectedWiseSetDigest,
+    expectedConnectPlanDigest,
+    expectedWiseTotalCents,
+  };
 }
 
 export async function POST(
@@ -88,7 +112,12 @@ export async function POST(
     return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
-  if (payCycle.status !== "OPEN") {
+  // Escrow epic (U3 round 2, M13/M20/L3): HELD is a valid close target on
+  // equal footing with OPEN — closePayCycle itself already accepts both (a
+  // brand's deposit top-up followed by a retried close is what un-holds a
+  // HELD cycle). This 400 previously blocked that retry before closePayCycle
+  // ever ran; widened here to complete the HELD retry path end-to-end.
+  if (payCycle.status !== "OPEN" && payCycle.status !== "HELD") {
     return NextResponse.json({ error: "Pay cycle is not open" }, { status: 400 });
   }
 
@@ -101,9 +130,15 @@ export async function POST(
     // which rolls back — a ROUTE_DRIFT / DEBIT_DRIFT / PREVIEW_REQUIRED leaves ZERO side
     // effects (no Payment rows, no PaymentIntent, no queue job, cycle stays OPEN).
     const closed = await closePayCycle(id, { expectation });
+    // Phase D (spec 3.2 / §5 row 1 / G6): the close COMMITTED. Answer the truthful
+    // transactional-outbox contract — { closed: true, dispatchPending } — never a generic
+    // 500 after commit. `dispatchPending` is true when the post-commit rail dispatch did
+    // not (yet) succeed; the durable PayoutDispatch outbox row + worker sweeper recover it.
     // Serialize Decimal money columns to plain numbers (audit P1-8).
     return NextResponse.json({
       ...closed,
+      closed: true,
+      dispatchPending: closed.dispatchPending,
       totalAmount: toNum(closed.totalAmount),
       entries: closed.entries.map((e) => ({
         ...e,

@@ -1,23 +1,21 @@
 "use client";
 
-import { useState } from "react";
 import {
   TrendingUp,
   TrendingDown,
   FlaskConical,
   Eye,
-  Play,
   Instagram,
   Flame,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import {
-  loadedTerminalThumbPixel,
-  selfHealingThumbUrl,
-} from "@/lib/inspiration/thumbnail-proxy";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
+import { canPlayInline } from "./InlineVideoPlayer";
+import type { VideoPreviewItem } from "./VideoPreviewSlideout";
 
 export interface TrendingFormatCardData {
   id: string;
@@ -52,6 +50,15 @@ interface TrendingFormatCardProps {
   nicheNames: Record<string, string>;
   /** Live trend signal from the ingested corpus — shown as a badge if present. */
   trendSignal?: FormatTrendSignal;
+  /**
+   * INSTAGRAM/TIKTOK example-video tile click → open the on-RippleUGC video
+   * preview slide-out (owner: videos must play on RippleUGC, never link out
+   * for a platform that can play here — see `canPlayInline`). YOUTUBE tiles
+   * link out instead — see ExampleVideoThumb's doc comment below for why.
+   * Optional so this component still renders standalone in tests/callers
+   * that don't need the interaction wired up.
+   */
+  onOpenVideo?: (item: VideoPreviewItem) => void;
 }
 
 /** Card for one admin-authored trending format on the Inspiration page. */
@@ -59,6 +66,7 @@ export function TrendingFormatCard({
   format,
   nicheNames,
   trendSignal,
+  onOpenVideo,
 }: TrendingFormatCardProps) {
   const currentNiches = format.currentNicheIds
     .map((id) => nicheNames[id])
@@ -134,7 +142,12 @@ export function TrendingFormatCard({
       {format.exampleVideos.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
           {format.exampleVideos.map((v) => (
-            <ExampleVideoThumb key={v.id} video={v} />
+            <ExampleVideoThumb
+              key={v.id}
+              video={v}
+              formatName={format.name}
+              onOpenVideo={onOpenVideo}
+            />
           ))}
         </div>
       )}
@@ -142,52 +155,53 @@ export function TrendingFormatCard({
   );
 }
 
-/** Per-tile state container so each thumbnail can independently error-swap. */
+/**
+ * Per-tile state container so each thumbnail can independently error-swap.
+ * Clicking an INSTAGRAM or TIKTOK tile opens the on-RippleUGC video preview
+ * slide-out — never a link out (owner: videos must play on RippleUGC, no
+ * button to leave the app; "why isn't this available for trending posts, I
+ * don't care what the source is you just need to download it and display it
+ * on Ripple"). TikTok inspiration videos are now downloaded on first play and
+ * mirrored to our own storage (`lib/inspiration/video-mirror.ts`) rather than
+ * linked out — `InlineVideoPlayer` resolves them via a probe/poll state
+ * machine, see its module doc. YOUTUBE tiles still fall back to the ORIGINAL
+ * external-link behavior: there is no YouTube scraper in lib/scrape/ at all,
+ * and the single-post recovery fallback (lib/inspiration/
+ * transcript-recovery.ts) only supports INSTAGRAM. Routing a YOUTUBE tile
+ * into the slide-out would open a panel that can never play anything — a
+ * dead end where a working external link used to be. `canPlayInline`
+ * (imported from InlineVideoPlayer.tsx, the single source of truth for which
+ * platforms play inline) treats an absent/unknown platform value as
+ * NOT-playable (fails toward the working link, never toward a dead panel).
+ */
 function ExampleVideoThumb({
   video,
+  formatName,
+  onOpenVideo,
 }: {
   video: TrendingFormatCardData["exampleVideos"][number];
+  formatName: string;
+  onOpenVideo?: (item: VideoPreviewItem) => void;
 }) {
-  const [broken, setBroken] = useState(false);
   // Self-healing /api/thumbnail (NOT the byte-forwarding proxy): the stored
   // IG/TikTok signed CDN URL expires within hours, and the proxy just 410s on
   // an expired URL. The self-healing route re-fetches a fresh URL via free
   // IG oEmbed and mirrors the bytes durably, so the tile recovers instead of
-  // rotting.
+  // rotting. Rows ALREADY on our durable storage skip the route entirely and
+  // come straight back as a CDN URL — see `selfHealingThumbUrl`.
   const proxied = selfHealingThumbUrl(
     video.id,
     "TRENDING_FORMAT_EXAMPLE",
     video.thumbnailUrl,
   );
-  return (
-    <a
-      href={video.postUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-      aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
-    >
-      {proxied && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={proxied}
-          alt={video.caption ?? ""}
-          loading="lazy"
-          decoding="async"
-          onError={() => setBroken(true)}
-          // /api/thumbnail answers terminal failure with 200 + a 1×1 GIF
-          // (never a broken-image glyph), so onError can't catch it — detect
-          // the placeholder pixel and flip to the icon fallback.
-          onLoad={(e) => {
-            if (loadedTerminalThumbPixel(e.currentTarget)) setBroken(true);
-          }}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-themed-dim">
-          <Play className="h-5 w-5" />
-        </div>
-      )}
+  const playsInline = canPlayInline(video.platform);
+  const thumbBody = (
+    <>
+      <InspirationThumb
+        src={proxied}
+        alt={video.caption ?? ""}
+        imgClassName="group-hover:scale-[1.05]"
+      />
       <div className="absolute right-1 top-1">
         {video.platform === "TIKTOK" ? (
           <TikTokIcon className="h-3.5 w-3.5 text-white drop-shadow" />
@@ -201,6 +215,36 @@ function ExampleVideoThumb({
           {formatCompact(video.viewCount)}
         </span>
       </div>
+    </>
+  );
+  return playsInline ? (
+    <button
+      type="button"
+      onClick={() =>
+        onOpenVideo?.({
+          id: video.id,
+          platform: video.platform,
+          source: "TRENDING_FORMAT_EXAMPLE",
+          thumbnailUrl: video.thumbnailUrl,
+          title: video.caption,
+          subtitle: `Example — ${formatName}`,
+          postUrl: video.postUrl,
+        })
+      }
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Play example video with ${formatCompact(video.viewCount)} views`}
+    >
+      {thumbBody}
+    </button>
+  ) : (
+    <a
+      href={video.postUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="group relative block aspect-[9/16] w-full overflow-hidden rounded-lg surface-secondary text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
+    >
+      {thumbBody}
     </a>
   );
 }

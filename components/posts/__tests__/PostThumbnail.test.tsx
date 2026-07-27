@@ -98,6 +98,15 @@ describe("PostThumbnail", () => {
     expect(screen.getByTestId("placeholder")).toBeInTheDocument();
   });
 
+  it("a healUrl IDENTICAL to the stored src is collapsed — one error goes straight to the placeholder, never a same-URL retry", () => {
+    const same = "/api/thumbnail?id=pp-1&type=PLATFORM_POST";
+    renderThumb({ src: same, healUrl: same });
+
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByTestId("placeholder")).toBeInTheDocument();
+  });
+
   it("a NEW src from the parent resets the failed state", () => {
     const { rerender } = renderThumb();
 

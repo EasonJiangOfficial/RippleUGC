@@ -32,6 +32,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { resolveStudentView } from "@/lib/community/student-view";
 import { reconcileImpersonatedCommunity } from "@/lib/community/member-access";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
@@ -98,10 +99,26 @@ export async function GET(
       // Resolved to a renderable URL below and shown beside the community name
       // in the creator-facing header.
       brandLogo: true,
+      // Owner toggle: when false, community-WIDE analytics are withheld from
+      // members (see the branch below). Absent/true → shown (default).
+      showMemberCommunityAnalytics: true,
     },
   });
 
   if (!community || community.orgType !== COMMUNITY_ORG_TYPE) {
+    return NextResponse.json({ error: "Community not found" }, { status: 404 });
+  }
+
+  // 2b. IMPERSONATION SCOPE (TENANT-BOUND / auth seam): under "View as" the acting
+  //     id is the impersonated creator M, so the membership guard below would let
+  //     a leader unlock ANY community M belongs to — including one owned by a
+  //     DIFFERENT org. Authorize the community against the CLAIM ORG the session
+  //     is bound to (`scopeOrgId`): the target community must be the very org the
+  //     session controls. 404 (not 403) so a foreign community M belongs to is
+  //     indistinguishable from a missing one — the impersonation guard must not
+  //     become an existence oracle (P1-GATE2 F6); matches the not-a-community 404
+  //     above. No-op off-impersonation → self-access is byte-identical.
+  if (acting.impersonating && communityId !== acting.scopeOrgId) {
     return NextResponse.json({ error: "Community not found" }, { status: 404 });
   }
 
@@ -117,10 +134,25 @@ export async function GET(
   });
 
   if (!membership) {
-    return NextResponse.json(
-      { error: "You are not a member of this community" },
-      { status: 403 },
-    );
+    // "Student view": the one narrow exception to the 403 — a live, explicitly
+    // entered, read-only preview held by the LIVE session user (`sessionUserId`,
+    // never the acting id) for THIS community, which they own or staff. Skipped
+    // under an impersonation so a preview can never compose with an identity
+    // swap. No cookie ⇒ no-op ⇒ this 403 fires exactly as before.
+    //
+    // The roster this unlocks is not new authority for anyone who can hold the
+    // cookie: only OWNER and MANAGER seats can reach this surface at all
+    // (middleware confines EDITOR / HEAD_EDITOR to /editor and VA to /va), and
+    // both already read the same roster through the leader surfaces.
+    const preview = acting.impersonating
+      ? { active: false as const }
+      : await resolveStudentView(communityId, sessionUserId);
+    if (!preview.active) {
+      return NextResponse.json(
+        { error: "You are not a member of this community" },
+        { status: 403 },
+      );
+    }
   }
 
   const communityName = community.brandName ?? community.name ?? "Community";
@@ -155,6 +187,32 @@ export async function GET(
 
   const leaderboard = await aggregateMemberLeaderboard(memberIds, userId);
 
+  const viewerRank = leaderboard.find((r) => r.isViewer)?.rank ?? null;
+
+  // OWNER VISIBILITY GATE (defense-in-depth, primary): when the org owner has
+  // hidden community-wide analytics (showMemberCommunityAnalytics=false),
+  // WITHHOLD the community-WIDE surfaces at the SERVER so the data never reaches
+  // the browser — not merely hidden CSS. We DROP the peer leaderboard rows
+  // (`leaderboard: []`), skip the heavy dashboard builder entirely
+  // (`dashboard: null`), and zero the community-wide totals. The member's OWN
+  // standing is preserved: `viewerRank` + `totalMembers` still surface "You're
+  // #N of M". Absent/true → full analytics (default, current behavior).
+  if (community.showMemberCommunityAnalytics === false) {
+    const hidden: MemberViewResponse = {
+      communityName,
+      communityLogo,
+      theme,
+      totalMembers: memberIds.length,
+      totalVideos: 0,
+      totalViews: 0,
+      viewerRank,
+      leaderboard: [],
+      dashboard: null,
+      communityAnalyticsHidden: true,
+    };
+    return NextResponse.json(hidden);
+  }
+
   // Money-free dashboard bundle scoped to THIS community's members. The
   // leaderboard rows already carry every member's identity (name + image), so
   // the dashboard's health/content label maps need no extra `User` query. This
@@ -174,8 +232,6 @@ export async function GET(
 
   const totalVideos = leaderboard.reduce((sum, r) => sum + r.videoCount, 0);
   const totalViews = leaderboard.reduce((sum, r) => sum + r.totalViews, 0);
-  const viewerRank =
-    leaderboard.find((r) => r.isViewer)?.rank ?? null;
 
   const response: MemberViewResponse = {
     communityName,
@@ -187,6 +243,7 @@ export async function GET(
     viewerRank,
     leaderboard,
     dashboard,
+    communityAnalyticsHidden: false,
   };
 
   return NextResponse.json(response);

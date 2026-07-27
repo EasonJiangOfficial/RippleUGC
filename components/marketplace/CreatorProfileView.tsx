@@ -10,7 +10,7 @@
  * warm and confident, NOT the admin editorial/mono system. Numerals are bold
  * display (no monospace); one purposeful blue accent (CTA, tags, cover band).
  */
-import Link from "next/link";
+// import Link from "next/link"; // disabled with the /marketplace back-link (owner directive 2026-07-17); restore alongside the footer link below
 // Pure module (no "use client") — this is a SERVER component, so it must import
 // the formatter from a non-client boundary or calling it throws at runtime.
 import { fmtCompact } from "@/components/leaderboard/format";
@@ -207,7 +207,7 @@ export function CreatorProfileView({
             <a
               href={profile.generatedSiteUrl}
               target="_blank"
-              rel="noopener noreferrer"
+              rel="nofollow noopener noreferrer"
               className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-primary)] transition hover:opacity-80"
             >
               View full portfolio →
@@ -317,7 +317,7 @@ export function CreatorProfileView({
         </div>
       </section>
 
-      {/* Back to directory */}
+      {/* Back to directory — disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
       <footer className="mt-10 border-t border-themed pt-8">
         <Link
           href="/marketplace"
@@ -326,6 +326,7 @@ export function CreatorProfileView({
           ← Browse all creators
         </Link>
       </footer>
+      */}
     </div>
   );
 }

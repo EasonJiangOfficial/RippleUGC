@@ -1,0 +1,157 @@
+/**
+ * GET /api/creator/programs
+ *
+ * Every program org the signed-in user should see in the Sidebar's per-program
+ * nav group, each tagged with HOW they are attached to it (`relation`):
+ *
+ *  - "MEMBER" — a live `BrandMembership` (the org they JOINED). Unchanged from
+ *    the original behavior of this route.
+ *  - "OWNER"  — a COMMUNITY org they OWN: the community org's own login
+ *    (`userId === orgId`, which holds no `BrandTeamMember` row for itself —
+ *    mirrors `resolveViewerMembershipRole` in lib/team/manage.ts) or an "OWNER"
+ *    `BrandTeamMember` seat.
+ *  - "STAFF"  — a COMMUNITY org they hold a NON-owner `BrandTeamMember` seat on
+ *    (MANAGER / HEAD_EDITOR / EDITOR / VA).
+ *
+ * WHY the union exists: ownership and membership live in DIFFERENT tables. A
+ * community founder has NO `BrandMembership` row in their own community, so the
+ * membership-only query this route used to run could not structurally see the
+ * community they created — the reported bug ("I don't see my own community that
+ * I've created as a creator. I only see the one I'm joined to").
+ *
+ * The `relation` tag is REPORTED, not acted on, here: the client decides what to
+ * render (owner's rule: an owned community belongs in the list, one where they
+ * are merely staff should not clutter it — see CreatorProgramNav). Keeping the
+ * decision on the client and the FACT on the server means neither side has to
+ * re-derive the other's rule.
+ *
+ * This route grants NO access. It reports orgs the caller is already provably
+ * attached to; every member/leader surface re-authorizes independently.
+ *
+ * Auth via the SAME impersonation-aware resolver
+ * (lib/community/acting-user.ts) the creator-todos summary route uses —
+ * admin "Log in as" is handled transparently there (requireSession already
+ * resolves to the act-as target). The one case this route refuses on its own:
+ * a live read-only "View as" session (impersonating: true). That surface
+ * shows a LEADER browsing as one of their members; the Sidebar's own
+ * `impersonating` branch never mounts CreatorProgramNav for it, and this is
+ * the server-side backstop — an empty list, never a DB read, so no program
+ * membership data is ever served through that path.
+ */
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { resolveActingUserId } from "@/lib/community/acting-user";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+
+/** How the caller is attached to a program org. */
+export type CreatorProgramRelation = "MEMBER" | "OWNER" | "STAFF";
+
+export interface CreatorProgramRow {
+  id: string;
+  name: string;
+  orgType: string | null;
+  roadmapEnabled: boolean;
+  opportunitiesEnabled: boolean;
+  relation: CreatorProgramRelation;
+}
+
+/** The org columns every branch of the union selects. */
+const ORG_SELECT = {
+  id: true,
+  name: true,
+  brandName: true,
+  orgType: true,
+  roadmapEnabled: true,
+  opportunitiesEnabled: true,
+} as const;
+
+type OrgRow = {
+  id: string;
+  name: string | null;
+  brandName: string | null;
+  orgType: string | null;
+  roadmapEnabled: boolean;
+  opportunitiesEnabled: boolean;
+};
+
+/**
+ * Dedup precedence when a user is attached BOTH ways (production has zero such
+ * users today, but the union makes it representable). LOWER wins.
+ *
+ * MEMBER outranks OWNER deliberately: `relation` describes how the row is
+ * REACHABLE, and a live membership is the most direct route — real data, no
+ * preview needed. Ranking MEMBER first is also the behavior-preserving choice:
+ * a row that renders as MEMBER today keeps behaving exactly as it does today.
+ */
+const RELATION_RANK: Record<CreatorProgramRelation, number> = {
+  MEMBER: 0,
+  OWNER: 1,
+  STAFF: 2,
+};
+
+function toRow(org: OrgRow, relation: CreatorProgramRelation): CreatorProgramRow {
+  return {
+    id: org.id,
+    name: org.brandName ?? org.name ?? "Untitled program",
+    orgType: org.orgType,
+    roadmapEnabled: org.roadmapEnabled,
+    opportunitiesEnabled: org.opportunitiesEnabled,
+    relation,
+  };
+}
+
+export async function GET() {
+  const acting = await resolveActingUserId();
+  if (acting.error) return acting.error;
+
+  if (acting.impersonating) {
+    return NextResponse.json({ programs: [] });
+  }
+
+  const userId = acting.actingUserId;
+
+  const [memberships, teamSeats, self] = await Promise.all([
+    // JOINED programs — unchanged. Deliberately NOT filtered by orgType (the
+    // API stays generic; the client renders community rows only).
+    prisma.brandMembership.findMany({
+      where: { creatorId: userId },
+      select: { brand: { select: ORG_SELECT } },
+    }),
+    // OWNED / STAFFED programs, via the team table where ownership actually
+    // lives. Scoped to COMMUNITY orgs: a BRAND org has no member-facing surface
+    // for this nav group to link to, so surfacing one could only produce a dead
+    // link (the same reason CreatorProgramNav renders community rows only).
+    prisma.brandTeamMember.findMany({
+      where: { userId, brand: { orgType: COMMUNITY_ORG_TYPE } },
+      select: { role: true, brand: { select: ORG_SELECT } },
+    }),
+    // The caller's OWN row: a community org account logged in as itself owns
+    // itself and holds no team seat for itself.
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { ...ORG_SELECT, role: true },
+    }),
+  ]);
+
+  // Merge with precedence, keyed by org id.
+  const byId = new Map<string, CreatorProgramRow>();
+  const add = (row: CreatorProgramRow) => {
+    const existing = byId.get(row.id);
+    if (
+      !existing ||
+      RELATION_RANK[row.relation] < RELATION_RANK[existing.relation]
+    ) {
+      byId.set(row.id, row);
+    }
+  };
+
+  for (const m of memberships) add(toRow(m.brand, "MEMBER"));
+  for (const seat of teamSeats) {
+    add(toRow(seat.brand, seat.role === "OWNER" ? "OWNER" : "STAFF"));
+  }
+  if (self && self.role === "BRAND" && self.orgType === COMMUNITY_ORG_TYPE) {
+    add(toRow(self, "OWNER"));
+  }
+
+  return NextResponse.json({ programs: [...byId.values()] });
+}

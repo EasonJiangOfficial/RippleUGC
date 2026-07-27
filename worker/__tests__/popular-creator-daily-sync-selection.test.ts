@@ -29,7 +29,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const {
   prismaMock,
   igScrapeMock,
-  igWebScrapeMock,
   tiktokScrapeMock,
   dailySyncQueueMock,
   enrichQueueMock,
@@ -46,13 +45,13 @@ const {
       findMany: vi.fn(),
       upsert: vi.fn(),
       updateMany: vi.fn(),
+      aggregate: vi.fn(),
     },
     scheduledPost: {
       findMany: vi.fn(),
     },
   },
   igScrapeMock: vi.fn(),
-  igWebScrapeMock: vi.fn(),
   tiktokScrapeMock: vi.fn(),
   dailySyncQueueMock: {
     getRepeatableJobs: vi.fn(async () => []),
@@ -87,16 +86,25 @@ vi.mock("@/lib/redis-connection", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
-vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
-  mirrorThumbnails: async (
-    items: ReadonlyArray<{ key: string; url: string | null }>,
-  ) => items.map((it) => it.url),
-}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)
+  // and stub ONLY the network+S3 call, so the durable/ephemeral distinction
+  // this suite relies on is computed by production code, not re-implemented
+  // here. The stub reports every non-null url as successfully mirrored.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: async (
+      items: ReadonlyArray<{ key: string; url: string | null }>,
+    ) => items.map((it) => ({ url: it.url, durable: it.url != null })),
+  };
+});
 vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
   upsertEnrichmentBatch: (arg: unknown) => upsertBatchMock(arg),
 }));
@@ -118,6 +126,12 @@ const EXPECTED_SELECTION_WHERE = {
         },
       },
     },
+    // Connected-account auto-sourcing (owner ruling 2026-07-23) — a
+    // PLATFORM-sourced, still-active row must be scraped even while
+    // isPopular is still false, or it could never accumulate the views
+    // needed to auto-promote. See AUTO_SOURCED_ACTIVE_WHERE in
+    // lib/popular-creator-sync.ts.
+    { source: "PLATFORM", autoActive: true },
   ],
 };
 
@@ -148,6 +162,9 @@ beforeEach(() => {
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
   prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
@@ -163,9 +180,29 @@ describe("runDailySync — creator selection where-shape", () => {
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: EXPECTED_SELECTION_WHERE,
-        orderBy: { lastScrapedAt: "asc" },
+        orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
       }),
     );
+  });
+
+  it("orders NULLS FIRST so a never-scraped creator can't be permanently stranded behind the already-scraped pool (rotation-starvation regression)", async () => {
+    // Postgres's ASC default puts NULLs LAST. If a budget-exhaustion `break`
+    // (see runDailySync's Looter2BudgetExhaustedError handling) stops the
+    // tick partway through, every creator after the cut point is deferred to
+    // tomorrow — and under NULLS LAST, never-scraped creators sort dead last,
+    // so they are never the ones that get through. NULLS FIRST is the fix:
+    // the reverted `{ lastScrapedAt: "asc" }` shape must fail this assertion.
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
+
+    await runDailySync();
+
+    const arg = prismaMock.publicCreator.findMany.mock.calls[0][0] as {
+      orderBy: unknown;
+    };
+    expect(arg.orderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    expect(arg.orderBy).not.toEqual({ lastScrapedAt: "asc" });
   });
 
   it("scoped (admin manual-trigger) tick stays isPopular-only — matches its caller's up-front validation", async () => {

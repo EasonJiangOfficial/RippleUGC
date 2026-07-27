@@ -5,8 +5,8 @@
  *   - DST spring-forward GAP and fall-back FOLD resolution
  *   - midnight / month / year rollover in custom-slot allocation
  *   - malformed customTimes range values (regex passes "99:99")
- *   - malformed scheduleStartTime (NaN propagation) — documents a robustness
- *     gap in the interval daily-cap branch (see BUG note below)
+ *   - malformed scheduleStartTime (NaN propagation) — guarded to the 09:00
+ *     grid so interval mode never persists an Invalid Date
  *   - empty / falsy interval, dailyVideos boundaries (0, negative)
  *   - all-occupied custom slots exhausting the 366-day backstop
  *
@@ -292,14 +292,30 @@ describe("getNextScheduleTime — interval / fallback boundaries", () => {
     expect(t.getMinutes()).toBe(0);
   });
 
-  it("interval daily-cap branch is SAFE against a malformed start time (falls back to 09:00 next day)", () => {
-    // When scheduledTodayCount >= dailyVideos, the daily-cap branch materializes
-    // at the configured start time. A malformed/legacy scheduleStartTime ("bad"
-    // → NaN) is now guarded (NaN startH/startM fall back to 09:00), so it can no
-    // longer produce an Invalid Date that the worker would persist as an
-    // unschedulable post. Rolls to the next local day at 09:00.
+  it("interval mode is SAFE against a malformed start time (NaN → 09:00 grid, never an Invalid Date)", () => {
+    // A malformed/legacy scheduleStartTime ("bad" → NaN) is guarded to the
+    // 09:00 default, so the decoupled interval sequence materializes on the
+    // 09:00 grid (09,12,15,…) — never an Invalid Date the worker would persist
+    // as an unschedulable post. dailyVideos/scheduledTodayCount are ignored
+    // (interval mode is decoupled, owner 2026-07-16). First slot after the
+    // 13:00 last-post and the 14:05 buffer is 15:00, same day.
     const now = new Date(2026, 5, 2, 14, 0, 0);
     const last = new Date(2026, 5, 2, 13, 0, 0);
+    const t = getNextScheduleTime(null, 180, "bad", last, 3, 3, null, now)!;
+    expect(Number.isNaN(t.getTime())).toBe(false);
+    expect(t.getFullYear()).toBe(2026);
+    expect(t.getMonth()).toBe(5);
+    expect(t.getDate()).toBe(2);
+    expect(t.getHours()).toBe(15);
+    expect(t.getMinutes()).toBe(0);
+  });
+
+  it("interval mode with a malformed start rolls to the NEXT day on the 09:00 grid when today is exhausted", () => {
+    // Same malformed-start guard, but now late enough that every in-day
+    // 09:00-grid slot is in the past → the sequence resets to the next day at
+    // the 09:00 fallback, still a valid (non-NaN) instant.
+    const now = new Date(2026, 5, 2, 23, 30, 0);
+    const last = new Date(2026, 5, 2, 21, 0, 0);
     const t = getNextScheduleTime(null, 180, "bad", last, 3, 3, null, now)!;
     expect(Number.isNaN(t.getTime())).toBe(false);
     expect(t.getFullYear()).toBe(2026);
@@ -321,6 +337,60 @@ describe("getNextScheduleTime — interval / fallback boundaries", () => {
     expect(t.getDate()).toBe(6);
     expect(t.getHours()).toBe(4);
     expect(t.getMinutes()).toBe(39);
+  });
+
+  // ── Out-of-RANGE (not just NaN) start time — regression for the dense-loop
+  //    stranding defect. The zod schema `/^\d{2}:\d{2}$/` accepts "24:00" /
+  //    "26:30" (digit shape only), which set startMinOfDay ≥ 1440 so the dense
+  //    loop `mins < 24*60` never ran → getNextScheduleTime returned null and
+  //    the worker stranded the already-imported file. Fixed by range-checking
+  //    the start via parseHm and falling back to the 09:00 default.
+  it("dense interval with hour ≥ 24 ('24:00') falls back to the 09:00 grid, never null", () => {
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 1, 17, 0, 0);
+    const t = getNextScheduleTime(null, 180, "24:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull(); // pre-fix: null (dense loop never executed)
+    expect(Number.isNaN(t!.getTime())).toBe(false);
+    expect(t!.getDate()).toBe(2);
+    expect(t!.getHours()).toBe(9);
+    expect(t!.getMinutes()).toBe(0);
+  });
+
+  it("dense interval with an even larger hour ('26:30') also falls back to 09:00, never null", () => {
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 1, 17, 0, 0);
+    const t = getNextScheduleTime(null, 240, "26:30", last, 1, 0, null, now);
+    expect(t).not.toBeNull(); // pre-fix: null
+    expect(Number.isNaN(t!.getTime())).toBe(false);
+    expect(t!.getDate()).toBe(2);
+    expect(t!.getHours()).toBe(9);
+    expect(t!.getMinutes()).toBe(0);
+  });
+
+  it("dense interval with out-of-range MINUTE ('12:99') falls back to 09:00 (was silently mis-placed to 13:39)", () => {
+    // Pre-fix the minute overflow was absorbed by the mins arithmetic and the
+    // post landed at 13:39; the range-check now rejects it and uses 09:00.
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 1, 17, 0, 0);
+    const t = getNextScheduleTime(null, 180, "12:99", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    expect(t!.getDate()).toBe(2);
+    expect(t!.getHours()).toBe(9); // pre-fix: 13
+    expect(t!.getMinutes()).toBe(0); // pre-fix: 39
+  });
+
+  it("sparse interval (≥ 24h) with '24:00' schedules a DAYTIME 09:00 slot, not overnight midnight", () => {
+    // Pre-fix materialize(cal, 24, 0) rolled to the NEXT day's 00:00 (an
+    // overnight post the PR's daytime-only intent forbids); now it is 09:00
+    // on the anchor day.
+    const now = new Date(2026, 5, 2, 6, 0, 0);
+    const last = new Date(2026, 5, 2, 8, 0, 0);
+    const t = getNextScheduleTime(null, 1440, "24:00", last, 1, 0, null, now);
+    expect(t).not.toBeNull();
+    expect(Number.isNaN(t!.getTime())).toBe(false);
+    expect(t!.getDate()).toBe(2); // pre-fix: 3 (rolled overnight)
+    expect(t!.getHours()).toBe(9); // pre-fix: 0 (midnight)
+    expect(t!.getMinutes()).toBe(0);
   });
 });
 

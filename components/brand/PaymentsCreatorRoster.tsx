@@ -24,9 +24,10 @@
  * Changing the parent cycle refreshes the roster; expanding a creator mounts
  * the panel with that cycle's window.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { formatPayCycleWindow } from "@/lib/pay-cycle-dates";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Instagram,
@@ -37,6 +38,7 @@ import {
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -57,7 +59,18 @@ export interface RosterCycleOption {
   campaign: { name?: string };
 }
 
-type RosterPayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
+/**
+ * Mirrors `PayoutStatus` in lib/payout-status.ts. `PROCESSING` is a payout whose
+ * provider transfer was created but whose funding was never confirmed — it is NOT
+ * paid and its amount is still counted in the cycle's total owed.
+ */
+type RosterPayoutStatus =
+  | "PAID"
+  | "PROCESSING"
+  | "PENDING"
+  | "APPROVED"
+  | "FAILED"
+  | "UNPAID";
 
 /**
  * Stripe Connect payout-pipeline chip status (lib/stripe/payout-roster-status).
@@ -72,6 +85,27 @@ type ConnectChipStatus =
   | "paid_to_bank"
   | "failed";
 
+/**
+ * Per-creator payout rail + auto-payout resolution (owner feature 2026-07-22;
+ * per-creator-ONLY ruling 2026-07-23). `effectiveRail` is exactly `override` —
+ * null means "Not set" (no brand-level default to fall back on), and this
+ * creator is ALWAYS manual regardless of `effectiveAutoPayout`.
+ */
+export interface PayoutRailInfo {
+  override: "STRIPE_CONNECT" | "WISE" | null;
+  autoPayoutOverride: boolean | null;
+  effectiveRail: "STRIPE_CONNECT" | "WISE" | null;
+  /** true ONLY when autoPayoutOverride === true. */
+  effectiveAutoPayout: boolean;
+  warning:
+    | "STRIPE_UNAVAILABLE"
+    | "STRIPE_NOT_ONBOARDED"
+    | "WISE_UNAVAILABLE"
+    | "WISE_NOT_CONNECTED"
+    | "WISE_NO_EMAIL"
+    | null;
+}
+
 interface RosterCreator {
   id: string;
   name: string | null;
@@ -85,6 +119,18 @@ interface RosterCreator {
   totalPay: number;
   payoutStatus: RosterPayoutStatus;
   hasEntry: boolean;
+  /** Per-creator payout rail/auto-payout state (absent on legacy responses). */
+  payoutRail?: PayoutRailInfo;
+  /**
+   * The creator's OWN "how you get paid" choice — READ-ONLY here (owner
+   * directive, 2026-07-23: set on the creator side, never the brand's).
+   * Absent on legacy responses. `ready` = the creator's own setup is
+   * complete for that method.
+   */
+  payoutMethod?: {
+    kind: "STRIPE_CONNECT" | "PAYPAL" | "WISE" | null;
+    ready: boolean;
+  };
   /**
    * Freshness watermark for this creator's counted views (max viewsSyncedAt
    * across their in-lens accounts, falling back to max post.updatedAt). null
@@ -136,13 +182,20 @@ function formatAgo(iso: string, nowMs: number = Date.now()): string {
  * OR when a creator with accounts has never been stamped (null) — both mean a
  * snapshot right now might count stale views. `oldest` is null when no creator
  * has any in-lens account/post yet.
+ *
+ * `oldestName` names the creator holding that MIN watermark. The banner's min
+ * rollup is intentional (a snapshot is only as fresh as its stalest creator),
+ * but rendered bare it read as "refresh is broken" when one laggard dragged
+ * the roster-wide line down while every row showed a fresh per-creator MAX —
+ * naming the anchor makes the min semantics legible.
  */
 function computeRosterFreshness(
   creators: RosterCreator[],
   nowMs: number = Date.now(),
-): { oldest: string | null; stale: boolean } {
+): { oldest: string | null; oldestName: string | null; stale: boolean } {
   let oldestMs = Infinity;
   let oldestIso: string | null = null;
+  let oldestName: string | null = null;
   let sawNull = false;
   for (const c of creators) {
     if (c.accounts.length === 0) continue; // no accounts → nothing to refresh
@@ -154,15 +207,65 @@ function computeRosterFreshness(
     if (Number.isFinite(ms) && ms < oldestMs) {
       oldestMs = ms;
       oldestIso = c.viewsSyncedAt;
+      oldestName = c.name;
     }
   }
   const stale = sawNull || (oldestIso !== null && nowMs - oldestMs > VIEWS_STALE_MS);
-  return { oldest: oldestIso, stale };
+  return { oldest: oldestIso, oldestName, stale };
+}
+
+/**
+ * Per-account outcome tally of one "Refresh views" loop. Every attempted
+ * account lands in exactly one bucket, so ok+rateLimited+notFound+failed ===
+ * the number of accounts attempted. Drives the post-loop outcome line — the
+ * loop is deliberately never silent (the old bare `catch {}` made 100%-failing
+ * refreshes look like successes for a year).
+ */
+interface RefreshOutcome {
+  ok: number;
+  rateLimited: number;
+  notFound: number;
+  failed: number;
+}
+
+/** Human copy + tone for the post-refresh outcome line. */
+function refreshOutcomeLine(o: RefreshOutcome): {
+  text: string;
+  hint: string | null;
+  tone: "success" | "warn" | "error";
+} {
+  const total = o.ok + o.rateLimited + o.notFound + o.failed;
+  if (o.ok === total) {
+    return {
+      text: `Refreshed ${total} account${total === 1 ? "" : "s"}`,
+      hint: null,
+      tone: "success",
+    };
+  }
+  const parts: string[] = [];
+  if (o.rateLimited > 0) parts.push(`${o.rateLimited} rate-limited`);
+  if (o.failed > 0) parts.push(`${o.failed} failed`);
+  if (o.notFound > 0) parts.push(`${o.notFound} not found`);
+  return {
+    text: `Refreshed ${o.ok} of ${total} accounts — ${parts.join(", ")}`,
+    // Rate-limited ≠ broken: the per-account refresh cap is 5/hour, so the
+    // right advice is "wait", distinct from hard failures.
+    hint:
+      o.rateLimited > 0
+        ? "Rate-limited accounts can be refreshed again in about an hour."
+        : null,
+    // Only-rate-limited misses are a "wait it out" amber; any hard failure
+    // (error / vanished account) is red.
+    tone: o.failed + o.notFound > 0 ? "error" : "warn",
+  };
 }
 
 function payoutBadge(status: RosterPayoutStatus) {
   const map: Record<RosterPayoutStatus, { variant: BadgeProps["variant"]; label: string }> = {
     PAID: { variant: "success", label: "Paid" },
+    // Transfer created, funding NOT confirmed — money may not have moved, so this
+    // is deliberately not a success badge and the amount stays in "total owed".
+    PROCESSING: { variant: "warning", label: "Processing" },
     PENDING: { variant: "warning", label: "Pending" },
     APPROVED: { variant: "default", label: "Approved" },
     FAILED: { variant: "error", label: "Failed" },
@@ -173,28 +276,89 @@ function payoutBadge(status: RosterPayoutStatus) {
 }
 
 /**
- * Stripe Connect payout-pipeline chip. Renders only when the roster row
- * carries a `connectStatus` (i.e. STRIPE_CONNECT_ENABLED on the server). It is
- * ADDITIVE to the existing payout badge and does not touch the owed amount.
+ * Stripe Connect payout-PIPELINE chip. Owner decision 2026-07-22 ("remove
+ * these tags — this doesn't even make sense"): the blanket per-row
+ * "Needs onboarding" pill is GONE — `needs_onboarding` renders NOTHING here
+ * (the onboarding signal is now the targeted inline warning, shown only when
+ * Stripe is the creator's EFFECTIVE rail and auto payout is on). Only real
+ * pipeline movement (funding/transfer/paid/failed) renders a chip, and only
+ * for creators whose effective rail is Stripe.
  */
-function connectChip(status: ConnectChipStatus) {
-  const map: Record<
-    ConnectChipStatus,
-    { variant: BadgeProps["variant"]; label: string }
+function connectPipelineChip(status: ConnectChipStatus) {
+  const map: Partial<
+    Record<ConnectChipStatus, { variant: BadgeProps["variant"]; label: string }>
   > = {
-    needs_onboarding: { variant: "glass", label: "Needs onboarding" },
     funding_pending: { variant: "warning", label: "Funding pending" },
     funded: { variant: "default", label: "Funded" },
     transfer_sent: { variant: "default", label: "Transfer sent" },
     paid_to_bank: { variant: "success", label: "Paid to bank" },
     failed: { variant: "error", label: "Payout failed" },
   };
-  const { variant, label } = map[status];
+  const entry = map[status];
+  if (!entry) return null; // needs_onboarding (or unknown) → no chip, ever.
   return (
-    <Badge variant={variant} className="gap-1">
+    <Badge variant={entry.variant} className="gap-1">
       <Landmark className="h-3 w-3" />
-      {label}
+      {entry.label}
     </Badge>
+  );
+}
+
+/**
+ * The ONE actionable inline warning for a creator's effective rail. Precedence
+ * (owner refinement): effective auto payout OFF → the server sends warning:null
+ * and this renders nothing — a manual-payout creator needs no provider status.
+ */
+const RAIL_WARNING_COPY: Record<
+  NonNullable<PayoutRailInfo["warning"]>,
+  string
+> = {
+  STRIPE_UNAVAILABLE: "Stripe unavailable — will pay manually",
+  STRIPE_NOT_ONBOARDED: "Stripe onboarding incomplete — will pay manually",
+  WISE_UNAVAILABLE: "Wise disabled — will pay manually",
+  WISE_NOT_CONNECTED: "Connect Wise first — will pay manually",
+  WISE_NO_EMAIL: "No Wise email on file — will pay manually",
+};
+
+const PAYOUT_METHOD_LABEL: Record<"STRIPE_CONNECT" | "PAYPAL" | "WISE", string> = {
+  STRIPE_CONNECT: "Bank (Stripe)",
+  PAYPAL: "PayPal",
+  WISE: "Wise",
+};
+
+/**
+ * READ-ONLY payout-method cell (owner directive, 2026-07-23: "It should be
+ * set on the creator side" — the brand can see it, never change it here).
+ * No method chosen at all → "Awaiting creator setup" (brief item 3); a
+ * method IS chosen → its label + whether the creator's OWN setup is done.
+ */
+export function PayoutMethodDisplay({
+  method,
+}: {
+  method?: { kind: "STRIPE_CONNECT" | "PAYPAL" | "WISE" | null; ready: boolean };
+}) {
+  if (!method || method.kind === null) {
+    return (
+      <span className="text-xs italic text-themed-dim">
+        Awaiting creator setup
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs font-medium text-themed">
+        {PAYOUT_METHOD_LABEL[method.kind]}
+      </span>
+      <span
+        className={`text-[11px] ${
+          method.ready
+            ? "text-emerald-600 dark:text-emerald-400"
+            : "text-amber-700 dark:text-amber-300"
+        }`}
+      >
+        {method.ready ? "Ready" : "Not set up yet"}
+      </span>
+    </div>
   );
 }
 
@@ -218,7 +382,9 @@ interface PaymentsCreatorRosterProps {
   cycle: RosterCycleOption;
 }
 
-export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
+export function PaymentsCreatorRoster({
+  cycle,
+}: PaymentsCreatorRosterProps) {
   const { readOnly } = useImpersonation();
   const [roster, setRoster] = useState<RosterResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -229,12 +395,23 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
     done: number;
     total: number;
   } | null>(null);
+  // Outcome of the LAST completed refresh loop. null until a loop finishes;
+  // cleared when a new loop starts or the cycle changes.
+  const [refreshOutcome, setRefreshOutcome] = useState<RefreshOutcome | null>(
+    null,
+  );
+  // Generation guard for the refresh loop: switching cycles mid-loop must not
+  // let the stale loop keep POSTing, stamp its progress/outcome under the new
+  // cycle, or refetch the OLD cycle's roster over the new one.
+  const refreshSeq = useRef(0);
 
   useEffect(() => {
+    refreshSeq.current++;
     setRoster(null);
     setError("");
     setExpandedId(null);
     setRefreshProgress(null);
+    setRefreshOutcome(null);
   }, [cycle.id]);
 
   // Monotonic request id: rapid cycle switches fire overlapping fetches, and
@@ -285,15 +462,20 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
   // ONE account per request (serverless-timeout-safe by construction), then
   // reload the roster so the freshness + owed totals reflect the new views.
   // Rate-limited (429) or errored accounts are skipped so one stuck account
-  // never blocks the rest.
+  // never blocks the rest — but every account's result is TALLIED and the
+  // outcome is surfaced after the loop (never silent: the previous bare
+  // `catch {}` + unchecked res.ok hid a 100% failure rate for a year).
   const handleRefreshViews = useCallback(async () => {
     if (!roster) return;
     const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
     if (accountIds.length === 0) return;
+    const seq = ++refreshSeq.current;
+    setRefreshOutcome(null);
     setRefreshProgress({ done: 0, total: accountIds.length });
+    const tally: RefreshOutcome = { ok: 0, rateLimited: 0, notFound: 0, failed: 0 };
     for (let i = 0; i < accountIds.length; i++) {
       try {
-        await fetch(
+        const res = await fetch(
           `/api/brand/pay-cycles/${encodeURIComponent(cycle.id)}/refresh-views`,
           {
             method: "POST",
@@ -301,20 +483,98 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
             body: JSON.stringify({ accountId: accountIds[i] }),
           },
         );
+        if (res.ok) {
+          tally.ok++;
+        } else {
+          // Machine-readable taxonomy from the route: 429 covers BOTH the
+          // route's own 5/hour/account cap and the provider's rate limit
+          // (code PROVIDER_RATE_LIMITED); a missing/unknown code is a hard
+          // failure.
+          const body = (await res.json().catch(() => ({}))) as {
+            code?: unknown;
+          };
+          const code = typeof body.code === "string" ? body.code : null;
+          if (res.status === 429 || code === "PROVIDER_RATE_LIMITED") {
+            tally.rateLimited++;
+          } else if (code === "ACCOUNT_NOT_FOUND") {
+            tally.notFound++;
+          } else {
+            tally.failed++;
+          }
+        }
       } catch {
-        // Skip a failed/blocked account — refresh the rest.
+        // Network-level failure on ONE account never aborts the rest.
+        tally.failed++;
       }
+      // The user switched cycles mid-loop: stop POSTing for the old cycle and
+      // leave the new cycle's state alone (the cycle-change effect already
+      // cleared progress/outcome).
+      if (refreshSeq.current !== seq) return;
       setRefreshProgress({ done: i + 1, total: accountIds.length });
     }
+    if (refreshSeq.current !== seq) return;
+    setRefreshOutcome(tally);
     await fetchRoster(true);
-    setRefreshProgress(null);
+    if (refreshSeq.current === seq) setRefreshProgress(null);
   }, [roster, cycle.id, fetchRoster]);
+
+  // Per-creator auto-payout toggle — PATCH the membership, then silently
+  // refetch so the server recomputes the effective rail + targeted warning
+  // (never duplicated client-side). Owner directive (2026-07-23): payout
+  // METHOD (which rail) is set on the creator side now — this brand surface
+  // only ever writes `autoPayout` (whether the brand auto-dispatches at all,
+  // a separate risk-control decision from which provider is used).
+  const [prefsSavingId, setPrefsSavingId] = useState<string | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+  const updateCreatorPrefs = useCallback(
+    async (
+      creatorId: string,
+      patch: {
+        autoPayout: boolean | null;
+      },
+    ) => {
+      setPrefsSavingId(creatorId);
+      setPrefsError(null);
+      try {
+        const res = await fetch(
+          `/api/brand/members/${encodeURIComponent(creatorId)}/payout-rail`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(patch),
+          },
+        );
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(
+            typeof body.error === "string"
+              ? body.error
+              : "Couldn't save the payout setting",
+          );
+        }
+        await fetchRoster(true);
+      } catch (err) {
+        setPrefsError(
+          err instanceof Error ? err.message : "Couldn't save the payout setting",
+        );
+      } finally {
+        setPrefsSavingId(null);
+      }
+    },
+    [fetchRoster],
+  );
 
   const frozen = roster?.mode === "frozen";
   const refreshing = refreshProgress !== null;
   const freshness = roster
     ? computeRosterFreshness(roster.creators)
-    : { oldest: null as string | null, stale: false };
+    : {
+        oldest: null as string | null,
+        oldestName: null as string | null,
+        stale: false,
+      };
   const hasAnyAccount = roster
     ? roster.creators.some((c) => c.accounts.length > 0)
     : false;
@@ -390,7 +650,11 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                       }
                     >
                       {freshness.oldest
-                        ? `Views last refreshed ${formatAgo(freshness.oldest)}`
+                        ? `Views last refreshed ${formatAgo(freshness.oldest)}${
+                            freshness.oldestName
+                              ? ` (oldest: ${freshness.oldestName})`
+                              : ""
+                          }`
                         : "Views haven't been refreshed yet"}
                     </span>
                     {freshness.stale && (
@@ -399,6 +663,29 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                         counted.
                       </span>
                     )}
+                    {refreshOutcome &&
+                      (() => {
+                        const line = refreshOutcomeLine(refreshOutcome);
+                        const toneCls =
+                          line.tone === "success"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : line.tone === "warn"
+                              ? "text-amber-700 dark:text-amber-300"
+                              : "text-red-600 dark:text-red-400";
+                        return (
+                          <span
+                            data-testid="refresh-outcome"
+                            className={`block font-medium ${toneCls}`}
+                          >
+                            {line.text}
+                            {line.hint && (
+                              <span className="block font-normal text-themed-dim">
+                                {line.hint}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
                   </>
                 )}
               </div>
@@ -416,81 +703,190 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
             </div>
           )}
 
-          {roster.creators.map((creator) => {
-            const expanded = expandedId === creator.id;
-            return (
-              <div
-                key={creator.id}
-                className="border-t border-themed first:border-t-0"
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedId(expanded ? null : creator.id)
-                  }
-                  aria-expanded={expanded}
-                  className="w-full flex items-center justify-between gap-3 py-3 px-2 text-left rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {creator.image ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={creator.image}
-                        alt=""
-                        className="w-8 h-8 rounded-full object-cover shrink-0"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-[11px] font-bold text-themed-muted shrink-0">
-                        {(creator.name ?? "?")[0]?.toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-themed truncate">
-                        {creator.name ?? "Unknown creator"}
-                      </p>
-                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                        {creator.accounts.length === 0 ? (
-                          <span className="text-[11px] text-themed-dim">
-                            No connected accounts
-                          </span>
-                        ) : (
-                          creator.accounts.map((acc, i) => (
-                            <span
-                              key={`${acc.platform}-${acc.username ?? i}`}
-                              className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-medium text-themed-muted"
-                            >
-                              <PlatformChipIcon platform={acc.platform} />
-                              @{acc.username ?? "unknown"}
-                            </span>
-                          ))
-                        )}
-                        {creator.accounts.length > 0 && (
-                          <span className="text-[10px] text-themed-dim">
-                            {creator.viewsSyncedAt
-                              ? `views ${formatAgo(creator.viewsSyncedAt)}`
-                              : "views not refreshed"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    {creator.connectStatus &&
-                      connectChip(creator.connectStatus)}
-                    {payoutBadge(creator.payoutStatus)}
-                    <span className="text-sm font-semibold text-themed tabular-nums">
-                      {fmtMoney(creator.totalPay)}
-                    </span>
-                    {expanded ? (
-                      <ChevronUp className="w-4 h-4 text-themed-dim" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-themed-dim" />
-                    )}
-                  </div>
-                </button>
+          {prefsError && (
+            <p className="mb-2 text-[11px] text-red-600 dark:text-red-400">
+              {prefsError}
+            </p>
+          )}
 
-                {expanded && (
-                  <div className="px-2 pb-5 space-y-4">
+          {/* ── Compact per-creator payout table ──────────────────────────── */}
+          <div className="-mx-5 overflow-x-auto">
+            <table className="w-full min-w-[920px]">
+              <thead>
+                <tr className="border-b border-themed">
+                  <th className="px-4 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Creator
+                  </th>
+                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Videos
+                  </th>
+                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Views
+                  </th>
+                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Amount due
+                  </th>
+                  <th className="px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Payout via
+                  </th>
+                  <th className="px-3 py-2 text-center text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Auto
+                  </th>
+                  <th className="px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                    Status
+                  </th>
+                  <th className="w-10 px-2 py-2" aria-hidden />
+                </tr>
+              </thead>
+              <tbody>
+                {roster.creators.map((creator) => {
+                  const expanded = expandedId === creator.id;
+                  const rail = creator.payoutRail;
+                  const savingPrefs = prefsSavingId === creator.id;
+                  return (
+                    <Fragment key={creator.id}>
+                      <tr
+                        onClick={() =>
+                          setExpandedId(expanded ? null : creator.id)
+                        }
+                        className="cursor-pointer border-t border-themed transition-colors hover:bg-[var(--surface-hover)]"
+                      >
+                        <td className="px-4 py-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {creator.image ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={creator.image}
+                                alt=""
+                                className="h-7 w-7 shrink-0 rounded-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full surface-secondary text-[10px] font-bold text-themed-muted">
+                                {(creator.name ?? "?")[0]?.toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-themed">
+                                {creator.name ?? "Unknown creator"}
+                              </p>
+                              <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-themed-dim">
+                                {creator.accounts.length === 0 ? (
+                                  <span>No connected accounts</span>
+                                ) : (
+                                  creator.accounts.map((acc, i) => (
+                                    <span
+                                      key={`${acc.platform}-${acc.username ?? i}`}
+                                      className="inline-flex min-w-0 items-center gap-1"
+                                    >
+                                      <PlatformChipIcon
+                                        platform={acc.platform}
+                                      />
+                                      <span className="truncate">
+                                        @{acc.username ?? "unknown"}
+                                      </span>
+                                    </span>
+                                  ))
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right text-sm tabular-nums text-themed-muted">
+                          {creator.videoCount}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <span className="block text-sm tabular-nums text-themed-muted">
+                            {fmtViews(creator.totalViews)}
+                          </span>
+                          {creator.accounts.length > 0 && (
+                            <span className="block text-[10px] leading-tight text-themed-dim">
+                              {creator.viewsSyncedAt
+                                ? formatAgo(creator.viewsSyncedAt)
+                                : "not refreshed"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right text-sm font-semibold tabular-nums text-themed">
+                          {fmtMoney(creator.totalPay)}
+                        </td>
+                        <td
+                          className="px-3 py-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <PayoutMethodDisplay method={creator.payoutMethod} />
+                        </td>
+                        <td
+                          className="px-3 py-2 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {rail ? (
+                            <Toggle
+                              checked={rail.effectiveAutoPayout}
+                              // Auto payout requires a rail (owner ruling,
+                              // 2026-07-23: unset+auto-on is impossible) — the
+                              // toggle is DISABLED, not just visually off,
+                              // until a rail is chosen. Once a rail is set,
+                              // every flip PATCHes the explicit boolean (no
+                              // brand default to "clear back to").
+                              onChange={(next) =>
+                                void updateCreatorPrefs(creator.id, {
+                                  autoPayout: next,
+                                })
+                              }
+                              disabled={
+                                readOnly || savingPrefs || rail.effectiveRail === null
+                              }
+                              size="sm"
+                              ariaLabel={`Auto payout for ${creator.name ?? "creator"}`}
+                            />
+                          ) : (
+                            <span className="text-xs text-themed-dim">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {payoutBadge(creator.payoutStatus)}
+                            {rail?.effectiveRail === "STRIPE_CONNECT" &&
+                              rail.effectiveAutoPayout &&
+                              creator.connectStatus &&
+                              connectPipelineChip(creator.connectStatus)}
+                          </div>
+                          {rail?.warning && (
+                            <p className="mt-0.5 flex items-center gap-1 text-[11px] leading-tight text-amber-700 dark:text-amber-300">
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              {RAIL_WARNING_COPY[rail.warning]}
+                            </p>
+                          )}
+                          {rail && !rail.effectiveAutoPayout && (
+                            <p className="mt-0.5 text-[11px] leading-tight text-themed-dim">
+                              Manual payout
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            aria-label={`${expanded ? "Collapse" : "Expand"} ${creator.name ?? "creator"}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedId(expanded ? null : creator.id);
+                            }}
+                            className="rounded p-1 text-themed-dim hover:text-themed"
+                          >
+                            {expanded ? (
+                              <ChevronUp className="h-4 w-4" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4" />
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+
+                      {expanded && (
+                        <tr className="border-t border-themed">
+                          <td colSpan={8} className="px-4 pb-5 pt-1">
+                            <div className="space-y-4">
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
                         numbers on open ones — same source as the row total). */}
@@ -537,11 +933,16 @@ export function PaymentsCreatorRoster({ cycle }: PaymentsCreatorRosterProps) {
                       onMatched={handlePanelChanged}
                       onChanged={handlePanelChanged}
                     />
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

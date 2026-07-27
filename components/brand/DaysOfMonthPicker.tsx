@@ -6,11 +6,20 @@
  * past a month's length clamp to its last day server-side. Shared by the brand
  * Settings "Payout Cycle" card and the payments-page pay-cycle settings block.
  */
+import { cn } from "@/lib/utils";
 
 interface DaysOfMonthPickerProps {
   /** Selected days of month (1–31), ascending. */
   value: number[];
   onChange: (days: number[]) => void;
+  /**
+   * Tighter padding/gaps for a density-conscious host card (the brand
+   * Payments "Pay Cycle" card). Defaults to false so the brand Settings
+   * "Payout Cycle" card — the other caller — renders unchanged. Cells stay
+   * at h-8 (32px, the accessible tap-target floor) either way; only the
+   * surrounding padding/gaps tighten.
+   */
+  dense?: boolean;
 }
 
 /** Ordinal label for a day-of-month, e.g. 1 → "1st", 22 → "22nd". */
@@ -36,7 +45,11 @@ export function formatDayList(days: number[]): string {
   return `${ord.slice(0, -1).join(", ")} & ${ord[ord.length - 1]}`;
 }
 
-export function DaysOfMonthPicker({ value, onChange }: DaysOfMonthPickerProps) {
+export function DaysOfMonthPicker({
+  value,
+  onChange,
+  dense = false,
+}: DaysOfMonthPickerProps) {
   const toggle = (day: number) =>
     onChange(
       value.includes(day)
@@ -45,8 +58,13 @@ export function DaysOfMonthPicker({ value, onChange }: DaysOfMonthPickerProps) {
     );
 
   return (
-    <div className="rounded-xl border border-themed p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
+    <div className={cn("rounded-xl border border-themed", dense ? "p-3" : "p-4")}>
+      <div
+        className={cn(
+          "flex items-center justify-between gap-3",
+          dense ? "mb-2" : "mb-3",
+        )}
+      >
         <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
           Pay days of the month
         </span>
@@ -54,7 +72,12 @@ export function DaysOfMonthPicker({ value, onChange }: DaysOfMonthPickerProps) {
           {value.length} selected
         </span>
       </div>
-      <div className="grid grid-cols-7 gap-1.5 sm:grid-cols-10">
+      <div
+        className={cn(
+          "grid grid-cols-7 sm:grid-cols-10",
+          dense ? "gap-1" : "gap-1.5",
+        )}
+      >
         {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => {
           const active = value.includes(day);
           return (
@@ -63,18 +86,19 @@ export function DaysOfMonthPicker({ value, onChange }: DaysOfMonthPickerProps) {
               type="button"
               aria-pressed={active}
               onClick={() => toggle(day)}
-              className={`h-8 rounded-lg text-xs font-medium tabular-nums transition-colors ${
+              className={cn(
+                "h-8 rounded-lg text-xs font-medium tabular-nums transition-colors",
                 active
                   ? "bg-pink-500 text-white shadow-sm"
-                  : "surface-secondary text-themed-muted hover:text-themed"
-              }`}
+                  : "surface-secondary text-themed-muted hover:text-themed",
+              )}
             >
               {day}
             </button>
           );
         })}
       </div>
-      <p className="mt-3 text-xs text-themed-dim">
+      <p className={cn("text-xs text-themed-dim", dense ? "mt-2" : "mt-3")}>
         {value.length > 0 ? (
           <span className="text-themed-muted">
             Pays on the {formatDayList(value)} each month.

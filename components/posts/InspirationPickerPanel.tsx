@@ -13,8 +13,14 @@
  *   * PATCH /api/posts/[id]/reference-video — Pro-gated, links / unlinks.
  *
  * UX:
- *   * Tabs: All | Trend | Public Creator. Switching a tab resets the
- *     accumulated list and the cursor (start fresh).
+ *   * Tabs: All | Trending | Creator accounts (+ "This campaign" when the post
+ *     belongs to a campaign). Switching a tab resets the accumulated list and
+ *     the cursor (start fresh). A one-line hint under the tab row says what
+ *     the ACTIVE tab is showing — see TAB_HINTS.
+ *   * "All" is newest-first but round-robined across creators server-side, so
+ *     one prolific creator can't own the first page; "Trending" is ranked by
+ *     engagement velocity, not recency. Both live in
+ *     lib/inspiration/videos-list.ts.
  *   * Search field — client-side substring filter over what's loaded
  *     (server-side search is a follow-up).
  *   * Infinite scroll via IntersectionObserver on a sentinel at the
@@ -66,6 +72,7 @@ import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/Platform
 import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import {
   copyLinkLabel,
   deriveEmbed,
@@ -139,9 +146,34 @@ type PickerTab = ReferenceVideoTabFilter | "campaign";
 
 const TABS: ReadonlyArray<{ id: ReferenceVideoTabFilter; label: string }> = [
   { id: "all", label: "All" },
-  { id: "trend", label: "Trend" },
-  { id: "public_creator", label: "Creators" },
+  // "Trend" → "Trending": the tab is now ranked by engagement velocity (the
+  // same trendScore the Inspiration page's "Trending Now" uses), not by how
+  // recently we scraped the row.
+  { id: "trend", label: "Trending" },
+  // "Creators" meant nothing on its own — it is backed by PublicCreatorVideo,
+  // i.e. the recent posts of specific creator ACCOUNTS in the shared
+  // inspiration library (admin-curated popular creators, accounts added as
+  // campaign inspiration sources, and anything attached by pasting a link).
+  { id: "public_creator", label: "Creator accounts" },
 ];
+
+/**
+ * One short line under the tab row saying what the ACTIVE tab is showing.
+ * The owner's report was "there's a tab called 'creators', what does that even
+ * mean" — a self-explanatory label fixes that one tab, this fixes the class.
+ *
+ * Wording is deliberately literal about scope: the creator library is GLOBAL
+ * (PublicCreator has no user relation — `@@unique([platform, username])`), so
+ * it is "the inspiration library", never "creators you track".
+ */
+const TAB_HINTS: Record<PickerTab, string> = {
+  campaign: "Videos scraped from the inspiration accounts added to this campaign.",
+  all: "Everything in the inspiration library, newest first and spread across creators.",
+  trend:
+    "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
+  public_creator:
+    "Recent posts from individual creator accounts in the inspiration library.",
+};
 
 const PAGE_SIZE = 24;
 const COLUMN_COUNT = 2;
@@ -732,7 +764,7 @@ export function InspirationPickerPanel({
           : "Inspiration & references"
       }
       width="max-w-xl"
-      // This panel opens ON TOP of the Post Planner slideout. Without the
+      // This panel opens ON TOP of the Auto Poster slideout. Without the
       // elevated layer it shares the base z-index and renders BEHIND the
       // planner — the user clicks an inspiration video and sees nothing.
       layer={SLIDEOUT_LAYER_ELEVATED}
@@ -757,31 +789,42 @@ export function InspirationPickerPanel({
         />
       ) : (
       <div className="space-y-4">
-        {/* Tabs */}
-        <div
-          role="tablist"
-          aria-label="Source filter"
-          className="inline-flex items-center gap-1 p-1 surface-secondary rounded-lg w-fit"
-        >
-          {tabs.map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(t.id)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
-                  active
-                    ? "bg-[var(--surface)] text-themed shadow-sm"
-                    : "text-themed-dim hover:text-themed-muted"
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        {/* Tabs + a one-line explainer for whichever tab is active */}
+        <div className="space-y-1.5">
+          <div
+            role="tablist"
+            aria-label="Source filter"
+            // flex-wrap: four tabs ("This campaign" / All / Trending /
+            // Creator accounts) can exceed the slideout width on narrow
+            // viewports — wrapping beats horizontal overflow.
+            className="inline-flex flex-wrap items-center gap-1 p-1 surface-secondary rounded-lg w-fit max-w-full"
+          >
+            {tabs.map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(t.id)}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
+                    active
+                      ? "bg-[var(--surface)] text-themed shadow-sm"
+                      : "text-themed-dim hover:text-themed-muted"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+          <p
+            className="text-[11px] leading-snug text-themed-dim"
+            data-testid="picker-tab-hint"
+          >
+            {TAB_HINTS[tab]}
+          </p>
         </div>
 
         {tab === "campaign" ? (
@@ -1046,7 +1089,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
+    budgetExhausted,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: card.type,
@@ -1135,10 +1178,10 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
             type="button"
             variant="secondary"
             onClick={requestTranscript}
-            disabled={!transcriptSupported || transcribing}
-            aria-describedby={
-              !transcriptSupported ? "picker-transcript-unsupported" : undefined
-            }
+            // Budget-exhausted denials must not offer a retry that's a
+            // guaranteed no-op until the daily counter resets — same
+            // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+            disabled={transcribing || budgetExhausted}
           >
             {transcribing ? (
               <span className="inline-flex items-center gap-2">
@@ -1152,15 +1195,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
               </span>
             )}
           </Button>
-          {!transcriptSupported && (
-            <span
-              id="picker-transcript-unsupported"
-              className="text-[10px] text-themed-dim"
-            >
-              Transcripts are only available for creator videos.
-            </span>
-          )}
-          {transcriptSupported && transcriptStatus && (
+          {transcriptStatus && (
             <span
               className="text-[10px] text-themed-dim"
               role="status"
@@ -1190,11 +1225,15 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
         )}
       </div>
 
-      {/* Transcript / error */}
+      {/* Transcript / error — display-only reflow, one sentence per line;
+       *  the stored transcript itself is never mutated. */}
       {transcript && (
         <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-            {transcript}
+          <pre
+            data-testid="transcript-text"
+            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+          >
+            {normalizeScriptSentences(transcript)}
           </pre>
         </div>
       )}
@@ -1581,11 +1620,15 @@ function CampaignPreview({
         </p>
       )}
 
-      {/* Transcript */}
+      {/* Transcript — display-only reflow, one sentence per line; the
+       *  stored transcript itself is never mutated. */}
       {card.transcript && (
         <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-          <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-            {card.transcript}
+          <pre
+            data-testid="transcript-text"
+            className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+          >
+            {normalizeScriptSentences(card.transcript)}
           </pre>
         </div>
       )}

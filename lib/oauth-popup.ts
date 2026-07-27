@@ -32,8 +32,26 @@
  * account from the `?success`/`?error` query param plus an on-mount re-fetch.
  */
 
+import {
+  OAUTH_TRANSPORT_PARAM,
+  type OAuthTransport,
+} from "@/lib/oauth-transport";
+
 const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 700;
+
+/**
+ * Stamp the chosen transport onto the OAuth-start URL. The launcher is the
+ * ONLY place that knows whether this connect is a popup or a full-page redirect,
+ * so it records that fact here; the start route persists it to the
+ * `oauth_transport` cookie and the callback reads it to pick a real 302 vs the
+ * HTML+postMessage bridge. Correct `?`/`&` separator so an existing
+ * `?campaignId=`/`?returnUrl=` is preserved.
+ */
+function withTransport(url: string, transport: OAuthTransport): string {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}${OAUTH_TRANSPORT_PARAM}=${transport}`;
+}
 
 /**
  * Poll cadence (ms) for `watchPopupClosed`. 500ms is responsive enough that a
@@ -167,10 +185,51 @@ export function startOAuthFlow(
         // button returns the user to /accounts or /campaigns/[id].
         window.location.assign(to);
       });
-    navigate(url);
+    // Stamp transport=redirect so the callback emits a real 302 to the surface
+    // instead of relying on an inline-script `window.location.href` (which a
+    // webview can defer and a CSP-miss can block → a blank "nothing happens").
+    navigate(withTransport(url, "redirect"));
     return { mode: "redirect" };
   }
-  return { mode: "popup", window: openOAuthPopup(url) };
+  return { mode: "popup", window: openOAuthPopup(withTransport(url, "popup")) };
+}
+
+/**
+ * Launch the account-connect OAuth flow with a popup-BLOCKED fallback.
+ *
+ * On strict desktop browsers (Windows Chrome/Edge with popups disabled)
+ * `window.open` returns `null`. The old callers guarded every popup watchdog
+ * behind `if (popup)`, so a null popup armed NOTHING — the user was left with
+ * only the 90s spinner cap and no way to complete the connect. Here we detect
+ * that null handle and fall back to the SAME same-tab redirect flow mobile
+ * already uses: re-launch with `forceRedirect`, navigating to the identical
+ * `url` (campaignId is embedded in the query string, so campaign context is
+ * preserved), and the callback's `be_*` query-param return path (PR #844)
+ * completes it same-tab.
+ *
+ * Returns:
+ *   - `{mode:"popup", window}`  → a LIVE popup (window is guaranteed non-null);
+ *     the caller wires up its popup-closed + spinner-cap watchdogs.
+ *   - `{mode:"redirect"}`       → the mobile redirect path; the page is
+ *     unloading, no watchdogs needed.
+ *   - `{mode:"redirect", blockedFallback:true}` → desktop popup was blocked and
+ *     we navigated same-tab as the fallback; the page is unloading. Callers
+ *     branch on `mode === "redirect"` and return early either way.
+ */
+export function launchOAuthWithPopupFallback(
+  url: string,
+  opts: {
+    readonly forceRedirect?: boolean;
+    readonly navigate?: (url: string) => void;
+  } = {},
+): OAuthLaunchResult & { readonly blockedFallback?: boolean } {
+  const first = startOAuthFlow(url, opts);
+  if (first.mode === "redirect") return first;
+  if (first.window) return first;
+  // Desktop popup blocked (window.open → null). Fall back to the same-tab
+  // redirect flow, preserving the campaignId already embedded in `url`.
+  startOAuthFlow(url, { ...opts, forceRedirect: true });
+  return { mode: "redirect", blockedFallback: true };
 }
 
 /**

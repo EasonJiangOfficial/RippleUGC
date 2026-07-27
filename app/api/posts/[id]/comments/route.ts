@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import { scopeControlledCampaignIds } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
@@ -14,7 +15,12 @@ export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
@@ -33,6 +39,23 @@ export async function GET(
   const isBrandAuthorized = await checkBrandAccess(userId!, post.campaign?.brandId);
   if (!isPostOwner && !isBrandAuthorized) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): the comment thread exposes AUTHOR EMAILS,
+  // so a leader "viewing as" M must never read comments on a post whose campaign
+  // is owned by ANOTHER brand M belongs to. Admit iff the post's campaign is
+  // owned by the bound org (`scopeOrgId`); a post with no campaign is denied
+  // under impersonation (fail-closed). 404 hides existence, matching this route's
+  // not-found style. No-op / byte-identical when not impersonating.
+  if (impersonating) {
+    if (
+      post.campaignId === null ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
+        post.campaignId,
+      )
+    ) {
+      return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
   }
 
   const comments = await prisma.postComment.findMany({

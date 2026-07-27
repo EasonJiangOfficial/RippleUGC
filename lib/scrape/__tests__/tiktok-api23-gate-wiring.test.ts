@@ -1,14 +1,20 @@
 /**
  * Chokepoint tests — PR-A item 9. Every tiktok-api23 RapidAPI call at both
  * wired call sites (lib/scrape/tiktok-inspiration.ts's scrapeFromRapidApi,
- * lib/scrape/hashtag-discovery.ts's tiktokHashtagViaRapidApi) must pass the
+ * lib/scrape/hashtag-discovery.ts's tiktokSearchViaRapidApi) must pass the
  * daily-budget gate BEFORE the request fires — mirrors
  * lib/scrape/__tests__/looter2-gate.test.ts's pattern for the IG provider.
  *
+ * RapidAPI (tiktok-api23) is the sole scrape strategy for both call sites —
+ * the yt-dlp / profile-page / web-API strategies that used to run
+ * alongside it depended on the IPRoyal residential proxy and were removed
+ * along with it.
+ *
  * Covers:
- *   - scrapeTikTokInspiration: a blocked "bulk" call skips Strategy 2 (no
- *     axios call, no meter) and falls through to Strategy 3/4 instead of
- *     throwing — gate-block degrades like any other Strategy-2 failure.
+ *   - scrapeTikTokInspiration: a blocked "bulk" call skips the RapidAPI
+ *     request (no axios call, no meter) and throws — gate-block surfaces
+ *     the same "couldn't fetch" state as any other RapidAPI failure, since
+ *     there is no further fallback strategy.
  *   - scrapeTikTokInspiration: "interactive" (the default) still succeeds
  *     when spend is below the bulk ceiling but at/above nothing — i.e. tier
  *     differentiation actually reaches the gate call.
@@ -18,9 +24,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { mockAxiosGet, mockExecFile, redisMock } = vi.hoisted(() => ({
+const { mockAxiosGet, redisMock } = vi.hoisted(() => ({
   mockAxiosGet: vi.fn(),
-  mockExecFile: vi.fn(),
   redisMock: {
     get: vi.fn(),
     set: vi.fn(),
@@ -38,29 +43,11 @@ vi.mock("axios", async () => {
   };
 });
 
-vi.mock("child_process", () => ({
-  execFile: (...args: unknown[]) => mockExecFile(...args),
-}));
-
-vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
 vi.mock("@/lib/redis-pubsub", () => ({ getPublisher: () => redisMock }));
 
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import { discoverTikTokByHashtag } from "@/lib/scrape/hashtag-discovery";
 import { TikTokApi23BudgetExhaustedError } from "@/lib/scrape/tiktok-api23-budget";
-
-/** Force yt-dlp (Strategy 1) to fail so Strategy 2 (RapidAPI) is exercised. */
-function ytDlpFails(): void {
-  mockExecFile.mockImplementation(
-    (_cmd: string, _args: string[], _opts: unknown, cb: unknown) => {
-      (cb as (e: Error | null, out: string, err: string) => void)(
-        new Error("yt-dlp boom"),
-        "",
-        "boom",
-      );
-    },
-  );
-}
 
 /** Make today's metered tiktok-api23 spend read back as `n`. */
 function setSpend(n: number) {
@@ -69,14 +56,12 @@ function setSpend(n: number) {
 
 beforeEach(() => {
   mockAxiosGet.mockReset();
-  mockExecFile.mockReset();
   redisMock.get.mockReset().mockResolvedValue(null);
   redisMock.set.mockReset().mockResolvedValue("OK");
   redisMock.incrby.mockReset().mockResolvedValue(1);
   redisMock.expire.mockReset().mockResolvedValue(1);
   process.env.RAPIDAPI_KEY = "test-key";
   process.env.RAPIDAPI_TIKTOK_API23_MONTHLY_LIMIT = "200000"; // limit 6000
-  ytDlpFails();
 });
 
 afterEach(() => {
@@ -84,25 +69,16 @@ afterEach(() => {
   delete process.env.RAPIDAPI_TIKTOK_API23_MONTHLY_LIMIT;
 });
 
-describe("scrapeTikTokInspiration — gate blocks Strategy 2 before any HTTP / metering", () => {
-  it("tier=bulk at the 80% ceiling skips RapidAPI, no axios call, falls through to profile-page/web-API", async () => {
+describe("scrapeTikTokInspiration — gate blocks RapidAPI before any HTTP / metering", () => {
+  it("tier=bulk at the 80% ceiling skips RapidAPI entirely, no axios call, throws (no fallback strategy remains)", async () => {
     setSpend(4800); // bulk ceiling = 4800/6000
-
-    // Strategies 3/4 (profile page, web API) both hit axios — return no data
-    // so we can assert the overall call still completes (empty, not thrown)
-    // and specifically that NO RapidAPI-shaped request happened.
-    mockAxiosGet.mockResolvedValue({
-      data: "<html><head><title>nope</title></head><body></body></html>",
-    });
 
     await expect(
       scrapeTikTokInspiration("creator", 30, "bulk"),
     ).rejects.toThrow(/All strategies failed/);
 
-    // Every axios call must have been to the HTML/web-API fallback, never to
-    // the tiktok-api23 RapidAPI host.
-    const calledUrls = mockAxiosGet.mock.calls.map((c) => String(c[0]));
-    expect(calledUrls.every((u) => !u.includes("tiktok-api23"))).toBe(true);
+    // Blocked before any HTTP call — RapidAPI was the only strategy.
+    expect(mockAxiosGet).not.toHaveBeenCalled();
     // No metering happened for the blocked RapidAPI attempt.
     expect(redisMock.incrby).not.toHaveBeenCalled();
   });
@@ -171,33 +147,32 @@ describe("discoverTikTokByHashtag — always runs the RapidAPI strategy at bulk 
     setSpend(4800);
     const result = await discoverTikTokByHashtag("fitness");
     expect(result).toEqual([]);
-    const calledUrls = mockAxiosGet.mock.calls.map((c) => String(c[0]));
-    expect(calledUrls.every((u) => !u.includes("tiktok-api23"))).toBe(true);
+    expect(mockAxiosGet).not.toHaveBeenCalled();
   });
 
   it("allowed below the ceiling — proceeds and returns discovered videos", async () => {
     setSpend(0);
-    mockAxiosGet.mockResolvedValueOnce({
-      data: { challengeInfo: { challenge: { id: "CH1" } } },
-      headers: {},
-    });
-    mockAxiosGet.mockResolvedValueOnce({
+    // Strategy 1 is /api/search/video (the challenge endpoints are dead —
+    // see hashtag-challenge-info-dead.test.ts). `cursor: 0` is non-advancing,
+    // so this is a single page.
+    mockAxiosGet.mockResolvedValue({
+      status: 200,
       data: {
-        data: {
-          itemList: [
-            {
-              id: "hv1",
-              author: { uniqueId: "creator1" },
-              stats: { playCount: 5 },
-              createTime: 1700000000,
-            },
-          ],
-        },
+        item_list: [
+          {
+            id: "hv1",
+            author: { uniqueId: "creator1" },
+            stats: { playCount: 5 },
+            createTime: Math.floor(Date.now() / 1000),
+          },
+        ],
+        cursor: 0,
       },
       headers: {},
     });
 
     const result = await discoverTikTokByHashtag("fitness");
     expect(result.map((v) => v.platformVideoId)).toEqual(["hv1"]);
+    expect(String(mockAxiosGet.mock.calls[0][0])).toContain("/api/search/video");
   });
 });

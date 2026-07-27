@@ -2,8 +2,11 @@
  * Tests for the inspiration-videos cursor-paginated listing.
  *
  * The critical correctness property is that ms-ties on `createdAt` don't
- * cause skips or duplicates — the tuple cursor (createdAt, id) handles
- * that explicitly.
+ * cause skips or duplicates — the tuple key (createdAt, id, type) handles
+ * that explicitly. Since 2026-07-26 the "recent" tabs additionally round-robin
+ * each WINDOW of that order by creator, so the property to hold is the
+ * stronger one: every row is returned exactly once across pages regardless of
+ * how the window is permuted.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -13,8 +16,14 @@ interface FakeRow {
   thumbnailUrl: string | null;
   mediaUrl: string | null;
   platform?: string;
-  creator?: { platform: string };
+  creator?: { platform: string; username?: string | null };
+  creatorHandle?: string | null;
   createdAt: Date;
+  postedAt?: Date;
+  viewCount?: number;
+  likeCount?: number;
+  /** PublicCreator.isPopular — only the Trending tab's pad filters on it. */
+  isPopular?: boolean;
 }
 
 const store = vi.hoisted(() => ({
@@ -23,14 +32,21 @@ const store = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => {
-  // Apply the tuple-cursor where-clause manually so we exercise the same
-  // semantics the real DB would: rows strictly before (cursorDate, cursorId)
-  // in (createdAt DESC, id DESC) ordering.
+  // Apply the tuple where-clause manually so we exercise the same semantics
+  // the real DB would: rows at-or-after (cursorDate, cursorId) in
+  // (createdAt DESC, id DESC) ordering — inclusive or exclusive on the id tie
+  // depending on which comparator the service emitted.
+  //
+  // `where` is never fully `undefined` — the service always ANDs in the
+  // blank-tile exclusions (`thumbnailDeadAt: null`, `thumbnailUrl: {not:null}`),
+  // which this fixture's FakeRow doesn't model (they are covered directly in
+  // lib/inspiration/__tests__/videos-list-edge-cases.test.ts). So treat
+  // "no `.OR` key" the same as "no where at all" and pass rows through.
   function applyCursorWhere(
     rows: FakeRow[],
     where: any | undefined,
   ): FakeRow[] {
-    if (!where) return rows;
+    if (!where || !where.OR) return rows;
     const or = where.OR as Array<any>;
     return rows.filter((r) => {
       return or.some((clause) => {
@@ -49,6 +65,20 @@ vi.mock("@/lib/prisma", () => {
         return false;
       });
     });
+  }
+
+  /** The Trending tab's recency + popular-creator scoping. */
+  function applyTrendingWhere(rows: FakeRow[], where: any | undefined): FakeRow[] {
+    if (!where) return rows;
+    let out = rows;
+    if (where.postedAt?.gte) {
+      const since = new Date(where.postedAt.gte).getTime();
+      out = out.filter((r) => (r.postedAt ?? r.createdAt).getTime() >= since);
+    }
+    if (where.creator?.isPopular === true) {
+      out = out.filter((r) => r.isPopular === true);
+    }
+    return out;
   }
 
   function sortDescTuple(rows: FakeRow[]): FakeRow[] {
@@ -71,7 +101,10 @@ vi.mock("@/lib/prisma", () => {
         take: number;
         select: unknown;
       }) => {
-        const filtered = applyCursorWhere(store.trend, where);
+        const filtered = applyTrendingWhere(
+          applyCursorWhere(store.trend, where),
+          where,
+        );
         return sortDescTuple(filtered).slice(0, take).map((r) => ({
           id: r.id,
           caption: r.caption,
@@ -79,6 +112,10 @@ vi.mock("@/lib/prisma", () => {
           mediaUrl: r.mediaUrl,
           platform: r.platform ?? "TIKTOK",
           createdAt: r.createdAt,
+          postedAt: r.postedAt ?? r.createdAt,
+          viewCount: r.viewCount ?? 0,
+          likeCount: r.likeCount ?? 0,
+          creatorHandle: r.creatorHandle ?? null,
         }));
       },
     },
@@ -92,14 +129,20 @@ vi.mock("@/lib/prisma", () => {
         take: number;
         select: unknown;
       }) => {
-        const filtered = applyCursorWhere(store.pcv, where);
+        const filtered = applyTrendingWhere(
+          applyCursorWhere(store.pcv, where),
+          where,
+        );
         return sortDescTuple(filtered).slice(0, take).map((r) => ({
           id: r.id,
           caption: r.caption,
           thumbnailUrl: r.thumbnailUrl,
           mediaUrl: r.mediaUrl,
           createdAt: r.createdAt,
-          creator: r.creator ?? { platform: "INSTAGRAM" },
+          postedAt: r.postedAt ?? r.createdAt,
+          viewCount: r.viewCount ?? 0,
+          likeCount: r.likeCount ?? 0,
+          creator: r.creator ?? { platform: "INSTAGRAM", username: null },
         }));
       },
     },
@@ -154,7 +197,11 @@ describe("listInspirationVideos", () => {
     expect(page.nextCursor).toBeNull();
   });
 
-  it("respects the `type=trend` filter", async () => {
+  it("respects the `type=trend` filter — TrendVideo plus the popular-creator pad only", async () => {
+    // The Trending tab is recency-bounded and velocity-ranked, so fixtures
+    // must be inside the 14-day window relative to the pinned `now`.
+    const now = new Date("2026-06-01T00:00:00Z");
+    const recent = new Date("2026-05-30T00:00:00Z");
     store.trend = [
       {
         id: "t1",
@@ -162,21 +209,34 @@ describe("listInspirationVideos", () => {
         thumbnailUrl: null,
         mediaUrl: null,
         platform: "TIKTOK",
-        createdAt: new Date("2026-05-10T00:00:00Z"),
+        createdAt: recent,
+        postedAt: recent,
+        viewCount: 1000,
       },
     ];
     store.pcv = [
       {
+        // An ordinary library creator — NOT admin-marked popular. The Trending
+        // tab must not surface it; that is the "Creator accounts" tab's job.
         id: "p1",
         caption: null,
         thumbnailUrl: null,
         mediaUrl: null,
-        creator: { platform: "INSTAGRAM" },
-        createdAt: new Date("2026-05-11T00:00:00Z"),
+        creator: { platform: "INSTAGRAM", username: "ordinary" },
+        createdAt: recent,
+        postedAt: recent,
+        viewCount: 999_999,
+        isPopular: false,
       },
     ];
-    const page = await listInspirationVideos({ type: "trend" });
+    const page = await listInspirationVideos({ type: "trend", now });
     expect(page.items.map((x) => x.id)).toEqual(["t1"]);
+
+    // Flip the creator to popular and it becomes eligible — and, being far
+    // higher velocity, outranks the TrendVideo.
+    store.pcv[0].isPopular = true;
+    const padded = await listInspirationVideos({ type: "trend", now });
+    expect(padded.items.map((x) => x.id)).toEqual(["p1", "t1"]);
   });
 
   it("respects the `type=public_creator` filter", async () => {

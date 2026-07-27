@@ -54,9 +54,11 @@ describe("RippleLoader — managed full-screen drop (the Suspense-yank fix)", ()
     expect(loader).toHaveAttribute("role", "status")
 
     expect(bodyOverlay()).not.toBeNull()
-    // The animation cast lives in the OVERLAY, not the yankable React tree.
-    expect(loader.querySelector('[data-testid="rlo-crest"]')).toBeNull()
-    expect(bodyOverlay()!.querySelectorAll('[data-testid="rlo-crest"]')).toHaveLength(3)
+    // The animation lives in the OVERLAY (v5: lit-water canvas over the
+    // veil), not the yankable React tree.
+    expect(loader.querySelector('[data-testid="rlo-canvas"]')).toBeNull()
+    expect(bodyOverlay()!.querySelector('[data-testid="rlo-canvas"]')).not.toBeNull()
+    expect(bodyOverlay()!.querySelector('[data-testid="rlo-veil"]')).not.toBeNull()
   })
 
   it("SURVIVES unmount: the overlay outlives the component and completes the reveal on its own", () => {
@@ -102,7 +104,7 @@ describe("RippleLoader — managed full-screen drop (the Suspense-yank fix)", ()
     render(<RippleLoader variant="drop" />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-reduced", "true")
     expect(bodyOverlay()!.dataset.phase).toBe("reduced")
-    expect(bodyOverlay()!.querySelectorAll('[data-testid="rlo-crest"]')).toHaveLength(0)
+    expect(bodyOverlay()!.querySelector('[data-testid="rlo-canvas"]')).toBeNull()
   })
 })
 

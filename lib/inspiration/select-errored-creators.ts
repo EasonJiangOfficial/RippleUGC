@@ -10,6 +10,13 @@
  *     syncCreator() skips it with skipReason="youtube-not-implemented", so
  *     re-scraping a YouTube creator is a guaranteed no-op; we exclude them
  *     up-front to avoid wasting an iteration on a known skip)
+ *   - for TIKTOK rows only: the username passes isValidTikTokUsername()
+ *     (lib/scrape/tiktok-username.ts) — production has junk TikTok rows
+ *     (display names with spaces, `ref:tiktok:<id>` placeholders) that can
+ *     never resolve to a real profile; scrapeTikTokInspiration() rejects
+ *     them before spending a strategy call, so re-selecting them for the
+ *     backfill would only re-produce the same "invalid username" scrapeError
+ *     forever. Instagram/other platforms are unaffected by this filter.
  *   AND one of:
  *     (a) scrapeError is non-null  — the last scrape failed and left an error
  *     (b) the creator has 0 PublicCreatorVideo rows posted in the last
@@ -29,6 +36,7 @@
  * non-YouTube + popular base filter.
  */
 import { Platform } from "@prisma/client";
+import { isValidTikTokUsername } from "@/lib/scrape/tiktok-username";
 
 /** Default window for "recent" videos — a creator with zero in this window is stale. */
 export const DEFAULT_STALE_WINDOW_DAYS = 30;
@@ -75,8 +83,9 @@ export interface SelectErroredCreatorsOptions {
   now?: Date;
   /**
    * Cap the total number of creators returned (errored first, then stale).
-   * Applied AFTER de-duplication so `--limit N` always yields ≤ N distinct
-   * creators. Undefined / non-positive means no cap.
+   * Applied AFTER de-duplication AND the TikTok-username-validity filter, so
+   * `--limit N` always yields ≤ N distinct, actually-scrapeable creators.
+   * Undefined / non-positive means no cap.
    */
   limit?: number;
 }
@@ -122,25 +131,38 @@ export async function selectErroredCreatorIds(
   } as const;
 
   // (a) errored — scrapeError explicitly set by syncCreator's catch path.
+  // In the normal scrape-failure paths, `lastScrapedAt` is always stamped in
+  // the SAME update as `scrapeError` (see lib/scrape/refresh-public-creator.ts
+  // and lib/popular-creator-sync.ts), so a row matching `scrapeError: { not:
+  // null }` should already carry a non-null `lastScrapedAt`. One narrow edge
+  // case breaks that invariant though: app/api/admin/inspiration/route.ts's
+  // PUT handler stamps `scrapeError` on a BRAND-NEW creator (lastScrapedAt
+  // still null) when `scrapeQueue.add()` throws right after creation. NULLS
+  // FIRST costs nothing when no null exists and closes that edge case when
+  // it does, so both queries use it for consistency.
   const errored = await prisma.publicCreator.findMany({
     where: {
       ...baseCreatorWhere(),
       scrapeError: { not: null },
     },
     select,
-    orderBy: { lastScrapedAt: "asc" },
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
   });
 
   // (b) stale — zero PublicCreatorVideo rows with postedAt in the recent
   // window. `videos: { none: { postedAt: >= cutoff } }` matches creators with
-  // NO recent video, which includes creators with no videos at all.
+  // NO recent video, which includes creators with no videos at all — i.e.
+  // this query's result set CAN and DOES contain `lastScrapedAt: null` rows
+  // (never-scraped creators). Postgres's `ASC` default sorts NULLs LAST,
+  // which would push exactly those never-scraped rows to the back of the
+  // list — the one group `--limit` should prioritize, not starve.
   const stale = await prisma.publicCreator.findMany({
     where: {
       ...baseCreatorWhere(),
       videos: { none: { postedAt: { gte: staleCutoff } } },
     },
     select,
-    orderBy: { lastScrapedAt: "asc" },
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
   });
 
   // Union, de-duplicated by id. Errored wins the `reason` label and ordering
@@ -159,8 +181,17 @@ export async function selectErroredCreatorIds(
     result.push({ ...c, reason: "stale" });
   }
 
+  // Drop TikTok rows whose username can never be scraped (spaces, `ref:`
+  // placeholders, etc.) — see isValidTikTokUsername's doc comment. These
+  // leaked in from an upstream id-resolution failure and would otherwise
+  // burn a rescrape attempt for a guaranteed repeat failure. Instagram/other
+  // platforms pass through unfiltered — TikTok's naming rules don't apply.
+  const scrapeable = result.filter(
+    (c) => c.platform !== Platform.TIKTOK || isValidTikTokUsername(c.username),
+  );
+
   if (options.limit && options.limit > 0) {
-    return result.slice(0, options.limit);
+    return scrapeable.slice(0, options.limit);
   }
-  return result;
+  return scrapeable;
 }

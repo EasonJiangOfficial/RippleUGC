@@ -1,0 +1,122 @@
+/**
+ * oauth-webview — in-app-webview detection + the "open in your browser"
+ * interstitial.
+ *
+ * Instagram / TikTok / Facebook in-app browsers and Android WebViews routinely
+ * break third-party OAuth (Google returns 403 disallowed_useragent; Meta/TikTok
+ * mishandle the cross-site cookie/redirect dance), which is a large slice of the
+ * "login does nothing" reports. Rather than dead-ending in the provider, the
+ * start route intercepts a known in-app webview and shows an ACTIONABLE page:
+ * open in the real browser, with a "Continue anyway" escape hatch so a webview
+ * that DOES permit the flow is never hard-blocked.
+ */
+import { describe, it, expect } from "vitest";
+import { NextRequest } from "next/server";
+import {
+  detectInAppWebview,
+  providerBlocksWebview,
+  webviewOpenInBrowserInterstitial,
+  WEBVIEW_ACK_PARAM,
+} from "@/lib/oauth-webview";
+
+const INSTAGRAM_WEBVIEW =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 331.0.0.0";
+const TIKTOK_WEBVIEW =
+  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.0.0 Mobile Safari/537.36 musical_ly_2023 BytedanceWebview/d8a21c";
+const FB_WEBVIEW =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 [FBAN/FBIOS;FBAV/450.0.0]";
+const ANDROID_WV =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.0.0 Mobile Safari/537.36";
+const IOS_SAFARI =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+const DESKTOP_CHROME =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const ANDROID_CHROME =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+
+describe("detectInAppWebview", () => {
+  it.each([
+    ["Instagram", INSTAGRAM_WEBVIEW],
+    ["TikTok/Bytedance", TIKTOK_WEBVIEW],
+    ["Facebook (FBAN/FBAV)", FB_WEBVIEW],
+    ["Android generic ; wv", ANDROID_WV],
+  ])("detects the %s in-app webview", (_label, ua) => {
+    expect(detectInAppWebview(ua)).toBe(true);
+  });
+
+  it.each([
+    ["iOS Safari (real browser)", IOS_SAFARI],
+    ["desktop Chrome", DESKTOP_CHROME],
+    ["Android Chrome (real browser)", ANDROID_CHROME],
+  ])("does NOT flag %s", (_label, ua) => {
+    expect(detectInAppWebview(ua)).toBe(false);
+  });
+
+  it("is null/empty safe", () => {
+    expect(detectInAppWebview(null)).toBe(false);
+    expect(detectInAppWebview(undefined)).toBe(false);
+    expect(detectInAppWebview("")).toBe(false);
+  });
+
+  it("detects the LINE app on a word boundary (Line/<version>)", () => {
+    expect(
+      detectInAppWebview(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Line/13.5.0",
+      ),
+    ).toBe(true);
+  });
+
+  it("does NOT flag ordinary UAs that merely contain 'online/' (boundary, not substring)", () => {
+    expect(
+      detectInAppWebview(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SomeShoppingOnline/2.0 Safari/537.36",
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("providerBlocksWebview", () => {
+  it.each(["instagram", "tiktok", "youtube", "facebook", "google-drive"])(
+    "returns true for social provider %s",
+    (p) => {
+      expect(providerBlocksWebview(p)).toBe(true);
+    },
+  );
+  it("is case-insensitive", () => {
+    expect(providerBlocksWebview("INSTAGRAM")).toBe(true);
+  });
+  it("returns false for an unknown provider", () => {
+    expect(providerBlocksWebview("slack")).toBe(false);
+  });
+});
+
+describe("webviewOpenInBrowserInterstitial", () => {
+  function req(url = "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=redirect"): NextRequest {
+    return new NextRequest(url, {
+      headers: { "user-agent": INSTAGRAM_WEBVIEW },
+    });
+  }
+
+  it("renders an HTML page (not a provider redirect) with open-in-browser guidance", async () => {
+    const res = webviewOpenInBrowserInterstitial(req(), "instagram");
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("location")).toBeNull();
+    const body = await res.text();
+    expect(body.toLowerCase()).toContain("browser");
+  });
+
+  it("offers a Continue-anyway escape hatch that re-hits the same route with the ack param", async () => {
+    const res = webviewOpenInBrowserInterstitial(req(), "instagram");
+    const body = await res.text();
+    expect(body).toContain(`${WEBVIEW_ACK_PARAM}=1`);
+    // The original params survive on the continue link (campaignId + transport).
+    expect(body).toContain("campaignId=c1");
+    expect(body).toContain("transport=redirect");
+  });
+
+  it("does not run inline script (CSP-safe: no <script>)", async () => {
+    const res = webviewOpenInBrowserInterstitial(req(), "instagram");
+    const body = await res.text();
+    expect(body).not.toContain("<script");
+  });
+});

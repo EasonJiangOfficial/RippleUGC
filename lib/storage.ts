@@ -163,15 +163,47 @@ export async function uploadBuffer(
  *      once the app passes audit. Using a subdomain of an already-verified
  *      Domain property (rippleugc.com) means TikTok auto-trusts it; no
  *      extra dashboard config needed beyond the existing Domain entry.
- *      Lets us lock the underlying S3 bucket to "no public access" (only
- *      CloudFront fetches via OAC).
+ *      CloudFront reaches the bucket through an Origin Access Control grant,
+ *      so this branch will keep working after the bucket stops allowing
+ *      anonymous reads — which is why it is the one to prefer.
  *
- *   2. Direct S3 public URL — fallback for local dev / before CloudFront
- *      is set up. Works for unaudited TikTok posts (forced SELF_ONLY) and
- *      for Instagram, but will fail TikTok audit reviews.
+ *   2. Direct S3 public URL — used when `MEDIA_CDN_URL` is unset or unusable.
+ *      Works for unaudited TikTok posts (forced SELF_ONLY) and for Instagram,
+ *      but will fail TikTok audit reviews.
+ *
+ * BUCKET ACCESS, AS OF 2026-07-25 and RE-VERIFIED 2026-07-26 — stated plainly
+ * because earlier versions of this comment claimed the opposite: the bucket
+ * policy still carries an UNCONDITIONAL public-read grant to `Principal: "*"`,
+ * and an anonymous HEAD on the bare-bucket host answers 200 (60/60 sampled
+ * objects on 07-25; re-probed 07-26 with no credentials — 3/3 across the
+ * `inspiration/` and `thumbs/` prefixes, still 200). Branch 2 therefore resolves in
+ * production TODAY; it is NOT yet dev-only, and the bucket is NOT yet locked to
+ * "no public access". Removing that grant so only the CloudFront OAC path can
+ * read is PLANNED, and is gated on the persisted bare-bucket URLs being
+ * migrated first — `scripts/rewrite-bare-s3-urls-to-cdn.ts` does that migration
+ * and `scripts/lock-down-s3-public-read.ts` refuses to remove the grant while
+ * any remain. Until it lands, treat "the bucket is private" as false.
  *
  * Both branches accept paths with or without a leading slash.
+ *
+ * The IMPLEMENTATION now lives in `lib/storage-url.ts` — a dependency-free
+ * module — so the Edge runtime (`app/api/videos/serve/route.ts`) and
+ * client-imported helpers (`lib/inspiration/thumbnail-proxy.ts`) can share the
+ * exact same URL shaping without pulling the AWS SDK in behind it. Re-exported
+ * here so the ~30 existing `@/lib/storage` call sites are unchanged.
  */
+export {
+  getPublicUrl,
+  getMediaCdnOrigin,
+  isValidMediaCdnOrigin,
+  normalizeStoredMediaUrl,
+  isBareBucketUrl,
+  isDurableStorageHost,
+  isMediaCdnHost,
+  isS3StorageHost,
+  MEDIA_CDN_HOST,
+} from "./storage-url";
+
 const VIDEO_EXT_BY_MIME: Record<string, string> = {
   "video/mp4": ".mp4",
   "video/quicktime": ".mov",
@@ -200,26 +232,6 @@ export function ensureVideoStoragePath(
 ): string {
   if (storagePathHasFileExtension(path)) return path;
   return `${path}${extensionForVideoMime(mimeType)}`;
-}
-
-export function getPublicUrl(path: string): string {
-  const cdn = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
-  const cleanPath = path.replace(/^\/+/, "");
-  // Percent-encode each path SEGMENT so an object key with spaces, `?`, `#`,
-  // `&`, etc. produces a VALID URL. Drive imports key the object by filename
-  // (e.g. "lowkey both??.mp4"), so without this the URL ends up as
-  // ".../lowkey both??.mp4" — the raw space + `?` make it malformed and
-  // Post for Me's media fetcher rejects it ("All media failed to process").
-  // The S3 object key keeps the raw characters; only the URL is encoded, and
-  // S3/CloudFront decode it back to the key. Slashes stay literal (segment
-  // separators); encodeURIComponent handles the rest.
-  const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
-  if (cdn) {
-    return `${cdn}/${encodedPath}`;
-  }
-  const bucket = getBucket();
-  const region = process.env.AWS_REGION ?? "us-east-1";
-  return `https://${bucket}.s3.${region}.amazonaws.com/${encodedPath}`;
 }
 
 /**

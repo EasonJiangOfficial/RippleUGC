@@ -33,6 +33,17 @@ const communityFields = {
   // is a community concept, so the brand route must never read or persist it
   // (codex round-2 finding 17). See prisma/schema.prisma User.opportunitiesEnabled.
   opportunitiesEnabled: true,
+  // Member-dashboard visibility toggles (Settings → Features) — see
+  // prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
+  // Hideable sidebar items (Settings → Sidebar Items, leader-UX item 3) — see
+  // prisma/schema.prisma User.hiddenNavItems, lib/org/hideable-nav-items.ts.
+  hiddenNavItems: true,
+  // Whether MEMBERS may see community-WIDE analytics on /community-view (owner
+  // toggle; enforced in the members-view route). See prisma/schema.prisma
+  // User.showMemberCommunityAnalytics.
+  showMemberCommunityAnalytics: true,
 } as const;
 
 const hexColor = z
@@ -59,6 +70,27 @@ const patchSchema = z.object({
   // like roadmapEnabled/alertsEnabled (gate below). The brand settings route
   // intentionally omits this field (codex round-2 finding 17).
   opportunitiesEnabled: z.boolean().optional(),
+  // Member-dashboard visibility toggles (Settings → Features): hide the
+  // Roadmap tab and/or the combined To-dos + Weekly-goals tabs on MEMBER
+  // dashboards. UNLIKE roadmapEnabled/alertsEnabled/opportunitiesEnabled,
+  // these do NOT take any feature out of effect — the underlying
+  // roadmap/to-dos/weekly-goals stay fully functional everywhere else. Still
+  // owner-only (gate below) — an org-wide dashboard-declutter decision.
+  // See prisma/schema.prisma User.showMemberDashboardRoadmap/showMemberDashboardTodos.
+  showMemberDashboardRoadmap: z.boolean().optional(),
+  showMemberDashboardTodos: z.boolean().optional(),
+  // Hideable sidebar items (Settings → Sidebar Items): visibility-only —
+  // never gates the underlying page, unlike the master toggles above. Owner-
+  // only (gate below), same as roadmapEnabled/alertsEnabled/
+  // opportunitiesEnabled/showMemberDashboard* — an org-wide nav decision. The
+  // hard guard against hiding dashboard/creators/settings lives in the
+  // CLIENT-side filter (components/layout/Sidebar.tsx
+  // filterOrgNavByFeatureFlags's HIDEABLE_NAV_KEYS allowlist), not here.
+  hiddenNavItems: z.array(z.string().max(50)).max(50).optional(),
+  // Community-wide analytics visibility for members (owner-only, gate below).
+  // Like the member-dashboard toggles, this hides a surface without taking any
+  // feature out of effect. See prisma/schema.prisma User.showMemberCommunityAnalytics.
+  showMemberCommunityAnalytics: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -125,7 +157,11 @@ export async function PATCH(req: NextRequest) {
   if (
     (parsed.data.roadmapEnabled !== undefined ||
       parsed.data.alertsEnabled !== undefined ||
-      parsed.data.opportunitiesEnabled !== undefined) &&
+      parsed.data.opportunitiesEnabled !== undefined ||
+      parsed.data.showMemberDashboardRoadmap !== undefined ||
+      parsed.data.showMemberDashboardTodos !== undefined ||
+      parsed.data.hiddenNavItems !== undefined ||
+      parsed.data.showMemberCommunityAnalytics !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(

@@ -13,7 +13,11 @@
  *    has an account, the banner is absent entirely;
  *  - "Refresh views" fires ONE refresh-views POST per in-lens account id (the
  *    serverless-timeout-safe loop), body { accountId }, then refetches the
- *    roster. A thrown/blocked account never aborts the remaining accounts.
+ *    roster. A thrown/blocked account never aborts the remaining accounts —
+ *    and every per-account result is tallied into a NEVER-silent outcome line
+ *    (ok / rate-limited / not found / failed, parsing the route's `code`
+ *    taxonomy) with distinct "try again in ~an hour" copy for rate limits;
+ *  - the banner names the creator anchoring the MIN rollup ("(oldest: X)").
  *
  * Timestamps are relative to real Date.now() (no fake timers) so the async
  * refresh loop + Testing-Library waitFor cooperate; the 30m/7h/10h deltas are
@@ -91,11 +95,16 @@ function rc(over: Partial<Record<string, unknown>> = {}) {
 
 /**
  * Install a fetch stub. `rosterFactory` returns the roster payload; refresh-views
- * POSTs are recorded and, unless the accountId is in `throwOn`, answered ok.
+ * POSTs are recorded and, unless the accountId is in `throwOn` (network throw)
+ * or `failWith` (non-ok HTTP response with the route's { error, code } body),
+ * answered ok.
  */
 function installFetch(
   rosterFactory: () => unknown,
-  opts: { throwOn?: Set<string> } = {},
+  opts: {
+    throwOn?: Set<string>;
+    failWith?: Record<string, { status: number; code?: string }>;
+  } = {},
 ) {
   const calls: { url: string; method: string; body: Record<string, unknown> | null }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -109,6 +118,13 @@ function installFetch(
     if (/\/api\/brand\/pay-cycles\/[^/]+\/refresh-views$/.test(u.pathname)) {
       const accountId = String(body?.accountId ?? "");
       if (opts.throwOn?.has(accountId)) throw new Error("network boom");
+      const fail = opts.failWith?.[accountId];
+      if (fail) {
+        return ok(
+          { error: "nope", ...(fail.code ? { code: fail.code } : {}) },
+          fail.status,
+        );
+      }
       return ok({ updatedPosts: 1, viewsSyncedAt: new Date().toISOString() });
     }
     if (/\/api\/brand\/pay-cycles\/[^/]+\/roster$/.test(u.pathname)) {
@@ -144,8 +160,10 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
     render(<PaymentsCreatorRoster cycle={CYCLE} />);
 
     const el = await screen.findByTestId("views-freshness");
-    // Oldest of {30m, 2h} is 2h → "2h ago".
+    // Oldest of {30m, 2h} is 2h → "2h ago", anchored by NAME so the min
+    // rollup is legible (Bob holds the min watermark).
     expect(within(el).getByText(/views last refreshed 2h ago/i)).toBeInTheDocument();
+    expect(within(el).getByText(/\(oldest: Bob\)/i)).toBeInTheDocument();
     // Not stale: no amber styling, no "refresh before you snapshot" warning.
     expect(el.className).not.toContain("amber");
     expect(screen.queryByText(/refresh before you snapshot/i)).toBeNull();
@@ -164,8 +182,11 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
     render(<PaymentsCreatorRoster cycle={CYCLE} />);
 
     const el = await screen.findByTestId("views-freshness");
-    // Min(1h, 10h) = 10h → the stale one is surfaced, not the fresh one.
+    // Min(1h, 10h) = 10h → the stale one is surfaced, not the fresh one —
+    // and the banner NAMES the creator holding the min (Bob), so an operator
+    // can see the rollup is anchored to one laggard, not a broken refresh.
     expect(within(el).getByText(/views last refreshed 10h ago/i)).toBeInTheDocument();
+    expect(within(el).getByText(/\(oldest: Bob\)/i)).toBeInTheDocument();
     expect(within(el).queryByText(/1h ago/i)).toBeNull();
     expect(el.className).toContain("amber");
     expect(within(el).getByText(/refresh before you snapshot/i)).toBeInTheDocument();
@@ -268,6 +289,10 @@ describe("PaymentsCreatorRoster — refresh-views loop", () => {
       const after = calls.filter((c) => c.method === "GET" && /\/roster$/.test(c.url)).length;
       expect(after).toBeGreaterThan(rosterGetsBefore);
     });
+
+    // The ok path is NOT silent either: a success outcome line appears.
+    const outcome = await screen.findByTestId("refresh-outcome");
+    expect(outcome).toHaveTextContent(/refreshed 3 accounts/i);
   });
 
   it("a thrown/blocked account does NOT abort the loop — every account is still attempted", async () => {
@@ -305,7 +330,85 @@ describe("PaymentsCreatorRoster — refresh-views loop", () => {
       "acc-a2",
       "acc-b1",
     ]);
-    // The component survives and the banner is still present.
+    // The component survives and the banner is still present — and the thrown
+    // account is REPORTED, not swallowed (the old bare catch{} hid it).
     expect(banner()).not.toBeNull();
+    const outcome = await screen.findByTestId("refresh-outcome");
+    expect(outcome).toHaveTextContent(/refreshed 2 of 3 accounts/i);
+    expect(outcome).toHaveTextContent(/1 failed/i);
+  });
+
+  it("NEVER silent on failure: 429/500/404 responses are tallied into the outcome line with rate-limit copy", async () => {
+    const { calls } = installFetch(
+      () => ({
+        cycle: { id: "cycle-open" },
+        mode: "live",
+        creators: [
+          rc({
+            accounts: [
+              { id: "acc-ok", platform: "INSTAGRAM", username: "alice_ig" },
+              { id: "acc-429", platform: "TIKTOK", username: "alice_tt" },
+            ],
+            viewsSyncedAt: agoIso(10 * HOUR),
+          }),
+          rc({
+            id: "creator-b",
+            name: "Bob",
+            accounts: [
+              { id: "acc-500", platform: "TIKTOK", username: "bob_tt" },
+              { id: "acc-404", platform: "INSTAGRAM", username: "bob_ig" },
+            ],
+            viewsSyncedAt: agoIso(10 * HOUR),
+          }),
+        ],
+      }),
+      {
+        failWith: {
+          // Provider rate limit (route taxonomy) — and a route-cap 429 with
+          // no code would land in the same bucket via the status check.
+          "acc-429": { status: 429, code: "PROVIDER_RATE_LIMITED" },
+          "acc-500": { status: 500, code: "SYNC_FAILED" },
+          "acc-404": { status: 404, code: "ACCOUNT_NOT_FOUND" },
+        },
+      },
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLE} />);
+    await screen.findByTestId("views-freshness");
+
+    fireEvent.click(refreshBtn());
+
+    // Every account is attempted despite the failures (loop never aborts).
+    await waitFor(() => expect(refreshPosts(calls)).toHaveLength(4));
+
+    // The outcome line surfaces the partial result with per-bucket counts…
+    const outcome = await screen.findByTestId("refresh-outcome");
+    expect(outcome).toHaveTextContent(/refreshed 1 of 4 accounts/i);
+    expect(outcome).toHaveTextContent(/1 rate-limited/i);
+    expect(outcome).toHaveTextContent(/1 failed/i);
+    expect(outcome).toHaveTextContent(/1 not found/i);
+    // …and distinguishes rate-limiting ("wait ~an hour" — the route cap is
+    // 5/hour/account) from hard failures.
+    expect(outcome).toHaveTextContent(/about an hour/i);
+  });
+
+  it("a route-cap 429 WITHOUT a code field still counts as rate-limited (status fallback)", async () => {
+    installFetch(
+      () => ({
+        cycle: { id: "cycle-open" },
+        mode: "live",
+        creators: [rc({ viewsSyncedAt: agoIso(10 * HOUR) })],
+      }),
+      // The route's own 5/hour cap responds 429 with { error } and NO code.
+      { failWith: { "acc-a1": { status: 429 } } },
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLE} />);
+    await screen.findByTestId("views-freshness");
+
+    fireEvent.click(refreshBtn());
+
+    const outcome = await screen.findByTestId("refresh-outcome");
+    expect(outcome).toHaveTextContent(/refreshed 0 of 1 accounts/i);
+    expect(outcome).toHaveTextContent(/1 rate-limited/i);
+    expect(outcome).toHaveTextContent(/about an hour/i);
   });
 });

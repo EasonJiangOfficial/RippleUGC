@@ -60,11 +60,59 @@ export async function parseJsonBody<T = unknown>(req: Request): Promise<T> {
 type RouteHandler<Ctx> = (req: NextRequest, ctx: Ctx) => Promise<NextResponse>;
 
 /**
+ * Route-param names whose VALUE is a bearer credential rather than a resource
+ * id, matched case-insensitively on the exact key.
+ *
+ * `[token]` is the live one: `/api/public/review/[token]/{approve,deny,feedback}`
+ * accepts no session at all — the segment IS the key that approves a post and
+ * publishes irreversibly to a real social account. Four other routes
+ * (`invites/[token]`, `team-invite/[token]`, `ultra/va-invites/[token]`,
+ * `va/calendar/[token]`) use the same segment name for the same reason, and
+ * `invite/[code]` is the campaign join code.
+ *
+ * A leaked capability in a log line is a leaked capability: Vercel runtime logs
+ * are retained, shipped to whatever integrations are attached, and pasted into
+ * support tickets. Redaction is by KEY and not wholesale, because `[id]` params
+ * are what make this label worth logging in the first place.
+ */
+const SENSITIVE_PARAM_KEYS = new Set([
+  "token",
+  "code",
+  "secret",
+  "password",
+  "apikey",
+  "key",
+]);
+
+/**
+ * Replace credential-valued params with a fixed marker, preserving every other
+ * key verbatim. Redacts on the KEY, never on the value's shape — a heuristic
+ * like "looks like 32 hex chars" would fail open the moment the token format
+ * changed, and failing open is not an option for a credential.
+ */
+function redactParams(params: unknown): unknown {
+  if (params === null || typeof params !== "object" || Array.isArray(params)) {
+    return params;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params as Record<string, unknown>)) {
+    out[key] = SENSITIVE_PARAM_KEYS.has(key.toLowerCase())
+      ? "[redacted]"
+      : value;
+  }
+  return out;
+}
+
+/**
  * Best-effort extraction of dynamic route params for server-side error logs.
  * Next 15 App Router handlers receive `{ params: Promise<Record<string,
  * string>> }` as their second argument — if present, await and stringify it
  * so the log line names which resource was being operated on. Never throws;
  * falls back to an empty label.
+ *
+ * Credential-named params are redacted first — see `SENSITIVE_PARAM_KEYS`. The
+ * public review routes each carry a "NEVER LOGS THE TOKEN" docblock, and this
+ * boundary was the one place in the request path contradicting it.
  */
 async function describeRouteCtx(ctx: unknown): Promise<string> {
   if (
@@ -75,7 +123,7 @@ async function describeRouteCtx(ctx: unknown): Promise<string> {
   ) {
     try {
       const params = await (ctx as { params: Promise<unknown> }).params;
-      return ` (params ${JSON.stringify(params)})`;
+      return ` (params ${JSON.stringify(redactParams(params))})`;
     } catch {
       return "";
     }

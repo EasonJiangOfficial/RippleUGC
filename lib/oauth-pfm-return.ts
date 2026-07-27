@@ -17,6 +17,7 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import type { Platform } from "@prisma/client";
+import { resolvePfmInstagramConnectionType } from "@/lib/providers/pfm-instagram-connection";
 
 const COOKIE = "pfm_return";
 const MAX_AGE_SECONDS = 900; // 15 min — ample for an OAuth round-trip
@@ -27,6 +28,86 @@ export interface PfmReturn {
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK";
   /** Campaign the connect was started from, or null for the /accounts page. */
   campaignId: string | null;
+  /**
+   * Where to send the browser back to after an ACCOUNT-LEVEL connect (no
+   * campaignId) completes as a full-page redirect. Used by the join wizard's
+   * inline connect (step 5): the same-tab OAuth round-trip must land back on
+   * /campaigns/join?master=<id>, not the default /accounts. VALIDATED against
+   * a strict allow-list (safeWizardReturnUrl) at BOTH set-time and read-time —
+   * never an open redirect. Absent/invalid ⇒ the default /accounts return.
+   * Ignored entirely when campaignId is set (the callback returns to the
+   * campaign page in that case).
+   */
+  returnUrl?: string | null;
+}
+
+/**
+ * Allow-list a wizard return destination. UNLIKE {@link safePfmReturnUrl}
+ * (which permits ANY relative path and only blocks open-redirect vectors),
+ * this restricts the target to the EXACT paths the account-level connect flow
+ * is allowed to resume into — today `/accounts` and `/campaigns/join`. Any
+ * other value (including a valid but off-list in-app path) resolves to null so
+ * the caller falls back to the default return, and every open-redirect shape
+ * (`//evil.com`, `https://…`, `@evil.com`, backslash tricks) is rejected.
+ *
+ * Query string + fragment are preserved for allow-listed paths (the join
+ * wizard needs its `?master=<id>` to reopen the right campaign); only the PATH
+ * is matched against the allow-list. Returns the trimmed value, or null.
+ */
+export function safeWizardReturnUrl(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("://") ||
+    trimmed.includes("@") ||
+    trimmed.includes("\\")
+  ) {
+    return null;
+  }
+  // Match ONLY the path against the allow-list; keep query/fragment intact.
+  const path = trimmed.split(/[?#]/, 1)[0];
+  const ALLOWED_PATHS = new Set(["/accounts", "/campaigns/join"]);
+  return ALLOWED_PATHS.has(path) ? trimmed : null;
+}
+
+/**
+ * The DIRECT (reviewer) OAuth providers (META_DIRECT / TIKTOK_DIRECT /
+ * YOUTUBE_DIRECT) don't use the pfm_return cookie — their return destination is
+ * derived from the OAuth `state` (campaignId) and defaults to /accounts for an
+ * account-level connect. The join wizard's inline connect is account-level, so
+ * without this a reviewer's SAME-TAB (mobile / popup-blocked) direct connect
+ * lands on /accounts instead of back in the wizard (P2-1).
+ *
+ * This tiny cookie carries ONLY the validated wizard return path across the
+ * direct round-trip. It is validated with the SAME strict allow-list
+ * (safeWizardReturnUrl) at BOTH set-time and read-time, so it can never become
+ * an open redirect. Set only for account-level connects that requested a wizard
+ * return; read by the direct callbacks' success redirect.
+ */
+const WIZARD_RETURN_COOKIE = "wizard_return";
+
+export function setWizardReturnCookie(
+  res: NextResponse,
+  returnUrl: string | null | undefined,
+): void {
+  const safe = safeWizardReturnUrl(returnUrl);
+  if (!safe) return; // nothing valid to persist
+  res.cookies.set(WIZARD_RETURN_COOKIE, safe, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: MAX_AGE_SECONDS,
+  });
+}
+
+/** Read + RE-VALIDATE the wizard return cookie (null when absent/off-list). */
+export function readWizardReturnCookie(req: NextRequest): string | null {
+  return safeWizardReturnUrl(req.cookies.get(WIZARD_RETURN_COOKIE)?.value);
 }
 
 const VALID_PFM_RETURN_PLATFORMS: ReadonlyArray<PfmReturn["platform"]> = [
@@ -46,7 +127,16 @@ const PFM_PLATFORM_LABELS: Record<
 };
 
 export function setPfmReturnCookie(res: NextResponse, data: PfmReturn): void {
-  res.cookies.set(COOKIE, JSON.stringify(data), {
+  // Persist only an ALLOW-LISTED returnUrl — a bad value is dropped here so the
+  // cookie can never carry an open-redirect target even if a caller forgot to
+  // pre-validate (defense in depth; the reader re-validates too).
+  const returnUrl = safeWizardReturnUrl(data.returnUrl);
+  const payload: PfmReturn = {
+    platform: data.platform,
+    campaignId: data.campaignId,
+    ...(returnUrl ? { returnUrl } : {}),
+  };
+  res.cookies.set(COOKIE, JSON.stringify(payload), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -65,7 +155,15 @@ export function readPfmReturnCookie(req: NextRequest): PfmReturn | null {
       VALID_PFM_RETURN_PLATFORMS.includes(parsed.platform) &&
       (parsed.campaignId === null || typeof parsed.campaignId === "string")
     ) {
-      return { platform: parsed.platform, campaignId: parsed.campaignId };
+      // Re-validate the returnUrl on the way out — the cookie is attacker-
+      // writable in principle, so an off-allow-list / open-redirect value is
+      // dropped (platform + campaignId still round-trip).
+      const returnUrl = safeWizardReturnUrl(parsed.returnUrl);
+      return {
+        platform: parsed.platform,
+        campaignId: parsed.campaignId,
+        ...(returnUrl ? { returnUrl } : {}),
+      };
     }
   } catch {
     /* malformed cookie — ignore */
@@ -86,6 +184,44 @@ export function pfmAccountChoiceInterstitial(
     "&amp;",
   );
 
+  // INSTAGRAM-only: Meta's account picker silently shows nothing for
+  // ineligible accounts, with no error explaining why — this callout
+  // front-loads the requirement so the user doesn't get stuck staring at
+  // an empty picker. The specific requirements depend on which PFM
+  // connection method is pinned (see buildAuthRedirectUrl in
+  // lib/providers/post-for-me.ts, which sends the same
+  // resolvePfmInstagramConnectionType() value as platform_data.instagram.
+  // connection_type): "facebook" requires a linked Facebook Page;
+  // "instagram" (the default, Login with Instagram) does NOT — stating
+  // the Facebook Page requirement under that method would be false and
+  // would wrongly tell eligible creators they can't connect. Wording
+  // mirrors the existing pfmFailureCopy() IG message in
+  // components/campaigns/wizard/JoinStepConnect.tsx for consistency.
+  const instagramRequirements =
+    platform === "INSTAGRAM"
+      ? resolvePfmInstagramConnectionType() === "facebook"
+        ? `
+      <div class="callout">
+        <h2>Before you continue</h2>
+        <p>Meta's account picker only lists Instagram accounts that meet all of these — if yours doesn't, the picker will look empty with no explanation:</p>
+        <ul>
+          <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
+          <li>Linked to a Facebook Page</li>
+          <li>Approve <strong>every</strong> permission on Meta's login screens</li>
+        </ul>
+      </div>`
+        : `
+      <div class="callout">
+        <h2>Before you continue</h2>
+        <p>Meta's login only proceeds for Instagram accounts that meet all of these — if yours doesn't, it will fail with no explanation:</p>
+        <ul>
+          <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
+          <li>Log in with your Instagram <strong>username and password</strong> — no Facebook account needed</li>
+          <li>Approve <strong>every</strong> permission on Meta's login screens</li>
+        </ul>
+      </div>`
+      : "";
+
   return new NextResponse(
     `<!doctype html>
 <html>
@@ -99,12 +235,20 @@ export function pfmAccountChoiceInterstitial(
       h1 { font-size: 20px; line-height: 1.25; margin: 0 0 12px; }
       p { font-size: 14px; line-height: 1.5; color: #4b5563; margin: 0 0 16px; }
       a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; background: #111827; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
+      .callout { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; }
+      .callout h2 { font-size: 14px; line-height: 1.25; margin: 0 0 6px; color: #111827; }
+      .callout p { font-size: 13px; margin: 0 0 8px; }
+      .callout ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #4b5563; }
+      .callout li { margin: 0 0 2px; }
+      .note { font-size: 13px; color: #6b7280; }
     </style>
   </head>
   <body>
     <main>
       <h1>Confirm the ${label} account first</h1>
       <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, close this popup, switch accounts or use a private window, then start Connect again.</p>
+      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
+      <p class="note">This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.</p>
       <a href="${href}">Continue to ${label}</a>
     </main>
   </body>
@@ -181,6 +325,31 @@ export interface PfmCallbackParams {
   providerError: string | null;
 }
 
+/**
+ * Bounded, allow-listed detail slug for a Post-For-Me EXPLICIT-FAILURE
+ * callback (isSuccess=false) — NEVER the raw upstream `error` text, which is
+ * PFM-controlled prose that must never be echoed verbatim into a redirect URL
+ * or a postMessage payload. Threaded onto the failure redirect (`&detail=`)
+ * and the `popupCloseOrRedirect` payload so app/accounts/page.tsx and
+ * JoinStepConnect.tsx can render specific, platform-aware copy instead of the
+ * bare "post_for_me_failed" slug.
+ *
+ * Root-caused (2026-07-20, prod logs): every observed instance of the
+ * "post_for_me_failed" toast was PFM's hosted OAuth returning isSuccess=false
+ * with error="No valid accounts found" (Facebook: no Page access granted) or
+ * error="No code provided" (user cancelled) — never an app exception.
+ */
+export type PfmFailureDetail = "no_valid_accounts" | "cancelled" | "generic";
+
+export function mapPfmFailureDetail(
+  providerError: string | null | undefined,
+): PfmFailureDetail {
+  const normalized = providerError?.trim().toLowerCase() ?? "";
+  if (normalized === "no valid accounts found") return "no_valid_accounts";
+  if (normalized === "no code provided") return "cancelled";
+  return "generic";
+}
+
 /** Parse PFM callback query params + cookie fallbacks for the post-for-me callback. */
 export function parsePfmCallbackParams(
   req: NextRequest,
@@ -202,7 +371,12 @@ export function parsePfmCallbackParams(
         : undefined,
     campaignIdRaw:
       searchParams.get("campaignId") || cookie?.campaignId || null,
-    returnUrlBase: safePfmReturnUrl(searchParams.get("returnUrl")),
+    // The cookie's allow-listed returnUrl (set at OAuth-start for an account-
+    // level wizard connect) wins over the query param — PFM Quickstart strips
+    // per-request query, so the cookie is the only channel that survives. Falls
+    // back to the legacy query-param path (default /accounts) when absent.
+    returnUrlBase:
+      cookie?.returnUrl ?? safePfmReturnUrl(searchParams.get("returnUrl")),
     providerAccountIds: parsePfmAccountIds(searchParams),
     isExplicitFailure,
     providerError: searchParams.get("error"),

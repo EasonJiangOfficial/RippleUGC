@@ -63,12 +63,14 @@ export default async function CreatorProfilePage({ params }: Params) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/logo-black.webp" alt="RippleUGC" className="h-7 w-auto" width={1353} height={341} />
           </Link>
+          {/* "Browse creators" back-link disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
           <Link
             href="/marketplace"
             className="text-sm text-gray-500 transition hover:text-gray-900"
           >
             Browse creators
           </Link>
+          */}
         </div>
       </nav>
       <CreatorProfileView profile={profile} />

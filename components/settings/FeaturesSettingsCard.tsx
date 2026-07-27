@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
 import { Sparkles, Save } from "lucide-react";
 
 interface FeaturesShape {
@@ -33,13 +34,21 @@ interface FeaturesShape {
  *                  which must never render OR send `opportunitiesEnabled`
  *                  (codex round-2 finding 17) — so the brand mount passes
  *                  false (the default) and the community mount passes true.
+ * @param disabled  Render read-only-in-effect (owner-only affordance). Every
+ *                  field this card sends (roadmapEnabled/alertsEnabled/
+ *                  opportunitiesEnabled) is OWNER-only server-side on BOTH
+ *                  surfaces — the whole brand route (requireBrandOwner) and
+ *                  the community route's explicit owner-only field allowlist
+ *                  — so both mounts pass `disabled={!isOwner}`.
  */
 export function FeaturesSettingsCard({
   endpoint,
   showOpportunities = false,
+  disabled = false,
 }: {
   endpoint: string;
   showOpportunities?: boolean;
+  disabled?: boolean;
 }) {
   const toast = useToast();
   const [roadmapEnabled, setRoadmapEnabled] = useState(true);
@@ -66,6 +75,7 @@ export function FeaturesSettingsCard({
   }, [endpoint]);
 
   const handleSave = async () => {
+    if (disabled) return; // defense in depth — the Save button is also disabled below.
     setIsSaving(true);
     try {
       // opportunitiesEnabled is sent ONLY on the community surface — the brand
@@ -107,12 +117,14 @@ export function FeaturesSettingsCard({
       <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
         <Sparkles className="h-5 w-5 text-blue-500 dark:text-blue-400" />
         <h2 className="text-base font-semibold text-themed">Features</h2>
+        {disabled && <OwnerOnlyBadge className="ml-auto" />}
       </div>
 
       <div className="space-y-5">
         <Toggle
           checked={roadmapEnabled}
           onChange={setRoadmapEnabled}
+          disabled={disabled}
           tone="blue"
           testId="roadmap-enabled-toggle"
           label="Roadmap"
@@ -121,6 +133,7 @@ export function FeaturesSettingsCard({
         <Toggle
           checked={alertsEnabled}
           onChange={setAlertsEnabled}
+          disabled={disabled}
           tone="blue"
           testId="alerts-enabled-toggle"
           label="Alerts"
@@ -133,6 +146,7 @@ export function FeaturesSettingsCard({
           <Toggle
             checked={opportunitiesEnabled}
             onChange={setOpportunitiesEnabled}
+            disabled={disabled}
             tone="blue"
             testId="opportunities-enabled-toggle"
             label="Opportunities"
@@ -146,6 +160,8 @@ export function FeaturesSettingsCard({
             size="sm"
             onClick={handleSave}
             isLoading={isSaving}
+            disabled={disabled}
+            title={disabled ? OWNER_ONLY_TITLE : undefined}
           >
             <Save className="h-4 w-4 mr-1.5" />
             Save Features

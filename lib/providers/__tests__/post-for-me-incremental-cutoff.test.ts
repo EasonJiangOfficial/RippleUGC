@@ -34,6 +34,10 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
       findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
@@ -243,19 +247,22 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     });
 
     // Both items upserted; the known-ids lookup is skipped. (The Ripple
-    // phantom-promotion query still runs — it is orthogonal to `force` —
-    // so assert no call carried the known-ids shape rather than zero calls.)
+    // phantom-promotion query AND the durable-thumbnail lookup still run —
+    // both are orthogonal to `force` — so assert no call carried the
+    // known-ids SELECT shape rather than asserting zero calls.)
     expect(result.synced).toBe(2);
     const knownIdsCalls = mockPlatformPostFindMany.mock.calls.filter((c) => {
       const arg = c[0] as
-        | { where?: { platformPostId?: unknown } }
+        | { select?: Record<string, unknown> }
         | undefined;
-      // The phantom query filters platformPostId by startsWith v_pub_url;
-      // the known-ids query has no platformPostId filter at all.
-      return !(
-        arg?.where &&
-        typeof arg.where.platformPostId === "object" &&
-        arg.where.platformPostId !== null
+      // Discriminate on the SELECT shape — it is unique per query and does not
+      // change when another WHERE-similar query is added:
+      //   known-ids           → { platformPostId }        (this one)
+      //   phantom promotion   → { id, caption, postedAt }
+      //   durable-thumbnails  → { platformPostId, mediaUrl }
+      const select = arg?.select ?? {};
+      return (
+        select.platformPostId === true && Object.keys(select).length === 1
       );
     });
     expect(knownIdsCalls).toHaveLength(0);

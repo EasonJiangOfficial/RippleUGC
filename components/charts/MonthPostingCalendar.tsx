@@ -29,7 +29,6 @@ import type { CadenceDay } from "@/lib/brand/creator-cadence";
 import {
   daysInUtcMonth,
   formatMonthDayFull,
-  formatMonthDayLabel,
   formatMonthHeading,
   monthIntensityBucket,
   MONTH_INTENSITY_STEPS,
@@ -143,68 +142,81 @@ export function MonthPostingCalendar({
         </button>
       </div>
 
-      {/* S M T W T F S column headers */}
-      <div className="grid grid-cols-7 gap-1" aria-hidden>
-        {WEEKDAY_HEADERS.map((label, i) => (
-          <div
-            key={i}
-            className="pb-1 text-center text-[10px] font-semibold uppercase text-themed-dim"
-          >
-            {label}
-          </div>
-        ))}
-      </div>
-
-      {/* Month grid — one rounded square per day, padded to the weekday. */}
-      <div className="grid grid-cols-7 gap-1" role="grid" aria-label={`Posting calendar for ${formatMonthHeading(month)}`}>
-        {Array.from({ length: leadPad }).map((_, i) => (
-          <div key={`pad-${i}`} className="aspect-square" aria-hidden />
-        ))}
-        {days.map((day) => {
-          const bucket = monthIntensityBucket(day.count, maxCount);
-          const label = `${day.count} ${day.count === 1 ? "post" : "posts"} on ${formatMonthDayFull(day.date)}`;
-          return (
+      {/* Grid width is CAPPED (not stretched to the card's full width) so day
+          cells stay compact regardless of how wide the card is — an
+          `aspect-square` cell sized off the FULL card width could run
+          80-100px per day, which is what made this card dwarf its neighbors
+          (owner: "the calendar component also does not have to be that big").
+          Centering a smaller fixed-width grid keeps the "one square per day"
+          design while capping the worst case (a 6-row month) to a
+          reasonable, predictable height — small enough that the in-cell
+          label drops to just the day NUMBER ("5", not "Jul 5"; the month is
+          already the card's own heading) so it still reads clearly at this
+          size. */}
+      <div className="mx-auto w-full max-w-[196px]">
+        {/* S M T W T F S column headers */}
+        <div className="grid grid-cols-7 gap-1" aria-hidden>
+          {WEEKDAY_HEADERS.map((label, i) => (
             <div
-              key={day.date}
-              role="gridcell"
-              tabIndex={0}
-              aria-label={label}
-              data-count={day.count}
-              data-date={day.date}
-              title={label}
-              className="flex aspect-square items-center justify-center rounded-lg border outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
-              style={{
-                background: bucketColor(bucket),
-                borderColor: "var(--glass-border)",
-              }}
-              onMouseEnter={(e) => showTooltip(e.currentTarget, label)}
-              onMouseLeave={() => setTooltip(null)}
-              onFocus={(e) => showTooltip(e.currentTarget, label)}
-              onBlur={() => setTooltip(null)}
+              key={i}
+              className="pb-1 text-center text-[9px] font-semibold uppercase text-themed-dim"
             >
-              <span
-                className="text-[10px] font-medium leading-none sm:text-[11px]"
-                style={{
-                  // Empty/faint cells keep themed text; saturated cells go white.
-                  color:
-                    bucket >= 2 ? "rgba(255,255,255,0.95)" : "var(--glass-text-muted)",
-                }}
-              >
-                {formatMonthDayLabel(day.date)}
-              </span>
+              {label}
             </div>
-          );
-        })}
+          ))}
+        </div>
+
+        {/* Month grid — one rounded square per day, padded to the weekday. */}
+        <div className="grid grid-cols-7 gap-1" role="grid" aria-label={`Posting calendar for ${formatMonthHeading(month)}`}>
+          {Array.from({ length: leadPad }).map((_, i) => (
+            <div key={`pad-${i}`} className="aspect-square" aria-hidden />
+          ))}
+          {days.map((day) => {
+            const bucket = monthIntensityBucket(day.count, maxCount);
+            const label = `${day.count} ${day.count === 1 ? "post" : "posts"} on ${formatMonthDayFull(day.date)}`;
+            return (
+              <div
+                key={day.date}
+                role="gridcell"
+                tabIndex={0}
+                aria-label={label}
+                data-count={day.count}
+                data-date={day.date}
+                title={label}
+                className="flex aspect-square items-center justify-center rounded-md border outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                style={{
+                  background: bucketColor(bucket),
+                  borderColor: "var(--glass-border)",
+                }}
+                onMouseEnter={(e) => showTooltip(e.currentTarget, label)}
+                onMouseLeave={() => setTooltip(null)}
+                onFocus={(e) => showTooltip(e.currentTarget, label)}
+                onBlur={() => setTooltip(null)}
+              >
+                <span
+                  className="text-[9px] font-semibold leading-none"
+                  style={{
+                    // Empty/faint cells keep themed text; saturated cells go white.
+                    color:
+                      bucket >= 2 ? "rgba(255,255,255,0.95)" : "var(--glass-text-muted)",
+                  }}
+                >
+                  {Number(day.date.slice(-2))}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Less → More intensity legend */}
-      <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-themed-dim">
+      <div className="mt-2 flex items-center justify-end gap-1 text-[9px] text-themed-dim">
         <span className="mr-0.5">Less</span>
         {Array.from({ length: MONTH_INTENSITY_STEPS }).map((_, b) => (
           <span
             key={b}
             aria-hidden
-            className="h-3 w-3 rounded-[4px] border"
+            className="h-2.5 w-2.5 rounded-[3px] border"
             style={{
               background: bucketColor(b),
               borderColor: "var(--glass-border)",
@@ -233,7 +245,7 @@ export function MonthPostingCalendar({
       )}
 
       {/* Footer stats for the displayed month */}
-      <dl className="mt-4 space-y-2 border-t border-themed pt-3 text-xs">
+      <dl className="mt-3 space-y-1.5 border-t border-themed pt-2 text-[11px]">
         <div className="flex items-center justify-between gap-2">
           <dt className="text-themed-muted">Active days this month</dt>
           <dd className="font-semibold tabular-nums text-themed">

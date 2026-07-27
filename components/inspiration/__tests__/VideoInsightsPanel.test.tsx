@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+/**
+ * VideoInsightsPanel — the content beside the video in VideoPreviewSlideout.
+ * Pins the owner's ask (performance numbers, why-it's-trending, post details,
+ * transcript) AND the hard requirement that drives it: every section is
+ * ABSENT (not rendered empty/zeroed) when its backing data isn't there. See
+ * lib/inspiration/video-insights.ts for the field-availability rules this
+ * component just renders.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import {
+  VideoInsightsPanel,
+  type VideoInsightsItem,
+} from "@/components/inspiration/VideoInsightsPanel";
+import type { VideoInsights } from "@/lib/inspiration/video-insights";
+
+// The minimal shape both VideoPreviewSlideout and AddToPlannerSlideout
+// structurally satisfy — see VideoInsightsPanel.tsx's module doc for why this
+// isn't VideoPreviewItem.
+const ITEM: VideoInsightsItem = {
+  id: "v1",
+  platform: "INSTAGRAM",
+  source: "PUBLIC_CREATOR_VIDEO",
+};
+
+const FULL_DATA: VideoInsights = {
+  viewCount: 250_000,
+  likeCount: 12_000,
+  commentCount: 430,
+  viewsPerHour: 8200,
+  engagementRate: 0.0497,
+  rank: { position: 3, of: 84 },
+  caption: "the caption line one\nline two #fyp #newformat",
+  hashtags: ["#fyp", "#newformat"],
+  postedAt: "2026-07-20T12:00:00.000Z",
+  creatorHandle: "bigcreator",
+  followerCount: 500_000,
+  transcript: "This is the hook. This is the rest of the script.",
+};
+
+const EMPTY_DATA: VideoInsights = {
+  viewCount: 900,
+  likeCount: null,
+  commentCount: null,
+  viewsPerHour: null,
+  engagementRate: null,
+  rank: null,
+  caption: null,
+  hashtags: [],
+  postedAt: null,
+  creatorHandle: null,
+  followerCount: null,
+  transcript: null,
+};
+
+let fetchMock: ReturnType<typeof vi.fn>;
+function mockFetchOnce(status: number, body: unknown) {
+  fetchMock.mockResolvedValueOnce(
+    new Response(JSON.stringify(body), { status }),
+  );
+}
+
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("VideoInsightsPanel — fetch wiring", () => {
+  it("fetches the insights endpoint scoped by id and source when it mounts", async () => {
+    mockFetchOnce(200, EMPTY_DATA);
+    render(<VideoInsightsPanel item={ITEM} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/inspiration/video/v1/insights?source=PUBLIC_CREATOR_VIDEO",
+    );
+  });
+
+  it("shows a loading state before the fetch resolves", () => {
+    fetchMock.mockReturnValue(new Promise(() => {})); // never resolves
+    render(<VideoInsightsPanel item={ITEM} />);
+    expect(screen.getByTestId("insights-panel-loading")).toBeInTheDocument();
+  });
+
+  it("shows a retryable error state on fetch failure, and retrying re-fetches", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("network down"));
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-panel-error");
+
+    mockFetchOnce(200, EMPTY_DATA);
+    screen.getByRole("button", { name: /try again/i }).click();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await screen.findByTestId("insights-section-performance");
+  });
+
+  it("shows a retryable error state on a non-ok response", async () => {
+    mockFetchOnce(500, { error: "boom" });
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-panel-error");
+  });
+});
+
+describe("VideoInsightsPanel — full data", () => {
+  beforeEach(() => mockFetchOnce(200, FULL_DATA));
+
+  it("renders the performance section with views, likes, comments, and views/hr", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(screen.getByText("250.0K")).toBeInTheDocument(); // views
+    expect(screen.getByText("12.0K")).toBeInTheDocument(); // likes
+    expect(screen.getByText("430")).toBeInTheDocument(); // comments
+    // Same formatCompact(v) + "/hr" convention as TrendingNowSection's flame figure.
+    expect(screen.getByText("8.2K/hr")).toBeInTheDocument();
+  });
+
+  it("renders why-it's-trending with engagement rate and rank", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    const section = await screen.findByTestId("insights-section-why-trending");
+    expect(section.textContent).toMatch(/4\.97%/);
+    expect(section.textContent).toMatch(/#3/);
+    expect(section.textContent).toMatch(/84/);
+  });
+
+  it("renders post details: caption, hashtags, posted date, creator handle, follower count, platform", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    const section = await screen.findByTestId("insights-section-post-details");
+    expect(section.textContent).toMatch(/@bigcreator/);
+    expect(section.textContent).toMatch(/500\.0K/); // followers
+    expect(section.textContent).toMatch(/Instagram/);
+    expect(screen.getByText(/the caption line one/)).toBeInTheDocument();
+    expect(screen.getByText("#fyp")).toBeInTheDocument();
+    expect(screen.getByText("#newformat")).toBeInTheDocument();
+    // postedAt renders as a formatted date, not the raw ISO string.
+    expect(section.textContent).not.toMatch(/2026-07-20T12:00:00/);
+  });
+
+  it("hands the stored transcript UP via onTranscript instead of rendering it locally", async () => {
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-section-performance");
+    await waitFor(() =>
+      expect(onTranscript).toHaveBeenCalledWith(
+        "This is the hook. This is the rest of the script.",
+      ),
+    );
+    // The panel itself renders no transcript UI anymore — it moved to
+    // VideoTranscriptSection, rendered full-width by the slide-out.
+    expect(
+      screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-scroll"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-text"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("never renders an acceleration stat anywhere — it is not computable for either source this panel serves", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-why-trending");
+    expect(document.body.textContent ?? "").not.toMatch(/acceleratio/i);
+  });
+});
+
+describe("VideoInsightsPanel — sparse data (sections absent, not empty)", () => {
+  beforeEach(() => mockFetchOnce(200, EMPTY_DATA));
+
+  it("still renders performance (views always known) but omits likes/comments/velocity tiles", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    const section = await screen.findByTestId("insights-section-performance");
+    expect(screen.getByText("900")).toBeInTheDocument();
+    expect(section.textContent).not.toMatch(/likes/i);
+    expect(section.textContent).not.toMatch(/comments/i);
+    expect(section.textContent).not.toMatch(/velocity/i);
+  });
+
+  it("omits the why-it's-trending section ENTIRELY (no empty header) when neither engagement rate nor rank is available", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(
+      screen.queryByTestId("insights-section-why-trending"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/why it's trending/i)).not.toBeInTheDocument();
+  });
+
+  it("omits the post-details section ENTIRELY when caption/hashtags/postedAt/handle/followers are all missing (platform-only isn't 'post details')", async () => {
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(
+      screen.queryByTestId("insights-section-post-details"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("omits the transcript section ENTIRELY (no empty box) when transcript is null, and calls onTranscript(null)", async () => {
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(
+      screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-scroll"),
+    ).not.toBeInTheDocument();
+    await waitFor(() => expect(onTranscript).toHaveBeenLastCalledWith(null));
+  });
+});
+
+describe("VideoInsightsPanel — partial post details (platform always known, only some sub-fields present)", () => {
+  it("renders post details when only creatorHandle is present, still omitting followerCount/caption/hashtags/date", async () => {
+    mockFetchOnce(200, { ...EMPTY_DATA, creatorHandle: "someone" });
+    render(<VideoInsightsPanel item={ITEM} />);
+    const section = await screen.findByTestId("insights-section-post-details");
+    expect(section.textContent).toMatch(/@someone/);
+    expect(section.textContent).not.toMatch(/followers/i);
+  });
+});
+
+describe("VideoInsightsPanel — refetch on item change", () => {
+  it("re-fetches when switching to a different video (keyed remount happens one level up, but the effect also re-runs on prop change)", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    const { rerender } = render(<VideoInsightsPanel item={ITEM} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    mockFetchOnce(200, EMPTY_DATA);
+    const OTHER: VideoInsightsItem = {
+      ...ITEM,
+      id: "v2",
+      source: "TRENDING_FORMAT_EXAMPLE",
+    };
+    rerender(<VideoInsightsPanel item={OTHER} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/inspiration/video/v2/insights?source=TRENDING_FORMAT_EXAMPLE",
+    );
+  });
+});
+
+describe("VideoInsightsPanel — TREND_VIDEO item (AddToPlannerSlideout's source)", () => {
+  const TREND_ITEM: VideoInsightsItem = {
+    id: "t1",
+    platform: "TIKTOK",
+    source: "TREND_VIDEO",
+  };
+
+  it("fetches scoped by id and source=TREND_VIDEO and renders performance/why-trending/post-details", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={TREND_ITEM} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/inspiration/video/t1/insights?source=TREND_VIDEO",
+    );
+    await screen.findByTestId("insights-section-performance");
+    await screen.findByTestId("insights-section-why-trending");
+    await screen.findByTestId("insights-section-post-details");
+  });
+});
+
+describe("VideoInsightsPanel — onTranscript hand-off (no local transcript rendering)", () => {
+  it("calls onTranscript with the stored transcript once the fetch resolves", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await waitFor(() =>
+      expect(onTranscript).toHaveBeenCalledWith(
+        "This is the hook. This is the rest of the script.",
+      ),
+    );
+  });
+
+  it("calls onTranscript with null when the payload has no transcript", async () => {
+    mockFetchOnce(200, EMPTY_DATA);
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-section-performance");
+    await waitFor(() => expect(onTranscript).toHaveBeenLastCalledWith(null));
+  });
+
+  it("calls onTranscript with null when the fetch fails", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("network down"));
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    await screen.findByTestId("insights-panel-error");
+    await waitFor(() => expect(onTranscript).toHaveBeenLastCalledWith(null));
+  });
+
+  it("clears to null at the start of every fetch, before the payload arrives", () => {
+    fetchMock.mockReturnValue(new Promise(() => {})); // never resolves
+    const onTranscript = vi.fn();
+    render(<VideoInsightsPanel item={ITEM} onTranscript={onTranscript} />);
+    expect(onTranscript).toHaveBeenCalledWith(null);
+  });
+
+  it("never renders a transcript section of its own, even when the payload has one and onTranscript is omitted (VideoPreviewSlideout's original usage is unaffected)", async () => {
+    mockFetchOnce(200, FULL_DATA);
+    render(<VideoInsightsPanel item={ITEM} />);
+    await screen.findByTestId("insights-section-performance");
+    expect(
+      screen.queryByTestId("insights-section-transcript"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-scroll"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("insights-transcript-text"),
+    ).not.toBeInTheDocument();
+  });
+});

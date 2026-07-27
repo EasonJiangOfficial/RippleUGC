@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Pins the fix: the Post Planner "Total Views" KPI is scoped to the selected
+ * Pins the fix: the Auto Poster "Total Views" KPI is scoped to the selected
  * range (7d/30d/90d) and UPDATES when the range toggles. It previously summed
  * ALL entries (all-time) with no timeRange dependency, so it stayed frozen
  * across range changes.

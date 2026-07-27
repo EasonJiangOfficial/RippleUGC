@@ -49,13 +49,49 @@ import type { HealthAlertRow } from "@/lib/email/admin-alerts";
 export const TIKTOK_API23_PROVIDER_ID = "rapidapi:tiktok-api23";
 
 /** Priority tier for a tiktok-api23 request — see module doc for thresholds. */
-export type TikTokApi23Tier = "interactive" | "bulk";
+export type TikTokApi23Tier = "interactive" | "bulk" | "warm";
 
 /** floor(200,000 / 30 × 0.9) — the contracted Pro plan's derated daily share. */
 const HARD_FALLBACK_DAILY_LIMIT = 6000;
 
 /** Bulk requests are blocked at this fraction of the daily limit. */
 const BULK_BLOCK_FRACTION = 0.8;
+
+/**
+ * WARM requests — speculative pre-play mirroring (`warm-at-ingest` and the
+ * backfill script, see lib/inspiration/warm-mirror.ts) — are blocked at this
+ * much lower fraction, i.e. 2,700 of the 6,000/day default.
+ *
+ * ## Why a THIRD tier and not just "bulk"
+ *
+ * Warm work is the only tier that is **purely speculative**: nobody is waiting
+ * on it, and a video it fails to mirror is exactly as playable as it was
+ * before (the cold play path is untouched — see
+ * lib/inspiration/video-mirror.ts#shouldEnqueueVideoMirror, which deliberately
+ * ignores the warm cooldown column). Everything in `bulk` by contrast is
+ * feeding a surface a user is about to look at: hashtag discovery fills the
+ * trending feed, the rotation/daily-sync fallback keeps creator cards current.
+ * Spending the bulk allowance on speculation would starve the jobs that
+ * actually populate the product.
+ *
+ * ## Why the ceiling is on TOTAL day spend, not on a warm-only counter
+ *
+ * The gate reads the SAME `usage:rapidapi:tiktok-api23:<date>` counter every
+ * other tier reads, so the warm ceiling is a ceiling on the day's *combined*
+ * spend. That makes the warm allowance self-adjusting rather than fixed: on a
+ * quiet day (measured baseline ≈ 950–1,050 live calls/day) warm gets
+ * ~1,650 calls; on a heavy scraping day it automatically yields. A dedicated
+ * warm-only counter would have had the opposite, wrong property — it would
+ * keep spending its full private allowance precisely on the days the shared
+ * provider ceiling is under the most pressure.
+ *
+ * 0.45 was chosen so the three ceilings stack with real gaps between them:
+ * warm stops at 2,700, bulk at 4,800, interactive at 6,000. A warm backfill
+ * therefore halts with ~2,100 calls of bulk headroom still untouched, which is
+ * the property that makes "a backfill can never break live scraping" true by
+ * construction rather than by careful operation.
+ */
+const WARM_BLOCK_FRACTION = 0.45;
 
 /** Alert dedupe keys outlive the UTC day they guard (mirrors day counters). */
 const ALERT_DEDUPE_TTL_SECONDS = 48 * 60 * 60;
@@ -83,7 +119,9 @@ export function dailyLimit(): number {
 
 /** The spend ceiling for `tier` given a resolved daily limit. */
 export function tierThreshold(tier: TikTokApi23Tier, limit: number): number {
-  return tier === "bulk" ? Math.floor(limit * BULK_BLOCK_FRACTION) : limit;
+  if (tier === "warm") return Math.floor(limit * WARM_BLOCK_FRACTION);
+  if (tier === "bulk") return Math.floor(limit * BULK_BLOCK_FRACTION);
+  return limit;
 }
 
 /** Result of a budget check — `spent` is today's metered request count. */
@@ -148,9 +186,19 @@ export async function ensureTikTokApi23Budget(
 ): Promise<void> {
   const check = await checkTikTokApi23Budget(tier);
   if (check.allowed) return;
-  // Fire-and-forget — alerting must never delay or break the gate. The
-  // helper handles its own errors; the extra .catch is a defensive net.
-  void alertBudgetExhausted(tier, check).catch(() => {});
+  // The WARM tier deliberately raises NO alert. Hitting the warm ceiling is
+  // this tier's DESIGNED steady state, not an incident: warm work is
+  // speculative pre-play mirroring that is supposed to consume its allowance
+  // and stop, every day, for as long as there is a cold corpus left. Alerting
+  // on it would file a guaranteed daily email that means "the system worked",
+  // which is exactly how an alert channel gets tuned out. The bulk and
+  // interactive ceilings keep their alerts — those genuinely do mean user- or
+  // product-visible scraping is degraded.
+  if (tier !== "warm") {
+    // Fire-and-forget — alerting must never delay or break the gate. The
+    // helper handles its own errors; the extra .catch is a defensive net.
+    void alertBudgetExhausted(tier, check).catch(() => {});
+  }
   throw new TikTokApi23BudgetExhaustedError(tier, check.spent, check.limit);
 }
 

@@ -42,6 +42,7 @@ import {
 } from "@/lib/planner/reference-video";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -91,7 +92,7 @@ export function ReferenceVideoViewer({
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
+    budgetExhausted,
     requestTranscript,
   } = useReferenceTranscript({ referenceType, referenceVideoId });
 
@@ -243,10 +244,10 @@ export function ReferenceVideoViewer({
               type="button"
               variant="secondary"
               onClick={handleGenerateTranscript}
-              disabled={!transcriptSupported || transcribing}
-              aria-describedby={
-                !transcriptSupported ? "transcript-unsupported" : undefined
-              }
+              // Budget-exhausted denials must not offer a retry that's a
+              // guaranteed no-op until the daily counter resets — same
+              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+              disabled={transcribing || budgetExhausted}
             >
               {transcribing ? (
                 <span className="inline-flex items-center gap-2">
@@ -260,18 +261,7 @@ export function ReferenceVideoViewer({
                 </span>
               )}
             </Button>
-            {!transcriptSupported && (
-              // Visible helper text so the disabled reason is conveyed to
-              // keyboard users + AT (codex-review-6: a `title` attribute
-              // on a disabled button is unreachable).
-              <span
-                id="transcript-unsupported"
-                className="text-[10px] text-themed-dim"
-              >
-                Transcripts are only available for creator videos.
-              </span>
-            )}
-            {transcriptSupported && transcriptStatus && (
+            {transcriptStatus && (
               // Worker-job progress / timeout line shown while (or just after)
               // an async transcription poll is in flight. aria-live so AT users
               // hear the "this can take up to a minute" update.
@@ -322,8 +312,13 @@ export function ReferenceVideoViewer({
         {/* Transcript display */}
         {transcript && (
           <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-[55vh] overflow-y-auto">
-            <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-              {transcript}
+            {/* Display-only reflow — one sentence per line; the stored
+             *  transcript itself is never mutated. */}
+            <pre
+              data-testid="transcript-text"
+              className="text-xs text-themed-muted whitespace-pre-wrap font-sans"
+            >
+              {normalizeScriptSentences(transcript)}
             </pre>
           </div>
         )}

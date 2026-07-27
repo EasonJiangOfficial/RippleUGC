@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+/**
+ * Component tests for ProgressLogTimeline — the leader-facing daily-progress
+ * journal mounted on both creator profile pages (brand + community). Covers
+ * render (author badges, empty state), the leader composer (hidden under
+ * readOnly), and the moderation delete affordance.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+const { toastError, stableToast } = vi.hoisted(() => {
+  const toastError = vi.fn();
+  return { toastError, stableToast: { error: toastError, success: vi.fn() } };
+});
+vi.mock("@/lib/toast-context", () => ({ useToast: () => stableToast }));
+
+import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
+
+function entry(over: Record<string, unknown> = {}) {
+  return {
+    id: "e1",
+    authorRole: "MEMBER",
+    authorName: "Casey Creator",
+    entryDate: "2026-07-22T00:00:00.000Z",
+    body: "Posted 2 reels today",
+    createdAt: "2026-07-22T09:00:00.000Z",
+    updatedAt: "2026-07-22T09:00:00.000Z",
+    editable: false,
+    ...over,
+  };
+}
+
+function mockFetch(entries: unknown[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET") {
+        return { ok: true, status: 200, json: async () => ({ entries }) };
+      }
+      if (method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            entry: entry({
+              id: "new-1",
+              authorRole: "LEADER",
+              authorName: "You",
+              body: body.body,
+              editable: true,
+            }),
+          }),
+        };
+      }
+      if (method === "DELETE") {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: "nope" }) };
+    }),
+  );
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe("ProgressLogTimeline · render", () => {
+  it("shows the empty state when there are no entries", async () => {
+    mockFetch([]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/No updates yet — nothing posted, and no notes added\./i),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("renders a MEMBER entry with the member's name and a LEADER entry as 'Leader note'", async () => {
+    mockFetch([
+      entry({ id: "e1", authorRole: "MEMBER", authorName: "Casey Creator" }),
+      entry({
+        id: "e2",
+        authorRole: "LEADER",
+        authorName: "Other Manager",
+        editable: false,
+        body: "Checked in today",
+      }),
+    ]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() => expect(screen.getByText("Casey Creator")).toBeInTheDocument());
+    expect(screen.getByText("Leader note")).toBeInTheDocument();
+    expect(screen.getByText("Checked in today")).toBeInTheDocument();
+  });
+
+  it("shows 'You' for the viewing leader's own LEADER-authored entry", async () => {
+    mockFetch([
+      entry({ id: "e1", authorRole: "LEADER", authorName: "Me", editable: true }),
+    ]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() => expect(screen.getByText("You")).toBeInTheDocument());
+  });
+});
+
+describe("ProgressLogTimeline · leader composer", () => {
+  it("posts a note and prepends it to the timeline", async () => {
+    mockFetch([]);
+    render(<ProgressLogTimeline orgKind="brand" creatorId="c1" />);
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText(/add a note/i)).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByPlaceholderText(/add a note/i), {
+      target: { value: "Great check-in" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /post/i }));
+    await waitFor(() =>
+      expect(screen.getByText("Great check-in")).toBeInTheDocument(),
+    );
+  });
+
+  it("is hidden entirely under readOnly (view-as)", async () => {
+    mockFetch([entry()]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" readOnly />);
+    await waitFor(() => expect(screen.getByText("Casey Creator")).toBeInTheDocument());
+    expect(screen.queryByPlaceholderText(/add a note/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("ProgressLogTimeline · moderation delete", () => {
+  it("shows a delete affordance on every row for a leader viewer, and removes the row on click", async () => {
+    mockFetch([entry({ id: "e1" })]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await waitFor(() => expect(screen.getByText("Casey Creator")).toBeInTheDocument());
+
+    const deleteBtn = screen.getByRole("button", { name: /delete entry/i });
+    fireEvent.click(deleteBtn);
+    await waitFor(() =>
+      expect(screen.queryByText("Casey Creator")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("hides the delete affordance under readOnly", async () => {
+    mockFetch([entry({ id: "e1" })]);
+    render(<ProgressLogTimeline orgKind="community" creatorId="c1" readOnly />);
+    await waitFor(() => expect(screen.getByText("Casey Creator")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /delete entry/i })).not.toBeInTheDocument();
+  });
+});

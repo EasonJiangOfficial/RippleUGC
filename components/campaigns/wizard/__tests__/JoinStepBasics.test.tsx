@@ -38,7 +38,17 @@ function seededCampaign(over: Partial<WizardCampaign> = {}): WizardCampaign {
     cpmRate: null,
     cpmViewUnit: 1000,
     cpmCapViews: null,
+    cpmTiers: null,
     cpmMinViews: null,
+    cpmMode: "ADD",
+    tierEvaluationMode: "PER_VIDEO",
+    viewAggregationMode: "HIGHEST",
+    viewFreezeDays: null,
+    retainerEnabled: false,
+    retainerAmount: null,
+    flatRateEnabled: false,
+    flatRateAmount: null,
+    requiredPlatforms: [],
     ...over,
   };
 }

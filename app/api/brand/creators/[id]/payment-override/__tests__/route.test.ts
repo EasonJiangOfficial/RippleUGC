@@ -224,8 +224,8 @@ describe("payment-override — PUT", () => {
           { views: 200, ratePerUnit: 1 },
           { views: 100, ratePerUnit: 2 },
         ],
-        // Bonus-type exclusivity: activating CPM for this creator requires
-        // explicitly disabling the campaign's view bonuses in the same save.
+        // This save also explicitly disables the campaign's view bonuses for
+        // this creator (lanes are combinable, but this override wants CPM only).
         viewBonuses: [],
       }),
       params(),
@@ -273,14 +273,17 @@ describe("payment-override — PUT", () => {
     expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
   });
 
-  it("rejects an override that ACTIVATES CPM while the campaign's view bonuses stay effective", async () => {
-    // campaign() has viewBonuses — overriding cpmRate without disabling them
-    // would leave the effective deal with BOTH bonus types.
+  it("accepts an override that ACTIVATES CPM while the campaign's view bonuses stay effective (both lanes)", async () => {
+    // campaign() has viewBonuses — overriding cpmRate on top leaves the
+    // effective deal with BOTH lanes active, which is now a valid
+    // mix-and-match structure (owner 2026-07-22). MUTATION PIN: re-adding
+    // the removed XOR gate turns this 200 back into a 400.
+    mocks.prisma.creatorPaymentOverride.upsert.mockResolvedValue(
+      overrideRow({ cpmRate: new Prisma.Decimal(3) }),
+    );
     const res = await PUT(putReq({ cpmRate: 3 }), params());
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toMatch(/either view bonuses or CPM/i);
-    expect(mocks.prisma.creatorPaymentOverride.upsert).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.creatorPaymentOverride.upsert).toHaveBeenCalled();
   });
 
   it("LEGACY both-active campaign: a base-pay-only override still saves (no lane touched)", async () => {

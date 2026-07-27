@@ -146,7 +146,7 @@ describe("startAdminImpersonation", () => {
 
     const result = await startAdminImpersonation(ADMIN, TARGET, "support");
     expect(result.error).toBeNull();
-    expect(result.redirect).toBe("/dashboard");
+    expect(result.redirect).toBe("/posts/create");
     expect(result.target).toEqual({
       id: TARGET,
       name: "Creator",
@@ -180,7 +180,7 @@ describe("startAdminImpersonation", () => {
       "/community/dashboard",
     );
     expect(targetHomePath({ role: "CREATOR", orgType: "BRAND" })).toBe(
-      "/dashboard",
+      "/posts/create",
     );
   });
 

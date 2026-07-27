@@ -13,6 +13,17 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
@@ -207,6 +218,10 @@ export async function syncYouTubeChannelStats(
 
 /**
  * Full sync: fetch all videos, upsert into PlatformPost.
+ *
+ * `viewFreezeDays` is the caller's SITE-level window; the effective window is
+ * campaign-over-site (lib/view-freeze.ts) — a campaign's own counting window
+ * wins when set.
  */
 export async function syncYouTubePosts(
   connectedAccountId: string,
@@ -229,11 +244,42 @@ export async function syncYouTubePosts(
   const videos = await fetchVideoDetails(videoIds, accessToken);
   console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
 
+  // Mirror each video's YouTube-hosted thumbnail to durable storage BEFORE the
+  // upsert loop — same bounded-concurrency batch pattern as instagram-sync /
+  // tiktok-sync. Unlike IG/TikTok, `i.ytimg.com` URLs are NOT signed and do
+  // not expire, so this is not fixing a live rot bug here; it is closing the
+  // last PlatformPost producer that stored a third-party URL, so the invariant
+  // "every stored thumbnail lives on OUR storage" holds for the whole model
+  // rather than three quarters of it. Cost is bounded to ONE download per
+  // video ever: the first sync mirrors it, and from then on the stored URL is
+  // durable so mirrorThumbnails' isDurableThumbnailUrl guard short-circuits
+  // with zero network calls. Best-effort — a failure falls back to the
+  // (perfectly serviceable, non-expiring) ytimg URL and is recorded as a null
+  // `thumbnailMirroredAt`.
+  const mirroredThumbnails = await mirrorThumbnails(
+    videos.map((video) => ({
+      key: `platformpost-youtube-${video.id}`,
+      url: pickThumbnailUrl(video.snippet),
+    })),
+  );
+  const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
+    videos.map((video, i) => [video.id, mirroredThumbnails[i]]),
+  );
+
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot — mirrors tiktok-sync / instagram-sync / track-published-post.
   // Without this a YouTube post is created snapshotless and reprices to the
-  // campaign's CURRENT rate on every edit (F2).
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // campaign's CURRENT rate on every edit (F2). campaignViewFreezeDays is a
+  // ride-along, NOT a snapshot column — destructured off so the spread below
+  // writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const effectiveFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    viewFreezeDays,
+  );
 
   let synced = 0;
   let errors = 0;
@@ -243,13 +289,14 @@ export async function syncYouTubePosts(
       const publishedAt = video.snippet?.publishedAt
         ? new Date(video.snippet.publishedAt)
         : new Date();
-      const isFrozen = differenceInDays(new Date(), publishedAt) > viewFreezeDays;
+      const isFrozen =
+        differenceInDays(new Date(), publishedAt) > effectiveFreezeDays;
 
       const viewCount = parseStatNumber(video.statistics?.viewCount);
       const likeCount = parseStatNumber(video.statistics?.likeCount);
       const commentCount = parseStatNumber(video.statistics?.commentCount);
 
-      await prisma.platformPost.upsert({
+      const post = await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
             connectedAccountId,
@@ -261,7 +308,9 @@ export async function syncYouTubePosts(
           platformPostId: video.id,
           platform: "YOUTUBE",
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
-          mediaUrl: pickThumbnailUrl(video.snippet),
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           mediaType: "VIDEO",
           viewCount,
           likeCount,
@@ -284,7 +333,9 @@ export async function syncYouTubePosts(
         },
         update: {
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
-          mediaUrl: pickThumbnailUrl(video.snippet),
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           likeCount,
           commentCount,
           // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;
@@ -293,6 +344,12 @@ export async function syncYouTubePosts(
             ? { viewsFrozen: true }
             : { viewCount, viewsSyncedAt: new Date() }),
         },
+      });
+      // View-history heartbeat — same operation that just wrote viewCount.
+      await appendViewSnapshot(post.id, {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
       });
       synced++;
     } catch (err) {
@@ -310,13 +367,19 @@ export async function syncYouTubePosts(
 }
 
 /**
- * Refresh view counts only for non-frozen YouTube posts.
+ * Refresh view counts only for non-frozen YouTube posts. `viewFreezeDays` is
+ * the caller's SITE-level window; campaign-over-site resolution applies
+ * (lib/view-freeze.ts).
  */
 export async function refreshYouTubeViews(
   connectedAccountId: string,
   accessToken: string,
   viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
 ): Promise<number> {
+  const effectiveFreezeDays = await resolveViewFreezeDaysForAccount(
+    connectedAccountId,
+    viewFreezeDays,
+  );
   const posts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId,
@@ -330,7 +393,7 @@ export async function refreshYouTubeViews(
 
   // Freeze posts that just crossed the freeze threshold
   const toFreeze = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
+    (p) => differenceInDays(new Date(), p.postedAt) > effectiveFreezeDays,
   );
   if (toFreeze.length > 0) {
     await prisma.platformPost.updateMany({
@@ -340,7 +403,7 @@ export async function refreshYouTubeViews(
   }
 
   const activePosts = posts.filter(
-    (p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays,
+    (p) => differenceInDays(new Date(), p.postedAt) <= effectiveFreezeDays,
   );
   if (activePosts.length === 0) return 0;
 
@@ -367,6 +430,11 @@ export async function refreshYouTubeViews(
         likeCount: stats.likeCount,
         commentCount: stats.commentCount,
       },
+    });
+    await appendViewSnapshot(post.id, {
+      views: stats.viewCount,
+      likes: stats.likeCount,
+      comments: stats.commentCount,
     });
     updated++;
   }

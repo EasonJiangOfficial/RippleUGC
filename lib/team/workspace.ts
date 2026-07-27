@@ -156,6 +156,44 @@ export function sessionIsBrandTeamMember(
   return hasBrandMembership(user.teamMemberships ?? []);
 }
 
+/** Membership roles that may create a creator account (case-exact; mirrors the
+ * server gate in lib/creator/creator-account-gate.ts). */
+const CREATOR_ENABLE_MEMBER_ROLES: ReadonlySet<string> = new Set([
+  "MANAGER",
+  "OWNER",
+]);
+
+/**
+ * True when this session may CREATE a creator account (dual-account opt-in): the
+ * org OWNER (role "BRAND", both brand and community orgs) OR a delegated seat
+ * whose membership role is MANAGER or OWNER on a verifiable org.
+ *
+ * This is the role rail the owner directive added: EDITOR / HEAD_EDITOR / VA (or
+ * any unknown role) must NEVER see or reach the "Enable creator account"
+ * affordance — only managers and owners may. It mirrors the server authority
+ * (POST /api/user/enable-creator → canCreateCreatorAccount) so the UI shows the
+ * affordance exactly when the endpoint would accept it.
+ *
+ * Fail closed on a stale (missing-orgType) membership claim — a MANAGER seat
+ * whose claim predates orgType grants nothing here until the JWT refreshes (the
+ * server gate, keyed on live BrandTeamMember rows, remains the real authority).
+ * Pure + client-safe so the sidebar and its tests share ONE rule.
+ */
+export function sessionIsOrgManagerOrOwner(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  // Org owner — the org's own account (role "BRAND"), for BOTH org types.
+  if (user.role === "BRAND") return true;
+  // A delegated seat qualifies ONLY as MANAGER or OWNER on a verifiable org.
+  return (user.teamMemberships ?? []).some(
+    (m) =>
+      (m.orgType === BRAND_ORG_TYPE || m.orgType === COMMUNITY_ORG_TYPE) &&
+      m.role != null &&
+      CREATOR_ENABLE_MEMBER_ROLES.has(m.role),
+  );
+}
+
 /**
  * True when this session is a COMMUNITY TEAM MEMBER seat (editor / VA / manager
  * on a community's staff), as opposed to the community OWNER or a plain
@@ -249,6 +287,67 @@ export function sessionOwnsCommunityOrg(
   if (!user) return false;
   if (user.role === "BRAND") return user.orgType === COMMUNITY_ORG_TYPE;
   return ownsOrgOfKind(user.teamMemberships ?? [], COMMUNITY_ORG_TYPE);
+}
+
+/** Membership roles that MANAGE an org for settings purposes: OWNER or MANAGER.
+ * Matches the grant of `requireOrgSession` (lib/brand-auth.ts) — which collapses
+ * the org account to teamRole OWNER and any membership to MANAGER — the rail for
+ * the shared org routes and the community settings API. (Some BRAND-surface
+ * cards are stricter, OWNER-only server-side — see {@link sessionManagesBrandOrg}.)
+ * EDITOR / HEAD_EDITOR / VA are deliberately excluded (staff confinement),
+ * matching sessionIsOrgManagerOrOwner. */
+const ORG_MANAGER_ROLES: ReadonlySet<string> = new Set(["OWNER", "MANAGER"]);
+
+/**
+ * True when ≥1 membership is an OWNER **or MANAGER** seat verifiably belonging
+ * to a `kind` org. Fail-closed on a missing `orgType` claim (a seat with no
+ * orgType grants nothing) — same posture as {@link ownsOrgOfKind}, just widened
+ * from owner-only to the OWNER|MANAGER set the shared org routes admit.
+ */
+function managesOrgOfKind(
+  memberships: readonly WorkspaceMembership[],
+  kind: WorkspaceKind,
+): boolean {
+  return memberships.some(
+    (m) => m.role != null && ORG_MANAGER_ROLES.has(m.role) && m.orgType === kind,
+  );
+}
+
+/**
+ * True when this session may MANAGE a brand org — the visibility key for the
+ * brand settings group (feature #71, round-2 dual-account fix). Widens
+ * {@link sessionOwnsBrandOrg} from owner-only to OWNER|MANAGER so a creator
+ * ASSIGNED to a brand (a MANAGER seat — the real, populated "dual account"
+ * shape) sees the brand group. NOTE the brand surface only PARTIALLY honors a
+ * manager server-side: the shared org routes admit OWNER|MANAGER, but brand
+ * settings PATCH + delete are OWNER-only (requireBrandOwner → 403 for managers),
+ * so those cards render read-only-in-effect for a manager — a known follow-up,
+ * not a gate defect. Ownership semantics for the org's OWN record (role BRAND,
+ * non-COMMUNITY orgType) are unchanged. A NON-manager staff seat (EDITOR /
+ * HEAD_EDITOR / VA) never qualifies; fail-closed on a stale (missing-orgType) claim.
+ */
+export function sessionManagesBrandOrg(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return user.orgType !== COMMUNITY_ORG_TYPE;
+  return managesOrgOfKind(user.teamMemberships ?? [], BRAND_ORG_TYPE);
+}
+
+/**
+ * True when this session may MANAGE a community org — the community mirror of
+ * {@link sessionManagesBrandOrg}: the community org's own record (role BRAND +
+ * COMMUNITY orgType) OR a non-BRAND session holding an OWNER **or MANAGER** seat
+ * on a COMMUNITY org (the populated dual-account shape — e.g. a creator managing
+ * a community). EDITOR / HEAD_EDITOR / VA community staff never qualify;
+ * fail-closed on a stale (missing-orgType) claim.
+ */
+export function sessionManagesCommunityOrg(
+  user: WorkspaceSessionUser | undefined,
+): boolean {
+  if (!user) return false;
+  if (user.role === "BRAND") return user.orgType === COMMUNITY_ORG_TYPE;
+  return managesOrgOfKind(user.teamMemberships ?? [], COMMUNITY_ORG_TYPE);
 }
 
 /**

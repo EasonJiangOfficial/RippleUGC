@@ -19,13 +19,27 @@ creator exactly what unlocks it.
   | Route | Requires step |
   |---|---|
   | `/finances` | `accounts` |
-  | `/tools` | `publish` |
+  | `/tools` | `plan` |
   | `/accounts` | `campaign` |
   | `/inspiration` | `plan` |
-  | `/dashboard/portfolio` | `publish` |
-  | `/referrals` | `publish` |
-  | `/video-feedback` | `publish` |
-  A route with no entry is always unlocked.
+  | `/dashboard/portfolio` | `plan` |
+  | `/referrals` | `plan` |
+  | `/video-feedback` | `plan` |
+  A route with no entry is always unlocked. (Owner directive 2026-07-17: every
+  route previously gated on `publish` moved to `plan` — a creator who has
+  scheduled their first post no longer has to wait for it to actually go live
+  to unlock these tabs. No route is gated on `publish` any more; the step
+  still exists for roadmap-progress display.)
+- `focusMode` (on `CreatorOnboardingRoadmap`, not in `NAV_RULES`) — the
+  simplified single-column dashboard layout (`app/dashboard/page.tsx`,
+  `components/creator/CreatorWorkspaceHub.tsx`). Owner directive 2026-07-17:
+  it now clears at the same point as the four `NAV_RULES` tabs above — the
+  `plan` step's `completed` flag (`plannedPostCount > 0`), NOT
+  `publishedPostCount`. Previously it waited for the first published post;
+  that made the dashboard stay in focus mode after nav tabs had already
+  unlocked. `focusMode: true` collapses `CreatorWorkspaceHub` to a
+  roadmap-only tab and hides the Quick Actions / stats sections of
+  `app/dashboard/page.tsx`; `false` shows the full multi-tab hub and stats.
 - `isNavUnlocked(href, steps)` — boolean gate. Fails OPEN (returns `true`,
   i.e. unlocked) if the route has no rule, or the required step can't be
   found in `steps` — a defensive default so a shape mismatch never traps a
@@ -89,3 +103,53 @@ onboarding).
    does not block access).
 4. Add a case to `lib/creator/__tests__/onboarding-roadmap-shared.test.ts`
    pinning the new route's lock/unlock transition.
+
+## Dashboard-blocks visibility (2026-07-17 owner directive) — separate gate
+
+Distinct from BOTH the onboarding-lock system above AND the existing
+`roadmapEnabled` MASTER feature toggle (`lib/community/roadmap.ts`,
+Settings → Features). This gate only controls whether two blocks RENDER on
+`app/dashboard/page.tsx` (`components/creator/CreatorWorkspaceHub.tsx`):
+
+- **Roadmap block** — the "Roadmap" tab's community/brand next-up card
+  (`components/community/RoadmapNextUpCard.tsx`). Gated by
+  `roadmapVisible`. The onboarding checklist card
+  (`CreatorOnboardingRoadmapCard`, driven by this same
+  `lib/creator/onboarding-roadmap-shared.ts` roadmap) is a Ripple-wide flow,
+  NOT an org feature, and is **never** gated by this toggle or by
+  focus-mode-unaware org policy — it always renders during focus mode
+  regardless of the org/creator setting below.
+- **To-dos + Weekly-goals block** — the "To-dos" and "Weekly goals" tabs
+  (both assigned and personal cards) as ONE combined toggle (owner
+  directive: to-dos and weekly goals are never split from each other, but
+  are independent of the Roadmap toggle).
+
+Two independent layers, ANDed together, resolved server-side by
+`lib/creator/dashboard-block-visibility.ts` and served via
+`GET /api/creator/dashboard-block-visibility`:
+
+1. **Org-level** (`User.showMemberDashboardRoadmap` /
+   `showMemberDashboardTodos`, default `true`) — set by the org owner in
+   Settings → Member dashboard (`components/settings/
+   MemberDashboardVisibilityCard.tsx`, mounted on both
+   `/api/brand/settings` and `/api/community/settings`). Owner-only PATCH
+   (same gate as the Features master toggles). A creator in MULTIPLE orgs
+   gets most-restrictive-wins: any one org disabling a block hides it,
+   regardless of another org's setting.
+2. **Creator-level self-hide** (`User.hideDashboardRoadmap` /
+   `hideDashboardTodos`, default `false`) — the creator's own preference,
+   set via the small "Hide from my dashboard" affordance on each block
+   (persisted through `PATCH /api/user/profile`, session-scoped — a
+   creator can only ever touch their own row). Org-disabled always
+   supersedes a creator's own "shown" preference; there is currently no
+   in-app "unhide" affordance once self-hidden (mirrors the existing
+   `RoadmapNextUpCard` per-community localStorage dismiss, which has the
+   same one-way limitation).
+
+Both fetch AND render are gated (server-side enforcement, not CSS): when a
+block is hidden, `CreatorWorkspaceHub` never issues the network request that
+would have populated it. The underlying `CreatorTodo`/`SelfTodo`/
+`WeeklyGoal`/`Roadmap` data and every other surface (community-view member
+tabs, notifications, `roadmapEnabled`-gated routes) are completely
+unaffected — this is a dashboard-presentation gate only, not a feature
+master switch.

@@ -8,10 +8,15 @@
  * and adds an editable PERSONAL NOTES field.
  *
  * Notes are the creator's OWN free-form field (Campaign.notes) — never
- * propagated from the brand and never stripped on PATCH — so they are editable
- * for BOTH a brand replica (CASE A) and a standalone one (CASE B), unlike the
- * brand-controlled hashtags/limit/pay lanes above. Saving goes through the
- * wizard's shared PATCH (onSaveNotes), the same route every step uses.
+ * propagated from the brand and never stripped — so they are editable for BOTH
+ * a brand replica (CASE A) and a standalone one (CASE B), unlike the
+ * brand-controlled hashtags/limit/pay lanes above.
+ *
+ * COMMIT AT FINISH (Resolution B): onSaveNotes merges the notes into the
+ * wizard's client-held edit accumulator (no network — nothing exists to PATCH
+ * yet); onFinish then fires the single commit POST that creates the replica.
+ * `finishError` surfaces a commit failure inline so the joiner can retry
+ * without losing their edits.
  */
 
 import React, { useState } from "react";
@@ -47,13 +52,16 @@ export interface JoinStepReviewProps {
   /** The replica's current personal notes (from the join-seed GET). */
   readonly initialNotes: string | null;
   /**
-   * PATCH the replica's notes; resolves to an error message or null on success.
-   * Reuses the wizard's shared save so the server contract is identical.
+   * Merge the notes into the wizard's client-held edit accumulator; resolves to
+   * an error message or null (a local merge never fails). Reuses the wizard's
+   * shared save so notes ride the same commit path every other edit does.
    */
   readonly onSaveNotes: (notes: string | null) => Promise<string | null>;
   readonly onFinish: () => void;
   readonly onBack: () => void;
   readonly finishing: boolean;
+  /** A finish-commit failure (master gone, network) — shown inline for retry. */
+  readonly finishError?: string | null;
   /**
    * True for a brand replica (CASE A) — surfaced in the copy so the joiner
    * understands why the lanes above are fixed. The notes field stays editable
@@ -87,6 +95,7 @@ export function JoinStepReview({
   onFinish,
   onBack,
   finishing,
+  finishError,
   brandControlled,
 }: JoinStepReviewProps) {
   const hashtags = summarizeHashtags(campaign);
@@ -191,7 +200,7 @@ export function JoinStepReview({
         </GlassCard>
       </motion.div>
 
-      <StepError message={error} />
+      <StepError message={error ?? finishError ?? null} />
 
       <StepActions
         primaryLabel="Go to campaign"

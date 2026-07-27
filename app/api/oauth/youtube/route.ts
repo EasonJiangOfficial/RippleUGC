@@ -23,8 +23,22 @@ import {
   PFM_CONFIRM_PARAM,
   pfmAccountChoiceInterstitial,
   setPfmReturnCookie,
+  setWizardReturnCookie,
+  safeWizardReturnUrl,
 } from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  setOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import {
+  detectInAppWebview,
+  providerBlocksWebview,
+  webviewOpenInBrowserInterstitial,
+  WEBVIEW_ACK_PARAM,
+} from "@/lib/oauth-webview";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
 import crypto from "crypto";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -47,6 +61,24 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }))
       ? rawCampaignId
       : null;
+
+  // Account-level connect (no campaignId) may request an allow-listed return
+  // destination — the join wizard's inline connect returns to
+  // /campaigns/join?master=<id>. Only consumed on the PFM branch below (the
+  // reviewer YOUTUBE_DIRECT branch has no PFM return cookie).
+  const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
+
+  // In-app webview guard (see instagram/route.ts) — Google returns
+  // 403 disallowed_useragent in embedded webviews, so intercept before the
+  // redirect; webview_ack=1 is the escape hatch.
+  if (
+    detectInAppWebview(req.headers.get("user-agent")) &&
+    providerBlocksWebview("youtube") &&
+    searchParams.get(WEBVIEW_ACK_PARAM) !== "1"
+  ) {
+    logOAuthFailure({ branch: "webview_blocked", platform: "youtube", userId });
+    return webviewOpenInBrowserInterstitial(req, "youtube");
+  }
 
   const providerName = resolveProviderForNewConnection({
     adminRole,
@@ -72,12 +104,20 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         `[oauth/youtube] routing to provider=${providerName} user=${userId}`,
       );
       const res = NextResponse.redirect(url);
+      // Persist the launcher's transport choice (see instagram/route.ts).
+      setOAuthTransportCookie(
+        res,
+        normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
+      );
       // PFM Quickstart ignores per-request redirect overrides, so the
       // callback gets no query params — stash the return destination in a
       // cookie it can read instead.
-      setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId });
+      setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId, returnUrl });
       // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
       await setPfmPendingAttach(userId!, "YOUTUBE", campaignId);
+      // PFM connects use pfm_return, never wizard_return. Clear any stale
+      // wizard_return so it can't later hijack a DIRECT connect (P2-4).
+      res.cookies.delete("wizard_return");
       return res;
     } catch (err: unknown) {
       console.error(
@@ -119,5 +159,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   });
 
   console.log(`[oauth/youtube] routing to provider=YOUTUBE_DIRECT user=${userId}`);
-  return NextResponse.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
+  const res = NextResponse.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
+  // Persist the launcher's transport choice (see instagram/route.ts).
+  setOAuthTransportCookie(
+    res,
+    normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
+  );
+  if (!campaignId && returnUrl) {
+    // Reviewer YOUTUBE_DIRECT account-level connect: carry the validated wizard
+    // return so a same-tab round-trip lands back in the join wizard (P2-1).
+    setWizardReturnCookie(res, returnUrl);
+  } else {
+    // Ordinary direct start (campaign connect, or account-level WITHOUT a wizard
+    // return): expire any stale wizard_return cookie so a prior 15-min TTL cookie
+    // can't redirect this normal connect into an old join wizard (P2-4).
+    res.cookies.delete("wizard_return");
+  }
+  return res;
 }

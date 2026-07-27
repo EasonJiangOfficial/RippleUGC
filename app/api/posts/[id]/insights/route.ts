@@ -16,6 +16,10 @@
 import { NextResponse } from "next/server";
 
 import { resolveActingUserId } from "@/lib/community";
+import {
+  scopeControlledCampaignIds,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -31,21 +35,45 @@ interface InsightsResponse {
 }
 
 export async function GET(_req: Request, { params }: Params): Promise<NextResponse<InsightsResponse>> {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error as NextResponse<InsightsResponse>;
 
   const { id } = await params;
+
+  // REASSIGNMENT ESCAPE (codex F3-r4): the post's campaign is tenant-scoped
+  // below, but the IG target is picked from `targets` and its connectedAccount's
+  // accessToken is DECRYPTED and used to call the IG Graph API — returning that
+  // account's insights (reach/views/likes/…). If the target's connectedAccount
+  // was REASSIGNED to another org's campaign after the post's guard passed, a
+  // View-as leader would trigger a call with a foreign token and receive foreign
+  // metrics. Embed the scope as a RELATION predicate on the target's
+  // connectedAccount so the account's CURRENT campaign is read ATOMICALLY with the
+  // target row (no snapshot-set check/use race): a reassigned/detached account is
+  // never even selected (→ "No Instagram target" 404, never a decrypt). No-op /
+  // byte-identical off-impersonation.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+    : null;
 
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     select: {
       id: true,
       status: true,
+      // Impersonation scoping reconciles the post's campaign against the bound
+      // org; never serialized (the response is `{ insights }`).
+      campaignId: true,
       targets: {
         where: {
           connectedAccount: {
             platform: "INSTAGRAM",
             disconnectedAt: null,
+            ...(accountScopeWhere ?? {}),
           },
         },
         select: {
@@ -65,6 +93,25 @@ export async function GET(_req: Request, { params }: Params): Promise<NextRespon
 
   if (!post) {
     return NextResponse.json({ insights: null, error: "Post not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" M may not read IG
+  // insights for a post whose campaign is owned by ANOTHER brand M belongs to.
+  // Admit iff the post's campaign is owned by the bound org (`scopeOrgId`); a
+  // post with no campaign is denied under impersonation (fail-closed). 404 to
+  // hide existence, matching this route's not-found style. No-op for self.
+  if (impersonating) {
+    if (
+      post.campaignId === null ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaignId])).has(
+        post.campaignId,
+      )
+    ) {
+      return NextResponse.json(
+        { insights: null, error: "Post not found" },
+        { status: 404 },
+      );
+    }
   }
 
   if (post.targets.length === 0) {

@@ -33,11 +33,16 @@ export type ServiceName =
   | "creator-performance-emails"
   | "post-milestone-emails"
   | "auto-pay-cycles"
+  | "maturity-settlement-sweep"
   | "payday-view-refresh"
   | "sapient-poll-sweep"
   | "stripe-connect-payouts"
   | "wise-batch-payouts"
-  | "referral-withdrawal-reconcile";
+  | "referral-withdrawal-reconcile"
+  | "escrow-reconcile"
+  | "escrow-deposit-release"
+  | "escrow-disburse"
+  | "escrow-wise-reconcile";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -46,6 +51,13 @@ export interface ServiceHeartbeat {
   lastDurationMs?: number;
   message?: string;           // e.g. "Synced 42 posts" or error details
   nextRunAt?: string;         // ISO timestamp (estimated)
+  /**
+   * Same-day consecutive-error counter (inspiration-fix FIX 4 — see
+   * lib/inspiration-error-retry.ts). Written by `inspiration-scraper` only:
+   * 0/absent on a successful write, incremented on each same-day error write.
+   * Every other service ignores this field.
+   */
+  errorRetryCount?: number;
 }
 
 export interface AllHeartbeats {
@@ -60,10 +72,32 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "posting-bot":           6 * 60 * 60 * 1000,  // 6 hours (might not have jobs)
   "engagement-bot":        6 * 60 * 60 * 1000,
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)
-  "inspiration-scraper":   25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  // Stray-creator inspiration rotation — day-gated (once per UTC day) behind
+  // `withCronLock("inspiration-rotation")` across replicas, with hourly
+  // catch-up ticks. Same once/24h + cross-replica-lock shape as
+  // va-trend-alerts below, so it takes that finding's widened 3h margin
+  // instead of the 1h a fresh 25h threshold would leave.
+  "inspiration-scraper":   27 * 60 * 60 * 1000,  // 27 hours (daily + 3h slack)
   "inspiration-reconciler": 25 * 60 * 60 * 1000, // 25 hours (runs daily)
-  "refresh-orchestrator":  25 * 60 * 60 * 1000,  // 25 hours (unified daily refresh)
-  "auto-refresh-views":    25 * 60 * 60 * 1000,  // 25 hours (legacy mirror during transition)
+  // Umbrella liveness marker for the hourly refresh crons. This used to move
+  // once per UTC DAY at the end of a 49-minute combined body, so a 25h
+  // threshold was the only value that worked — and it meant a dead enrich
+  // worker went unnoticed for a day. The lane split now stamps this on EVERY
+  // hourly tick INCLUDING skips, specifically so a stale one means "the cron
+  // is not firing"; a 25h threshold would leave that observability win
+  // unrealized in the alerting path. 3h = the hourly cadence plus two missed
+  // ticks of slack, which covers a Railway redeploy straddling the top of the
+  // hour and cron-lock contention without reintroducing the tight-margin
+  // false-CRITICAL bug the health-sweep finding below documents.
+  "refresh-orchestrator":  3 * 60 * 60 * 1000,   // 3 hours (hourly liveness stamp)
+  // All-user daily view sync — its OWN lane now, not a legacy mirror. Written
+  // at the END of the run, and that run is budgeted per eligible user up to a
+  // 4h ceiling (+15m lock slack). Consecutive lastRunAt values can therefore
+  // sit 24h + (today's duration − yesterday's duration) apart, so a 25h
+  // threshold would fire a false CRITICAL the first time a fast day is
+  // followed by a long one. 30h = 24h cadence + the 4h15m worst-case run +
+  // ~1h45m for hourly catch-up granularity and drift.
+  "auto-refresh-views":    30 * 60 * 60 * 1000,  // 30 hours (daily + worst-case run)
   "token-refresh":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "alert-cleanup":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "stripe-reconciliation": 25 * 60 * 60 * 1000,  // 25 hours (runs daily)
@@ -102,6 +136,9 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "post-milestone-emails": 25 * 60 * 60 * 1000,
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
+  // Cycle payout maturity window settlement sweep (pay stack 3) — runs daily
+  // at 05:20 UTC. Stale threshold mirrors the other once-daily crons.
+  "maturity-settlement-sweep": 25 * 60 * 60 * 1000,
   // Payday-morning view refresh — runs daily at 07:00 UTC.
   "payday-view-refresh":   25 * 60 * 60 * 1000,
   // Sapient scan poll-sweep — every 10 min; allow 25 min before stale.
@@ -111,6 +148,15 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // Wise batch payout + reconcile ticks — hourly.
   "wise-batch-payouts": 2 * 60 * 60 * 1000,
   "referral-withdrawal-reconcile": 2 * 60 * 60 * 1000,
+  // Escrow epic (U7) — daily reconciliation (worker/escrow-reconcile.ts),
+  // runs at 03:00 UTC. Stale threshold mirrors the other once-daily crons.
+  "escrow-reconcile": 25 * 60 * 60 * 1000,
+  // Escrow deposit release (scope addition, U7 round 2) — hourly, minute 15.
+  "escrow-deposit-release": 2 * 60 * 60 * 1000,
+  // Escrow disbursement tick (U4, registered by U7) — every 5 min.
+  "escrow-disburse": 20 * 60 * 1000,
+  // Escrow Wise ambiguous-payout reconcile (U4, registered by U7) — every 30 min.
+  "escrow-wise-reconcile": 90 * 60 * 1000,
 };
 
 /**

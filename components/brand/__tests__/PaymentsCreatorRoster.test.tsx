@@ -111,6 +111,20 @@ function rosterCreator(over: Partial<Record<string, unknown>> = {}) {
     totalPay: 100,
     payoutStatus: "UNPAID",
     hasEntry: false,
+    // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+    // this fixture's creator has EXPLICITLY chosen Stripe + auto payout ON —
+    // effectiveRail is exactly `override`, never an inherited default.
+    payoutRail: {
+      override: "STRIPE_CONNECT",
+      autoPayoutOverride: true,
+      effectiveRail: "STRIPE_CONNECT",
+      effectiveAutoPayout: true,
+      warning: null,
+    },
+    // Read-only "how you get paid" display (owner directive, 2026-07-23 —
+    // set on the creator side, never the brand's). Defaults to match the
+    // fixture's STRIPE_CONNECT rail above.
+    payoutMethod: { kind: "STRIPE_CONNECT", ready: true },
     ...over,
   };
 }
@@ -412,9 +426,10 @@ describe("PaymentsCreatorRoster — lazy windowed expansion", () => {
     expect(screen.getByText("$75.00")).toBeInTheDocument();
     expect(screen.getByText("$40.00")).toBeInTheDocument();
 
-    // The per-cycle payout breakdown strip for the creator.
-    expect(screen.getByText("Videos")).toBeInTheDocument();
-    expect(screen.getByText("120.0K")).toBeInTheDocument();
+    // The per-cycle payout breakdown strip for the creator ("Videos" appears in
+    // BOTH the table header and the expanded strip since the table redesign).
+    expect(screen.getAllByText("Videos").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("120.0K").length).toBeGreaterThanOrEqual(1);
   });
 
   it("changing the cycle prop refetches the roster and uses the new window on expansion", async () => {
@@ -563,5 +578,296 @@ describe("PaymentsCreatorRoster — #333 wiring inside the embedded panel", () =
     expect(
       screen.queryByRole("button", { name: /mark irrelevant/i }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — right cluster overflow hardening", () => {
+  it("the connect + payout chip cluster carries flex-wrap (both chips present)", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://localhost");
+      if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+        return new Response(
+          JSON.stringify({
+            cycle: { id: "cycle-open" },
+            mode: "live",
+            creators: [
+              rosterCreator({ connectStatus: "funded", payoutStatus: "PAID" }),
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), {
+        status: 500,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+
+    const fundedChip = await screen.findByText("Funded");
+    const paidChip = screen.getByText("Paid");
+
+    // Both chips share the same right-hand cluster div.
+    const cluster = fundedChip.closest(
+      "div.flex.items-center, div.flex.flex-wrap",
+    ) as HTMLElement;
+    expect(cluster).toBeTruthy();
+    expect(cluster.contains(paidChip)).toBe(true);
+    expect(cluster.className).toMatch(/flex-wrap/);
+    // shrink-0 would pin the cluster at single-line max-content width, so the
+    // wrap could never engage — the cluster must be shrinkable for flex-wrap
+    // to mean anything.
+    expect(cluster.className).not.toMatch(/\bshrink-0\b/);
+  });
+});
+
+describe("PaymentsCreatorRoster — per-creator payout warning precedence (owner)", () => {
+  const warnFetch = (payoutRail: Record<string, unknown>) =>
+    vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), "http://localhost");
+      if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+        return new Response(
+          JSON.stringify({
+            cycle: { id: "cycle-open" },
+            mode: "live",
+            creators: [
+              rosterCreator({
+                connectStatus: "needs_onboarding",
+                payoutRail,
+              }),
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), {
+        status: 500,
+      });
+    });
+
+  it("effective auto payout OFF + un-onboarded Stripe creator → ZERO provider warnings (just 'Manual payout')", async () => {
+    vi.stubGlobal(
+      "fetch",
+      warnFetch({
+        override: null,
+        autoPayoutOverride: false,
+        effectiveRail: "STRIPE_CONNECT",
+        effectiveAutoPayout: false,
+        // Server-side precedence: auto-off ⇒ warning is null.
+        warning: null,
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+
+    await screen.findByText("Alice");
+    expect(screen.queryByText(/onboarding/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/will pay manually/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Manual payout")).toBeInTheDocument();
+  });
+
+  it("auto payout flips ON → the targeted Stripe-onboarding warning appears", async () => {
+    vi.stubGlobal(
+      "fetch",
+      warnFetch({
+        override: null,
+        autoPayoutOverride: null,
+        effectiveRail: "STRIPE_CONNECT",
+        effectiveAutoPayout: true,
+        warning: "STRIPE_NOT_ONBOARDED",
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+
+    await screen.findByText("Alice");
+    expect(
+      screen.getByText("Stripe onboarding incomplete — will pay manually"),
+    ).toBeInTheDocument();
+    // The blanket pill stays gone even while the warning shows.
+    expect(screen.queryByText("Needs onboarding")).not.toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — payout method is READ-ONLY here (owner directive, 2026-07-23: set on the creator side)", () => {
+  it("renders the creator's chosen method + readiness, with NO interactive selector and NO write path", async () => {
+    const calls: Array<{ url: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        calls.push({ url: u.pathname });
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({
+                  payoutMethod: { kind: "WISE", ready: true },
+                }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+
+    expect(screen.getByText("Wise")).toBeInTheDocument();
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    // No select/combobox for payout method anywhere on the row — the brand
+    // has no server-side write path to it and the UI offers none either.
+    expect(
+      screen.queryByLabelText(/payout method for/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    // Never touches the (now autoPayout-only) payout-rail endpoint on render.
+    expect(
+      calls.some((c) => c.url === "/api/brand/members/creator-a/payout-rail"),
+    ).toBe(false);
+  });
+
+  it("a not-set method shows 'Awaiting creator setup' (brief: awaiting-creator-setup state)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({ payoutMethod: { kind: null, ready: false } }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+    expect(screen.getByText("Awaiting creator setup")).toBeInTheDocument();
+  });
+
+  it("a chosen-but-incomplete method shows 'Not set up yet'", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({
+                  payoutMethod: { kind: "PAYPAL", ready: false },
+                }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+    expect(screen.getByText("PayPal")).toBeInTheDocument();
+    expect(screen.getByText("Not set up yet")).toBeInTheDocument();
+  });
+});
+
+describe("PaymentsCreatorRoster — auto-payout toggle (owner ruling 2026-07-23: brand-only control, independent of the creator's method choice)", () => {
+  it("the auto-payout toggle PATCHes the explicit boolean directly — no brand default to differ from", async () => {
+    const calls: Array<{ body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [rosterCreator()],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.pathname === "/api/brand/members/creator-a/payout-rail") {
+          calls.push({
+            body: init?.body ? JSON.parse(String(init.body)) : null,
+          });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+
+    // rosterCreator()'s default has effectiveAutoPayout true (own toggle ON) —
+    // flipping it OFF PATCHes the plain boolean, never null.
+    fireEvent.click(screen.getByRole("switch", { name: "Auto payout for Alice" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toEqual({ autoPayout: false });
+  });
+
+  it("a creator with NO rail set ('Not set'): the auto-payout toggle is DISABLED, no warning, 'Manual payout' shows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), "http://localhost");
+        if (u.pathname === "/api/brand/pay-cycles/cycle-open/roster") {
+          return new Response(
+            JSON.stringify({
+              cycle: { id: "cycle-open" },
+              mode: "live",
+              creators: [
+                rosterCreator({
+                  payoutRail: {
+                    override: null,
+                    autoPayoutOverride: null,
+                    effectiveRail: null,
+                    effectiveAutoPayout: false,
+                    warning: null,
+                  },
+                  payoutMethod: { kind: null, ready: false },
+                }),
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), {
+          status: 500,
+        });
+      }),
+    );
+    render(<PaymentsCreatorRoster cycle={CYCLES[0]} />);
+    await screen.findByText("Alice");
+
+    expect(screen.getByText("Awaiting creator setup")).toBeInTheDocument();
+
+    const toggle = screen.getByRole("switch", { name: "Auto payout for Alice" });
+    expect(toggle).toBeDisabled();
+
+    expect(screen.queryByText(/will pay manually/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Manual payout")).toBeInTheDocument();
   });
 });

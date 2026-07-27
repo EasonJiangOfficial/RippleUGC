@@ -49,6 +49,10 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
       // syncPosts builds the incremental-sync known-ids set + the Ripple
@@ -203,6 +207,28 @@ describe("POST_FOR_ME provider — Facebook", () => {
       expect(b.external_id).toBe("user-001");
       // feeds permission required for metrics sync.
       expect(b.permissions).toEqual(["posts", "feeds"]);
+    });
+
+    // Only Instagram's PFM provider-data object has a required field
+    // (connection_type — see lib/providers/pfm-instagram-connection.ts).
+    // Facebook's provider data exposes only an optional
+    // `permission_overrides`, which we have no reason to override, so no
+    // platform_data should ever be sent for FACEBOOK.
+    it("sends NO platform_data key at all", async () => {
+      mockAxiosPost.mockResolvedValueOnce({
+        data: { url: "https://app.postforme.dev/auth/xyz" },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.buildAuthRedirectUrl({
+        userId: "user-001",
+        platform: "FACEBOOK",
+        campaignId: null,
+        returnUrl: "/accounts",
+      });
+
+      const body = mockAxiosPost.mock.calls[0][1] as Record<string, unknown>;
+      expect(body).not.toHaveProperty("platform_data");
     });
   });
 

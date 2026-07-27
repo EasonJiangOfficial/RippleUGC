@@ -12,7 +12,11 @@
  * state = existing campaign data + a localStorage step marker.
  */
 
-import type { PayStructureValues } from "@/components/campaigns/PayStructureForm";
+import type {
+  CpmMode,
+  PayStructureValues,
+  TierEvaluationMode,
+} from "@/components/campaigns/PayStructureForm";
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
@@ -74,7 +78,26 @@ export interface WizardCampaign {
   readonly cpmRate: number | null;
   readonly cpmViewUnit: number;
   readonly cpmCapViews: number | null;
+  readonly cpmTiers: readonly { views: number; ratePerUnit: number }[] | null;
   readonly cpmMinViews: number | null;
+  /** Advanced CPM shape — whether CPM stacks with view bonuses (ADD) or
+   *  replaces them (REPLACE), and how tier schedules are evaluated. */
+  readonly cpmMode: CpmMode;
+  readonly tierEvaluationMode: TierEvaluationMode;
+  /** Stack 2 — cross-platform view counting (HIGHEST = best platform, the
+   *  default; COMBINED = platforms sum) + the freeze window (null = inherit). */
+  readonly viewAggregationMode: "HIGHEST" | "COMBINED";
+  readonly viewFreezeDays: number | null;
+  /** Stack 2 — fixed per-cycle retainer (null amount = inactive). */
+  readonly retainerEnabled: boolean;
+  readonly retainerAmount: number | null;
+  /** One-time flat rate — paid ONCE per creator per campaign, never per cycle
+   *  and never per video (null amount = inactive). */
+  readonly flatRateEnabled: boolean;
+  readonly flatRateAmount: number | null;
+  /** Brand-set required platforms (owner request 2026-07-22). Always an
+   *  array — [] = no requirement (today's default). */
+  readonly requiredPlatforms: readonly string[];
 }
 
 /**
@@ -130,7 +153,32 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
     cpmRate: toFiniteNumberOrNull(r.cpmRate),
     cpmViewUnit: cpmViewUnit !== null && cpmViewUnit > 0 ? cpmViewUnit : 1000,
     cpmCapViews: toViewsOrNull(r.cpmCapViews),
+    cpmTiers: Array.isArray(r.cpmTiers)
+      ? r.cpmTiers.filter(
+          (t): t is { views: number; ratePerUnit: number } =>
+            typeof t === "object" &&
+            t !== null &&
+            typeof (t as { views: unknown }).views === "number" &&
+            typeof (t as { ratePerUnit: unknown }).ratePerUnit === "number",
+        )
+      : null,
     cpmMinViews: toViewsOrNull(r.cpmMinViews),
+    cpmMode: r.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+    tierEvaluationMode:
+      r.tierEvaluationMode === "COMBINED_BRACKETED"
+        ? "COMBINED_BRACKETED"
+        : r.tierEvaluationMode === "COMBINED_FLAT"
+          ? "COMBINED_FLAT"
+          : "PER_VIDEO",
+    viewAggregationMode: r.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+    viewFreezeDays: toViewsOrNull(r.viewFreezeDays),
+    retainerEnabled: r.retainerEnabled === true,
+    retainerAmount: toFiniteNumberOrNull(r.retainerAmount),
+    flatRateEnabled: r.flatRateEnabled === true,
+    flatRateAmount: toFiniteNumberOrNull(r.flatRateAmount),
+    requiredPlatforms: Array.isArray(r.requiredPlatforms)
+      ? r.requiredPlatforms.filter((p): p is string => typeof p === "string")
+      : [],
   };
 }
 
@@ -188,7 +236,14 @@ export function countHashtags(value: string): number {
 // ─── Step 3: daily limit ────────────────────────────────────────────────────
 
 export const MIN_DAILY_VIDEOS = 1;
-export const MAX_DAILY_VIDEOS = 10;
+// Unified at 30 (owner-approved small-UI batch, 2026-07-24) to match the
+// server-side cap (app/api/campaigns/joinable/[id]/join/route.ts's finish
+// schema, and PATCH /api/campaigns/[id]'s validation) and the campaign
+// detail page's own posting-target input, both already max 30. Was 10 —
+// this stepper is shared by the join wizard, the create wizard, and
+// onboarding (StepDailyLimit), so raising it unifies all three UI surfaces
+// with the one server-side ceiling.
+export const MAX_DAILY_VIDEOS = 30;
 
 // ─── Step 4: pay structure ──────────────────────────────────────────────────
 
@@ -215,7 +270,16 @@ export function wizardCampaignToPayValues(
     cpmRate: campaign.cpmRate,
     cpmViewUnit: campaign.cpmViewUnit,
     cpmCapViews: campaign.cpmCapViews,
+    cpmTiers: campaign.cpmTiers ? campaign.cpmTiers.map((t) => ({ ...t })) : null,
     cpmMinViews: campaign.cpmMinViews,
+    cpmMode: campaign.cpmMode,
+    tierEvaluationMode: campaign.tierEvaluationMode,
+    viewAggregationMode: campaign.viewAggregationMode,
+    viewFreezeDays: campaign.viewFreezeDays,
+    retainerEnabled: campaign.retainerEnabled,
+    retainerAmount: campaign.retainerAmount,
+    flatRateEnabled: campaign.flatRateEnabled,
+    flatRateAmount: campaign.flatRateAmount,
   };
 }
 

@@ -4,6 +4,10 @@
  * PUT    /api/admin/inspiration — add/upsert a public creator (by URL or handle+platform)
  * PATCH  /api/admin/inspiration — sync individual creator (enqueue rescrape)
  * DELETE /api/admin/inspiration — delete specific creator or clean up broken records
+ *
+ * DELETE's targeted-deletion branch also evicts any TranscriptCache row
+ * sourced from the deleted creator's videos (invalidateCachedTranscriptsForSource)
+ * — a cached transcript should not outlive the content it was produced from.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -14,6 +18,7 @@ import {
   addCreatorSchema,
   addPublicCreator,
 } from "@/lib/inspiration/popular-creators";
+import { invalidateCachedTranscriptsForSource } from "@/lib/inspiration/transcript-lookup";
 
 // codex-review-P1-v3: the Railway scrape worker only handles Instagram + TikTok.
 // For YOUTUBE rows we skip the enqueue and write an explanatory scrapeError so
@@ -313,10 +318,29 @@ export async function DELETE(req: NextRequest) {
       0,
     );
 
+    // Ids FIRST — deleteMany doesn't return them, and the cross-table
+    // TranscriptCache eviction below needs to know which rows are gone (a
+    // cached transcript should not outlive the content it was produced
+    // from/harvested from — see invalidateCachedTranscriptsForSource's doc).
+    const videoIds = (
+      await prisma.publicCreatorVideo.findMany({
+        where: { creatorId },
+        select: { id: true },
+      })
+    ).map((v) => v.id);
+
     // Delete all videos for this creator
     const deletedVideos = await prisma.publicCreatorVideo.deleteMany({
       where: { creatorId },
     });
+
+    // Best-effort: evict any TranscriptCache row this creator's (now deleted)
+    // videos produced or were harvested from. Never fails the deletion —
+    // deleting the source content is the real intent here.
+    const evictedTranscripts = await invalidateCachedTranscriptsForSource(
+      "PUBLIC_CREATOR_VIDEO",
+      videoIds,
+    );
 
     // Delete the PublicCreator record
     await prisma.publicCreator.delete({
@@ -324,13 +348,14 @@ export async function DELETE(req: NextRequest) {
     });
 
     console.log(
-      `[Admin] Deleted creator @${creator.username} (${creator.platform}): ${deletedVideos.count} videos, ${linkedCampaigns} campaign links removed`
+      `[Admin] Deleted creator @${creator.username} (${creator.platform}): ${deletedVideos.count} videos, ${linkedCampaigns} campaign links removed, ${evictedTranscripts} cached transcript(s) evicted`
     );
 
     return NextResponse.json({
       message: `Deleted @${creator.username} (${creator.platform})`,
       deletedVideos: deletedVideos.count,
       deletedSources: linkedCampaigns,
+      evictedTranscripts,
     });
   }
 
@@ -393,11 +418,21 @@ export async function POST(_req: NextRequest) {
   const settings = await getSiteSettings();
   const maxCreators = settings.inspirationMaxScrapePerRun;
 
-  // Pick the oldest-scraped creators first so each bulk run cycles through.
-  // Skip YouTube creators — the worker can't scrape them yet (codex-review-P1-v3).
+  // Pick the never-scraped-first, then oldest-scraped creators so each bulk
+  // run cycles through. Skip YouTube creators — the worker can't scrape them
+  // yet (codex-review-P1-v3).
+  //
+  // `ORDER BY "lastScrapedAt" ASC` in Postgres puts NULLs LAST, so the plain
+  // `{ lastScrapedAt: "asc" }` shape sorted never-scraped creators BEHIND
+  // every creator that had been scraped, including ones scraped seconds
+  // earlier. Once the `take` window filled with already-scraped rows, a
+  // never-scraped creator could never be reached by this endpoint — not
+  // "slow to get to", structurally unreachable. Same defect class as the
+  // worker rotation fixed in #1102 (worker/refresh-orchestrator-tick.ts) —
+  // that PR fixed the cron rotation but missed this admin-triggered path.
   const creators = await prisma.publicCreator.findMany({
     where: { platform: { not: "YOUTUBE" } },
-    orderBy: { lastScrapedAt: "asc" },
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: maxCreators,
     select: { id: true, username: true },
   });

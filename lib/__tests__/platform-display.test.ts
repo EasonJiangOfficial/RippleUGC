@@ -12,6 +12,8 @@ import {
   getPlatformVideoUrl,
   extractTikTokHandle,
   platformStyles,
+  platformShortLabel,
+  isScrapablePlatform,
 } from "@/lib/platform-display";
 
 describe("getPlatformPostUrl", () => {
@@ -250,6 +252,45 @@ describe("getPlatformProfileUrl", () => {
   });
 });
 
+describe("getPlatformProfileUrl — ref: placeholder handles never link out (2026-07-26)", () => {
+  // A `ref:<platform>:<id>` username (lib/posts/reference-from-url.ts:
+  // deriveCreatorUsername) has no real account behind it — a constructed
+  // instagram.com/tiktok.com/youtube.com URL from that raw key would 404.
+  // Checked BEFORE any platform branch, so no hint can bypass it.
+  it("returns null for a ref: placeholder handle on INSTAGRAM", () => {
+    expect(
+      getPlatformProfileUrl("INSTAGRAM", "ref:instagram:3917425314200894411"),
+    ).toBeNull();
+  });
+
+  it("returns null for a ref: placeholder handle on TIKTOK", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "ref:tiktok:7300000000000000001")).toBeNull();
+  });
+
+  it("returns null for a ref: placeholder handle on YOUTUBE", () => {
+    expect(getPlatformProfileUrl("YOUTUBE", "ref:youtube:dQw4w9WgXcQ")).toBeNull();
+  });
+
+  it("is case-insensitive on the ref: prefix", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "REF:instagram:123")).toBeNull();
+  });
+
+  it("a placeholder handle stays null even with a TikTok permalink hint", () => {
+    // A hint should never let a placeholder row bypass the guard.
+    expect(
+      getPlatformProfileUrl("TIKTOK", "ref:tiktok:123", {
+        sampleVideoUrl: "https://www.tiktok.com/@realhandle/video/123",
+      }),
+    ).toBeNull();
+  });
+
+  it("a real handle at the same call shape is unaffected", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "eason.lifts")).toBe(
+      "https://www.instagram.com/eason.lifts/",
+    );
+  });
+});
+
 describe("getPlatformProfileUrl — hints for YouTube channel id + TikTok handle", () => {
   it("YouTube: a channel id beats the (title) username — the @title 404s", () => {
     // Stored username is the channel TITLE ("Ryan Vee Thomas"), which makes a
@@ -350,5 +391,71 @@ describe("platformStyles", () => {
 
   it("is case-insensitive on the platform name", () => {
     expect(platformStyles("youtube")).toEqual(platformStyles("YOUTUBE"));
+  });
+});
+
+// ─── platformShortLabel / isScrapablePlatform ───────────────────────────────
+//
+// Regression guard for the "TT badge on a YouTube creator" bug: the admin
+// creator list derived its badge with a BINARY
+// `platform === "INSTAGRAM" ? "IG" : "TT"`, so all 127 production YOUTUBE
+// rows and all 20 FACEBOOK rows rendered as "TT". Admins clicked refresh on a
+// row badged TikTok and got the YouTube-not-implemented 501 back. The stored
+// platform was always correct — the badge lied.
+
+describe("platformShortLabel", () => {
+  it("labels YOUTUBE 'YT' — NOT 'TT' (the binary-fallback bug)", () => {
+    expect(platformShortLabel("YOUTUBE")).toBe("YT");
+    expect(platformShortLabel("YOUTUBE")).not.toBe(
+      platformShortLabel("TIKTOK"),
+    );
+  });
+
+  it("labels FACEBOOK 'FB' — also swallowed by the old binary fallback", () => {
+    expect(platformShortLabel("FACEBOOK")).toBe("FB");
+    expect(platformShortLabel("FACEBOOK")).not.toBe(
+      platformShortLabel("TIKTOK"),
+    );
+  });
+
+  it("keeps the two labels the old code got right", () => {
+    expect(platformShortLabel("INSTAGRAM")).toBe("IG");
+    expect(platformShortLabel("TIKTOK")).toBe("TT");
+  });
+
+  it("gives every supported platform a DISTINCT label", () => {
+    const labels = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].map(
+      platformShortLabel,
+    );
+    expect(new Set(labels).size).toBe(4);
+  });
+
+  it("falls back to '?' for an unknown platform — never to a real one", () => {
+    expect(platformShortLabel("MYSPACE")).toBe("?");
+    expect(platformShortLabel("")).toBe("?");
+  });
+
+  it("is case-insensitive on the platform name", () => {
+    expect(platformShortLabel("youtube")).toBe("YT");
+  });
+});
+
+describe("isScrapablePlatform", () => {
+  it("is false for YOUTUBE and FACEBOOK — the worker has no scraper", () => {
+    expect(isScrapablePlatform("YOUTUBE")).toBe(false);
+    expect(isScrapablePlatform("FACEBOOK")).toBe(false);
+  });
+
+  it("is true for the two platforms the worker can actually scrape", () => {
+    expect(isScrapablePlatform("INSTAGRAM")).toBe(true);
+    expect(isScrapablePlatform("TIKTOK")).toBe(true);
+  });
+
+  it("is false for an unknown platform", () => {
+    expect(isScrapablePlatform("MYSPACE")).toBe(false);
+  });
+
+  it("is case-insensitive on the platform name", () => {
+    expect(isScrapablePlatform("instagram")).toBe(true);
   });
 });

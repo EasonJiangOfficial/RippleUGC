@@ -29,9 +29,10 @@ import {
  *    animation to the module-level overlay in `ripple-overlay.ts`, mounted
  *    under document.body. Because Suspense yanks fallbacks the moment content
  *    resolves, an in-tree animation can never finish — the managed overlay
- *    OUTLIVES the React unmount and always completes: droplet → dispersing
- *    crest train → (breathing swells on slow loads) → one final reveal crest
- *    whose expanding mask wipes the veil open over the real page.
+ *    OUTLIVES the React unmount and always completes. v4 (owner storyboard
+ *    2026-07-17): white screen → a center dot merges into the background →
+ *    a blue particle field driven by a real 2D wave-equation sim carries
+ *    multiple ripples to the screen edges → everything fades in (~1.25s).
  *
  *  - BOUNDED (any call site passing `className="absolute"`, or explicit
  *    `bounded`): a self-contained, pure-CSS one-shot of the same choreography

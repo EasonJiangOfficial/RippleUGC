@@ -1,0 +1,41 @@
+-- Auto-minted public review links — the columns behind mint-on-video-attach.
+--
+-- Purely ADDITIVE: two new columns on two EXISTING tables. No table is created,
+-- no column is dropped or retyped, nothing is backfilled.
+--
+-- NO RLS BLOCK IS NEEDED. The RLS sentinel
+-- (prisma/__tests__/rls-new-table-guard.test.ts) covers tables CREATEd after
+-- the 20260717000000 baseline. "ScheduledPost" and "User" both predate that
+-- baseline and were swept by it, so they already have RLS enabled; adding a
+-- column to an RLS-enabled table inherits that protection. This migration
+-- CREATEs no table.
+--
+-- WHAT THIS MIGRATION DOES *NOT* DO — read this before deploying.
+-- It does NOT mint a single link. `reviewLinkVideoId` lands NULL everywhere and
+-- `reviewLinksDisabled` lands false (= links permitted, not links created).
+-- Minting happens only on a video-ATTACH event after deploy, so the 2,125 rows
+-- that already have a video attached get NO token from this migration. That is
+-- deliberate: eager backfill would arm 2,125 live public capability URLs in one
+-- shot, 94% of them on videos that are already publicly published and 91% on
+-- rows with no brand to send a link to. Backfilling is a separate, explicit
+-- owner decision.
+
+-- ─── ScheduledPost: which video the live token belongs to ────────────────────
+-- Nullable; an existing row reads back as "the token (if any) predates this
+-- column", which the sync path treats as "identity unknown -> rotate on the
+-- next attach". Every row is NULL today anyway: 0 of 3,985 rows have ever had
+-- a token minted.
+ALTER TABLE "ScheduledPost" ADD COLUMN "reviewLinkVideoId" TEXT;
+
+-- ─── User: the account-wide review-link off-switch ───────────────────────────
+-- DEFAULT FALSE means "links work". That polarity is the whole point: the
+-- column it replaces (`User.autoFeedbackEnabled`, default false = links OFF)
+-- was never switchable by any UI or API and left the feature dead on arrival
+-- for 3,985 posts. This is a kill switch, not an opt-in — flipping it TRUE for
+-- a user instantly kills every already-minted link on every post they own,
+-- because `resolveReviewLink` re-reads it on every public request.
+--
+-- NOT NULL + DEFAULT on an existing table: Postgres 11+ records the default in
+-- the catalog rather than rewriting every row, so this is metadata-only on the
+-- 151-row User table.
+ALTER TABLE "User" ADD COLUMN "reviewLinksDisabled" BOOLEAN NOT NULL DEFAULT false;

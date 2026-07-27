@@ -17,7 +17,7 @@ import {
 const navigation = [
   { name: "Dashboard", href: "/preview/hero-dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/preview/inspiration-scraper", icon: Folders },
-  { name: "Post Planner", href: "/preview/schedule-form", icon: ListVideo },
+  { name: "Auto Poster", href: "/preview/schedule-form", icon: ListVideo },
   { name: "Calendar", href: "/preview/content-calendar", icon: CalendarDays },
   { name: "Accounts", href: "/preview/video-library", icon: Share2 },
   { name: "Finances", href: "/preview/earnings-detail", icon: DollarSign },

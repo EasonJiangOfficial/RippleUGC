@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import { filterSessionControlledCampaigns } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
 import { requireNonEmptyString } from "@/lib/guards";
@@ -14,6 +15,7 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { isSponsoredCampaignCard } from "@/lib/campaigns/sponsored-click";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -29,7 +31,12 @@ const createSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   // `?archived=1` returns the soft-archived (deactivated) campaigns for the
@@ -37,6 +44,14 @@ export async function GET(req: NextRequest) {
   // default (active) list still hides archived campaigns from the sidebar /
   // pickers; archived ones are surfaced only on the dedicated archive view.
   const archived = req.nextUrl.searchParams.get("archived") === "1";
+  // Opt-in (nav restructuring): the creator campaigns-page fetch
+  // (components/campaigns/CampaignsPageContent.tsx) passes this so the
+  // server stops returning COMMUNITY-org campaigns to that surface —
+  // communities are reachable exclusively through the Sidebar's Communities
+  // section now. Every other GET /api/campaigns consumer (post planner,
+  // finances, accounts, onboarding, …) omits the param and is unaffected.
+  const excludeCommunities =
+    req.nextUrl.searchParams.get("excludeCommunities") === "1";
 
   const campaigns = await prisma.campaign.findMany({
     // isMaster campaigns are admin-owned group TEMPLATES, never a creator's
@@ -98,9 +113,27 @@ export async function GET(req: NextRequest) {
   // Prisma `where` — because the discriminator compares two columns (userId vs
   // brandId), which a single findMany filter can't express; this list has no
   // pagination cap so post-filtering is exact.
-  const creatorCampaigns = campaigns.filter(
+  const ownCreatorCampaigns = campaigns.filter(
     (c) => !isOrgRootBrandCampaign(c),
   );
+
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, M's OTHER-brand campaigns must NOT leak to
+  // the leader. Keep only campaigns OWNED by the org the "View as" session is
+  // bound to (`scopeOrgId`) — brand-linked rows whose brandId matches, plus
+  // standalone-master replicas (brandId null) whose master belongs to that org.
+  // No-op when not impersonating, so a normal creator's self-access is
+  // byte-identical.
+  const creatorCampaigns = impersonating
+    ? await filterSessionControlledCampaigns(scopeOrgId!, ownCreatorCampaigns)
+    : ownCreatorCampaigns;
+
+  // Communities-page-scoped filter (see excludeCommunities above): drop
+  // campaigns whose owning brand org is COMMUNITY. No-op (default) for every
+  // consumer that doesn't pass the flag.
+  const scopedCampaigns = excludeCommunities
+    ? creatorCampaigns.filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
+    : creatorCampaigns;
 
   // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
   // to a quoted string and breaks clients that expect a number (audit P1-8).
@@ -114,7 +147,7 @@ export async function GET(req: NextRequest) {
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
   const serialized = await Promise.all(
-    creatorCampaigns.map(async (c) => ({
+    scopedCampaigns.map(async (c) => ({
       ...c,
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),
@@ -177,7 +210,29 @@ async function postHandler(req: NextRequest) {
       color,
       ...rest,
     },
-    include: { connectedAccounts: true },
+    // A bare `include: { connectedAccounts: true }` serializes EVERY
+    // ConnectedAccount column into this browser-facing response — the
+    // AES-256-GCM ciphertexts (accessToken / refreshToken / pageAccessToken /
+    // browserCookies), the residential proxyUrl, the anti-detection
+    // fingerprintSeed, and the raw cookie / re-auth lifecycle timestamps. A
+    // just-created campaign has zero linked accounts, so today this array is
+    // empty, but the bare include is a latent token-leak footgun that violates
+    // the forbidden-response-fields contract. Narrow to the response-safe
+    // projection the GET handler uses (id / platform / username /
+    // tokenExpiresAt / provider) — the only account fields any client surface
+    // reads. The create-campaign wizard consumer (parseWizardCampaign) ignores
+    // connectedAccounts entirely, so no field the UI needs is lost.
+    include: {
+      connectedAccounts: {
+        select: {
+          id: true,
+          platform: true,
+          username: true,
+          tokenExpiresAt: true,
+          provider: true,
+        },
+      },
+    },
   });
 
   await incrementCampaignUsage(userId!);

@@ -57,6 +57,9 @@ const mockPrisma = vi.hoisted(() => {
         store.payments.set(where.id, { ...row, ...data });
         return { count: 1 };
       }),
+      // G9(5): the post-CONFIRM reversal path re-reads the row's CURRENT status
+      // INSIDE the transaction so the reversal intent is durable with the dedup.
+      findUnique: vi.fn(async ({ where }: any) => store.payments.get(where.id) ?? null),
     },
   };
   return {

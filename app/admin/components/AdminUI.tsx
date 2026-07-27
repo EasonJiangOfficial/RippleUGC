@@ -112,11 +112,26 @@ export interface SiteSettingsData {
   maxProRefreshes: number;
   maxMaxRefreshes: number;
   viewFreezeDays: number;
+  // Pay stack 3 (cycle payout maturity window) — platform default a campaign
+  // inherits when it has no per-campaign override.
+  cyclePayoutMode: string;
+  maturityWindowDays: number;
   maintenanceMode: boolean;
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: boolean;
-  // Master switch for the automatic Wise batch-payout lane (default ON).
-  wisePayoutsEnabled: boolean;
+  // Wise-launch switches (spec 3.1), CANONICAL Prisma field names (the GET returns these):
+  //   • wiseAutoBatchEnabled — the AUTOMATIC Wise batch lane only.
+  //   • wiseAllSendsEnabled  — the GLOBAL emergency stop for EVERY Wise send incl. manual.
+  //   • payoutLaunchAllowlist — per-brand launch allowlist (empty ⇒ nobody launched).
+  wiseAutoBatchEnabled: boolean;
+  wiseAllSendsEnabled: boolean;
+  payoutLaunchAllowlist: string[];
+  // PayPal EMERGENCY STOP (SiteSettings.paypalAllSendsEnabled) — the PayPal analogue of
+  // wiseAllSendsEnabled, but the INVERSE posture: it is a BRAKE for an already-live rail,
+  // seeded ON (`@default(true)`), not a launch gate. `false` halts every
+  // brand-credentialed PayPal send within one payment. See lib/site-settings.ts
+  // getPayPalAllSendsEnabled for the read semantics.
+  paypalAllSendsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;

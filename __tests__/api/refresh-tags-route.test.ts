@@ -5,9 +5,21 @@ const resolveActingUserIdMock = vi.fn();
 const listUserRefreshTagsMock = vi.fn();
 const findUniqueMock = vi.fn();
 const createMock = vi.fn();
+const requireAdminMock = vi.fn();
 
 vi.mock("@/lib/community", () => ({
   resolveActingUserId: () => resolveActingUserIdMock(),
+  // Self-session CRUD tests: no impersonation cookie present, so the GET reads
+  // the real tag list (the readOnly cookie-presence branch is exercised in
+  // app/api/refresh/tags/__tests__/impersonation-scope.test.ts).
+  impersonationCookiePresent: () => Promise.resolve(false),
+}));
+
+// Admin-only route (FIX 5 — the user-side tag UI was removed). This suite is
+// about the CRUD behavior behind that gate, so default to an authenticated
+// admin passing through.
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: () => requireAdminMock(),
 }));
 
 vi.mock("@/lib/refresh/tag-queries", () => ({
@@ -27,6 +39,7 @@ import { GET, POST } from "@/app/api/refresh/tags/route";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
   resolveActingUserIdMock.mockResolvedValue({ actingUserId: "user-1", error: null });
   listUserRefreshTagsMock.mockResolvedValue([
     { id: "tag-1", name: "Competitors", color: null, sortOrder: 0 },

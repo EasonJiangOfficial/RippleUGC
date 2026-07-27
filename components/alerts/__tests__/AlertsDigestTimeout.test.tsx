@@ -1226,6 +1226,12 @@ describe("AlertsDigestToggle · settle-emitter ordering pin — stale read yield
     let countsGet = 0;
     let bulkPatch = 0;
     let sawReconcileAfterSettle = false;
+    // Track whether PATCH #2's response has actually settled (its promise
+    // resolved) — the post-settle reconcile GET (the 3rd+ read) must NEVER
+    // fire before that, or it would be reading state from before the mutation
+    // it's supposed to be reconciling against actually committed.
+    let patch2Settled = false;
+    let reconcileFiredBeforePatch2Settled = false;
     const staleReadGate =
       deferred<{ ok: boolean; json: () => Promise<unknown> }>();
     const secondPatchGate =
@@ -1237,7 +1243,15 @@ describe("AlertsDigestToggle · settle-emitter ordering pin — stale read yield
         if (method === "GET" && url === "/api/brand/alerts/digest") {
           countsGet += 1;
           if (countsGet === 2) return staleReadGate.promise; // reconcile read #1 — held, goes stale
-          if (countsGet >= 3) sawReconcileAfterSettle = true; // the re-armed, post-settle read
+          if (countsGet >= 3) {
+            if (!patch2Settled) reconcileFiredBeforePatch2Settled = true;
+            sawReconcileAfterSettle = true; // the re-armed, post-settle read
+            // MIXED — observably distinct from both the stale-all-ON read
+            // above and the new optimistic all-OFF already on screen, so the
+            // assertions below can only pass if THIS exact response was
+            // applied (not leftover optimistic state that happens to match).
+            return jsonRes({ enabledCount: 1, totalCount: total });
+          }
           return jsonRes({ enabledCount: dbEnabled, totalCount: total });
         }
         if (method === "PATCH" && url === "/api/brand/alerts/digest") {
@@ -1281,17 +1295,34 @@ describe("AlertsDigestToggle · settle-emitter ordering pin — stale read yield
     });
     expect(bulk.getAttribute("aria-checked")).toBe("false");
 
-    // #2 commits OFF and settles → the deferred reconcile re-arms and reads
-    // authoritative all-OFF (later reconciliation wins). Switch stays OFF.
-    dbEnabled = 0;
+    // #2 commits — the DB actually converges to a MIXED state (e.g. a
+    // concurrent per-creator opt-out landed server-side too), distinct from
+    // both prior optimistic values, and settle → the deferred reconcile
+    // re-arms and reads that authoritative mixed state (later reconciliation
+    // wins).
+    dbEnabled = 1;
     await act(async () => {
+      patch2Settled = true;
       secondPatchGate.resolve({
         ok: true,
         json: () => Promise.resolve({ ok: true }),
       });
     });
     await waitFor(() => expect(sawReconcileAfterSettle).toBe(true));
+    // The post-settle reconcile GET must never have fired ahead of PATCH #2
+    // actually settling.
+    expect(reconcileFiredBeforePatch2Settled).toBe(false);
+    // Mixed (1 of 3), not fully-off: the switch still renders OFF while mixed
+    // (AlertsDigestToggle's `allEnabled` gate), but the caption must now show
+    // the AUTHORITATIVE "On for 1 of 3" — proof the reconcile response was
+    // actually applied, not just leftover optimistic OFF that happens to
+    // coincide on aria-checked alone.
     await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("false"));
+    await waitFor(() =>
+      expect(screen.getByTestId("alerts-digest-mixed")).toHaveTextContent(
+        "On for 1 of 3 creators",
+      ),
+    );
   });
 });
 
@@ -1357,5 +1388,69 @@ describe("AlertsDigestToggle · never-resolving counts reconcile GET is bounded 
       expect(screen.queryByTestId("alerts-digest-counts-retry")).toBeNull(),
     );
     await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("true"));
+  });
+});
+
+/**
+ * TEST 6 — unmounting mid-reconcile must abort the in-flight read IMMEDIATELY
+ * (not just eventually let it time out) and must not let the backoff schedule
+ * start any further read afterwards. Complements TEST 5 (bounded per-read
+ * timeout while mounted): this pins the unmount cleanup path itself
+ * (`activeReconcileControllersRef` + `unmountedRef`) rather than the
+ * per-read AbortController timeout.
+ */
+describe("AlertsDigestToggle · unmount aborts an in-flight reconcile read immediately (round 8, test 6)", () => {
+  it("aborts the in-flight reconcile GET's AbortSignal on unmount and starts no further backoff GET", async () => {
+    let countsGet = 0;
+    let bulkPatch = 0;
+    let reconcileSignal: AbortSignal | null = null;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === "/api/brand/alerts/digest") {
+          countsGet += 1;
+          if (countsGet === 1) return jsonRes({ enabledCount: 0, totalCount: 3 });
+          // Reconcile read — held open indefinitely; only the component's
+          // OWN abort (via unmount cleanup or the per-read timeout) settles it.
+          reconcileSignal = init?.signal as AbortSignal;
+          return stallUntilAbort(init);
+        }
+        if (method === "PATCH" && url === "/api/brand/alerts/digest") {
+          bulkPatch += 1;
+          return stallUntilAbort(init); // PATCH times out → triggers reconcile
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      },
+    );
+
+    const { unmount } = render(<AlertsDigestToggle variant="brand" />);
+    const bulk = await screen.findByTestId("alerts-digest-toggle");
+    await waitFor(() => expect(bulk.getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(bulk); // ON optimistic; PATCH stalls → times out → reconcile starts
+    await waitFor(() => expect(bulkPatch).toBe(1));
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Digest update timed out — refreshing",
+      ),
+    );
+    // Reconcile read #1 in flight, held open by stallUntilAbort.
+    await waitFor(() => expect(countsGet).toBe(2));
+    await waitFor(() => expect(reconcileSignal).not.toBeNull());
+    expect(reconcileSignal!.aborted).toBe(false);
+
+    unmount();
+
+    // The unmount cleanup aborts the in-flight controller synchronously —
+    // no need to wait for the per-read timeout.
+    expect(reconcileSignal!.aborted).toBe(true);
+
+    const countsAtUnmount = countsGet;
+    // Wait past the ENTIRE backoff window ([0, 5, 15]ms) plus the per-read
+    // timeout (40ms) — long enough for another backoff GET to have started
+    // if the unmount hadn't stopped the loop.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(countsGet).toBe(countsAtUnmount);
   });
 });

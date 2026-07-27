@@ -30,7 +30,7 @@ describe("HELP_SYSTEM_PROMPT", () => {
 
   it("names the current marquee features", () => {
     for (const feature of [
-      "Post Planner",
+      "Auto Poster",
       "Portfolio Maker",
       "research agent",
       "pay cycle",

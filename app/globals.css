@@ -272,7 +272,13 @@
      + the admin editorial look). */
   .glass-button-primary {
     @apply relative overflow-hidden bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] border border-transparent rounded-xl transition-all active:scale-95;
-    color: #ffffff;
+    /* Contrast-aware: --color-primary-foreground is set theme-independently
+       (see lib/brand-theme.ts primaryColorCss, applied to :root/.dark/.dark:root)
+       so this base (dark-theme) rule must react to it too, not just the
+       .light override below — dark ink on a light/cream brand primary, white
+       on a dark one, in BOTH page themes. Falls back to white when no brand
+       color is injected (the default blue primary). */
+    color: var(--color-primary-foreground, #ffffff);
   }
   .glass-button-primary:disabled {
     background: rgba(156, 163, 175, 0.4);
@@ -340,6 +346,20 @@
   .text-themed-dim { color: var(--glass-text-dim); }
   .bg-themed-hover:hover { background: var(--glass-hover); }
   .border-themed { border-color: var(--glass-border); }
+
+  /* Ask agent answers (components/inspiration/AskPanel.tsx#citationComponents):
+     the `code` renderer applies a small "inline chip" look (pill background +
+     padding) whenever its `className` lacks a `language-*` tag — which is
+     also true of a fenced ```-only block with no language annotation (the
+     script-ideas prompt convention doesn't require one). That fenced block is
+     still always nested inside <pre>, though, so this descendant selector
+     neutralizes the chip look whenever code renders inside a block — real
+     inline code (never inside <pre>) is untouched. */
+  .askpanel-markdown pre code {
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+  }
 
   /* Platform color utilities */
   .text-instagram { color: var(--color-instagram); }
@@ -511,6 +531,42 @@
     animation: skeleton-sweep 1.6s ease-in-out infinite;
   }
 
+  /* ── Spotlight flash — CTA-triggered attention highlight ──────────
+     Wired by lib/spotlight.ts (useSpotlightTarget): a checklist CTA links to
+     a destination with `?spotlight=<id>`, and the matching element there gets
+     this class added for ~2s (2-3 pulses), then it's removed and the page
+     settles back to normal. `.spotlight-ring-static` is the
+     prefers-reduced-motion substitute — a fixed ring, no animation — applied
+     by the SAME hook when it detects the media query (JS-level branch); the
+     media-query override below is a belt-and-suspenders CSS-level guarantee
+     that `.spotlight-flash` itself never animates under reduced motion even
+     if it were ever applied directly. */
+  @keyframes spotlight-pulse {
+    0% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 65%, transparent);
+    }
+    70% {
+      box-shadow: 0 0 0 10px color-mix(in srgb, var(--color-primary) 0%, transparent);
+    }
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 0%, transparent);
+    }
+  }
+  .spotlight-flash {
+    animation: spotlight-pulse 0.66s ease-out 3;
+    border-radius: inherit;
+  }
+  .spotlight-ring-static {
+    /* !important: the spotlit control (e.g. glass-button-primary) usually
+       carries its own box-shadow — without !important this static ring
+       loses the cascade to it and silently never renders (the animated
+       .spotlight-flash above doesn't have this problem: a running CSS
+       animation's box-shadow wins over a static declaration regardless of
+       specificity, but a plain class rule does not). */
+    box-shadow: 0 0 0 3px var(--color-primary) !important;
+    border-radius: inherit;
+  }
+
   /* ── Reduced motion ───────────────────────────────────── */
   @media (prefers-reduced-motion: reduce) {
     .animate-scroll,
@@ -525,6 +581,10 @@
     }
     .skeleton-shimmer::after {
       animation: none !important;
+    }
+    .spotlight-flash {
+      animation: none !important;
+      box-shadow: 0 0 0 3px var(--color-primary) !important;
     }
   }
 }

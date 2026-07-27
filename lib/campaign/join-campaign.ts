@@ -30,6 +30,10 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import {
+  getBrandApprovalCarryFields,
+  getBrandApprovalRelinkFields,
+} from "@/lib/campaign/brand-approval-carry";
 
 export type JoinFailureCode =
   | "NOT_CREATOR"
@@ -86,12 +90,16 @@ export async function joinBrandCampaign({
 
   // Masters may be brand-linked (legacy invite-code rows included) OR
   // STANDALONE (isMaster, brandId null — owner 2026-07-01).
+  // `include: { brand: { select: { orgType: true } } }` is REQUIRED (task
+  // #53) — the brand-approval-carry helper fails closed without a loaded
+  // `brand.orgType` (mirrors isBrandSponsoredCampaign's read-side contract).
   const master = await prisma.campaign.findFirst({
     where: {
       id: masterCampaignId,
       archivedAt: null,
       OR: [{ brandId: { not: null } }, { isMaster: true }],
     },
+    include: { brand: { select: { orgType: true } } },
   });
   // Reject explicit REPLICAS (rows that themselves point at a master): joining
   // one would write replica-to-replica masterCampaignId links the admin list
@@ -136,6 +144,17 @@ export async function joinBrandCampaign({
         cpmMode: master.cpmMode,
         cpmMinViews: master.cpmMinViews,
         tierEvaluationMode: master.tierEvaluationMode,
+        // Stack 2 counting rules + retainer config travel to the replica —
+        // the engine and sync paths resolve them from the post's account's
+        // campaign (this replica). Mirrors finish-join-campaign's base copy.
+        viewAggregationMode: master.viewAggregationMode,
+        viewFreezeDays: master.viewFreezeDays,
+        retainerEnabled: master.retainerEnabled,
+        retainerAmount: master.retainerAmount,
+        // One-time flat rate — brand-controlled, same replica-copy rationale
+        // as the retainer above.
+        flatRateEnabled: master.flatRateEnabled,
+        flatRateAmount: master.flatRateAmount,
         // Non-pay DEFAULTS also seed a NEW joiner (owner 2026-07-02): the
         // campaign's default hashtags, daily video limit, and logo. This
         // object is only ever spread on create / FIRST link (the alreadyLinked
@@ -151,13 +170,27 @@ export async function joinBrandCampaign({
   // partial unique on active rows).
   const existing = await prisma.campaign.findFirst({
     where: { userId: creatorId, name: master.name, archivedAt: null },
-    select: { id: true, brandId: true, masterCampaignId: true },
+    select: { id: true, brandId: true, masterCampaignId: true, isMaster: true },
   });
 
   let campaign: Campaign;
   let status: "linked" | "created";
 
   if (existing) {
+    // Same-class sweep (Codex R2 #2): a same-name row that is a MASTER the creator
+    // OWNS is NEVER a link target. Masters are exempt from the active-name unique
+    // index, so a creator-capable leader whose own standalone master shares this
+    // name would otherwise fall through to the link-update below, which sets
+    // masterCampaignId on the master itself — corrupting the hierarchy and
+    // orphaning its replicas. Force a rename-first conflict instead.
+    if (existing.isMaster) {
+      return {
+        ok: false,
+        code: "NAME_CONFLICT",
+        message:
+          "You already have a campaign with this name that you own as a master campaign. Rename it first, then join.",
+      };
+    }
     if (existing.brandId && existing.brandId !== master.brandId) {
       return {
         ok: false,
@@ -192,6 +225,14 @@ export async function joinBrandCampaign({
         brandId: master.brandId,
         masterCampaignId: master.id,
         ...(alreadyLinked ? {} : payFields),
+        // Brand-approval carry (task #53, owner 2026-07-18): a re-link is a
+        // fresh join event, so brand rules travel EVERY time (unlike
+        // payFields, which is deliberately skipped once already-linked to
+        // protect a creator's own pay edits) — requireApproval/approvalMode
+        // ALWAYS align to the master; postIntervalMin only overwrites when
+        // the master has a non-null value (an admin-customized replica
+        // value survives when the master has no cadence set).
+        ...(getBrandApprovalRelinkFields(master) ?? {}),
       },
     });
     status = "linked";
@@ -216,6 +257,12 @@ export async function joinBrandCampaign({
           brandId: master.brandId,
           masterCampaignId: master.id,
           ...payFields,
+          // Brand-approval carry (task #53): unconditional on CREATE — a
+          // brand-sponsored master's requireApproval/approvalMode/
+          // postIntervalMin travel onto the new replica; `null` (standalone/
+          // COMMUNITY/orgType-unloaded) carries NOTHING, replica keeps
+          // schema defaults.
+          ...(getBrandApprovalCarryFields(master) ?? {}),
         },
       });
       status = "created";
@@ -228,10 +275,17 @@ export async function joinBrandCampaign({
       // unique-constraint miss, re-run the same existing-replica lookup the
       // alreadyLinked branch above uses and hand back its row with alreadyLinked
       // semantics; the winner's own call already ran the membership/inspiration/
-      // niche side effects, so this loser does NOT re-run them (would race the
-      // winner's still-in-flight side effects and duplicate work). Any other
-      // error (including the pathological case where the race lookup finds
-      // nothing) propagates untouched.
+      // niche side effects, so this loser does NOT re-run the best-effort ones
+      // (would race the winner's still-in-flight inspiration/niche work and
+      // duplicate it). The BrandMembership upsert is the one exception: it is
+      // idempotent BY DESIGN (unique on brandId+creatorId, `update: {}` on a
+      // hit) specifically so both the winner and a racing loser can safely call
+      // it — and callers (e.g. the invite-code connect route) hand this loser's
+      // response a brand-scoped redirect, so it must be a member before this
+      // returns (verifier finding, PR #1120: a brand-linked master with no
+      // upsert here left the loser 404-ing on /community-view/{brandId}). Any
+      // other error (including the pathological case where the race lookup
+      // finds nothing) propagates untouched.
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === "P2002"
@@ -240,6 +294,15 @@ export async function joinBrandCampaign({
           where: { userId: creatorId, name: master.name, archivedAt: null },
         });
         if (racedExisting) {
+          if (master.brandId) {
+            await prisma.brandMembership.upsert({
+              where: {
+                brandId_creatorId: { brandId: master.brandId, creatorId },
+              },
+              create: { brandId: master.brandId, creatorId },
+              update: {},
+            });
+          }
           return { ok: true, status: "linked", campaign: racedExisting };
         }
       }

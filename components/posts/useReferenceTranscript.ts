@@ -7,16 +7,31 @@
  * inspiration picker's inline preview can transcribe a video with identical
  * behaviour (no duplicated polling logic).
  *
- * Backend contract (POST /api/transcribe { videoId }):
+ * Backend contract (POST /api/transcribe { videoId, referenceType }):
  *   200 { transcript }            → cache + return, done.
  *   202 { status: "processing" }  → a worker job is in flight; re-POST the
  *                                    same endpoint every 5s (idempotent jobId)
  *                                    until it returns 200 (~2 min ceiling).
- *   4xx/5xx { error }             → surface the error, stop.
+ *   429 { error, code:
+ *     "asr_budget_exhausted" }     → the shared daily ASR budget is spent —
+ *                                    NOT a transcription failure. `transcript
+ *                                    Error` carries the route's own honest
+ *                                    "temporarily at capacity" message
+ *                                    unchanged, and `budgetExhausted` flips
+ *                                    true so callers can withdraw the
+ *                                    "Transcribe" affordance instead of
+ *                                    inviting an immediate re-click that is
+ *                                    guaranteed to fail identically until the
+ *                                    daily counter resets (same reasoning as
+ *                                    InlineVideoPlayer's isPermanentlyUnsupported
+ *                                    — a retry with zero chance of succeeding
+ *                                    right now shouldn't be offered as one).
+ *   4xx/5xx { error }             → surface the error, stop (retry stays on).
  *
- * Transcription is only supported for PublicCreatorVideo — the route is wired
- * to that table; TrendVideo lacks the post-URL columns. `transcriptSupported`
- * reflects that so callers can disable the control with a visible reason.
+ * Transcription is supported for BOTH reference types — PublicCreatorVideo
+ * and TrendVideo both carry mediaUrl/postUrl/transcript columns, and the
+ * route dispatches on `referenceType` to the matching table (see
+ * lib/transcription.ts's loadReferenceVideoMedia/persistTranscript).
  *
  * Results are cached per (referenceType, referenceVideoId) in a module-level
  * Map so re-opening the viewer / re-previewing the same card doesn't
@@ -45,8 +60,14 @@ export interface ReferenceTranscriptState {
   readonly transcriptError: string | null;
   /** Progress / timeout helper line shown while a worker job is in flight. */
   readonly transcriptStatus: string | null;
-  /** False for TrendVideo (route only supports PublicCreatorVideo). */
-  readonly transcriptSupported: boolean;
+  /**
+   * True when `transcriptError` is specifically the shared daily ASR budget
+   * denial (429 `code: "asr_budget_exhausted"`), never a genuine
+   * transcription failure. Callers should disable their "Transcribe"/"Retry"
+   * control while this is true — a re-click before the daily counter resets
+   * is a guaranteed no-op, not a real retry.
+   */
+  readonly budgetExhausted: boolean;
   readonly requestTranscript: () => Promise<void>;
 }
 
@@ -60,6 +81,7 @@ export function useReferenceTranscript({
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [transcriptStatus, setTranscriptStatus] = useState<string | null>(null);
+  const [budgetExhausted, setBudgetExhausted] = useState(false);
 
   // Holds the timer for the next scheduled poll and a generation counter that
   // invalidates any in-flight poll loop. Bumping `pollGenerationRef` makes a
@@ -84,6 +106,7 @@ export function useReferenceTranscript({
     setTranscriptError(null);
     setTranscriptStatus(null);
     setTranscribing(false);
+    setBudgetExhausted(false);
     setTranscript(
       transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null,
     );
@@ -92,10 +115,8 @@ export function useReferenceTranscript({
   // Tear down any scheduled poll on unmount (no leaked intervals).
   useEffect(() => cancelPolling, [cancelPolling]);
 
-  const transcriptSupported = referenceType === "PUBLIC_CREATOR_VIDEO";
-
   const requestTranscript = useCallback(async () => {
-    if (!transcriptSupported || transcribing) return;
+    if (transcribing) return;
     const key = cacheKey(referenceType, referenceVideoId);
     const cached = transcriptCache.get(key);
     if (cached) {
@@ -112,6 +133,7 @@ export function useReferenceTranscript({
     setTranscribing(true);
     setTranscriptError(null);
     setTranscriptStatus(null);
+    setBudgetExhausted(false);
 
     // POST once and act on the shared response contract. Returns true when the
     // loop is finished (success or hard failure), false when a poll is queued.
@@ -121,7 +143,7 @@ export function useReferenceTranscript({
         res = await fetch("/api/transcribe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ videoId: referenceVideoId }),
+          body: JSON.stringify({ videoId: referenceVideoId, referenceType }),
         });
       } catch (err) {
         if (!isCurrent()) return true;
@@ -132,7 +154,12 @@ export function useReferenceTranscript({
       }
       if (!isCurrent()) return true;
 
-      let body: { transcript?: string; status?: string; error?: string } = {};
+      let body: {
+        transcript?: string;
+        status?: string;
+        error?: string;
+        code?: string;
+      } = {};
       try {
         body = (await res.json()) as typeof body;
       } catch {
@@ -156,6 +183,12 @@ export function useReferenceTranscript({
 
       if (!res.ok) {
         setTranscriptError(body?.error ?? "Transcript service error.");
+        // A budget denial is NOT a transcription failure — see the module
+        // doc. Distinguishing on the route's `code` (never on message text,
+        // which is free to be reworded) is what lets the UI withdraw the
+        // retry affordance ONLY for the guaranteed-no-op case, while a
+        // genuine failure (502, etc.) keeps the button live.
+        setBudgetExhausted(body?.code === "asr_budget_exhausted");
         return true;
       }
 
@@ -183,20 +216,14 @@ export function useReferenceTranscript({
     };
 
     await runLoop(0);
-  }, [
-    transcriptSupported,
-    transcribing,
-    referenceType,
-    referenceVideoId,
-    cancelPolling,
-  ]);
+  }, [transcribing, referenceType, referenceVideoId, cancelPolling]);
 
   return {
     transcript,
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
+    budgetExhausted,
     requestTranscript,
   };
 }

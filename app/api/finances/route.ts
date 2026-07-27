@@ -45,6 +45,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { resolveActingUserId } from "@/lib/community";
+import { filterSessionControlledCampaigns } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
@@ -53,6 +54,8 @@ import {
   resolveRowRate,
   computeAggregatePay,
   cpmPayForRate,
+  resolveViewAggregationMode,
+  groupPayViews,
   type AggregateVideoInput,
   type FallbackRate,
   type ViewBonus,
@@ -391,7 +394,12 @@ async function buildProjection(opts: {
 }
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -463,6 +471,8 @@ export async function GET(req: NextRequest) {
       cpmMode: true,
       cpmMinViews: true,
       tierEvaluationMode: true,
+      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+      viewAggregationMode: true,
       // Projection-only fields (additive — unused by the earnings calc).
       brandId: true,
       createdAt: true,
@@ -488,16 +498,52 @@ export async function GET(req: NextRequest) {
   // fallback-rate map, or be projected. Every `userId: userId!` row shares the
   // acting user's id, so for an isCreatorEnabled brand owner the org-root row is
   // the only one this predicate removes; a no-op for pure creators.
-  const campaigns = allUserCampaigns.filter(
+  const ownCampaigns = allUserCampaigns.filter(
     (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
   );
+
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, none of M's OTHER-brand pay configs,
+  // overrides, per-video earnings, aggregates or totals may leak to the leader.
+  // Scope the campaign set to those OWNED by the org the "View as" session is
+  // bound to (`scopeOrgId`): brand-linked rows whose brandId matches, plus
+  // standalone-master replicas (brandId null) whose master belongs to that org.
+  // EVERYTHING below derives from `campaigns` (accountIds → posts → aggregates →
+  // totals → projection), so this one filter scopes the whole payload. `userId`
+  // is synthesized as the acting user's id (every row here shares it, per the
+  // `where: { userId }` query). No-op when not impersonating → a normal
+  // creator's finances are byte-identical.
+  const allowedIds = impersonating
+    ? new Set(
+        (
+          await filterSessionControlledCampaigns(
+            scopeOrgId!,
+            ownCampaigns.map((c) => ({
+              id: c.id,
+              userId: userId!,
+              brandId: c.brandId,
+              masterCampaignId: c.masterCampaignId,
+            })),
+          )
+        ).map((a) => a.id),
+      )
+    : null;
+  const campaigns = allowedIds
+    ? ownCampaigns.filter((c) => allowedIds.has(c.id))
+    : ownCampaigns;
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy
   // data) — primary source is the snapshot on each post (resolveRowRate).
   const accountToCampaign = new Map<
     string,
-    { id: string; name: string; fallback: FallbackRate }
+    {
+      id: string;
+      name: string;
+      fallback: FallbackRate;
+      /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+      viewAggregationMode: string | null;
+    }
   >();
   for (const c of campaigns) {
     const fallback: FallbackRate = {
@@ -516,7 +562,12 @@ export async function GET(req: NextRequest) {
       tierEvaluationMode: c.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of c.connectedAccounts) {
-      accountToCampaign.set(acc.id, { id: c.id, name: c.name, fallback });
+      accountToCampaign.set(acc.id, {
+        id: c.id,
+        name: c.name,
+        fallback,
+        viewAggregationMode: c.viewAggregationMode ?? null,
+      });
     }
   }
 
@@ -699,6 +750,13 @@ export async function GET(req: NextRequest) {
     if (!campaign) return;
 
     const rate = resolveRowRate(best, campaign.fallback);
+    // Stack 2: the group's PAYABLE views — best-platform max under HIGHEST
+    // (byte-identical to the historical rule), the platform SUM under
+    // COMBINED. The best row still supplies rate/override/dealKey/postedAt.
+    const payViews = groupPayViews(
+      posts.map((p) => p.viewCount),
+      resolveViewAggregationMode(campaign),
+    );
     const override = pickGroupOverride(posts);
     const overrideSource = pickGroupOverrideSource(posts);
     // A brand-side "Mark Irrelevant" flag composes with excludeFromEarnings:
@@ -711,7 +769,7 @@ export async function GET(req: NextRequest) {
     const firstPost = posts[0];
 
     const input: AggregateVideoInput = {
-      bestViews: best.viewCount,
+      bestViews: payViews,
       rate,
       override: override === null ? null : new Prisma.Decimal(override),
       excluded,
@@ -747,10 +805,10 @@ export async function GET(req: NextRequest) {
     // per-video CPM. Matches computeAggregatePay exactly (override wins →
     // no base/CPM; CPM is not gated by min-views). Decimal money math.
     const base =
-      best.viewCount >= rate.basePayMinViews
+      payViews >= rate.basePayMinViews
         ? new Prisma.Decimal(rate.paymentPerVideo)
         : new Prisma.Decimal(0);
-    const cpmDec = cpmPayForRate(best.viewCount, rate);
+    const cpmDec = cpmPayForRate(payViews, rate);
     // Campaign-default earning, regardless of override / ignore flag — the
     // UI shows what the post would pay if the override were cleared.
     const computedAmount = roundCents(toNum(base.plus(cpmDec)));
@@ -774,7 +832,9 @@ export async function GET(req: NextRequest) {
       campaignId: campaign.id,
       campaignName: campaign.name,
       videoFilename: "",
-      totalViews: best.viewCount,
+      // The PAYABLE views (combined sum under COMBINED) — what the base gate
+      // and CPM priced above, so the row reconciles with its dollars.
+      totalViews: payViews,
       basePay,
       bonus: 0,
       cpm,

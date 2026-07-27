@@ -9,8 +9,10 @@ import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
+import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import {
   ManualMatchPanel,
@@ -19,6 +21,7 @@ import {
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
+import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
@@ -27,10 +30,11 @@ import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreat
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
 import { SponsoredClickStats } from "@/components/campaigns/SponsoredClickStats";
+import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 
 import { FacebookIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import { startOAuthFlow } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -45,7 +49,10 @@ import {
   CONNECT_POPUP_CLOSED_GRACE_MS,
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
+  CONNECT_STABLE_ZERO_TARGET,
+  feedPollProgressPct,
   nextStableCount,
+  nextStableZeroCount,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import {
@@ -55,7 +62,6 @@ import {
   type ViewBonusTier,
   type CpmTier,
 } from "@/lib/campaign-earnings";
-import { seedViewBonusTiers } from "@/lib/pay-tier-seeds";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -68,7 +74,6 @@ import {
   Video as VideoIcon,
   Plus,
   Trash2,
-  ShieldAlert,
   DollarSign,
   Eye,
   Pencil,
@@ -114,6 +119,9 @@ interface Post {
   createdAt: string;
   video: { id?: string; filename: string; thumbnailUrl?: string };
   targets: PostTarget[];
+  /** Server-derived brand-reviewer share link; null when not eligible.
+   *  Optional so older cached payloads still typecheck. */
+  reviewLink?: ReviewLinkSurface | null;
 }
 
 interface ConnectedAccount {
@@ -121,6 +129,11 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
+  // Drives which label an expired row shows (see AccountStatusIndicator /
+  // lib/posts/needs-reauth.ts's reconnectBadgeLabel) — POST_FOR_ME reads
+  // "Needs Reconnect", every direct provider reads "Token Expired". Already
+  // selected + returned by app/api/campaigns/[id]/route.ts.
+  provider: string;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
   cookieLinked: boolean;
@@ -136,6 +149,13 @@ interface Campaign {
   color: string | null;
   description: string | null;
   brandId: string | null;
+  /**
+   * Whether this replica is brand-SPONSORED (brand owns name/hashtags/daily/pay).
+   * Server-computed from isBrandSponsoredCampaign — a COMMUNITY-org replica
+   * carries a brandId but is creator-owned, so `false` there (its edit
+   * affordances show). Absent on stale payloads → callers fall back to brandId.
+   */
+  brandSponsored?: boolean;
   brand?: {
     id: string;
     brandName: string | null;
@@ -171,8 +191,8 @@ interface Campaign {
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
   viewBonusMode: string;
-  // CPM component (lib/pay-cpm.ts). A deal may have base pay plus AT MOST
-  // ONE of {view bonuses, CPM} — the API rejects activating both.
+  // CPM component (lib/pay-cpm.ts). Freely combinable with view bonuses
+  // (owner 2026-07-22: mix and match — both, either, or none per campaign).
   cpmRate: number | null;
   cpmViewUnit: number;
   cpmCapViews: number | null;
@@ -181,9 +201,65 @@ interface Campaign {
   cpmMode: string;
   // CPM starts counting after this many views (null/0 = first view).
   cpmMinViews: number | null;
+  /**
+   * How the CPM rate tiers read this creator's views. COMBINED_FLAT reprices
+   * ALL views at the reached tier's rate retroactively, so it is editable
+   * (Advanced CPM in the shared form) rather than a one-way door.
+   */
+  tierEvaluationMode?: string | null;
+  /**
+   * Stack 2: how a cross-platform video group's views feed pay math.
+   * HIGHEST (default) = best platform's count; COMBINED = platforms sum.
+   */
+  viewAggregationMode?: string | null;
+  /**
+   * Stack 2 — per-campaign view-count freeze window in days (1-365).
+   * null/absent = inherit the admin site-setting default.
+   */
+  viewFreezeDays?: number | null;
+  /**
+   * Stack 2 — fixed per-cycle retainer paid to every active roster member
+   * regardless of views, including creators with zero posted videos. The real
+   * payout path DOES read it: lib/pay-cycle-service computes
+   * PayCycleEntry.retainerPay at cycle close, additively with video earnings.
+   *
+   * It is deliberately NOT folded into any earnings ESTIMATE on this page.
+   * A retainer accrues per pay cycle and none of the estimate surfaces know how
+   * many cycles have elapsed, so adding one cycle's worth to a lifetime total
+   * produces a figure that is systematically N× low while looking
+   * authoritative. It is rendered as its own per-cycle line instead; the
+   * accrued truth lives in the ledger.
+   */
+  retainerEnabled?: boolean;
+  /**
+   * Retainer amount / cycle. Decimal on the server and NOT numeric-serialized
+   * by the API (unlike paymentPerVideo), so it may arrive as a string — coerce
+   * with Number() before any math. null/0 = the retainer lane is inactive.
+   */
+  retainerAmount?: number | string | null;
+  /** One-time flat rate lane — paid ONCE per creator per campaign. Excluded
+   *  from lifetime earnings estimates for the same reason as the retainer. */
+  flatRateEnabled?: boolean;
+  /**
+   * Flat rate amount. Decimal on the server and NOT numeric-serialized by the
+   * API, so it may arrive as a string — coerce with Number() before any math.
+   * null/0 = the flat rate lane is inactive.
+   */
+  flatRateAmount?: number | string | null;
   defaultHashtags: string | null;
   notes: string | null;
   dailyVideos: number;
+  // NOTE: no `budgetCap` field here (owner 2026-07-23: "budget cap is a
+  // brand campaign type thing... budget cap is for brands"). It's an
+  // ORG-only planning number, and the API now omits it from every response
+  // this creator-facing page can ever receive — this page renders no
+  // ownership case that would legitimately have it (see the ownership gate
+  // in app/api/campaigns/[id]/route.ts). Never re-add it to this type
+  // without also re-adding a render path, or a stale/cached payload that
+  // somehow still carried a value would silently start rendering it again.
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
   connectedAccounts: ConnectedAccount[];
   scheduledPosts: Post[];
   _count: { scheduledPosts: number; connectedAccounts: number };
@@ -264,10 +340,10 @@ function fmtViews(n: number) {
   return n.toLocaleString();
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+export const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)] border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -358,12 +434,18 @@ function PlatformPostCount({
   count,
   platformLabel,
   syncing,
+  progressPct,
 }: {
   count: number;
   platformLabel: string;
   syncing: boolean;
+  /** Honest 0–100 fill from the poll's attempt fraction (feedPollProgressPct). */
+  progressPct: number;
 }) {
   if (syncing) {
+    // Honest determinate bar: width tracks the real poll attempt fraction
+    // instead of the old hardcoded w-1/2 pulse that jumped to half and stuck.
+    const width = Math.max(0, Math.min(100, progressPct));
     return (
       <div className="mt-3">
         <div className="flex items-center justify-between text-xs text-themed-dim mb-1">
@@ -371,7 +453,10 @@ function PlatformPostCount({
           <span>{count} so far</span>
         </div>
         <div className="h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-          <div className="h-full w-1/2 bg-blue-500 rounded-full animate-pulse" />
+          <div
+            className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
+            style={{ width: `${width}%` }}
+          />
         </div>
       </div>
     );
@@ -384,21 +469,9 @@ function PlatformPostCount({
 }
 
 
-/** Derive the bonus-type choice from what's actually active on the deal. */
-function deriveBonusType(d: {
-  viewBonuses?: ViewBonusTier[] | null;
-  cpmRate?: number | null;
-  cpmTiers?: CpmTier[] | null;
-}): "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH" {
-  const bonusesActive = (d.viewBonuses ?? []).length > 0;
-  const cpmActive =
-    (d.cpmRate !== null && d.cpmRate !== undefined && d.cpmRate > 0) ||
-    (d.cpmTiers ?? []).length > 0;
-  if (bonusesActive && cpmActive) return "BOTH";
-  if (bonusesActive) return "VIEW_BONUSES";
-  if (cpmActive) return "CPM";
-  return "NONE";
-}
+// (removed: deriveBonusType — the lane-choice derivation the hand-rolled
+// editor used. PayStructureForm derives each lane's on/off state from the
+// values it is seeded with, so nothing here needs to compute it.)
 
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -430,9 +503,15 @@ export default function CampaignDetailPage() {
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
-  const [editingDailyVideos, setEditingDailyVideos] = useState(false);
+  // "Posting Target" card — the per-day posting-target control. Formerly
+  // "Budget & Target" (merged with a budget-cap planning number); the
+  // budget-cap half was removed entirely for creator-side surfaces (owner
+  // 2026-07-23: "budget cap is for brands... shouldn't appear on ... campaigns
+  // you create yourself") — see app/api/campaigns/[id]/route.ts for the
+  // server-side ownership gate this mirrors.
+  const [editingBudgetTarget, setEditingBudgetTarget] = useState(false);
   const [draftDailyVideos, setDraftDailyVideos] = useState<number | string>(1);
-  const [savingDailyVideos, setSavingDailyVideos] = useState(false);
+  const [savingBudgetTarget, setSavingBudgetTarget] = useState(false);
   // hashtagsToast removed — using global toast instead
 
   // Synced videos (unified + standalone)
@@ -461,24 +540,12 @@ export default function CampaignDetailPage() {
   // for hitting a quota.
   const [refreshIsAdmin, setRefreshIsAdmin] = useState<boolean>(false);
 
-  // Revenue editing
+  // Revenue editing. The shared PayStructureForm owns EVERY pay draft now
+  // (it snapshots `initial` on mount and is remounted by the `key` below when
+  // the edit toggle flips), so this page keeps only the toggle + saving flag.
+  // The ~10 draft* states that used to mirror the pay row here were read by
+  // nothing but the removed handleSaveRevenue.
   const [editingRevenue, setEditingRevenue] = useState(false);
-  const [draftPayment, setDraftPayment] = useState("");
-  const [draftMinViews, setDraftMinViews] = useState("");
-  const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
-  const [draftBonusMode, setDraftBonusMode] = useState("REPLACE");
-  const [draftCpmRate, setDraftCpmRate] = useState("");
-  const [draftCpmViewUnit, setDraftCpmViewUnit] = useState("1000");
-  const [draftCpmCap, setDraftCpmCap] = useState("");
-  const [draftCpmTiers, setDraftCpmTiers] = useState<CpmTier[]>([]);
-  const [draftCpmMode, setDraftCpmMode] = useState("ADD");
-  const [draftCpmMinViews, setDraftCpmMinViews] = useState("");
-  // Bonus-type choice (one per campaign): None | View bonuses | CPM. A
-  // LEGACY campaign with BOTH active loads as "BOTH" and must pick one
-  // before the next save (the API rejects a payload activating both).
-  const [draftBonusType, setDraftBonusType] = useState<
-    "NONE" | "VIEW_BONUSES" | "CPM" | "BOTH"
-  >("NONE");
   const [savingRevenue, setSavingRevenue] = useState(false);
 
   // Plan status — used to gate Pro-only features
@@ -634,6 +701,9 @@ export default function CampaignDetailPage() {
   const [syncingPlatform, setSyncingPlatform] = useState<
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK" | null
   >(null);
+  // Attempt index of the in-flight feed-scrape poll (phase 2), so the syncing
+  // bar can show honest progress (attempt / max) instead of a stuck half-fill.
+  const [syncAttempt, setSyncAttempt] = useState(0);
   const [matchingActive, setMatchingActive] = useState(false);
   // Platform → the outcome of the last connect attempt that couldn't attach
   // (either actively bound to ANOTHER campaign, or reactivated orphaned
@@ -692,13 +762,17 @@ export default function CampaignDetailPage() {
       return next;
     });
 
-    const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${id}`);
+    const launch = launchOAuthWithPopupFallback(
+      `/api/oauth/${platform}?campaignId=${id}`,
+    );
 
-    // Mobile path: a full-page redirect to the OAuth route is underway and
-    // this page is about to unmount. No opener to watch, no spinner to cap.
-    // The user returns to /campaigns/[id]?success=<platform> after the
-    // callback, where the redirect-return mount effect reads the query param
-    // + kicks runConnectPolling so the account + its posts surface.
+    // Mobile path — OR a desktop popup that the browser BLOCKED (window.open →
+    // null), which launchOAuthWithPopupFallback converts into the same same-tab
+    // redirect: a full-page redirect to the OAuth route is underway and this
+    // page is about to unmount. No opener to watch, no spinner to cap. The user
+    // returns to /campaigns/[id]?success=<platform> (or the be_* params) after
+    // the callback, where the redirect-return mount effect reads it + kicks
+    // runConnectPolling so the account + its posts surface.
     if (launch.mode === "redirect") return;
 
     const popup = launch.window;
@@ -896,7 +970,9 @@ export default function CampaignDetailPage() {
       // synced-video count stops climbing (data-driven, not a fixed
       // timer) so the loader clears as soon as the feed is in.
       setSyncingPlatform(P);
+      setSyncAttempt(0);
       let stableCount = 0;
+      let stableZeroCount = 0;
       let prevVideoCount = -1;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
@@ -913,21 +989,33 @@ export default function CampaignDetailPage() {
           prevCount: prevVideoCount,
           stableCount,
         });
+        stableZeroCount = nextStableZeroCount({
+          count,
+          prevCount: prevVideoCount,
+          stableZeroCount,
+        });
         prevVideoCount = count;
-        // Two consecutive equal, non-zero counts → the scrape has settled.
-        // The attempt cap guarantees termination even if the count never
-        // arrives — the syncing bar can never hang forever.
+        setSyncAttempt(i + 1);
+        // Stop when the scrape settles (two equal non-zero counts), when a
+        // zero-post account confirms two zeros (valid final state — clears
+        // at ~9s instead of burning the full 60s budget), or at the attempt
+        // cap. The cap guarantees termination even if the count flaps forever.
         if (
           shouldStopFeedPoll({
             attempt: i + 1,
             maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
             stableCount,
             stableTarget: CONNECT_STABLE_COUNT_TARGET,
+            stableZeroCount,
+            stableZeroTarget: CONNECT_STABLE_ZERO_TARGET,
           })
         ) {
           break;
         }
       }
+      // Fill the bar to 100% on completion (incl. the stable-zero early exit)
+      // before it unmounts, so the progress reads as finished, never stuck.
+      setSyncAttempt(CONNECT_PHASE2_MAX_ATTEMPTS);
       setSyncingPlatform(null);
 
       // Phase 3 — matching: cross-platform grouping runs server-side
@@ -1122,17 +1210,8 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         campaignData = data;
         setCampaign(data);
-        setDraftPayment(String(data.paymentPerVideo ?? ""));
-        setDraftMinViews(String(data.basePayMinViews || ""));
-        setDraftTiers(data.viewBonuses ?? []);
-        setDraftBonusMode(data.viewBonusMode ?? "REPLACE");
-        setDraftCpmRate(String(data.cpmRate ?? ""));
-        setDraftCpmViewUnit(String(data.cpmViewUnit ?? 1000));
-        setDraftCpmCap(String(data.cpmCapViews ?? ""));
-        setDraftCpmTiers(data.cpmTiers ?? []);
-        setDraftCpmMode(data.cpmMode ?? "ADD");
-        setDraftCpmMinViews(data.cpmMinViews ? String(data.cpmMinViews) : "");
-        setDraftBonusType(deriveBonusType(data));
+        // Pay drafts are no longer mirrored here — PayStructureForm seeds
+        // itself from `campaign` and is remounted on edit-toggle.
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
@@ -1325,26 +1404,34 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleSaveDailyVideos = async () => {
-    setSavingDailyVideos(true);
+  const handleSaveBudgetTarget = async () => {
+    setSavingBudgetTarget(true);
     try {
+      // No budgetCap in the payload — this page never exposes a budget-cap
+      // control (owner 2026-07-23 widening #981: creator-side surfaces never
+      // show or set it). The server strips a stray budgetCap key anyway for
+      // every creator-owned row, but there's no reason to send one.
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dailyVideos: Number(draftDailyVideos) || 1 }),
+        body: JSON.stringify({
+          dailyVideos: Number(draftDailyVideos) || 1,
+        }),
       });
       const data = await res.json();
       if (res.ok) {
-        setCampaign((prev) => prev ? { ...prev, dailyVideos: data.dailyVideos } : prev);
-        setEditingDailyVideos(false);
-        toast.success("Daily video target saved");
+        setCampaign((prev) =>
+          prev ? { ...prev, dailyVideos: data.dailyVideos } : prev,
+        );
+        setEditingBudgetTarget(false);
+        toast.success("Posting target saved");
       } else {
-        toast.error(data.error || "Failed to save daily video target");
+        toast.error(data.error || "Failed to save posting target");
       }
     } catch {
-      toast.error("Failed to save daily video target");
+      toast.error("Failed to save posting target");
     } finally {
-      setSavingDailyVideos(false);
+      setSavingBudgetTarget(false);
     }
   };
 
@@ -1411,51 +1498,32 @@ export default function CampaignDetailPage() {
   // its per-account toggle UI was removed. The /api/accounts/[id]/auto-warmup
   // route stays intact server-side; restore this handler alongside the toggle.)
 
-  const handleSaveRevenue = async () => {
+  // (removed: handleSaveRevenue — the hand-rolled revenue save this page used
+  // before the shared PayStructureForm swap. It had no caller left once the
+  // form's own handlePayFormSubmit took over, and the ~10 draft* states it was
+  // the sole reader of went with it.)
+
+  // Save handler for the shared PayStructureForm (the swapped-in editor). The
+  // form hands us a ready PATCH body (base pay, bonus/CPM lanes incl. the
+  // Advanced CPM settings, Stack 2 counting rules + retainer); we PATCH
+  // /api/campaigns/[id] and reconcile client state from the echoed row.
+  //
+  // Every field below is assigned DIRECTLY from the response. The response is
+  // the full updated row, so a field the server stripped (a brand-sponsored
+  // replica) echoes back its unchanged persisted value — there is nothing for
+  // a `?? prev` fallback to protect. What such a fallback DOES do is treat a
+  // legitimately persisted `null` as "absent" and restore the stale prior
+  // value: clearing viewFreezeDays or retainerAmount saved correctly, then
+  // reverted in the UI, and because the form remounts (`key=` below) seeded
+  // from that stale value, the NEXT save wrote the old number back. For the
+  // retainer that is a money seam — the row sits at
+  // (retainerEnabled: true, retainerAmount: null), which
+  // `activeRetainerAmount` (lib/pay-cycle-service.ts) reads as the lane being
+  // OFF, so the UI claimed "Retainer ON, $500" while the engine paid $0.
+  const handlePayFormSubmit = async (body: Record<string, unknown>) => {
     if (!campaign) return;
-    // One bonus type per campaign: a legacy both-active deal must pick a
-    // lane before saving (the API rejects a payload activating both).
-    if (draftBonusType === "BOTH") {
-      toast.error(
-        "Choose either view bonuses or CPM pay before saving. One bonus type per campaign for now.",
-      );
-      return;
-    }
     setSavingRevenue(true);
     try {
-      const payment = parseFloat(draftPayment);
-      const minViews = parseInt(draftMinViews, 10);
-      const cpmRate = parseFloat(draftCpmRate);
-      const cpmViewUnit = parseInt(draftCpmViewUnit, 10);
-      const cpmCap = parseInt(draftCpmCap, 10);
-      const cpmMinViews = parseInt(draftCpmMinViews, 10);
-      // The non-selected lane saves EMPTY so switching lanes cleanly clears
-      // the old one (its inputs are hidden in the editor anyway).
-      const bonusesSelected = draftBonusType === "VIEW_BONUSES";
-      const cpmSelected = draftBonusType === "CPM";
-      const body: Record<string, any> = {
-        paymentPerVideo: isNaN(payment) ? null : payment,
-        basePayMinViews: isNaN(minViews) ? 0 : minViews,
-        // Both fields must be filled for a tier to persist — this also drops
-        // untouched pre-seeded rows (threshold filled, bonus left blank).
-        viewBonuses: bonusesSelected
-          ? draftTiers.filter((t) => t.views > 0 && t.bonus > 0)
-          : [],
-        viewBonusMode: draftBonusMode,
-        cpmRate: cpmSelected && !isNaN(cpmRate) ? cpmRate : null,
-        cpmViewUnit: isNaN(cpmViewUnit) || cpmViewUnit < 1 ? 1000 : cpmViewUnit,
-        cpmCapViews: cpmSelected && !isNaN(cpmCap) ? cpmCap : null,
-        // A threshold of 0 is not a valid tier — drop unfinished rows.
-        cpmTiers: cpmSelected ? draftCpmTiers.filter((t) => t.views > 0) : [],
-        cpmMode: draftCpmMode === "REPLACE" ? "REPLACE" : "ADD",
-        // An explicit 0 is a deliberate "counts from the first view" and must
-        // persist as 0, not null — matching the brand editor and the override
-        // API (Bugbot, PR #341). Only an empty/invalid input clears to null.
-        cpmMinViews:
-          cpmSelected && !isNaN(cpmMinViews) && cpmMinViews >= 0
-            ? cpmMinViews
-            : null,
-      };
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -1463,14 +1531,40 @@ export default function CampaignDetailPage() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode, cpmRate: updated.cpmRate, cpmViewUnit: updated.cpmViewUnit, cpmCapViews: updated.cpmCapViews, cpmTiers: updated.cpmTiers, cpmMode: updated.cpmMode, cpmMinViews: updated.cpmMinViews } : prev);
-        setDraftBonusType(deriveBonusType(updated));
+        setCampaign((prev) =>
+          prev
+            ? {
+                ...prev,
+                paymentPerVideo: updated.paymentPerVideo,
+                basePayMinViews: updated.basePayMinViews,
+                viewBonuses: updated.viewBonuses,
+                viewBonusMode: updated.viewBonusMode,
+                cpmRate: updated.cpmRate,
+                cpmViewUnit: updated.cpmViewUnit,
+                cpmCapViews: updated.cpmCapViews,
+                cpmTiers: updated.cpmTiers,
+                cpmMode: updated.cpmMode,
+                cpmMinViews: updated.cpmMinViews,
+                tierEvaluationMode: updated.tierEvaluationMode,
+                viewAggregationMode: updated.viewAggregationMode,
+                viewFreezeDays: updated.viewFreezeDays,
+                retainerEnabled: updated.retainerEnabled,
+                retainerAmount: updated.retainerAmount,
+                flatRateEnabled: updated.flatRateEnabled,
+                flatRateAmount: updated.flatRateAmount,
+              }
+            : prev,
+        );
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
         const d = await res.json().catch(() => ({}));
         console.error("[Revenue Save] API error:", res.status, d);
-        toast.error(typeof d.error === "string" ? d.error : JSON.stringify(d.error) || "Failed to save revenue settings");
+        toast.error(
+          typeof d.error === "string"
+            ? d.error
+            : JSON.stringify(d.error) || "Failed to save revenue settings",
+        );
       }
     } catch (err) {
       console.error("[Revenue Save] Exception:", err);
@@ -1520,8 +1614,10 @@ export default function CampaignDetailPage() {
   const revenueByVideo = useMemo(() => {
     return campaignVideos.map((video) => {
       // Sum views per platform across all members (Instagram / TikTok /
-      // YouTube). calcPay tier-matches on the best single-platform total,
-      // so every connected platform must be represented here.
+      // YouTube). calcPay tier-matches on the best single-platform total by
+      // default (viewAggregationMode HIGHEST); under COMBINED (stack 2) the
+      // platform totals sum — either way every connected platform must be
+      // represented here.
       const perPlatformViews = Object.values(viewsByPlatform(video.posts));
       const { pay, tier, cpmPay, lanes } = calcPay(
         perPlatformViews,
@@ -1537,16 +1633,42 @@ export default function CampaignDetailPage() {
           cpmMode: cpmModeVal,
           cpmMinViews: cpmMinViewsVal,
         },
+        { viewAggregationMode: campaign?.viewAggregationMode ?? null },
       );
       return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier, cpmPay, lanes };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
-  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal]);
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
+  // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
+  // every active roster member regardless of views. retainerAmount arrives as
+  // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
+  // coerce before the finite/positive guard.
+  //
+  // It is deliberately NOT added to any earnings total on this page. The
+  // engine (lib/pay-cycle-service.ts) applies this amount once per CYCLE, so
+  // the accrued figure is `amount × elapsed cycles the creator was a member
+  // for` — a number this page cannot derive: it has no PayCycle rows, cycles
+  // exist only once a brand actually creates them, membership is brand-scoped
+  // while cycles are campaign-scoped, and the amount itself can change
+  // between cycles (the truthful history lives in PayCycleEntry.retainerPay).
+  // Adding it ONCE to a LIFETIME total made "Total Earned" systematically low
+  // by a factor that grows every cycle — worse than omitting it, because it
+  // looks authoritative. It is surfaced as its own clearly-labelled per-cycle
+  // line in the breakdown instead (see "Retainer" below), which is true
+  // regardless of how many cycles have run.
+  const retainerPerCycle = (() => {
+    if (!campaign?.retainerEnabled) return 0;
+    const n = Number(campaign?.retainerAmount);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  })();
   // Campaign totals compose the cpmMode ONCE on lane sums — summing the
   // per-video composed `total` would overstate REPLACE deals (sum of maxes
   // >= max of sums; Bugbot, PR #341). Row-level `total` stays a per-video
   // estimate, so under REPLACE the rows intentionally don't sum to this.
+  // Video pay only — see retainerPerCycle above. Because the retainer is in
+  // NO scope now, the day/month/lifetime scopes are consistent with each
+  // other (it used to appear in lifetime and vanish on the other two).
   const grandTotal = composeCampaignTotal(revenueByVideo, cpmModeVal);
 
   // Earnings scope toggle on the Total Earnings card. Defaults to
@@ -1576,6 +1698,9 @@ export default function CampaignDetailPage() {
     () => totalForCutoff(monthCutoff),
     [totalForCutoff, monthCutoff],
   );
+  // NOTE: no cap-usage indicator here — the budget-cap sub-section (value +
+  // usage bar + explainer) was removed entirely from this creator-facing
+  // page (owner 2026-07-23: budget cap is an org-side-only planning number).
   const grandTotalToday = useMemo(
     () => totalForCutoff(dayCutoff),
     [totalForCutoff, dayCutoff],
@@ -1679,6 +1804,13 @@ export default function CampaignDetailPage() {
   // with a master) render an org logo in the header; genuinely self-serve
   // campaigns (no brand, no master) keep the click-to-recolor accent swatch.
   const isProgramCampaign = !!(campaign.brandId || campaign.masterCampaignId);
+  // Whether the brand-controlled fields (name/hashtags/daily/pay) are locked.
+  // A brand-SPONSORED replica locks them; a COMMUNITY-org replica is creator-
+  // owned so the joiner controls them (matches the PATCH strip + join wizard).
+  // The server sends `brandSponsored`; fall back to brandId-presence (the old
+  // behavior) when the field is absent so a stale payload still fails closed for
+  // brand-linked rows.
+  const brandControlled = campaign.brandSponsored ?? campaign.brandId != null;
   // Owning-org name for the logo alt text and the generated-monogram fallback.
   const headerOrgName =
     campaign.brandLogoName ?? campaign.brand?.brandName ?? campaign.name ?? "";
@@ -1821,10 +1953,11 @@ export default function CampaignDetailPage() {
             ) : (
               <div className="flex items-center gap-2">
                 <h1 className="text-2xl font-bold text-themed">{campaign.name}</h1>
-                {/* Brand-managed campaigns own their name (the brand PATCH
-                    clobbers it), so only self-serve campaigns are renamable —
-                    matches the server's brandId strip in PATCH /api/campaigns/[id]. */}
-                {!campaign.brandId && (
+                {/* Brand-SPONSORED campaigns own their name (the brand PATCH
+                    clobbers it), so only creator-owned campaigns (self-serve OR a
+                    COMMUNITY-org replica) are renamable — matches the server's
+                    isBrandSponsored strip in PATCH /api/campaigns/[id]. */}
+                {!brandControlled && (
                   <button
                     onClick={() => {
                       setDraftName(campaign.name);
@@ -1850,129 +1983,16 @@ export default function CampaignDetailPage() {
           until the Connect flag is flipped. */}
       {campaign.brandId && payPerVideo > 0 && <CreatorPayoutPrompt />}
 
+      {/* Persistent nudge for brand-required platforms not yet connected
+          (owner request 2026-07-22). Renders nothing once everything required
+          is connected, or when the campaign has no requirement. */}
+      <RequiredPlatformsNudge
+        requiredPlatforms={campaign.requiredPlatforms ?? []}
+        connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
+      />
+
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
-
-      {/* Default Hashtags + Daily Video Target — same row (owner request:
-          "put these in the same row on the campaign page"). 1 column on
-          mobile, 2 on md+, matching #864's connect grid / #847's admin
-          same-row cards. items-stretch + h-full on each Card keeps both
-          equal height so a long hashtag list doesn't leave Daily Video
-          Target floating short. Internal markup/icons/conditional
-          rendering of each card (edit mode, brandId-gated Edit button) is
-          untouched — neither card is ever conditionally absent today, so
-          each always occupies its column; if that ever changes, the
-          remaining card still renders correctly in its own column
-          (CSS grid does not auto-expand a lone item across columns without
-          an explicit span, which is a follow-up if a card becomes
-          optional). */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
-        {/* Default Hashtags */}
-        <Card className="p-4 h-full min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-blue-500" />
-              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
-            </div>
-            {!editingHashtags && !campaign.brandId && (
-              <button
-                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingHashtags ? (
-            <div className="mt-3 space-y-2">
-              <textarea
-                value={draftHashtags}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const count = (val.match(/#\S+/g) ?? []).length;
-                  if (count <= 5) setDraftHashtags(val);
-                }}
-                placeholder="#brand #marketing #ugc"
-                rows={2}
-                className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
-              />
-              <div className="flex items-center justify-between">
-                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
-                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
-                </span>
-                <div className="flex gap-2">
-                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSaveHashtags}
-                    disabled={savingHashtags}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                  >
-                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                    Save
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-1 text-sm text-themed-dim break-words">
-              {campaign.defaultHashtags || "No default hashtags set"}
-            </p>
-          )}
-        </Card>
-
-        {/* Daily Video Target */}
-        <Card className="p-4 h-full min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <CalendarClock className="w-4 h-4 text-blue-500" />
-              <span className="text-sm font-medium text-themed-muted">Daily Video Target</span>
-            </div>
-            {!editingDailyVideos && !campaign.brandId && (
-              <button
-                onClick={() => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingDailyVideos(true); }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingDailyVideos ? (
-            <div className="mt-3 flex items-center gap-3">
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={draftDailyVideos}
-                onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
-                onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              />
-              <span className="text-xs text-themed-dim">videos per day</span>
-              <div className="flex gap-2 ml-auto">
-                <button onClick={() => setEditingDailyVideos(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSaveDailyVideos}
-                  disabled={savingDailyVideos}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                >
-                  {savingDailyVideos ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                  Save
-                </button>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-1 text-sm text-themed-dim">
-              {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
-            </p>
-          )}
-        </Card>
-      </div>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-tutorial="campaign-stats">
@@ -2112,11 +2132,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">@{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`@${a.username}`} />
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
@@ -2145,6 +2161,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length}
             platformLabel="Instagram"
             syncing={syncingPlatform === "INSTAGRAM"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
 
@@ -2185,11 +2205,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">@{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`@${a.username}`} />
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
@@ -2217,6 +2233,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
             platformLabel="TikTok"
             syncing={syncingPlatform === "TIKTOK"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
 
@@ -2255,11 +2275,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
                       {expired ? (
                         <button
                           onClick={() => startConnect("youtube")}
@@ -2284,6 +2300,10 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
             platformLabel="YouTube"
             syncing={syncingPlatform === "YOUTUBE"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
         </Card>
 
@@ -2325,11 +2345,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
                       {expired ? (
                         <button
                           onClick={() => startConnect("facebook")}
@@ -2354,7 +2370,168 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "FACEBOOK").length}
             platformLabel="Facebook"
             syncing={syncingPlatform === "FACEBOOK"}
+            progressPct={feedPollProgressPct({
+              attempt: syncAttempt,
+              maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            })}
           />
+        </Card>
+      </div>
+
+      {/* Default Hashtags + Posting Target — same row (owner request: "put
+          these in the same row on the campaign page"). Formerly "Budget &
+          Target" — the budget-cap half was removed entirely for creator-side
+          surfaces (owner 2026-07-23: "budget cap is for brands"), leaving the
+          per-day posting-target control on its own. 1 column on mobile, 2 on
+          md+, matching #864's connect grid / #847's admin same-row cards.
+          items-stretch + h-full on each Card keeps both equal height so a
+          long hashtag list doesn't leave the neighbor floating short.
+
+          Relocated (owner-approved small-UI batch, 2026-07-24): moved from
+          above the Stats grid to directly under the accounts-connection
+          section (data-tutorial="campaign-accounts") — for every campaign,
+          not just a subset — so hashtags/posting-target sit right next to
+          the accounts they configure. */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
+        {/* Default Hashtags */}
+        <Card className="p-4 h-full min-w-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Hash className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
+            </div>
+            {!editingHashtags && !brandControlled && (
+              <button
+                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
+                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            )}
+          </div>
+          {editingHashtags ? (
+            <div className="mt-3 space-y-2">
+              <textarea
+                value={draftHashtags}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const count = (val.match(/#\S+/g) ?? []).length;
+                  if (count <= 5) setDraftHashtags(val);
+                }}
+                placeholder="#brand #marketing #ugc"
+                rows={2}
+                className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
+              />
+              <div className="flex items-center justify-between">
+                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
+                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
+                </span>
+                <div className="flex gap-2">
+                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSaveHashtags}
+                    disabled={savingHashtags}
+                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    Save
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm text-themed-dim break-words">
+              {campaign.defaultHashtags || "No default hashtags set"}
+            </p>
+          )}
+        </Card>
+
+        {/* Posting Target — the per-day posting-target control. Formerly
+            "Budget & Target" (#958), merged with an ORG-only $ budget-cap
+            planning number. Owner 2026-07-23 (widening #981's brand-only
+            fix): "budget cap is a brand campaign type thing it shouldn't
+            appear on open campaigns or campaigns you create yourself...
+            budget cap is for brands" — the ENTIRE budget-cap sub-section
+            (value, usage bar, explainer, and its Edit affordance) is removed
+            from this creator-facing page outright, for every ownership case
+            (self-created, community replica, brand replica alike), not
+            merely hidden for brand-controlled campaigns as #981 first shipped
+            it. It lives only on ORG-side surfaces (brand/community org
+            campaign management) — never here. The API mirrors this: GET/PATCH
+            in app/api/campaigns/[id]/route.ts omit `budgetCap` from every
+            response this route can ever hand a creator-owned row, so even a
+            stale/cached client payload that somehow carried a value can't
+            leak it (this card no longer reads `campaign.budgetCap` at all).
+            Posting target itself stays visible read-only for a
+            brand-controlled campaign — informational for doing the work,
+            same as hashtags — with the Edit button gated off below exactly
+            as before. */}
+        <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <VideoIcon className="w-4 h-4 text-blue-500" />
+              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
+            </div>
+            {!editingBudgetTarget && !brandControlled && (
+              <button
+                onClick={() => {
+                  setDraftDailyVideos(campaign.dailyVideos ?? 1);
+                  setEditingBudgetTarget(true);
+                }}
+                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            )}
+          </div>
+          {editingBudgetTarget ? (
+            <div className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
+                  Posting target
+                </label>
+                <div className="mt-1 flex items-center gap-3">
+                  <input
+                    id="daily-target-input"
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={draftDailyVideos}
+                    onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
+                    onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
+                    className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="text-xs text-themed-dim">videos per day</span>
+                </div>
+              </div>
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setEditingBudgetTarget(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveBudgetTarget}
+                  disabled={savingBudgetTarget}
+                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                >
+                  {savingBudgetTarget ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  Save
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs text-themed-dim">Posting target</span>
+                <span className="text-sm text-themed font-medium">
+                  {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
+                </span>
+              </div>
+            </div>
+          )}
         </Card>
       </div>
 
@@ -2430,7 +2607,7 @@ export default function CampaignDetailPage() {
             </div>
             <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
           </div>
-          {campaign.brandId ? (
+          {brandControlled ? (
             <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
               Set by {campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
             </span>
@@ -2439,17 +2616,7 @@ export default function CampaignDetailPage() {
               <Pencil className="w-3.5 h-3.5" />
               Edit
             </button>
-          ) : (
-            <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); setDraftCpmRate(String(campaign.cpmRate ?? "")); setDraftCpmViewUnit(String(campaign.cpmViewUnit ?? 1000)); setDraftCpmCap(String(campaign.cpmCapViews ?? "")); setDraftCpmTiers(campaign.cpmTiers ?? []); setDraftCpmMode(campaign.cpmMode ?? "ADD"); setDraftCpmMinViews(campaign.cpmMinViews ? String(campaign.cpmMinViews) : ""); setDraftBonusType(deriveBonusType(campaign)); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
-                Cancel
-              </button>
-              <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
-                <Check className="w-3.5 h-3.5" />
-                {savingRevenue ? "Saving…" : "Save"}
-              </button>
-            </div>
-          )}
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -2487,376 +2654,46 @@ export default function CampaignDetailPage() {
               </div>
             </div>
 
-            <div>
-              <label className="text-xs text-themed-dim mb-1.5 block">Base pay per video</label>
-              {editingRevenue ? (
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-themed-dim text-sm">$</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={draftPayment}
-                    onChange={(e) => setDraftPayment(e.target.value)}
-                    className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 focus:ring-1 focus:ring-black/30 dark:focus:ring-white/30 rounded-xl pl-7 pr-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
-                  />
-                </div>
-              ) : (
-                <p className="text-2xl font-bold text-themed">${fmt(payPerVideo)}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="text-xs text-themed-dim mb-1.5 block">Minimum views for base pay</label>
-              {editingRevenue ? (
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="0 (no minimum)"
-                  value={draftMinViews}
-                  onChange={(e) => setDraftMinViews(e.target.value)}
-                  className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 focus:ring-1 focus:ring-black/30 dark:focus:ring-white/30 rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
-                />
-              ) : (
-                <p className="text-sm text-themed-muted">
-                  {(campaign?.basePayMinViews ?? 0) > 0
-                    ? `${fmtViews(campaign!.basePayMinViews)} views required`
-                    : "No minimum"}
-                </p>
-              )}
-            </div>
-
-            {/* Bonus type — at most ONE of view bonuses / CPM per campaign */}
-            {editingRevenue && (
-              <div>
-                <label className="text-xs text-themed-dim mb-1.5 block">Bonus type</label>
-                <p className="text-xs text-themed-dim mb-2">
-                  One bonus type per campaign for now. Pick view bonuses or CPM
-                  pay on top of base pay, or neither.
-                </p>
-                {draftBonusType === "BOTH" && (
-                  <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-300">
-                    This campaign currently has both view bonuses and CPM pay
-                    from before. Existing videos keep paying both, but saving
-                    these settings requires choosing one.
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Bonus type">
-                  {(
-                    [
-                      ["NONE", "None"],
-                      ["VIEW_BONUSES", "View bonuses"],
-                      ["CPM", "CPM pay"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => {
-                        setDraftBonusType(value);
-                        // Picking view bonuses with NO tiers yet pre-seeds the
-                        // five common thresholds so the user only types the pay
-                        // amounts. Rows left with a blank/0 bonus are dropped on
-                        // save (handleSaveRevenue); existing tiers are never
-                        // overwritten.
-                        if (value === "VIEW_BONUSES") {
-                          setDraftTiers((tiers) =>
-                            tiers.length === 0 ? seedViewBonusTiers() : tiers,
-                          );
-                        }
-                      }}
-                      aria-pressed={draftBonusType === value}
-                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusType === value ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* CPM component — exclusive with view bonuses (bonus type) */}
-            {(!editingRevenue || draftBonusType === "CPM" || draftBonusType === "BOTH") && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <label className="text-xs text-themed-dim">CPM pay (per views)</label>
-                  <p className="text-xs text-themed-dim mt-0.5">
-                    Pays per view block, e.g. $2 per 1,000 views
-                  </p>
-                </div>
-                {editingRevenue && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftCpmTiers((t) => [...t, { views: 0, ratePerUnit: 0 }])}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add CPM tier
-                  </button>
-                )}
-              </div>
-              {editingRevenue ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Rate"
-                        aria-label="CPM rate in dollars"
-                        value={draftCpmRate}
-                        onChange={(e) => setDraftCpmRate(e.target.value)}
-                        className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                      />
-                    </div>
-                    <span className="text-themed-dim text-xs shrink-0">per</span>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="1000"
-                      aria-label="CPM view unit"
-                      value={draftCpmViewUnit}
-                      onChange={(e) => setDraftCpmViewUnit(e.target.value)}
-                      className="flex-1 bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                    />
-                    <span className="text-themed-dim text-xs shrink-0">views</span>
-                  </div>
-                  <div className="relative">
-                    <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
-                    <input
-                      type="number"
-                      min="0"
-                      placeholder="View cap: flat rate stops here (optional)"
-                      aria-label="CPM view cap"
-                      value={draftCpmCap}
-                      onChange={(e) => setDraftCpmCap(e.target.value)}
-                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                    />
-                  </div>
-                  {draftCpmTiers.map((tier, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="Above views"
-                          aria-label="CPM tier views threshold"
-                          value={tier.views || ""}
-                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <span className="text-themed-dim text-xs shrink-0">→</span>
-                      <div className="relative flex-1">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="Rate"
-                          aria-label="CPM tier rate per unit"
-                          value={tier.ratePerUnit || ""}
-                          onChange={(e) => setDraftCpmTiers((ts) => ts.map((t, j) => j === i ? { ...t, ratePerUnit: parseFloat(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <button onClick={() => setDraftCpmTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0" aria-label="Remove CPM tier">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                  {/* CPM mode: add on top of base pay vs replace it */}
-                  <div className="flex items-center gap-2 flex-wrap p-2.5 rounded-lg surface-secondary border border-themed">
-                    <span className="text-xs text-themed-dim shrink-0">CPM mode:</span>
-                    <button
-                      type="button"
-                      onClick={() => setDraftCpmMode("ADD")}
-                      aria-pressed={draftCpmMode === "ADD"}
-                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftCpmMode === "ADD" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                    >
-                      Adds to base pay
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDraftCpmMode("REPLACE")}
-                      aria-pressed={draftCpmMode === "REPLACE"}
-                      className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftCpmMode === "REPLACE" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                    >
-                      Replaces base pay, creator gets the higher
-                    </button>
-                  </div>
-                  {/* CPM starting floor */}
-                  <div>
-                    <label className="text-xs text-themed-dim mb-1 block">
-                      CPM starts counting after this many views (0 or empty = from the first view)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="e.g. 10000"
-                      aria-label="CPM starts counting after views"
-                      value={draftCpmMinViews}
-                      onChange={(e) => setDraftCpmMinViews(e.target.value)}
-                      className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                    />
-                  </div>
-                </div>
-              ) : hasCpm ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
-                      {cpmModeVal === "REPLACE"
-                        ? "Replaces base pay, creator gets the higher"
-                        : "Adds to base pay"}
-                    </span>
-                    {cpmMinViewsVal !== null && cpmMinViewsVal > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
-                        Starts counting after {fmtViews(cpmMinViewsVal)} views
-                      </span>
-                    )}
-                  </div>
-                  {cpmRateVal !== null && cpmRateVal > 0 && (
-                    <p className="text-sm text-themed-muted">
-                      <span className="text-blue-400 font-medium">${fmt(cpmRateVal)}</span>
-                      {" "}per {fmtViews(cpmViewUnitVal)} views
-                      {cpmCapViewsVal && cpmCapViewsVal > 0
-                        ? ` up to ${fmtViews(cpmCapViewsVal)} views`
-                        : ""}
-                    </p>
-                  )}
-                  {cpmTiersVal.map((tier, i) => (
-                    <div key={i} className="flex items-center gap-3 text-sm">
-                      <div className="flex items-center gap-1.5 text-themed-muted">
-                        <Eye className="w-3.5 h-3.5 text-blue-500" />
-                        <span>Above {fmtViews(tier.views)} views</span>
-                      </div>
-                      <span className="text-themed-dim">→</span>
-                      <span className="text-blue-400 font-medium">${fmt(tier.ratePerUnit)} / {fmtViews(cpmViewUnitVal)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-themed-dim italic">No CPM pay set</p>
-              )}
-            </div>
-            )}
-
-            {/* View pay tiers — exclusive with CPM (bonus type) */}
-            {(!editingRevenue || draftBonusType === "VIEW_BONUSES" || draftBonusType === "BOTH") && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <label className="text-xs text-themed-dim">View pay tiers</label>
-                  <p className="text-xs text-themed-dim mt-0.5">
-                    {(editingRevenue ? draftBonusMode : bonusMode) === "ADD"
-                      ? "Bonus adds onto base pay when views threshold is met"
-                      : "Replaces base pay when views threshold is met"}
-                  </p>
-                </div>
-                {editingRevenue && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])}
-                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add tier
-                  </button>
-                )}
-              </div>
-
-              {/* Bonus mode toggle */}
-              {editingRevenue && (
-                <div className="flex items-center gap-3 mb-3 p-2.5 rounded-lg surface-secondary border border-themed">
-                  <span className="text-xs text-themed-dim">Bonus mode:</span>
-                  <button
-                    type="button"
-                    onClick={() => setDraftBonusMode("REPLACE")}
-                    className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusMode === "REPLACE" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                  >
-                    Replaces base pay
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDraftBonusMode("ADD")}
-                    className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusMode === "ADD" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
-                  >
-                    Adds to base pay
-                  </button>
-                </div>
-              )}
-              {!editingRevenue && bonusTiers.length > 0 && (
-                <div className="mb-2">
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
-                    {bonusMode === "ADD" ? "Adds to base pay" : "Replaces base pay"}
-                  </span>
-                </div>
-              )}
-
-              {editingRevenue ? (
-                <div className="space-y-2">
-                  {draftTiers.length === 0 && (
-                    <p className="text-xs text-themed-dim italic">No view pay tiers yet. Click "Add tier" to create one.</p>
-                  )}
-                  {draftTiers.map((tier, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="Views"
-                          value={tier.views || ""}
-                          onChange={(e) => setDraftTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <span className="text-themed-dim text-xs shrink-0">→</span>
-                      <div className="relative flex-1">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="Pay"
-                          value={tier.bonus || ""}
-                          onChange={(e) => setDraftTiers((ts) => ts.map((t, j) => j === i ? { ...t, bonus: parseFloat(e.target.value) || 0 } : t))}
-                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
-                        />
-                      </div>
-                      <button onClick={() => setDraftTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {bonusTiers.length === 0 ? (
-                    <p className="text-sm text-themed-dim italic">No view pay tiers set</p>
-                  ) : (
-                    [...bonusTiers].sort((a, b) => a.views - b.views).map((tier, i) => (
-                      <div key={i} className="flex items-center gap-3 text-sm">
-                        <div className="flex items-center gap-1.5 text-themed-muted">
-                          <Eye className="w-3.5 h-3.5 text-blue-500" />
-                          <span>{fmtViews(tier.views)} views</span>
-                        </div>
-                        <span className="text-themed-dim">→</span>
-                        <span className="text-emerald-400 font-medium">${fmt(tier.bonus)}</span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-            )}
+            <PayStructureForm
+              key={editingRevenue ? "edit" : "view"}
+              initial={{
+                paymentPerVideo: campaign.paymentPerVideo,
+                basePayMinViews: campaign.basePayMinViews,
+                viewBonuses: campaign.viewBonuses ?? [],
+                viewBonusMode:
+                  campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+                cpmRate: campaign.cpmRate,
+                cpmViewUnit: campaign.cpmViewUnit,
+                cpmCapViews: campaign.cpmCapViews,
+                cpmMinViews: campaign.cpmMinViews,
+                cpmTiers: campaign.cpmTiers,
+                cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+                tierEvaluationMode:
+                  campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
+                  campaign.tierEvaluationMode === "COMBINED_FLAT"
+                    ? campaign.tierEvaluationMode
+                    : "PER_VIDEO",
+                viewAggregationMode:
+                  campaign.viewAggregationMode === "COMBINED"
+                    ? "COMBINED"
+                    : "HIGHEST",
+                viewFreezeDays: campaign.viewFreezeDays ?? null,
+                retainerEnabled: campaign.retainerEnabled ?? false,
+                retainerAmount:
+                  campaign.retainerAmount != null
+                    ? Number(campaign.retainerAmount)
+                    : null,
+                flatRateEnabled: campaign.flatRateEnabled ?? false,
+                flatRateAmount:
+                  campaign.flatRateAmount != null
+                    ? Number(campaign.flatRateAmount)
+                    : null,
+              }}
+              saving={savingRevenue}
+              readOnly={brandControlled || !editingRevenue}
+              onSubmit={handlePayFormSubmit}
+              onCancel={() => setEditingRevenue(false)}
+            />
           </div>
 
           {/* Earnings breakdown — grouped by tier */}
@@ -2910,6 +2747,27 @@ export default function CampaignDetailPage() {
               <span className="font-semibold text-themed-muted">Total Earned</span>
               <span className="font-bold text-xl text-emerald-400">${fmt(grandTotal)}</span>
             </div>
+
+            {/* Retainer — its OWN line, deliberately OUTSIDE the total above.
+                The engine pays this every pay cycle, and this page cannot know
+                how many cycles have run, so it is stated as a RATE ("per pay
+                cycle") rather than an accrued amount. See retainerPerCycle. */}
+            {retainerPerCycle > 0 && (
+              <div className="flex justify-between items-start gap-2 text-sm">
+                <div className="flex items-center gap-2 text-themed-muted min-w-0">
+                  <span className="text-xs px-2 py-0.5 rounded-md bg-violet-500/10 border border-violet-500/20 text-violet-400 font-medium shrink-0">
+                    Retainer
+                  </span>
+                  <span className="text-xs text-themed-dim">
+                    on top of the videos above
+                  </span>
+                </div>
+                <span className="text-violet-400 font-medium whitespace-nowrap">
+                  +${fmt(retainerPerCycle)}
+                  <span className="text-themed-dim font-normal"> / cycle</span>
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -3103,6 +2961,7 @@ export default function CampaignDetailPage() {
                         status={post.status}
                         video={post.video}
                         targets={post.targets}
+                        reviewLink={post.reviewLink}
                       />
                     </motion.div>
                   ))

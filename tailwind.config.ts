@@ -6,6 +6,14 @@ const config: Config = {
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
   ],
+  // lib/spotlight.ts (useSpotlightTarget) computes its flash class name at
+  // runtime (`reducedMotion ? "spotlight-ring-static" : "spotlight-flash"`)
+  // and applies it via classList.add — never as a literal JSX className —
+  // and lib/** isn't in `content` above, so Tailwind's scanner can never see
+  // either string and silently purges both custom classes (app/globals.css)
+  // from the production build otherwise. Caught via visual verification: the
+  // hook added the class correctly, but the class had no styling at all.
+  safelist: ["spotlight-flash", "spotlight-ring-static"],
   theme: {
   	extend: {
   		fontFamily: {
@@ -77,6 +85,30 @@ const config: Config = {
   			border: 'var(--border)',
   			input: 'var(--input)',
   			ring: 'var(--ring)'
+  		},
+  		// Tailwind v3 preflight otherwise resolves every BARE `border`/`border-t`/
+  		// `border-b`/etc. utility (no explicit color suffix) to its OWN
+  		// hardcoded default (gray-200, #e5e7eb) rather than `theme.colors.border`
+  		// above — `colors.border` only backs explicit utilities like
+  		// `border-border`. Without this DEFAULT, shadcn's `Card`
+  		// (`components/shadcn/card.tsx`: bare `border` class) and every other
+  		// bare-`border` site render a bright near-white 1px line on dark
+  		// `#18181b` cards even though `--border` is already the correctly
+  		// themed `--glass-border` token (globals.css). Setting the DEFAULT here
+  		// makes bare `border` resolve to that same themed token — subtle in
+  		// dark, visually unchanged in light (light `--glass-border` is
+  		// rgba(0,0,0,0.07), near-identical to gray-200 on a white background).
+  		borderColor: {
+  			DEFAULT: 'var(--border)'
+  		},
+  		// `divide-x`/`divide-y` (see the dashboard stat-strip's
+  		// `divide-x divide-[var(--glass-border)]`) generate their OWN
+  		// `border-color` under a `> * + *` selector from a SEPARATE
+  		// `divideColor` theme key — it does not inherit `borderColor`. Mirror
+  		// the same DEFAULT so a bare `divide-x`/`divide-y` (no explicit
+  		// divide-color utility) can't hit the same gray-200 preflight default.
+  		divideColor: {
+  			DEFAULT: 'var(--border)'
   		},
   		borderRadius: {
   			lg: 'var(--radius)',

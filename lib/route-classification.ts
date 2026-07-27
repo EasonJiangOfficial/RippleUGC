@@ -50,6 +50,22 @@ export interface RouteClassification {
    * security boundary; this only controls chrome.
    */
   isVaWorkspace: boolean;
+  /**
+   * `/community-view/[communityId]` (+ any `?tab=` sub-route) — the
+   * CREATOR-FACING (member) view of a community, reached after joining via a
+   * community invite link/code. Auth-required (NOT public — an
+   * unauthenticated visitor is still bounced to /login) but EXEMPT from
+   * AppLayout's onboarding-completion redirect: a creator who joined a
+   * community must be able to browse it (leaderboard/courses/roadmap — no
+   * money, no posting, per the page's own docblock) WITHOUT first finishing
+   * the full onboarding wizard, or the invite link bounces them away from the
+   * very thing it invited them to. The membership + auth boundary is enforced
+   * server-side by the page itself (notFound() for a non-member / anonymous
+   * visitor); this flag only controls the CLIENT onboarding bounce. Every
+   * OTHER creator surface (posting, payments, campaign creation) is
+   * untouched — this exempts viewing only.
+   */
+  isCommunityMemberView: boolean;
 }
 
 export function classifyRoute(pathname: string): RouteClassification {
@@ -118,6 +134,16 @@ export function classifyRoute(pathname: string): RouteClassification {
   // shell-less (they carry their own nav + footer).
   const isFableShowcase =
     pathname === "/fable" || pathname.startsWith("/fable/");
+  // The ANONYMOUS public review link surface, /review/[token]. Public AND
+  // shell-less, for the same reason as isRetryResult above: the whole point is
+  // that a brand's reviewer — who has no Ripple account and never will — opens
+  // a URL and can act. Without this classification AppLayout bounces the
+  // visitor to /login and the feature is unreachable.
+  //
+  // It lives at /review/* (NOT /posts/*, which is a guarded creator prefix in
+  // middleware.ts) precisely so it CAN be public — the same path-choice
+  // reasoning the retry-result page documents.
+  const isPublicReview = pathname.startsWith("/review/");
   const isOnboarding =
     pathname === "/onboarding" || pathname === "/onboarding/brand";
   // The editor dashboard — always shell-less (see isEditor doc above).
@@ -125,6 +151,9 @@ export function classifyRoute(pathname: string): RouteClassification {
     pathname === "/editor" || pathname.startsWith("/editor/");
   // The VA workspace — auth-required but shell-less (see isVaWorkspace doc).
   const isVaWorkspace = pathname === "/va" || pathname.startsWith("/va/");
+  // The community member view — auth-required, shell-FULL (see doc above).
+  const isCommunityMemberView =
+    pathname === "/community-view" || pathname.startsWith("/community-view/");
 
   const isPublicPage =
     pathname === "/" ||
@@ -139,6 +168,7 @@ export function classifyRoute(pathname: string): RouteClassification {
     isMarketplace ||
     isRetryResult ||
     isFableShowcase ||
+    isPublicReview ||
     isEnableCreatorBridge;
 
   return {
@@ -149,6 +179,7 @@ export function classifyRoute(pathname: string): RouteClassification {
     isMarketplace,
     isEditor,
     isVaWorkspace,
+    isCommunityMemberView,
   };
 }
 

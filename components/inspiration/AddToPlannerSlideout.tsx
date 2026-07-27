@@ -2,17 +2,51 @@
 
 /**
  * AddToPlannerSlideout — right-side slide-out opened by clicking a Trending
- * Now tile on the inspiration page. Top to bottom:
+ * Now tile, or a tile in InspirationCard, on the inspiration page. Below the
+ * `lg` breakpoint: a single column, top to bottom. At `lg` and up: two
+ * columns side by side (mirrors VideoPreviewSlideout.tsx's layout) — a
+ * narrow left column with everything below, and VideoInsightsPanel filling
+ * the right column.
  *
- *   1. Preview — EmbedFrame renders the platform embed when the permalink is
- *      embeddable, else the thumbnail + "Watch on <platform>" CTA.
- *   2. Transcribe — shared useReferenceTranscript hook (PublicCreatorVideo
- *      only; TrendVideo shows the disabled control with a visible reason).
+ *   1. Preview — InlineVideoPlayer plays the video ON RIPPLEUGC (native
+ *      <video>, resolved server-side via /api/inspiration/video/[id]/play —
+ *      see lib/inspiration/media-proxy.ts). No "View on Instagram/TikTok"
+ *      link alongside a WORKING player — the owner's explicit ask is that a
+ *      viewer never has to leave the app to watch it. A playback FAILURE is
+ *      different: `postUrl` is passed through so InlineVideoPlayer's failed
+ *      state can offer a platform-appropriate "Open on <Platform>" fallback
+ *      rather than a dead end (see InlineVideoPlayer.tsx's module doc — this
+ *      applies to any platform, not just INSTAGRAM, since TikTok/YouTube
+ *      failures here are permanent, not transient).
+ *   2. Script — rendered FULL-WIDTH below both columns by
+ *      VideoTranscriptSection, not inside the 280px control column where it
+ *      used to be wedged (owner: "hella cramped, maybe make it span the
+ *      entire thing").
+ *
+ *      A STORED script shows with no click at all. The owner's question was
+ *      "can you just show the script already? Whenever it's enriching it,
+ *      doesn't it get the script already?" — it does, and the insights payload
+ *      this slide-out already fetches carries it, so displaying it costs no
+ *      extra request and no ASR budget. The on-demand transcribe control
+ *      (shared useReferenceTranscript hook, valid for BOTH TrendVideo and
+ *      PublicCreatorVideo — the route dispatches on referenceType) is offered
+ *      ONLY when there is no stored script: pressing it is what spends ASR
+ *      budget, so it must never appear next to text we already hold.
  *   3. Add to post planner — pick a campaign, then:
  *        a. POST  /api/posts/draft { campaignId }            → draft { id }
  *        b. PATCH /api/posts/[id]/reference-video            → link this video
  *      The server auto-fills the draft's script from the video's stored
  *      transcript when one exists; the success toast reflects that.
+ *   4. VideoInsightsPanel — performance numbers, why the video is trending,
+ *      post details (SAME component VideoPreviewSlideout uses). This is the
+ *      owner's metrics ask, THIRD time round: prior asks produced
+ *      VideoInsightsPanel, but it was wired into only VideoPreviewSlideout
+ *      (Popular Creators / Trending Formats) — this slide-out (Trending Now /
+ *      InspirationCard), the one the owner's screenshot was actually of, had
+ *      no metrics at all. Do NOT re-remove this panel on a future reading of
+ *      "minimal" — the owner has now asked for it three times. It also hands
+ *      the stored script up via `onTranscript`, which is what feeds step 2
+ *      without a second request.
  *
  * Wire:
  *   * GET   /api/campaigns — fetched once per open; COMMUNITY-org campaigns
@@ -21,6 +55,12 @@
  *     429 when rate-limited; both are toasted verbatim-friendly.
  *   * PATCH /api/posts/[id]/reference-video — `.strict()` schema: the body is
  *     EXACTLY { type, referenceVideoId }. 403 = Pro gate → toast the error.
+ *   * GET   /api/inspiration/video/[id]/insights — fetched by VideoInsightsPanel
+ *     itself (not here) once it mounts; see that component's + video-insights.ts's
+ *     module docs for the full field-availability contract. Both `TrendingItem`
+ *     sources this slide-out ever receives (`TREND_VIDEO` via `trendingThumbType`
+ *     → `"TREND_VIDEO"`, `PUBLIC_CREATOR` → `"PUBLIC_CREATOR_VIDEO"`) are valid
+ *     `VideoInsightsSource` values — no cast needed.
  *
  * Error handling: every failure path toasts and leaves the panel open so the
  * user can retry; the campaign listing has its own inline retry.
@@ -32,22 +72,21 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { ChevronDown, ExternalLink, FileText, Plus } from "lucide-react";
+import { ChevronDown, FileText, Plus } from "lucide-react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
-import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
+import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
-import {
-  deriveEmbed,
-  safeExternalHref,
-  viewOnLabel,
-  type ReferenceVideoSnapshot,
-} from "@/lib/planner/reference-video";
+import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscriptSection";
+import { type ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { trendingThumbType, type TrendingItem } from "./TrendingNowSection";
+// Leaf module, NOT "./TrendingNowSection" — importing the section back from
+// here is what created the TDZ import cycle. See ./trending-item.ts.
+import { trendingThumbType, type TrendingItem } from "./trending-item";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -100,8 +139,13 @@ export function AddToPlannerSlideout({
     <SlideoutPanel
       open={open}
       onClose={onClose}
-      title="Add to post planner"
-      width="max-w-xl"
+      title="Add to Auto Poster"
+      // Widened from max-w-3xl alongside VideoPreviewSlideout: the SCRIPT now
+      // spans the full panel below both columns instead of being wedged into
+      // the 280px control column. The owner's words: "hella cramped, maybe
+      // make it span the entire thing". `width` only caps `w-full`, so mobile
+      // is unchanged.
+      width="max-w-5xl"
     >
       {renderedItem && (
         // Keyed by video id so switching tiles resets transcript/campaign
@@ -131,10 +175,12 @@ function AddToPlannerBody({
   // for the self-healing thumbnail; doubles as the reference-video enum.
   const refType = trendingThumbType(item.source);
 
-  // Snapshot for the embed preview. `videoUrl` is null (the trending feed
-  // carries no direct CDN media URL) so the embed derives from the permalink;
-  // the thumbnail routes through the SELF-HEALING /api/thumbnail so an expired
-  // IG/TikTok CDN URL is recovered instead of rendering blank.
+  // Snapshot used for title + the InlineVideoPlayer's poster. The thumbnail
+  // routes through the SELF-HEALING /api/thumbnail so an expired IG/TikTok
+  // CDN URL is recovered instead of rendering blank. Actual playback does NOT
+  // use this snapshot's videoUrl/postUrl — it's resolved server-side by
+  // InlineVideoPlayer via /api/inspiration/video/[id]/play (see
+  // lib/inspiration/media-proxy.ts), which never trusts a stored URL as-is.
   const snapshot = useMemo<ReferenceVideoSnapshot>(
     () => ({
       title: item.caption,
@@ -147,25 +193,28 @@ function AddToPlannerBody({
     [item, refType],
   );
 
-  // Effective open-original URL — videoUrl ?? postUrl (mirrors the viewer).
-  const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
-  const embed = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
-    [snapshot.platform, effectiveUrl],
-  );
-  const externalHref = safeExternalHref(effectiveUrl);
-
   const {
     transcript,
     transcribing,
     transcriptError,
     transcriptStatus,
-    transcriptSupported,
+    budgetExhausted,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: refType,
     referenceVideoId: item.id,
   });
+
+  // The ALREADY-STORED script, handed up by VideoInsightsPanel out of the
+  // insights payload it fetches anyway. This is what makes the script visible
+  // without a click: enrichment has usually already produced one, and asking
+  // the user to press a button to reveal text we are holding is the thing the
+  // owner objected to.
+  const [storedTranscript, setStoredTranscript] = useState<string | null>(null);
+
+  // A freshly-transcribed result wins over the stored one — if the user did
+  // press the button, it is because there was nothing stored to show.
+  const effectiveTranscript = transcript ?? storedTranscript;
 
   // ─── Campaign picker ──────────────────────────────────────────────────────
 
@@ -315,171 +364,186 @@ function AddToPlannerBody({
     !campaignsLoading && !campaignsError && campaigns.length === 0;
 
   return (
+    // Stacked (everything, then insights) below lg; side-by-side at lg+ —
+    // same breakpoint/pattern VideoPreviewSlideout.tsx uses. All of the
+    // planner-specific controls (video, transcribe, campaign picker, Add)
+    // stay together in the LEFT column exactly as before, just narrower —
+    // that keeps the Add button directly below them (no scrolling past the
+    // insights column's content, which can run long — e.g. a full caption —
+    // to reach it) and, below `lg`, keeps the actionable controls ABOVE the
+    // read-only insights content in stacking order.
     <div className="space-y-5">
-      {/* Playback */}
-      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-        <EmbedFrame
-          embed={embed}
-          snapshot={snapshot}
-          externalUrl={effectiveUrl}
-        />
-      </div>
-
-      {/* Title + creator + open-original */}
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-themed">
-          {snapshot.title?.trim() || "Untitled"}
-        </div>
-        <div className="flex items-center gap-2 text-xs text-themed-dim">
-          <span>@{item.creatorHandle}</span>
-          {externalHref && (
-            <a
-              href={externalHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline"
-            >
-              {viewOnLabel(snapshot.platform)}
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
-        </div>
-      </div>
-
-      {/* Transcribe */}
-      <div className="space-y-2">
-        <div className="inline-flex flex-col items-start gap-0.5">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={requestTranscript}
-            disabled={!transcriptSupported || transcribing}
-            aria-describedby={
-              !transcriptSupported
-                ? "planner-transcript-unsupported"
-                : undefined
-            }
-          >
-            {transcribing ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Transcribing…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <FileText className="w-4 h-4" />
-                {transcript ? "Show transcript" : "Get transcript"}
-              </span>
-            )}
-          </Button>
-          {!transcriptSupported && (
-            <span
-              id="planner-transcript-unsupported"
-              className="text-[10px] text-themed-dim"
-            >
-              Transcripts are only available for creator videos. The post's
-              script still auto-fills on Add when the video has a stored
-              transcript.
-            </span>
-          )}
-          {transcriptSupported && transcriptStatus && (
-            <span
-              className="text-[10px] text-themed-dim"
-              role="status"
-              aria-live="polite"
-            >
-              {transcriptStatus}
-            </span>
-          )}
-        </div>
-
-        {transcript && (
-          <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
-            <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
-              {transcript}
-            </pre>
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        <div className="space-y-5 lg:w-[280px] lg:shrink-0">
+          {/* Playback — plays ON RippleUGC; never a "View on <platform>" link
+          alongside a WORKING player. postUrl is passed so a playback FAILURE
+          (permanent for TikTok/YouTube, transient for Instagram) isn't a dead
+          end — see InlineVideoPlayer.tsx's module doc. */}
+          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
+            <InlineVideoPlayer
+              id={item.id}
+              source={refType}
+              posterUrl={snapshot.thumbnailUrl}
+              platform={item.platform}
+              postUrl={item.postUrl}
+            />
           </div>
+
+          {/* Title + creator */}
+          <div className="space-y-1">
+            <div className="text-sm font-medium text-themed">
+              {snapshot.title?.trim() || "Untitled"}
+            </div>
+            <div className="text-xs text-themed-dim">@{item.creatorHandle}</div>
+          </div>
+
+          {/* Campaign picker + Add */}
+          <div className="space-y-2 border-t border-themed pt-4">
+            <label
+              htmlFor="planner-campaign-select"
+              className="block text-xs font-medium text-themed-muted"
+            >
+              Campaign
+            </label>
+            {campaignsError ? (
+              <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+                <span>{campaignsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void fetchCampaigns()}
+                  className="font-medium text-themed-muted underline hover:text-themed"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="relative">
+                <select
+                  id="planner-campaign-select"
+                  value={campaignId}
+                  onChange={(e) => setCampaignId(e.target.value)}
+                  disabled={campaignsLoading || campaigns.length === 0}
+                  className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {campaignsLoading ? (
+                    <option value="">Loading campaigns…</option>
+                  ) : campaigns.length === 0 ? (
+                    <option value="">No campaigns yet</option>
+                  ) : (
+                    campaigns.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+                  aria-hidden
+                />
+              </div>
+            )}
+
+            <div className="flex flex-col items-start gap-1">
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => void handleAdd()}
+                disabled={submitting || campaignsLoading || !selectedCampaign}
+              >
+                {submitting ? (
+                  <span className="inline-flex items-center gap-2">
+                    <Spinner size="sm" />
+                    Adding…
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-2">
+                    <Plus className="w-4 h-4" />
+                    Add to Auto Poster
+                  </span>
+                )}
+              </Button>
+              {noCampaigns && (
+                <span className="text-[10px] text-themed-dim">
+                  Create a campaign first.
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Performance / why-trending / post-details — the owner's metrics ask,
+          same VideoInsightsPanel VideoPreviewSlideout renders, this time on
+          the slide-out the owner's screenshot was actually of. It renders no
+          transcript UI of its own anymore (that moved to
+          VideoTranscriptSection, full-width below) — it only hands the
+          stored script up via `onTranscript`, consumed below as
+          `storedTranscript` — see the module doc for the full reasoning. */}
+        <div className="min-w-0 flex-1">
+          <VideoInsightsPanel
+            item={{ id: item.id, source: refType, platform: item.platform }}
+            onTranscript={setStoredTranscript}
+          />
+        </div>
+      </div>
+
+      {/* The script, full-width beneath both columns.
+
+          Two changes at once, both the owner's asks. It USED to sit in the
+          280px control column ("hella cramped"), and it USED to require a
+          click even when the enrichment pipeline had already stored one —
+          "can you just show the script already? Whenever it's enriching it,
+          doesn't it get the script already?" It does: the insights payload
+          this slide-out already fetches carries `transcript`, so a stored
+          script now renders on open at zero extra cost and with no ASR spend.
+
+          The transcribe BUTTON is therefore only offered when there is no
+          stored script to show — clicking it is what costs ASR budget, and
+          offering it beside text we already have would invite paying for a
+          transcript twice. */}
+      <VideoTranscriptSection
+        transcript={effectiveTranscript}
+        actions={
+          effectiveTranscript ? null : (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={requestTranscript}
+              // Budget-exhausted denials must not offer a retry that's a
+              // guaranteed no-op until the daily counter resets — same
+              // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+              disabled={transcribing || budgetExhausted}
+            >
+              {transcribing ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Transcribing…
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  Get script
+                </span>
+              )}
+            </Button>
+          )
+        }
+      >
+        {transcriptStatus && (
+          <span
+            className="block text-[10px] text-themed-dim"
+            role="status"
+            aria-live="polite"
+          >
+            {transcriptStatus}
+          </span>
         )}
         {transcriptError && (
           <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
             {transcriptError}
           </div>
         )}
-      </div>
-
-      {/* Campaign picker + Add */}
-      <div className="space-y-2 border-t border-themed pt-4">
-        <label
-          htmlFor="planner-campaign-select"
-          className="block text-xs font-medium text-themed-muted"
-        >
-          Campaign
-        </label>
-        {campaignsError ? (
-          <div className="flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
-            <span>{campaignsError}</span>
-            <button
-              type="button"
-              onClick={() => void fetchCampaigns()}
-              className="font-medium text-themed-muted underline hover:text-themed"
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <div className="relative">
-            <select
-              id="planner-campaign-select"
-              value={campaignId}
-              onChange={(e) => setCampaignId(e.target.value)}
-              disabled={campaignsLoading || campaigns.length === 0}
-              className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {campaignsLoading ? (
-                <option value="">Loading campaigns…</option>
-              ) : campaigns.length === 0 ? (
-                <option value="">No campaigns yet</option>
-              ) : (
-                campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))
-              )}
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-              aria-hidden
-            />
-          </div>
-        )}
-
-        <div className="flex flex-col items-start gap-1">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => void handleAdd()}
-            disabled={submitting || campaignsLoading || !selectedCampaign}
-          >
-            {submitting ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Adding…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <Plus className="w-4 h-4" />
-                Add to post planner
-              </span>
-            )}
-          </Button>
-          {noCampaigns && (
-            <span className="text-[10px] text-themed-dim">
-              Create a campaign first.
-            </span>
-          )}
-        </div>
-      </div>
+      </VideoTranscriptSection>
     </div>
   );
 }

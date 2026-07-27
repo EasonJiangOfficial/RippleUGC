@@ -94,7 +94,7 @@ export async function recordFingerprintAndEnforce(
   // connect path is unchanged.
   const connecting = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true },
+    select: { plan: true, stripeSubscriptionId: true },
   });
   const connectingIsUltra = connecting?.plan === "ULTRA";
 
@@ -146,6 +146,18 @@ export async function recordFingerprintAndEnforce(
   // is ever removed, an ULTRA → FREE write here would STILL atomically backfill
   // legacy drive-watch folders — the only thing standing between a downgraded
   // creator and auto-publishing raw footage. Do NOT delete it as "dead code".
+  //
+  // STATE HYGIENE: if the connecting row carries a NON-REAL subscription
+  // sentinel (e.g. 'dual-account-max' from a permanent-MAX placement, or
+  // 'admin-override'), clear it in the SAME write. Leaving it would strand the
+  // row as {plan FREE + grant sentinel} — a dead-end state where effectivePlan
+  // resolves FREE but decideCreatorPlacement used to read the sentinel as
+  // "already at MAX-or-better" and no self-serve path back existed. A REAL
+  // `sub_` id is NEVER touched here: a paying subscriber's anchor belongs to
+  // Stripe (syncPlanFromStripe), not to this rail.
+  const clearGrantSentinel =
+    connecting?.stripeSubscriptionId != null &&
+    !isRealStripeSubscriptionId(connecting.stripeSubscriptionId);
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: userId },
@@ -154,6 +166,7 @@ export async function recordFingerprintAndEnforce(
         trialEndsAt: null,
         trialDecisionMade: true,
         creatorTrialGrantedAt: new Date(),
+        ...(clearGrantSentinel ? { stripeSubscriptionId: null } : {}),
       },
     });
     if (connectingIsUltra) {

@@ -9,6 +9,7 @@
  * (`User.isCoachingAccount`) stay on FREE with no trial gate; their org role
  * grants workspace access independently of creator plan tiers.
  */
+import type { PrismaClient } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 
@@ -36,6 +37,22 @@ export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
  * never clobber an operator's manual grant back to FREE.
  */
 export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
+
+/**
+ * Sentinel `stripeSubscriptionId` written when a dual-account creator opt-in
+ * (POST /api/user/enable-creator) places a qualifying manager/owner staff or
+ * org-owner row on the PERMANENT MAX plan (owner directive: staff who create a
+ * creator account start on Max, forever — not a lapsing 7-day trial).
+ *
+ * It is handled EXACTLY like {@link ADMIN_OVERRIDE_SUBSCRIPTION_ID}: non-null so
+ * `needsTrialDecision` (lib/trial-gate.ts) and `effectivePlan` treat the user as
+ * "subscribed" (plan=MAX never demotes to FREE at trial-end), but NOT a real
+ * `sub_` id, so `syncPlanFromStripe` skips it — there is no Stripe subscription
+ * to reconcile and a sync must never clobber this grant back to FREE.
+ * `isRealStripeSubscriptionId` returns false for it, so every "real payer" gate
+ * (checkout, billing, reconcile) already classifies it as a non-Stripe grant.
+ */
+export const DUAL_ACCOUNT_SUBSCRIPTION_ID = "dual-account-max";
 
 export type LimitCheckResult =
   | { allowed: true }
@@ -198,8 +215,21 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   return { allowed: true };
 }
 
-export async function canCreateCampaign(userId: string): Promise<LimitCheckResult> {
-  const user = await prisma.user.findUnique({
+/**
+ * The minimal Prisma surface `canCreateCampaign` reads. Defaults to the shared
+ * singleton; the open-campaign finish-commit passes the interactive-transaction
+ * client (`tx`) so the cap count runs INSIDE the advisory-locked transaction —
+ * a pure hardening of the same check (semantics unchanged), never a new gate.
+ * `Pick<PrismaClient, ...>` accepts both the singleton and a `TransactionClient`
+ * (their `user`/`campaign` delegates are the same types).
+ */
+type CampaignCapDb = Pick<PrismaClient, "user" | "campaign">;
+
+export async function canCreateCampaign(
+  userId: string,
+  db: CampaignCapDb = prisma,
+): Promise<LimitCheckResult> {
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: EFFECTIVE_PLAN_SELECT,
   });
@@ -214,7 +244,7 @@ export async function canCreateCampaign(userId: string): Promise<LimitCheckResul
   // JOINED brand/community program replicas (masterCampaignId set) are not the
   // creator's own campaigns — neither may block creating a new one (owner bug
   // 2026-07-02: joining open programs must never eat the campaign quota).
-  const campaignCount = await prisma.campaign.count({
+  const campaignCount = await db.campaign.count({
     where: { userId, archivedAt: null, masterCampaignId: null },
   });
   if (campaignCount >= limit) {
@@ -384,6 +414,13 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   // Manual operator grant — there is no real Stripe subscription to reconcile,
   // and syncing must never downgrade it. See the constant's doc comment.
   if (user.stripeSubscriptionId === ADMIN_OVERRIDE_SUBSCRIPTION_ID)
+    return { success: true };
+  // Dual-account permanent-MAX grant — same treatment as admin-override: no
+  // Stripe subscription exists behind this sentinel, so a sync must never
+  // clobber the granted MAX plan back to FREE (a dual-account user who ALSO
+  // carries a stripeCustomerId from a past checkout would otherwise fall through
+  // to the active-sub lookup and get downgraded). See the constant's doc comment.
+  if (user.stripeSubscriptionId === DUAL_ACCOUNT_SUBSCRIPTION_ID)
     return { success: true };
   if (!user.stripeCustomerId) return { success: true };
 

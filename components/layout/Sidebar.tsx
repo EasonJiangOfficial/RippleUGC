@@ -10,7 +10,6 @@ import {
   Share2,
   ListVideo,
   LogOut,
-  Folders,
   Settings,
   CreditCard,
   DollarSign,
@@ -37,8 +36,6 @@ import {
   PanelLeft,
   Shield,
   Gift,
-  Clock,
-  Wrench,
   Lock,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
@@ -68,6 +65,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/shadcn/tooltip";
+import { HIDEABLE_NAV_KEYS } from "@/lib/org/hideable-nav-items";
+import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
 type CreatorNavItem = {
   name: string;
@@ -98,15 +97,17 @@ function applyOnboardingLock(
 }
 
 const creatorCoreNavigation: CreatorNavItem[] = [
-  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { name: "Campaigns", href: "/campaigns", icon: Folders },
+  // "Auto Poster" (renamed from "Auto Posting") is the creator home. It hosts
+  // the Plan | Calendar | Campaigns | Accounts tabs — the old standalone
+  // Campaigns nav item is gone (/campaigns redirects into the tab), and the
+  // Tools item is retired (/tools redirects to the Accounts tab).
+  { name: "Auto Poster", href: "/posts/create", icon: ListVideo },
+  { name: "Analytics", href: "/dashboard", icon: LayoutDashboard },
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
-  { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
 const creatorExtendedNavigation: CreatorNavItem[] = [
-  { name: "Tools", href: "/tools", icon: Wrench },
   ...(process.env.NEXT_PUBLIC_REFERRAL_PROGRAM_ENABLED === "true"
     ? [{ name: "Referrals", href: "/referrals", icon: Gift }]
     : []),
@@ -118,46 +119,51 @@ const creatorNavigation: CreatorNavItem[] = [
   ...creatorExtendedNavigation,
 ];
 
+// Every item carries a stable `key` (see lib/org/hideable-nav-items.ts) —
+// the identity `filterOrgNavByFeatureFlags` below consults for the org's
+// hiddenNavItems visibility preference. dashboard/creators/settings keys are
+// intentionally absent from HIDEABLE_NAV_KEYS so they can NEVER be hidden.
 const brandNavigation = [
-  { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
-  { name: "Creators", href: "/brand/creators", icon: Users },
-  { name: "Course", href: "/brand/course", icon: GraduationCap },
-  { name: "Roadmap", href: "/brand/roadmap", icon: Map },
-  { name: "Alerts", href: "/brand/alerts", icon: AlertCircle },
-  { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
-  { name: "Team", href: "/brand/team", icon: UserCog },
-  { name: "Editors", href: "/brand/team/editors", icon: Film },
-  { name: "VAs", href: "/brand/team/va", icon: Flame },
+  { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
+  { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
+  { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
+  { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
+  { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
+  { name: "Team", href: "/brand/team", icon: UserCog, key: "team" },
+  { name: "Editors", href: "/brand/team/editors", icon: Film, key: "editors" },
+  { name: "VAs", href: "/brand/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // brand facet group for a brand owner. The legacy /brand/settings redirects here.
-  { name: "Settings", href: "/settings", icon: Settings },
+  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
 // COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
 // pay-cycles) and surfaces the community dashboard + leaderboard instead.
 const communityNavigation = [
-  { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
-  { name: "Creators", href: "/community/creators", icon: Users },
+  { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard, key: "dashboard" },
+  { name: "Creators", href: "/community/creators", icon: Users, key: "creators" },
   // Opportunities board (leader). Gated by the community's opportunitiesEnabled
   // master toggle via filterOrgNavByFeatureFlags below (like Roadmap/Alerts).
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
-  { name: "Opportunities", href: "/community/opportunities", icon: Handshake },
-  { name: "Course", href: "/community/course", icon: GraduationCap },
-  { name: "Roadmap", href: "/community/roadmap", icon: Map },
-  { name: "Alerts", href: "/community/alerts", icon: AlertCircle },
-  { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
-  { name: "Team", href: "/community/team", icon: UserCog },
-  { name: "Editors", href: "/community/team/editors", icon: Film },
-  { name: "VAs", href: "/community/team/va", icon: Flame },
+  { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
+  { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
+  { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
+  { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
+  { name: "Team", href: "/community/team", icon: UserCog, key: "team" },
+  { name: "Editors", href: "/community/team/editors", icon: Film, key: "editors" },
+  { name: "VAs", href: "/community/team/va", icon: Flame, key: "vas" },
   // Unified settings (feature #71): the ONE canonical /settings page composes the
   // community facet group for a leader. The legacy /community/settings redirects here.
-  { name: "Settings", href: "/settings", icon: Settings },
+  { name: "Settings", href: "/settings", icon: Settings, key: "settings" },
 ];
 
-/** The two org-settings feature flags that gate nav items (see
- *  prisma/schema.prisma User.roadmapEnabled/alertsEnabled). Both default
- *  true — a fetch that hasn't resolved yet, or fails, keeps items SHOWING
- *  (never flash-hide-then-show). */
+/** The org-settings feature flags that gate nav items (see
+ *  prisma/schema.prisma User.roadmapEnabled/alertsEnabled/hiddenNavItems).
+ *  roadmapEnabled/alertsEnabled/opportunitiesEnabled default true and
+ *  hiddenNavItems defaults to an empty array — a fetch that hasn't resolved
+ *  yet, or fails, keeps every item SHOWING (never flash-hide-then-show). */
 interface OrgFeatureFlags {
   roadmapEnabled: boolean;
   alertsEnabled: boolean;
@@ -165,16 +171,31 @@ interface OrgFeatureFlags {
   // Brand navs have no Opportunities item, so this flag is inert there; it
   // stays true for a brand so filterOrgNavByFeatureFlags is a no-op on it.
   opportunitiesEnabled: boolean;
+  // Org-configurable VISIBILITY-ONLY hide list (Settings → Sidebar Items,
+  // leader-UX item 3) — stable nav-item keys, see
+  // lib/org/hideable-nav-items.ts. Distinct from the three booleans above
+  // (MASTER feature switches that also take the feature out of effect
+  // server-side): this never gates the underlying page, only the nav entry.
+  hiddenNavItems: string[];
 }
 const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   roadmapEnabled: true,
   alertsEnabled: true,
   opportunitiesEnabled: true,
+  hiddenNavItems: [],
 };
 
 /** Filters the Roadmap/Alerts/Opportunities items out of a brand/community nav
- *  array per the org's feature flags. Every other item (incl. Creators) is
- *  unaffected — Creator List is never flag-gated. */
+ *  array per the org's feature flags, AND drops any item the org has hidden
+ *  via Settings → Sidebar Items (flags.hiddenNavItems). Every other item
+ *  (incl. Creators) is unaffected — Creator List is never flag-gated.
+ *
+ *  The hiddenNavItems check is an ALLOWLIST keyed on HIDEABLE_NAV_KEYS, not a
+ *  blocklist on dashboard/creators/settings — so a key outside that set (a
+ *  never-hideable key, OR a stale/unknown key left over from a retired item)
+ *  can NEVER remove anything, regardless of what hiddenNavItems contains.
+ *  This is the hard guard: dashboard/creators/settings are structurally
+ *  unhideable, not just absent from the settings UI. */
 function filterOrgNavByFeatureFlags(
   items: typeof brandNavigation,
   flags: OrgFeatureFlags,
@@ -188,6 +209,9 @@ function filterOrgNavByFeatureFlags(
     }
     if (item.href === "/community/opportunities") {
       return flags.opportunitiesEnabled;
+    }
+    if (HIDEABLE_NAV_KEYS.has(item.key) && flags.hiddenNavItems.includes(item.key)) {
+      return false;
     }
     return true;
   });
@@ -229,7 +253,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
   const [planLoaded, setPlanLoaded] = useState(false);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
-  const [ultraHubStatus, setUltraHubStatus] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   // Org-settings feature flags (Roadmap/Alerts master toggles) — gate the
@@ -276,17 +299,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [sessionRole]);
-
-  // Ultra apply hub status — drives the sidebar promo / pending card.
-  useEffect(() => {
-    if (sessionRole === "BRAND") return;
-    fetch("/api/ultra/apply")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.status) setUltraHubStatus(data.status);
-      })
-      .catch(() => {});
   }, [sessionRole]);
 
   // Fetch avatar from profile API
@@ -451,16 +463,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       toast.error(result.error);
       return;
     }
-    // A first-time add on a below-MAX account also starts a fresh 7-day MAX
-    // trial (directive #77) — announce it so the grant isn't silent.
-    const grantedTrial = result.trialGranted === true;
+    // A qualifying add places the account on the PERMANENT MAX plan (owner
+    // directive) — announce it so the grant isn't silent.
+    const placedOnMax = result.maxGranted === true;
     toast.success(
       result.sessionRefreshed
-        ? grantedTrial
-          ? "Creator account added — your 7-day MAX trial has started. Your creator tools are now in the sidebar."
+        ? placedOnMax
+          ? "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar."
           : "Creator account added — your creator tools are now in the sidebar."
-        : grantedTrial
-          ? "Creator account added — your 7-day MAX trial has started. It may take a few minutes to appear."
+        : placedOnMax
+          ? "Creator account added — you're on the MAX plan. It may take a few minutes to appear."
           : "Creator account added — it may take a few minutes to appear.",
     );
   };
@@ -489,6 +501,31 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     (isCommunity ||
       coachOnlyNav === communityNavigation ||
       (isHybridCoach && hasCommunityMembership(teamMemberships)));
+  // Community program group (leader-UX item 5, extended to OWNED communities).
+  //
+  // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
+  // below) — no other nav section depends on it. WHAT appears is decided by the
+  // server (GET /api/creator/programs returns joined + owned + staffed rows,
+  // each tagged with a `relation`) and by CreatorProgramNav (which renders
+  // MEMBER and OWNER rows and drops STAFF ones). The component self-hides when
+  // the resulting list is empty, so mounting it is never a visual commitment.
+  //
+  // It excludes exactly two session shapes:
+  //  - `impersonating` — the View-as branch below renders the plain
+  //    creatorNavigation with no program group, and /api/creator/programs also
+  //    fails closed to an empty list for that case (server-side backstop).
+  //  - `coachOnlyNav` — a provisioned coaching account IS "part of the team",
+  //    and the owner's rule is that a community you merely staff must not
+  //    clutter the sidebar. Such an account has no creator life of its own, so
+  //    it gets no group at all rather than an empty one.
+  //
+  // The old gate ALSO excluded `isBrand` / `isCommunity`, which is precisely why
+  // a community founder could never see the community they created ("I don't
+  // see my own community that I've created as a creator"). Note `!isBrand`
+  // already implied `!isCommunity` (isCommunity is defined as isBrand && …), so
+  // dropping `!isCommunity` alone would have changed nothing — the real gate was
+  // `!isBrand`, and both are gone now.
+  const showsCommunityProgramNav = !impersonating && !coachOnlyNav;
   // Org feature flags (Roadmap/Alerts master toggles): fetched from the same
   // settings endpoint the logo fetch already uses, but on its OWN trigger —
   // showsBrandNav/showsCommunityNav (below) already capture EXACTLY when
@@ -508,6 +545,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           alertsEnabled: d.alertsEnabled ?? true,
           // Brand navs have no Opportunities item — keep it true (inert).
           opportunitiesEnabled: true,
+          hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
         });
       })
       .catch(() => {
@@ -530,6 +568,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           alertsEnabled: d.alertsEnabled ?? true,
           // Default SHOWING until the fetch proves otherwise (never flash-hide).
           opportunitiesEnabled: d.opportunitiesEnabled ?? true,
+          hiddenNavItems: Array.isArray(d.hiddenNavItems) ? d.hiddenNavItems : [],
         });
       })
       .catch(() => {
@@ -690,9 +729,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
-  const isTrialing = planData.trial?.isTrialing ?? false;
-  const isPaidNonTrialSubscriber =
-    (userPlan === "PRO" || userPlan === "MAX") && !isTrialUser && !isTrialing;
   const trialExpired = planData.trial?.trialExpired ?? false;
   const trialDaysLeft = planData.trial?.daysLeft ?? 0;
 
@@ -791,25 +827,27 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
                 const lockReason = (item as CreatorNavItem).lockReason ?? "Locked";
-                const isToolsRoute =
-                  pathname === "/tools" ||
-                  pathname.startsWith("/accounts") ||
-                  pathname.startsWith("/dashboard/portfolio") ||
-                  pathname.startsWith("/video-feedback");
                 const isActive =
                   !locked &&
-                  (item.href === "/tools"
-                    ? isToolsRoute
-                    : item.href === "/dashboard" ||
-                        item.href === "/brand/dashboard" ||
-                        item.href === "/community/dashboard"
-                      ? pathname === item.href
-                      : pathname.startsWith(item.href));
+                  (item.href === "/dashboard" ||
+                  item.href === "/brand/dashboard" ||
+                  item.href === "/community/dashboard"
+                    ? pathname === item.href
+                    : pathname.startsWith(item.href));
                 const linkEl = (
                   <Link
                     key={item.href}
                     href={locked ? "#" : item.href}
-                    onClick={locked ? (e) => e.preventDefault() : onNavigate}
+                    onClick={
+                      locked
+                        ? (e) => {
+                            e.preventDefault();
+                            // Hover has the native title tooltip; click/tap gets an
+                            // explicit "what unlocks this" popup (mobile has no hover).
+                            toast.info(`${item.name} — ${lockReason}`);
+                          }
+                        : onNavigate
+                    }
                     aria-disabled={locked || undefined}
                     title={locked ? lockReason : undefined}
                     aria-label={
@@ -903,6 +941,17 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           ))}
         </LayoutGroup>
 
+        {/* Community program group (leader-UX item 5): a labeled collapsible
+            group per community the user has JOINED (deep-linking into that
+            community's member-view tabs) or OWNS (leader dashboard + student
+            view). Hidden in the icon rail (no room for per-program text labels,
+            mirrors the plan CTAs/Join Discord card below). See
+            showsCommunityProgramNav above + CreatorProgramNav's own docstring
+            for why brand-org rows and staff-only rows aren't rendered here. */}
+        {!collapsed && showsCommunityProgramNav && (
+          <CreatorProgramNav onNavigate={onNavigate} />
+        )}
+
         {/* Dual-account opt-in (round-3): an org owner / community leader who
             has NOT yet added a creator account gets this button. Clicking it
             flips their `isCreatorEnabled` (POST /api/user/enable-creator, keyed
@@ -976,33 +1025,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           >
             <Sparkles className="h-3.5 w-3.5" />
             Upgrade to Pro
-          </Link>
-        </div>
-      )}
-
-      {/* Ultra apply promo — paid PRO/MAX subscribers only (not trial). */}
-      {!isBrand && !coachOnlyNav && planLoaded && isPaidNonTrialSubscriber && ultraHubStatus !== "APPROVED" && ultraHubStatus === "PENDING" && (
-        <div className="mx-4 mb-3 rounded-xl bg-amber-500/10 border border-amber-500/20 p-3">
-          <p className="text-xs font-medium text-amber-700 dark:text-amber-400 mb-2">Ultra application pending</p>
-          <Link
-            href="/dashboard/ultra"
-            onClick={onNavigate}
-            className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:text-amber-600 transition-colors"
-          >
-            <Clock className="h-3 w-3" />
-            View status
-          </Link>
-        </div>
-      )}
-      {!isBrand && !coachOnlyNav && planLoaded && isPaidNonTrialSubscriber && ultraHubStatus !== "APPROVED" && ultraHubStatus !== "PENDING" && (
-        <div className="mx-4 mb-3">
-          <Link
-            href="/dashboard/ultra"
-            onClick={onNavigate}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-800 text-white text-xs font-medium hover:bg-blue-700 transition-colors"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Apply for Ultra
           </Link>
         </div>
       )}

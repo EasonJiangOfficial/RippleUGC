@@ -8,14 +8,22 @@ import { X } from "lucide-react";
 interface SlideoutPanelProps {
   open: boolean;
   onClose: () => void;
-  title?: string;
+  /**
+   * REQUIRED (not optional) — this is the panel's only accessible name
+   * (`aria-label={title}` on the `role="dialog"` element below). An optional
+   * title on a shared, five-consumer API is a foot-gun: it's easy for a new
+   * call site to omit it and ship an unnamed dialog with no type error. All
+   * five current consumers already pass a string, so requiring it costs
+   * nothing today and closes off that failure mode for the next one.
+   */
+  title: string;
   width?: string;
   children: React.ReactNode;
   /**
    * Stacking layer for the backdrop + panel. Defaults to the base slideout
    * layer (`z-[100]` backdrop / `z-[101]` panel). A slideout that opens ON TOP
    * of another slideout (e.g. the inspiration-video action slideout launched
-   * from inside the Post Planner slideout) must pass an ELEVATED layer so it
+   * from inside the Auto Poster slideout) must pass an ELEVATED layer so it
    * renders above the parent — otherwise both panels share the base layer and
    * the child renders behind the parent (the bug where clicking an inspiration
    * video showed nothing). See `SLIDEOUT_LAYER_ELEVATED`.
@@ -34,6 +42,38 @@ export const SLIDEOUT_LAYER_BASE: SlideoutLayer = {
   backdrop: "z-[100]",
   panel: "z-[101]",
 };
+
+// ─── Body scroll-lock (ref-counted) ──────────────────────────────────────────
+// Module-scope counter, shared by EVERY SlideoutPanel instance in the app
+// (including nested/elevated ones — see SLIDEOUT_LAYER_ELEVATED above, and
+// e.g. /inspiration mounting three panels at once). A naive per-instance
+// `overflow = "hidden" on open / "" on close` (the pattern components/ui/
+// Modal.tsx uses) would be WRONG here: if panel A opens, then panel B opens
+// on top, then A closes first, a non-counted implementation would unlock
+// scroll while B is still open. Counting open instances instead means the
+// body only unlocks when the LAST open panel closes.
+let openSlideoutCount = 0;
+// The overflow value in effect the instant the FIRST panel acquired the
+// lock — saved so release can restore it exactly, rather than clobbering
+// whatever an external lock (or inline style) had set before we touched it.
+// Same save/restore idiom as components/finances/PaymentControlModal.tsx's
+// body-scroll-lock effect, layered under this file's ref-counting so the
+// save only happens on the 0→1 transition and the restore only on the
+// transition back to 0.
+let previousBodyOverflow = "";
+function acquireBodyScrollLock() {
+  if (openSlideoutCount === 0) {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  openSlideoutCount++;
+}
+function releaseBodyScrollLock() {
+  openSlideoutCount = Math.max(0, openSlideoutCount - 1);
+  if (openSlideoutCount === 0) {
+    document.body.style.overflow = previousBodyOverflow;
+  }
+}
 
 /**
  * Elevated layer for a slideout opened on top of another slideout. Both
@@ -68,6 +108,14 @@ export function SlideoutPanel({
     setPortalTarget(document.body);
   }, []);
 
+  // Body scroll-lock while open — ref-counted (see acquireBodyScrollLock
+  // above) so nested/simultaneous panels don't unlock each other early.
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => releaseBodyScrollLock();
+  }, [open]);
+
   const content = (
     <AnimatePresence>
       {open && (
@@ -83,7 +131,25 @@ export function SlideoutPanel({
           />
 
           {/* Panel */}
+          {/*
+            NOTE on `role="dialog"` without `aria-modal="true"`: `aria-modal`
+            tells assistive tech to hide (from its accessibility tree) every
+            node outside this one — that's only honest if focus is actually
+            moved inside and trapped there. This component does neither: on
+            open, focus stays on whatever trigger opened it, and Tab walks the
+            underlying page's tabbable elements right along with the panel's,
+            landing on controls behind the backdrop. Shipping `aria-modal`
+            here previously told AT users a subset of nodes don't exist while
+            leaving focus parked on exactly those nodes. `role="dialog"` +
+            `aria-label` are kept — a real, strict improvement (the panel is
+            at least named and identifiable as a dialog) — but a focus trap +
+            initial-focus move + Escape handling is separate, larger work and
+            intentionally out of scope here; add `aria-modal="true"` back
+            ONLY alongside that.
+          */}
           <motion.div
+            role="dialog"
+            aria-label={title}
             className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)] backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -98,6 +164,7 @@ export function SlideoutPanel({
               <button
                 type="button"
                 onClick={onClose}
+                aria-label="Close"
                 className="ml-auto p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
               >
                 <X className="w-5 h-5" />

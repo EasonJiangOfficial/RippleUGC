@@ -36,12 +36,21 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ChevronDown,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtCurrency } from "@/app/community/dashboard/charts/chart-kit";
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
+import {
+  MemberStatusPicker,
+  type MemberStatusOption,
+} from "@/components/org/MemberStatusPicker";
+import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
+import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
+import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
+import type { MarketplacePlatform } from "@/lib/marketplace/types";
 
 /**
  * Minimal per-creator shape this table renders. Mirrors the `CreatorSummary`
@@ -62,6 +71,11 @@ export interface BrandLeaderboardCreator {
   joinedAt: string;
   /** Public marketplace profile link, or null/absent when the creator isn't listed. */
   publicProfileUrl?: string | null;
+  /** Org-assigned member status, or null/absent when none is set. */
+  status?: MemberStatusOption | null;
+  /** Most recent progress-log entry, or null/absent when never posted.
+   *  Powers the roster freshness chip. */
+  latestEntry?: LatestProgressLogEntryPayload | null;
 }
 
 type SortKey =
@@ -93,6 +107,12 @@ interface Props {
   onRemove?: (creatorId: string) => void;
   /** Creator whose removal is in flight (its Remove button shows a spinner). */
   removingId?: string | null;
+  /** Org-defined member statuses for the per-row Status dropdown. */
+  statusOptions?: MemberStatusOption[];
+  /** Assign/clear a creator's status (the page owns the PATCH + optimistic
+   *  update). Omit (e.g. while impersonating / read-only) to render the
+   *  current status pill without a dropdown. */
+  onStatusChange?: (creatorId: string, statusId: string | null) => void;
 }
 
 /** avg views per posted video (0 when the creator has no videos). */
@@ -127,6 +147,22 @@ function rankCreators(
       return aJoin - bJoin;
     })
     .map((c, i) => ({ ...c, rank: i + 1 }));
+}
+
+/** Full platform name for the expanded Accounts summary (e.g. "Instagram"). */
+function platformLabel(platform: string): string {
+  switch (platform) {
+    case "INSTAGRAM":
+      return "Instagram";
+    case "TIKTOK":
+      return "TikTok";
+    case "YOUTUBE":
+      return "YouTube";
+    case "FACEBOOK":
+      return "Facebook";
+    default:
+      return platform;
+  }
 }
 
 function RankBadge({ rank }: { rank: number }) {
@@ -204,6 +240,8 @@ export function BrandCreatorsLeaderboard({
   canRemove = false,
   onRemove,
   removingId = null,
+  statusOptions = [],
+  onStatusChange,
 }: Props) {
   // Default sort = canonical rank (views ranking, ascending rank = best first).
   // Both fields live in ONE state object so a single atomic updater can derive
@@ -220,6 +258,12 @@ export function BrandCreatorsLeaderboard({
   // document.getSelection() in onClick alone is not enough: the browser
   // clears the previous selection on mousedown, so it reads empty — Bugbot.)
   const pressOrigin = useRef<{ x: number; y: number } | null>(null);
+  // Accounts column — which rows currently show the expanded platform
+  // breakdown (multiple rows can be open independently, unlike the
+  // single-open campaign leaderboard pattern this borrows its chevron from).
+  const [expandedAccounts, setExpandedAccounts] = useState<Set<string>>(
+    new Set(),
+  );
 
   const ranked = useMemo(() => rankCreators(creators), [creators]);
 
@@ -306,7 +350,7 @@ export function BrandCreatorsLeaderboard({
         but not change anything; exit anytime from the banner.
       </p>
       <div className="-mx-6 overflow-x-auto">
-        <table className="w-full min-w-[960px]">
+        <table className="w-full min-w-[1080px]">
           <thead>
             <tr className="border-b border-themed">
               <SortHeader
@@ -318,6 +362,11 @@ export function BrandCreatorsLeaderboard({
               />
               <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Creator
+              </th>
+              {/* Org-assigned member status (not sortable — a management
+                  field, not a metric). */}
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Status
               </th>
               <SortHeader
                 label="Accounts"
@@ -439,12 +488,85 @@ export function BrandCreatorsLeaderboard({
                   </div>
                 </td>
 
-                {/* Accounts */}
-                <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Users className="h-3.5 w-3.5 text-themed-dim" />
-                    {c.connectedAccountCount}
-                  </span>
+                {/* Org-assigned status — pill + dropdown (pill-only when the
+                    page passes no onStatusChange, e.g. read-only view-as).
+                    Lives "outside" the row navigation like the actions cell. */}
+                <td className="px-4 py-3 text-sm">
+                  <div
+                    className="inline-flex items-center"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <MemberStatusPicker
+                      status={c.status ?? null}
+                      options={statusOptions}
+                      readOnly={!onStatusChange}
+                      settingsHref="/settings"
+                      ariaLabel={`Set status for ${c.name ?? c.email}`}
+                      onChange={(statusId) => onStatusChange?.(c.id, statusId)}
+                    />
+                  </div>
+                  {/* Progress-log freshness — sourced from the roster embed
+                      (no extra fetch per row). */}
+                  <div className="mt-1">
+                    <ProgressLogFreshnessChip latestEntry={c.latestEntry ?? null} />
+                  </div>
+                </td>
+
+                {/* Accounts — collapsed to a platform-icon + count summary;
+                    click reveals each connected platform's full name. Unlike
+                    the community roster cards, this leaderboard only ever
+                    carries the AGGREGATE distinct-platform set (GET
+                    /api/brand/creators dedupes per-platform, no per-account
+                    handles) — there is no chip wall to hide here, so
+                    expanding surfaces the fullest detail this data supports. */}
+                <td className="px-4 py-3 text-sm text-themed-muted">
+                  {c.platforms.length > 0 ? (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAccounts((cur) => {
+                            const next = new Set(cur);
+                            if (next.has(c.id)) next.delete(c.id);
+                            else next.add(c.id);
+                            return next;
+                          })
+                        }
+                        aria-expanded={expandedAccounts.has(c.id)}
+                        aria-label={`${
+                          expandedAccounts.has(c.id) ? "Hide" : "Show"
+                        } connected platforms for ${c.name ?? c.email}`}
+                        className="inline-flex items-center gap-1.5 tabular-nums transition hover:text-themed"
+                      >
+                        <Users className="h-3.5 w-3.5 text-themed-dim shrink-0" />
+                        {c.connectedAccountCount}
+                        <span className="inline-flex items-center gap-1">
+                          {c.platforms.map((p) => (
+                            <PlatformGlyph
+                              key={p}
+                              platform={p as MarketplacePlatform}
+                              className="h-3 w-3"
+                            />
+                          ))}
+                        </span>
+                        <ChevronDown
+                          className={`h-3 w-3 shrink-0 transition-transform ${
+                            expandedAccounts.has(c.id) ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      {expandedAccounts.has(c.id) && (
+                        <p className="mt-1 text-xs text-themed-dim">
+                          {c.platforms.map(platformLabel).join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
+                      <Users className="h-3.5 w-3.5 text-themed-dim" />
+                      {c.connectedAccountCount}
+                    </span>
+                  )}
                 </td>
 
                 {/* Videos */}
@@ -495,7 +617,7 @@ export function BrandCreatorsLeaderboard({
                 {/* Actions — View-as (read-only impersonation, unchanged) plus,
                     for owners/managers when NOT impersonating, a destructive
                     Remove that opens the page's confirm dialog. */}
-                <td className="px-4 py-3 text-right">
+                <td className="whitespace-nowrap px-4 py-3 text-right">
                   {/* Actions live "outside" the row-navigation: a click here
                       must run the button, never open the detail page. */}
                   <div

@@ -12,7 +12,13 @@
  * revert back to `text-white` is caught immediately.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  waitFor,
+  fireEvent,
+} from "@testing-library/react";
 import CourseBuilderPage from "@/app/community/course/page";
 
 afterEach(() => {
@@ -59,5 +65,355 @@ describe("CourseBuilderPage", () => {
     expect(
       await screen.findByText(/No courses yet — create your first one above\./),
     ).toBeTruthy();
+  });
+});
+
+/**
+ * Regression coverage — owner report 2026-07-17: "For the course modules on
+ * the brand and community side, I should be able to rename the modules but
+ * now I'm not able to." Root cause: ModuleBlock never shipped a rename
+ * affordance (only LessonRow got inline editing in #464) — `mod.title`
+ * rendered as a static, unclickable heading. This pins the new "Edit
+ * section" affordance this round adds. Brand reuses this exact page
+ * (app/brand/course/page.tsx re-exports it), so this single suite covers
+ * both sides.
+ */
+describe("CourseBuilderPage — module (section) rename", () => {
+  function course(moduleTitle = "Getting Started") {
+    return {
+      id: "course-1",
+      title: "Onboarding",
+      summary: null,
+      published: false,
+      modules: [
+        {
+          id: "mod-1",
+          title: moduleTitle,
+          summary: null,
+          sortOrder: 0,
+          lessons: [],
+        },
+      ],
+    };
+  }
+
+  it('clicking a module title reveals an inline editor; Save PATCHes the new title and reloads', async () => {
+    let currentTitle = "Getting Started";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/community/courses" && method === "GET") {
+        return {
+          ok: true,
+          json: async () => ({ courses: [course(currentTitle)] }),
+        } as Response;
+      }
+      if (url === "/api/community/courses/modules/mod-1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body));
+        expect(body).toEqual({ title: "Deep Dive" });
+        currentTitle = body.title;
+        return {
+          ok: true,
+          json: async () => ({ module: { id: "mod-1", title: currentTitle } }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+
+    const editTrigger = await screen.findByTitle("Edit section");
+    fireEvent.click(editTrigger);
+
+    const input = await screen.findByPlaceholderText("Section title");
+    fireEvent.change(input, { target: { value: "Deep Dive" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, i]) =>
+            String(u) === "/api/community/courses/modules/mod-1" &&
+            (i as RequestInit | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+
+    // Reloads (a second GET) so the renamed title actually reaches the page.
+    expect(await screen.findByText("Deep Dive")).toBeTruthy();
+  });
+
+  it("Escape cancels without PATCHing, and clearing the field to empty falls back to the prior title (never PATCHes an empty string)", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/community/courses" && method === "GET") {
+        return { ok: true, json: async () => ({ courses: [course()] }) } as Response;
+      }
+      if (url === "/api/community/courses/modules/mod-1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body));
+        // Only reached by the Save-with-empty-field path below; must never
+        // carry an empty title (the client falls back to the prior title).
+        expect(body.title).toBe("Getting Started");
+        return {
+          ok: true,
+          json: async () => ({ module: { id: "mod-1", title: body.title } }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+
+    // Escape: no PATCH at all, reverts to view mode with the original title.
+    fireEvent.click(await screen.findByTitle("Edit section"));
+    let input = await screen.findByPlaceholderText("Section title");
+    fireEvent.change(input, { target: { value: "Abandoned Edit" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByPlaceholderText("Section title")).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "PATCH"),
+    ).toBe(false);
+    expect(screen.getByText("Getting Started")).toBeTruthy();
+
+    // Clear-and-Save: client-side fallback keeps the PATCH title non-empty.
+    fireEvent.click(screen.getByTitle("Edit section"));
+    input = await screen.findByPlaceholderText("Section title");
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "PATCH"),
+      ).toBe(true),
+    );
+  });
+});
+
+/**
+ * Owner 2026-07-24: "For the course each lesson should allow you to have
+ * multiple types of learning whether that's video, PDF, or text. It could be
+ * all three... It shouldn't be switching between one of the three."
+ *
+ * This replaces the old mutually-exclusive VIDEO/PDF/Text segmented control
+ * (LESSON_TYPES + setType()) with three independent slots, each fillable,
+ * replaceable, and removable on its own. The server projects presence as
+ * hasVideo/hasPdf/hasText + isEmpty (`contentType` is gone from the wire).
+ */
+describe("CourseBuilderPage — lesson content slots (multi-format, no segmented control)", () => {
+  function lesson(over: Record<string, unknown> = {}) {
+    return {
+      id: "lesson-1",
+      title: "Ripple Setup Guide",
+      description: null,
+      videoPath: null,
+      pdfPath: null,
+      textContent: null,
+      durationSec: null,
+      resources: null,
+      sortOrder: 0,
+      hasVideo: false,
+      hasPdf: false,
+      hasText: false,
+      isEmpty: true,
+      ...over,
+    };
+  }
+  function course(lessons: ReturnType<typeof lesson>[]) {
+    return {
+      id: "course-1",
+      title: "Onboarding",
+      summary: null,
+      published: false,
+      modules: [
+        { id: "mod-1", title: "Getting Started", summary: null, sortOrder: 0, lessons },
+      ],
+    };
+  }
+
+  it("renders three independent slots (no VIDEO/PDF/Text switch) and a Needs-content badge for an empty lesson", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          ({ ok: true, json: async () => ({ courses: [course([lesson()])] }) }) as Response,
+      ),
+    );
+
+    render(<CourseBuilderPage />);
+
+    expect(await screen.findByText("No video")).toBeTruthy();
+    expect(screen.getByText("No PDF")).toBeTruthy();
+    expect(screen.getByText("No text")).toBeTruthy();
+    expect(screen.getByText("Needs content")).toBeTruthy();
+    // The old segmented control's standalone type buttons are gone.
+    expect(screen.queryByRole("button", { name: "Video" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Text" })).toBeNull();
+  });
+
+  it("shows all three content indicators together for a lesson with video + PDF + text (headline requirement)", async () => {
+    const full = lesson({
+      videoPath: "v.mp4",
+      pdfPath: "n.pdf",
+      textContent: "words",
+      hasVideo: true,
+      hasPdf: true,
+      hasText: true,
+      isEmpty: false,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ courses: [course([full])] }) }) as Response),
+    );
+
+    render(<CourseBuilderPage />);
+
+    expect(await screen.findByText("Video ✓")).toBeTruthy();
+    expect(screen.getByText("PDF ✓")).toBeTruthy();
+    expect(screen.getByText("Text ✓")).toBeTruthy();
+    expect(screen.queryByText("Needs content")).toBeNull();
+  });
+
+  it("removing a lesson's only format surfaces the server's lesson_would_be_empty error INLINE, never via alert()", async () => {
+    const pdfOnly = lesson({ pdfPath: "n.pdf", hasPdf: true, isEmpty: false });
+    const alertSpy = vi.fn();
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    vi.stubGlobal("alert", alertSpy);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/community/courses" && method === "GET") {
+        return { ok: true, json: async () => ({ courses: [course([pdfOnly])] }) } as Response;
+      }
+      if (url === "/api/community/courses/lessons/lesson-1" && method === "PATCH") {
+        return {
+          ok: false,
+          json: async () => ({
+            error:
+              "A lesson must keep at least one of video, PDF or text. Add another format before removing this one.",
+            code: "lesson_would_be_empty",
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+
+    const removeBtn = await screen.findByRole("button", { name: "Remove PDF" });
+    fireEvent.click(removeBtn);
+
+    expect(
+      await screen.findByText(/must keep at least one of video, PDF or text/),
+    ).toBeTruthy();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("save() always sends textContent — the old contentType===\"TEXT\" conditional is gone", async () => {
+    const l = lesson({ textContent: "old text", hasText: true, isEmpty: false });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/community/courses" && method === "GET") {
+        return { ok: true, json: async () => ({ courses: [course([l])] }) } as Response;
+      }
+      if (url === "/api/community/courses/lessons/lesson-1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body));
+        expect(body).toHaveProperty("textContent");
+        expect(body.textContent).toBe("new text");
+        return { ok: true, json: async () => ({ lesson: { ...l, textContent: "new text" } }) } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const textarea = await screen.findByPlaceholderText(
+      "Written lesson content (shown to members alongside any video/PDF)…",
+    );
+    fireEvent.change(textarea, { target: { value: "new text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, i]) =>
+            String(u) === "/api/community/courses/lessons/lesson-1" &&
+            (i as RequestInit | undefined)?.method === "PATCH",
+        ),
+      ).toBe(true),
+    );
+  });
+
+  /**
+   * Visual-verifier nit (round 2): opening the pencil used to swap the whole
+   * row for a title/description/text form ONLY — the video/PDF/text slot
+   * pills vanished entirely, so a leader editing a lesson couldn't see (or
+   * touch) its video/PDF, and an empty lesson lost its "Needs content" cue
+   * until they hit Cancel. The pill row (and the badge) must now survive
+   * entering edit mode.
+   */
+  it("keeps the content-slot pills AND the Needs-content badge visible while editing (does not blind the leader to what the lesson contains)", async () => {
+    const l = lesson({ pdfPath: "n.pdf", hasPdf: true, isEmpty: false });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ courses: [course([l])] }) }) as Response),
+    );
+
+    render(<CourseBuilderPage />);
+
+    fireEvent.click(await screen.findByTitle("Edit lesson"));
+
+    // Still editing (title is now an input, not the read-only button)…
+    expect(await screen.findByPlaceholderText("Lesson title")).toBeTruthy();
+    // …but the pills are still right there.
+    expect(screen.getByText("PDF ✓")).toBeTruthy();
+    expect(screen.getByText("No video")).toBeTruthy();
+    expect(screen.getByText("No text")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove PDF" })).toBeTruthy();
+  });
+
+  it("keeps the Needs-content badge visible for an empty lesson while editing", async () => {
+    const empty = lesson();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => ({ ok: true, json: async () => ({ courses: [course([empty])] }) }) as Response,
+      ),
+    );
+
+    render(<CourseBuilderPage />);
+
+    fireEvent.click(await screen.findByTitle("Edit lesson"));
+
+    expect(await screen.findByPlaceholderText("Lesson title")).toBeTruthy();
+    expect(screen.getByText("Needs content")).toBeTruthy();
+  });
+
+  /**
+   * Visual-verifier nit (round 2): at narrow widths the lesson title used to
+   * truncate down to a handful of characters ("Pick your ni…") because it sat
+   * in a single fixed row alongside the badge and two 44px action buttons. The
+   * title button no longer truncates — it wraps instead.
+   */
+  it("does not truncate the lesson title (wraps instead, so it reads fully at narrow widths)", async () => {
+    const l = lesson({
+      title: "A genuinely long lesson title that would previously be crushed down to a few characters",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ courses: [course([l])] }) }) as Response),
+    );
+
+    render(<CourseBuilderPage />);
+
+    const titleButton = await screen.findByTitle("Edit lesson");
+    expect(titleButton.className).not.toContain("truncate");
+    expect(titleButton.className).toContain("break-words");
+    expect(titleButton.textContent).toBe(l.title);
   });
 });

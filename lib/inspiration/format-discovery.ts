@@ -30,6 +30,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { meterUsage } from "@/lib/usage/meter";
+import { systemAttributionKey } from "@/lib/usage/attribution";
 import { EMBEDDING_DIMENSIONS } from "./openai";
 import {
   pickExperimentalNiches,
@@ -39,7 +41,7 @@ import {
   embedFormatDescriptionIdentity,
   toVectorLiteral,
 } from "./format-description-embedding";
-import { mirrorThumbnailToStorage } from "./thumbnail-mirror";
+import { mirrorThumbnails, thumbnailMirrorFields } from "./thumbnail-mirror";
 
 // ─── Public shapes ──────────────────────────────────────────────────────────
 
@@ -794,6 +796,46 @@ async function judgeStructuralDuplicateWithExistingFormats(
 const LLM_MODEL = "gpt-4o-mini";
 const LLM_BASE = "https://api.openai.com/v1";
 
+/**
+ * Book a completed OpenAI chat call to the cost dashboard. Background format
+ * discovery has no single attributable user → system:* attribution. Awaited,
+ * fail-open (meterUsage never throws). Prefer the provider's real token counts;
+ * fall back to a ~4-chars/token estimate (input only) flagged estimatedQty so
+ * the UI labels it "Metered est." rather than exact.
+ */
+async function meterFormatDiscoveryChat(
+  reason: string,
+  occurredAt: Date,
+  prompt: string,
+  usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
+): Promise<void> {
+  const attributionKey = systemAttributionKey(reason);
+  const promptTokens = usage?.prompt_tokens;
+  const completionTokens = usage?.completion_tokens;
+  await meterUsage({
+    attributionKey,
+    occurredAt,
+    provider: "openai",
+    operation: "chat",
+    model: LLM_MODEL,
+    unit: "input_token",
+    quantity: promptTokens ?? Math.ceil(prompt.length / 4),
+    estimatedQty: promptTokens === undefined,
+  });
+  if (completionTokens !== undefined) {
+    await meterUsage({
+      attributionKey,
+      occurredAt,
+      provider: "openai",
+      operation: "chat",
+      model: LLM_MODEL,
+      unit: "output_token",
+      quantity: completionTokens,
+      estimatedQty: false,
+    });
+  }
+}
+
 const llmOutputSchema = z.object({
   name: z.string().trim().min(1).max(30),
   description: z.string().trim().min(1).max(200),
@@ -821,6 +863,9 @@ export async function nameFormatViaLLM(
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      // Capture BEFORE the provider call so a request straddling a month
+      // boundary books to the month the work started in (meter.ts contract).
+      const occurredAt = new Date();
       const res = await fetch(`${LLM_BASE}/chat/completions`, {
         method: "POST",
         headers: {
@@ -846,7 +891,16 @@ export async function nameFormatViaLLM(
 
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
+      // Cost-dashboard metering — background format discovery has no single
+      // attributable user, so system:* (design contract). gpt-4o-mini chat is
+      // already in RATE_TABLE. Metered right after a successful HTTP 2xx (the
+      // provider was charged regardless of whether the content parses below).
+      // Awaited, fail-open. Real token counts preferred; ~4-chars/token estimate
+      // fallback flagged estimatedQty so the UI never shows it as exact.
+      await meterFormatDiscoveryChat("format-discovery-naming", occurredAt, prompt, json.usage);
+
       const content = json.choices?.[0]?.message?.content;
       if (!content) continue;
 
@@ -899,6 +953,8 @@ async function judgeStructuralDuplicateViaLLM(
   const prompt = buildStructuralDedupJudgePrompt(candidate, existing);
 
   try {
+    // occurredAt BEFORE the provider call (meter.ts month-boundary contract).
+    const occurredAt = new Date();
     const res = await fetch(`${LLM_BASE}/chat/completions`, {
       method: "POST",
       headers: {
@@ -924,7 +980,12 @@ async function judgeStructuralDuplicateViaLLM(
 
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+    // Meter this second gpt-4o-mini chokepoint too (same provider charge, same
+    // system attribution — a distinct reason so the two are distinguishable).
+    await meterFormatDiscoveryChat("format-discovery-dedup-judge", occurredAt, prompt, json.usage);
+
     const content = json.choices?.[0]?.message?.content;
     if (!content) return null;
 
@@ -1124,14 +1185,17 @@ export async function publishFormatCandidate(
   // Key is derived from the clusterHash + sortOrder so it is stable and
   // collision-free even though the rows don't have ids yet (they're inserted
   // via createMany). A re-publish of the same cluster reuses the same keys.
-  const mirroredThumbnails = await Promise.all(
-    exampleData.map((d) =>
-      mirrorThumbnailToStorage(`auto-${clusterHash}-${d.sortOrder}`, d.thumbnailUrl),
-    ),
+  // Switched from an unbounded `Promise.all(map(mirrorThumbnailToStorage))` to
+  // the shared bounded-concurrency batch helper: same best-effort semantics,
+  // but a large cluster no longer blasts N parallel CDN downloads, and the
+  // helper's isDurableThumbnailUrl short-circuit means a source row that was
+  // already mirrored at its own ingest costs ZERO network calls here.
+  const mirroredThumbnails = await mirrorThumbnails(
+    exampleData.map((d) => ({
+      key: `auto-${clusterHash}-${d.sortOrder}`,
+      url: d.thumbnailUrl,
+    })),
   );
-  exampleData.forEach((d, i) => {
-    d.thumbnailUrl = mirroredThumbnails[i];
-  });
   const centroidLiteral = toVectorLiteral(candidate.centroid);
   let descriptionEmbeddingLiteral: string | null = null;
   try {
@@ -1155,6 +1219,11 @@ export async function publishFormatCandidate(
           isPublished: true,
           autoGenerated: true,
           discoveredAt: new Date(),
+          // Seeded equal to discoveredAt, then re-stamped independently every
+          // time this cluster re-surfaces (worker/format-discover.ts's
+          // clusterHash branch). discoveredAt stays immutable provenance;
+          // lastTrendingAt is what the public Week/Month filter reads.
+          lastTrendingAt: new Date(),
           clusterMemberCount: candidate.videoRefs.length,
           clusterHash,
         },
@@ -1185,13 +1254,13 @@ export async function publishFormatCandidate(
       // start (no need to re-fetch).
       if (exampleData.length > 0) {
         await tx.trendingFormatExampleVideo.createMany({
-          data: exampleData.map((d) => ({
+          data: exampleData.map((d, i) => ({
             formatId: format.id,
             platform: d.platform,
             postUrl: d.postUrl,
             platformVideoId: d.platformVideoId,
             caption: d.caption,
-            thumbnailUrl: d.thumbnailUrl,
+            ...thumbnailMirrorFields(mirroredThumbnails[i]),
             viewCount: d.viewCount,
             likeCount: d.likeCount,
             commentCount: d.commentCount,

@@ -19,7 +19,7 @@
  * authorization. The cycle debit happens later, server-side, on cycle close.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -48,8 +48,12 @@ function formatMoney(cents: number, currency: string): string {
 }
 
 // ─── Types (mirror GET /api/stripe/connect/funding-source) ───────────────────
+//
+// `FundingStatus`, `FundingSourceResponse`, and `presentationFor` are exported
+// so PaymentIntegrationsCard's Stripe row can derive its badge from the SAME
+// status source and mapping this card uses — never a second, drifting copy.
 
-type FundingStatus =
+export type FundingStatus =
   | "NOT_STARTED"
   | "PENDING"
   | "VERIFYING"
@@ -57,7 +61,7 @@ type FundingStatus =
   | "FAILED"
   | "DISABLED";
 
-interface FundingSourceResponse {
+export interface FundingSourceResponse {
   status: FundingStatus;
   bankLast4: string | null;
   accountHolderType: string | null;
@@ -76,13 +80,13 @@ interface BalanceResponse {
   available: boolean;
 }
 
-interface StatusPresentation {
+export interface StatusPresentation {
   label: string;
   variant: BadgeProps["variant"];
   Icon: typeof CheckCircle2;
 }
 
-function presentationFor(status: FundingStatus): StatusPresentation {
+export function presentationFor(status: FundingStatus): StatusPresentation {
   switch (status) {
     case "ACTIVE":
       return { label: "Active", variant: "success", Icon: CheckCircle2 };
@@ -120,6 +124,12 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
   const [available, setAvailable] = useState<boolean | null>(null);
   const [source, setSource] = useState<FundingSourceResponse | null>(null);
   const [mandateAccepted, setMandateAccepted] = useState(false);
+  // Seeding bookkeeping for mandateAccepted: track the last server value we
+  // synced from (so a rerender with the SAME payload never re-fires the sync)
+  // and whether the brand has manually toggled the checkbox since the last
+  // sync (so we never fight a deliberate uncheck by re-checking it).
+  const lastSyncedMandateAcceptedAtRef = useRef<string | null>(null);
+  const mandateUserInteractedRef = useRef(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
@@ -184,6 +194,26 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
   useEffect(() => {
     void fetchStatus();
   }, [fetchStatus]);
+
+  // Seed/sync the consent checkbox from the server's mandateAcceptedAt so a
+  // brand who already authorized ACH doesn't see it unchecked on load. Keyed
+  // on the raw timestamp value (not the `source` object identity, which
+  // changes on every fetch) so it only reacts to an actual payload change —
+  // never on a plain rerender. A newly-set value always wins (fresh consent
+  // event). A cleared value only unchecks the box if the brand hasn't
+  // manually touched the checkbox since the last sync, so a deliberate
+  // uncheck is never fought back to checked.
+  const mandateAcceptedAt = source?.mandateAcceptedAt ?? null;
+  useEffect(() => {
+    if (mandateAcceptedAt === lastSyncedMandateAcceptedAtRef.current) return;
+    lastSyncedMandateAcceptedAtRef.current = mandateAcceptedAt;
+    if (mandateAcceptedAt) {
+      setMandateAccepted(true);
+      mandateUserInteractedRef.current = false;
+    } else if (!mandateUserInteractedRef.current) {
+      setMandateAccepted(false);
+    }
+  }, [mandateAcceptedAt]);
 
   // First time an ACTIVE source has no cached balance (e.g. just reconnected),
   // fetch it once. State transitions stop this from re-firing.
@@ -477,7 +507,10 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
             <input
               type="checkbox"
               checked={mandateAccepted}
-              onChange={(e) => setMandateAccepted(e.target.checked)}
+              onChange={(e) => {
+                mandateUserInteractedRef.current = true;
+                setMandateAccepted(e.target.checked);
+              }}
               aria-label="Authorize ACH debits"
               className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-emerald-500"
             />

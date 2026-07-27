@@ -41,6 +41,10 @@ const BRAND_PROFILE = {
   showNotificationBell: true,
   roadmapEnabled: true,
   alertsEnabled: true,
+  showMemberDashboardRoadmap: true,
+  showMemberDashboardTodos: true,
+  hiddenNavItems: [] as string[],
+  showMemberCommunityAnalytics: true,
 };
 
 function patchReq(body: unknown): NextRequest {
@@ -275,6 +279,103 @@ describe("PATCH /api/brand/settings — Features master toggles (roadmapEnabled 
   });
 });
 
+describe("PATCH /api/brand/settings — member-dashboard visibility toggles (2026-07-17)", () => {
+  it("owner can disable showMemberDashboardRoadmap — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showMemberDashboardRoadmap: false,
+    });
+    const res = await PATCH(patchReq({ showMemberDashboardRoadmap: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ showMemberDashboardRoadmap: false }),
+      }),
+    );
+    expect((await res.json()).showMemberDashboardRoadmap).toBe(false);
+  });
+
+  it("owner can disable showMemberDashboardTodos independently of showMemberDashboardRoadmap", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showMemberDashboardTodos: false,
+    });
+    const res = await PATCH(patchReq({ showMemberDashboardTodos: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ showMemberDashboardTodos: false }),
+      }),
+    );
+  });
+
+  it("a team MANAGER cannot flip either dashboard-visibility toggle — 403, owner-only (same guard as Features)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ showMemberDashboardRoadmap: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean value for showMemberDashboardTodos (400, nothing written)", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ showMemberDashboardTodos: "off" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects both member-dashboard visibility fields", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          showMemberDashboardRoadmap: true,
+          showMemberDashboardTodos: true,
+        }),
+      }),
+    );
+  });
+
+  it("owner can disable showMemberCommunityAnalytics — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      showMemberCommunityAnalytics: false,
+    });
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: false }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ showMemberCommunityAnalytics: false }),
+      }),
+    );
+    expect((await res.json()).showMemberCommunityAnalytics).toBe(false);
+  });
+
+  it("a team MANAGER cannot flip showMemberCommunityAnalytics — 403 (whole route is owner-only)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ showMemberCommunityAnalytics: false }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET selects the showMemberCommunityAnalytics field", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          showMemberCommunityAnalytics: true,
+        }),
+      }),
+    );
+  });
+});
+
 describe("PATCH /api/brand/settings — OWNER-ONLY (brand identity)", () => {
   it("the owner can update brand identity fields", async () => {
     seedOwner();
@@ -344,5 +445,66 @@ describe("PATCH /api/brand/settings — opportunitiesEnabled is COMMUNITY-only a
       select: Record<string, unknown>;
     };
     expect(selectArg.select).not.toHaveProperty("opportunitiesEnabled");
+  });
+});
+
+describe("PATCH /api/brand/settings — hiddenNavItems (Settings → Sidebar Items, leader-UX item 3)", () => {
+  it("GET selects the hiddenNavItems field", async () => {
+    seedOwner();
+    await GET();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ hiddenNavItems: true }),
+      }),
+    );
+  });
+
+  it("the owner can persist a hiddenNavItems array — persisted and returned", async () => {
+    seedOwner();
+    mocks.prisma.user.update.mockResolvedValue({
+      ...BRAND_PROFILE,
+      hiddenNavItems: ["course", "vas"],
+    });
+    const res = await PATCH(patchReq({ hiddenNavItems: ["course", "vas"] }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: expect.objectContaining({ hiddenNavItems: ["course", "vas"] }),
+      }),
+    );
+    expect((await res.json()).hiddenNavItems).toEqual(["course", "vas"]);
+  });
+
+  it("the owner can clear hiddenNavItems back to an empty array", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ hiddenNavItems: [] }));
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ hiddenNavItems: [] }),
+      }),
+    );
+  });
+
+  it("a team MANAGER cannot flip hiddenNavItems either — 403, owner-only (same guard as the rest of the route)", async () => {
+    seedManager();
+    const res = await PATCH(patchReq({ hiddenNavItems: ["team"] }));
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-array value for hiddenNavItems", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ hiddenNavItems: "course" }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a hiddenNavItems array containing a non-string element", async () => {
+    seedOwner();
+    const res = await PATCH(patchReq({ hiddenNavItems: ["course", 42] }));
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.user.update).not.toHaveBeenCalled();
   });
 });

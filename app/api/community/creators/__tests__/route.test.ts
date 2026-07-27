@@ -36,6 +36,7 @@ const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   portfolio: { findMany: vi.fn() },
+  progressLogEntry: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -70,7 +71,16 @@ function roster(...creatorIds: string[]) {
   });
 }
 
-let portfolioRows: { creatorId: string; portfolioUrl: string | null }[] = [];
+let portfolioRows: {
+  creatorId: string;
+  portfolioUrl: string | null;
+  status?: { id: string; label: string; color: string } | null;
+  trackerLight?: string | null;
+  trackerStartDate?: Date | null;
+  trackerMilestone?: string | null;
+  trackerNotes?: string | null;
+  trackerPhase?: { id: string; label: string; sortOrder: number } | null;
+}[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -82,6 +92,7 @@ beforeEach(() => {
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
   mockPrisma.portfolio.findMany.mockResolvedValue([]);
+  mockPrisma.progressLogEntry.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/community/creators · auth / tenancy", () => {
@@ -321,6 +332,122 @@ describe("GET /api/community/creators · card fields", () => {
     // Only live accounts are queried.
     const caCall = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
     expect(caCall.where.disconnectedAt).toBeNull();
+  });
+
+  it("threads the membership's org-assigned status into the card row", async () => {
+    portfolioRows = [
+      {
+        creatorId: "creator-a",
+        portfolioUrl: null,
+        status: { id: "s1", label: "Onboarding", color: "#112233" },
+      },
+    ];
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(alice.status).toEqual({
+      id: "s1",
+      label: "Onboarding",
+      color: "#112233",
+    });
+    // No assignment → null (and legacy rows without the relation stay null).
+    expect(bob.status).toBeNull();
+
+    // The status comes from the SAME membership read as portfolioUrl (no N+1):
+    // the non-take membership query selects the status relation.
+    const portfolioCall = mockPrisma.brandMembership.findMany.mock.calls.find(
+      (c) => !c[0]?.take,
+    );
+    expect(portfolioCall![0].select.status).toEqual({
+      select: { id: true, label: true, color: true },
+    });
+  });
+
+  it("threads the membership's progress-tracker fields into the card row", async () => {
+    portfolioRows = [
+      {
+        creatorId: "creator-a",
+        portfolioUrl: null,
+        trackerLight: "RED",
+        trackerStartDate: new Date("2026-07-01T00:00:00.000Z"),
+        trackerMilestone: "Post first video",
+        trackerNotes: "Blocked on account connect",
+        trackerPhase: { id: "p1", label: "Onboarding", sortOrder: 0 },
+      },
+    ];
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(alice.tracker).toEqual({
+      light: "RED",
+      startDate: "2026-07-01T00:00:00.000Z",
+      milestone: "Post first video",
+      notes: "Blocked on account connect",
+      phase: { id: "p1", label: "Onboarding", sortOrder: 0 },
+    });
+    // A member with no tracker data → an all-null tracker payload.
+    expect(bob.tracker).toEqual({
+      light: null,
+      startDate: null,
+      milestone: null,
+      notes: null,
+      phase: null,
+    });
+
+    // The tracker fields ride the SAME membership read as portfolioUrl (no N+1):
+    // the non-take membership query selects the phase relation + tracker columns.
+    const portfolioCall = mockPrisma.brandMembership.findMany.mock.calls.find(
+      (c) => !c[0]?.take,
+    );
+    expect(portfolioCall![0].select.trackerPhase).toEqual({
+      select: { id: true, label: true, sortOrder: true },
+    });
+    expect(portfolioCall![0].select.trackerLight).toBe(true);
+  });
+
+  it("threads the member's latest progress-log entry into the card row (null when none, truncated preview otherwise)", async () => {
+    mockPrisma.progressLogEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        authorRole: "LEADER",
+        entryDate: new Date("2026-07-22T00:00:00.000Z"),
+        body: "Checked in with Alice — on track",
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    const alice = body.creators.find((c: any) => c.creatorId === "creator-a");
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(alice.latestEntry).toEqual({
+      authorRole: "LEADER",
+      entryDate: "2026-07-22T00:00:00.000Z",
+      bodyPreview: "Checked in with Alice — on track",
+    });
+    expect(bob.latestEntry).toBeNull();
+
+    const call = mockPrisma.progressLogEntry.findMany.mock.calls[0][0];
+    expect(call.where).toEqual({
+      brandId: "community-A",
+      creatorId: { in: ["creator-a", "creator-b"] },
+    });
+    expect(call.distinct).toEqual(["creatorId"]);
+  });
+
+  it("never leaks another creator's latest entry onto the wrong row", async () => {
+    mockPrisma.progressLogEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        authorRole: "MEMBER",
+        entryDate: new Date("2026-07-22T00:00:00.000Z"),
+        body: "Alice's own update",
+      },
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    const bob = body.creators.find((c: any) => c.creatorId === "creator-b");
+    expect(bob.latestEntry).toBeNull();
   });
 });
 

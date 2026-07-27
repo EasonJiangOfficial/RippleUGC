@@ -295,6 +295,25 @@ describe("CommunityDashboardPage — Members section removal", () => {
     expect(
       screen.getByTestId("alert-strip").getAttribute("data-variant"),
     ).toBe("community");
+
+    // Top Videos + Latest Posts render as TWO SMALLER BLOCKS side by side
+    // (owner 2026-07-17: "just like how it is on the brand side") — same
+    // parent grid, lg:grid-cols-2, not two stacked full-width sections.
+    const topVideosEl = screen.getByTestId("top-videos");
+    const latestPostsEl = screen.getByTestId("latest-posts");
+    expect(topVideosEl.parentElement).toBe(latestPostsEl.parentElement);
+    expect(topVideosEl.parentElement?.className).toContain("lg:grid-cols-2");
+
+    // BOTH cards get a thumbnail self-heal rung (brand-dashboard parity):
+    // rows with no stored thumbnail recover through /api/thumbnail, whose
+    // org-scope guard admits the community leader for any member's post.
+    for (const props of [topVideosProps.current, latestPostsProps.current]) {
+      const heal = props?.thumbnailHealUrl as (id: string) => string;
+      expect(heal).toBeTypeOf("function");
+      expect(heal("row 1")).toBe(
+        "/api/thumbnail?id=row%201&type=PLATFORM_POST",
+      );
+    }
   });
 
   it("hands the leader payload's per-member earnings through to the leaderboard entries", async () => {

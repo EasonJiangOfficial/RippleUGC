@@ -102,6 +102,10 @@ export default function EnableCreatorPage() {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
+  // Set when the endpoint role-gate rejects the enable (403): only workspace
+  // managers/owners may create a creator account. We render a distinct blocked
+  // panel instead of a transient error banner (owner directive).
+  const [denied, setDenied] = useState(false);
 
   // Unauthenticated → route through the NORMAL login machinery, preserving this
   // step as the post-login destination. This is the security rail's front door:
@@ -120,7 +124,13 @@ export default function EnableCreatorPage() {
     setError("");
     const result = await toggleCreatorAccount(true, update);
     if (!result.ok) {
-      setError(result.error);
+      // 403 = the role gate rejected this account (not a manager/owner). Show
+      // the dedicated blocked state; other failures fall back to the error banner.
+      if (result.status === 403) {
+        setDenied(true);
+      } else {
+        setError(result.error);
+      }
       setWorking(false);
       return;
     }
@@ -153,12 +163,16 @@ export default function EnableCreatorPage() {
           <Clapperboard size={20} className="text-blue-400" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
-          {view === "enable" ? "Enable your creator account" : "Creator account"}
+          {denied
+            ? "Ask a manager or owner"
+            : view === "enable"
+              ? "Enable your creator account"
+              : "Creator account"}
         </h1>
       </div>
 
       <AuthCard>
-        {error && (
+        {error && !denied && (
           <div
             role="alert"
             className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
@@ -168,7 +182,28 @@ export default function EnableCreatorPage() {
           </div>
         )}
 
-        {view === "enable" && (
+        {denied && (
+          <div className="space-y-4" data-testid="enable-creator-denied">
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-sm text-amber-500 dark:text-amber-400"
+            >
+              <AlertCircle size={16} className="mt-0.5 shrink-0" />
+              <p>
+                Only workspace managers and owners can add a creator account. Ask
+                a manager or owner on your team to enable it for you.
+              </p>
+            </div>
+            <Link
+              href="/"
+              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+            >
+              Back to your workspace
+            </Link>
+          </div>
+        )}
+
+        {!denied && view === "enable" && (
           <div className="space-y-4">
             <p className="text-sm text-themed-muted">
               You&apos;re signed in. Add a creator account to this same login so

@@ -19,7 +19,6 @@ import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { type IgTrialReelType } from "@/lib/providers/types";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import {
-  getPostForMePublishStatus,
   PfmPublishPendingError,
   isTikTokRateCapError,
   findExistingPfmPostByExternalId,
@@ -33,6 +32,14 @@ import {
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
+import {
+  recoverStuckPublishingTarget,
+  recoverStuckPublishingTargetsWithoutProviderId,
+} from "@/lib/posting/publish-recovery";
+// Review-link auto-mint. A PURE lib module (prisma + sibling review-link files
+// only) — the same shape as `lib/drive/slot-fill.ts`, which this worker already
+// imports. The worker imports lib; lib never imports worker.
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 
 /**
  * Batched cross-post (PR2). ON by default: a batch-eligible post (all
@@ -100,7 +107,13 @@ import { isVideoFile } from "@/lib/drive/video-file";
 import {
   getValidDriveAccessToken,
   ensureDriveTokenFresh,
+  isDriveTokenAuthError,
+  describeDriveTokenAuthFailure,
 } from "@/lib/drive/access-token";
+import {
+  oauthConfigGaps,
+  formatOAuthConfigGap,
+} from "@/lib/worker/oauth-config-check";
 import {
   ensureInstagramCompatible,
   assertDecodableVideo,
@@ -138,13 +151,11 @@ import {
   type StripeConnectPayoutJobData,
 } from "@/lib/queue";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
+import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
-  runWiseBatchPayout,
-  runWiseBatchTracking,
-  runWiseConfirmedReversalBackstop,
-  runWiseBatchStrandObserver,
-  runWiseBatchSentNoIdSweep,
-} from "@/lib/payout/wise-batch";
+  runWiseTrackPayoutsSweeps,
+  runWiseStrandRecoverySweeps,
+} from "@/lib/payout/wise-reconcile";
 import {
   recoverOverdueScheduledPosts,
   reEnqueueScheduledPublish,
@@ -196,7 +207,11 @@ import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
-import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
+import {
+  runAutoRefreshViewsTick,
+  runInspirationRotationTick,
+} from "./refresh-orchestrator-tick";
+import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
 import { evaluateAllVaTrends } from "./va-trend-alerts";
@@ -218,6 +233,7 @@ import {
 } from "@/lib/va/warmup-reminder";
 import { runUltraScriptDrop } from "./ultra-script-drop";
 import { runUltraLateRollover } from "@/lib/ultra/late-rollover";
+import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
 import {
   withWorkerAlerts,
@@ -268,6 +284,33 @@ for (const role of ALL_ROLES) {
   }
 }
 
+// ─── OAuth client-credential startup check ─────────────────────────────────
+// GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET and TIKTOK_CLIENT_KEY /
+// TIKTOK_CLIENT_SECRET are process-global credentials read on EVERY token
+// refresh — Drive's (lib/drive/access-token.ts) and every social account's
+// (lib/token-refresh.ts). Both modules run the same absent/blank preflight at
+// request time (DriveTokenAuthError / TokenRefreshAuthError, CONFIG-class —
+// those are the authoritative, always-correct guards); this just surfaces the
+// SAME misconfiguration earlier, in Railway's boot log, on a service that
+// might run for hours before any token happens to expire.
+//
+// The role→subsystem mapping lives in lib/worker/oauth-config-check.ts so it
+// is unit-testable and so this stays a two-line call site. IMPORTANT: the
+// first version of this check named only Drive ("the drive-watch poll and/or
+// the drive-token-refresh cron"), which told an operator the YouTube refreshes
+// these SAME vars gate were unaffected. That is exactly the kind of confident
+// wrong statement that leaves an integration rotting — the message now
+// enumerates every subsystem the ACTIVE roles actually lose.
+//
+// Deliberately NON-FATAL (no process.exit): unlike an invalid WORKER_ROLES
+// token, a missing OAuth credential is one integration's config, not a
+// repo-wide typo — crashing the whole worker (and with it publish/enrich/every
+// unrelated housekeeping task) would itself be a worse outage than the partial
+// one this exists to make loud instead of silent.
+for (const gap of oauthConfigGaps(roles)) {
+  console.error(formatOAuthConfigGap(gap, roles));
+}
+
 // Side-effect module registrations — formerly static `import "./x"` (which ran
 // unconditionally at module-load). Now role-gated SYNCHRONOUS require() calls,
 // kept in their ORIGINAL order so that when all roles are active the
@@ -290,6 +333,9 @@ if (roles.has("enrich")) require("./format-discover");           // Phase 3 form
 // scrape modules (scrape-creator + transcribe-video) — without this NO process
 // on the railway.toml start command runs the scrape worker.
 if (roles.has("scrape")) require("./scrape");
+// Lazy play-triggered video mirror — an Instagram CDN byte fetch, so it belongs
+// with the other platform-network work rather than on Vercel.
+if (roles.has("scrape")) require("./video-mirror");
 // enrich (kept in original file order):
 if (roles.has("enrich")) require("./inspiration-ask");
 // housekeeping modules:
@@ -1452,6 +1498,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         ) {
           await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
             firstName,
+            userId: post.userId,
           }).catch((e) =>
             console.error("[worker] Failed to enqueue failure email:", e),
           );
@@ -1463,7 +1510,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             post.user.email,
             scheduledPostId,
             targetSummaries,
-            { firstName },
+            { firstName, userId: post.userId },
           ).catch((e) =>
             console.error("[worker] Failed to send success email:", e),
           );
@@ -1564,73 +1611,10 @@ if (worker) {
 // gate above), polls every PUBLISHING target older than 3min that has a
 // providerPostId, and settles it to PUBLISHED / FAILED based on PFM's
 // answer. PFM "still pending" → leave alone, try again next tick.
-async function recoverStuckPublishingTarget(t: {
-  id: string;
-  providerPostId: string;
-  providerAccountId: string | null;
-  scheduledPostId: string;
-  platform: string;
-  username: string;
-}): Promise<"published" | "failed" | "pending" | "error"> {
-  try {
-    // Pass providerAccountId so a BATCHED post (N targets share one
-    // providerPostId) resolves THIS target's result by social_account_id.
-    const result = await getPostForMePublishStatus(
-      t.providerPostId,
-      t.providerAccountId ?? undefined,
-    );
-    if (result.status === "pending") return "pending";
-
-    if (result.status === "published") {
-      // Atomic claim — only flip from PUBLISHING so concurrent recovery
-      // ticks can't both write the same row.
-      const claim = await prisma.postTarget.updateMany({
-        where: { id: t.id, status: "PUBLISHING" },
-        data: {
-          status: "PUBLISHED",
-          platformPostId: result.platformPostId,
-          publishedAt: new Date(),
-        },
-      });
-      if (claim.count === 0) return "error";
-      console.log(
-        `[publish-recovery] ${t.platform} @${t.username} → PUBLISHED via PFM recovery (${result.platformPostId})`,
-      );
-      await prisma.postLog.create({
-        data: {
-          scheduledPostId: t.scheduledPostId,
-          level: "INFO",
-          message: `Recovered stuck ${t.platform} @${t.username} — post is live on platform (${result.platformPostId})`,
-        },
-      });
-      return "published";
-    }
-
-    // status === "failed"
-    const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "PUBLISHING" },
-      data: { status: "FAILED" },
-    });
-    if (claim.count === 0) return "error";
-    console.log(
-      `[publish-recovery] ${t.platform} @${t.username} → FAILED via PFM recovery (${result.error})`,
-    );
-    await prisma.postLog.create({
-      data: {
-        scheduledPostId: t.scheduledPostId,
-        level: "ERROR",
-        message: `Recovered stuck ${t.platform} @${t.username} — PFM reports failure: ${result.error}`,
-      },
-    });
-    return "failed";
-  } catch (err) {
-    console.error(
-      `[publish-recovery] PFM lookup failed for ${t.platform} target ${t.id}:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    return "error";
-  }
-}
+// recoverStuckPublishingTarget moved to lib/posting/publish-recovery.ts (see
+// that module's docblock) so its PFM-settlement + needsReauthAt stamp/clear
+// logic is unit-testable without importing this file's module-level BullMQ
+// Worker/cron side effects. Imported above.
 
 async function recomputeScheduledPostStatusAfterRecovery(
   scheduledPostId: string,
@@ -1681,72 +1665,9 @@ async function recomputeScheduledPostStatusAfterRecovery(
   });
 }
 
-// Minutes a PUBLISHING target may sit with a NULL providerPostId before the
-// recovery cron gives up on it. A null providerPostId means the worker was
-// hard-killed (OOM/SIGKILL) between the PUBLISHING claim commit and PFM
-// returning the social_post_id — nothing was ever confirmed posted, and PFM
-// can't be queried (no id). After this window we revert the target to FAILED
-// so the user can retry. Set well above the publish job's own timeouts so a
-// legitimately in-flight worker (mid-POST) is never clobbered.
-const STUCK_NULL_PROVIDER_RECOVERY_MS = 10 * 60 * 1000;
-
-/**
- * Recover targets stuck in PUBLISHING with a NULL providerPostId. Unlike the
- * providerPostId-present path (which asks PFM the real outcome), these have no
- * id to query: the worker died before recording one, so nothing was confirmed
- * live. The safe, retry-friendly resolution is FAILED. Returns the set of
- * scheduledPostIds touched so the caller can recompute parent post status.
- */
-async function recoverStuckPublishingTargetsWithoutProviderId(): Promise<Set<string>> {
-  const cutoff = new Date(Date.now() - STUCK_NULL_PROVIDER_RECOVERY_MS);
-  const stuck = await prisma.postTarget.findMany({
-    where: {
-      status: "PUBLISHING",
-      providerPostId: null,
-      scheduledPost: {
-        updatedAt: { lt: cutoff, gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-      },
-    },
-    select: {
-      id: true,
-      scheduledPostId: true,
-      connectedAccount: { select: { platform: true, username: true } },
-    },
-    take: 50,
-  });
-
-  const touched = new Set<string>();
-  if (stuck.length === 0) return touched;
-  console.log(
-    `[publish-recovery] scanning ${stuck.length} stuck PUBLISHING target(s) with no providerPostId`,
-  );
-
-  for (const t of stuck) {
-    // Atomic claim — only flip from PUBLISHING *and* still-null providerPostId
-    // so a worker that just recorded an id (and is mid-POST) is never reverted.
-    const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "PUBLISHING", providerPostId: null },
-      data: { status: "FAILED" },
-    });
-    if (claim.count === 0) continue;
-    const platform = t.connectedAccount.platform;
-    const username = t.connectedAccount.username ?? "(unknown)";
-    console.log(
-      `[publish-recovery] ${platform} @${username} → FAILED (stuck PUBLISHING, no providerPostId — worker died before confirming a post)`,
-    );
-    await prisma.postLog
-      .create({
-        data: {
-          scheduledPostId: t.scheduledPostId,
-          level: "ERROR",
-          message: `Recovered stuck ${platform} @${username} — was PUBLISHING with no provider post id (worker likely crashed before posting). Marked FAILED so it can be retried.`,
-        },
-      })
-      .catch(() => {});
-    touched.add(t.scheduledPostId);
-  }
-  return touched;
-}
+// recoverStuckPublishingTargetsWithoutProviderId moved to
+// lib/posting/publish-recovery.ts alongside recoverStuckPublishingTarget —
+// same testability rationale. Imported above.
 
 async function recoverStuckPublishingTargets(): Promise<void> {
   // Only resolve rows that have been PUBLISHING for >3min — anything
@@ -1768,7 +1689,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
       providerPostId: true,
       scheduledPostId: true,
       connectedAccount: {
-        select: { platform: true, username: true, providerAccountId: true },
+        select: { id: true, platform: true, username: true, providerAccountId: true },
       },
     },
     take: 50,
@@ -1785,6 +1706,7 @@ async function recoverStuckPublishingTargets(): Promise<void> {
         id: t.id,
         providerPostId: t.providerPostId,
         providerAccountId: t.connectedAccount.providerAccountId,
+        connectedAccountId: t.connectedAccount.id,
         scheduledPostId: t.scheduledPostId,
         platform: t.connectedAccount.platform,
         username: t.connectedAccount.username ?? "(unknown)",
@@ -1975,6 +1897,71 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
 });
 if (roles.has("housekeeping")) console.log("[ultra-late-backlog] sweep cron registered (every 5m)");
 
+// ─── Dead-thumbnail confirmation backfill (2026-07-24) ──────────────────────
+//
+// Runs `scripts/backfill-mirror-thumbnails.ts`'s callable core on a
+// schedule. Before this cron existed, that script had NO trigger anywhere in
+// the repo except a manual/externally-scheduled run — so
+// lib/inspiration/thumbnail-dead-state.ts's confirmation count never
+// advanced (nothing else calls recordRecoveryAttempt) and no row was ever
+// marked dead, no matter how many rows were genuinely gone.
+//
+// Cadence (every 6h) is deliberately INDEPENDENT of the safety property that
+// makes a dead-mark trustworthy: THUMBNAIL_DEAD_MIN_ATTEMPT_SPACING_MS (20h,
+// lib/inspiration/thumbnail-dead-state.ts) is what actually enforces "3
+// SEPARATE occasions" before a row can be marked dead, at the decision-logic
+// level — not this schedule. That split means neither a faster cadence here
+// nor a manually re-run backfill script can ever confirm a transient outage
+// as permanent death; 6h just controls how promptly a recoverable tile gets
+// repaired.
+//
+// Role: housekeeping — this is corpus-wide bookkeeping (same family as
+// stripe-connect-payouts / wise-batch-payouts / media-url-backfill /
+// email-outbox, its ROLE_QUEUES role-mates), not user-facing scrape/enrich
+// work. Concretely, Scheduler-Poster (WORKER_ROLES=publish,housekeeping,
+// warmup) is the service that runs this in production today —
+// Inspiration-Scraper (WORKER_ROLES=scrape,enrich) does NOT have
+// housekeeping active, so it correctly never registers this cron. See
+// lib/worker/roles.ts's coverage invariant.
+//
+// Budget: mirroring an already-valid stored URL to durable storage is a
+// plain HTTP GET (zero RapidAPI spend, the overwhelming majority of rows);
+// only a row whose direct fetch fails falls through to the budget-gated
+// ("bulk" tier, negative-cached) heal rung in
+// lib/inspiration/heal-thumbnail.ts — the EXISTING budget/deferral
+// convention, unchanged by this cron. THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL
+// bounds rows scanned per model per tick so one run stays comfortably inside
+// the cron-lock TTL below even in the worst case (every scanned row needs a
+// heal attempt).
+const THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL = (() => {
+  const raw = Number(process.env.THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL);
+  return Number.isFinite(raw) && raw > 0 ? raw : 300;
+})();
+
+if (roles.has("housekeeping")) cron.schedule("0 */6 * * *", () => {
+  void safeWithCronLock("thumbnail-dead-confirmation", 15 * 60 * 1000, async () => {
+    const summary = await runBackfillMirrorThumbnails({
+      limit: THUMBNAIL_DEAD_CONFIRMATION_LIMIT_PER_MODEL,
+    });
+    console.log(
+      `[cron] thumbnail-dead-confirmation: ${summary.totalRepaired} thumbnail(s) durable, ` +
+        `${summary.totalNeedsRescrape} row(s) still need a fresh scrape`,
+    );
+    // Corruption detector (see Stats.malformedUrl in the backfill core). The
+    // core already console.errors its own detail line; this re-states it at
+    // the cron boundary so the alert is visible in the `[cron]` log stream a
+    // human actually watches, not only in the script's verbose output.
+    if (summary.totalMalformedUrl > 0) {
+      console.error(
+        `[cron] thumbnail-dead-confirmation: ${summary.totalMalformedUrl} row(s) store a ` +
+          `MALFORMED thumbnail url — a write-path bug (check MEDIA_CDN_URL on the ` +
+          `producer services). See the [backfill-mirror-thumbnails] MALFORMED-URL ALERT above.`,
+      );
+    }
+  });
+});
+if (roles.has("housekeeping")) console.log("[thumbnail-dead-confirmation] cron registered (every 6h)");
+
 // ─── Engagement worker ───────────────────────────────────────────────────────
 // REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not
 // a bot). This Worker consumed the "engagement-session" BullMQ queue and ran
@@ -2137,17 +2124,26 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
         case "batch":
           await runWiseBatchPayout({ payCycleId: job.data.payCycleId });
           break;
+        // Phase F cursor sweeps (lib/payout/wise-reconcile.ts), wired onto the same
+        // hourly ticks the cron enqueues.
+        //
+        // These were previously an explicit `break;` no-op whose comment said the
+        // cursor replacements were "not yet implemented" and that skipping them was
+        // fail-safe because "the hardened webhook still drives payment state". Both
+        // claims were wrong: the sweeps HAD been implemented (and tested), and a Wise
+        // transfer that was created but never FUNDED emits NO webhook at all — so the
+        // rows the manual + batch lanes deliberately leave SENT for reconciliation had
+        // nothing whatsoever reconciling them.
+        //
+        // track-payouts: confirm/fail SENT rows against the real Wise state, alert on
+        // poll failures and on rows stuck non-terminal past 6h (the created-but-unfunded
+        // case, which needs MANUAL reconciliation — the sweep never guesses money state).
+        // strand-recovery: alert-only observers for never-dispatched and null-id rows.
         case "track-payouts":
-          await runWiseBatchTracking();
-          // F9: on the same hourly poll tick, re-check recently-CONFIRMED Wise transfers
-          // for a MISSED post-CONFIRM reversal webhook (alert-only, never mutates money).
-          await runWiseConfirmedReversalBackstop();
+          await runWiseTrackPayoutsSweeps();
           break;
         case "strand-recovery":
-          await runWiseBatchStrandObserver();
-          // Codex F3(b): the invisible SENT/null-id strand — a separate sweep on
-          // the same hourly reconcile tick as the PENDING-strand observer.
-          await runWiseBatchSentNoIdSweep();
+          await runWiseStrandRecoverySweeps();
           break;
       }
     },
@@ -2493,7 +2489,7 @@ if (roles.has("housekeeping")) cron.schedule("30 3 * * *", () => {
       await heartbeat(
         "alert-cleanup",
         "ok",
-        `Deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
+        `Auto-resolved ${result.autoResolvedStale} stale; deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
         Date.now() - start,
       );
     } catch (err) {
@@ -2566,6 +2562,217 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_STRIPE_RECONCILIATION,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
+// Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
+// ledger drift check (Stripe + Wise platform balances), and stale-OPEN-
+// reservation hygiene. ALERTS only — never mutates EscrowAccount /
+// EscrowLedgerEntry / EscrowReservation. See worker/escrow-reconcile.ts for
+// the full design + documented deviations (PayPal has no balance-read
+// primitive; the treasury tolerance is a placeholder until U2/U4 exist).
+if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
+  void safeWithCronLock("escrow-reconcile", 15 * 60 * 1000, async () => {
+    // Mirrors the stripe-reconciliation guard above: not every worker
+    // replica carries STRIPE_SECRET_KEY. Skip quietly (not an ERROR) rather
+    // than firing a daily alert from a replica that was never meant to hold
+    // this secret.
+    if (!process.env.STRIPE_SECRET_KEY) {
+      console.warn(
+        "[cron] Escrow reconciliation skipped — STRIPE_SECRET_KEY not set in this worker env.",
+      );
+      await heartbeat(
+        "escrow-reconcile",
+        "ok",
+        "Skipped — STRIPE_SECRET_KEY not set in this worker",
+        0,
+      );
+      return;
+    }
+    console.log("[cron] Running escrow reconciliation...");
+    const start = Date.now();
+    try {
+      const { runEscrowReconciliation } = await import("@/worker/escrow-reconcile");
+      const r = await runEscrowReconciliation();
+      // Digest line even when green (proof-of-run) — mirrors every other
+      // daily reconciliation cron in this file.
+      console.log(
+        `[cron] escrow reconciliation: ${r.accountsChecked} account(s) checked, ` +
+          `${r.invariantViolations} invariant violation(s), ${r.pendingMismatches} pendingCents mismatch(es), ` +
+          `treasury ${r.treasurySkipped ? "SKIPPED" : r.treasuryOk ? "OK" : "DRIFT"}` +
+          `${r.treasuryDriftCents !== null ? ` (drift ${r.treasuryDriftCents}c)` : ""}, ` +
+          `${r.staleReservations} stale reservation(s)`,
+      );
+      const allClean =
+        r.invariantViolations === 0 &&
+        r.pendingMismatches === 0 &&
+        r.invariantCheckErrors === 0 &&
+        r.treasuryOk &&
+        !r.treasurySkipped &&
+        r.staleReservations === 0;
+      await heartbeat(
+        "escrow-reconcile",
+        "ok",
+        allClean
+          ? `Clean — ${r.accountsChecked} account(s), treasury OK`
+          : `${r.invariantViolations} violation(s), treasury ${r.treasurySkipped ? "skipped" : r.treasuryOk ? "ok" : "DRIFT"}, ${r.staleReservations} stale reservation(s)`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow reconciliation error:", err);
+      await heartbeat(
+        "escrow-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow deposit release — hourly, minute 15 (scope addition, U7 round 2) ─
+// U2's releaseDueEscrowDeposits() (lib/escrow/deposits.ts) moves ACH deposits
+// from SETTLED_HELD to available once their fraud-return holdUntil elapses,
+// but U2 owns no worker/cron path — U7 owns worker cron registration, so this
+// tick lives here. Separate registration from the daily 03:00 reconciliation
+// cron above (different cadence, different failure domain — a deposit-release
+// hiccup must not affect the invariant/treasury sweep's own lock or vice
+// versa). See worker/escrow-reconcile.ts `runEscrowDepositReleaseTick` for the
+// isolation contract (tick-level, not per-deposit — flagged as a cross-unit
+// concern for U2 in the PR notes).
+if (roles.has("housekeeping")) cron.schedule("15 * * * *", () => {
+  void safeWithCronLock("escrow-deposit-release", 10 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowDepositReleaseTick } = await import("@/worker/escrow-reconcile");
+      const r = await runEscrowDepositReleaseTick();
+      console.log(
+        `[cron] escrow deposit release: ${r.released} deposit(s) released${r.failed ? " (tick FAILED — see alert)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-deposit-release",
+        r.failed ? "error" : "ok",
+        r.failed ? "Release tick failed — see ESCROW_DEPOSIT_RELEASE_FAILED alert" : `Released ${r.released} deposit(s)`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      // runEscrowDepositReleaseTick already catches + alerts internally; this
+      // outer catch only guards against a failure in the import/dispatch
+      // itself (should be unreachable in practice, kept for defense in depth
+      // matching every other cron in this file).
+      console.error("[cron] Escrow deposit release dispatch error:", err);
+      await heartbeat(
+        "escrow-deposit-release",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ESCROW_RECONCILE,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow disbursement tick — every 5 min (U4, registration owned by U7) ──
+// U4 (lib/escrow/disburse.ts, worker/escrow-disburse.ts) implements the
+// disbursement router itself but left worker registration to this file, per
+// the coordinator — same cadence class as the existing Connect/Wise payout
+// ticks below. Finds every OPEN EscrowReservation and runs the router
+// against its cycle; self-alerts per-cycle failures internally (see
+// worker/escrow-disburse.ts), so this registration only needs the standard
+// heartbeat/roles plumbing + an outer defense-in-depth catch.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("escrow-disburse", 4 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowDisburseTick } = await import("@/worker/escrow-disburse");
+      const r = await runEscrowDisburseTick();
+      console.log(
+        `[cron] escrow disburse: ${r.scanned} scanned, ${r.processed} processed` +
+          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-disburse",
+        r.haltedByCoherenceCheck ? "error" : "ok",
+        r.haltedByCoherenceCheck
+          ? "Halted — platform credential mode mismatch"
+          : `Scanned ${r.scanned}, processed ${r.processed}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow disburse tick error:", err);
+      await heartbeat(
+        "escrow-disburse",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Escrow Wise ambiguous-payout reconcile — every 30 min (U4, registration
+// owned by U7) ────────────────────────────────────────────────────────────
+// U4's AMBIGUOUS-outcome backstop for escrow Wise legs (lib/escrow/wise-
+// reconcile.ts, worker/escrow-wise-reconcile.ts) — mirrors the legacy Wise
+// batch's hourly track backstop being a separate tick from the batch send
+// job. Already catches + alerts internally (worker/escrow-wise-reconcile.ts
+// never throws), so the outer catch here is defense-in-depth only.
+if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
+  void safeWithCronLock("escrow-wise-reconcile", 15 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const { runEscrowWiseReconcileTick } = await import("@/worker/escrow-wise-reconcile");
+      const r = await runEscrowWiseReconcileTick();
+      console.log(
+        `[cron] escrow Wise reconcile: ${r.scanned} scanned, ${r.confirmed} confirmed, ` +
+          `${r.failed} failed, ${r.stillPending} still pending` +
+          `${r.skippedNotConfigured ? " (skipped — platform Wise not configured)" : ""}`,
+      );
+      await heartbeat(
+        "escrow-wise-reconcile",
+        "ok",
+        r.skippedNotConfigured
+          ? "Skipped — platform Wise not configured"
+          : `Scanned ${r.scanned}, confirmed ${r.confirmed}, failed ${r.failed}, pending ${r.stillPending}`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Escrow Wise reconcile tick error:", err);
+      await heartbeat(
+        "escrow-wise-reconcile",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.ESCROW_DISBURSEMENT,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,
@@ -2773,6 +2980,59 @@ if (roles.has("housekeeping")) cron.schedule("15 5 * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_AUTO_PAY_CYCLES,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Maturity settlement sweep — runs daily at 05:20 UTC (pay stack 3) ──────
+// Cycle payout maturity window's settlement track. Finds every PENDING
+// PayCycleMaturitySettlement row whose windowEndsAt has passed, recomputes its
+// delta (lib/pay-cycle-service.ts's computeMaturitySettlementDelta), persists
+// the entriesJson/totalDeltaCents snapshot, and flips status to READY (there
+// is a positive top-up for the brand to confirm) or SKIPPED (nothing owed).
+// READ + PERSIST ONLY: like auto-pay-cycles just above, this NEVER reserves
+// escrow, NEVER creates a PayCycleMaturityPayment row, and NEVER moves money —
+// only the brand's own confirm click (settleCycleMaturity, via
+// app/api/brand/pay-cycles/[id]/maturity-settle) does that. Runs at 05:20,
+// right after auto-pay-cycles (05:15) purely to keep the daily pay-stack
+// crons clustered together; there's no ordering dependency between them (this
+// sweep only reads PayCycleMaturitySettlement/PayCycleEntry rows that
+// auto-pay-cycles never touches). No payday-view-refresh-style targeted
+// re-sync precedes this: maturity windows aren't pinned to "today", so there
+// is no single day's roster to pre-sync — computeMaturitySettlementDelta
+// simply reads whatever viewCount the regular sync cadence has already
+// landed.
+if (roles.has("housekeeping")) cron.schedule("20 5 * * *", () => {
+  void safeWithCronLock("maturity-settlement-sweep", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running maturity settlement sweep...");
+    const start = Date.now();
+    try {
+      const { sweepMaturitySettlements } = await import("@/lib/pay-cycle-service");
+      const r = await sweepMaturitySettlements();
+      console.log(
+        `[cron] maturity settlement sweep: ${r.scanned} scanned, ${r.readyCount} -> READY, ${r.skippedCount} -> SKIPPED`,
+      );
+      await heartbeat(
+        "maturity-settlement-sweep",
+        "ok",
+        `${r.scanned} scanned, ${r.readyCount} ready, ${r.skippedCount} skipped`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Maturity settlement sweep error:", err);
+      await heartbeat(
+        "maturity-settlement-sweep",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_MATURITY_SETTLEMENT,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,
@@ -3289,21 +3549,48 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
-// ─── Unified refresh orchestrator (Phase 2) ─────────────────────────────────
-// Single hourly tick replaces separate inspiration + auto-refresh enqueue logic.
+// ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
+//
+// These two used to be ONE tick: a single `withCronLock("refresh-orchestrator")`
+// body that ran the heavy all-user view sync FIRST and the stray-creator
+// rotation second. Measured in production on 2026-07-26 that body took
+// 2,946,427 ms (49 minutes), and all three heartbeats
+// (`refresh-orchestrator`, `auto-refresh-views`, `inspiration-scraper`)
+// carried the identical timestamp and duration because one combined body
+// wrote them all — so a stall was unattributable, and any throw from the view
+// sync skipped the rotation entirely for the rest of the UTC day.
+//
+// Now: two crons, two Redis locks, two heartbeats, two independent day gates.
+// A slow or failing view sync cannot delay, skip, or fail the rotation, and
+// vice versa. See worker/refresh-orchestrator-tick.ts for the full rationale.
+//
+// The legacy cron that wrapped this same body in an outer 5-minute
+// inspiration-refresh cron lock is DELETED: a 5-minute TTL around a 49-minute
+// critical section is a lock an order of magnitude shorter than the section it
+// guards, and it was a third redundant caller of the same tick.
+//
 // Metric refresh and payday refresh stay on their own crons.
 
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  // Lock lives inside runRefreshOrchestratorTick so legacy cron names can
-  // delegate to the same body without double-acquiring refresh-orchestrator.
-  void runRefreshOrchestratorTick();
+  // Lane 1 — enqueue-only, seconds. Lock + heartbeat live inside the tick.
+  void runInspirationRotationTick();
 });
 
-// ─── Inspiration cron (legacy name — delegates to orchestrator) ─────────────
-
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
-    await runRefreshOrchestratorTick();
+  // Lane 2 — the heavy all-user view sync, deadline-bounded inside the tick.
+  void runAutoRefreshViewsTick();
+});
+
+// ─── Facebook metrics refresh (Apify facebook-posts-scraper) ────────────────
+// Every 6 hours, NOT hourly: Post for Me already refreshes FB views on the
+// hourly orchestrator, and each Apify actor run is billed per post-event — so
+// this supplemental source runs on a deliberately cheaper cadence. Feature-
+// flagged: the job self-skips with a warning when APIFY_TOKEN is unset, so a
+// worker without the token provisioned never crashes. 55-min lock TTL covers a
+// large FB fleet (ONE serial actor run per page, each near the 300s run-sync limit).
+if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
+  void safeWithCronLock("facebook-metrics-refresh", 55 * 60 * 1000, async () => {
+    await runFacebookMetricsRefresh();
   });
 });
 
@@ -3369,6 +3656,60 @@ interface DriveFile {
 // (getValidDriveAccessToken for the on-demand poll below; ensureDriveTokenFresh
 // for the proactive cron — both single-flight under one per-folder lock).
 
+/**
+ * Raise the auth-class Drive alert when (and only when) a failure is one that
+ * retrying can never fix.
+ *
+ * Why this exists: an `invalid_client` outage ran across a dozen watch folders
+ * while the ONLY signal was a `console.error` inside a per-folder catch. The
+ * poll kept reporting "Poll cycle complete" and the folders that still had an
+ * unexpired access token kept succeeding, so nothing looked broken from the
+ * outside — the integration could only be found to be rotting by grepping
+ * Railway logs. Every auth-class refusal now records an alert.
+ *
+ * Severity mirrors who can act: a CONFIG fault (our OAuth client is wrong on
+ * this service) is CRITICAL and operator-fixable; a GRANT fault (one user's
+ * consent died) is ERROR and only that user can fix it. Entity-scoped per
+ * folder so repeated ticks dedupe into occurrenceCount.
+ *
+ * Returns true when the error WAS auth-class (caller may use it for counting).
+ * Never throws — alerting must not break the poll.
+ */
+async function alertOnDriveTokenAuthFailure(
+  err: unknown,
+  folder: { id: string; folderName: string | null; userId?: string | null },
+): Promise<boolean> {
+  if (!isDriveTokenAuthError(err)) return false;
+  const cause = describeDriveTokenAuthFailure(err);
+  const label = folder.folderName || folder.id;
+  try {
+    await recordAlert({
+      severity: err.kind === "CONFIG" ? "CRITICAL" : "ERROR",
+      source: ALERT_SOURCES.DRIVE_WATCH,
+      code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+      message:
+        `Google Drive imports are STOPPED for folder "${label}" — ` +
+        `Google refused the token refresh (${err.googleError}). ${cause}`,
+      error: err,
+      entityType: "driveWatchFolder",
+      entityId: folder.id,
+      context: {
+        folderId: folder.id,
+        folderName: folder.folderName,
+        userId: folder.userId ?? null,
+        googleError: err.googleError,
+        kind: err.kind,
+        operatorFixable: err.kind === "CONFIG",
+        cause,
+      },
+    });
+  } catch {
+    // recordAlert is self-bounded and non-throwing, but never let alerting
+    // failure take down the poll.
+  }
+  return true;
+}
+
 // getNextScheduleTime + parseCustomTimes live in lib/drive/schedule-time.ts
 // (pure, unit-tested) and are imported at the top of this file.
 
@@ -3421,14 +3762,28 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
 
     console.log(`[drive-watch] Processing ${folders.length} folder(s)...`);
 
+    // Per-cycle failure tally. Without it the cycle ends on an unconditional
+    // "Poll cycle complete", which reads identically whether every folder
+    // imported cleanly or every folder failed to authenticate — the exact
+    // ambiguity that let an invalid_client outage hide in plain sight.
+    let failedFolders = 0;
+    let authFailedFolders = 0;
+
     for (const folder of folders) {
       try {
         await processDriveWatchFolder(folder);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
+        failedFolders++;
         console.error(
           `[drive-watch] Error processing folder "${folder.folderName}" (${folder.id}): ${message}`
         );
+        // AUTH-class failures are terminal (see DriveTokenAuthError): the
+        // folder imports NOTHING until an operator or the user acts, so it
+        // must page rather than scroll past as one more log line.
+        if (await alertOnDriveTokenAuthFailure(err, folder)) {
+          authFailedFolders++;
+        }
       }
       // RAW-arrival footage signal (Ultra) — rides THIS same folder iteration
       // (no sibling repeatable job → no duplicate token handling). Kept in its
@@ -3445,7 +3800,32 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
       }
     }
 
-    console.log("[drive-watch] Poll cycle complete");
+    // Always state the outcome in the SAME line an operator already greps for,
+    // so a broken cycle can never be mistaken for a quiet one.
+    console.log(
+      `[drive-watch] Poll cycle complete — ${folders.length - failedFolders}/${folders.length} folder(s) OK` +
+        (failedFolders > 0
+          ? `, ${failedFolders} FAILED (${authFailedFolders} auth-class, imports stopped until fixed)`
+          : ""),
+    );
+
+    // A cycle in which EVERY folder failed on auth is an integration-wide
+    // outage, not N independent folder problems. Record it once, at the source
+    // level (not entity-scoped), so it surfaces as a single unmistakable
+    // CRITICAL even if the per-folder alerts are throttled or deduped away.
+    if (authFailedFolders > 0 && authFailedFolders === folders.length) {
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.DRIVE_WATCH,
+        code: ALERT_CODES.DRIVE_TOKEN_AUTH_FAILED,
+        message:
+          `ALL ${folders.length} Google Drive watch folder(s) failed to authenticate this cycle — ` +
+          "Drive auto-import is fully down. This is almost always GOOGLE_CLIENT_ID / " +
+          "GOOGLE_CLIENT_SECRET missing or wrong on the worker service running the " +
+          "`scrape` role, not a per-user problem.",
+        context: { folderCount: folders.length, authFailedFolders },
+      }).catch(() => {});
+    }
   },
   ),
   { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
@@ -3991,6 +4371,15 @@ async function processDriveWatchFolder(
     : null;
   const slots = parseCustomTimes(folder.customTimes);
   const isCustomMode = !isUltra && slots.length > 0;
+  // Interval mode: no custom times, an interval configured. It now consults
+  // occupiedSlotKeys like custom mode (owner decision 2026-07-16) so an
+  // occupied interval slot advances to the next free one and cross-poll
+  // continuation re-reads today's rows and continues the sequence.
+  const isIntervalMode =
+    !isUltra &&
+    slots.length === 0 &&
+    !!folder.scheduleInterval &&
+    folder.scheduleInterval > 0;
 
   // Count posts already scheduled "today" (in the folder's timezone) for this
   // campaign — the interval-mode daily cap. Using the folder tz (not the
@@ -4022,7 +4411,7 @@ async function processDriveWatchFolder(
   // 03:15 manual post) never match a configured slot minute, so they neither
   // block the real slots nor consume the per-day cap.
   const occupiedSlotKeys = new Set<number>();
-  if (isCustomMode) {
+  if (isCustomMode || isIntervalMode) {
     const reserving = await prisma.scheduledPost.findMany({
       where: {
         campaignId: folder.campaignId,
@@ -4407,6 +4796,11 @@ async function processDriveWatchFolder(
         label,
       });
 
+      // ATTACH PATH 6 of 7 — Drive poller creates a NEW row already holding the
+      // video (Railway). Past the empty-targets cleanup above, so the row and
+      // its Video are both durable by the time a token is minted for them.
+      await syncReviewLinkForPostSafe(post.id);
+
       // Track for the next file in this batch.
       ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
         isUltra,
@@ -4725,6 +5119,16 @@ async function fillPlannedSlot(args: {
       label,
     });
 
+    // ATTACH PATH 5 of 7 — Drive slot-fill onto an EXISTING videoless planner
+    // row (Railway). Deliberately placed INSIDE the try, AFTER the dispatch and
+    // immediately before the success return: everything from the atomic claim
+    // to here is compensated by `rollbackDriveSlotFill`, and minting from here
+    // means a fill that fails later has its videoId released before any
+    // subsequent attach re-reads the row. (Even in the worst interleaving the
+    // link is inert: `resolveReviewLink` re-checks `videoId != null` on every
+    // public request, so a token on a rolled-back row resolves to nothing.)
+    await syncReviewLinkForPostSafe(claimed.id);
+
     return {
       postId: claimed.id,
       scheduledAt,
@@ -4961,7 +5365,7 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
     try {
       const folders = await prisma.driveWatchFolder.findMany({
         where: { isActive: true, driveRefreshToken: { not: null } },
-        select: { id: true, folderName: true },
+        select: { id: true, folderName: true, userId: true },
       });
 
       for (const folder of folders) {
@@ -4976,6 +5380,12 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Unknown error";
           console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
+          // This cron is what keeps tokens fresh AHEAD of the poll, so it is
+          // usually the FIRST place an auth-class fault becomes observable —
+          // and it runs on a different role (`housekeeping`) than the poll
+          // (`scrape`), which means it can be healthy while the poll is not.
+          // Alerting from both sides is what makes that split visible.
+          await alertOnDriveTokenAuthFailure(err, folder);
         }
       }
     } catch (err) {
@@ -4984,13 +5394,12 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
   });
 });
 
-// ─── Daily auto-refresh views (legacy name — delegates to orchestrator) ─────
-
-if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  void safeWithCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
-    await runRefreshOrchestratorTick();
-  });
-});
+// ─── Daily auto-refresh views ───────────────────────────────────────────────
+// REMOVED — this was a SECOND hourly cron delegating to the same combined
+// tick, taking an outer 50-minute auto-refresh-views cron lock nested inside
+// the tick's own 55-minute refresh-orchestrator lock. The view sync now has
+// its own dedicated cron + lock + deadline registered above; see
+// "Refresh crons — TWO INDEPENDENT LANES".
 
 // ─── Stale session cleanup on startup ───────────────────────────────────────
 // REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not

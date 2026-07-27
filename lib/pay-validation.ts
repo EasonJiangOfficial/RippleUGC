@@ -39,21 +39,18 @@ export function hasUniqueViewThresholds(
   return new Set(rows.map((r) => r.views)).size === rows.length;
 }
 
-// ─── Bonus-type exclusivity (view bonuses XOR CPM) ───────────────────────────
+// ─── Bonus lanes: view bonuses AND CPM may be combined ───────────────────────
 //
-// A pay structure may have base pay plus AT MOST ONE of {view bonuses, CPM}
-// going forward. Enforced at the EDIT boundary only (every route that writes
-// pay structure): legacy rows that already carry both keep computing both —
-// no math change, no data migration — but the next pay-structure save must
-// choose one. Shared by:
-//
-//   - PATCH /api/brand/campaign
-//   - PATCH /api/campaigns/[id]
-//   - PUT   /api/brand/creators/[id]/payment-override (effective result)
-
-/** 400 message returned when a payload would leave BOTH bonus types active. */
-export const BONUS_EXCLUSIVITY_MESSAGE =
-  "Choose either view bonuses or CPM pay, not both. One bonus type per campaign for now.";
+// Owner directive 2026-07-22: a pay structure may activate view bonuses, CPM,
+// BOTH, or neither on top of base pay ("mix and match"). The former
+// edit-boundary exclusivity gate (view bonuses XOR CPM) is REMOVED — the
+// aggregate engine (lib/pay-aggregate computeAggregatePay) always computed a
+// both-active structure (legacy rows), composing as:
+//   bonusLane = viewBonusMode REPLACE→max(base,bonus) | ADD→base+bonus
+//   total     = cpmMode      REPLACE→max(bonusLane,cpm) | ADD→bonusLane+cpm
+// A lane is active when its config is present (viewBonuses non-empty; a
+// positive cpmRate or non-empty cpmTiers) — presence IS the flag; there is
+// deliberately no separate enable column the engine would have to reconcile.
 
 /** True when a viewBonuses table has at least one tier (the lane is active). */
 export function hasActiveViewBonuses(
@@ -79,18 +76,6 @@ export function hasActiveCpm(fields: {
   return Array.isArray(fields.cpmTiers) && fields.cpmTiers.length > 0;
 }
 
-/**
- * The exclusivity gate: given the pay-structure fields a save would RESULT
- * in (payload merged over the current row), is it invalid (both active)?
- */
-export function violatesBonusExclusivity(fields: {
-  viewBonuses: ReadonlyArray<unknown> | null | undefined;
-  cpmRate: number | { toNumber(): number } | null | undefined;
-  cpmTiers: ReadonlyArray<unknown> | null | undefined;
-}): boolean {
-  return hasActiveViewBonuses(fields.viewBonuses) && hasActiveCpm(fields);
-}
-
 // ─── COMBINED_FLAT monotonic-rate guard ──────────────────────────────────────
 //
 // COMBINED_FLAT reprices EVERY view at the highest CROSSED tier's rate. If a
@@ -100,7 +85,7 @@ export function violatesBonusExclusivity(fields: {
 // 500,001 → $500). Marginal brackets (PER_VIDEO / COMBINED_BRACKETED) never
 // invert like this, so this guard applies ONLY to COMBINED_FLAT. Enforced at
 // the EDIT boundary on the RESULTING pay structure (payload merged over the
-// current row), same pattern as violatesBonusExclusivity.
+// current row) by every route that writes pay structure.
 
 /** 400 message when a COMBINED_FLAT schedule has a downward rate step. */
 export const FLAT_DECREASING_RATE_MESSAGE =

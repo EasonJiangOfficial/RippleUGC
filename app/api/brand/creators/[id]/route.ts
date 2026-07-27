@@ -27,6 +27,7 @@ import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
@@ -285,7 +286,14 @@ export async function GET(
     .map((pp) => ({
       postId: pp.id,
       platformPostId: pp.platformPostId,
-      thumbnail: pp.mediaUrl ?? null,
+      // Self-healing (B4 residual-class fix): the RAW mediaUrl was served
+      // here unwrapped — a signed IG/TikTok CDN thumbnail expires within
+      // hours and this grid then rendered a permanently-broken image with NO
+      // heal path at all (the community twin of this route already wraps
+      // with selfHealingThumbUrl; this brand route did not). /api/thumbnail
+      // re-fetches + persists a fresh URL on view, matching every other
+      // Top-Videos surface in the app.
+      thumbnail: selfHealingThumbUrl(pp.id, "PLATFORM_POST", pp.mediaUrl),
       views: pp.viewCount,
       platform: pp.platform,
       publishedAt: pp.postedAt.toISOString(),

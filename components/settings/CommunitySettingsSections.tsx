@@ -26,8 +26,15 @@ import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
+import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
+import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
+import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
+import { COMMUNITY_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
+import { cn } from "@/lib/utils";
 import {
   Building2,
   Globe,
@@ -65,8 +72,26 @@ interface CommunitySettings {
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export function CommunitySettingsSections() {
+/**
+ * @param isOwner  Whether the acting session OWNS the community org (vs. a
+ *                 MANAGER seat — see sessionOwnsCommunityOrg, app/settings/page.tsx).
+ *                 This group renders for OWNER *or* MANAGER (requireCommunityLeader
+ *                 grants both), and PATCH /api/community/settings is leader-wide
+ *                 for MOST fields (name/branding/visibility) — so the Community
+ *                 Profile + Brand Colors cards below stay fully enabled for a
+ *                 manager. The ONE owner-only exception in this file: the logo
+ *                 upload/delete reuses POST/DELETE /api/brand/logo, which is
+ *                 requireBrandOwner (OWNER-only) regardless of org kind — so only
+ *                 that sub-section disables. FeaturesSettingsCard /
+ *                 SidebarItemsSettingsCard / MemberDashboardVisibilityCard get
+ *                 `disabled` too: those fields ARE in the community route's
+ *                 explicit owner-only allowlist (see app/api/community/settings/route.ts).
+ *                 Defaults to true (owner) so a caller that forgets the prop
+ *                 fails safe to today's behavior.
+ */
+export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolean }) {
   const toast = useToast();
+  const disabled = !isOwner;
 
   // Loading states
   const [isLoading, setIsLoading] = useState(true);
@@ -185,6 +210,7 @@ export function CommunitySettingsSections() {
   // ── Logo Upload Handlers ──────────────────────────────────────────────
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return; // defense in depth — the file input is also disabled below.
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -219,6 +245,7 @@ export function CommunitySettingsSections() {
   };
 
   const handleLogoDelete = async () => {
+    if (disabled) return; // defense in depth — the Remove logo control is also disabled below.
     try {
       const res = await fetch("/api/brand/logo", { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to remove logo");
@@ -338,19 +365,22 @@ export function CommunitySettingsSections() {
             />
           </div>
 
-          {/* Logo Upload */}
+          {/* Logo Upload — OWNER-ONLY: reuses POST/DELETE /api/brand/logo
+              (requireBrandOwner) regardless of org kind, unlike the rest of
+              this card's fields (leader-wide on the community route). */}
           <div>
-            <label className="block text-sm text-themed-muted mb-1.5">
+            <label className="flex items-center gap-2 text-sm text-themed-muted mb-1.5">
               Community Logo
+              {disabled && <OwnerOnlyBadge />}
             </label>
-            <div className="flex items-center gap-4">
+            <div className={cn("flex items-center gap-4", disabled && "opacity-60")}>
               {/* Current logo preview (clickable to upload) */}
-              <label className="relative cursor-pointer group">
+              <label className={cn("relative group", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleLogoUpload}
-                  disabled={isUploadingLogo}
+                  disabled={isUploadingLogo || disabled}
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
@@ -385,7 +415,9 @@ export function CommunitySettingsSections() {
                   <button
                     type="button"
                     onClick={handleLogoDelete}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400"
+                    disabled={disabled}
+                    title={disabled ? OWNER_ONLY_TITLE : undefined}
+                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -581,15 +613,46 @@ export function CommunitySettingsSections() {
           where alert routing now lives. */}
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
+      {/* Self-gating: isOrgAccount (role === "BRAND") is already false for a
+          MANAGER session, so this renders null for managers with no change. */}
       <CreatorAlertEmailCard />
 
       {/* ── Visibility ──────────────────────────────────────────────── */}
+      {/* Manager-OK on COMMUNITY: showDashboardAlerts/showNotificationBell are
+          NOT in the community route's owner-only field allowlist (leader-wide),
+          unlike the BRAND mount — no `disabled` passed. */}
       <VisibilitySettingsCard endpoint="/api/community/settings" />
 
       {/* ── Features ───────────────────────────────────────────────── */}
       {/* showOpportunities: the Opportunities master toggle is COMMUNITY-only —
-          only this community surface exposes it; the brand mount omits it. */}
-      <FeaturesSettingsCard endpoint="/api/community/settings" showOpportunities />
+          only this community surface exposes it; the brand mount omits it.
+          Owner-only: roadmapEnabled/alertsEnabled/opportunitiesEnabled ARE in
+          the community route's owner-only field allowlist. */}
+      <FeaturesSettingsCard
+        endpoint="/api/community/settings"
+        showOpportunities
+        disabled={disabled}
+      />
+
+      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
+      {/* Owner-only: hiddenNavItems IS in the community route's allowlist. */}
+      <SidebarItemsSettingsCard
+        endpoint="/api/community/settings"
+        items={COMMUNITY_HIDEABLE_NAV_ITEMS}
+        disabled={disabled}
+      />
+
+      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
+      {/* Owner-only: all three fields are in the community route's allowlist. */}
+      <MemberDashboardVisibilityCard endpoint="/api/community/settings" disabled={disabled} />
+
+      {/* ── Member statuses (custom card statuses) ─────────────────── */}
+      {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
+          manager) with no owner-only field gate. */}
+      <MemberStatusSettings orgKind="community" />
+
+      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
+      <TrackerPhaseSettings orgKind="community" />
     </div>
   );
 }

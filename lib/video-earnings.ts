@@ -31,6 +31,8 @@ import {
   resolveRowRate,
   computeAggregatePay,
   cpmPayForRate,
+  resolveViewAggregationMode,
+  groupPayViews,
   type ViewBonus,
   type FallbackRate,
   type AggregateVideoInput,
@@ -43,6 +45,10 @@ import {
   type CpmTier,
 } from "@/lib/pay-cpm";
 import { pickPreferredOverrideRow } from "@/lib/override-source";
+// THE shared connected-component video identity (§3 / CP-B). Both this ledger
+// and the pay cycle group posts into videos through this ONE module so the
+// creator-facing owed number and the close can never key a video differently.
+import { groupByVideoIdentity } from "@/lib/video-identity";
 // The canonical per-post attribution helper — distributes the ONE aggregate
 // view bonus across videos by best-platform view share so per-video display
 // amounts reconcile with the canonical total (same cross-route import
@@ -62,6 +68,18 @@ export interface VideoEarningsCampaign {
   cpmMode?: string | null;
   cpmMinViews?: number | null;
   tierEvaluationMode?: string | null;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  viewAggregationMode?: string | null;
+  /** Stack 2: per-creator-per-cycle retainer config (pay-cycle consumers). */
+  retainerEnabled?: boolean | null;
+  retainerAmount?: Prisma.Decimal | number | null;
+  /**
+   * One-time flat rate config (pay-cycle consumers). Like the retainer this is
+   * NOT video pay — `buildVideoEarningsBreakdown` ignores it entirely; only
+   * lib/pay-cycle-service.ts reads it, and only from the CYCLE's campaign.
+   */
+  flatRateEnabled?: boolean | null;
+  flatRateAmount?: Prisma.Decimal | number | null;
 }
 
 /** A PlatformPost row exactly as the consuming routes select it. */
@@ -83,6 +101,13 @@ export interface VideoEarningsPostRow extends RateSnapshotRow {
   overrideOriginalCents?: number | null;
   overrideReason?: string | null;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  // Scheduled-post identity edge (§3 / CP-B): PostTarget.scheduledPostId reached
+  // via PlatformPost.scheduledPostTargetId. OPTIONAL — when a caller does not
+  // select it (the two earnings routes today), grouping falls back to
+  // unifiedVideoId-only edges, i.e. BYTE-IDENTICAL to the pre-CP-B keying. When
+  // supplied, posts published together through one scheduled post collapse into
+  // ONE video even before the async matcher assigns a unifiedVideoId.
+  scheduledPostId?: string | null;
 }
 
 export interface VideoBreakdownRow {
@@ -214,6 +239,9 @@ function attributionFallbackFromCampaign(campaign: VideoEarningsCampaign) {
     cpmMode: campaign.cpmMode ?? "ADD",
     cpmMinViews: campaign.cpmMinViews ?? null,
     tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
+    // Stack 2: carried so alignRevenueWithAggregate resolves the SAME
+    // cross-platform view-aggregation mode this breakdown applies.
+    viewAggregationMode: campaign.viewAggregationMode ?? null,
   };
 }
 
@@ -284,16 +312,20 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
   // columns stay Decimal; the helper converts at its own boundary).
   const attributionFallback = attributionFallbackFromCampaign(campaign);
 
-  // Group rows by unifiedVideoId (cross-platform), falling back to the post id
-  // for unmatched rows — exactly like the pay-cycle grouping.
-  const groups = new Map<string, VideoEarningsPostRow[]>();
-  for (const row of platformPosts) {
-    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
-    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
-    const list = groups.get(key) ?? [];
-    list.push(row);
-    groups.set(key, list);
-  }
+  // Group rows into cross-platform videos through the SHARED connected-component
+  // identity (§3 / CP-B). Edges: shared unifiedVideoId (the matcher) OR shared
+  // scheduledPostId (published together). When no row carries a scheduledPostId
+  // (the current earnings routes select none), this reduces to unifiedVideoId-
+  // only components — the exact partition the old `u:<uvid> ?? s:<postId>` keying
+  // produced, so the output is byte-identical. The component KEY string is
+  // internal here (discarded below); earningId is still sourced from the group's
+  // best row, unchanged.
+  const groups = groupByVideoIdentity<Row>(platformPosts, (row) => ({
+    id: row.id,
+    unifiedVideoId: row.unifiedVideoLink?.unifiedVideoId || null,
+    scheduledPostId: row.scheduledPostId || null,
+    postedAt: row.postedAt,
+  }));
 
   // Build the per-video breakdown rows AND the parallel AggregateVideoInput[]
   // that feeds the SHARED canonical pay helper. The breakdown shows each
@@ -329,6 +361,14 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
         : a,
     );
     const rate = resolveRowRate(best, fallbackRateForPost(best));
+    // Stack 2: the group's PAYABLE views — best-platform max under HIGHEST
+    // (byte-identical to the historical rule), the platform SUM under
+    // COMBINED. Mode resolves from the SAME campaign chain as the rate
+    // fallback; the best row still supplies rate/override/dealKey/postedAt.
+    const payViews = groupPayViews(
+      rows.map((r) => r.viewCount),
+      resolveViewAggregationMode(fallbackCampaignByPostId.get(best.id) ?? campaign),
+    );
     const excluded = rows.some((r) => r.excludeFromEarnings);
     // "Mark Irrelevant" composes with excludeFromEarnings: either flag pays
     // the video $0 and drops its views from the bonus aggregate. Kept separate
@@ -348,7 +388,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     const override = overrideRow?.manualEarningsOverride ?? null;
 
     aggregateInputs.push({
-      bestViews: best.viewCount,
+      bestViews: payViews,
       rate,
       override,
       excluded: payExcluded,
@@ -367,10 +407,10 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
       if (override !== null) {
         videoTotal = override;
       } else {
-        if (best.viewCount >= rate.basePayMinViews) {
+        if (payViews >= rate.basePayMinViews) {
           basePay = new Prisma.Decimal(rate.paymentPerVideo);
         }
-        cpmPay = cpmPayForRate(best.viewCount, rate);
+        cpmPay = cpmPayForRate(payViews, rate);
         videoTotal = basePay.plus(cpmPay);
       }
     }
@@ -416,7 +456,9 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
         thumbnail: r.mediaUrl ?? null,
       })),
       bestPlatform: best.platform,
-      views: best.viewCount,
+      // The PAYABLE views (combined sum under COMBINED) — what the tier
+      // matched and the base gate compared, so the display reconciles.
+      views: payViews,
       postedAt: best.postedAt.toISOString(),
       excluded,
       markedIrrelevant,
@@ -438,7 +480,7 @@ export function buildVideoEarningsBreakdown<Row extends VideoEarningsPostRow>(
     built.push({
       row: videoRow,
       contributing: !payExcluded && override === null,
-      bestViews: best.viewCount,
+      bestViews: payViews,
       basePayNum: roundCents(toNum(basePay)),
       alignCpm: attributed.cpm,
       alignTotal: attributed.total,
@@ -557,11 +599,17 @@ export function computeStandardVideoOwnPayCents(
   );
   if (payExcluded) return 0;
   const rate = resolveRowRate(best, fallbackRateFromCampaign(campaign));
+  // Stack 2: payable views follow the campaign's aggregation mode — same
+  // rule as the breakdown, so the captured override-original can't drift.
+  const payViews = groupPayViews(
+    rows.map((r) => r.viewCount),
+    resolveViewAggregationMode(campaign),
+  );
   let base = new Prisma.Decimal(0);
-  if (best.viewCount >= rate.basePayMinViews) {
+  if (payViews >= rate.basePayMinViews) {
     base = new Prisma.Decimal(rate.paymentPerVideo);
   }
-  const cpm = cpmPayForRate(best.viewCount, rate);
+  const cpm = cpmPayForRate(payViews, rate);
   // roundCents → dollars at the 2dp currency contract; ×100 → integer cents.
   return Math.round(roundCents(toNum(base.plus(cpm))) * 100);
 }
@@ -575,6 +623,10 @@ export interface OffCampaignPostRow {
   mediaUrl: string | null;
   postedAt: Date;
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  // Scheduled-post identity edge (§3 / CP-B) — OPTIONAL, same contract as
+  // VideoEarningsPostRow.scheduledPostId. Off-campaign rows never carry pay, so
+  // this only affects which display rows collapse into one video.
+  scheduledPostId?: string | null;
 }
 
 /**
@@ -594,14 +646,15 @@ export interface OffCampaignPostRow {
 export function buildOffCampaignDisplayRows(
   posts: OffCampaignPostRow[],
 ): VideoBreakdownRow[] {
-  const groups = new Map<string, OffCampaignPostRow[]>();
-  for (const row of posts) {
-    const uvid = row.unifiedVideoLink?.unifiedVideoId ?? null;
-    const key = uvid ? `u:${uvid}` : `s:${row.id}`;
-    const list = groups.get(key) ?? [];
-    list.push(row);
-    groups.set(key, list);
-  }
+  // Same shared connected-component grouping as the paid breakdown (§3 / CP-B).
+  // byte-identical to the old `u:<uvid> ?? s:<postId>` keying when no
+  // scheduledPostId is supplied (these display rows currently select none).
+  const groups = groupByVideoIdentity<OffCampaignPostRow>(posts, (row) => ({
+    id: row.id,
+    unifiedVideoId: row.unifiedVideoLink?.unifiedVideoId || null,
+    scheduledPostId: row.scheduledPostId || null,
+    postedAt: row.postedAt,
+  }));
 
   const rows: VideoBreakdownRow[] = [];
   for (const [, groupRows] of groups) {

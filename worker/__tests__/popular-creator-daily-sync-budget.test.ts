@@ -11,15 +11,14 @@
  *   - the deferral count is logged + returned (`deferred`),
  *   - it is NOT counted as a creator error and writes NO scrapeError,
  *   - videos collected BEFORE the stop are still enqueued for enrichment,
- *   - the web-API fallback is skipped for the budget-blocked creator
- *     (lib/popular-creator-sync rethrows the typed error immediately).
+ *   - the typed error short-circuits scrapeInstagramForSync immediately
+ *     (there is no fallback strategy to skip anymore).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const {
   prismaMock,
   igScrapeMock,
-  igWebScrapeMock,
   tiktokScrapeMock,
   dailySyncQueueMock,
   enrichQueueMock,
@@ -36,13 +35,13 @@ const {
       findMany: vi.fn(),
       upsert: vi.fn(),
       updateMany: vi.fn(),
+      aggregate: vi.fn(),
     },
     scheduledPost: {
       findMany: vi.fn(),
     },
   },
   igScrapeMock: vi.fn(),
-  igWebScrapeMock: vi.fn(),
   tiktokScrapeMock: vi.fn(),
   dailySyncQueueMock: {
     getRepeatableJobs: vi.fn(async () => []),
@@ -77,16 +76,25 @@ vi.mock("@/lib/redis-connection", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
-vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
-  mirrorThumbnails: async (
-    items: ReadonlyArray<{ key: string; url: string | null }>,
-  ) => items.map((it) => it.url),
-}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)
+  // and stub ONLY the network+S3 call, so the durable/ephemeral distinction
+  // this suite relies on is computed by production code, not re-implemented
+  // here. The stub reports every non-null url as successfully mirrored.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: async (
+      items: ReadonlyArray<{ key: string; url: string | null }>,
+    ) => items.map((it) => ({ url: it.url, durable: it.url != null })),
+  };
+});
 vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
   upsertEnrichmentBatch: (arg: unknown) => upsertBatchMock(arg),
 }));
@@ -140,6 +148,9 @@ beforeEach(() => {
   // Subsequent sync (already-ingested) so the budget tests stay on the normal
   // 7-day path. Age-out queries default to inert (no stale rows, no retire).
   prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
@@ -183,14 +194,21 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       retiredVideos: 0,
       errors: 0, // budget deferral is NOT a creator error
       deferred: 2, // c2 (blocked) + c3 (never attempted)
+      // Reconcile is best-effort against this test's prisma mock (no
+      // `connectedAccount` surface) — it throws internally, is caught, and
+      // contributes 0 either way.
+      reconciledCreated: 0,
+      // Added 2026-07-26 — the DB-only popularity reconcile's promotion count.
+      // 0 here: this suite's prisma mock has no publicCreatorVideo.groupBy, so
+      // the reconcile throws and is swallowed by the tick's best-effort
+      // try/catch, which is itself the behaviour under test (a reconcile
+      // hiccup must never block the scrape tick).
+      autoPromoted: 0,
     });
 
     // The loop stopped: c3's syncCreator never ran.
     expect(prismaMock.publicCreator.findUnique).toHaveBeenCalledTimes(2);
     expect(igScrapeMock).toHaveBeenCalledTimes(2);
-    // The blocked creator must NOT burn the free web-API fallback either —
-    // the typed error short-circuits the whole chain.
-    expect(igWebScrapeMock).not.toHaveBeenCalled();
 
     // No scrapeError written for the budget-blocked creator.
     const c2ErrorWrites = prismaMock.publicCreator.update.mock.calls.filter(
@@ -241,6 +259,13 @@ describe("runDailySync — looter2 budget exhaustion", () => {
       retiredVideos: 0,
       errors: 0,
       deferred: 2,
+      reconciledCreated: 0,
+      // Added 2026-07-26 — the DB-only popularity reconcile's promotion count.
+      // 0 here: this suite's prisma mock has no publicCreatorVideo.groupBy, so
+      // the reconcile throws and is swallowed by the tick's best-effort
+      // try/catch, which is itself the behaviour under test (a reconcile
+      // hiccup must never block the scrape tick).
+      autoPromoted: 0,
     });
     expect(enrichQueueMock.add).not.toHaveBeenCalled();
     expect(upsertBatchMock).not.toHaveBeenCalled();

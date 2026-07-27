@@ -11,6 +11,10 @@ vi.mock("axios", () => ({
   default: {
     get: (...args: unknown[]) => mockAxiosGet(...args),
   },
+  // pfm-reconcile.ts's 429-retry wrapper checks `isAxiosError` on any thrown
+  // error — the named export must exist even where a given test never rejects.
+  isAxiosError: (err: unknown): boolean =>
+    Boolean(err && typeof err === "object" && (err as { isAxiosError?: boolean }).isAxiosError === true),
 }));
 
 vi.mock("next/server", () => ({
@@ -336,5 +340,140 @@ describe("PFM TikTok profile normalization", () => {
         "Not A Handle!!!",
       ),
     ).toBe("sa_tt");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * H3 — 429 hardening for the blocking GET /v1/social-accounts call.
+ *
+ * This call sits directly in the OAuth callback's request path
+ * (reconcilePfmAccounts is awaited by app/api/oauth/post-for-me/callback/
+ * route.ts). Prod showed this key 429ing constantly on feed syncs, and an
+ * un-retried 429 threw straight into the callback's catch branch — an
+ * opaque "post_for_me_failed" toast for what is really a transient quota
+ * blip. One bounded retry (honoring Retry-After, capped ~5s) lets that blip
+ * degrade to today's existing webhook-recovery path instead.
+ * ------------------------------------------------------------------ */
+describe("reconcilePfmAccounts — 429 retry hardening (H3)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env = { ...ORIGINAL_ENV, POST_FOR_ME_API_KEY: "pfm_test" };
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
+  function axiosError(status: number, retryAfter?: string) {
+    return {
+      isAxiosError: true,
+      message: `Request failed with status code ${status}`,
+      response: {
+        status,
+        headers: retryAfter ? { "retry-after": retryAfter } : {},
+        data: { error: "rate limited" },
+      },
+    };
+  }
+
+  it("429 ONCE then success: one bounded retry completes the reconcile (no error surfaced)", async () => {
+    mockAxiosGet
+      .mockRejectedValueOnce(axiosError(429, "0"))
+      .mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              id: "sa_new",
+              platform: "instagram",
+              username: "new",
+              user_id: "ig-new",
+              status: "connected",
+            },
+          ],
+        },
+      });
+    mockFindUnique.mockResolvedValue(null);
+    mockFindFirst.mockResolvedValue(null);
+    mockUpsert.mockImplementation(async (args) => ({
+      id: `local-${args.create.providerAccountId}`,
+      platform: args.create.platform,
+      username: args.create.username,
+    }));
+    mockUpdateMany.mockResolvedValue({ count: 0 });
+
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+    const result = await reconcilePfmAccounts({
+      userId: "user-1",
+      attachCampaignId: null,
+      connectedPlatform: "INSTAGRAM",
+      providerAccountIds: ["sa_new"],
+    });
+
+    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+    expect(result.created).toHaveLength(1);
+  });
+
+  it("429 TWICE: the retry itself fails too — degrades EXACTLY as today (propagates to the caller, no third attempt, no swallow)", async () => {
+    mockAxiosGet
+      .mockRejectedValueOnce(axiosError(429, "0"))
+      .mockRejectedValueOnce(axiosError(429, "0"));
+
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+    await expect(
+      reconcilePfmAccounts({
+        userId: "user-1",
+        attachCampaignId: null,
+        connectedPlatform: "INSTAGRAM",
+        providerAccountIds: ["sa_new"],
+      }),
+    ).rejects.toMatchObject({ response: { status: 429 } });
+
+    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("honors Retry-After but caps the wait at ~5s rather than the server-advised 30s", async () => {
+    vi.useFakeTimers();
+    try {
+      mockAxiosGet
+        .mockRejectedValueOnce(axiosError(429, "30")) // 30s advised — must be CAPPED
+        .mockResolvedValueOnce({ data: { data: [] } });
+
+      const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+      const promise = reconcilePfmAccounts({
+        userId: "user-1",
+        attachCampaignId: null,
+        connectedPlatform: null,
+      });
+      // Swallow a would-be unhandled rejection if the assertions below ever
+      // fail before `promise` is awaited (keeps the failure message clean).
+      promise.catch(() => {});
+
+      // Well past any reasonable un-capped default, still short of the
+      // (uncapped) 30s the server advised — the retry must NOT have fired yet.
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+
+      // Cross the ~5s cap — the retry fires and the call completes.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await promise;
+      expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a non-retryable error (e.g. 401) is NOT retried — propagates immediately, no added latency", async () => {
+    mockAxiosGet.mockRejectedValueOnce(axiosError(401));
+
+    const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+    await expect(
+      reconcilePfmAccounts({
+        userId: "user-1",
+        attachCampaignId: null,
+        connectedPlatform: null,
+      }),
+    ).rejects.toMatchObject({ response: { status: 401 } });
+
+    expect(mockAxiosGet).toHaveBeenCalledTimes(1);
   });
 });

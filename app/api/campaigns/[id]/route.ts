@@ -8,6 +8,10 @@ import { z } from "zod";
 import { addHours, differenceInDays, isBefore } from "date-fns";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import {
+  sessionControlsCampaign,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { resolveDisplayImage } from "@/lib/resolve-image";
@@ -18,12 +22,34 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
-  violatesBonusExclusivity,
-  BONUS_EXCLUSIVITY_MESSAGE,
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import {
+  buildReviewLinkSurface,
+  REVIEW_LINK_RAW_COLUMNS,
+} from "@/lib/review-link/surface";
+
+/**
+ * Whether this campaign is BRAND-SPONSORED — its brand-controlled lanes
+ * (name/hashtags/daily/pay) are owned by the brand, so the PATCH strip fires and
+ * the creator-facing page hides the edit affordances. Computed from the canonical
+ * isBrandSponsoredCampaign predicate (brandId set AND brand.orgType !==
+ * "COMMUNITY"). A COMMUNITY-org replica carries a brandId but is creator-owned →
+ * NOT sponsored → editable. FAIL CLOSED: a brand-linked row whose orgType didn't
+ * load reads as sponsored (isBrandSponsoredCampaign returns false for a missing
+ * orgType — fail-OPEN for this lock decision — so treat "brandId set but orgType
+ * absent" as sponsored). Callers MUST select/include `brand.orgType`.
+ */
+function isBrandSponsoredReplica(campaign: {
+  brandId: string | null;
+  brand?: { orgType?: string | null } | null;
+}): boolean {
+  if (campaign.brandId !== null && campaign.brand?.orgType == null) return true;
+  return isBrandSponsoredCampaign(campaign);
+}
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
@@ -77,7 +103,34 @@ const patchSchema = z.object({
   tierEvaluationMode: z
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
-  dailyVideos: z.number().int().min(1).optional(),
+  // Stack 2: how a cross-platform video group's views feed pay math (mirrors
+  // PATCH /api/brand/campaign). HIGHEST (default, today) = best platform's
+  // count; COMBINED = platforms sum. Brand campaigns STRIP it below (owned by
+  // the brand), a creator's OWN campaign may set it.
+  viewAggregationMode: z.enum(["HIGHEST", "COMBINED"]).optional(),
+  // Stack 2: per-campaign view counting window in days (1-365, matching the
+  // admin site-setting bounds). null = inherit the admin site setting.
+  viewFreezeDays: z.number().int().min(1).max(365).nullable().optional(),
+  // Stack 2: fixed per-creator-per-cycle retainer, paid at cycle close to every
+  // active roster member (zero-post creators included; no proration). Brand
+  // campaigns STRIP these below; a creator's OWN campaign may set them.
+  retainerEnabled: z.boolean().optional(),
+  retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  // One-time flat rate: a SINGLE payment per creator per campaign (not per
+  // cycle like the retainer, not per video like base pay). Brand campaigns
+  // STRIP these below; a creator's OWN campaign may set them. Editing the
+  // amount never re-pays a creator who was already paid — once-only is
+  // enforced by CampaignFlatRateClaim, not by this config.
+  flatRateEnabled: z.boolean().optional(),
+  flatRateAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  dailyVideos: z.number().int().min(1).max(30).optional(),
+  // Brand-only PLANNING number — an optional $ cap on this campaign's current
+  // pay-cycle spend. Positive when set (a $0 cap is meaningless — use null to
+  // clear it instead), nullable/optional so it can be cleared or left
+  // untouched. Never a hard stop — no posting/payout code path reads it; it
+  // only drives the 80%/100% spend alerts (lib/alerts/budget-cap/). Stripped
+  // below for brand-sponsored replicas, mirroring dailyVideos.
+  budgetCap: z.number().positive().finite().max(MAX_PAY_RATE).nullable().optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
     { message: "Maximum 5 hashtags allowed" }
@@ -88,10 +141,28 @@ const patchSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
+
+  // REASSIGNMENT ESCAPE (codex F3-r4): the parent campaign is tenant-scoped
+  // below (~:185), but `scheduledPosts.targets` serializes each target's full
+  // PostTarget row + its connectedAccount handle. A target's connectedAccount can
+  // be REASSIGNED to another org's campaign after this campaign's guard passes,
+  // leaking the foreign connectedAccountId / handle / platformPostId / privacy
+  // flags / publishing metadata. Embed the scope as a RELATION predicate on the
+  // target's connectedAccount so its CURRENT campaign is read ATOMICALLY with the
+  // target (no snapshot-set check/use race). `null` off-impersonation → the
+  // predicate is a no-op (`where: {}`), so self-access is byte-identical.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+    : null;
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
@@ -109,6 +180,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
           name: true,
           brandColors: true,
           brandLogo: true,
+          // orgType: drives `brandSponsored` below — a COMMUNITY-org replica is
+          // creator-owned, so the page shows its edit affordances (daily target,
+          // hashtags, pay, name) even though it carries a brandId.
+          orgType: true,
         },
       },
       connectedAccounts: {
@@ -142,8 +217,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
         orderBy: { scheduledAt: "desc" },
         take: 20,
         include: {
+          // The post owner's account-wide review-link kill switch. Selected
+          // per post rather than assumed from the acting user: a campaign's
+          // posts are not guaranteed to share one owner, and the gate must
+          // read the actual post owner's setting, never the viewer's.
+          user: { select: { reviewLinksDisabled: true } },
           video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
           targets: {
+            // Reassignment escape (codex F3-r4): admit only targets whose
+            // connectedAccount is STILL owned by the bound org under View-as, read
+            // atomically via the relation predicate. `where: {}` off-impersonation
+            // → byte-identical self-access.
+            where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
             include: {
               connectedAccount: { select: { platform: true, username: true } },
             },
@@ -165,6 +250,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read the full pay config, connected-account identifiers, or scheduled content
+  // of a campaign owned by ANOTHER brand M happens to belong to. Admit the
+  // campaign iff its owning org === the org the "View as" session is bound to
+  // (`scopeOrgId`) — brand tenant, or a standalone-master replica whose master
+  // belongs to that org; the SAME "prefer brand relation, else master owner"
+  // precedent the brandLogo fallback below (~:202) uses, unified into the one
+  // canonical resolver. 404 (never reveal a foreign id exists), matching this
+  // route's not-owned style. No-op when not impersonating → self-access is
+  // byte-identical. `campaign` from the findFirst above carries userId/brandId/
+  // masterCampaignId as scalars, exactly the tenant columns the guard reconciles.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
   const postsWithThumbnails = campaign.scheduledPosts.map((post) => {
     const thumbnailUrl = post.video?.thumbnailPath
@@ -172,6 +272,23 @@ export async function GET(_req: NextRequest, { params }: Params) {
       : null;
     return {
       ...post,
+      // Purely derived from columns already loaded above — no query, and
+      // emphatically no mint. `null` for every post that may not have a
+      // public link, so the card renders nothing for it.
+      reviewLink: buildReviewLinkSurface({
+        videoId: post.videoId,
+        autoFeedbackOverride: post.autoFeedbackOverride,
+        ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
+        reviewPublicId: post.reviewPublicId,
+        reviewLinkExpiresAt: post.reviewLinkExpiresAt,
+        reviewLinkRevokedAt: post.reviewLinkRevokedAt,
+      }),
+      // `user` was selected only to feed the gate above — it is an account
+      // setting belonging to the post's owner, not page data. Drop it.
+      user: undefined,
+      // The derived `reviewLink` is the only form of the link the client
+      // needs; the raw bearer token must not also ride along in the spread.
+      ...REVIEW_LINK_RAW_COLUMNS,
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
@@ -216,19 +333,56 @@ export async function GET(_req: NextRequest, { params }: Params) {
     brandLogoUrl = await resolveDisplayImage(ownerLogo);
     if (!brandLogoName) brandLogoName = ownerName;
   }
+  // budgetCap is the OWNING ORG's own financial-planning number. Owner
+  // 2026-07-23 (widening #981): "budget cap is a brand campaign type thing
+  // it shouldn't appear on open campaigns or campaigns you create yourself...
+  // budget cap is for brands" — it must not appear on ANY creator-side
+  // campaign surface (self-created, community replica, brand replica), only
+  // on ORG-side surfaces (brand/community org campaign MANAGEMENT). This
+  // route is ownership-scoped (`where: { id, userId: userId! }`), so the only
+  // row it can ever return that genuinely belongs to an org — as opposed to a
+  // creator's copy of one — is the org's own MASTER row itself
+  // (`campaign.isMaster`; masters are created with `userId === brandId`, the
+  // org's own account — see app/api/admin/campaigns/route.ts). EVERY other
+  // row (a self-serve campaign, a COMMUNITY-org replica, or a brand-sponsored
+  // replica) is creator-owned regardless of brandId/orgType, so budgetCap is
+  // omitted from all of them. Gated on ROW OWNERSHIP (isMaster), not campaign
+  // "type" (brandId/orgType) — a dual-account org login reading/patching
+  // their OWN master through this same generic route must still see their
+  // own planning number; `isBrandSponsoredReplica` alone can't tell that case
+  // apart from a brand-sponsored replica (both carry brandId + a non-COMMUNITY
+  // orgType). Destructure it OFF the raw `campaign` spread below so a
+  // creator-side response omits the key entirely instead of leaking the raw
+  // Decimal (or a computed value) through `...campaign`.
+  const { budgetCap: rawBudgetCap, ...campaignWithoutBudgetCap } = campaign;
+  const sponsored = isBrandSponsoredReplica(campaign);
+  const isOrgOwnedRow = campaign.isMaster === true;
   const enrichedCampaign = {
-    ...campaign,
+    ...campaignWithoutBudgetCap,
     campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,
+    // Discriminator the creator-facing page uses to decide whether the
+    // brand-controlled fields (name/hashtags/daily/pay) are editable. A
+    // COMMUNITY-org replica is creator-owned → editable; a real brand replica is
+    // locked. Mirrors the PATCH strip so the UI and server agree. Unrelated to
+    // the budgetCap ownership gate above (that one widens to self-serve +
+    // COMMUNITY too; this one still only covers the brand-controlled fields).
+    brandSponsored: sponsored,
+    brand: campaign.brand,
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     cpmRate: toNumOrNull(campaign.cpmRate),
+    ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawBudgetCap) } : {}),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => {
-      // Strip the raw needsReauthAt timestamp before sending to the client —
-      // it only drives the computed tokenExpired boolean below; the response
-      // contract doesn't otherwise expose it (mirrors app/api/accounts/route.ts).
-      const { needsReauthAt, ...rest } = a;
+      // Strip the raw needsReauthAt / cookieLinkedAt / cookieExpiresAt timestamps
+      // before sending to the client — they ONLY drive the computed tokenExpired
+      // / cookieLinked / cookieExpired booleans below; the response contract
+      // exposes the derived status, never the raw lifecycle metadata (codex F4
+      // round-2: the prior `...rest` spread leaked both cookie timestamps, the
+      // same class as the PATCH leak, and the shared forbidden-field sentinel now
+      // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
+      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
       return {
         ...rest,
         // TikTok access tokens expire every 24h. Normally the worker refreshes
@@ -257,12 +411,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
               : null,
-        cookieLinked: !!a.cookieLinkedAt,
-        cookieExpired: a.cookieExpiresAt
-          ? isBefore(a.cookieExpiresAt, new Date())
+        cookieLinked: !!cookieLinkedAt,
+        cookieExpired: cookieExpiresAt
+          ? isBefore(cookieExpiresAt, new Date())
           : false,
-        cookieExpiresInDays: a.cookieExpiresAt
-          ? differenceInDays(a.cookieExpiresAt, new Date())
+        cookieExpiresInDays: cookieExpiresAt
+          ? differenceInDays(cookieExpiresAt, new Date())
           : null,
       };
     }),
@@ -279,6 +433,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
+    // brand.orgType — REQUIRED to decide brand-SPONSORED (isBrandSponsoredReplica)
+    // vs a creator-owned COMMUNITY-org replica. A COMMUNITY-org replica carries a
+    // brandId but its creator owns hashtags/daily/pay/name, so its edits must NOT
+    // be stripped.
+    include: { brand: { select: { orgType: true } } },
   });
   if (!campaign) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -293,13 +452,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Brand campaigns: ALL fields below are owned by the brand and propagated
-  // from /api/brand/campaign. Creators editing them would either be a no-op
-  // (clobbered on next brand PATCH) or a real ownership conflict, so we
-  // strip them here.
+  // Brand-SPONSORED campaigns: ALL fields below are owned by the brand and
+  // propagated from /api/brand/campaign. Creators editing them would either be a
+  // no-op (clobbered on next brand PATCH) or a real ownership conflict, so we
+  // strip them here. A COMMUNITY-org replica (brandId set, orgType COMMUNITY) is
+  // creator-owned — the joiner controls these via the join wizard — so it is NOT
+  // stripped (mirrors finish-join's isBrandSponsoredCampaign gate). FAIL CLOSED:
+  // a brand-linked row whose orgType didn't load is treated as sponsored (strip),
+  // so a load failure can never silently unlock brand config.
   // Keep this list in sync with BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts
   const updateData: typeof parsed.data = { ...parsed.data };
-  if (campaign.brandId) {
+  const sponsoredForPatch = isBrandSponsoredReplica(campaign);
+  if (sponsoredForPatch) {
     delete updateData.name;
     delete updateData.paymentPerVideo;
     delete updateData.basePayMinViews;
@@ -312,43 +476,46 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete (updateData as { cpmMode?: unknown }).cpmMode;
     delete updateData.cpmMinViews;
     delete (updateData as { tierEvaluationMode?: unknown }).tierEvaluationMode;
+    // Stack 2 counting rules + retainer are brand-controlled on a sponsored
+    // replica (mirrors BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts).
+    delete updateData.viewAggregationMode;
+    delete updateData.viewFreezeDays;
+    delete updateData.retainerEnabled;
+    delete updateData.retainerAmount;
+    delete updateData.flatRateEnabled;
+    delete updateData.flatRateAmount;
     delete updateData.description;
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
     delete updateData.color;
     // payCycleFrequency isn't in patchSchema today but if it's added, it
     // belongs in this strip list too.
+    // budgetCap is NOT stripped here — it has its own broader, ownership-based
+    // gate below (isOrgOwnedRow) that covers this branch too, plus self-serve
+    // and COMMUNITY-org replicas this branch never reaches.
   }
 
-  // Bonus-type exclusivity (view bonuses XOR CPM), enforced at the EDIT
-  // boundary (post-strip, so brand campaigns where the creator can't edit
-  // pay fields are unaffected): when this payload touches the bonus/CPM
-  // lanes, the RESULTING pay structure may activate at most one. Untouched
-  // legacy rows that already carry both keep paying both.
-  if (
-    updateData.viewBonuses !== undefined ||
-    updateData.cpmRate !== undefined ||
-    updateData.cpmTiers !== undefined
-  ) {
-    const resulting = {
-      viewBonuses:
-        updateData.viewBonuses !== undefined
-          ? updateData.viewBonuses
-          : ((campaign.viewBonuses as ReadonlyArray<unknown> | null) ?? null),
-      cpmRate:
-        updateData.cpmRate !== undefined ? updateData.cpmRate : campaign.cpmRate,
-      cpmTiers:
-        updateData.cpmTiers !== undefined
-          ? updateData.cpmTiers
-          : ((campaign.cpmTiers as ReadonlyArray<unknown> | null) ?? null),
-    };
-    if (violatesBonusExclusivity(resulting)) {
-      return NextResponse.json(
-        { error: BONUS_EXCLUSIVITY_MESSAGE },
-        { status: 400 },
-      );
-    }
+  // budgetCap ownership gate (owner 2026-07-23 widening #981 — "budget cap is
+  // a brand campaign type thing... it shouldn't appear on open campaigns or
+  // campaigns you create yourself... budget cap is for brands"). Strip it
+  // from EVERY creator-owned row's write — self-serve, COMMUNITY-org replica,
+  // AND brand-sponsored replica alike — server-side consistency with the UI,
+  // which no longer exposes a budget-cap control anywhere on the creator
+  // page. Only the org's own MASTER row (`isMaster`, userId === the org's own
+  // account) may actually set its own planning number. Independent of the
+  // sponsoredForPatch strip-list above, which still governs the
+  // brand-CONTROLLED fields (name/pay/hashtags/dailyVideos/color) on
+  // isBrandSponsoredReplica only — a COMMUNITY replica and a self-serve
+  // campaign keep editing those, just never budgetCap.
+  const isOrgOwnedRow = campaign.isMaster === true;
+  if (!isOrgOwnedRow) {
+    delete updateData.budgetCap;
   }
+
+  // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
+  // both, or neither may be active on top of base pay. The former view
+  // bonuses XOR CPM edit-boundary gate is removed — the aggregate engine
+  // always composed a both-active structure (see lib/pay-validation.ts).
 
   // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
   // (payload merged over the current row), post-strip so brand campaigns —
@@ -400,7 +567,41 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // rename/recolor response can't resurrect a disconnected account as
       // "connected". Mirrors the GET handler's filter above (~:121, fixed by
       // #838) — this PATCH handler was the residual unfixed site.
-      include: { connectedAccounts: { where: { disconnectedAt: null } } },
+      //
+      // CREDENTIAL SENTINEL (P1-GATE2 F5 + codex F4): a bare `include` shipped
+      // EVERY ConnectedAccount column into this browser response — the AES-256-GCM
+      // ciphertexts (accessToken, refreshToken, pageAccessToken, browserCookies),
+      // the residential proxyUrl and the anti-detection fingerprintSeed. Project
+      // an explicit response-safe field set so the secrets are never queried, let
+      // alone serialized. cookieLinkedAt / cookieExpiresAt are raw account
+      // lifecycle metadata — the shared forbidden-field sentinel classifies both
+      // as never-serialize (they belong to the same class the post-detail
+      // credential sentinel enforces). This PATCH response's connectedAccounts is
+      // not read by the client (the rename/recolor handlers consume only
+      // data.name / color / … — see app/campaigns/[id]/page.tsx), so no derived
+      // cookie-health field is needed here; if a caller ever needs it, expose
+      // derived booleans (cookieLinked / cookieExpired) like the GET handler, NOT
+      // the raw timestamps.
+      // Matches the GET handler's response-safe connectedAccounts projection.
+      // needsReauthAt is NOT selected: the GET handler only queries it to derive
+      // tokenExpired then strips it, and this PATCH response derives nothing, so
+      // there is no reason to query it here — keeping it out makes the two verbs'
+      // raw-column projections identical (codex F4 round-2).
+      include: {
+        connectedAccounts: {
+          where: { disconnectedAt: null },
+          select: {
+            id: true,
+            platform: true,
+            username: true,
+            platformUserId: true,
+            provider: true,
+            tokenExpiresAt: true,
+            autoWarmup: true,
+            createdAt: true,
+          },
+        },
+      },
     });
     if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
       try {
@@ -413,10 +614,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       }
     }
     // Serialize the Decimal money columns to plain numbers (audit P1-8).
+    // budgetCap: same ownership omission as GET (isOrgOwnedRow, computed
+    // above) — a creator-owned campaign's PATCH response (e.g. saving
+    // `notes`, the one field a joiner may set) must not hand the org's
+    // planning number back to the creator's Network tab even though the
+    // write itself was already stripped above. Destructure it OFF `updated`
+    // so the `...updated` spread can't leak the raw Decimal through.
+    const { budgetCap: rawUpdatedBudgetCap, ...updatedWithoutBudgetCap } = updated;
     return NextResponse.json({
-      ...updated,
+      ...updatedWithoutBudgetCap,
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
+      ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawUpdatedBudgetCap) } : {}),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Update failed";

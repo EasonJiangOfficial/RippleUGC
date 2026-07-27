@@ -20,7 +20,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const {
   prismaMock,
   igScrapeMock,
-  igWebScrapeMock,
   tiktokScrapeMock,
   dailySyncQueueMock,
   enrichQueueMock,
@@ -43,7 +42,6 @@ const {
     },
   },
   igScrapeMock: vi.fn(),
-  igWebScrapeMock: vi.fn(),
   tiktokScrapeMock: vi.fn(),
   dailySyncQueueMock: {
     getRepeatableJobs: vi.fn(async () => []),
@@ -77,16 +75,25 @@ vi.mock("@/lib/redis-connection", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
-vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
-  mirrorThumbnails: async (
-    items: ReadonlyArray<{ key: string; url: string | null }>,
-  ) => items.map((it) => it.url),
-}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  // Keep the REAL pure helpers (thumbnailMirrorFields, isDurableThumbnailUrl)
+  // and stub ONLY the network+S3 call, so the durable/ephemeral distinction
+  // this suite relies on is computed by production code, not re-implemented
+  // here. The stub reports every non-null url as successfully mirrored.
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: async (
+      items: ReadonlyArray<{ key: string; url: string | null }>,
+    ) => items.map((it) => ({ url: it.url, durable: it.url != null })),
+  };
+});
 vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
   upsertEnrichmentBatch: (arg: unknown) => upsertBatchMock(arg),
 }));

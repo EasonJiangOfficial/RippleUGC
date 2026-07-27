@@ -16,7 +16,8 @@ import { safeJson } from "@/lib/safe-json";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
 // import { Toggle } from "@/components/ui/Toggle";
 
-import { startOAuthFlow } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
@@ -26,9 +27,59 @@ import {
   CONNECT_POPUP_CLOSED_GRACE_MS,
   CONNECT_SPINNER_CAP_MS,
   CONNECT_STABLE_COUNT_TARGET,
+  CONNECT_STABLE_ZERO_TARGET,
+  feedPollProgressPct,
   nextStableCount,
+  nextStableZeroCount,
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
+
+/**
+ * Post-For-Me connect-failure copy — platform + detail-slug aware.
+ *
+ * `detail` is the bounded, allow-listed slug threaded from
+ * app/api/oauth/post-for-me/callback/route.ts (mapPfmFailureDetail in
+ * lib/oauth-pfm-return.ts) — NEVER raw upstream text, so this function never
+ * needs to (and must not) render `detail`/`platform` verbatim. `platform` is
+ * the lowercase slug ("facebook" | "instagram" | "tiktok" | "youtube").
+ *
+ * Root-caused (2026-07-20 prod-log investigation): every observed
+ * "post_for_me_failed" toast was PFM's hosted OAuth returning
+ * isSuccess=false with error="No valid accounts found" (Facebook: no Page
+ * access granted during login) or error="No code provided" (user
+ * cancelled) — never an app exception. This copy replaces the previously
+ * unmapped raw slug with actionable, platform-specific guidance.
+ *
+ * Mirrored (same platform/detail → same message) in
+ * components/campaigns/wizard/JoinStepConnect.tsx's PFM failure mapping —
+ * keep both in sync on any future edit.
+ */
+function pfmFailureCopy(
+  platform: string | null | undefined,
+  detail: string | null | undefined,
+): string {
+  if (detail === "cancelled") return "Connection was cancelled.";
+  if (detail === "no_valid_accounts") {
+    if (platform === "facebook") {
+      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+    }
+    if (platform === "instagram") {
+      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+    }
+    if (platform === "tiktok") {
+      return "No TikTok account could be linked — please try connecting again.";
+    }
+    return "No connectable account was found for that login. Please try again.";
+  }
+  return "That connection didn't complete. Please try connecting again.";
+}
+
+const PFM_FAILURE_PLATFORM_LABELS: Record<string, string> = {
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  youtube: "YouTube",
+  facebook: "Facebook",
+};
 
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -118,6 +169,10 @@ export function AccountsContent() {
   const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
     new Set(),
   );
+  // Attempt index of the in-flight feed-scrape poll, so the per-account
+  // syncing bar shows honest progress (attempt / max) rather than a stuck
+  // half-fill. One connect syncs at a time, so a single counter suffices.
+  const [syncAttempt, setSyncAttempt] = useState(0);
   const pendingPlatformRef = useRef<
     "instagram" | "tiktok" | "youtube" | "facebook" | null
   >(null);
@@ -237,6 +292,15 @@ export function AccountsContent() {
       toast.error(
         "That account is already connected to another RippleUGC account. Disconnect it there first, then connect it here.",
       );
+    } else if (error === "post_for_me_failed") {
+      // Full-page (mobile / popup-blocked) redirect return — platform rides
+      // its own allow-listed query param here (added alongside detail by the
+      // callback), since this branch has no popup payload to read it from.
+      const platform = searchParams.get("platform");
+      const label = platform
+        ? (PFM_FAILURE_PLATFORM_LABELS[platform] ?? "Account")
+        : "Account";
+      toast.error(`${label} connection failed: ${pfmFailureCopy(platform, detail)}`);
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
     } else if (success === "tiktok") {
@@ -300,6 +364,7 @@ export function AccountsContent() {
       platform?: string;
       success?: boolean;
       errorReason?: string | null;
+      detail?: string | null;
       ts?: number;
     }) {
       if (payload?.type !== "oauth_complete") return;
@@ -331,7 +396,13 @@ export function AccountsContent() {
         );
       } else {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
-        const explanation = reason ? reasonText[reason] ?? reason : "unknown error";
+        const detail = typeof payload.detail === "string" ? payload.detail : null;
+        const explanation =
+          reason === "post_for_me_failed"
+            ? pfmFailureCopy(payload.platform ?? null, detail)
+            : reason
+              ? (reasonText[reason] ?? reason)
+              : "unknown error";
         toast.error(`${label} connection failed: ${explanation}`);
         // Failure path: clear the connecting spinner the click set, since
         // no account will arrive. Watchdogs are now obsolete.
@@ -460,12 +531,14 @@ export function AccountsContent() {
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
-    const launch = startOAuthFlow(`/api/oauth/${platform}`);
+    const launch = launchOAuthWithPopupFallback(`/api/oauth/${platform}`);
 
-    // Mobile path: the page is doing a full-page redirect to the OAuth route
-    // and is about to unmount. There is no opener to watch and no spinner to
-    // cap — the user lands back on /accounts?success=<platform> after the
-    // callback, where the mount effect reads the query param + re-fetches.
+    // Mobile path — OR a desktop popup the browser BLOCKED (window.open →
+    // null), which launchOAuthWithPopupFallback converts into the same same-tab
+    // redirect: the page is doing a full-page redirect to the OAuth route and
+    // is about to unmount. There is no opener to watch and no spinner to cap —
+    // the user lands back on /accounts?success=<platform> after the callback,
+    // where the mount effect reads the query param + re-fetches.
     if (launch.mode === "redirect") return;
 
     const popup = launch.window;
@@ -588,7 +661,9 @@ export function AccountsContent() {
       // arrives (e.g. a brand-new account with zero posts) — the loading
       // bar can never hang forever.
       setSyncingAccountIds((prev) => new Set(prev).add(newId!));
+      setSyncAttempt(0);
       let stableCount = 0;
+      let stableZeroCount = 0;
       let prevMediaCount = -1;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
@@ -604,18 +679,32 @@ export function AccountsContent() {
           prevCount: prevMediaCount,
           stableCount,
         });
+        stableZeroCount = nextStableZeroCount({
+          count,
+          prevCount: prevMediaCount,
+          stableZeroCount,
+        });
         prevMediaCount = count;
+        setSyncAttempt(i + 1);
+        // Settle (two equal non-zero counts), zero-post early exit (two
+        // confirmed zeros — a 0-post account is a valid final state, clears at
+        // ~9s not 60s), or the attempt cap (guaranteed termination).
         if (
           shouldStopFeedPoll({
             attempt: i + 1,
             maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
             stableCount,
             stableTarget: CONNECT_STABLE_COUNT_TARGET,
+            stableZeroCount,
+            stableZeroTarget: CONNECT_STABLE_ZERO_TARGET,
           })
         ) {
           break;
         }
       }
+      // Fill to 100% on completion (incl. the zero early exit) before the bar
+      // unmounts, so progress reads finished rather than frozen mid-fill.
+      if (isMountedRef.current) setSyncAttempt(CONNECT_PHASE2_MAX_ATTEMPTS);
     } finally {
       if (isMountedRef.current) {
         setConnectingPlatform(null);
@@ -891,7 +980,17 @@ export function AccountsContent() {
                     {account.tokenExpired && (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
-                        Token Expired
+                        {/* POST_FOR_ME accounts: PFM auto-refreshes the
+                            underlying OAuth token transparently, so this flag
+                            (needsReauthAt, health-sweep #40) is NEVER an
+                            actual token expiry — it's a dead refresh token,
+                            revoked permission, or invalidated session. "Token
+                            Expired" was misleading (and gave the creator no
+                            explanation of what to do); name the actual state
+                            instead. Direct-provider accounts still show the
+                            literal, accurate "Token Expired" for a real
+                            tokenExpiresAt-based expiry. */}
+                        {reconnectBadgeLabel(account.provider)}
                       </Badge>
                     )}
                     {!account.tokenExpired &&
@@ -1020,7 +1119,15 @@ export function AccountsContent() {
                               {syncingAccountIds.has(account.id) ? (
                                 <div className="h-5 flex items-center justify-center">
                                   <div className="w-full h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                                    <div className="h-full w-1/2 bg-blue-500 rounded-full animate-pulse" />
+                                    <div
+                                      className="h-full bg-blue-500 rounded-full transition-[width] duration-500 ease-out"
+                                      style={{
+                                        width: `${feedPollProgressPct({
+                                          attempt: syncAttempt,
+                                          maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+                                        })}%`,
+                                      }}
+                                    />
                                   </div>
                                 </div>
                               ) : (

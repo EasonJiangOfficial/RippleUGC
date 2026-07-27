@@ -4,12 +4,61 @@ import Link from "next/link";
 import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
+import { withSpotlight } from "@/lib/spotlight";
+import type { CreatorOnboardingStep, CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";
 
-export function CreatorOnboardingRoadmapCard({ compact = false }: { compact?: boolean }) {
+/**
+ * Destination overrides for checklist CTAs that should spotlight a specific
+ * control on the page they land on (owner directive 2026-07-22). Only steps
+ * with a clear, single destination control get an entry:
+ *
+ *  - "drive" ("Connect posting source") → the Auto Poster's Plan tab
+ *    (default), where the sticky tab row's Connect posting source button
+ *    lives (#924).
+ *  - "campaign" ("Set up your campaign") → /campaigns is a thin redirect to
+ *    /posts/create?tab=campaigns (UI cleanup batch 2); link straight to the
+ *    resolved destination so the spotlight param survives the hop, and
+ *    highlight the Campaigns tab in that same sticky tab row.
+ *
+ * "accounts" ("Connect your accounts") is intentionally NOT included: its
+ * href (/accounts) renders FOUR separate platform-connect buttons
+ * (Instagram/TikTok/YouTube/Facebook) with no single "the" button to
+ * highlight, so it keeps navigating with its plain step.href, unspotlit.
+ */
+const SPOTLIGHT_TARGETS: Partial<
+  Record<CreatorOnboardingStepId, { href: string; targetId: string }>
+> = {
+  drive: { href: "/posts/create", targetId: "connect-posting-source" },
+  campaign: { href: "/posts/create?tab=campaigns", targetId: "campaign-tab" },
+};
+
+/** The href to navigate to for a checklist step's Start/Continue CTA. */
+function ctaHref(step: CreatorOnboardingStep): string {
+  const target = SPOTLIGHT_TARGETS[step.id];
+  return target ? withSpotlight(target.href, target.targetId) : step.href;
+}
+
+export function CreatorOnboardingRoadmapCard({
+  compact = false,
+  alwaysShow = false,
+}: {
+  compact?: boolean;
+  /**
+   * Keep rendering the (completed) checklist in compact mode instead of
+   * self-hiding. Default false preserves the original solo-creator behavior:
+   * once onboarding is done there's nothing left to say, so the card
+   * vanishes. A caller pairing this card with ANOTHER roadmap — e.g.
+   * CreatorWorkspaceHub for a community member, alongside RoadmapNextUpCard —
+   * sets this true so "Getting started" stays visible (owner 2026-07-22: a
+   * community member must see BOTH their own roadmap and their community's,
+   * not have the own one disappear the moment onboarding finishes).
+   */
+  alwaysShow?: boolean;
+}) {
   const { roadmap, loading } = useCreatorOnboardingRoadmap();
 
   if (loading || !roadmap) return null;
-  if (!roadmap.focusMode && compact) return null;
+  if (!roadmap.focusMode && compact && !alwaysShow) return null;
 
   const complete = roadmap.done >= roadmap.total;
 
@@ -44,7 +93,7 @@ export function CreatorOnboardingRoadmapCard({ compact = false }: { compact?: bo
               </div>
               {!step.completed && roadmap.nextStep?.id === step.id && (
                 <Link
-                  href={step.href}
+                  href={ctaHref(step)}
                   className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
                 >
                   Start
@@ -57,7 +106,7 @@ export function CreatorOnboardingRoadmapCard({ compact = false }: { compact?: bo
 
       {roadmap.nextStep && !complete && (
         <Link
-          href={roadmap.nextStep.href}
+          href={ctaHref(roadmap.nextStep)}
           className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] transition hover:opacity-80"
         >
           Continue: {roadmap.nextStep.title} <ArrowRight className="h-3.5 w-3.5" />

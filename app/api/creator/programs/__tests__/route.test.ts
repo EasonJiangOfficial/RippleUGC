@@ -1,0 +1,332 @@
+/**
+ * Tests for GET /api/creator/programs.
+ *
+ * The route unions THREE sources into one list, each row tagged with how the
+ * caller is attached to it (`relation`):
+ *   - BrandMembership            -> "MEMBER" (a community they JOINED)
+ *   - BrandTeamMember role OWNER -> "OWNER"  (a community they CREATED)
+ *   - BrandTeamMember other role -> "STAFF"  (one they merely help run)
+ *   - the caller's OWN community org row -> "OWNER" (org account logged in as
+ *     itself; it holds no team seat for itself)
+ *
+ * The union exists because ownership and membership live in DIFFERENT tables: a
+ * community founder has NO BrandMembership row in their own community, so the
+ * old membership-only query structurally could not see the community they
+ * created.
+ *
+ * Auth goes through the SAME impersonation-aware resolver the creator-todos
+ * summary route uses (lib/community/acting-user), so admin "Log in as" is
+ * transparently handled there — the one case THIS route must itself refuse is a
+ * live read-only "View as" session (impersonating: true): it returns an empty
+ * list rather than ever resolving/serving program data through that surface.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockResolveActingUserId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/acting-user", () => ({
+  resolveActingUserId: () => mockResolveActingUserId(),
+}));
+
+const mocks = vi.hoisted(() => ({
+  prisma: {
+    brandMembership: { findMany: vi.fn() },
+    brandTeamMember: { findMany: vi.fn() },
+    user: { findUnique: vi.fn() },
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+
+import { GET } from "@/app/api/creator/programs/route";
+
+function seedActing(overrides: Partial<{
+  actingUserId: string;
+  sessionUserId: string;
+  impersonating: boolean;
+}> = {}) {
+  mockResolveActingUserId.mockResolvedValue({
+    actingUserId: "creator-1",
+    sessionUserId: "creator-1",
+    scopeOrgId: null,
+    impersonating: false,
+    leaderId: null,
+    error: null,
+    ...overrides,
+  });
+}
+
+function seedUnauthorized() {
+  mockResolveActingUserId.mockResolvedValue({
+    actingUserId: null,
+    sessionUserId: null,
+    scopeOrgId: null,
+    impersonating: false,
+    leaderId: null,
+    error: new Response(JSON.stringify({ error: "Unauthorized" }), {
+      status: 401,
+    }),
+  });
+}
+
+/** A community org row as the route selects it. */
+function org(id: string, brandName: string | null, orgType = "COMMUNITY") {
+  return {
+    id,
+    name: "Leader Name",
+    brandName,
+    orgType,
+    roadmapEnabled: true,
+    opportunitiesEnabled: true,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.prisma.brandMembership.findMany.mockResolvedValue([]);
+  mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  // Default: the caller is a plain creator, not a community org account.
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    ...org("creator-1", null, "BRAND"),
+    role: "CREATOR",
+  });
+});
+
+describe("GET /api/creator/programs — auth", () => {
+  it("returns the resolver's error for an unauthenticated caller; no DB read", async () => {
+    seedUnauthorized();
+    const res = await GET();
+    expect(res.status).toBe(401);
+    expect(mocks.prisma.brandMembership.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandTeamMember.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns an EMPTY list while a read-only 'View as' impersonation is live — never queries the DB (do not leak data through that surface)", async () => {
+    seedActing({ impersonating: true, actingUserId: "impersonated-creator" });
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect((await res.json()).programs).toEqual([]);
+    expect(mocks.prisma.brandMembership.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.brandTeamMember.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/creator/programs — memberships (relation: MEMBER)", () => {
+  it("returns an empty list for a creator with no attachments at all (fail-silent empty)", async () => {
+    seedActing();
+    const res = await GET();
+    expect(res.status).toBe(200);
+    expect((await res.json()).programs).toEqual([]);
+  });
+
+  it("maps each membership's org to a MEMBER row", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "community-1",
+          name: "Leader Name",
+          brandName: "Creator Catalyst",
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: false,
+        },
+      },
+      {
+        brand: {
+          id: "brand-1",
+          name: "Owner Name",
+          brandName: "Axle",
+          orgType: "BRAND",
+          roadmapEnabled: false,
+          opportunitiesEnabled: true,
+        },
+      },
+    ]);
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const { programs } = await res.json();
+    expect(programs).toEqual([
+      {
+        id: "community-1",
+        name: "Creator Catalyst",
+        orgType: "COMMUNITY",
+        roadmapEnabled: true,
+        opportunitiesEnabled: false,
+        relation: "MEMBER",
+      },
+      {
+        id: "brand-1",
+        name: "Axle",
+        orgType: "BRAND",
+        roadmapEnabled: false,
+        opportunitiesEnabled: true,
+        relation: "MEMBER",
+      },
+    ]);
+  });
+
+  it("queries by the RESOLVED acting user id, not a raw session id (impersonation-aware)", async () => {
+    seedActing({ actingUserId: "resolved-creator" });
+    await GET();
+    expect(mocks.prisma.brandMembership.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { creatorId: "resolved-creator" } }),
+    );
+    expect(mocks.prisma.brandTeamMember.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: "resolved-creator", brand: { orgType: "COMMUNITY" } },
+      }),
+    );
+  });
+
+  it("falls back to the org's `name` then a generic label when brandName is null", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        brand: {
+          id: "org-1",
+          name: null,
+          brandName: null,
+          orgType: "COMMUNITY",
+          roadmapEnabled: true,
+          opportunitiesEnabled: true,
+        },
+      },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(typeof programs[0].name).toBe("string");
+    expect(programs[0].name.length).toBeGreaterThan(0);
+  });
+});
+
+describe("GET /api/creator/programs — ownership + staff (the reported bug)", () => {
+  it("returns a community the caller OWNS via an OWNER team seat, which has NO BrandMembership row", async () => {
+    seedActing();
+    // The founder's own community: zero membership rows, one OWNER seat. This
+    // is the exact production shape that made the community invisible before.
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([]);
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "OWNER", brand: org("community-own", "My Community") },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0]).toMatchObject({
+      id: "community-own",
+      name: "My Community",
+      relation: "OWNER",
+    });
+  });
+
+  it("tags a NON-owner team seat as STAFF (MANAGER / HEAD_EDITOR / EDITOR / VA)", async () => {
+    seedActing();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "MANAGER", brand: org("community-a", "A") },
+      { role: "HEAD_EDITOR", brand: org("community-b", "B") },
+      { role: "EDITOR", brand: org("community-c", "C") },
+      { role: "VA", brand: org("community-d", "D") },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs.map((p: { relation: string }) => p.relation)).toEqual([
+      "STAFF",
+      "STAFF",
+      "STAFF",
+      "STAFF",
+    ]);
+  });
+
+  it("returns owned, staffed AND joined rows together, each with its own discriminator", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("joined-1", "Joined") },
+    ]);
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "OWNER", brand: org("owned-1", "Owned") },
+      { role: "MANAGER", brand: org("staffed-1", "Staffed") },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    const byId = Object.fromEntries(
+      programs.map((p: { id: string; relation: string }) => [p.id, p.relation]),
+    );
+    expect(byId).toEqual({
+      "joined-1": "MEMBER",
+      "owned-1": "OWNER",
+      "staffed-1": "STAFF",
+    });
+  });
+
+  it("treats a COMMUNITY ORG ACCOUNT logged in as itself as the OWNER of its own community (no team seat exists for itself)", async () => {
+    seedActing({ actingUserId: "community-org", sessionUserId: "community-org" });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...org("community-org", "My Community"),
+      role: "BRAND",
+    });
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0]).toMatchObject({
+      id: "community-org",
+      relation: "OWNER",
+    });
+  });
+
+  it("does NOT treat a plain creator's own user row as a program (role/orgType must both match)", async () => {
+    seedActing();
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...org("creator-1", "Not an org", "COMMUNITY"),
+      role: "CREATOR", // role gate: not a BRAND org account
+    });
+    const res = await GET();
+    expect((await res.json()).programs).toEqual([]);
+  });
+
+  it("does NOT treat a BRAND org account's own row as a program (orgType must be COMMUNITY)", async () => {
+    seedActing({ actingUserId: "brand-org" });
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...org("brand-org", "Axle", "BRAND"),
+      role: "BRAND",
+    });
+    const res = await GET();
+    expect((await res.json()).programs).toEqual([]);
+  });
+
+  it("deduplicates an org reachable BOTH ways, keeping the most direct relation (MEMBER over OWNER)", async () => {
+    seedActing();
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      { brand: org("dual-1", "Dual") },
+    ]);
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "OWNER", brand: org("dual-1", "Dual") },
+    ]);
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0].relation).toBe("MEMBER");
+  });
+
+  it("deduplicates OWNER over STAFF when both a seat and the org's own row resolve", async () => {
+    seedActing({ actingUserId: "community-org" });
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([
+      { role: "MANAGER", brand: org("community-org", "Mine") },
+    ]);
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      ...org("community-org", "Mine"),
+      role: "BRAND",
+    });
+    const res = await GET();
+    const { programs } = await res.json();
+    expect(programs).toHaveLength(1);
+    expect(programs[0].relation).toBe("OWNER");
+  });
+
+  it("scopes the ownership branch to COMMUNITY orgs — a brand-org seat is never surfaced (no member surface to link to)", async () => {
+    seedActing();
+    await GET();
+    expect(mocks.prisma.brandTeamMember.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ brand: { orgType: "COMMUNITY" } }),
+      }),
+    );
+  });
+});

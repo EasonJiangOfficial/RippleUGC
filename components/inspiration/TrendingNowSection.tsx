@@ -17,9 +17,8 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   loadedTerminalThumbPixel,
   selfHealingThumbUrl,
-  type SelfHealingThumbSource,
 } from "@/lib/inspiration/thumbnail-proxy";
-import type { ReferenceVideoType } from "@/lib/planner/reference-video";
+import { timeAgo } from "@/lib/relative-time";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -27,26 +26,12 @@ import { ErrorRetry } from "./ErrorRetry";
 import { CopyLinkButton } from "./CopyLinkButton";
 import { AddToPlannerSlideout } from "./AddToPlannerSlideout";
 import { formatCompact } from "./format";
+// Leaf module — see its header: this indirection is what breaks the
+// TrendingNowSection ⇄ AddToPlannerSlideout import cycle (TDZ crash).
+import { trendingThumbType, type TrendingItem } from "./trending-item";
 
 const PAGE_SIZE = 10;
 
-/**
- * Map a trending-feed row's source model to the self-healing thumbnail
- * endpoint's source type. The feed is primarily TrendVideo but pads with
- * PublicCreatorVideos (getTrendingFeed); the thumbnail route resolves the id
- * against the model named by `type`, so a padded row MUST be resolved as
- * PUBLIC_CREATOR_VIDEO or it 404s into a blank tile. Exported for direct test.
- *
- * The return type is the INTERSECTION of the thumbnail-source union and the
- * reference-video enum: the two values this mapper produces are members of
- * both, so the one mapping doubles as the `type` for the reference-video
- * PATCH + transcript hook (AddToPlannerSlideout) without a cast.
- */
-export function trendingThumbType(
-  source: "TREND_VIDEO" | "PUBLIC_CREATOR",
-): SelfHealingThumbSource & ReferenceVideoType {
-  return source === "PUBLIC_CREATOR" ? "PUBLIC_CREATOR_VIDEO" : "TREND_VIDEO";
-}
 
 type RecencyRange = "daily" | "weekly" | "all";
 const RECENCY_OPTIONS: ReadonlyArray<{ id: RecencyRange; label: string }> = [
@@ -60,29 +45,6 @@ const RECENCY_DAYS: Record<RecencyRange, number | null> = {
   all: null,
 };
 
-export interface TrendingItem {
-  id: string;
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-  creatorHandle: string;
-  caption: string | null;
-  hook: string | null;
-  format: string | null;
-  thumbnailUrl: string | null;
-  postUrl: string;
-  viewCount: number;
-  velocity: number;
-  trendScore: number;
-  direction: "rising" | "played-out" | "steady";
-  /**
-   * Which model this row came from. The feed is PRIMARILY TrendVideo, but it
-   * pads with admin-curated PublicCreatorVideos when the trend corpus is thin
-   * (getTrendingFeed). The thumbnail endpoint resolves by source model, so a
-   * padded row's id must be looked up in PublicCreatorVideo — NOT TrendVideo —
-   * or it 404s into a blank tile (the exact bug when ingest goes stale and the
-   * feed is mostly padded).
-   */
-  source: "TREND_VIDEO" | "PUBLIC_CREATOR";
-}
 
 interface TrendingNowSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
@@ -92,8 +54,11 @@ interface TrendingNowSectionProps {
 }
 
 /**
- * "Trending Now" — velocity-ranked feed of discovered UGC videos from the
- * continuously-ingested TrendVideo corpus. Niche filtering is driven by the
+ * "Trending Now" — velocity-ranked feed of videos from POPULAR CREATORS ONLY
+ * (owner ruling, 2026-07-26). The server unions two pools, both gated on
+ * current popularity: the ingested `TrendVideo` corpus (handle-matched back
+ * onto `PublicCreator`) and popular creators' own `PublicCreatorVideo` rows.
+ * See lib/inspiration/trending-feed.ts. Niche filtering is driven by the
  * shared niche bar on the page.
  */
 export function TrendingNowSection({
@@ -174,7 +139,7 @@ export function TrendingNowSection({
             Trending <em>now</em>
           </>
         }
-        description="The fastest-moving UGC across your niches, ranked by views per hour and weighted for recency."
+        description="The fastest-moving videos from popular creators, ranked by views per hour and weighted for recency."
         meta={
           !loading && !error && items.length > 0 ? (
             <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
@@ -225,10 +190,10 @@ export function TrendingNowSection({
           pulsing
           title={
             selectedNicheName
-              ? `Still gathering trends in ${selectedNicheName}`
+              ? `No popular-creator trends in ${selectedNicheName} yet`
               : "Still gathering trends"
           }
-          description="The trend index fills in as the ingestion pipeline crawls fresh videos. New velocity data lands here automatically."
+          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet — try a wider range, or check back as new posts come in."
         />
       ) : (
         <>
@@ -377,9 +342,18 @@ function TrendingVideoCard({
       </button>
 
       <div className="flex flex-col gap-1.5 p-2.5">
-        <p className="truncate text-xs font-medium text-themed">
-          @{item.creatorHandle}
-        </p>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-xs font-medium text-themed">
+            @{item.creatorHandle}
+          </p>
+          {/* Posted date, not scrape date — omitted entirely when unknown
+              rather than showing a misleading or epoch-derived age. */}
+          {item.postedAt && timeAgo(item.postedAt) && (
+            <span className="shrink-0 text-[10px] text-themed-dim">
+              {timeAgo(item.postedAt)}
+            </span>
+          )}
+        </div>
         {item.hook && (
           <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
             {item.hook}

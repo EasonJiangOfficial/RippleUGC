@@ -75,10 +75,11 @@ describe("PostingCalendarSection — initial load", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<PostingCalendarSection />);
 
+    // ONE title line — the subtitle used to repeat the ChartCard's own
+    // "Month-by-month · all tracked history" subtitle and was dropped as
+    // part of the calendar-compaction pass (owner: "does not have to be
+    // that big").
     expect(screen.getByText("All Creators Videos Calendar")).toBeTruthy();
-    expect(
-      screen.getByText("Browse month-by-month across all tracked history"),
-    ).toBeTruthy();
 
     await waitFor(() =>
       expect(screen.getByText(formatMonthHeading(CURRENT))).toBeTruthy(),
@@ -88,6 +89,25 @@ describe("PostingCalendarSection — initial load", () => {
     );
     expect(screen.getAllByRole("gridcell")).toHaveLength(
       daysInUtcMonth(CURRENT),
+    );
+  });
+
+  it("a `title` override reframes the heading (creator dashboard: 'Your Videos Calendar') with identical wiring", async () => {
+    const fetchMock = mockMonthFetch(() => ({}));
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <PostingCalendarSection
+        endpoint="/api/dashboard/posting-calendar"
+        title="Your Videos Calendar"
+      />,
+    );
+
+    expect(screen.getByText("Your Videos Calendar")).toBeTruthy();
+    expect(screen.queryByText("All Creators Videos Calendar")).toBeNull();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        `/api/dashboard/posting-calendar?month=${CURRENT}`,
+      ),
     );
   });
 

@@ -105,6 +105,16 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  // These suites assert the SUCCESS paths of the refresh helpers, which now
+  // preflight their OAuth client credentials and refuse to call the provider
+  // when they are missing/blank (lib/oauth/credential-guard.ts). A configured
+  // service is the correct baseline here; the preflight's own missing /
+  // empty / whitespace cases are pinned in token-refresh-config-guard.test.ts.
+  vi.stubEnv("GOOGLE_CLIENT_ID", "test-google-client-id");
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", "test-google-client-secret");
+  vi.stubEnv("TIKTOK_CLIENT_KEY", "test-tiktok-client-key");
+  vi.stubEnv("TIKTOK_CLIENT_SECRET", "test-tiktok-client-secret");
 });
 
 // ─── refreshYouTubeToken ──────────────────────────────────────────────────────

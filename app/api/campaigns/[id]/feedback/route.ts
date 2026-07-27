@@ -33,6 +33,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community/acting-user";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
@@ -82,6 +83,9 @@ export async function GET(
       id: true,
       userId: true,
       brandId: true,
+      // masterCampaignId feeds the canonical session-scope guard (standalone-
+      // master replica handling); brandId is required non-null just below anyway.
+      masterCampaignId: true,
       // orgType feeds isBrandSponsoredCampaign so the feed heading distinguishes
       // a genuine brand-sponsored campaign from an Ultra community campaign.
       brand: { select: { orgType: true } },
@@ -95,6 +99,27 @@ export async function GET(
   }
   const brandId = campaign.brandId;
   const isBrandSponsored = isBrandSponsoredCampaign(campaign);
+
+  // Impersonation scope (TENANT-BOUND) — evaluated IMMEDIATELY after existence /
+  // brand-campaign validation and BEFORE the membership check, so a foreign
+  // existing campaign is indistinguishable from a missing one: BOTH 404,
+  // regardless of whether the impersonated creator is a member. A leader "viewing
+  // as" a creator may only read feeds for campaigns the org the "View as" session
+  // is BOUND to (`scopeOrgId`) controls — never another brand's campaign the
+  // shared creator happens to also be on, and never every org the impersonator
+  // manages. The canonical session-scope guard (brand tenant, else
+  // standalone-master owner) fails closed. If this ran AFTER the 403 membership
+  // check, a non-member foreign campaign would 403 while a nonexistent id 404s —
+  // an existence oracle (P1-GATE2 F6 / codex F1). No-op when not impersonating.
+  if (
+    acting.impersonating &&
+    !(await sessionControlsCampaign(acting.scopeOrgId!, campaign))
+  ) {
+    return NextResponse.json(
+      { error: "Campaign not found or not a brand campaign" },
+      { status: 404 },
+    );
+  }
 
   // 3. AUTHZ — member of THIS brand campaign only: campaign-row owner, the
   //    brand itself, or a BrandMembership holder. Checked server-side from the
@@ -114,26 +139,6 @@ export async function GET(
       { error: "You are not a member of this campaign" },
       { status: 403 },
     );
-  }
-
-  // Impersonation scope: a leader "viewing as" a creator may only see feeds
-  // for campaigns THEIR OWN org controls — never another brand's campaign the
-  // shared creator happens to also be on. Validate the SESSION user (the
-  // impersonator) owns/manages this campaign's brand.
-  if (acting.impersonating) {
-    const sessionControlsCampaign =
-      campaign.userId === sessionUserId ||
-      brandId === sessionUserId ||
-      (await prisma.brandTeamMember.findFirst({
-        where: { brandId, userId: sessionUserId },
-        select: { id: true },
-      })) != null;
-    if (!sessionControlsCampaign) {
-      return NextResponse.json(
-        { error: "Not authorized for this campaign" },
-        { status: 403 },
-      );
-    }
   }
 
   // 4. The program's campaign rows — every creator copy of this brand
@@ -170,6 +175,14 @@ export async function GET(
       user: { select: { name: true } },
       video: { select: { thumbnailPath: true } },
       targets: {
+        // REASSIGNMENT ESCAPE (codex FINAL sweep): a target's connectedAccount
+        // can be reassigned to another org's campaign after publish, and this
+        // feed serializes that account's CURRENT platform into the `platforms`
+        // chip set. Constrain the target's account to one still assigned to this
+        // program (`programCampaignIds`, already the validated brand-program
+        // scope) so a reassigned account's platform never surfaces. Applied for
+        // every viewer (the whole feed is program-scoped already).
+        where: { connectedAccount: { campaignId: { in: programCampaignIds } } },
         select: { connectedAccount: { select: { platform: true } } },
       },
       // The decided-when of the rejection itself, where a record captured it

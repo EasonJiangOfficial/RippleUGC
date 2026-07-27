@@ -35,6 +35,12 @@ export const STRIPE_EVENT_POLICY: Record<string, StripeEventPolicy> = {
   "account.updated": "retry-on-failure",
   "payment_intent.succeeded": "retry-on-failure",
   "payment_intent.payment_failed": "retry-on-failure",
+  // Escrow epic U2 (deposit lifecycle): ACH debits report "processing" while
+  // in flight — this is when EscrowAccount.pendingCents is credited (spec
+  // D7). Local money state, so retry-on-failure like its succeeded/failed
+  // siblings (a transient DB blip here must not silently leave a brand's
+  // pending balance permanently understated).
+  "payment_intent.processing": "retry-on-failure",
   "charge.dispute.created": "retry-on-failure",
   // F4: a dispute RESOLUTION on our funding charge. Previously unregistered, so it hit
   // the default 200-ack and was dropped — an operator never learned a funding dispute
@@ -69,6 +75,12 @@ export const STRIPE_CONNECT_EVENT_TYPES = [
   "account.updated",
   "payment_intent.succeeded",
   "payment_intent.payment_failed",
+  // Escrow epic U2 — same platform-account lane as succeeded/payment_failed
+  // above (an escrow deposit PI, like a funding PI, is created with no
+  // `stripeAccount` option), so it gets the same StripeEventLedger
+  // idempotency + out-of-order-recovery lane rather than only the plainer
+  // StripeEvent dedup every event gets.
+  "payment_intent.processing",
   "charge.dispute.created",
   "charge.dispute.closed",
   "transfer.created",

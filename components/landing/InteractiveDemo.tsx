@@ -30,7 +30,7 @@ import {
 const TABS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "campaigns", label: "Campaigns", icon: Folders },
-  { id: "planner", label: "Post Planner", icon: ListVideo },
+  { id: "planner", label: "Auto Poster", icon: ListVideo },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "finances", label: "Finances", icon: DollarSign },
 ] as const;
@@ -387,7 +387,7 @@ function DemoPostPlanner() {
   return (
     <div className="space-y-3">
       <div>
-        <div className="text-sm font-bold text-gray-900">Post Planner</div>
+        <div className="text-sm font-bold text-gray-900">Auto Poster</div>
         <p className="text-[10px] text-gray-500">Plan your content calendar and schedule videos across platforms.</p>
       </div>
 

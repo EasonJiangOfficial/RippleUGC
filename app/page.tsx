@@ -13,11 +13,10 @@ const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
 });
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useTheme } from "@/lib/theme-context";
-import { UltraApplyButton } from "@/components/pricing/UltraApplyButton";
-const CompetitorComparisonTable = dynamic(
-  () => import("@/components/CompetitorComparisonTable").then((m) => m.CompetitorComparisonTable),
-  { ssr: false, loading: () => <div className="min-h-[420px]" /> },
-);
+// (removed: the "How we stack up" competitor comparison section — owner
+// request 2026-07-24, LANDING PAGE ONLY. components/CompetitorComparisonTable
+// stays in the tree and is still imported/rendered by app/pricing/page.tsx;
+// do not delete it.)
 import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import {
@@ -43,8 +42,8 @@ import {
   AlertCircle,
   Building2,
   Library,
-  Brain,
-  ArrowRight,
+  // Brain, // (disabled: AI Video Feedback landing section commented out)
+  // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
   Users,
   Bell,
   Trophy,
@@ -54,7 +53,7 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES, MAX_ULTRA_WAITLIST_PRIORITY } from "@/lib/pricing-display";
+import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -832,11 +831,16 @@ function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: R
 }
 
 /* ─── Scroll-driven timeline (line + node activation) ────────────── */
+// "Editing" and "Warming Up Account" ship as "Automated" (owner-approved
+// small-UI batch, 2026-07-24) but aren't live yet — `comingSoon` keeps them
+// distinguishable from the genuinely-shipped automated steps (Finding
+// Inspiration, Posting, Tracking Payment) via a small label, without
+// splitting the chip/node-color logic that already keys off `automated`.
 const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: true, note: "On the Ultra plan" },
-  { step: "Warming Up Account", icon: Zap, automated: true, note: "On the Ultra plan" },
+  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
+  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -952,6 +956,9 @@ function ScrollTimeline() {
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
                   >You</span>
                 )}
+                {"comingSoon" in item && item.comingSoon ? (
+                  <p className="mt-1 text-[9px] font-medium text-gray-400">Coming Soon</p>
+                ) : null}
                 {"note" in item && item.note ? (
                   <p className="mt-1.5 text-[10px] text-gray-500">{item.note}</p>
                 ) : null}
@@ -1399,9 +1406,11 @@ export default function LandingPage() {
           <a href="#pricing" className="hover:text-gray-900 transition-colors">
             Pricing
           </a>
+          {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
           <Link href="/marketplace" className="hover:text-gray-900 transition-colors">
             Marketplace
           </Link>
+          */}
         </div>
 
         <div className="flex items-center gap-3">
@@ -1444,7 +1453,9 @@ export default function LandingPage() {
               <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
               <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
               <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
+              {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
+              */}
               <div className="border-t border-gray-200 my-2" />
               <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
               <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
@@ -1613,8 +1624,8 @@ export default function LandingPage() {
                 {[
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: true, note: "On the Ultra plan" },
-                  { step: "Warming Up Account", icon: Zap, automated: true, note: "On the Ultra plan" },
+                  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
+                  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1632,6 +1643,9 @@ export default function LandingPage() {
                       </div>
                       <div className="flex flex-col min-w-0">
                         <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
+                        {"comingSoon" in item && item.comingSoon ? (
+                          <p className="text-[9px] font-medium text-gray-400 mt-0.5">Coming Soon</p>
+                        ) : null}
                         {"note" in item && item.note ? (
                           <p className="text-[10px] text-gray-500 mt-0.5">{item.note}</p>
                         ) : null}
@@ -2389,9 +2403,16 @@ export default function LandingPage() {
 
 
 
-      {/* ── AI Video Feedback (dark futuristic flagship) ───────────────── */}
+      {/* ── AI Video Feedback (dark futuristic flagship) — TEMPORARILY DISABLED
+          (UI cleanup batch 2): the AI Video Feedback UI entry points are closed
+          pending re-enable, so this whole landing section (incl. the "Try AI
+          Video Feedback" CTA) is commented out, NOT deleted. To restore: close
+          this comment wrapper right here, re-add the JSX comment markers around
+          the "Atmosphere" line below (they were neutralized so this block
+          comment doesn't terminate early), and restore the Brain + ArrowRight
+          lucide imports at the top of the file.
       <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-16 md:py-20">
-        {/* Atmosphere: neural glows + masked grid */}
+        (JSX comment neutralized) Atmosphere: neural glows + masked grid
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
           <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-blue-600/25 blur-[140px]" />
           <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-blue-500/15 blur-[120px]" />
@@ -2507,6 +2528,7 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
       <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
@@ -2635,20 +2657,6 @@ export default function LandingPage() {
               ))}
             </ul>
 
-            <div className="mt-6 border-t border-gray-100 pt-4">
-              <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">
-                Not included — <span className="font-bold text-indigo-600">Ultra only</span>
-              </p>
-              <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                {["Auto warm-up", "Auto editing", "Auto scripting"].map((item) => (
-                  <li key={item} className="flex items-center gap-2">
-                    <X className="w-3 h-3 text-gray-300 shrink-0" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
             <div className="mt-auto pt-6 flex items-center gap-2 text-xs font-medium text-blue-600">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               Everything here is included in your free trial
@@ -2698,10 +2706,10 @@ export default function LandingPage() {
                 "10 campaigns",
                 "5 view refreshes per day",
                 // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
-                "AI Video Feedback — brain-response scoring",
+                // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
                 "Video inspiration scraper",
                 "AI research agent",
-                "Free creator portfolio website ($50 value)",
+                // "Free creator portfolio website ($50 value)", // (hidden: portfolio generation disabled in UI, pending re-enable)
                 "Priority support",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
@@ -2710,24 +2718,6 @@ export default function LandingPage() {
                 </li>
               ))}
             </ul>
-
-            <div className="mt-6 border-t border-gray-100 pt-4">
-              <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">
-                Not included — <span className="font-bold text-indigo-600">Ultra only</span>
-              </p>
-              <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                {["Auto warm-up", "Auto editing", "Auto scripting"].map((item) => (
-                  <li key={item} className="flex items-center gap-2">
-                    <X className="w-3 h-3 text-gray-300 shrink-0" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <p className="mt-6 rounded-lg border border-indigo-100 bg-indigo-50/80 px-3 py-2 text-xs leading-snug text-indigo-700">
-              {MAX_ULTRA_WAITLIST_PRIORITY}
-            </p>
 
             <div className="mt-auto pt-6">
               <Link
@@ -2741,59 +2731,6 @@ export default function LandingPage() {
             </div>
           </motion.div>
 
-        </div>
-
-        {/* Ripple Ultra band (managed / done-for-you — by application) */}
-        <div className="max-w-6xl mx-auto mt-6">
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10"
-            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
-          >
-            <div className="lg:max-w-xs shrink-0">
-              <div
-                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
-                style={{ backgroundColor: "#4f46e5" }}
-              >
-                <Sparkles className="w-3 h-3" />
-                MANAGED
-              </div>
-              <h3 className="text-3xl font-bold text-indigo-700">Ultra</h3>
-              <p className="text-sm text-gray-500 mt-1">
-                Done for you — we run your content engine.
-              </p>
-              <p className="text-lg font-extrabold text-gray-900 mt-3">By application</p>
-              <p className="text-xs text-gray-400 mt-0.5">Managed service · limited spots</p>
-              <p className="mt-2 text-xs leading-snug text-indigo-700">
-                {MAX_ULTRA_WAITLIST_PRIORITY}
-              </p>
-            </div>
-            <ul className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5 text-sm text-gray-700">
-              {[
-                "Everything in Max",
-                "Auto warm-up",
-                "Auto editing",
-                "Auto scripting",
-                "Dedicated VA + done-for-you posting",
-                "Daily scripts from your niche",
-              ].map((item) => (
-                <li key={item} className="flex items-start gap-2.5">
-                  <Check className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="shrink-0 flex flex-col items-stretch lg:items-center">
-              <UltraApplyButton
-                label="Apply for Ultra"
-                className="text-center py-3 px-6 rounded-xl text-sm font-semibold text-white bg-[#4f46e5] hover:opacity-90 transition-opacity shadow-lg shadow-indigo-500/30"
-              />
-              <p className="text-xs text-gray-400 mt-2 text-center">By application. We&apos;ll reach out.</p>
-            </div>
-          </motion.div>
         </div>
 
         {/* Brand / enterprise band */}
@@ -2834,10 +2771,9 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── Competitor Comparison ──────────────────────────────────── */}
-      <section className="w-[90vw] max-w-[1200px] mx-auto pb-20">
-        <CompetitorComparisonTable variant="light" />
-      </section>
+      {/* (removed: "How we stack up" competitor comparison — landing-page-only
+          removal, owner request 2026-07-24. See the import-site note above;
+          app/pricing/page.tsx still renders CompetitorComparisonTable.) */}
 
       {/* ── Final CTA ──────────────────────────────────────────────── */}
       <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
@@ -2888,7 +2824,9 @@ export default function LandingPage() {
                 <li><a href="#features" className="hover:text-gray-900 transition-colors">Features</a></li>
                 <li><a href="#pricing" className="hover:text-gray-900 transition-colors">Pricing</a></li>
                 <li><a href="#how-it-works" className="hover:text-gray-900 transition-colors">How It Works</a></li>
+                {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
                 <li><Link href="/marketplace" className="hover:text-gray-900 transition-colors">Marketplace</Link></li>
+                */}
               </ul>
             </div>
             <div>

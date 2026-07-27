@@ -43,6 +43,7 @@ import {
   sessionCanSwitchToCreator,
   sessionIsBrandTeamMember,
   sessionIsCommunityTeamMember,
+  sessionIsOrgManagerOrOwner,
 } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
@@ -142,9 +143,17 @@ export const WorkspaceSidebarContent = ({
   const isOrgTeamMember =
     sessionIsBrandTeamMember(workspaceUser) ||
     sessionIsCommunityTeamMember(workspaceUser);
+  // Owner directive: only MANAGER/OWNER seats may create (or manage) a creator
+  // account — EDITOR / HEAD_EDITOR / VA never see the affordance. The org owner
+  // (role BRAND) is excluded here too (isOrgTeamMember is false for them; they
+  // use the settings CreatorAccountCard), so this AND leaves exactly the
+  // manager/owner STAFF seats.
+  const isManagerOrOwnerSeat = sessionIsOrgManagerOrOwner(workspaceUser);
   const creatorEnabled = workspaceUser?.isCreatorEnabled === true;
-  const canEnableCreator = isOrgTeamMember && !creatorEnabled;
-  const canDisableCreator = isOrgTeamMember && creatorEnabled;
+  const canEnableCreator =
+    isOrgTeamMember && isManagerOrOwnerSeat && !creatorEnabled;
+  const canDisableCreator =
+    isOrgTeamMember && isManagerOrOwnerSeat && creatorEnabled;
 
   const handleEnableCreator = async () => {
     if (creatorSaving) return;
@@ -155,13 +164,13 @@ export const WorkspaceSidebarContent = ({
       toast.error(result.error);
       return;
     }
-    // A first-time enable on a below-MAX account also starts a fresh 7-day MAX
-    // trial (directive #77) — announce it so the grant isn't silent.
-    const grantedTrial = result.trialGranted === true;
+    // A qualifying enable places the account on the PERMANENT MAX plan (owner
+    // directive) — announce it so the grant isn't silent.
+    const placedOnMax = result.maxGranted === true;
     if (result.sessionRefreshed) {
       toast.success(
-        grantedTrial
-          ? "Creator account enabled — your 7-day MAX trial has started."
+        placedOnMax
+          ? "Creator account enabled — you're on the MAX plan."
           : "Creator account enabled.",
       );
       // Only jump once the session claim reflects the flag — otherwise
@@ -169,8 +178,8 @@ export const WorkspaceSidebarContent = ({
       router.push(CREATOR_WORKSPACE_HOME);
     } else {
       toast.success(
-        grantedTrial
-          ? "Creator account enabled — your 7-day MAX trial has started. Access may take a few minutes to activate."
+        placedOnMax
+          ? "Creator account enabled — you're on the MAX plan. Access may take a few minutes to activate."
           : "Creator account enabled — access may take a few minutes to activate.",
       );
     }

@@ -1056,6 +1056,10 @@ describe("calculateLivePayCycleOwedEntries", () => {
       basePay: 25,
       bonusPay: 0,
       cpmPay: 0,
+      // Stack 2: retainer lane rides on every live-owed entry (0 = lane off).
+      retainerPay: 0,
+      // One-time flat rate rides on every entry too (0 = lane off / already spent).
+      flatRatePay: 0,
       totalPay: 25,
     });
   });

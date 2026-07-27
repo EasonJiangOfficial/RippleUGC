@@ -1,9 +1,18 @@
 /**
  * Fetch public Instagram profile videos.
  *
- * The scrape-creator refresh path uses RapidAPI Instagram Looter2 as its
- * single provider. The public web helper remains exported for the separate
- * popular-creator sync path, which still has an active caller.
+ * RapidAPI Instagram Looter2 is the SOLE provider — both the scrape-creator
+ * refresh path and the popular-creator sync path use it exclusively.
+ *
+ * This module previously also exported `scrapeInstagramViaWebApi`, a free
+ * scrape of IG's public web API (used by the popular-creator sync path as a
+ * resilience backstop when Looter2 failed/returned empty — see
+ * lib/popular-creator-sync.ts). It depended on the IPRoyal residential proxy
+ * to have any chance of getting past IG's bot detection from a datacenter
+ * IP. IPRoyal is out of credit and won't be topped up (owner decision), so
+ * that strategy was removed along with the proxy helper
+ * (lib/scrape/proxy.ts) — the sync path is now Looter2-only and surfaces a
+ * clean scrapeError when Looter2 fails, same as the refresh path already did.
  *
  * RapidAPI provider note
  * ──────────────────────
@@ -14,8 +23,6 @@
  * and types so callers (refresh-public-creator.ts, fetch-single-video.ts,
  * tests) don't need to change.
  */
-import axios, { isAxiosError } from "axios";
-import { getProxyConfig } from "./proxy";
 import {
   cutoffDateFor,
   DEFAULT_CUTOFF_DAYS,
@@ -29,11 +36,37 @@ import {
   resolveInstagramUserId,
   isUserNotFoundMessage,
   Looter2RateLimitError,
+  Looter2PaymentRequiredError,
 } from "./looter2";
 import {
   Looter2BudgetExhaustedError,
   type Looter2Tier,
 } from "./looter2-budget";
+
+/**
+ * The canonical `platformVideoId` for one raw Instagram media object.
+ *
+ * ─── Precision ────────────────────────────────────────────────────────────
+ * IG's `pk` is a 19-digit 64-bit integer that arrives on the wire as an
+ * UNQUOTED JSON number. A plain `JSON.parse` (axios's default response
+ * transform) rounds it to a float64 before any code here runs, so the
+ * `String(...)` below would faithfully stringify an already-corrupted value.
+ * The looter2 fetchers therefore parse with `LOSSLESS_JSON_TRANSFORM`
+ * (lib/scrape/lossless-json.ts), which delivers `pk` as an exact decimal
+ * STRING. This function must never coerce it back through a numeric type.
+ *
+ * ─── Suffix ───────────────────────────────────────────────────────────────
+ * `pk` is the bare media id; `id` is the same id with a `_<ownerId>` suffix
+ * ("3900557621921709539_787132"). Stripping the suffix keeps one id space
+ * whichever field the endpoint populated — the feed/reels merge key and the
+ * row we upsert under have to agree, or the same post lands twice.
+ */
+export function igMediaIdOf(media: Record<string, unknown>): string | null {
+  const raw = media.pk ?? media.id;
+  if (typeof raw !== "string" && typeof raw !== "number") return null;
+  const id = String(raw).split("_")[0];
+  return id.length > 0 ? id : null;
+}
 
 export interface InspirationVideoData {
   platformVideoId: string;
@@ -96,341 +129,6 @@ function firstFiniteCount(...candidates: unknown[]): number {
     if (Number.isFinite(n) && n >= 0) return n;
   }
   return 0;
-}
-
-/**
- * Scrape Instagram videos using Instagram's public web API.
- * Free, no API key needed. Works for public profiles.
- * Falls back to RapidAPI if this fails (e.g., rate limited).
- */
-const USER_AGENTS = [
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
-  "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36",
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1",
-];
-
-/**
- * Two-stage IG free web scraper:
- *   1. /api/v1/users/web_profile_info — gets user_id, first ~12 posts, +
- *      the GraphQL pagination cursor (`end_cursor`).
- *   2. /graphql/query — paginates from that cursor up to `limit` posts.
- *      The GraphQL endpoint is the same one IG's own profile page uses
- *      for "load more" — public, unauthenticated, but query_hash drifts
- *      every few months and has to be updated when it does.
- *
- * Stage 1 is unavoidable (we need user_id and the first cursor). Stage 2
- * is best-effort — if it fails we fall back to stage 1's posts.
- */
-export async function scrapeInstagramViaWebApi(
-  targetUsername: string,
-  limit = 50,
-): Promise<InspirationVideoData[]> {
-  const cleanUsername = targetUsername.replace(/^@/, "");
-  console.log(`[IG Inspiration] Scraping @${cleanUsername} via web API (free)`);
-
-  const maxRetries = 2;
-  let lastErr: Error | null = null;
-  let userId: string | null = null;
-  let stage1Videos: InspirationVideoData[] = [];
-  let endCursor: string | null = null;
-  let hasNextPage = false;
-
-  // Stage 1: profile info + first page of posts
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    if (attempt > 0) {
-      const delay = 3000 + Math.random() * 5000;
-      console.log(`[IG Inspiration] Retry ${attempt}/${maxRetries} after ${(delay / 1000).toFixed(1)}s...`);
-      await new Promise((r) => setTimeout(r, delay));
-    }
-
-    try {
-      const ua = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-      const res = await axios.get(
-        `https://www.instagram.com/api/v1/users/web_profile_info/?username=${cleanUsername}`,
-        {
-          headers: {
-            "User-Agent": ua,
-            "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
-          },
-          timeout: 15_000,
-          ...getProxyConfig(),
-        },
-      );
-
-      const user = res.data?.data?.user;
-      if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
-
-      userId = String(user.id ?? user.pk ?? "");
-      const parsed = parseWebApiResponse(user, cleanUsername);
-      stage1Videos = parsed.videos;
-      endCursor = parsed.endCursor;
-      hasNextPage = parsed.hasNextPage;
-      lastErr = null;
-      break;
-    } catch (err: unknown) {
-      lastErr = err instanceof Error ? err : new Error(String(err));
-      if (!isAxiosError(err) || err.response?.status !== 429) throw lastErr;
-      console.warn(`[IG Inspiration] 429 rate limited for @${cleanUsername}`);
-    }
-  }
-
-  if (lastErr) throw lastErr;
-
-  // Stage 2: paginate via GraphQL endpoint from where stage 1 left off.
-  if (userId && hasNextPage && endCursor && stage1Videos.length < limit) {
-    try {
-      const more = await fetchUserFeedViaGraphql(
-        userId,
-        cleanUsername,
-        endCursor,
-        limit - stage1Videos.length,
-      );
-      const seen = new Set(stage1Videos.map((v) => v.platformVideoId));
-      for (const v of more) {
-        if (!seen.has(v.platformVideoId)) {
-          stage1Videos.push(v);
-          seen.add(v.platformVideoId);
-        }
-      }
-      console.log(
-        `[IG Inspiration] @${cleanUsername}: ${stage1Videos.length} total videos (stage 1 + stage 2 pagination)`,
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[IG Inspiration] Stage 2 pagination failed for @${cleanUsername}: ${msg} (returning ${stage1Videos.length} from stage 1)`);
-    }
-  }
-
-  return stage1Videos.slice(0, limit);
-}
-
-/**
- * Candidate GraphQL query_hash values for the profile timeline endpoint.
- * IG rotates these every few months. We try in order — the first to
- * succeed (HTTP 200 with non-empty data) wins and is cached for the
- * remaining pages of this scrape.
- *
- * To find a fresh hash: open a public IG profile in a logged-out
- * browser → DevTools Network → click "More" on the grid → the
- * /graphql/query/ request URL contains the current query_hash.
- *
- * The env var IG_PROFILE_TIMELINE_QUERY_HASH (singular) takes priority
- * if set — that's the no-redeploy escape hatch.
- */
-const PROFILE_TIMELINE_QUERY_HASHES: ReadonlyArray<string> = (() => {
-  const override = process.env.IG_PROFILE_TIMELINE_QUERY_HASH?.trim();
-  if (override) return [override];
-  // Known historical hashes — try newest-first.
-  return [
-    "69cba40317214236af40e7efa697781d",
-    "e769aa130647d2354c40ea6a439bfc08",
-    "f045d723b6f7f8cc299d62b57abd500a",
-    "bfa387b2992c3a52dcbe447467b4b771",
-    "42323d64886122307be10013ad2dcc44",
-    "8c2a529969ee035a5063f2fc8602a0fd",
-  ];
-})();
-
-/**
- * Stage 2: paginate user timeline via the public GraphQL endpoint that
- * IG's own profile page uses for "load more". Same parser shape as
- * stage 1 since both use edge_owner_to_timeline_media.
- *
- * Tries each known query_hash until one succeeds. If they all 400/404,
- * stops and returns whatever was collected so far.
- */
-async function fetchUserFeedViaGraphql(
-  userId: string,
-  username: string,
-  startCursor: string,
-  wantedCount: number,
-): Promise<InspirationVideoData[]> {
-  const MAX_PAGES = 5;
-  const PAGE_SIZE = 12;
-  const out: InspirationVideoData[] = [];
-  let cursor: string | null = startCursor;
-  let workingHash: string | null = null;
-
-  for (let page = 0; page < MAX_PAGES && out.length < wantedCount && cursor; page++) {
-    const ua = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-    const variables = {
-      id: userId,
-      first: PAGE_SIZE,
-      after: cursor,
-    };
-
-    // First page: try each candidate hash until one returns 200. After
-    // that, reuse the working hash for subsequent pages of this scrape.
-    const hashesToTry: ReadonlyArray<string> = workingHash
-      ? [workingHash]
-      : PROFILE_TIMELINE_QUERY_HASHES;
-
-    interface GraphQlResponseData {
-      data?: { user?: unknown };
-    }
-    let res: { data: GraphQlResponseData } | null = null;
-    let lastErr: unknown = null;
-    for (const hash of hashesToTry) {
-      const url =
-        `https://www.instagram.com/graphql/query/` +
-        `?query_hash=${hash}` +
-        `&variables=${encodeURIComponent(JSON.stringify(variables))}`;
-      try {
-        const r = await axios.get<GraphQlResponseData>(url, {
-          headers: {
-            "User-Agent": ua,
-            "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
-            "X-Requested-With": "XMLHttpRequest",
-            Accept: "*/*",
-            Referer: `https://www.instagram.com/${username}/`,
-          },
-          timeout: 15_000,
-          ...getProxyConfig(),
-        });
-        // Quick sanity check: response must contain the expected user.
-        if (r.data?.data?.user) {
-          workingHash = hash;
-          res = { data: r.data };
-          if (hashesToTry.length > 1) {
-            console.log(
-              `[IG Inspiration] Stage 2: GraphQL hash ${hash} working for @${username}`,
-            );
-          }
-          break;
-        }
-        // Malformed-but-200: try the next candidate.
-      } catch (err: unknown) {
-        lastErr = err;
-        continue;
-      }
-    }
-
-    if (!res) {
-      const msg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? "no candidate hash worked");
-      throw new Error(msg);
-    }
-
-    const user = res.data?.data?.user as Record<string, unknown> | undefined;
-    const media = user?.edge_owner_to_timeline_media as Record<string, unknown> | undefined;
-    const edges: unknown = media?.edges;
-    if (!Array.isArray(edges) || edges.length === 0) break;
-
-    for (const edge of edges) {
-      if (typeof edge !== "object" || edge === null) continue;
-      const node = (edge as { node?: unknown }).node;
-      if (typeof node !== "object" || node === null) continue;
-      const n = node as Record<string, unknown>;
-      if (n.is_video !== true) continue;
-
-      const id = String(n.id ?? "");
-      if (!id) continue;
-      const shortcode = typeof n.shortcode === "string" ? n.shortcode : id;
-
-      const captionEdges = (n.edge_media_to_caption as Record<string, unknown> | undefined)
-        ?.edges as Array<Record<string, unknown>> | undefined;
-      const captionNode = captionEdges?.[0]?.node as Record<string, unknown> | undefined;
-      const caption = typeof captionNode?.text === "string" ? captionNode.text : null;
-
-      out.push({
-        platformVideoId: id,
-        caption,
-        thumbnailUrl: (n.thumbnail_src as string | undefined) ?? (n.display_url as string | undefined) ?? null,
-        mediaUrl: (n.video_url as string | undefined) ?? null,
-        postUrl: `https://www.instagram.com/reel/${shortcode}/`,
-        // IG Reels expose plays via `video_play_count` / `play_count` on the
-        // GraphQL timeline node. `video_view_count` is the legacy IGTV field
-        // and IG returns it as null for modern Reels — DB query confirmed
-        // 100% of the IG zero-view rows on the Inspiration page came from
-        // this mapper hitting that legacy null. Prefer Reel-play fields
-        // first, fall back to legacy fields, then 0. `toFiniteCount` guards
-        // against NaN-from-strings ("N/A") being persisted as 0s silently.
-        viewCount: firstFiniteCount(
-          n.video_play_count,
-          n.play_count,
-          n.video_view_count,
-          n.view_count,
-        ),
-        likeCount: firstFiniteCount(
-          (n.edge_liked_by as Record<string, unknown> | undefined)?.count,
-          (n.edge_media_preview_like as Record<string, unknown> | undefined)?.count,
-        ),
-        commentCount: toFiniteCount(
-          (n.edge_media_to_comment as Record<string, unknown> | undefined)?.count,
-        ),
-        postedAt: new Date((Number(n.taken_at_timestamp) ?? 0) * 1000),
-      });
-      if (out.length >= wantedCount) break;
-    }
-
-    const pageInfo = (media as Record<string, unknown> | undefined)?.page_info as
-      | Record<string, unknown>
-      | undefined;
-    if (!pageInfo || pageInfo.has_next_page !== true) break;
-    cursor = typeof pageInfo.end_cursor === "string" ? pageInfo.end_cursor : null;
-
-    // Polite stagger between pages
-    await new Promise((r) => setTimeout(r, 800 + Math.random() * 800));
-  }
-
-  console.log(`[IG Inspiration] Stage 2 fetched ${out.length} additional videos for @${username}`);
-  return out;
-}
-
-interface ParsedStage1 {
-  videos: InspirationVideoData[];
-  endCursor: string | null;
-  hasNextPage: boolean;
-}
-
-function parseWebApiResponse(user: any, cleanUsername: string): ParsedStage1 {
-  const media = user.edge_owner_to_timeline_media;
-  const edges = media?.edges ?? [];
-  if (edges.length === 0) {
-    console.warn(`[IG Inspiration] Web API returned 0 posts for @${cleanUsername}`);
-    return { videos: [], endCursor: null, hasNextPage: false };
-  }
-
-  console.log(`[IG Inspiration] Web API returned ${edges.length} posts for @${cleanUsername}`);
-
-  const videos: InspirationVideoData[] = [];
-  for (const edge of edges) {
-    const node = edge.node;
-    if (!node.is_video) continue;
-
-    videos.push({
-      platformVideoId: String(node.id),
-      caption: node.edge_media_to_caption?.edges?.[0]?.node?.text ?? null,
-      thumbnailUrl: node.thumbnail_src ?? node.display_url ?? null,
-      mediaUrl: node.video_url ?? null,
-      postUrl: `https://www.instagram.com/reel/${node.shortcode}/`,
-      // Same Reel play-vs-legacy field-order rationale as the GraphQL
-      // pagination mapper above. This is stage-1 of the free-web scraper
-      // (web_profile_info endpoint), which produces the FIRST ~12 posts
-      // every IG creator refresh sees — getting this wrong leaves the
-      // visible top-of-feed posts at viewCount=0.
-      viewCount: firstFiniteCount(
-        node.video_play_count,
-        node.play_count,
-        node.video_view_count,
-        node.view_count,
-      ),
-      likeCount: firstFiniteCount(
-        node.edge_liked_by?.count,
-        node.edge_media_preview_like?.count,
-      ),
-      commentCount: toFiniteCount(node.edge_media_to_comment?.count),
-      postedAt: new Date((Number(node.taken_at_timestamp) ?? 0) * 1000),
-    });
-  }
-
-  const pageInfo = media?.page_info;
-  const endCursor = typeof pageInfo?.end_cursor === "string" ? pageInfo.end_cursor : null;
-  const hasNextPage = pageInfo?.has_next_page === true;
-
-  console.log(`[IG Inspiration] ${videos.length} videos (of ${edges.length} posts) for @${cleanUsername}`);
-  return { videos, endCursor, hasNextPage };
 }
 
 /**
@@ -555,6 +253,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     // loops on the typed error (instanceof check).
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     if (err instanceof Looter2RateLimitError) throw err;
+    // HTTP 402 must propagate UN-wrapped for the same reason: re-wrapping it
+    // in a plain Error erased the type AND the structural `status`, leaving
+    // the alert layer to guess from message text — which is how a billing
+    // outage got filed as SCRAPE_RATE_LIMITED for 422 occurrences.
+    if (err instanceof Looter2PaymentRequiredError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Looter2 user-id resolution failed: ${msg}`);
   }
@@ -611,6 +314,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
           } catch (resolveErr) {
             if (resolveErr instanceof Looter2BudgetExhaustedError) throw resolveErr;
             if (resolveErr instanceof Looter2RateLimitError) throw resolveErr;
+            if (resolveErr instanceof Looter2PaymentRequiredError) throw resolveErr;
             const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
             throw new Error(
               `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
@@ -649,6 +353,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     // now (the creator re-syncs after the worker/provider backoff).
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     if (err instanceof Looter2RateLimitError) throw err;
+    // HTTP 402 must propagate UN-wrapped for the same reason: re-wrapping it
+    // in a plain Error erased the type AND the structural `status`, leaving
+    // the alert layer to guess from message text — which is how a billing
+    // outage got filed as SCRAPE_RATE_LIMITED for 422 occurrences.
+    if (err instanceof Looter2PaymentRequiredError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     reelsError = err instanceof Error ? err : new Error(msg);
     // /reels is best-effort: if it fails, log and continue with
@@ -667,6 +376,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   } catch (err) {
     if (err instanceof Looter2BudgetExhaustedError) throw err;
     if (err instanceof Looter2RateLimitError) throw err;
+    // HTTP 402 must propagate UN-wrapped for the same reason: re-wrapping it
+    // in a plain Error erased the type AND the structural `status`, leaving
+    // the alert layer to guess from message text — which is how a billing
+    // outage got filed as SCRAPE_RATE_LIMITED for 422 occurrences.
+    if (err instanceof Looter2PaymentRequiredError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     // /user-feeds is the primary path — if it fails AND /reels also
     // returned nothing, surface the provider error. If we have /reels
@@ -682,21 +396,12 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   // Merge: /reels wins on conflict (authoritative view counts).
   // Index by platformVideoId (pk ?? id) so we dedupe across endpoints.
   const merged = new Map<string, Record<string, unknown>>();
-  const idOf = (m: Record<string, unknown>): string | null => {
-    const pk = m.pk ?? m.id;
-    if (pk == null) return null;
-    const s = String(pk);
-    // Some IG ids include the user-id suffix ("3900557621921709539_787132").
-    // Strip it so the same post matches across endpoints regardless of
-    // whether the suffix is present.
-    return s.split("_")[0];
-  };
   for (const item of feedItems) {
-    const k = idOf(item);
+    const k = igMediaIdOf(item);
     if (k) merged.set(k, item);
   }
   for (const item of reelItems) {
-    const k = idOf(item);
+    const k = igMediaIdOf(item);
     if (k) merged.set(k, item); // overwrite — /reels wins
   }
   const rawPosts: Array<Record<string, unknown>> = Array.from(merged.values());
@@ -762,9 +467,9 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
 
     // Skip rows with no usable platformVideoId — otherwise they'd collide
     // on the unique (creatorId, platformVideoId) DB constraint as empty
-    // strings. (Pre-existing mapper preferred numeric pk/id; we keep that
-    // ordering so existing rows from prior RapidAPI scrapes stay stable.)
-    const platformVideoId = String(media.pk ?? media.id ?? "");
+    // strings. Shares `igMediaIdOf` with the feed/reels merge key above so
+    // the id we dedupe on and the id we store are always the same string.
+    const platformVideoId = igMediaIdOf(media);
     if (!platformVideoId) continue;
 
     // Robust timestamp handling — IG payloads can return:
@@ -814,7 +519,9 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
       postUrl: (() => {
         const code = media.code ?? media.shortcode;
         if (code) return `https://www.instagram.com/reel/${code}/`;
-        return `https://www.instagram.com/reel/${media.pk ?? media.id}/`;
+        // `platformVideoId` (not the raw `pk`/`id`) so the fallback URL is
+        // built from the same suffix-stripped, precision-exact id we store.
+        return `https://www.instagram.com/reel/${platformVideoId}/`;
       })(),
       viewCount: firstFiniteCount(
         media.video_play_count,
@@ -855,6 +562,65 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   return { videos, cutoffApplied: cutoffSkipCount > 0 };
 }
 
+/**
+ * A recovered Instagram post's real author, mapped from looter2 `/post`'s
+ * `owner` object. See {@link extractLooter2Owner} for the guarded extraction.
+ */
+export interface RapidApiOwner {
+  username: string;
+  fullName: string | null;
+  profilePicUrl: string | null;
+  platformUserId: string | null;
+}
+
+/**
+ * Extract the real author out of a looter2 `/post?url=` payload's `owner`
+ * object, or `null` when it can't be recovered.
+ *
+ * Verified live (2026-07-26 probe against
+ * https://www.instagram.com/reel/DZMQVoIOQl9/): `owner` carries `username`,
+ * `full_name`, `id`, `profile_pic_url`, `is_private`, `is_verified`,
+ * `edge_followed_by` — but `edge_followed_by.count` was `null` on that
+ * probe, so this deliberately does NOT surface a follower count; callers
+ * must not try to populate one from this source.
+ *
+ * Guards every field: `owner` may be absent or not an object, and
+ * `username` may be an empty/whitespace string — either case is treated as
+ * "no author recoverable" (`null`), never a garbage/blank handle. Used by
+ * both {@link fetchInstagramPostViaRapidApi} (the single-video-metadata
+ * path — see lib/scrape/fetch-single-video.ts) and the `ref:` placeholder
+ * repair script (scripts/repair-ref-placeholder-creators.ts), which spends
+ * this SAME endpoint's owner to resolve an orphan stub to a real handle.
+ */
+export function extractLooter2Owner(
+  media: Record<string, unknown>,
+): RapidApiOwner | null {
+  const raw = media.owner;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const owner = raw as Record<string, unknown>;
+
+  const username = typeof owner.username === "string" ? owner.username.trim() : "";
+  if (!username) return null;
+
+  const fullName =
+    typeof owner.full_name === "string" && owner.full_name.trim()
+      ? owner.full_name.trim()
+      : null;
+  const profilePicUrl =
+    typeof owner.profile_pic_url === "string" && owner.profile_pic_url.trim()
+      ? owner.profile_pic_url.trim()
+      : null;
+  const rawId = owner.id;
+  const platformUserId =
+    typeof rawId === "string" && rawId.trim()
+      ? rawId.trim()
+      : typeof rawId === "number" && Number.isFinite(rawId)
+        ? String(rawId)
+        : null;
+
+  return { username, fullName, profilePicUrl, platformUserId };
+}
+
 /** Result shape for a single Instagram post fetched via RapidAPI. */
 export interface RapidApiSinglePostResult {
   platformVideoId: string | null;
@@ -866,6 +632,8 @@ export interface RapidApiSinglePostResult {
   likeCount: number;
   commentCount: number;
   postedAt: Date | null;
+  /** The post's real author, when recoverable — see {@link extractLooter2Owner}. */
+  owner: RapidApiOwner | null;
 }
 
 /**
@@ -985,12 +753,10 @@ export async function fetchInstagramPostViaRapidApi(
   // `code` is only the URL slug, which we already know from the request,
   // so it's tracked separately and is NOT enough on its own to call this
   // a successful fetch (see the guard below).
-  const strongVideoId =
-    typeof media.pk === "string" || typeof media.pk === "number"
-      ? String(media.pk)
-      : typeof media.id === "string" || typeof media.id === "number"
-        ? String(media.id)
-        : null;
+  // Same `igMediaIdOf` the bulk-feed mapper uses, so a post fetched through
+  // the single-post endpoint keys identically to one fetched through
+  // /user-feeds — including the float64-safe parse and the `_<ownerId>` strip.
+  const strongVideoId = igMediaIdOf(media);
   const weakVideoId =
     typeof media.shortcode === "string"
       ? media.shortcode
@@ -1114,6 +880,7 @@ export async function fetchInstagramPostViaRapidApi(
     likeCount,
     commentCount,
     postedAt,
+    owner: extractLooter2Owner(media),
   };
 }
 

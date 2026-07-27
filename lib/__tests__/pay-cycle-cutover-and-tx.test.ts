@@ -23,7 +23,15 @@ const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => false));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
-  getSiteSettings: vi.fn(),
+  // Per-creator rails (landed on main after this branch forked): resolveRailFacts
+  // consults the launch gate, and the real launch-gate.ts reads this export.
+  // Empty allowlist = every brand allowed.
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
+  // Maturity settlement (also post-fork) reads these off the site settings.
+  getSiteSettings: vi.fn(async () => ({
+    cyclePayoutMode: "CYCLE_ONLY",
+    maturityWindowDays: 14,
+  })),
   invalidateSettingsCache: vi.fn(),
 }));
 
@@ -49,6 +57,14 @@ const mockPrisma = vi.hoisted(() => ({
   postTarget: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
   creatorPayoutInfo: { findUnique: vi.fn() },
+  // Escrow epic + pay stack 3 (both landed on main AFTER this branch forked):
+  // closePayCycle now reads these four under the SAME boundary lock. Defaults
+  // below keep these tests on the LEGACY non-escrow, CYCLE_ONLY path they were
+  // written against — they assert the cutover guard and tx threading, nothing
+  // about escrow or maturity.
+  payCycleFunding: { findUnique: vi.fn() },
+  escrowReservation: { findUnique: vi.fn() },
+  campaign: { findUnique: vi.fn() },
   payment: {
     findFirst: vi.fn(),
     findMany: vi.fn(),
@@ -157,6 +173,16 @@ describe("(v) cutover guard — fail-closed on possible pre-deploy double-pay", 
       id: "pc-open",
       totalAmount: dec("0"),
       entries: [],
+    });
+    // Post-fork close-time reads (escrow era + pay-stack-3 mode). Legacy,
+    // non-escrow, no campaign override ⇒ falls back to the site default
+    // CYCLE_ONLY, so no maturity settlement is minted by these tests.
+    mockPrisma.user.findUnique.mockResolvedValue({ escrowEnabled: false });
+    mockPrisma.payCycleFunding.findUnique.mockResolvedValue(null);
+    mockPrisma.escrowReservation.findUnique.mockResolvedValue(null);
+    mockPrisma.campaign.findUnique.mockResolvedValue({
+      cyclePayoutMode: null,
+      maturityWindowDays: null,
     });
   });
 
@@ -289,7 +315,25 @@ describe("(iv) close reads through the tx client, never the module prisma", () =
       },
       postTarget: { findMany: vi.fn(async () => []) },
       platformPost: { findMany: vi.fn(async () => []) },
-      payment: { findMany: vi.fn(async () => []) },
+      payment: {
+        findMany: vi.fn(async () => []),
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(async () => ({})),
+        update: vi.fn(async () => ({})),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      // Post-fork close-time reads — must exist on the DISTINCT tx client too,
+      // otherwise the close throws before it ever reaches the assertions about
+      // WHICH client the eligible-posts read went through.
+      user: { findUnique: vi.fn(async () => ({ escrowEnabled: false })) },
+      payCycleFunding: { findUnique: vi.fn(async () => null) },
+      escrowReservation: { findUnique: vi.fn(async () => null) },
+      campaign: {
+        findUnique: vi.fn(async () => ({
+          cyclePayoutMode: null,
+          maturityWindowDays: null,
+        })),
+      },
     };
     mockPrisma.$transaction.mockImplementation(
       async (fn: (tx: typeof txClient) => unknown) => fn(txClient),

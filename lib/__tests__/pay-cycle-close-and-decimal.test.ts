@@ -24,9 +24,26 @@ const mockPrisma = vi.hoisted(() => {
     paymentIntegration: {
       findFirst: vi.fn(async () => null),
     },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+    // exclusion check. Defaults (no legacy funding, no reservation) combined
+    // with `escrowEnabled` never being set on the `user` mock above keep the
+    // escrow branch fully inert — byte-identical to pre-round-2 behaviour.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
+      findUnique: vi.fn(async () => null),
+    },
     payCycle: {
       findUnique: vi.fn(),
       update: vi.fn(),
+    },
+    // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+    // maturityWindowDays override under the boundary lock. null/null here
+    // inherits the site default (CYCLE_ONLY, mocked above) — every existing
+    // test in this file stays byte-identical (no settlement row created).
+    campaign: {
+      findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
     },
     payCycleEntry: {
       findMany: vi.fn(),
@@ -48,6 +65,13 @@ const mockPrisma = vi.hoisted(() => {
       findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      // Per-creator rails: the close tx stamps railAtClose on every close
+      // (LEGACY included — everything unstamped becomes LEGACY_MANUAL).
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    // Per-creator rails: loadRailOverrides reads membership overrides in-tx.
+    brandMembership: {
+      findMany: vi.fn(async () => []),
     },
     // Best-effort advisory boundary lock: the REAL acquirePayCycleBoundaryLock
     // (not mocked) calls tx.$executeRaw — a no-op spy lets it "take" and be
@@ -67,7 +91,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
   getWisePayoutsEnabled: vi.fn(async () => true),
-  getSiteSettings: vi.fn(),
+  // Per-creator rails: resolveRailFacts consults the launch gate (empty
+  // allowlist = every brand allowed). The Wise lane still resolves not-ready
+  // here (no CONNECTED integration), keeping these on the LEGACY path.
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 

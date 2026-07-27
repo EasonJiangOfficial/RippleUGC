@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
     brandTeamMember: { findMany: vi.fn() },
     // Marketplace publicProfileUrl batch lookup (getPublicProfileUrls).
     portfolio: { findMany: vi.fn() },
+    // Progress-log roster embed (latest entry per creator).
+    progressLogEntry: { findMany: vi.fn() },
   },
   getServerSession: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
@@ -87,6 +89,7 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
     mocks.prisma.payment.groupBy.mockResolvedValue([]);
     mocks.prisma.portfolio.findMany.mockResolvedValue([]);
+    mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
   });
 
   it("returns 401 for unauthenticated", async () => {
@@ -133,6 +136,153 @@ describe("GET /api/brand/creators", () => {
     // The payment aggregation is brand-scoped too.
     const paymentWhere = mocks.prisma.payment.groupBy.mock.calls[0][0].where;
     expect(paymentWhere.brandId).toBe("brand-1");
+  });
+
+  it("threads the membership's org-assigned status into the summary (and includes the relation in the SAME read — no N+1)", async () => {
+    seedBrand();
+    const joinedAt = new Date("2024-01-01T00:00:00Z");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt,
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
+        status: { id: "s1", label: "Onboarding", color: "#112233" },
+      },
+      {
+        creatorId: "creator-B",
+        joinedAt,
+        creator: { id: "creator-B", name: "Bob", email: "b@ex.com", image: null },
+        status: null,
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.creators.map((c: { id: string }) => [c.id, c]),
+    );
+    expect(byId["creator-A"].status).toEqual({
+      id: "s1",
+      label: "Onboarding",
+      color: "#112233",
+    });
+    expect(byId["creator-B"].status).toBeNull();
+
+    // The status relation rides the existing membership query.
+    const membershipCall =
+      mocks.prisma.brandMembership.findMany.mock.calls[0][0];
+    expect(membershipCall.include.status).toEqual({
+      select: { id: true, label: true, color: true },
+    });
+  });
+
+  it("threads the membership's progress-tracker fields into the summary (phase relation rides the SAME read — no N+1)", async () => {
+    seedBrand();
+    const joinedAt = new Date("2024-01-01T00:00:00Z");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt,
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
+        status: null,
+        trackerLight: "GREEN",
+        trackerStartDate: new Date("2026-07-01T00:00:00.000Z"),
+        trackerMilestone: "Hit 10 videos",
+        trackerNotes: "Waiting on assets",
+        trackerPhase: { id: "p1", label: "Ramping", sortOrder: 0 },
+      },
+      {
+        creatorId: "creator-B",
+        joinedAt,
+        creator: { id: "creator-B", name: "Bob", email: "b@ex.com", image: null },
+        status: null,
+        trackerLight: null,
+        trackerStartDate: null,
+        trackerMilestone: null,
+        trackerNotes: null,
+        trackerPhase: null,
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.creators.map((c: { id: string }) => [c.id, c]),
+    );
+    expect(byId["creator-A"].tracker).toEqual({
+      light: "GREEN",
+      startDate: "2026-07-01T00:00:00.000Z",
+      milestone: "Hit 10 videos",
+      notes: "Waiting on assets",
+      phase: { id: "p1", label: "Ramping", sortOrder: 0 },
+    });
+    expect(byId["creator-B"].tracker).toEqual({
+      light: null,
+      startDate: null,
+      milestone: null,
+      notes: null,
+      phase: null,
+    });
+
+    // The phase relation rides the existing membership query (scalars come free
+    // with `include`; only the relation must be requested).
+    const membershipCall =
+      mocks.prisma.brandMembership.findMany.mock.calls[0][0];
+    expect(membershipCall.include.trackerPhase).toEqual({
+      select: { id: true, label: true, sortOrder: true },
+    });
+  });
+
+  it("threads the member's latest progress-log entry into the summary (null when none, truncated preview otherwise)", async () => {
+    seedBrand();
+    const joinedAt = new Date("2024-01-01T00:00:00Z");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt,
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
+      },
+      {
+        creatorId: "creator-B",
+        joinedAt,
+        creator: { id: "creator-B", name: "Bob", email: "b@ex.com", image: null },
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    mocks.prisma.progressLogEntry.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        authorRole: "MEMBER",
+        entryDate: new Date("2026-07-22T00:00:00.000Z"),
+        body: "Posted 3 reels today",
+      },
+    ]);
+
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const byId = Object.fromEntries(
+      body.creators.map((c: { id: string }) => [c.id, c]),
+    );
+    expect(byId["creator-A"].latestEntry).toEqual({
+      authorRole: "MEMBER",
+      entryDate: "2026-07-22T00:00:00.000Z",
+      bodyPreview: "Posted 3 reels today",
+    });
+    expect(byId["creator-B"].latestEntry).toBeNull();
+
+    // ONE query per creator id (latest-per-creator via distinct), scoped to
+    // this brand — never fetching cross-org entries.
+    const call = mocks.prisma.progressLogEntry.findMany.mock.calls[0][0];
+    expect(call.where).toEqual({
+      brandId: "brand-1",
+      creatorId: { in: ["creator-A", "creator-B"] },
+    });
+    expect(call.distinct).toEqual(["creatorId"]);
   });
 
   it("returns empty creators array when brand has no members", async () => {

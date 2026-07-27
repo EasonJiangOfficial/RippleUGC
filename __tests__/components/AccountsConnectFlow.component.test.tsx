@@ -55,6 +55,20 @@ vi.mock("@/lib/oauth-popup", () => ({
     }
     return { mode: "popup" as const, window: openOAuthPopupMock(url) };
   },
+  // Mirrors the real helper: mobile → redirect; a blocked popup (null window)
+  // → same-tab redirect fallback; otherwise a live popup.
+  launchOAuthWithPopupFallback: (url: string) => {
+    if (forceRedirectMobile) {
+      navigateMock(url);
+      return { mode: "redirect" as const };
+    }
+    const win = openOAuthPopupMock(url);
+    if (!win) {
+      navigateMock(url);
+      return { mode: "redirect" as const, blockedFallback: true };
+    }
+    return { mode: "popup" as const, window: win };
+  },
 }));
 
 // Mutable so a test can simulate landing on /accounts?success=<platform>
@@ -581,5 +595,151 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     );
     // No popup is involved on the return leg.
     expect(openOAuthPopupMock).not.toHaveBeenCalled();
+  });
+
+  /* -------------------------------------------------------------- *
+   * post_for_me_failed — the toast must render MAPPED, platform-aware
+   * copy for the bounded detail slug, never the raw "post_for_me_failed"
+   * (or upstream) text (2026-07-20 root-cause fix: PFM's hosted OAuth
+   * returning isSuccess=false with no reasonText entry showed the bare
+   * slug verbatim).
+   * -------------------------------------------------------------- */
+  describe("post_for_me_failed — mapped, platform-aware copy (never the raw slug)", () => {
+    it("MOBILE full-page return: Facebook + no_valid_accounts renders the Facebook-Page-specific guidance", async () => {
+      const accountsRef = { current: [] as AccountFixture[] };
+      installFetch(accountsRef);
+      searchParamsString =
+        "error=post_for_me_failed&detail=no_valid_accounts&platform=facebook";
+
+      render(<AccountsPage />);
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          expect.stringContaining("Facebook connection failed:"),
+        ),
+      );
+      const [message] = toastError.mock.calls[0] as [string];
+      expect(message).toContain("connectable Facebook Page");
+      expect(message).not.toContain("post_for_me_failed");
+      expect(message).not.toContain("no_valid_accounts");
+    });
+
+    it("MOBILE full-page return: Instagram + no_valid_accounts renders professional-account guidance", async () => {
+      const accountsRef = { current: [] as AccountFixture[] };
+      installFetch(accountsRef);
+      searchParamsString =
+        "error=post_for_me_failed&detail=no_valid_accounts&platform=instagram";
+
+      render(<AccountsPage />);
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          expect.stringContaining("Instagram connection failed:"),
+        ),
+      );
+      const [message] = toastError.mock.calls[0] as [string];
+      expect(message).toMatch(/Business or Creator/i);
+      expect(message).not.toContain("post_for_me_failed");
+    });
+
+    it("MOBILE full-page return: TikTok + no_valid_accounts renders retry guidance", async () => {
+      const accountsRef = { current: [] as AccountFixture[] };
+      installFetch(accountsRef);
+      searchParamsString =
+        "error=post_for_me_failed&detail=no_valid_accounts&platform=tiktok";
+
+      render(<AccountsPage />);
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          expect.stringContaining("TikTok connection failed:"),
+        ),
+      );
+      const [message] = toastError.mock.calls[0] as [string];
+      expect(message).toContain("try connecting again");
+      expect(message).not.toContain("post_for_me_failed");
+    });
+
+    it("MOBILE full-page return: detail=cancelled renders the neutral cancellation copy regardless of platform", async () => {
+      const accountsRef = { current: [] as AccountFixture[] };
+      installFetch(accountsRef);
+      searchParamsString =
+        "error=post_for_me_failed&detail=cancelled&platform=instagram";
+
+      render(<AccountsPage />);
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          "Instagram connection failed: Connection was cancelled.",
+        ),
+      );
+    });
+
+    it("DESKTOP popup signal: success:false with platform+detail renders the SAME mapped copy as the mobile path", async () => {
+      const accountsRef = { current: [] as AccountFixture[] };
+      installFetch(accountsRef);
+      openOAuthPopupMock.mockReturnValue({ closed: false });
+
+      render(<AccountsPage />);
+      await waitFor(() =>
+        expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+      );
+
+      fireEvent(
+        window,
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "facebook",
+            success: false,
+            errorReason: "post_for_me_failed",
+            detail: "no_valid_accounts",
+            ts: Date.now(),
+          },
+        }),
+      );
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          expect.stringContaining("Facebook connection failed:"),
+        ),
+      );
+      const [message] = toastError.mock.calls[0] as [string];
+      expect(message).toContain("connectable Facebook Page");
+      expect(message).not.toContain("post_for_me_failed");
+    });
+
+    it("DESKTOP popup signal: an unmapped detail (or none) falls back to the generic retry copy, never the raw slug", async () => {
+      const accountsRef = { current: [] as AccountFixture[] };
+      installFetch(accountsRef);
+      openOAuthPopupMock.mockReturnValue({ closed: false });
+
+      render(<AccountsPage />);
+      await waitFor(() =>
+        expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+      );
+
+      fireEvent(
+        window,
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: {
+            type: "oauth_complete",
+            platform: "youtube",
+            success: false,
+            errorReason: "post_for_me_failed",
+            detail: "generic",
+            ts: Date.now(),
+          },
+        }),
+      );
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          "YouTube connection failed: That connection didn't complete. Please try connecting again.",
+        ),
+      );
+    });
   });
 });

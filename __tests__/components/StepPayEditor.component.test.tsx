@@ -13,9 +13,10 @@
  *    onSave is never called with garbage, Continue is disabled, and a
  *    role="alert" message explains why;
  *  - all-blank tiers save as [] (empty tiers handled) and still advance;
- *  - CPM lane clears viewBonuses (bonus-type exclusivity-safe body);
+ *  - toggling bonuses OFF clears viewBonuses in a CPM-only body; BOTH lanes
+ *    on saves bonuses AND CPM in one body (owner 2026-07-22 mix and match);
  *  - an onSave error message surfaces and the wizard does NOT advance;
- *  - a resumed CPM campaign opens in the CPM lane with values prefilled.
+ *  - a resumed CPM campaign opens with the CPM lane on and values prefilled.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -55,7 +56,17 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   cpmRate: null,
   cpmViewUnit: 1000,
   cpmCapViews: null,
+  cpmTiers: null,
   cpmMinViews: null,
+  cpmMode: "ADD",
+  tierEvaluationMode: "PER_VIDEO",
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
+  requiredPlatforms: [],
 };
 
 function setup(campaign: WizardCampaign = FRESH_CAMPAIGN, saveResult: string | null = null) {
@@ -124,9 +135,27 @@ describe("StepPay — saving", () => {
     expect(onSave).toHaveBeenCalledWith({
       paymentPerVideo: 25,
       basePayMinViews: 1000,
+      // CPM lane off clears the WHOLE lane: flat rate AND tier schedule
+      // (non-empty tiers alone keep the engine's CPM lane active).
       cpmRate: null,
+      cpmTiers: [],
+      // The lane-off clear now covers the cap/min gates and the advanced pair
+      // too — the shared form is the only editor for all of them (B1).
+      cpmCapViews: null,
+      cpmMinViews: null,
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
       viewBonuses: [{ views: 10_000, bonus: 50 }],
       viewBonusMode: "ADD",
+      viewAggregationMode: "HIGHEST",
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
+      retainerEnabled: false,
+      retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 
@@ -138,14 +167,31 @@ describe("StepPay — saving", () => {
       paymentPerVideo: null,
       basePayMinViews: 0,
       cpmRate: null,
+      cpmTiers: [],
+      cpmCapViews: null,
+      cpmMinViews: null,
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
       viewBonuses: [],
       viewBonusMode: "ADD",
+      viewAggregationMode: "HIGHEST",
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
+      retainerEnabled: false,
+      retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 
-  it("CPM lane: clears viewBonuses in the same body (exclusivity-safe save)", async () => {
+  it("CPM only (bonuses toggled OFF): clears viewBonuses in the same body", async () => {
     const { onSave, onNext } = setup();
     fireEvent.click(screen.getByRole("button", { name: "CPM" }));
+    // The bonus lane starts ON for a fresh campaign — toggle it OFF for a
+    // CPM-only structure; the body must clear the bonus lane.
+    fireEvent.click(screen.getByRole("button", { name: "View bonuses" }));
     fireEvent.change(screen.getByLabelText("CPM rate"), { target: { value: "2.5" } });
     fireEvent.click(continueButton());
     await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
@@ -157,6 +203,57 @@ describe("StepPay — saving", () => {
       cpmViewUnit: 1000,
       cpmCapViews: null,
       cpmMinViews: null,
+      // cpmTiers + the advanced pair ride in every CPM-on body now: the shared
+      // form's "Advanced CPM" disclosure is their only editor (B1), so it is
+      // authoritative for them rather than letting the caller merge them in.
+      cpmTiers: [],
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
+      viewAggregationMode: "HIGHEST",
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
+      retainerEnabled: false,
+      retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
+    });
+  });
+
+  it("BOTH lanes on: one body carries view bonuses AND CPM (mix and match)", async () => {
+    const { onSave, onNext } = setup();
+    fireEvent.change(screen.getAllByLabelText("Bonus tier amount")[0], {
+      target: { value: "50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "CPM" }));
+    fireEvent.change(screen.getByLabelText("CPM rate"), { target: { value: "2.5" } });
+    fireEvent.click(continueButton());
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith({
+      paymentPerVideo: null,
+      basePayMinViews: 0,
+      viewBonuses: [{ views: 10_000, bonus: 50 }],
+      viewBonusMode: "ADD",
+      cpmRate: 2.5,
+      cpmViewUnit: 1000,
+      cpmCapViews: null,
+      cpmMinViews: null,
+      // cpmTiers + the advanced pair ride in every CPM-on body now: the shared
+      // form's "Advanced CPM" disclosure is their only editor (B1), so it is
+      // authoritative for them rather than letting the caller merge them in.
+      cpmTiers: [],
+      cpmMode: "ADD",
+      tierEvaluationMode: "PER_VIDEO",
+      viewAggregationMode: "HIGHEST",
+      // Prefilled by the form (owner 2026-07-26) — the wizard now persists an
+      // EXPLICIT 14 rather than null/inherit, matching what lib/brand-campaign.ts
+      // already stamps on new brand campaigns.
+      viewFreezeDays: 14,
+      retainerEnabled: false,
+      retainerAmount: null,
+      flatRateEnabled: false,
+      flatRateAmount: null,
     });
   });
 
@@ -231,13 +328,13 @@ describe("StepPay — rejects garbage money values client-side", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("garbage typed into the INACTIVE lane never blocks the active one", () => {
+  it("garbage typed into a lane toggled OFF never blocks the save", () => {
     setup();
-    // Poison the CPM lane, then switch back to bonuses — the CPM garbage is
-    // cleared on submit, so it must not gate the save.
+    // Poison the CPM lane, then toggle it OFF — the CPM garbage is cleared on
+    // submit, so it must not gate the save.
     fireEvent.click(screen.getByRole("button", { name: "CPM" }));
     fireEvent.change(screen.getByLabelText("CPM rate"), { target: { value: "-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "View bonuses" }));
+    fireEvent.click(screen.getByRole("button", { name: "CPM" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(continueButton()).not.toBeDisabled();
   });

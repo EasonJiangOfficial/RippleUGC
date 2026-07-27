@@ -591,7 +591,16 @@ export interface CommunityDashboardData {
   hero: HeroKpis;
   trends: TrendsData;
   creators: CreatorsHealthData;
-  campaigns: CampaignsData;
+  /**
+   * Campaigns bundle (9–12). BRAND scope always populates this (the
+   * single-campaign `brandCampaign` rollup lives here). COMMUNITY scope
+   * OMITS it entirely — `buildOrgDashboard` no longer runs the per-campaign
+   * `ScheduledPost` aggregation for community orgs (owner 2026-07-17: "there
+   * are multiple campaigns that a creator in the community is linked to. Not
+   * just one campaign" — the community UI dropped the Campaigns band for the
+   * same reason; see `app/community/dashboard/charts/DashboardCharts.tsx`).
+   */
+  campaigns?: CampaignsData;
   content: ContentData;
   /** Per-member rollup for the members table (leader-only earnings). */
   members: CommunityMemberRowWithEarnings[];

@@ -69,6 +69,12 @@ const store = vi.hoisted(() => ({
   groups: [] as { id: string; userId: string }[],
   /** markedIrrelevantAt/By per PlatformPost (null/absent = relevant). */
   postFlags: {} as Record<string, { at: Date | null; by: string | null }>,
+  /**
+   * platformPostIds whose PlatformPostHash row is simulated as deleted between
+   * Prisma's parent-row query and its relation query — the concurrent
+   * OAuth-churn race that used to throw "Inconsistent query result".
+   */
+  hashRowsDeletedMidQuery: [] as string[],
   /** Every id array passed to the FOR UPDATE lock query, in call order. */
   lockCalls: [] as string[][],
   /** Test hook fired when the lock is taken — simulates a concurrent
@@ -96,14 +102,55 @@ vi.mock("@/lib/prisma", () => {
         .sort((a, b) => a.id.localeCompare(b.id))
         .map((g) => ({ id: g.id, userId: g.userId }));
     },
+    connectedAccount: {
+      // Step 1 of matchByHash's race-proof load: the user's accounts, fetched
+      // WITHOUT a relation join so no required relation can vanish mid-query.
+      findMany: async () => {
+        const seen = new Map<
+          string,
+          { id: string; platform: Platform; campaignId: string | null }
+        >();
+        for (const h of store.hashes) {
+          if (!seen.has(h.accountId)) {
+            seen.set(h.accountId, {
+              id: h.accountId,
+              platform: h.platform,
+              campaignId: campaignOf(h),
+            });
+          }
+        }
+        return [...seen.values()];
+      },
+    },
     platformPost: {
-      // Brand-lock guard (F3): the add-to-group branches re-read a group's
-      // current member flags before adding a free post.
       findMany: async ({ where }: any) => {
-        const uvId = where.unifiedVideoLink?.unifiedVideoId;
-        return store.links
-          .filter((l) => l.unifiedVideoId === uvId)
-          .map((l) => brandFlagsOf(l.platformPostId));
+        // Brand-lock guard (F3): the add-to-group branches re-read a group's
+        // current member flags before adding a free post.
+        if (where.unifiedVideoLink?.unifiedVideoId) {
+          const uvId = where.unifiedVideoLink.unifiedVideoId;
+          return store.links
+            .filter((l) => l.unifiedVideoId === uvId)
+            .map((l) => brandFlagsOf(l.platformPostId));
+        }
+        // Step 2 of matchByHash's load: hash-bearing posts for the user's
+        // accounts. `hash` is an OPTIONAL relation here, so Prisma returns
+        // null (rather than throwing "Inconsistent query result") when the
+        // row disappears between round-trips — `store.hashRowsDeletedMidQuery`
+        // simulates exactly that race.
+        const accountIds: string[] = where.connectedAccountId?.in ?? [];
+        return store.hashes
+          .filter((h) => accountIds.includes(h.accountId))
+          .map((h) => ({
+            id: h.platformPostId,
+            connectedAccountId: h.accountId,
+            unifiedVideoLink:
+              store.links.find((l) => l.platformPostId === h.platformPostId) ??
+              null,
+            ...brandFlagsOf(h.platformPostId),
+            hash: store.hashRowsDeletedMidQuery.includes(h.platformPostId)
+              ? null
+              : { id: `hash-${h.platformPostId}`, hashValue: h.hashValue },
+          }));
       },
       // Flag-union propagation: stamps only rows still NULL (where
       // markedIrrelevantAt: null) — flagged members keep their own stamp.
@@ -124,26 +171,12 @@ vi.mock("@/lib/prisma", () => {
         return { count };
       },
     },
-    platformPostHash: {
-      findMany: async () =>
-        store.hashes.map((h) => ({
-          id: `hash-${h.platformPostId}`,
-          platformPostId: h.platformPostId,
-          hashValue: h.hashValue,
-          platformPost: {
-            id: h.platformPostId,
-            connectedAccountId: h.accountId,
-            connectedAccount: {
-              platform: h.platform,
-              campaignId: campaignOf(h),
-            },
-            unifiedVideoLink:
-              store.links.find((l) => l.platformPostId === h.platformPostId) ??
-              null,
-            ...brandFlagsOf(h.platformPostId),
-          },
-        })),
-    },
+    // NOTE: `platformPostHash.findMany` is deliberately absent. matchByHash no
+    // longer queries from the hash side — doing so forced Prisma to load the
+    // REQUIRED `platformPost` relation, which THROWS (rather than returning
+    // null) if the row vanishes between round-trips. If a future change
+    // reintroduces that query, this mock's absence makes it fail loudly here
+    // instead of silently regressing in production.
     matchExclusion: {
       findMany: async () => store.exclusions,
     },
@@ -250,6 +283,7 @@ function resetStore() {
   store.links = [];
   store.groups = [];
   store.postFlags = {};
+  store.hashRowsDeletedMidQuery = [];
   store.lockCalls = [];
   store.onLock = null;
   store.groupSeq = 0;
@@ -257,6 +291,53 @@ function resetStore() {
 }
 
 beforeEach(resetStore);
+
+describe("matchByHash — concurrent-delete race (prod 2026-07-18)", () => {
+  // The production failure this guards:
+  //
+  //   Invalid `prisma.platformPostHash.findMany()` invocation in
+  //   /app/lib/matching/match.ts:43:48
+  //   Inconsistent query result: Field platformPost is required to return
+  //   data, got `null` instead.
+  //
+  // job `match-after-oauth`, which runs moments after an OAuth connect —
+  // exactly when ConnectedAccount rows and their cascade-deleted
+  // PlatformPost/PlatformPostHash children are churning. Prisma resolves a
+  // relation in a SECOND round-trip and THROWS (not null) when a REQUIRED
+  // relation's row disappeared in between. A read-only production check on
+  // 2026-07-26 found ZERO orphaned PlatformPostHash rows, confirming a race
+  // rather than corrupt data — so the fix is to stop loading any required
+  // relation, not to clean up data or retry.
+  it("a hash row deleted mid-query is SKIPPED, not thrown on", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+    ];
+    // The YouTube post's hash row vanishes between the two round-trips.
+    store.hashRowsDeletedMidQuery = ["yt"];
+
+    const result = await matchByHash(store.userId);
+
+    // No throw, and the two surviving posts still group normally.
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+    expect(store.links.map((l) => l.platformPostId).sort()).toEqual([
+      "ig",
+      "tt",
+    ]);
+  });
+
+  it("returns a clean zero result when the user has no connected accounts", async () => {
+    store.hashes = [];
+    const result = await matchByHash(store.userId);
+    expect(result).toEqual({
+      groupsCreated: 0,
+      linksCreated: 0,
+      groupsMerged: 0,
+    });
+  });
+});
 
 describe("matchByHash", () => {
   it("groups an IG + TikTok pair with matching hashes", async () => {

@@ -121,6 +121,32 @@ describe("selectErroredCreatorIds", () => {
     });
   });
 
+  it("orders BOTH queries NULLS FIRST — a never-scraped creator must not be starved out of a --limit'd batch", async () => {
+    // Postgres's ASC default is NULLS LAST. The (b) stale query's own
+    // where-clause explicitly matches creators with zero videos EVER
+    // (including never-scraped ones, lastScrapedAt === null), so NULLS LAST
+    // would push exactly the rows this selector most needs to surface to the
+    // back of the list. The (a) errored query is included too for
+    // consistency/defense-in-depth: scrapeError is normally only stamped
+    // alongside a fresh lastScrapedAt, but app/api/admin/inspiration/
+    // route.ts's PUT handler can set scrapeError on a brand-new
+    // (lastScrapedAt-still-null) creator when scrapeQueue.add() throws.
+    findManyMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    await selectErroredCreatorIds(prismaMock);
+
+    const erroredOrderBy = findManyMock.mock.calls[0][0].orderBy;
+    const staleOrderBy = findManyMock.mock.calls[1][0].orderBy;
+    expect(erroredOrderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    expect(staleOrderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    // The reverted (buggy) shape must fail this.
+    expect(staleOrderBy).not.toEqual({ lastScrapedAt: "asc" });
+  });
+
   it("EXCLUDES healthy creators — a non-errored creator with recent videos is in neither query result", async () => {
     // The mock returns ONLY what each query's where-clause would match. A
     // healthy creator (scrapeError null + recent video) matches neither the
@@ -199,5 +225,79 @@ describe("selectErroredCreatorIds", () => {
     findManyMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     const selected = await selectErroredCreatorIds(prismaMock);
     expect(selected).toEqual([]);
+  });
+});
+
+// ─── TikTok junk-username exclusion ─────────────────────────────────────────
+
+describe("selectErroredCreatorIds — TikTok junk-username exclusion", () => {
+  it("excludes a TikTok row with a space in the username (leaked display name)", async () => {
+    findManyMock
+      .mockResolvedValueOnce([
+        row({ id: "junk1", platform: Platform.TIKTOK, username: "Ryan Vee", scrapeError: "x" }),
+        row({ id: "ok1", platform: Platform.TIKTOK, username: "realhandle", scrapeError: "y" }),
+      ])
+      .mockResolvedValueOnce([]);
+
+    const selected = await selectErroredCreatorIds(prismaMock);
+
+    expect(selected.map((c) => c.id)).toEqual(["ok1"]);
+  });
+
+  it("excludes a TikTok row with a ref: placeholder username", async () => {
+    findManyMock
+      .mockResolvedValueOnce([
+        row({
+          id: "ref1",
+          platform: Platform.TIKTOK,
+          username: "ref:tiktok:1234567890123456789",
+          scrapeError: "x",
+        }),
+      ])
+      .mockResolvedValueOnce([]);
+
+    const selected = await selectErroredCreatorIds(prismaMock);
+
+    expect(selected).toEqual([]);
+  });
+
+  it("does NOT apply the TikTok username filter to Instagram rows", async () => {
+    // "Ryan Vee" would fail the TikTok pattern, but this row is Instagram —
+    // the filter must not touch it.
+    findManyMock
+      .mockResolvedValueOnce([
+        row({ id: "ig1", platform: Platform.INSTAGRAM, username: "Ryan Vee", scrapeError: "x" }),
+      ])
+      .mockResolvedValueOnce([]);
+
+    const selected = await selectErroredCreatorIds(prismaMock);
+
+    expect(selected.map((c) => c.id)).toEqual(["ig1"]);
+  });
+
+  it("applies the exclusion to stale-reason rows too", async () => {
+    findManyMock
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        row({ id: "stale-junk", platform: Platform.TIKTOK, username: "Maria :)" }),
+      ]);
+
+    const selected = await selectErroredCreatorIds(prismaMock);
+
+    expect(selected).toEqual([]);
+  });
+
+  it("the validity filter is applied BEFORE --limit, so limit isn't wasted on excluded junk rows", async () => {
+    findManyMock
+      .mockResolvedValueOnce([
+        row({ id: "junk", platform: Platform.TIKTOK, username: "Ryan Vee", scrapeError: "x" }),
+        row({ id: "ok1", platform: Platform.TIKTOK, username: "real1", scrapeError: "y" }),
+        row({ id: "ok2", platform: Platform.TIKTOK, username: "real2", scrapeError: "z" }),
+      ])
+      .mockResolvedValueOnce([]);
+
+    const selected = await selectErroredCreatorIds(prismaMock, { limit: 2 });
+
+    expect(selected.map((c) => c.id)).toEqual(["ok1", "ok2"]);
   });
 });

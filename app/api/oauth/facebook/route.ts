@@ -22,8 +22,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getProvider } from "@/lib/providers/registry";
-import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
+import {
+  setPfmReturnCookie,
+  safeWizardReturnUrl,
+} from "@/lib/oauth-pfm-return";
 import { setPfmPendingAttach } from "@/lib/oauth-pfm-pending-attach";
+import {
+  OAUTH_TRANSPORT_PARAM,
+  normalizeTransport,
+  setOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import {
+  detectInAppWebview,
+  providerBlocksWebview,
+  webviewOpenInBrowserInterstitial,
+  WEBVIEW_ACK_PARAM,
+} from "@/lib/oauth-webview";
+import { logOAuthFailure } from "@/lib/oauth-telemetry";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
@@ -31,6 +46,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") || null;
+  // Account-level connect (no campaignId) may request an allow-listed return
+  // destination — the join wizard's inline connect returns to
+  // /campaigns/join?master=<id> after a same-tab OAuth round-trip.
+  const returnUrl = safeWizardReturnUrl(searchParams.get("returnUrl"));
+
+  // In-app webview guard (see instagram/route.ts) — intercept before the PFM
+  // redirect; webview_ack=1 is the escape hatch.
+  if (
+    detectInAppWebview(req.headers.get("user-agent")) &&
+    providerBlocksWebview("facebook") &&
+    searchParams.get(WEBVIEW_ACK_PARAM) !== "1"
+  ) {
+    logOAuthFailure({ branch: "webview_blocked", platform: "facebook", userId });
+    return webviewOpenInBrowserInterstitial(req, "facebook");
+  }
 
   try {
     const provider = await getProvider("POST_FOR_ME");
@@ -44,10 +74,15 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       `[oauth/facebook] routing to provider=POST_FOR_ME user=${userId}`,
     );
     const res = NextResponse.redirect(url);
+    // Persist the launcher's transport choice (see instagram/route.ts).
+    setOAuthTransportCookie(
+      res,
+      normalizeTransport(searchParams.get(OAUTH_TRANSPORT_PARAM)),
+    );
     // PFM Quickstart ignores per-request redirect overrides, so the
     // callback gets no query params — stash the return destination in a
     // cookie it can read instead.
-    setPfmReturnCookie(res, { platform: "FACEBOOK", campaignId });
+    setPfmReturnCookie(res, { platform: "FACEBOOK", campaignId, returnUrl });
     // Reliable campaign bind via the PFM webhook (see oauth-pfm-pending-attach).
     await setPfmPendingAttach(userId!, "FACEBOOK", campaignId);
     return res;

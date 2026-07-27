@@ -1,0 +1,336 @@
+// @vitest-environment jsdom
+/**
+ * CreatorAnalyticsBands / EarningsOverTimeCard — the brand/community chart
+ * PRIMITIVES reused (not the `ContentSection` wrapper), split into two
+ * independently-mounted, independently-fetching pieces so
+ * `app/dashboard/page.tsx` can place them in different rows (layout
+ * restructure, owner: "there are still these weird gaps" — pairing a card of
+ * very different natural height with a tall stack kept leaving gaps no
+ * matter which card got moved where).
+ *
+ * Pinned:
+ *  - `CreatorAnalyticsBands` fetches GET /api/dashboard/analytics-bands
+ *    ?window=30d and renders "Views by platform" sharing a row with "Videos
+ *    by platform" and "View distribution" — three cards, all the shared
+ *    `ChartCard` at the same fixed height (the pattern already proven
+ *    gap-free elsewhere in this app). NO "Earnings over time" here (it lives
+ *    in `EarningsOverTimeCard`, mounted next to the Engagement stat card
+ *    instead) and NO Posting-cadence card (owner correction, 2026-07-23:
+ *    "posting cadence and posting consistency are basically the same
+ *    thing… get rid of [cadence] on the creator side" — it duplicated the
+ *    existing ConsistencyHeatmap widget).
+ *  - `EarningsOverTimeCard` independently fetches the SAME endpoint and
+ *    renders only the Earnings-over-time chart.
+ *  - A failed payload load shows the error + Retry recovers, for both.
+ *
+ * RANGE WIRING (owner bug: "the pie chart components and the new components
+ * are not really changing when the time range is changing… they appear
+ * stuck on their default window"): both pieces accept `range`/`rangePending`
+ * — `app/dashboard/page.tsx`'s own `win`/`customPending`, forwarded
+ * verbatim. Pinned below:
+ *  - no `range` prop (the page's "All time" default) → the OLD hardcoded
+ *    `?window=30d` call, byte-identical (regression pin — covered by the
+ *    existing "fetches the analytics-bands payload…" tests above too, which
+ *    still assert the exact `?window=30d` URL with zero props passed).
+ *  - a `range` prop on mount → `?from=&to=` instead of `?window=`.
+ *  - a RANGE CHANGE on an already-mounted card → a SECOND fetch with the NEW
+ *    from/to (mutation-sensitive: unwiring `range` from the effect's
+ *    dependency list fails this).
+ *  - `rangePending` → no refetch; keeps whatever data is already on screen.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
+
+vi.mock("recharts", () => {
+  const Passthrough = ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", null, children);
+  const names = [
+    "ResponsiveContainer",
+    "BarChart",
+    "Bar",
+    "XAxis",
+    "YAxis",
+    "CartesianGrid",
+    "Tooltip",
+    "Cell",
+    "PieChart",
+    "Pie",
+    "AreaChart",
+    "Area",
+    "LineChart",
+    "Line",
+    "Legend",
+  ];
+  return Object.fromEntries(names.map((n) => [n, Passthrough]));
+});
+
+vi.mock("framer-motion", () => {
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileHover, whileTap, ...rest } =
+            props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+
+import {
+  CreatorAnalyticsBands,
+  EarningsOverTimeCard,
+} from "@/app/dashboard/CreatorAnalyticsBands";
+
+/** Zero-seeded 3-day series stubs (shape-faithful, minimal). */
+const bandsPayload = {
+  trends: {
+    window: "30d",
+    viewsByPlatform: [],
+    cadence: [
+      { date: "2026-07-19", posts: 1 },
+      { date: "2026-07-20", posts: 0 },
+      { date: "2026-07-21", posts: 2 },
+    ],
+    earnings: [
+      { date: "2026-07-19", earnings: 12 },
+      { date: "2026-07-20", earnings: 0 },
+      { date: "2026-07-21", earnings: 30 },
+    ],
+    engagementRate: [],
+    newMembers: [],
+  },
+  content: {
+    topVideos: [],
+    platformViews: [
+      { platform: "INSTAGRAM", views: 1000, videos: 2, pct: 67 },
+      { platform: "TIKTOK", views: 500, videos: 1, pct: 33 },
+      { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
+      { platform: "FACEBOOK", views: 0, videos: 0, pct: 0 },
+    ],
+    viewDistribution: [
+      { label: "0", min: 0, max: 1, count: 0 },
+      { label: "1-100", min: 1, max: 100, count: 1 },
+    ],
+    platformVideos: [
+      { platform: "INSTAGRAM", videos: 2, pct: 67 },
+      { platform: "TIKTOK", videos: 1, pct: 33 },
+      { platform: "YOUTUBE", videos: 0, pct: 0 },
+      { platform: "FACEBOOK", videos: 0, pct: 0 },
+    ],
+    totalVideosDeduped: 3,
+  },
+};
+
+function mockFetch() {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/dashboard/analytics-bands")) {
+      return new Response(JSON.stringify(bandsPayload), { status: 200 });
+    }
+    // NOT /api/dashboard/posting-calendar — the creator dashboard has no
+    // Posting-cadence card anymore, so nothing should ever request it. A
+    // stray request here fails loudly instead of being silently served.
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", mockFetch());
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("CreatorAnalyticsBands", () => {
+  it("fetches the analytics-bands payload and renders Views-by-platform sharing a row with Videos-by-platform + View distribution — NO Earnings, NO Posting-cadence card", async () => {
+    render(<CreatorAnalyticsBands />);
+
+    // No Posting-cadence card, no month-calendar browser (owner: the creator
+    // already has ConsistencyHeatmap — the ported Cadence card was a dupe).
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    expect(screen.queryByText("Posting cadence")).toBeNull();
+    expect(screen.queryByText("Your Videos Calendar")).toBeNull();
+    expect(
+      screen.queryByRole("group", { name: "Cadence view" }),
+    ).toBeNull();
+
+    // The platform-mix trio shares its row under a "Platform mix" heading.
+    // "Earnings over time" moved OUT of this band entirely — it's
+    // EarningsOverTimeCard's job now (below), next to Engagement.
+    expect(screen.getByText("Platform mix")).toBeInTheDocument();
+    expect(screen.queryByText("Earnings over time")).toBeNull();
+    expect(screen.getByText("Videos by platform")).toBeInTheDocument();
+    expect(screen.getByText("View distribution")).toBeInTheDocument();
+    expect(screen.queryByText("Top videos")).toBeNull();
+
+    // Wiring: exactly ONE fetch, the bands payload — no calendar endpoint,
+    // no brand/community leakage.
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
+    );
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
+  });
+
+  it("a failed payload load shows the error and Retry recovers", async () => {
+    const failing = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "boom" }), { status: 500 }),
+      )
+      .mockImplementation(mockFetch());
+    vi.stubGlobal("fetch", failing);
+
+    render(<CreatorAnalyticsBands />);
+    expect(await screen.findByText("boom")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+  });
+});
+
+describe("EarningsOverTimeCard", () => {
+  it("independently fetches the analytics-bands payload and renders ONLY the Earnings-over-time chart", async () => {
+    render(<EarningsOverTimeCard />);
+
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+    expect(screen.getByText("Accrued per day · last 30 days")).toBeInTheDocument();
+    // Nothing from the band this card no longer belongs to.
+    expect(screen.queryByText("Views by platform")).toBeNull();
+    expect(screen.queryByText("Videos by platform")).toBeNull();
+    expect(screen.queryByText("View distribution")).toBeNull();
+
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0),
+    );
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual(["/api/dashboard/analytics-bands?window=30d"]);
+  });
+
+  it("a failed payload load shows the error and Retry recovers", async () => {
+    const failing = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "boom" }), { status: 500 }),
+      )
+      .mockImplementation(mockFetch());
+    vi.stubGlobal("fetch", failing);
+
+    render(<EarningsOverTimeCard />);
+    expect(await screen.findByText("boom")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+  });
+});
+
+/** Pull the query string off the Nth fetch call. */
+function qsOf(callIndex = 0): string {
+  const url = String(vi.mocked(fetch).mock.calls[callIndex][0]);
+  return url.split("?")[1] ?? "";
+}
+
+const juneWindow = {
+  from: "2026-06-01T00:00:00.000Z",
+  to: "2026-06-07T00:00:00.000Z",
+};
+const julyWindow = {
+  from: "2026-07-01T00:00:00.000Z",
+  to: "2026-07-07T00:00:00.000Z",
+};
+
+describe("EarningsOverTimeCard — range wiring", () => {
+  it("a range prop + earningsSpan thread through: from/to on the fetch, custom span text on the Earnings card", async () => {
+    render(<EarningsOverTimeCard range={juneWindow} earningsSpan="last 7 days" />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    const qs = qsOf();
+    expect(qs).toContain("from=2026-06-01T00%3A00%3A00.000Z");
+    expect(qs).toContain("to=2026-06-07T00%3A00%3A00.000Z");
+    expect(qs).not.toContain("window=");
+    expect(screen.getByText(/last 7 days/)).toBeInTheDocument();
+  });
+
+  it("MUTATION-SENSITIVE: a range change on an already-mounted card refetches with the new window", async () => {
+    const { rerender } = render(<EarningsOverTimeCard range={juneWindow} />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+    expect(qsOf(0)).toContain("to=2026-06-07T00%3A00%3A00.000Z");
+
+    rerender(<EarningsOverTimeCard range={julyWindow} />);
+
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
+    const secondQs = qsOf(1);
+    expect(secondQs).toContain("from=2026-07-01T00%3A00%3A00.000Z");
+    expect(secondQs).toContain("to=2026-07-07T00%3A00%3A00.000Z");
+  });
+
+  it("rangePending skips the refetch — keeps the current data on screen instead of re-requesting", async () => {
+    const { rerender } = render(<EarningsOverTimeCard range={juneWindow} />);
+    await screen.findByText("Earnings over time");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    rerender(<EarningsOverTimeCard range={null} rangePending />);
+
+    // Give any stray effect a tick to fire, then assert it never did.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vi.mocked(fetch).mock.calls.length).toBe(1);
+    // The card is still on screen — no stale-blank flash while pending.
+    expect(screen.getByText("Earnings over time")).toBeInTheDocument();
+  });
+});
+
+describe("CreatorAnalyticsBands — range wiring", () => {
+  it("a range prop present on mount sends from/to instead of window=30d", async () => {
+    render(<CreatorAnalyticsBands range={juneWindow} />);
+    await screen.findByText("Views by platform");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    const qs = qsOf();
+    expect(qs).toContain("from=2026-06-01T00%3A00%3A00.000Z");
+    expect(qs).toContain("to=2026-06-07T00%3A00%3A00.000Z");
+    expect(qs).not.toContain("window=");
+  });
+
+  it("MUTATION-SENSITIVE: a range change refetches with the new window", async () => {
+    const { rerender } = render(<CreatorAnalyticsBands range={juneWindow} />);
+    await screen.findByText("Views by platform");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    rerender(<CreatorAnalyticsBands range={julyWindow} />);
+
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2));
+    const secondQs = qsOf(1);
+    expect(secondQs).toContain("from=2026-07-01T00%3A00%3A00.000Z");
+    expect(secondQs).toContain("to=2026-07-07T00%3A00%3A00.000Z");
+  });
+
+  it("rangePending skips the refetch — keeps the current data on screen instead of re-requesting", async () => {
+    const { rerender } = render(<CreatorAnalyticsBands range={juneWindow} />);
+    await screen.findByText("Views by platform");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
+
+    rerender(<CreatorAnalyticsBands range={null} rangePending />);
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vi.mocked(fetch).mock.calls.length).toBe(1);
+    expect(screen.getByText("Views by platform")).toBeInTheDocument();
+  });
+});

@@ -25,13 +25,18 @@
  *    when PFM does not provide a real handle.
  */
 import { after } from "next/server";
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import {
+  isPfm429,
+  isRetryablePfmError,
+  parseRetryAfterMs,
+} from "@/lib/providers/pfm-backoff";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 
 interface PfmSocialAccount {
@@ -189,6 +194,13 @@ export interface ReconcileResult {
    * Rows the user tried to campaign-scope-connect but that are actively bound
    * to another campaign (case (c) of decideCampaignAttach). Empty on passive
    * reconcile and whenever every requested attach either succeeded or no-op'd.
+   *
+   * SCOPE: the case-(c) outcome is emitted ONLY on a scoped reconcile (caller
+   * supplied providerAccountIds, so this is the just-connected identity). An
+   * UNSCOPED client poll (sync-from-pfm) suppresses case-(c) — it would
+   * otherwise mis-report an unrelated OLD account still on another campaign as
+   * "already connected" while the user connects a DIFFERENT account elsewhere.
+   * The `slot_occupied` R3 outcome is NOT scope-gated (it fires in both modes).
    */
   boundElsewhere: BoundElsewhereOutcome[];
 }
@@ -259,6 +271,74 @@ export function decideCampaignAttach(
   return { action: "bound_elsewhere", currentCampaignId: existing.campaignId };
 }
 
+/** Hard ceiling on the extra wait a single retry can add — bounds the total
+ * added latency of the callback request even if PFM sends a large
+ * `Retry-After`. */
+const MAX_RECONCILE_RETRY_WAIT_MS = 5_000;
+/** Fallback wait when PFM 429s/5xxs with no (or unparseable) `Retry-After`. */
+const DEFAULT_RECONCILE_RETRY_WAIT_MS = 1_000;
+
+/**
+ * GET /v1/social-accounts wrapped with ONE bounded retry on a 429 (PFM's
+ * documented per-project rate limit) or a retryable 5xx — this call sits
+ * directly in the OAuth callback's request path (reconcilePfmAccounts below),
+ * so an un-retried transient quota blip used to throw straight into the
+ * callback's catch branch and surface as the opaque "post_for_me_failed"
+ * toast, even though the SAME account had just been correctly connected via
+ * PFM's webhook (2026-07-20 investigation: this key was 429ing constantly on
+ * feed syncs in prod). One retry — honoring `Retry-After` when present, capped
+ * at {@link MAX_RECONCILE_RETRY_WAIT_MS} — lets a transient blip degrade to
+ * the existing webhook-recovery path instead. A retry that ALSO fails (or any
+ * non-retryable error) propagates unchanged — no unbounded loop, no behavior
+ * change on the success path.
+ */
+async function fetchPfmSocialAccountsWithRetry(
+  base: string,
+  apiKey: string,
+  userId: string,
+): Promise<{ data?: PfmSocialAccount[] }> {
+  const request = () =>
+    axios.get<{ data?: PfmSocialAccount[] }>(`${base}/v1/social-accounts`, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      params: { external_id: userId, status: "connected" },
+      timeout: 30_000,
+    });
+
+  try {
+    const res = await request();
+    return res.data;
+  } catch (err) {
+    if (!isPfm429(err) && !isRetryablePfmError(err)) throw err;
+
+    const retryAfterMs = isAxiosError(err)
+      ? parseRetryAfterMs(err.response?.headers?.["retry-after"], Date.now())
+      : null;
+    const waitMs = Math.min(
+      MAX_RECONCILE_RETRY_WAIT_MS,
+      retryAfterMs ?? DEFAULT_RECONCILE_RETRY_WAIT_MS,
+    );
+    console.warn(
+      "[pfm-reconcile] GET /v1/social-accounts transient error — one bounded retry",
+      {
+        userId,
+        status: isAxiosError(err) ? (err.response?.status ?? null) : null,
+        waitMs,
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+
+    // Second (and final) attempt — any error here propagates to the caller
+    // exactly as an unretried call would have, so a repeated 429/5xx degrades
+    // to today's existing behavior (the callback's catch branch → webhook
+    // recovery), never a silent swallow or a second retry.
+    const res = await request();
+    return res.data;
+  }
+}
+
 /**
  * Reconcile all of a user's PFM accounts into ConnectedAccount rows.
  *
@@ -302,20 +382,11 @@ export async function reconcilePfmAccounts(args: {
   const base = process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev";
 
   // Pull ALL connected PFM accounts for this user. PFM filters server-side
-  // by external_id; default page size (50) is ample per creator.
-  const res = await axios.get<{ data?: PfmSocialAccount[] }>(
-    `${base}/v1/social-accounts`,
-    {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      params: { external_id: userId, status: "connected" },
-      timeout: 30_000,
-    },
-  );
+  // by external_id; default page size (50) is ample per creator. Wrapped with
+  // ONE bounded retry on 429/retryable-5xx — see fetchPfmSocialAccountsWithRetry.
+  const resData = await fetchPfmSocialAccountsWithRetry(base, apiKey, userId);
 
-  const allPfmAccounts = res.data?.data ?? [];
+  const allPfmAccounts = resData?.data ?? [];
   const upsertFilter =
     providerAccountIds && providerAccountIds.length > 0
       ? new Set(providerAccountIds)
@@ -523,7 +594,33 @@ export async function reconcilePfmAccounts(args: {
       const decision = decideCampaignAttach(existing, attachCampaignId);
       if (decision.action === "attach") {
         attachCampaignData = { campaignId: attachCampaignId };
-      } else if (decision.action === "bound_elsewhere") {
+      } else if (
+        decision.action === "bound_elsewhere" &&
+        reconnectIdentityConfirmed
+      ) {
+        // SCOPE FENCE (the cross-campaign connect-block bug). Only emit the
+        // case-(c) "actively bound to a DIFFERENT campaign" outcome when THIS
+        // reconcile is scoped to the just-connected identity — i.e. the caller
+        // supplied providerAccountIds, so `pfmAccounts` (hence this `sa`) is
+        // already narrowed to only the account(s) PFM just walked through
+        // OAuth. `reconnectIdentityConfirmed` (== upsertFilter !== null) is
+        // exactly that gate: in scoped mode every iterated `sa` IS a member of
+        // providerAccountIds, so this is equivalent to "the account under
+        // evaluation is the just-connected identity".
+        //
+        // The UNSCOPED client poll (POST /accounts/sync-from-pfm with no
+        // providerAccountIds) iterates EVERY one of the user's PFM accounts, so
+        // an OLD account still live on Campaign A decides bound_elsewhere while
+        // the user is merely connecting a DIFFERENT account on Campaign B —
+        // which, before this fence, pushed a bogus "already connected to
+        // Campaign A" outcome, rendered BoundElsewhereCard, and broke the poll
+        // (the reported symptom). Suppress it: the account is still never MOVED
+        // (attachCampaignData stays empty regardless of this branch), we only
+        // drop the misleading OUTCOME. The authoritative, correctly-scoped
+        // bound_elsewhere for a genuinely in-use just-connected account still
+        // arrives via the OAuth callback, which passes providerAccountIds
+        // (PR #844) — nothing is lost.
+        //
         // Scoped to the caller: only name campaigns this user owns, so the
         // outcome can never leak another tenant's campaign name even if a
         // future path binds an account to a foreign campaign id.
@@ -537,7 +634,9 @@ export async function reconcilePfmAccounts(args: {
           campaignName: boundCamp?.name ?? null,
         });
       }
-      // decision.action === "noop" → leave attachCampaignData empty (no move).
+      // decision.action === "noop" (or an UNSCOPED-poll bound_elsewhere,
+      // suppressed by the fence above) → leave attachCampaignData empty (no
+      // move) and emit nothing.
     }
 
     const storedUsername = resolvePfmStoredUsername(

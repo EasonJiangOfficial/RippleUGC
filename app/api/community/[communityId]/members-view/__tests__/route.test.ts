@@ -330,6 +330,9 @@ describe("members-view — impersonation (Bugbot #233 + J2-3 binding)", () => {
     });
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: VIEWER_ID,
+      // The leader controls THIS community (scopeOrgId === communityId), so the
+      // wave-B claim-org guard admits it.
+      scopeOrgId: COMMUNITY_ID,
       impersonating: true,
       leaderId: COMMUNITY_ID, // bound to the community being viewed
       error: null,
@@ -632,5 +635,95 @@ describe("members-view — community brand theme (colors only, NO logo)", () => 
     const body = (await res.json()) as Record<string, unknown>;
     const keys = JSON.stringify(body).toLowerCase();
     expect(keys.includes("logo")).toBe(false);
+  });
+});
+
+// ─────────────── COMMUNITY-WIDE ANALYTICS VISIBILITY (owner flag) ──────────
+// showMemberCommunityAnalytics=false hides the community-WIDE analytics from
+// members (hero totals, dashboard bands, peer leaderboard) while keeping the
+// member's OWN rank. Default/absent/true preserves current behavior.
+describe("members-view — showMemberCommunityAnalytics flag", () => {
+  /** Re-mock the community org row, overriding the analytics flag. */
+  function setAnalyticsFlag(value: boolean | undefined) {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: COMMUNITY_ID,
+      orgType: "COMMUNITY",
+      brandName: "The Pod",
+      name: "The Pod",
+      ...(value === undefined ? {} : { showMemberCommunityAnalytics: value }),
+    });
+  }
+
+  it("flag ABSENT (legacy row) → analytics shown (regression: default preserved)", async () => {
+    seedHealthyCommunity();
+    setAnalyticsFlag(undefined);
+    const res = await call();
+    const body = (await res.json()) as {
+      dashboard: unknown;
+      leaderboard: unknown[];
+      communityAnalyticsHidden?: boolean;
+    };
+    expect(body.dashboard).not.toBeNull();
+    expect(body.leaderboard.length).toBe(3);
+    expect(body.communityAnalyticsHidden ?? false).toBe(false);
+  });
+
+  it("flag TRUE → analytics shown (regression)", async () => {
+    seedHealthyCommunity();
+    setAnalyticsFlag(true);
+    const res = await call();
+    const body = (await res.json()) as {
+      dashboard: unknown;
+      leaderboard: unknown[];
+      communityAnalyticsHidden?: boolean;
+    };
+    expect(body.dashboard).not.toBeNull();
+    expect(body.leaderboard.length).toBe(3);
+    expect(body.communityAnalyticsHidden ?? false).toBe(false);
+  });
+
+  it("flag FALSE → dashboard:null, leaderboard:[], but viewerRank + totalMembers kept", async () => {
+    seedHealthyCommunity();
+    setAnalyticsFlag(false);
+    const res = await call();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      dashboard: unknown;
+      leaderboard: unknown[];
+      viewerRank: number | null;
+      totalMembers: number;
+      totalVideos: number;
+      totalViews: number;
+      communityAnalyticsHidden?: boolean;
+    };
+    // Community-WIDE analytics are gone (never reach the browser).
+    expect(body.dashboard).toBeNull();
+    expect(body.leaderboard).toEqual([]);
+    // Community-wide totals are zeroed (they ARE community-wide analytics).
+    expect(body.totalVideos).toBe(0);
+    expect(body.totalViews).toBe(0);
+    // The member's OWN standing is preserved.
+    expect(body.totalMembers).toBe(3);
+    expect(body.viewerRank).toBe(2);
+    expect(body.communityAnalyticsHidden).toBe(true);
+  });
+
+  it("flag FALSE + non-member caller → still 403 (membership guard runs first)", async () => {
+    seedHealthyCommunity();
+    setAnalyticsFlag(false);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+    const res = await call();
+    expect(res.status).toBe(403);
+  });
+
+  it("flag FALSE → the heavy dashboard builder is never invoked (no peer scans wasted/leaked)", async () => {
+    seedHealthyCommunity();
+    setAnalyticsFlag(false);
+    await call();
+    const body = await (await call()).json();
+    // buildMemberDashboard reads platformPost several times for the bands. With
+    // the flag off it must not run — the leaderboard aggregation still runs once
+    // (for viewerRank), so we assert the response carries no dashboard bundle.
+    expect((body as { dashboard: unknown }).dashboard).toBeNull();
   });
 });

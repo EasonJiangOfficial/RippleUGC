@@ -87,11 +87,36 @@ const patchSchema = z.object({
   maxProRefreshes: z.number().int().min(0).max(100).optional(),
   maxMaxRefreshes: z.number().int().min(0).max(100).optional(),
   viewFreezeDays: z.number().int().min(1).max(365).optional(),
+  // Pay stack 3 (cycle payout maturity window) — platform default a campaign
+  // inherits when it has no override of its own (lib/pay-cycle-maturity.ts).
+  cyclePayoutMode: z.enum(["CYCLE_ONLY", "MATURITY_WINDOW"]).optional(),
+  maturityWindowDays: z.number().int().min(1).max(365).optional(),
   maintenanceMode: z.boolean().optional(),
   // Master switch for automatic Stripe Connect creator payouts (default ON).
   stripeConnectEnabled: z.boolean().optional(),
-  // Master switch for the automatic Wise batch-payout lane (default ON). INDEPENDENT
-  // of stripeConnectEnabled — Wise pays from the brand's OWN balance, a separate rail.
+  // Wise-launch switches (spec 3.1), CANONICAL Prisma field names, seeded OFF:
+  //   • wiseAutoBatchEnabled — gates the AUTOMATIC Wise batch lane only.
+  //   • wiseAllSendsEnabled  — the GLOBAL emergency stop for EVERY Wise send incl. manual.
+  wiseAutoBatchEnabled: z.boolean().optional(),
+  wiseAllSendsEnabled: z.boolean().optional(),
+  // PayPal EMERGENCY STOP — the PayPal analogue of wiseAllSendsEnabled, but seeded
+  // ON (`@default(true)`): it is a BRAKE for an already-live rail, not a launch gate.
+  // Accepting it here is what makes it flippable WITHOUT A DEPLOY, which is the whole
+  // point — PATCH {"paypalAllSendsEnabled": false} halts every brand-credentialed
+  // PayPal send within one payment. `.optional()`, so a client that never sends the
+  // key (e.g. the admin panel's full-form save, which does not yet render a toggle
+  // for it) leaves the stored value untouched and can never clobber an engaged stop.
+  paypalAllSendsEnabled: z.boolean().optional(),
+  // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
+  // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
+  payoutLaunchAllowlist: z
+    .array(z.string().trim().min(1).max(200))
+    .max(1000)
+    .optional(),
+  // LEGACY alias (pre-rename): still accepted so an un-migrated admin client keeps working.
+  // The DB column rename was additive (`wiseAutoBatchEnabled @map("wisePayoutsEnabled")`),
+  // so writing this KEY straight to Prisma would be an unknown-argument error — it is
+  // NORMALIZED to wiseAutoBatchEnabled in the handler (canonical wins if both are sent).
   wisePayoutsEnabled: z.boolean().optional(),
   // Inspiration settings
   inspirationAutoRefresh: z.boolean().optional(),
@@ -100,8 +125,13 @@ const patchSchema = z.object({
   // Auto view-refresh settings
   autoRefreshEnabled: z.boolean().optional(),
   autoRefreshHour: z.number().int().min(0).max(23).optional(),
-  // Unified refresh orchestrator hour (dual-writes legacy hours during transition)
-  refreshOrchestratorHour: z.number().int().min(0).max(23).optional(),
+  // Unified refresh orchestrator hour (dual-writes legacy hours during transition).
+  // `.nullish()` — NOT `.optional()` — because the GET emits this column's `null`
+  // default, and the admin panel's "Save settings" button PATCHes the WHOLE hydrated
+  // form back verbatim. `.optional()` accepts `undefined` but REJECTS `null`, so a
+  // full-form save 400'd wholesale (taking every other field, incl. the Wise launch
+  // switches, down with it). null round-trips as a no-op on this Int? column.
+  refreshOrchestratorHour: z.number().int().min(0).max(23).nullish(),
   // Brand billing settings
   brandSeatPriceUsd: z.number().min(0).optional(),
   brandCalendlyUrl: z.string().url().max(2048).nullish(),
@@ -139,11 +169,41 @@ async function patchHandler(req: NextRequest) {
     );
   }
 
-  // When orchestrator hour is set, keep legacy columns in sync until Phase 2 cutover.
+  // When a CONCRETE orchestrator hour is set, keep legacy columns in sync until the
+  // Phase 2 cutover. Guard with `!= null` (excludes BOTH undefined and null): the
+  // inspirationRefreshHour / autoRefreshHour columns are NON-nullable, so mirroring a
+  // round-tripped `null` (the schema now accepts it) into them would throw at upsert.
   const updateData = { ...parsed.data };
-  if (updateData.refreshOrchestratorHour !== undefined) {
+  if (updateData.refreshOrchestratorHour != null) {
     updateData.inspirationRefreshHour = updateData.refreshOrchestratorHour;
     updateData.autoRefreshHour = updateData.refreshOrchestratorHour;
+  }
+
+  // Normalize the legacy Wise switch alias → the canonical Prisma field. Writing the legacy
+  // KEY (`wisePayoutsEnabled`) to Prisma would be an unknown-argument error post-rename; the
+  // canonical `wiseAutoBatchEnabled` wins if BOTH are sent. Never persist the legacy key.
+  if (updateData.wisePayoutsEnabled !== undefined) {
+    if (updateData.wiseAutoBatchEnabled === undefined) {
+      updateData.wiseAutoBatchEnabled = updateData.wisePayoutsEnabled;
+    }
+    delete updateData.wisePayoutsEnabled;
+  }
+
+  // Canonicalize the launch allowlist on write: trim, drop empties, de-dupe (order-stable),
+  // so the stored array is unambiguous and the fail-closed membership test can never
+  // disagree with what the admin saw.
+  if (Array.isArray(updateData.payoutLaunchAllowlist)) {
+    const seen = new Set<string>();
+    updateData.payoutLaunchAllowlist = (
+      updateData.payoutLaunchAllowlist as string[]
+    ).reduce<string[]>((out, raw) => {
+      const id = raw.trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+      return out;
+    }, []);
   }
 
   const updated = await prisma.siteSettings.upsert({

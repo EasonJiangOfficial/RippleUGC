@@ -249,16 +249,18 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     });
   }
 
-  const EDITOR_MEMBER: UserOverrides = {
+  // Owner directive: only MANAGER/OWNER staff seats may create a creator
+  // account — editors/VAs never see the affordance. The "shows" cases use a
+  // MANAGER seat; dedicated cases below pin that EDITOR/HEAD_EDITOR/VA are hidden.
+  const MANAGER_MEMBER: UserOverrides = {
     role: "CREATOR",
-    teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+    teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
   };
-  // Round-3 dual accounts: a COMMUNITY-scoped staffer (editor/VA) renders through
-  // this SAME shell (/editor, /va — sessionIsEditor keys on role, not orgType),
-  // so the opt-in affordance must reach them exactly as it reaches brand staff.
-  const COMMUNITY_MEMBER: UserOverrides = {
+  // Round-3 dual accounts: a COMMUNITY-scoped MANAGER renders through this SAME
+  // shell (/editor, /va), so the opt-in affordance must reach them too.
+  const COMMUNITY_MANAGER_MEMBER: UserOverrides = {
     role: "CREATOR",
-    teamMemberships: [{ role: "VA", orgType: "COMMUNITY" }],
+    teamMemberships: [{ role: "MANAGER", orgType: "COMMUNITY" }],
   };
 
   function renderSidebar() {
@@ -271,35 +273,88 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     );
   }
 
-  it("shows the Enable affordance for a brand team member WITHOUT a creator account — and NOT the switch/disable", () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+  it("shows the Enable affordance for a brand MANAGER WITHOUT a creator account — and NOT the switch/disable", () => {
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: false });
     renderSidebar();
     expect(screen.getByTestId("workspace-creator-enable")).toBeTruthy();
     expect(screen.queryByTestId("workspace-creator-switch")).toBeNull();
     expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
   });
 
-  it("shows the switch + Disable action for a FLAGGED brand team member — and NOT the Enable affordance", () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: true });
+  it("shows the switch + Disable action for a FLAGGED brand MANAGER — and NOT the Enable affordance", () => {
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: true });
     renderSidebar();
     expect(screen.getByTestId("workspace-creator-switch")).toBeTruthy();
     expect(screen.getByTestId("workspace-creator-disable")).toBeTruthy();
     expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
   });
 
-  it("shows the Enable affordance for a COMMUNITY team member WITHOUT a creator account (round-3)", () => {
-    stubSession({ ...COMMUNITY_MEMBER, isCreatorEnabled: false });
+  it("shows the Enable affordance for a COMMUNITY MANAGER WITHOUT a creator account (round-3)", () => {
+    stubSession({ ...COMMUNITY_MANAGER_MEMBER, isCreatorEnabled: false });
     renderSidebar();
     expect(screen.getByTestId("workspace-creator-enable")).toBeTruthy();
     expect(screen.queryByTestId("workspace-creator-switch")).toBeNull();
     expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
   });
 
-  it("shows the switch + Disable action for a FLAGGED COMMUNITY team member (round-3)", () => {
-    stubSession({ ...COMMUNITY_MEMBER, isCreatorEnabled: true });
+  it("shows the switch + Disable action for a FLAGGED COMMUNITY MANAGER (round-3)", () => {
+    stubSession({ ...COMMUNITY_MANAGER_MEMBER, isCreatorEnabled: true });
     renderSidebar();
     expect(screen.getByTestId("workspace-creator-switch")).toBeTruthy();
     expect(screen.getByTestId("workspace-creator-disable")).toBeTruthy();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("shows an OWNER staff seat the Enable affordance too", () => {
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+      teamMemberships: [{ role: "OWNER", orgType: "BRAND" }],
+    });
+    renderSidebar();
+    expect(screen.getByTestId("workspace-creator-enable")).toBeTruthy();
+  });
+
+  it("NEVER shows the affordance to an EDITOR seat (owner directive)", () => {
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+      teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+    });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("NEVER shows the affordance to a HEAD_EDITOR seat (owner directive)", () => {
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+      teamMemberships: [{ role: "HEAD_EDITOR", orgType: "BRAND" }],
+    });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("NEVER shows the affordance to a VA seat (owner directive)", () => {
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: false,
+      teamMemberships: [{ role: "VA", orgType: "COMMUNITY" }],
+    });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
+  });
+
+  it("never shows the Disable action to a FLAGGED EDITOR seat either (management is manager/owner only)", () => {
+    // An editor who already had a creator account before the gate keeps it, but
+    // the staff sidebar never surfaces the manage (disable) action for them.
+    stubSession({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+    });
+    renderSidebar();
+    expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
     expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
   });
 
@@ -312,8 +367,8 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
   });
 
-  it("a COMMUNITY team member with a stale (missing orgType) membership is NOT eligible — fail closed", () => {
-    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "VA" }] });
+  it("a COMMUNITY MANAGER with a stale (missing orgType) membership is NOT eligible — fail closed", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "MANAGER" }] });
     renderSidebar();
     expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
   });
@@ -337,8 +392,8 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     expect(screen.queryByTestId("workspace-creator-disable")).toBeNull();
   });
 
-  it("a team member with a stale (missing orgType) membership claim is NOT eligible — fail closed", () => {
-    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "EDITOR" }] });
+  it("a MANAGER with a stale (missing orgType) membership claim is NOT eligible — fail closed", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "MANAGER" }] });
     renderSidebar();
     expect(screen.queryByTestId("workspace-creator-enable")).toBeNull();
   });
@@ -352,7 +407,7 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
   //   → "dual-account BOOTSTRAP — enable-creator reachable while UNFLAGGED".
   // A stubbed-fetch success must never again be mistaken for end-to-end reachability.
   it("clicking Enable POSTs, refreshes the session, and jumps to the creator dashboard", async () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: false });
     renderSidebar();
     fireEvent.click(screen.getByTestId("workspace-creator-enable"));
 
@@ -366,16 +421,15 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
-  it("announces the MAX trial when the enable also granted one (directive #77)", async () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+  it("announces the permanent MAX plan when the enable placed it (owner directive)", async () => {
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: false });
     fetchMock.mockResolvedValueOnce({
       ok: true,
       json: () =>
         Promise.resolve({
           success: true,
           isCreatorEnabled: true,
-          trialGranted: true,
-          trialEndsAt: "2026-07-20T12:00:00.000Z",
+          maxGranted: true,
         }),
     });
     renderSidebar();
@@ -383,14 +437,14 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
 
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
-        "Creator account enabled — your 7-day MAX trial has started.",
+        "Creator account enabled — you're on the MAX plan.",
       ),
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
   it("clicking Disable DELETEs and refreshes the session (re-locks)", async () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: true });
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: true });
     renderSidebar();
     fireEvent.click(screen.getByTestId("workspace-creator-disable"));
 
@@ -405,7 +459,7 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
   });
 
   it("surfaces an error toast and does NOT navigate when the Enable write fails", async () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: false });
     fetchMock.mockResolvedValueOnce({
       ok: false,
       json: () => Promise.resolve({ error: "Failed to update creator account status" }),
@@ -422,7 +476,7 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
   });
 
   it("the Enable affordance leaks no money/earnings/plan copy", () => {
-    stubSession({ ...EDITOR_MEMBER, isCreatorEnabled: false });
+    stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: false });
     const { container } = renderSidebar();
     expect(container.textContent ?? "").not.toMatch(FORBIDDEN);
   });

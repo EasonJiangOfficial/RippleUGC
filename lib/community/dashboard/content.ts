@@ -209,8 +209,33 @@ export async function aggregateContent(
    * Community/brand callers omit it and stay byte-identical.
    */
   scopeCampaignId?: string,
+  /**
+   * Extra `ConnectedAccount` predicate ANDed onto the account filter — the
+   * creator-dashboard View-as tenant scope, exactly like
+   * {@link aggregateTopVideos}'s parameter of the same name. Omitted
+   * everywhere else → the query is byte-identical to before it existed.
+   */
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
+  /**
+   * Optional `postedAt` window — the CREATOR dashboard's page-level range
+   * selector (1d/1w/2w/1m/custom). `aggregateContent` has never been date-
+   * windowed before (the platform-mix donuts + histogram were always
+   * all-time by design); this is an ADDITIVE, backward-compatible filter —
+   * omitted everywhere else, the query is byte-identical to before this
+   * param existed. Mirrors {@link resolveRangeWindow}'s `{gte, lte}` shape.
+   */
+  dateWindow?: { gte?: Date; lte?: Date },
 ): Promise<ContentData> {
   const identityByCreator = toIdentityMap(members);
+  const postedAtFilter =
+    dateWindow && (dateWindow.gte || dateWindow.lte)
+      ? {
+          postedAt: {
+            ...(dateWindow.gte ? { gte: dateWindow.gte } : {}),
+            ...(dateWindow.lte ? { lte: dateWindow.lte } : {}),
+          },
+        }
+      : {};
 
   const rows: ContentPostRow[] =
     memberIds.length === 0
@@ -225,11 +250,13 @@ export async function aggregateContent(
                   ? { campaign: { brandId: scopeBrandId } }
                   : {}),
                 ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
+                ...(accountWhere ?? {}),
               },
               // BRAND lens only: "Mark Irrelevant" drops the post from the
               // brand's top-videos/donut/histogram. Community (no-scope)
               // readers deliberately keep it.
               ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
+              ...postedAtFilter,
             },
             select: TOP_VIDEOS_SELECT,
             // SAME deterministic order as `aggregateTopVideos` so the INITIAL
@@ -506,8 +533,9 @@ function buildViewDistribution(
 
 /** Max de-duped videos returnable in one "Show more" batch (DoS / payload cap). */
 export const TOP_VIDEOS_MAX_LIMIT = 48;
-/** Default batch size when the caller doesn't specify a `limit`. */
-export const TOP_VIDEOS_DEFAULT_LIMIT = 12;
+/** Default batch size when the caller doesn't specify a `limit` — the
+ * dashboards' initial page (owner 2026-07-21: "keep them at like five"). */
+export const TOP_VIDEOS_DEFAULT_LIMIT = 5;
 
 /**
  * Resolve a {@link TopVideosRange} to an inclusive-start `postedAt` window.
@@ -603,6 +631,17 @@ export async function aggregateTopVideos(
   }>,
   query: TopVideosQuery,
   scopeBrandId?: string,
+  /**
+   * Extra `ConnectedAccount` predicate ANDed onto the account filter. The
+   * CREATOR dashboard route (`/api/dashboard/top-videos`) passes the View-as
+   * tenant scope here (`connectedAccountScopeWhere` — accounts admitted only
+   * when their CURRENT campaign is owned by the bound org), mirroring how the
+   * rest of `/api/dashboard` scopes under impersonation. Omitted everywhere
+   * else → the query is byte-identical to before this parameter existed.
+   * Deliberately independent of `scopeBrandId`: this predicate carries NO
+   * brand lens, so marked-irrelevant posts keep counting (creator lens).
+   */
+  accountWhere?: Prisma.ConnectedAccountWhereInput,
 ): Promise<TopVideosPage> {
   const range = query.range;
   const offset = Math.max(0, Math.floor(query.offset ?? 0));
@@ -639,6 +678,7 @@ export async function aggregateTopVideos(
           userId: { in: [...memberIds] },
           disconnectedAt: null,
           ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+          ...(accountWhere ?? {}),
         },
         ...postedAtFilter,
         // BRAND lens only: a marked-irrelevant post never ranks in the

@@ -43,7 +43,6 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
 
-const igWeb = vi.hoisted(() => vi.fn());
 const igRapid = vi.hoisted(() => vi.fn());
 const igGraph = vi.hoisted(() => vi.fn());
 const igCreatorPostsRapid = vi.hoisted(() => vi.fn());
@@ -51,7 +50,6 @@ const igCreatorPostsRapidWithCutoff = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: igGraph,
   scrapeInstagramViaRapidApi: igRapid,
-  scrapeInstagramViaWebApi: igWeb,
   fetchInstagramCreatorPostsViaRapidApi: igCreatorPostsRapid,
   fetchInstagramCreatorPostsViaRapidApiWithCutoff: igCreatorPostsRapidWithCutoff,
 }));
@@ -59,6 +57,12 @@ vi.mock("@/lib/scrape/instagram-inspiration", () => ({
 const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: tiktokScrape,
+}));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is the platform guard, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
 }));
 
 
@@ -115,7 +119,6 @@ describe("refreshPublicCreator — platform guard", () => {
 
     // No platform scraper is ever invoked for YouTube.
     expect(tiktokScrape).not.toHaveBeenCalled();
-    expect(igWeb).not.toHaveBeenCalled();
     expect(igRapid).not.toHaveBeenCalled();
     expect(igGraph).not.toHaveBeenCalled();
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();

@@ -32,6 +32,7 @@ import {
   EmailNotificationsCard,
   type EmailPrefKey,
 } from "@/components/settings/EmailNotificationsCard";
+import { MyDashboardVisibilityCard } from "@/components/settings/MyDashboardVisibilityCard";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
@@ -71,6 +72,9 @@ interface UserProfile {
   emailOnPostReminder: boolean;
   emailOnCreatorAlerts: boolean;
   emailOnPerformance: boolean;
+  /** Creator self-hide preferences for the two /dashboard blocks (reversible). */
+  hideDashboardRoadmap: boolean;
+  hideDashboardTodos: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -637,6 +641,13 @@ export function CreatorSettingsSections() {
         onToggle={handleToggleEmailPref}
       />
 
+      {/* ── My dashboard (reversible self-hide for the roadmap / to-dos
+          blocks — the un-hide side of the CreatorWorkspaceHub affordance) ── */}
+      <MyDashboardVisibilityCard
+        hideRoadmap={profile?.hideDashboardRoadmap ?? false}
+        hideTodos={profile?.hideDashboardTodos ?? false}
+      />
+
       {/* ── Plan & Billing ──────────────────────────────────── */}
       <Card className="p-5">
         <div className="flex items-center gap-3 mb-6">
@@ -665,9 +676,9 @@ export function CreatorSettingsSections() {
             <span className="text-sm text-themed-muted">
               {profile?.plan === "ADMIN"
                 ? "Admin: unlimited access to all features."
-                : profile?.plan === "ULTRA"
-                ? "Ultra: managed plan with full access — contact support to change billing."
-                : profile?.plan === "PRO" || profile?.plan === "MAX"
+                : profile?.plan === "PRO" ||
+                  profile?.plan === "MAX" ||
+                  profile?.plan === "ULTRA"
                 ? "You have full access to all features."
                 : "Upgrade to PRO for unlimited features."}
             </span>

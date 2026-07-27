@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+/**
+ * AppLayout — the two client-side gates a community-link creator must clear:
+ *
+ *   1. Unauthenticated visit to a protected page (e.g. a community invite
+ *      link deep-linking to /community-view/[communityId]) must preserve the
+ *      destination as `?callbackUrl=` on the /login redirect, not drop it —
+ *      otherwise a fresh sign-in strands the invitee on their generic account
+ *      home instead of the community they were invited to.
+ *   2. An authenticated creator on /community-view/[communityId] must NOT be
+ *      bounced into the onboarding wizard just because `onboardingCompleted`
+ *      is still false — the invite is useless if it lands them in the
+ *      wizard instead of the community. Every OTHER creator page keeps the
+ *      existing onboarding bounce (regression control).
+ *
+ * Every non-essential child (Sidebar, banners, gates, toasts) is mocked to a
+ * trivial passthrough so this file isolates AppLayout's own redirect effect.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, waitFor } from "@testing-library/react";
+
+const useSession = vi.hoisted(() => vi.fn());
+vi.mock("next-auth/react", () => ({ useSession: () => useSession() }));
+
+// A spy that WRAPS the real safeInternalPath (not a stub) — the "unsafe
+// pathname" test below needs to assert the guard actually ran, not just that
+// its (coincidentally pre-existing) output landed on plain "/login": bare
+// "/login" was already the unconditional pre-fix behavior for every
+// unauthenticated visit, so an output-only assertion can't tell "the guard
+// ran and produced /login" apart from "the guard was deleted entirely and
+// /login is all this code path ever did".
+const safeInternalPathMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe-redirect", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/safe-redirect")>();
+  return {
+    safeInternalPath: (raw: string | null | undefined, fallback: string) => {
+      safeInternalPathMock(raw, fallback);
+      return actual.safeInternalPath(raw, fallback);
+    },
+  };
+});
+
+const push = vi.hoisted(() => vi.fn());
+const replace = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
+const currentPathname = vi.hoisted(() => ({ value: "/dashboard" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace, refresh }),
+  usePathname: () => currentPathname.value,
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+const useImpersonationStatus = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/use-impersonation", () => ({
+  useImpersonationStatus: () => useImpersonationStatus(),
+}));
+
+const useAdminImpersonationStatus = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/admin/use-admin-impersonation", () => ({
+  useAdminImpersonationStatus: () => useAdminImpersonationStatus(),
+}));
+
+vi.mock("@/lib/admin/act-as-routing", () => ({
+  adminActAsWorkspaceRedirect: () => null,
+}));
+
+vi.mock("@/lib/team/workspace", () => ({
+  resolveHomeWorkspace: () => null,
+  workspaceDashboard: () => "/dashboard",
+}));
+
+const isResolvingPendingInviteMock = vi.hoisted(() => vi.fn(() => false));
+vi.mock("@/lib/invites/pending-invite-storage", () => ({
+  isResolvingPendingInvite: () => isResolvingPendingInviteMock(),
+}));
+
+vi.mock("@/components/invites/PendingInviteResolver", () => ({
+  PendingInviteResolver: () => null,
+}));
+
+vi.mock("@/components/layout/Sidebar", () => ({
+  Sidebar: () => null,
+  SidebarContent: () => null,
+}));
+vi.mock("@/components/layout/useSidebarCollapse", () => ({
+  useSidebarCollapse: () => ({ collapsed: false, toggle: vi.fn() }),
+}));
+vi.mock("@/components/layout/TrialGate", () => ({
+  TrialGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/layout/ReconcileGate", () => ({
+  ReconcileGate: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/ImpersonationBanner", () => ({
+  ImpersonationBanner: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/AdminImpersonationBanner", () => ({
+  AdminImpersonationBanner: () => null,
+}));
+vi.mock("@/components/PreviewRoleBanner", () => ({ PreviewRoleBanner: () => null }));
+vi.mock("@/components/StudentViewBanner", () => ({ StudentViewBanner: () => null }));
+vi.mock("@/components/help/HelpWidget", () => ({ HelpWidget: () => null }));
+vi.mock("@/components/layout/GlobalNotificationBell", () => ({
+  GlobalNotificationBell: () => null,
+}));
+vi.mock("@/components/shadcn/ripple-loader", () => ({
+  RippleLoader: () => <div>loading</div>,
+}));
+vi.mock("@/lib/toast-context", () => ({
+  ToastProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/ui/ToastWrapper", () => ({ ToastWrapper: () => null }));
+vi.mock("@/components/shadcn/sheet", () => ({
+  Sheet: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  SheetContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  SheetTitle: () => null,
+}));
+
+import { AppLayout } from "@/components/layout/AppLayout";
+
+function notImpersonating() {
+  useImpersonationStatus.mockReturnValue({ impersonating: false, loading: false });
+  useAdminImpersonationStatus.mockReturnValue({
+    impersonating: false,
+    target: null,
+    loading: false,
+  });
+}
+
+function jsonRes(body: unknown) {
+  return { ok: true, json: async () => body };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  isResolvingPendingInviteMock.mockReturnValue(false);
+  notImpersonating();
+  global.fetch = vi.fn() as unknown as typeof fetch;
+});
+
+describe("AppLayout — unauthenticated redirect preserves the destination", () => {
+  it("appends the current path as callbackUrl for a protected community-view deep link", async () => {
+    currentPathname.value = "/community-view/brand-1";
+    useSession.mockReturnValue({ data: null, status: "unauthenticated" });
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(
+        "/login?callbackUrl=%2Fcommunity-view%2Fbrand-1",
+      ),
+    );
+  });
+
+  it("falls back to a bare /login when the router-reported pathname is somehow unsafe (defense in depth)", async () => {
+    // usePathname() never legitimately returns an open-redirect payload, but
+    // AppLayout still runs it through safeInternalPath rather than trusting
+    // it blindly — this proves that fallback branch (no callbackUrl) instead
+    // of composing an unsafe URL.
+    currentPathname.value = "//evil.example.com";
+    useSession.mockReturnValue({ data: null, status: "unauthenticated" });
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+    // The output assertion above is satisfied by ANY code that always pushes
+    // bare "/login" for an unauthenticated visit — which was the entire
+    // pre-fix behavior, callbackUrl or not. Pin the guard itself: AppLayout
+    // must have actually run the pathname through safeInternalPath (which is
+    // what turns this unsafe value into the "" fallback) rather than never
+    // consulting it at all.
+    expect(safeInternalPathMock).toHaveBeenCalledWith("//evil.example.com", "");
+  });
+});
+
+describe("AppLayout — onboarding-completion bounce", () => {
+  it("does NOT redirect an authenticated community-view visitor to onboarding, even with onboardingCompleted=false", async () => {
+    currentPathname.value = "/community-view/brand-1";
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "CREATOR" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    // Give the (absent) profile-fetch branch a tick to fire if it were going to.
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
+    expect(push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/onboarding/));
+  });
+
+  it("REGRESSION CONTROL: still redirects an authenticated visitor on an ordinary creator page to /onboarding when onboardingCompleted=false", async () => {
+    currentPathname.value = "/campaigns";
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "CREATOR" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding"));
+  });
+});

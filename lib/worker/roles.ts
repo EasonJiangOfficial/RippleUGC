@@ -5,8 +5,16 @@
  *
  * `worker/index.ts` runs the FULL worker: 19 BullMQ workers + 38 crons. On
  * Railway the same `railway.toml` start command boots that file on every
- * service that does NOT set `WORKER_ROLE=portfolio` (Scheduler-Poster,
- * Inspiration-Scraper, prepost-warmup), so all three run the entire worker.
+ * service that does NOT set `WORKER_ROLE=portfolio`. Today that is exactly
+ * two services — Scheduler-Poster (`WORKER_ROLES=publish,housekeeping,
+ * warmup`) and Inspiration-Scraper (`WORKER_ROLES=scrape,enrich`) — so both
+ * run the entire worker file, gated down to their own role subset by
+ * `parseWorkerRoles` below. (STALE PRIOR STATE, corrected 2026-07-24: this
+ * doc used to also name a third `prepost-warmup` service — that service no
+ * longer exists and had already been removed by the time this was fixed; a
+ * stale reference here caused a false outage diagnosis earlier this
+ * session. Verify against Railway's actual service list — this comment,
+ * not just runtime code — if the two names above ever look wrong.)
  *
  * `WORKER_ROLES` (plural, comma-list) lets an operator assign each service a
  * SUBSET of roles, gating REGISTRATION (construction) of the matching worker /
@@ -121,8 +129,20 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
   // effectively unwritten before this cleanup).
   warmup: [],
   // drive-watch worker (index.ts :3411) + scrape.ts (scrape-creator,
-  // transcribe-video) loaded via the role-gated `require("./scrape")`.
-  scrape: ["drive-watch", "scrape-creator", "transcribe-video"],
+  // transcribe-video) loaded via the role-gated `require("./scrape")`, plus
+  // video-mirror.ts — a platform-CDN byte fetch, the same class of outbound
+  // work as scrape, so it shares the role. That module registers TWO workers:
+  // the live play-triggered pool (`inspiration-video-mirror`) and the
+  // speculative warm-at-ingest pool (`inspiration-video-mirror-warm`). They
+  // are separate queues precisely so a backfill can never occupy a slot a real
+  // user's play needs — see lib/queue.ts#VIDEO_MIRROR_WARM_QUEUE_NAME.
+  scrape: [
+    "drive-watch",
+    "scrape-creator",
+    "transcribe-video",
+    "inspiration-video-mirror",
+    "inspiration-video-mirror-warm",
+  ],
   // Eight side-effect modules required under the enrich role.
   enrich: [
     "fetch-example-video",
@@ -205,9 +225,14 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "creator-performance-emails": "housekeeping",
   "post-milestone-emails": "housekeeping",
   "auto-pay-cycles": "housekeeping",
+  "maturity-settlement-sweep": "housekeeping",
   "payday-view-refresh": "housekeeping",
   "sapient-poll-sweep": "housekeeping",
   "stripe-connect-payouts": "housekeeping",
   "wise-batch-payouts": "housekeeping",
   "referral-withdrawal-reconcile": "housekeeping",
+  "escrow-reconcile": "housekeeping",
+  "escrow-deposit-release": "housekeeping",
+  "escrow-disburse": "housekeeping",
+  "escrow-wise-reconcile": "housekeeping",
 };

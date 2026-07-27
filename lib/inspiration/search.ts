@@ -18,6 +18,12 @@ import {
   type TrendDirection,
   trendDirection,
 } from "./trends";
+import { diversifyByCreator, MAX_VIDEOS_PER_CREATOR } from "./diversify";
+
+// Re-exported from their new home (lib/inspiration/diversify.ts) so existing
+// importers — and the planner picker, which must NOT pull search.ts's OpenAI /
+// Redis transitive deps into its module graph — both keep working.
+export { diversifyByCreator, MAX_VIDEOS_PER_CREATOR };
 
 export interface TrendVideoSearchResult {
   id: string;
@@ -80,8 +86,13 @@ export async function searchTrendVideos(
   const limit = Math.min(Math.max(filters.limit ?? 20, 1), 50);
   const vectorLiteral = toVectorLiteral(embedding);
 
-  // Build WHERE conditions. `embedding IS NOT NULL` keeps un-enriched rows out.
-  const conditions: Prisma.Sql[] = [Prisma.sql`"embedding" IS NOT NULL`];
+  // Build WHERE conditions. `embedding IS NOT NULL` keeps un-enriched rows
+  // out; `thumbnailDeadAt IS NULL` excludes rows CONFIRMED permanently
+  // unrecoverable (see lib/inspiration/thumbnail-dead-state.ts).
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`"embedding" IS NOT NULL`,
+    Prisma.sql`"thumbnailDeadAt" IS NULL`,
+  ];
   if (filters.nicheId) {
     conditions.push(Prisma.sql`"nicheId" = ${filters.nicheId}`);
   }
@@ -193,6 +204,9 @@ export async function getTrendingFeed(
     where: {
       postedAt: { gte: since },
       ...(options.nicheId ? { nicheId: options.nicheId } : {}),
+      // Exclude rows CONFIRMED permanently unrecoverable — see
+      // lib/inspiration/thumbnail-dead-state.ts.
+      thumbnailDeadAt: null,
     },
     // Cap the candidate pool — score in JS, then slice. 300 is plenty.
     orderBy: { postedAt: "desc" },
@@ -257,57 +271,6 @@ export async function getTrendingFeed(
 }
 
 /**
- * Max videos from a single creator in the trending feed, so one prolific
- * creator can't dominate it. Tunable.
- */
-export const MAX_VIDEOS_PER_CREATOR = 4;
-
-/**
- * Spread a score-sorted list across creators so no single creator owns a run
- * of consecutive slots ("too many videos in a row from the same creator").
- *
- * Round-robin by creator: bucket the (already score-sorted) items by creator,
- * cap each bucket at `maxPerCreator`, then emit one item per creator per round
- * in best-creator-first order. Because the input is pre-sorted, first-seen
- * creator order == descending best-trendScore order, so the strongest video
- * stays first and each creator's best surfaces before any creator's seconds.
- * Pure + exported for tests.
- */
-export function diversifyByCreator<T extends { creatorHandle: string | null }>(
-  items: T[],
-  maxPerCreator: number,
-): T[] {
-  const buckets = new Map<string, T[]>();
-  const order: string[] = []; // first-seen creator order = score order
-  for (const item of items) {
-    const key = (item.creatorHandle ?? "").toLowerCase();
-    let bucket = buckets.get(key);
-    if (!bucket) {
-      bucket = [];
-      buckets.set(key, bucket);
-      order.push(key);
-    }
-    if (bucket.length < maxPerCreator) bucket.push(item);
-  }
-
-  const orderedBuckets = order.map((k) => buckets.get(k)!);
-  const out: T[] = [];
-  let round = 0;
-  let added = true;
-  while (added) {
-    added = false;
-    for (const bucket of orderedBuckets) {
-      if (round < bucket.length) {
-        out.push(bucket[round]);
-        added = true;
-      }
-    }
-    round += 1;
-  }
-  return out;
-}
-
-/**
  * Pull recent videos from `PublicCreatorVideo` joined to `PublicCreator`s
  * marked `isPopular = true`. Scoped to `nicheId` (via `popularNicheId`) when
  * provided, otherwise pulls across all popular creators. Returns items shaped
@@ -332,6 +295,9 @@ async function getPopularCreatorFallback(args: {
         isPopular: true,
         ...(args.nicheId ? { popularNicheId: args.nicheId } : {}),
       },
+      // Exclude rows CONFIRMED permanently unrecoverable — see
+      // lib/inspiration/thumbnail-dead-state.ts.
+      thumbnailDeadAt: null,
     },
     include: {
       creator: {

@@ -8,7 +8,10 @@ const mockGetWisePayoutsEnabled = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: mockGetStripeConnectEnabled,
   getWisePayoutsEnabled: mockGetWisePayoutsEnabled,
-  getSiteSettings: vi.fn(),
+  // Per-creator rails: resolveRailFacts consults the launch gate (real
+  // launch-gate.ts reads this). Empty allowlist = every brand allowed.
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 
@@ -26,6 +29,13 @@ const mockPrisma = vi.hoisted(() => ({
   payCycle: {
     findUnique: vi.fn(),
     update: vi.fn(),
+  },
+  // Pay stack 3: closePayCycle reads the campaign's cyclePayoutMode/
+  // maturityWindowDays override under the boundary lock. null/null here
+  // inherits the site default (CYCLE_ONLY, mocked above) — every existing
+  // test in this file stays byte-identical (no settlement row created).
+  campaign: {
+    findUnique: vi.fn(async () => ({ cyclePayoutMode: null, maturityWindowDays: null })),
   },
   payCycleEntry: {
     findMany: vi.fn(),
@@ -47,6 +57,12 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     create: vi.fn(),
   },
+  // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by the era-mutual-
+  // exclusion check. No test in this file sets escrowEnabled on the `user`
+  // mock, so the escrow branch stays fully inert regardless of this value.
+  escrowReservation: {
+    findUnique: vi.fn(async () => null),
+  },
   // F1: closePayCycle now routes to Connect only when the brand has a usable
   // ACTIVE funding source (brandHasUsableConnectFundingSource reads this).
   brandFundingSource: {
@@ -62,9 +78,49 @@ const mockPrisma = vi.hoisted(() => ({
     updateMany: vi.fn(),
     create: vi.fn(),
   },
+  // Phase D (spec 3.2 / G6): the transactional-outbox row written in-tx and claimed
+  // post-commit by the REAL dispatchPayoutIntent (which we let run so the REAL Connect prep
+  // still fires post-commit — the funding/transfer-row assertions below depend on it).
+  payoutDispatch: {
+    create: vi.fn(),
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    updateMany: vi.fn(),
+    update: vi.fn(),
+  },
+  // Per-creator rails: loadRailOverrides reads the membership overrides in-tx.
+  brandMembership: { findMany: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// Phase D outbox row: the close tx writes ONE PENDING row; post-commit dispatchPayoutIntent
+// findUnique → CAS updateMany → update DONE (or PENDING+lastError on prep failure). This
+// stateful stub gives the real dispatcher a route-correct row to claim.
+let dispatchRow: Record<string, unknown> | null = null;
+function installDispatchStub() {
+  dispatchRow = null;
+  mockPrisma.payoutDispatch.create.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      dispatchRow = { id: "dispatch-1", attempts: 0, lastError: null, ...data };
+      return dispatchRow;
+    },
+  );
+  mockPrisma.payoutDispatch.findUnique.mockImplementation(async () => dispatchRow);
+  // Per-creator rails: the dispatcher drains rows via findMany (one row per lane).
+  mockPrisma.payoutDispatch.findMany.mockImplementation(async () =>
+    dispatchRow ? [dispatchRow] : [],
+  );
+  mockPrisma.payoutDispatch.updateMany.mockImplementation(async () => ({
+    count: dispatchRow ? 1 : 0,
+  }));
+  mockPrisma.payoutDispatch.update.mockImplementation(
+    async ({ data }: { data: Record<string, unknown> }) => {
+      if (dispatchRow) Object.assign(dispatchRow, data);
+      return dispatchRow ?? {};
+    },
+  );
+}
 
 const mockStripeConnectPayoutQueueAdd = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queue", () => ({
@@ -152,6 +208,23 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
       { userId: "creator-ready", country: "US" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+    // both fixture creators have EXPLICITLY chosen STRIPE_CONNECT + auto
+    // payout ON, matching what "inherit the STRIPE_CONNECT default" used to
+    // mean — the regression bar for this file's Connect-routing assertions.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-ready",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+      {
+        creatorId: "creator-no-account",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+    ]);
+    installDispatchStub();
   });
 
   it("creates one funding batch and transfer rows while preserving legacy Payments", async () => {
@@ -193,6 +266,46 @@ describe("closePayCycle — Stripe Connect Phase 3 hook", () => {
         ]),
       }),
     );
+  });
+
+  // C1 (per-creator payout rail, decided): the scoped `payableEntries` filter
+  // (creatorId !== brandId) means a brand's own self-entry — however it got into
+  // payCycleEntry — can NEVER enter the Connect funding plan, even when it has a
+  // READY connected account that WOULD otherwise fund it. This is an intentional
+  // deviation from the pre-per-creator-rail behavior, which fed computeFundingPlan
+  // the unscoped entries and had no brandId guard of its own (a brand ACH-debiting
+  // itself to pay itself is nonsense the new scoped path correctly prevents).
+  it("C1: a brand self-entry (creatorId === brandId) is excluded from the Connect funding plan, even with a READY connected account", async () => {
+    mockPrisma.payCycleEntry.findMany.mockResolvedValue([
+      ...cycle().entries,
+      // The brand's own id, with positive pay — must never be Connect-funded.
+      { creatorId: "brand-1", totalPay: dec("40.00") },
+    ]);
+    // Prove the exclusion is deliberate, not incidental "no account": brand-1
+    // HAS a READY, payouts-enabled, transfers-active connected account.
+    mockPrisma.connectedPayoutAccount.findMany.mockResolvedValue([
+      { userId: "creator-ready", country: "US" },
+      { userId: "brand-1", country: "US" },
+    ]);
+
+    await closePayCycle("cycle-1");
+
+    // The funding totals are BYTE-IDENTICAL to the no-self-entry baseline above
+    // (creator-ready's $100 only) — brand-1's $40 never entered the plan.
+    expect(mockPrisma.payCycleFunding.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          totalAmountCents: 10_132,
+          creatorAmountCents: 10_000,
+        }),
+      }),
+    );
+    // brand-1 never appears in the transfer plan at all — not PENDING (funded),
+    // not even INELIGIBLE (which is reserved for payable-but-unready creators).
+    const transferCall = mockPrisma.payoutTransfer.createMany.mock.calls[0]?.[0] as
+      | { data: Array<{ userId: string }> }
+      | undefined;
+    expect(transferCall?.data.map((t) => t.userId)).not.toContain("brand-1");
   });
 
   it("does not create a second funding batch when re-close finds an existing one", async () => {
@@ -305,6 +418,23 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       { userId: "creator-ready" },
     ]);
     mockPrisma.payoutTransfer.createMany.mockResolvedValue({ count: 2 });
+    // Per-creator rails (owner ruling, 2026-07-23 — no brand-level default):
+    // both fixture creators have EXPLICITLY chosen STRIPE_CONNECT + auto
+    // payout ON, matching what "inherit the STRIPE_CONNECT default" used to
+    // mean — the regression bar for this file's Connect-routing assertions.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-ready",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+      {
+        creatorId: "creator-no-account",
+        payoutRailOverride: "STRIPE_CONNECT",
+        autoPayoutOverride: true,
+      },
+    ]);
+    installDispatchStub();
   });
 
   it("pre-stamps EVERY Connect-cycle Payment row with the sentinel provider inside the close tx", async () => {
@@ -376,16 +506,18 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
     expect(mockPrisma.payCycleFunding.create).not.toHaveBeenCalled();
   });
 
-  it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED) and re-raises — cycle stays CLOSED", async () => {
-    // The close tx commits first (payCycle.update → CLOSED), THEN prep runs and
-    // throws (a DB error while creating the funding row). The cycle is already
-    // CLOSED and its rows are sentinel-locked, so an operator alert is the only
-    // recovery signal.
+  it("prep failing AFTER the close tx committed alerts once (STRIPE_CONNECT_PREP_FAILED), leaves the outbox row PENDING, and returns dispatchPending:true (NO re-raise) — cycle stays CLOSED", async () => {
+    // The close tx commits first (payCycle.update → CLOSED + a PENDING PayoutDispatch row),
+    // THEN the post-commit dispatchPayoutIntent runs Connect prep, which throws (a DB error
+    // creating the funding row). Phase D (spec 3.2 / §5 row 1 / G6): the committed close is
+    // NO LONGER answered by a generic 500 — it returns dispatchPending:true, the outbox row
+    // stays PENDING (with lastError) for the sweeper, and an operator alert is recorded.
     mockPrisma.payCycleFunding.create.mockRejectedValue(
       new Error("db connection lost"),
     );
 
-    await expect(closePayCycle("cycle-1")).rejects.toThrow("db connection lost");
+    const result = await closePayCycle("cycle-1");
+    expect(result.dispatchPending).toBe(true);
 
     // The close tx committed — the cycle was marked CLOSED before prep ran.
     expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
@@ -395,7 +527,16 @@ describe("closePayCycle — #3 close-window double-pay guard", () => {
       }),
     );
 
-    // Exactly one operator alert with the new code + the cycle id in context.
+    // Exactly ONE PENDING outbox row for the CONNECT route, left PENDING + lastError by the
+    // failed dispatch (re-claimable by the worker sweeper — unit d2).
+    expect(mockPrisma.payoutDispatch.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payCycleId: "cycle-1", route: "CONNECT", state: "PENDING" }),
+      }),
+    );
+    expect(dispatchRow).toMatchObject({ state: "PENDING", lastError: "db connection lost" });
+
+    // Exactly one operator alert with the code + the cycle id in context.
     const prepFailedAlerts = mockRecordAlert.mock.calls.filter(
       (c) => (c[0] as { code?: string }).code === "STRIPE_CONNECT_PREP_FAILED",
     );

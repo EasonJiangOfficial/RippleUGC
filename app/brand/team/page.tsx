@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Users, UserPlus, Trash2, ChevronDown } from "lucide-react";
+import { Users, UserPlus, Trash2, ChevronDown, Eye } from "lucide-react";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 import { EditorManager } from "@/components/editor/EditorManager";
 import { VaManager } from "@/components/va/VaManager";
@@ -37,6 +37,7 @@ export default function BrandTeamPage() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
   const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
   // SERVER-resolved viewer role from GET /api/brand/team — the owner-only
   // controls gate on THIS, not on `session.role === "BRAND"` (Bugbot: a
   // delegated OWNER team member has a CREATOR session role, and the mutation
@@ -150,6 +151,31 @@ export default function BrandTeamPage() {
       alert("Network error");
     } finally {
       setRemovingId(null);
+    }
+  };
+
+  // Owner-only: start a read-only "Preview as a team-member role" session for
+  // this seat, then navigate so the middleware re-reads the cookie and the
+  // preview banner appears (the server caps the owner's effective teamRole).
+  const handleViewAsRole = async (member: TeamMember) => {
+    if (!member.userId) return;
+    setPreviewingId(member.id);
+    try {
+      const res = await fetch("/api/org/preview-role?orgKind=brand", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId: member.userId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.redirect) {
+        window.location.assign(data.redirect);
+        return;
+      }
+      alert(data?.error ?? "Could not start preview");
+    } catch {
+      alert("Network error");
+    } finally {
+      setPreviewingId(null);
     }
   };
 
@@ -281,7 +307,7 @@ export default function BrandTeamPage() {
             {team.map((member) => (
               <div
                 key={member.id}
-                className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 rounded-lg surface-secondary"
               >
                 {member.image ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -360,6 +386,18 @@ export default function BrandTeamPage() {
                       </select>
                       <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-themed-muted pointer-events-none" />
                     </div>
+
+                    {member.userId && (
+                      <button
+                        onClick={() => handleViewAsRole(member)}
+                        disabled={previewingId === member.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50"
+                        title="Preview what this seat can see (read-only)"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {previewingId === member.id ? "Starting…" : "View as this role"}
+                      </button>
+                    )}
 
                     <button
                       onClick={() => handleRemove(member.id)}

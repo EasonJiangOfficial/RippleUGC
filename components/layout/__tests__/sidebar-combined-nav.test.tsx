@@ -141,9 +141,10 @@ describe("Sidebar · combined nav — BRAND owner", () => {
 
     expect(href(container, "/brand/dashboard")).toBeTruthy();
     expect(href(container, "/brand/payments")).toBeTruthy(); // brand-only item
-    // No creator nav yet.
+    // No creator nav yet. (/dashboard is the creator Analytics item — the
+    // Campaigns nav item was removed in UI cleanup batch 2.)
     expect(href(container, "/posts/create")).toBeNull();
-    expect(href(container, "/campaigns")).toBeNull();
+    expect(href(container, "/dashboard")).toBeNull();
     expect(href(container, "/finances")).toBeNull();
     // The opt-in button is present.
     expect(screen.getByTestId("sidebar-creator-add")).toBeTruthy();
@@ -156,9 +157,10 @@ describe("Sidebar · combined nav — BRAND owner", () => {
     // Brand nav still present.
     expect(href(container, "/brand/dashboard")).toBeTruthy();
     expect(href(container, "/brand/payments")).toBeTruthy();
-    // Creator nav added.
+    // Creator nav added. (/dashboard = Analytics; Campaigns is a tab on the
+    // Auto Poster now, no longer a nav item.)
     expect(href(container, "/posts/create")).toBeTruthy();
-    expect(href(container, "/campaigns")).toBeTruthy();
+    expect(href(container, "/dashboard")).toBeTruthy();
     expect(href(container, "/finances")).toBeTruthy();
     // Section dividers for the combined nav.
     expect(screen.getByText("Brand")).toBeTruthy();
@@ -171,7 +173,7 @@ describe("Sidebar · combined nav — BRAND owner", () => {
     expect(sectionLabelOrder(container)).toEqual(["Creator", "Brand"]);
     // ...and the underlying DOM position of a creator item vs. a brand-only
     // item agrees (creator link precedes the brand link in the document).
-    const creatorLink = href(container, "/campaigns");
+    const creatorLink = href(container, "/dashboard");
     const brandLink = href(container, "/brand/payments");
     expect(creatorLink).toBeTruthy();
     expect(brandLink).toBeTruthy();
@@ -203,9 +205,9 @@ describe("Sidebar · combined nav — BRAND owner", () => {
     expect(mockToast.error).not.toHaveBeenCalled();
   });
 
-  it("announces the MAX trial when the add also granted one (directive #77)", async () => {
+  it("announces the permanent MAX plan when the add placed it (owner directive)", async () => {
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
-    // Sidebar fires several mount fetches; return the grant body ONLY for the
+    // Sidebar fires several mount fetches; return the placement body ONLY for the
     // enable-creator POST so a mount fetch can't consume it (a plain one-time
     // mock would be eaten by the first mount call).
     fetchMock.mockImplementation((url: string, opts?: { method?: string }) => {
@@ -216,8 +218,7 @@ describe("Sidebar · combined nav — BRAND owner", () => {
             Promise.resolve({
               success: true,
               isCreatorEnabled: true,
-              trialGranted: true,
-              trialEndsAt: "2026-07-20T12:00:00.000Z",
+              maxGranted: true,
             }),
         });
       }
@@ -228,7 +229,7 @@ describe("Sidebar · combined nav — BRAND owner", () => {
 
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
-        "Creator account added — your 7-day MAX trial has started. Your creator tools are now in the sidebar.",
+        "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar.",
       ),
     );
     expect(mockToast.error).not.toHaveBeenCalled();
@@ -257,14 +258,14 @@ describe("Sidebar · combined nav — COMMUNITY leader", () => {
     expect(href(container, "/community/dashboard")).toBeTruthy();
     expect(href(container, "/community/leaderboard")).toBeTruthy();
     expect(href(container, "/posts/create")).toBeTruthy();
-    expect(href(container, "/campaigns")).toBeTruthy();
+    expect(href(container, "/dashboard")).toBeTruthy();
     expect(screen.getByText("Community")).toBeTruthy();
     expect(screen.getByText("Creator")).toBeTruthy();
     expect(screen.queryByTestId("sidebar-creator-add")).toBeNull();
 
     // ORDER: Creator section renders ABOVE Community, same as the Brand case.
     expect(sectionLabelOrder(container)).toEqual(["Creator", "Community"]);
-    const creatorLink = href(container, "/campaigns");
+    const creatorLink = href(container, "/dashboard");
     const communityLink = href(container, "/community/leaderboard");
     expect(creatorLink).toBeTruthy();
     expect(communityLink).toBeTruthy();

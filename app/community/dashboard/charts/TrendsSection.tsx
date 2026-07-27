@@ -112,36 +112,19 @@ export function TrendsSection({
   variant = "community",
   showEngagementRate = false,
 }: TrendsSectionProps) {
-  const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
+  const { window, viewsByPlatform, newMembers } = trends;
   // Optional series (older payload fixtures may omit it) — coalesce so the
   // brand card renders an empty state, never crashes.
   const engagementRate = trends.engagementRate ?? [];
   const span = windowLabel(window);
-  // Cadence card view — month-grid posting calendar (default; browses all
-  // tracked history) ↔ the original posts-per-day bars. Same toggle as the
-  // brand creator-detail cadence section (owner: "there should be a calendar
-  // option on here instead of just bars").
-  const [cadenceView, setCadenceView] = useState<"calendar" | "bars">(
-    "calendar",
-  );
-  // The Calendar view is the month-grid browser on BOTH variants (the owner
-  // asked for the brand's calendar UI on the community side too). It spans
-  // ALL tracked history (own per-month fetch), so it must render even when
-  // the WINDOWED cadence series is empty — the windowed empty state only
-  // applies to the bars view.
-  const monthCalendar = cadenceView === "calendar";
-  // The browser fetches the lens-correct endpoint; both serve the same shape.
+  // The cadence card's Calendar view fetches the lens-correct endpoint; both
+  // serve the same shape.
   const calendarEndpoint =
     variant === "brand"
       ? "/api/brand/posting-calendar"
       : "/api/community/posting-calendar";
 
   const viewsData = viewsByPlatform.map((p) => ({
-    ...p,
-    label: fmtDayShort(p.date),
-  }));
-  const cadenceData = cadence.map((p) => ({ ...p, label: fmtDayShort(p.date) }));
-  const earningsData = earnings.map((p) => ({
     ...p,
     label: fmtDayShort(p.date),
   }));
@@ -161,8 +144,6 @@ export function TrendsSection({
   const stackedPlatforms = PLATFORM_ORDER.filter(
     (p) => p !== "FACEBOOK" || viewsData.some((d) => (d.FACEBOOK ?? 0) > 0),
   );
-  const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
-  const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
   // Empty when the window saw NO reach and NO interactions — a flat 0% line
   // over real posts with views is meaningful and still renders.
   const engagementEmpty =
@@ -293,7 +274,22 @@ export function TrendsSection({
           Brand hides the earnings card (its own spend isn't a trend it tracks
           here) so it rows 3-up; community keeps earnings AND gains the
           engagement card (parity pass) so its 4 cards row as a deliberate 2×2
-          — never a 3-up with one orphaned cell. */}
+          — never a 3-up with one orphaned cell.
+          Default grid stretch (NOT `items-start`): the Cadence card's
+          Calendar view (month grid + legend + stats) is naturally much
+          taller than its siblings. `items-start` was tried first, but CSS
+          Grid sizes an auto row track to the TALLEST item in it regardless
+          of `align-items` — `items-start` only changes whether shorter
+          siblings get STRETCHED to fill that row, not how tall the row
+          itself is. So with `items-start` the row was still exactly as
+          tall as Cadence, and Earnings/Engagement/New-members just stopped
+          at their own short height inside it, leaving a dead gap below them
+          before the next row started (owner: "the earnings card ends early
+          leaving a large dead gap in its column"). Default stretch fills
+          that same tall row with every card's own background instead of
+          bare space, and `ChartCard`'s body now flexes to fill the height
+          it's given (see chart-kit.tsx), so each chart itself grows to use
+          the space rather than floating in a fixed-size box at the top. */}
       <div
         className={`grid grid-cols-1 gap-4 ${(() => {
           const cards =
@@ -302,195 +298,19 @@ export function TrendsSection({
           return cards === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2";
         })()}`}
       >
-        {/* (2) Posting cadence — calendar (default) ↔ bars toggle. The
-            Calendar view is the month-grid browser (PostingCalendarSection)
-            spanning all tracked history on BOTH variants; the original bar
-            chart stays one click away. */}
-        <ChartCard
-          title="Posting cadence"
-          subtitle={
-            monthCalendar
-              ? "Month-by-month · all tracked history"
-              : `Posts per day · ${span}`
-          }
-          icon={CalendarDays}
-          accent="var(--chart-videos)"
-          height={cadenceView === "calendar" ? "auto" : 220}
+        {/* (2) Posting cadence — the shared CadenceCard (calendar ↔ bars),
+            pointed at the lens-correct month-calendar endpoint. */}
+        <CadenceCard
+          cadence={trends.cadence}
+          span={span}
+          calendarEndpoint={calendarEndpoint}
           delay={0.1}
-          action={
-            <div
-              role="group"
-              aria-label="Cadence view"
-              className="flex items-center gap-1 rounded-lg surface-secondary p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={cadenceView === "calendar"}
-                onClick={() => setCadenceView("calendar")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  cadenceView === "calendar"
-                    ? "bg-[var(--surface)] text-themed shadow-sm"
-                    : "text-themed-muted hover:text-themed"
-                }`}
-              >
-                <Grid3x3 className="h-3.5 w-3.5" /> Calendar
-              </button>
-              <button
-                type="button"
-                aria-pressed={cadenceView === "bars"}
-                onClick={() => setCadenceView("bars")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  cadenceView === "bars"
-                    ? "bg-[var(--surface)] text-themed shadow-sm"
-                    : "text-themed-muted hover:text-themed"
-                }`}
-              >
-                <BarChart3 className="h-3.5 w-3.5" /> Bars
-              </button>
-            </div>
-          }
-        >
-          {(() => {
-            const cadenceBars = (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={cadenceData}
-                  margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
-                >
-                  <CartesianGrid
-                    stroke={GRID_STROKE}
-                    strokeDasharray="3 3"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="label"
-                    tick={axisTick}
-                    axisLine={false}
-                    tickLine={false}
-                    interval={axisInterval(cadenceData.length)}
-                    minTickGap={16}
-                  />
-                  <YAxis
-                    tick={axisTick}
-                    axisLine={false}
-                    tickLine={false}
-                    allowDecimals={false}
-                    width={30}
-                  />
-                  <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    itemStyle={chartTooltipItemStyle}
-                    labelStyle={chartTooltipLabelStyle}
-                    cursor={{ fill: "var(--surface-hover)", radius: 4 }}
-                    formatter={(v) => [Number(v ?? 0), "Posts"]}
-                  />
-                  <Bar
-                    dataKey="posts"
-                    fill={ACCENT.videos}
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={28}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            );
-
-            /* Month-grid calendar (both variants) — fetches its own per-month
-               data, so it renders regardless of the windowed series' emptiness
-               (an empty month shows a full all-gray grid, never a blank card).
-               It stays MOUNTED (hidden) while Bars is active, so toggling
-               Calendar↔Bars never resets the opened month or refetches. */
-            return (
-              <>
-                <div hidden={cadenceView !== "calendar"}>
-                  <PostingCalendarSection endpoint={calendarEndpoint} />
-                </div>
-                {cadenceView === "bars" &&
-                  (cadenceEmpty ? (
-                    <ChartEmpty
-                      icon={CalendarDays}
-                      message="No posts in this window"
-                    />
-                  ) : (
-                    cadenceBars
-                  ))}
-              </>
-            );
-          })()}
-        </ChartCard>
+        />
 
         {/* (3) Earnings over time (community-leader only — a brand hides it,
             see hideEarnings). */}
         {!hideEarnings && (
-        <ChartCard
-          title="Earnings over time"
-          subtitle={`Accrued per day · ${span}`}
-          icon={DollarSign}
-          accent="var(--chart-earnings)"
-          height={220}
-          delay={0.15}
-        >
-          {earningsEmpty ? (
-            <ChartEmpty
-              icon={DollarSign}
-              message="No earnings in this window"
-            />
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={earningsData}
-                margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
-              >
-                <defs>
-                  <linearGradient id="fill-earnings" x1="0" y1="0" x2="0" y2="1">
-                    <stop
-                      offset="5%"
-                      stopColor={ACCENT.earnings}
-                      stopOpacity={0.4}
-                    />
-                    <stop
-                      offset="95%"
-                      stopColor={ACCENT.earnings}
-                      stopOpacity={0}
-                    />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  stroke={GRID_STROKE}
-                  strokeDasharray="3 3"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="label"
-                  tick={axisTick}
-                  axisLine={false}
-                  tickLine={false}
-                  interval={axisInterval(earningsData.length)}
-                  minTickGap={16}
-                />
-                <YAxis
-                  tick={axisTick}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={fmtCurrencyCompact}
-                  width={48}
-                />
-                <Tooltip
-                  contentStyle={chartTooltipStyle}
-                  itemStyle={chartTooltipItemStyle}
-                  labelStyle={chartTooltipLabelStyle}
-                  formatter={(v) => [fmtCurrency(Number(v ?? 0)), "Earnings"]}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="earnings"
-                  stroke={ACCENT.earnings}
-                  strokeWidth={2}
-                  fill="url(#fill-earnings)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          )}
-        </ChartCard>
+          <EarningsCard earnings={trends.earnings} span={span} delay={0.15} />
         )}
 
         {/* (3b) Engagement rate over time — both leader dashboards render it
@@ -645,6 +465,247 @@ export function TrendsSection({
         </ChartCard>
       </div>
     </section>
+  );
+}
+
+// ─────────────────── shared trend cards (extracted, reusable) ───────────────
+// The cadence + earnings cards are EXPORTED so the creator dashboard mounts
+// the exact same components with creator-scoped data (owner: bring the
+// brand/community components over "only for the creator and their metrics
+// instead" — variant-capable reuse, not copy-paste). TrendsSection renders
+// them verbatim, so the brand/community output is unchanged.
+
+export interface CadenceCardProps {
+  /** Windowed posts-per-day series (the Bars view). */
+  cadence: TrendsData["cadence"];
+  /** Human window span for the Bars subtitle (e.g. "last 30 days"). */
+  span: string;
+  /** Month-calendar endpoint the Calendar view fetches (lens-scoped). */
+  calendarEndpoint: string;
+  /** Calendar title-block heading override (creator dashboard copy). */
+  calendarTitle?: string;
+  delay?: number;
+}
+
+/**
+ * Posting cadence — month-grid calendar (default; browses all tracked
+ * history via its own per-month fetch) ↔ the windowed posts-per-day bars.
+ * Same toggle as the brand creator-detail cadence section (owner: "there
+ * should be a calendar option on here instead of just bars").
+ */
+export function CadenceCard({
+  cadence,
+  span,
+  calendarEndpoint,
+  calendarTitle,
+  delay = 0.1,
+}: CadenceCardProps) {
+  const [cadenceView, setCadenceView] = useState<"calendar" | "bars">(
+    "calendar",
+  );
+  // The Calendar view spans ALL tracked history (own per-month fetch), so it
+  // must render even when the WINDOWED cadence series is empty — the windowed
+  // empty state only applies to the bars view.
+  const monthCalendar = cadenceView === "calendar";
+  const cadenceData = cadence.map((p) => ({
+    ...p,
+    label: fmtDayShort(p.date),
+  }));
+  const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
+
+  const cadenceBars = (
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart
+        data={cadenceData}
+        margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+      >
+        <CartesianGrid
+          stroke={GRID_STROKE}
+          strokeDasharray="3 3"
+          vertical={false}
+        />
+        <XAxis
+          dataKey="label"
+          tick={axisTick}
+          axisLine={false}
+          tickLine={false}
+          interval={axisInterval(cadenceData.length)}
+          minTickGap={16}
+        />
+        <YAxis
+          tick={axisTick}
+          axisLine={false}
+          tickLine={false}
+          allowDecimals={false}
+          width={30}
+        />
+        <Tooltip
+          contentStyle={chartTooltipStyle}
+          itemStyle={chartTooltipItemStyle}
+          labelStyle={chartTooltipLabelStyle}
+          cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+          formatter={(v) => [Number(v ?? 0), "Posts"]}
+        />
+        <Bar
+          dataKey="posts"
+          fill={ACCENT.videos}
+          radius={[4, 4, 0, 0]}
+          maxBarSize={28}
+        />
+      </BarChart>
+    </ResponsiveContainer>
+  );
+
+  return (
+    <ChartCard
+      title="Posting cadence"
+      subtitle={
+        monthCalendar
+          ? "Month-by-month · all tracked history"
+          : `Posts per day · ${span}`
+      }
+      icon={CalendarDays}
+      accent="var(--chart-videos)"
+      height={cadenceView === "calendar" ? "auto" : 220}
+      delay={delay}
+      action={
+        <div
+          role="group"
+          aria-label="Cadence view"
+          className="flex items-center gap-1 rounded-lg surface-secondary p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={cadenceView === "calendar"}
+            onClick={() => setCadenceView("calendar")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              cadenceView === "calendar"
+                ? "bg-[var(--surface)] text-themed shadow-sm"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            <Grid3x3 className="h-3.5 w-3.5" /> Calendar
+          </button>
+          <button
+            type="button"
+            aria-pressed={cadenceView === "bars"}
+            onClick={() => setCadenceView("bars")}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              cadenceView === "bars"
+                ? "bg-[var(--surface)] text-themed shadow-sm"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" /> Bars
+          </button>
+        </div>
+      }
+    >
+      {/* Month-grid calendar — fetches its own per-month data, so it renders
+          regardless of the windowed series' emptiness (an empty month shows a
+          full all-gray grid, never a blank card). It stays MOUNTED (hidden)
+          while Bars is active, so toggling Calendar↔Bars never resets the
+          opened month or refetches. */}
+      <div hidden={cadenceView !== "calendar"}>
+        <PostingCalendarSection
+          endpoint={calendarEndpoint}
+          {...(calendarTitle !== undefined ? { title: calendarTitle } : {})}
+        />
+      </div>
+      {cadenceView === "bars" &&
+        (cadenceEmpty ? (
+          <ChartEmpty icon={CalendarDays} message="No posts in this window" />
+        ) : (
+          cadenceBars
+        ))}
+    </ChartCard>
+  );
+}
+
+export interface EarningsCardProps {
+  /** Accrued-per-day earnings series. */
+  earnings: TrendsData["earnings"];
+  /** Human window span for the subtitle (e.g. "last 30 days"). */
+  span: string;
+  delay?: number;
+}
+
+/** Earnings over time — accrued per day across the window. */
+export function EarningsCard({ earnings, span, delay = 0.15 }: EarningsCardProps) {
+  const earningsData = earnings.map((p) => ({
+    ...p,
+    label: fmtDayShort(p.date),
+  }));
+  const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
+
+  return (
+    <ChartCard
+      title="Earnings over time"
+      subtitle={`Accrued per day · ${span}`}
+      icon={DollarSign}
+      accent="var(--chart-earnings)"
+      height={220}
+      delay={delay}
+    >
+      {earningsEmpty ? (
+        <ChartEmpty icon={DollarSign} message="No earnings in this window" />
+      ) : (
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart
+            data={earningsData}
+            margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+          >
+            <defs>
+              <linearGradient id="fill-earnings" x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="5%"
+                  stopColor={ACCENT.earnings}
+                  stopOpacity={0.4}
+                />
+                <stop
+                  offset="95%"
+                  stopColor={ACCENT.earnings}
+                  stopOpacity={0}
+                />
+              </linearGradient>
+            </defs>
+            <CartesianGrid
+              stroke={GRID_STROKE}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="label"
+              tick={axisTick}
+              axisLine={false}
+              tickLine={false}
+              interval={axisInterval(earningsData.length)}
+              minTickGap={16}
+            />
+            <YAxis
+              tick={axisTick}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={fmtCurrencyCompact}
+              width={48}
+            />
+            <Tooltip
+              contentStyle={chartTooltipStyle}
+              itemStyle={chartTooltipItemStyle}
+              labelStyle={chartTooltipLabelStyle}
+              formatter={(v) => [fmtCurrency(Number(v ?? 0)), "Earnings"]}
+            />
+            <Area
+              type="monotone"
+              dataKey="earnings"
+              stroke={ACCENT.earnings}
+              strokeWidth={2}
+              fill="url(#fill-earnings)"
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      )}
+    </ChartCard>
   );
 }
 

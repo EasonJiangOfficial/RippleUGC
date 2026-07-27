@@ -2,6 +2,36 @@
  * GET /api/dashboard
  * Returns comprehensive dashboard metrics including platform post stats.
  *
+ * Optional `from` / `to` query params (ISO date or datetime) window the
+ * TIME-ATTRIBUTABLE aggregates for the page-level analytics range selector.
+ * Missing both = all-time = the exact historical behavior (byte-identical
+ * response). `to` defaults to now; a date-only `to` (YYYY-MM-DD) is
+ * inclusive of its whole UTC day (mirrors the top-videos custom range).
+ * Invalid dates or `from` > `to` → 400.
+ *
+ * ── Windowed vs unwindowed split ────────────────────────────────────────────
+ * WINDOWED (time-attributable — the event carries a timestamp inside the
+ * window):
+ *   - publishedToday / publishedThisWeek (via-Ripple publish counts; windowed
+ *     by ScheduledPost.updatedAt — the publish transition stamp. All-time
+ *     keeps publishedThisWeek's historical trailing-7d semantic, which is
+ *     what its "(7d)" label means; publishedToday intersects "today" with
+ *     the window, so a window excluding today honestly yields 0.)
+ *   - totalPosted / platformPostCount (unique videos; a UnifiedVideo group
+ *     counts when ANY of its platform copies was posted in the window)
+ *   - totalViews / totalLikes / totalComments (engagement aggregate)
+ *   - instagramViews / tiktokViews / youtubeViews (per-platform views)
+ *   - totalEarnings (windowed by the earning event's own timestamp — the
+ *     PlatformPost.postedAt the pay path attributes the dollars to; rows
+ *     with NO postedAt cannot be attributed to a window and drop out of
+ *     windowed totals, but always count in all-time)
+ *   All platform-post windows filter on `postedAt` — when the post went live.
+ * UNWINDOWED (inherently current-state):
+ *   - scheduledCount (the LIVE queue), failedTotal (the LIVE backlog)
+ *   - refreshCount / maxRefreshes / canRefresh (today's quota)
+ *   - plan / isAdmin, campaigns (current campaign cards), recentPosts (the
+ *     fixed most-recent activity slice)
+ *
  * POST /api/dashboard
  * Triggers a view count refresh. Daily caps live in SiteSettings
  * (`maxFreeRefreshes` / `maxProRefreshes` / `maxMaxRefreshes`).
@@ -15,10 +45,16 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
+import {
+  filterSessionControlledCampaigns,
+  campaignOwnedByScopeOrgWhere,
+} from "@/lib/community/session-scope";
+import { Prisma } from "@prisma/client";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { toNum, toNumOrNull } from "@/lib/money";
 import {
   calcSnapshotDashboardEarnings,
+  sumRetainerPerCycle,
   type CampaignRateScope,
 } from "@/lib/dashboard-earnings";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
@@ -39,6 +75,7 @@ import {
   utcStartOfDayNDaysAgo,
 } from "@/lib/date-utc";
 import { claimDailyRefresh } from "@/lib/refresh-cap";
+import { REVIEW_LINK_RAW_COLUMNS } from "@/lib/review-link/surface";
 
 export async function GET(_req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -58,6 +95,7 @@ export async function GET(_req: NextRequest) {
       totalComments: 24_891,
       platformPostCount: 847,
       totalEarnings: 18_725,
+      retainerPerCycle: 0,
       instagramViews: 1_341_892,
       tiktokViews: 1_141_327,
       youtubeViews: 0,
@@ -79,14 +117,151 @@ export async function GET(_req: NextRequest) {
     });
   }
 
+  // ── Analytics window (`from`/`to`) — validated BEFORE any data access.
+  // Missing both → all-time → every query below is byte-identical to the
+  // historical no-param behavior (the window spreads are `{}`).
+  const fromParam = url.searchParams.get("from");
+  const toParam = url.searchParams.get("to");
+  const windowActive = fromParam !== null || toParam !== null;
+  let windowFrom: Date | undefined;
+  let windowTo: Date | undefined;
+  if (windowActive) {
+    if (fromParam !== null) {
+      const parsed = Date.parse(fromParam);
+      if (!Number.isFinite(parsed)) {
+        return NextResponse.json(
+          { error: "Invalid `from` date" },
+          { status: 400 },
+        );
+      }
+      windowFrom = new Date(parsed);
+    }
+    if (toParam !== null) {
+      const parsed = Date.parse(toParam);
+      if (!Number.isFinite(parsed)) {
+        return NextResponse.json(
+          { error: "Invalid `to` date" },
+          { status: 400 },
+        );
+      }
+      // A date-only `to` is inclusive of its whole UTC day, so a custom pick
+      // "…&to=2026-01-31" keeps Jan 31's posts (same convention as the
+      // top-videos custom range resolver).
+      windowTo = /^\d{4}-\d{2}-\d{2}$/.test(toParam)
+        ? utcEndOfDay(new Date(parsed))
+        : new Date(parsed);
+    } else {
+      // `to` defaults to now.
+      windowTo = new Date();
+    }
+    if (windowFrom && windowFrom.getTime() > windowTo.getTime()) {
+      return NextResponse.json(
+        { error: "`from` must be on or before `to`" },
+        { status: 400 },
+      );
+    }
+  }
+  // Prisma `where` spread for every platform-post lane: posts count for the
+  // window iff they went live (`postedAt`) inside it. `{}` off-window.
+  const postedAtWindow =
+    windowActive && windowTo
+      ? {
+          postedAt: {
+            ...(windowFrom ? { gte: windowFrom } : {}),
+            lte: windowTo,
+          },
+        }
+      : {};
+
   const acting = await resolveActingUserId(sessionUserId!);
   if (acting.error) return acting.error;
   const userId = acting.actingUserId;
+  // Impersonation scope (TENANT-BOUND): when a leader "views as" a member M who
+  // also belongs to another brand B, NONE of M's OTHER-brand data may leak to the
+  // leader — not the counts, not the recent posts (campaign names + account
+  // handles), not the aggregate engagement / per-platform views / unique-video
+  // totals, and not the dollars. EVERY aggregate below is bounded to campaigns +
+  // accounts OWNED by the org the "View as" session is bound to (`scopeOrgId`),
+  // resolved ONCE up front (P1-GATE2 F1 — Wave B scoped only earnings + cards).
+  // `null` / false when not impersonating, so a normal creator's dashboard is
+  // byte-identical (the pre-scope queries + every filter below are skipped).
+  const { scopeOrgId, impersonating } = acting;
 
   try {
   const todayStart = utcStartOfDay();
   const todayEnd = utcEndOfDay();
   const weekStart = utcStartOfDayNDaysAgo(7);
+
+  // Pre-scope (impersonation only): resolve the allowed campaign + connected-
+  // account id sets for the acting user under the bound org, BEFORE the aggregate
+  // queries so every count / recent-post / platform aggregate / group-by /
+  // unique-video lane can be filtered to them. An account is in scope iff its
+  // campaign is owned by `scopeOrgId`; personal accounts (campaignId null) and
+  // personal scheduled posts (campaignId null) are denied under "View as".
+  let scopedCampaignIdSet: Set<string> | null = null;
+  // Account-level scope as a RELATION predicate (codex F3-r4): each account's
+  // CURRENT campaign is read ATOMICALLY with the row it authorizes, so a
+  // reassigned account can't survive the live JOIN — replaces the prior
+  // materialized account-id snapshot (a check/use race). Null off-impersonation.
+  let accountCampaignWhere: Prisma.ConnectedAccountWhereInput | null = null;
+  if (impersonating) {
+    const allCampaigns = await prisma.campaign.findMany({
+      where: { userId: userId! },
+      select: { id: true, userId: true, brandId: true, masterCampaignId: true },
+    });
+    const owned = await filterSessionControlledCampaigns(scopeOrgId!, allCampaigns);
+    scopedCampaignIdSet = new Set(owned.map((c) => c.id));
+    // Owned standalone-master ids the acting user references — derivable straight
+    // from `owned` (a brandId-null owned campaign is admissible ONLY because its
+    // master is owned by scopeOrgId), so no extra query. Feeds the relation
+    // predicate's standalone-master branch (masterCampaignId has no Prisma FK).
+    const ownedMasterIds = [
+      ...new Set(
+        owned
+          .filter((c) => c.brandId === null && c.masterCampaignId !== null)
+          .map((c) => c.masterCampaignId as string),
+      ),
+    ];
+    accountCampaignWhere = {
+      campaign: campaignOwnedByScopeOrgWhere(scopeOrgId!, ownedMasterIds),
+    };
+  }
+  // Prisma `where` fragments that narrow to the in-scope campaigns / accounts
+  // under impersonation and are no-ops (empty spread) for a normal self-session.
+  const scopedScheduledWhere = scopedCampaignIdSet
+    ? { campaignId: { in: [...scopedCampaignIdSet] } }
+    : {};
+  // Account-level relation predicate spread into every connectedAccount filter;
+  // `{}` off-impersonation → byte-identical self-session.
+  const scopedAccountFilter: Prisma.ConnectedAccountWhereInput =
+    accountCampaignWhere ?? {};
+  // Query-time tenant binding for the campaign-scoped reads (cards + revenue):
+  // the allowed campaign-id set applied at the Prisma `where` boundary, not a
+  // post-filter (codex F3). No-op for a normal self-session.
+  const scopedCampaignIdWhere = scopedCampaignIdSet
+    ? { id: { in: [...scopedCampaignIdSet] } }
+    : {};
+  // Unique-video grouped lane: a UnifiedVideo counts for the bound org iff it has
+  // at least one link on an account whose CURRENT campaign is in scope (relation
+  // predicate — atomic). The analytics window rides the SAME link predicate — a
+  // group counts for the window iff any of its platform copies was posted in it.
+  // `{}` for a normal self-session with no window (byte-identical all-time).
+  const unifiedLinkPostWhere: Prisma.PlatformPostWhereInput = {
+    ...(accountCampaignWhere
+      ? { connectedAccount: accountCampaignWhere }
+      : {}),
+    ...postedAtWindow,
+  };
+  const scopedUnifiedLinksWhere =
+    Object.keys(unifiedLinkPostWhere).length > 0
+      ? {
+          links: {
+            some: {
+              platformPost: unifiedLinkPostWhere,
+            },
+          },
+        }
+      : {};
 
   const [
     user,
@@ -118,31 +293,52 @@ export async function GET(_req: NextRequest) {
     }),
 
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "SCHEDULED" },
+      where: { userId: userId!, status: "SCHEDULED", ...scopedScheduledWhere },
     }),
 
     prisma.scheduledPost.count({
+      // publishedToday — windowed by INTERSECTING "today" with the analytics
+      // window (a window that excludes today honestly counts 0). All-time
+      // keeps the plain today bounds, byte-identical.
       where: {
         userId: userId!,
         status: "PUBLISHED",
-        updatedAt: { gte: todayStart, lte: todayEnd },
+        updatedAt: {
+          gte:
+            windowFrom && windowFrom.getTime() > todayStart.getTime()
+              ? windowFrom
+              : todayStart,
+          lte:
+            windowActive && windowTo && windowTo.getTime() < todayEnd.getTime()
+              ? windowTo
+              : todayEnd,
+        },
+        ...scopedScheduledWhere,
       },
     }),
 
     prisma.scheduledPost.count({
+      // publishedThisWeek — the "Via Ripple" publish count. Windowed by the
+      // analytics window when one is active; the trailing-7d bound is the
+      // ALL-TIME fallback only (that is the stat's historical "(7d)" label
+      // semantic, kept byte-identical when no window is sent).
       where: {
         userId: userId!,
         status: "PUBLISHED",
-        updatedAt: { gte: weekStart },
+        updatedAt:
+          windowActive && windowTo
+            ? { ...(windowFrom ? { gte: windowFrom } : {}), lte: windowTo }
+            : { gte: weekStart },
+        ...scopedScheduledWhere,
       },
     }),
 
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "FAILED" },
+      where: { userId: userId!, status: "FAILED", ...scopedScheduledWhere },
     }),
 
     prisma.scheduledPost.count({
-      where: { userId: userId!, status: "PUBLISHED" },
+      where: { userId: userId!, status: "PUBLISHED", ...scopedScheduledWhere },
     }),
 
     prisma.scheduledPost.findMany({
@@ -155,6 +351,9 @@ export async function GET(_req: NextRequest) {
       // video-or-targets test wrongly hid those in-progress drafts.
       where: {
         userId: userId!,
+        // Impersonation scope applied BEFORE the take:10 limit so the recent-post
+        // slice is drawn only from in-scope campaigns (no cross-org names/handles).
+        ...scopedScheduledWhere,
         NOT: {
           videoId: null,
           targets: { none: {} },
@@ -168,6 +367,13 @@ export async function GET(_req: NextRequest) {
         video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
         campaign: { select: { id: true, name: true, color: true } },
         targets: {
+          // Reassignment escape (codex F3-r4): under View-as admit only targets
+          // whose connectedAccount's CURRENT campaign is in scope, read atomically
+          // via the relation predicate (replaces the prior post-filter over a
+          // materialized account-id set). `where: {}` off-impersonation.
+          where: accountCampaignWhere
+            ? { connectedAccount: accountCampaignWhere }
+            : {},
           include: {
             connectedAccount: {
               select: { platform: true, username: true },
@@ -180,7 +386,10 @@ export async function GET(_req: NextRequest) {
     prisma.campaign.findMany({
       // Active dashboard view — archived hidden; isMaster group templates
       // (admin-owned) excluded so they never show as a creator campaign.
-      where: { userId: userId!, isMaster: false, archivedAt: null },
+      // Impersonation scope (codex F3): bound to the in-scope campaign-id set at
+      // the DB boundary so a foreign card is never fetched, not merely filtered
+      // out below. No-op for a normal self-session.
+      where: { userId: userId!, isMaster: false, archivedAt: null, ...scopedCampaignIdWhere },
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
@@ -218,7 +427,14 @@ export async function GET(_req: NextRequest) {
         // lens — the creator's OWN dashboard keeps the post's views/counts.
         // Only the earnings query further down drops it (the brand will
         // never pay it, so it can't show as creator money).
-        connectedAccount: { userId: userId!, disconnectedAt: null },
+        // Impersonation scope: also bound to in-scope accounts (no-op for self).
+        connectedAccount: {
+          userId: userId!,
+          disconnectedAt: null,
+          ...scopedAccountFilter,
+        },
+        // Analytics window (engagement lane) — `{}` all-time.
+        ...postedAtWindow,
       },
       _sum: {
         viewCount: true,
@@ -231,12 +447,19 @@ export async function GET(_req: NextRequest) {
     // Count unique videos (UnifiedVideo groups count as 1, ungrouped posts count as 1 each)
     Promise.all([
       prisma.unifiedVideo.count({
-        where: { userId: userId! },
+        // Impersonation scope: only groups touching an in-scope account (no-op self).
+        where: { userId: userId!, ...scopedUnifiedLinksWhere },
       }),
       prisma.platformPost.count({
         where: {
-          connectedAccount: { userId: userId!, disconnectedAt: null },
+          connectedAccount: {
+            userId: userId!,
+            disconnectedAt: null,
+            ...scopedAccountFilter,
+          },
           unifiedVideoLink: null, // posts NOT grouped into a UnifiedVideo
+          // Analytics window (ungrouped unique-video lane) — `{}` all-time.
+          ...postedAtWindow,
         },
       }),
     ]),
@@ -244,7 +467,13 @@ export async function GET(_req: NextRequest) {
     prisma.platformPost.groupBy({
       by: ["platform"],
       where: {
-        connectedAccount: { userId: userId!, disconnectedAt: null },
+        connectedAccount: {
+          userId: userId!,
+          disconnectedAt: null,
+          ...scopedAccountFilter,
+        },
+        // Analytics window (per-platform views lane) — `{}` all-time.
+        ...postedAtWindow,
       },
       _sum: { viewCount: true },
     }),
@@ -261,7 +490,10 @@ export async function GET(_req: NextRequest) {
     // campaign falls back to a $0/no-bonus/no-CPM rate, so its legacy posts
     // contribute nothing (self-gating; no explicit config filter needed).
     prisma.campaign.findMany({
-      where: { userId: userId! },
+      // Impersonation scope (codex F3): the earnings source is bound to the
+      // in-scope campaign-id set at the DB boundary (query-time tenant binding),
+      // so a foreign campaign's pay config is never fetched. No-op off-impersonation.
+      where: { userId: userId!, ...scopedCampaignIdWhere },
       select: {
         id: true,
         name: true,
@@ -276,6 +508,13 @@ export async function GET(_req: NextRequest) {
         cpmMode: true,
         cpmMinViews: true,
         tierEvaluationMode: true,
+        // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+        viewAggregationMode: true,
+        // Stack 2: fixed per-cycle retainer. Reported as its own PER-CYCLE
+        // figure (retainerPerCycle below) — never folded into totalEarnings,
+        // which is video pay only. See calcSnapshotDashboardEarnings.
+        retainerEnabled: true,
+        retainerAmount: true,
         // Feeds accountScopes → earningsAccountIds below, which the
         // platformPost earnings query ALSO filters by
         // `connectedAccount: { disconnectedAt: null }` (see below) — so this
@@ -291,6 +530,16 @@ export async function GET(_req: NextRequest) {
     // Site settings run concurrently — they don't depend on any other query.
     getSiteSettings(),
   ]);
+
+  // Impersonation scope: reuse the pre-resolved in-scope campaign id set
+  // (`scopedCampaignIdSet`, computed above over ALL of the acting user's
+  // campaigns) — it is a superset of both the display-card ids and the
+  // earnings-source ids, so it filters the earnings source and the campaign cards
+  // without a second scope query. `null` when not impersonating → the filters
+  // are no-ops and the response is byte-identical to a normal creator's dashboard.
+  const scopedRevenueData = scopedCampaignIdSet
+    ? revenueData.filter((c) => scopedCampaignIdSet!.has(c.id))
+    : revenueData;
 
   // Calculate refresh limits (siteSettings already resolved above in Promise.all)
   const plan = user ? effectivePlan(user as EffectivePlanUser) : "FREE";
@@ -317,7 +566,7 @@ export async function GET(_req: NextRequest) {
   // for legacy rows with no snapshot, so a rate edit can never reprice
   // historical dashboard totals (Codex MEDIUM, PR #280).
   const accountScopes = new Map<string, CampaignRateScope>();
-  for (const campaign of revenueData) {
+  for (const campaign of scopedRevenueData) {
     const fallback = {
       // paymentPerVideo / cpmRate are Decimal money columns — collapse at
       // the boundary.
@@ -334,9 +583,27 @@ export async function GET(_req: NextRequest) {
       tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
     };
     for (const acc of campaign.connectedAccounts) {
-      accountScopes.set(acc.id, { campaignId: campaign.id, fallback });
+      accountScopes.set(acc.id, {
+        campaignId: campaign.id,
+        fallback,
+        // Stack 2: cross-platform view aggregation (HIGHEST = today's max).
+        viewAggregationMode: campaign.viewAggregationMode ?? null,
+      });
     }
   }
+
+  // Stack 2 retainer — reported SEPARATELY, per cycle, never folded into
+  // totalEarnings (see lib/dashboard-earnings.ts for why a lifetime fold is
+  // wrong). Derived from the CAMPAIGNS, not from accountScopes: a campaign
+  // with zero connected accounts is still owed its retainer, and accountScopes
+  // only gains entries inside `for (const acc of campaign.connectedAccounts)`.
+  const retainerPerCycle = sumRetainerPerCycle(
+    scopedRevenueData.map((c) => ({
+      id: c.id,
+      retainerEnabled: c.retainerEnabled,
+      retainerAmount: toNumOrNull(c.retainerAmount),
+    })),
+  );
 
   let totalEarnings = 0;
   const earningsAccountIds = [...accountScopes.keys()];
@@ -349,6 +616,11 @@ export async function GET(_req: NextRequest) {
         connectedAccountId: { in: earningsAccountIds },
         connectedAccount: { disconnectedAt: null },
         mediaType: { in: ["VIDEO", "REELS", "REEL"] },
+        // Analytics window — earnings attribute to the earning event's own
+        // timestamp (the post's `postedAt`, the same field the pay path
+        // rides). Rows with NO postedAt can't be attributed to a window and
+        // drop out here; they always count in the all-time total (`{}`).
+        ...postedAtWindow,
         excludeFromEarnings: false,
         // CREATOR-SIDE SPLIT for "Mark Irrelevant": the creator's stats lanes
         // keep the post, but EARNINGS drop it — the brand disowned the video
@@ -390,18 +662,38 @@ export async function GET(_req: NextRequest) {
   const [groupedVideoCount, ungroupedPostCount] = uniqueVideoCounts;
   const uniqueVideoCount = groupedVideoCount + ungroupedPostCount;
 
-  // Build thumbnail URLs for recent posts (same as campaign route)
+  // Build thumbnail URLs for recent posts (same as campaign route).
+  // (The former inline `topPosts` payload — raw mediaUrl thumbnails, expiring
+  // on IG/TikTok — is GONE: the dashboard's Top-Videos card now runs the
+  // shared BrandTopVideos section off GET /api/dashboard/top-videos, which
+  // reuses the brand/community aggregation incl. selfHealingThumbUrl.)
   const recentPostsWithThumbnails = recentPosts.map((post) => {
     // Only use thumbnailPath (JPEG) — never fall back to storagePath (.mp4)
     // because <img src="...mp4"> doesn't work. Videos without thumbnails show an icon.
     const thumbnailUrl = post.video?.thumbnailPath
       ? getPublicUrl(post.video.thumbnailPath)
       : null;
+    // Impersonation scope (codex F3-r4): a TARGET can point at a connected account
+    // reassigned to ANOTHER org's campaign after this post was created (PATCH
+    // /api/accounts/[id]). That escape is now closed at the DB `where` boundary of
+    // the recent-posts fetch above (targets are filtered by the relation predicate
+    // `connectedAccount.campaign` — read atomically, no stale-set window), so
+    // `post.targets` here already carries only in-scope targets.
     return {
       ...post,
+      targets: post.targets,
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
+      // LAST, so it wins over the `...post` spread. Same defect class as the
+      // planner list (app/api/posts/route.ts): the recent-posts fetch is an
+      // `include:` — the FULL ScheduledPost row — so `reviewPublicId` rides the
+      // wire by default. Auto-minting on attach populates it on ordinary rows,
+      // and this endpoint loads on every dashboard visit under View-as, so
+      // without the strip an org leader would receive the member's live
+      // approve-capable bearer tokens. The dashboard renders none of these
+      // columns; the derived `reviewLink` surface is the only sanctioned path.
+      ...REVIEW_LINK_RAW_COLUMNS,
     };
   });
 
@@ -416,6 +708,9 @@ export async function GET(_req: NextRequest) {
     totalComments: platformPostStats._sum.commentCount ?? 0,
     platformPostCount: uniqueVideoCount, // unique videos, not per-platform duplicates
     totalEarnings,
+    // Video pay is `totalEarnings`; this is the retainer owed PER PAY CYCLE,
+    // summed across the creator's retainer campaigns. 0 = no retainer lane.
+    retainerPerCycle,
     instagramViews: viewsMap["INSTAGRAM"] ?? 0,
     tiktokViews: viewsMap["TIKTOK"] ?? 0,
     youtubeViews: viewsMap["YOUTUBE"] ?? 0,
@@ -431,9 +726,14 @@ export async function GET(_req: NextRequest) {
     // (userId === brandId) from this creator-facing list so an isCreatorEnabled
     // brand owner never sees it as one of "their" creator campaigns. brandId was
     // selected only for this predicate — strip it so it never reaches the wire.
+    // Impersonation scope: also drop any card NOT owned by the bound org
+    // (`scopedCampaignIdSet`) so a leader "viewing as" M never sees M's other-brand
+    // campaign identities or their connected-account handles. No-op for self.
     campaigns: campaigns
       .filter(
-        (c) => !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }),
+        (c) =>
+          !isOrgRootBrandCampaign({ userId: userId!, brandId: c.brandId }) &&
+          (scopedCampaignIdSet === null || scopedCampaignIdSet.has(c.id)),
       )
       .map(({ brandId: _brandId, ...rest }) => rest),
   });

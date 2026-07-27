@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, Fragment, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
@@ -13,38 +13,30 @@ import {
   X,
   ChevronDown,
 } from "lucide-react";
-import { CitationCard } from "./CitationCard";
+import { AskPanelFullPage } from "./AskPanelFullPage";
 import type { AskCitation } from "@/lib/inspiration/ask";
+// Shared leaf — both this panel and AskPanelFullPage import from it instead
+// of from each other. See ./ask-shared.tsx for why (TDZ import cycle).
+import {
+  AnswerWithCitations,
+  relativeTime,
+  SUGGESTIONS,
+  type ChatTurn,
+  type HistoryItem,
+} from "./ask-shared";
+export type { ChatTurn, HistoryItem } from "./ask-shared";
 // Imported from the leaf module (not "@/lib/inspiration/ask", which pulls in
 // "@/lib/prisma") so this client component doesn't ship Prisma to the
 // browser. See lib/inspiration/ask-citations.ts.
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
 
-interface ChatTurn {
-  role: "user" | "assistant";
-  text: string;
-  citations?: AskCitation[];
-}
 
-/** A single past ask as returned by GET /api/inspiration/ask. */
-interface HistoryItem {
-  id: string;
-  question: string;
-  answer: string | null;
-  status: "pending" | "done" | "failed";
-  createdAt: string;
-}
 
 interface HistoryListResponse {
   items: HistoryItem[];
   nextCursor: string | null;
 }
 
-const SUGGESTIONS = [
-  "What hooks are working best right now?",
-  "Show me trending product unboxing videos",
-  "What formats are rising this week?",
-];
 
 /** How often the client polls the async Ask query for its answer. */
 const POLL_INTERVAL_MS = 1500;
@@ -77,20 +69,6 @@ interface AskEntryResponse extends AskPollResponse {
   createdAt: string;
 }
 
-/** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const seconds = Math.floor(diff / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  return `${months}mo ago`;
-}
 
 /**
  * Ask panel — the hero of the Inspiration page. A RAG research console: ask a
@@ -125,6 +103,14 @@ export function AskPanel() {
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
+  // Full-page chat takeover — focusing the composer expands the console into
+  // a ChatGPT/Claude-style full-page experience (see AskPanelFullPage).
+  // `activeThreadId` highlights the loaded thread in the full-page sidebar;
+  // it tracks the same turns/history state the inline console already owns,
+  // so collapsing back to inline restores everything exactly as it was.
+  const [expanded, setExpanded] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
@@ -137,6 +123,24 @@ export function AskPanel() {
     setHistoryOpen(true);
     if (historyItems.length > 0) return; // already loaded
     await loadHistoryPage();
+  }
+
+  /** Reset to a blank conversation — shared by the inline "New question"
+   *  button and the full-page sidebar's "New chat" button. */
+  function startNewChat() {
+    setTurns([]);
+    setError(null);
+    setActiveThreadId(null);
+  }
+
+  /** Focusing the composer expands into full-page mode. Lazily loads the
+   *  first page of history (same guard as `openHistory`) so the sidebar
+   *  isn't empty on first expand. */
+  function expandToFullPage() {
+    setExpanded(true);
+    if (historyItems.length === 0 && !historyLoading) {
+      loadHistoryPage();
+    }
   }
 
   async function loadHistoryPage(cursor?: string) {
@@ -182,6 +186,7 @@ export function AskPanel() {
   async function loadHistoryEntry(item: HistoryItem) {
     setHistoryOpen(false);
     setError(null);
+    setActiveThreadId(item.id);
     const assistantText = item.answer ?? "";
     setTurns([
       { role: "user", text: item.question },
@@ -250,6 +255,7 @@ export function AskPanel() {
       if (!startRes.ok) {
         throw new Error(start?.error ?? "The assistant could not respond.");
       }
+      setActiveThreadId(start.id);
 
       // 2. Poll for the grounded answer (unless it resolved synchronously).
       const result =
@@ -263,9 +269,14 @@ export function AskPanel() {
       // to the poll response's persisted citations if those are empty (e.g. a
       // future response shape omits them, or in-memory state was lost) — the
       // [id] route now persists + re-serves the same citations either way.
-      const citations = start.citations?.length
-        ? start.citations
-        : sanitizeAskCitations(result.citations);
+      // BOTH branches go through the sanitizer: it is the single place that
+      // guarantees a citation's declared array fields are really arrays, and
+      // the POST body is no more trustworthy than the persisted column (an
+      // older deploy still serving the previous citation shape returns it
+      // inline too).
+      const inline = sanitizeAskCitations(start.citations);
+      const citations =
+        inline.length > 0 ? inline : sanitizeAskCitations(result.citations);
 
       setTurns((prev) => [
         ...prev,
@@ -301,6 +312,13 @@ export function AskPanel() {
 
   return (
     <section aria-labelledby="ask-heading">
+      {/* Inline console — hidden (not unmounted-from-DOM via early return,
+          just not rendered) while the full-page takeover is open, so there
+          is exactly one composer/history UI live at a time. Collapsing
+          re-renders this exact tree from the same shared state, which is
+          how "restores inline state exactly as it was" falls out for free. */}
+      {!expanded && (
+        <>
       {/* Hero console — accent-edged surface that sets it apart from the
           standard content sections below. */}
       <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
@@ -364,10 +382,7 @@ export function AskPanel() {
               {turns.length > 0 && !loading && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setTurns([]);
-                    setError(null);
-                  }}
+                  onClick={startNewChat}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -562,6 +577,7 @@ export function AskPanel() {
                 id="ask-input"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onFocus={expandToFullPage}
                 placeholder="Ask about hooks, formats, creators, or what's trending…"
                 disabled={loading}
                 className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
@@ -605,103 +621,28 @@ export function AskPanel() {
           </form>
         </div>
       </div>
+        </>
+      )}
+
+      <AskPanelFullPage
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        turns={turns}
+        loading={loading}
+        error={error}
+        input={input}
+        onInputChange={setInput}
+        onSubmit={submit}
+        onNewChat={startNewChat}
+        historyItems={historyItems}
+        historyLoading={historyLoading}
+        historyError={historyError}
+        historyNextCursor={historyNextCursor}
+        activeThreadId={activeThreadId}
+        onSelectHistoryItem={loadHistoryEntry}
+        onDeleteHistoryItem={deleteHistoryItem}
+        onLoadMoreHistory={() => loadHistoryPage(historyNextCursor ?? undefined)}
+      />
     </section>
   );
-}
-
-/**
- * Renders the assistant answer text with inline [N] markers converted to
- * clickable mini-anchors that scroll the matching citation card into view,
- * followed by a horizontal rail of citation cards.
- */
-function AnswerWithCitations({
-  text,
-  citations,
-}: {
-  text: string;
-  citations: AskCitation[];
-}) {
-  const [flashIndex, setFlashIndex] = useState<number | null>(null);
-
-  // Map index → exists, used to decide which [N] markers are clickable.
-  const indexSet = new Set(citations.map((c) => c.index));
-
-  const scrollToCitation = useCallback((index: number) => {
-    const el = document.getElementById(`cite-${index}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
-    setFlashIndex(index);
-    // Clear the flash after the highlight animation completes.
-    window.setTimeout(() => setFlashIndex(null), 900);
-  }, []);
-
-  return (
-    <>
-      <div className="whitespace-pre-line rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed">
-        {renderInlineCitations(text, indexSet, scrollToCitation)}
-      </div>
-      {citations.length > 0 && (
-        <div>
-          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
-            Sources
-          </p>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {citations.map((c) => (
-              <CitationCard
-                key={`${c.kind}-${c.index}`}
-                citation={c}
-                flash={flashIndex === c.index}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-/**
- * Walk `text`, replacing every `[N]` that maps to a known citation with a
- * clickable mini-anchor button. Unknown indexes pass through as plain text so
- * the agent can still write `[1] [2]` literals without breaking anything.
- */
-function renderInlineCitations(
-  text: string,
-  indexSet: Set<number>,
-  onClick: (index: number) => void,
-): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  const regex = /\[(\d+)\]/g;
-  let lastEnd = 0;
-  let key = 0;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(text)) !== null) {
-    const idx = Number(m[1]);
-    if (m.index > lastEnd) {
-      out.push(
-        <Fragment key={`t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
-      );
-    }
-    if (indexSet.has(idx)) {
-      out.push(
-        <button
-          key={`c-${key++}`}
-          type="button"
-          onClick={() => onClick(idx)}
-          className="mx-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-semibold text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
-          aria-label={`Jump to source ${idx}`}
-        >
-          {idx}
-        </button>,
-      );
-    } else {
-      // Unknown index — render as-is so the agent's literal text is preserved.
-      out.push(<Fragment key={`u-${key++}`}>{m[0]}</Fragment>);
-    }
-    lastEnd = regex.lastIndex;
-  }
-  if (lastEnd < text.length) {
-    out.push(<Fragment key={`t-${key++}`}>{text.slice(lastEnd)}</Fragment>);
-  }
-  return out;
 }

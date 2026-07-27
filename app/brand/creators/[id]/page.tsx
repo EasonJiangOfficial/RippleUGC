@@ -36,11 +36,16 @@ import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
 import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
+import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
+import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
+import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
 import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
 import { useToast } from "@/lib/toast-context";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 
 interface CreatorDetail {
   id: string;
@@ -191,6 +196,7 @@ export default function BrandCreatorDetailPage({
   const { id: creatorId } = use(params);
   const router = useRouter();
   const toast = useToast();
+  const { readOnly } = useImpersonation();
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
   // Bumped after every match/unmatch in the inline matching library AND every
@@ -221,6 +227,38 @@ export default function BrandCreatorDetailPage({
       }
     },
     [creatorId, toast],
+  );
+
+  // Latest-Posts page fetcher — the SHARED LatestPostsSection (dashboard
+  // unification #963) pointed at this ONE creator's per-creator endpoint.
+  // Same component the brand/community/creator dashboards mount; only the
+  // data scope differs (the owner's standing parity rule).
+  const fetchLatestPosts = useCallback<FetchLatestPosts>(
+    async ({ offset, limit }) => {
+      const searchParams = new URLSearchParams({
+        offset: String(offset),
+        limit: String(limit),
+      });
+      const res = await fetch(
+        `/api/brand/creators/${creatorId}/latest-posts?${searchParams.toString()}`,
+      );
+      if (!res.ok) {
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      return (await res.json()) as LatestPostsPage;
+    },
+    [creatorId],
+  );
+
+  // Thumbnail self-heal (B4) — the brand-lens second rung, keyed by the
+  // PlatformPost ROW id. Same endpoint the brand dashboard's Top Videos /
+  // Latest Posts rows already use.
+  const thumbnailHealUrl = useCallback(
+    (postId: string) => `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`,
+    [],
   );
 
   useEffect(() => {
@@ -376,6 +414,10 @@ export default function BrandCreatorDetailPage({
           list (owner decision 2026-07-16); CreatorDigestToggleCard removed. */}
 
       <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/brand/creators" orgLabel="brand" />
+
+      {/* Daily progress log — the creator's own dated check-ins, plus any
+          leader notes added alongside them. */}
+      <ProgressLogTimeline orgKind="brand" creatorId={creatorId} readOnly={readOnly} />
 
       {/* Videos — the matching library IS the whole surface (owner: "the
           matching library should just be that"; the old per-video ledger
@@ -537,8 +579,23 @@ export default function BrandCreatorDetailPage({
           title="Top Videos"
           iconColor="text-amber-500 dark:text-amber-400"
         />
-        <CreatorTopVideosGrid videos={data.topVideos} />
+        <CreatorTopVideosGrid
+          videos={data.topVideos}
+          thumbnailHealUrl={thumbnailHealUrl}
+        />
       </GlassCard>
+
+      {/* Latest posts — this creator's newest posts (postedAt desc), NOT
+          de-duped: IG + TikTok copies are separate rows by design (owner:
+          "I should be able to see their most recent posts as well as their
+          top posts — right now it's just the library of their top posts").
+          The SHARED LatestPostsSection, scoped to just this creator. */}
+      <LatestPostsSection
+        key={`latest-${creatorId}`}
+        fetchLatestPosts={fetchLatestPosts}
+        subtitle={`Newest posts from ${creator.name ?? "this creator"} · cross-platform copies listed separately`}
+        thumbnailHealUrl={thumbnailHealUrl}
+      />
 
       {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
           and a date-filtered video list. Self-contained (fetches its own

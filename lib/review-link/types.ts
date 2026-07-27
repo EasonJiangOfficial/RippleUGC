@@ -1,0 +1,170 @@
+/**
+ * Client-safe types for the public review link.
+ *
+ * Pure types + no server imports, so the logged-out page, its components, and
+ * the route tests all share ONE definition of the wire shape without pulling
+ * Prisma into the browser bundle (same rule as lib/approval/queue-types.ts).
+ */
+import type { ReviewLinkState } from "./constants";
+
+/**
+ * Everything `publicReviewLinkAllowed` needs. Structural (not a Prisma
+ * payload) so a route can satisfy it from any shape of `select` and the unit
+ * tests need no database.
+ *
+ * NOTE what is absent: the two-party `autoFeedbackEnabled` flags and the
+ * campaign's `brandId`. Both were removed from the gate on 2026-07-26 — see
+ * the header of `lib/review-link/gate.ts` for the ruling and the consequences.
+ */
+export interface ReviewLinkEligibilityInput {
+  /** A link needs a video to point at. Null = no link, at mint AND at resolve. */
+  readonly videoId: string | null;
+  /** PER-POST kill switch. `false` = never link this one. null/true = allowed. */
+  readonly autoFeedbackOverride: boolean | null;
+  /** ACCOUNT-WIDE kill switch (`User.reviewLinksDisabled` on the post owner). */
+  readonly ownerLinksDisabled: boolean;
+}
+
+/**
+ * What a reviewer may currently DO with this link. Derived from post status
+ * server-side, never sent by the client.
+ *
+ * APPROVE and DENY are the owner's two words for the surface. FEEDBACK is DENY
+ * *with a written reason* — the same REJECTED outcome, distinguished only by
+ * whether the reviewer typed anything. Both are offered because a reviewer who
+ * must compose a paragraph to say "no" often says nothing at all, and a denial
+ * with no explanation is still more useful to the creator than silence.
+ */
+export type ReviewAction = "APPROVE" | "DENY" | "FEEDBACK";
+
+/**
+ * The review status the page renders. Intentionally COARSER than
+ * `ScheduledPost.status`: a reviewer needs "still waiting / approved / changes
+ * requested", not our publishing pipeline's internal state machine. Collapsing
+ * the enum here is a privacy decision as much as a UX one — SCHEDULED,
+ * PUBLISHING, PARTIALLY_PUBLISHED, FAILED and CANCELLED are brand-internal
+ * operational states that an anonymous reviewer has no business reading.
+ */
+export type PublicReviewStatus =
+  | "PENDING"
+  | "APPROVED"
+  /**
+   * The video is ALREADY LIVE on the creator's account.
+   *
+   * Split out from APPROVED on 2026-07-26 and it is not cosmetic. Links are now
+   * minted on video attach, and 94% of rows that have a video are already
+   * PUBLISHED or PARTIALLY_PUBLISHED. Collapsing those into "APPROVED" told a
+   * reviewer their approval had been recorded for a decision NOBODY made —
+   * worse than saying nothing, because it invites them to close the tab
+   * believing they signed off on a video that shipped without them.
+   */
+  | "ALREADY_PUBLISHED"
+  | "CHANGES_REQUESTED"
+  /** Denied with no written reason — the reasonless "Deny". */
+  | "DENIED"
+  | "CLOSED";
+
+/**
+ * THE public GET payload. This is the complete, exhaustive set of fields the
+ * anonymous endpoint returns — asserted by exact object equality in
+ * `lib/review-link/__tests__/public-view.test.ts` so a future field added to
+ * the underlying select cannot silently ride along into a public response.
+ *
+ * Every field is justified in `toPublicReviewView`.
+ */
+export interface PublicReviewView {
+  /** Coarse status (see PublicReviewStatus). */
+  readonly status: PublicReviewStatus;
+  /** Which actions the page should offer right now. Empty once decided. */
+  readonly availableActions: readonly ReviewAction[];
+  /** Campaign/brief NAME only — the context needed to judge the video. */
+  readonly campaignName: string | null;
+  /** The caption that will be posted with the video. */
+  readonly caption: string;
+  /** Creator DISPLAY NAME only — never email, never id. */
+  readonly creatorName: string | null;
+  /** Public CDN video URL (media.rippleugc.com), or null if unavailable. */
+  readonly videoUrl: string | null;
+  /** Public CDN poster image, or null. */
+  readonly thumbnailUrl: string | null;
+  /** Feedback already left through this link, so a revisit sees it. */
+  readonly submittedFeedback: string | null;
+  /** ISO timestamp the link stops working — the page shows a countdown. */
+  readonly expiresAt: string;
+}
+
+/** Successful public GET body. */
+export interface PublicReviewOkResponse {
+  readonly state: Extract<ReviewLinkState, "OK">;
+  readonly review: PublicReviewView;
+}
+
+/**
+ * Unusable-link body. Carries ONLY the reason — no post data whatsoever, so a
+ * revoked or expired link leaks nothing about the video it used to show.
+ */
+export interface PublicReviewUnavailableResponse {
+  readonly state: Exclude<ReviewLinkState, "OK">;
+}
+
+export type PublicReviewResponse =
+  | PublicReviewOkResponse
+  | PublicReviewUnavailableResponse;
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * AUTHENTICATED-SURFACE VIEW of the link (post card + planner slide-out).
+ *
+ * Distinct from `PublicReviewView` above, which is what the ANONYMOUS reviewer
+ * receives. This is what the logged-in owner of the post sees: the shareable
+ * URL and its health, and nothing about the review itself.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+
+/**
+ * The four states a share affordance must tell apart. `NONE` is not an error —
+ * minting is lazy (see lib/review-link/token.ts), so "eligible but never
+ * shared" is the normal resting state for most posts.
+ *
+ * REVOKED outranks EXPIRED for a link that is both, matching the precedence in
+ * `resolveReviewLink` — the off-switch is the more specific, more actionable
+ * fact, and the two must never disagree between the surface that displays a
+ * link and the endpoint that honours it.
+ */
+export type ReviewLinkSurfaceState = "NONE" | "ACTIVE" | "EXPIRED" | "REVOKED";
+
+/**
+ * What the server hands the share component.
+ *
+ * `url` IS THE BEARER CREDENTIAL and is populated ONLY when `state` is
+ * "ACTIVE". This is deliberate and load-bearing in two directions:
+ *
+ *  - A dead link must never be copyable. Copying an expired or revoked URL is
+ *    worse than showing nothing, because the brand pastes it to a reviewer and
+ *    the product looks broken. Withholding the URL at the SERVER makes that
+ *    failure structurally impossible rather than a client-side `if` somebody
+ *    can later refactor away.
+ *  - A token that is not usable should not be on the wire at all. Shipping a
+ *    revoked token to the browser puts a dead-but-real capability into page
+ *    source, devtools, and any client-side logging, for no benefit.
+ */
+export interface ReviewLinkSurface {
+  readonly state: ReviewLinkSurfaceState;
+  /** Absolute share URL. Non-null IF AND ONLY IF `state === "ACTIVE"`. */
+  readonly url: string | null;
+  /** ISO expiry, for the countdown. Non-null only alongside `url`. */
+  readonly expiresAt: string | null;
+}
+
+/** POST /approve and /feedback success body. */
+export interface PublicReviewActionResponse {
+  readonly ok: true;
+  /** The status AFTER the action (idempotent replays report the same value). */
+  readonly status: PublicReviewStatus;
+  /**
+   * True when this request performed the transition; false when it was an
+   * idempotent replay of an already-applied decision. The page renders the
+   * same confirmation either way — this exists for tests and telemetry.
+   */
+  readonly applied: boolean;
+}

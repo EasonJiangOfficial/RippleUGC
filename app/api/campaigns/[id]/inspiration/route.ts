@@ -5,7 +5,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireProUser } from "@/lib/plan";
-import { resolveActingUserId } from "@/lib/community";
+import {
+  resolveActingUserId,
+  impersonationCookiePresent,
+} from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
@@ -32,20 +36,47 @@ const addSourceSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
-    select: { id: true },
+    // brandId/userId/masterCampaignId feed the impersonation tenant guard below.
+    select: { id: true, brandId: true, userId: true, masterCampaignId: true },
   });
   if (!campaign) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
+  // read the tracked competitor/inspiration sources of a campaign owned by
+  // ANOTHER brand M belongs to. Admit iff the campaign's owning org === the bound
+  // org (`scopeOrgId`). 404 (this route's not-owned style). No-op off-impersonation.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
   const mapped = await listCampaignInspirationSources(id);
+
+  // Read-only "View as" signal for the InspirationSection UI (its add / delete
+  // / retry controls all fire mutations the middleware 403s while a session is
+  // impersonating). Previously the section derived this from GET
+  // /api/refresh/tags; with the user-side tag UI removed, THIS route carries
+  // the signal on the fetch the section already makes. COOKIE-PRESENCE PARITY
+  // (mirrors app/api/refresh/tags/route.ts): the Edge middleware's mutation
+  // block fires on rc_impersonate cookie PRESENCE, not on a valid claim, so an
+  // expired/ended-but-present cookie must still read as read-only. Self
+  // sessions omit the flag entirely — the response stays byte-identical.
+  if (impersonating || (await impersonationCookiePresent())) {
+    return NextResponse.json({ sources: mapped, readOnly: true });
+  }
 
   return NextResponse.json({ sources: mapped });
 }

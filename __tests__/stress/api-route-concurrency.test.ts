@@ -115,6 +115,11 @@ vi.mock("@/lib/prisma", () => {
       }),
     },
     creatorPayoutInfo: {
+      // S1: the POST route reads the prior record (for the change fingerprint) before upsert.
+      findUnique: vi.fn(async ({ where }: any) => {
+        const key = `${where.creatorId_brandId.creatorId}:${where.creatorId_brandId.brandId}`;
+        return store.payoutInfos.get(key) ?? null;
+      }),
       upsert: vi.fn(async ({ where, update, create }: any) => {
         // Simulate network latency so concurrent upserts race
         await new Promise((r) => setTimeout(r, 5));
@@ -129,6 +134,13 @@ vi.mock("@/lib/prisma", () => {
         store.payoutInfos.set(key, rec);
         return rec;
       }),
+    },
+    // S1: the POST route appends an audit row on a payout-destination change.
+    creatorPayoutInfoHistory: {
+      create: vi.fn(async ({ data }: any) => ({
+        ...data,
+        id: `hist-${++store.seq}`,
+      })),
     },
     paymentIntegration: {
       upsert: vi.fn(async ({ where, update, create }: any) => {
@@ -147,6 +159,18 @@ vi.mock("@/lib/prisma", () => {
       findUnique: vi.fn(async ({ where }: any) => {
         const key = `${where.brandId_provider.brandId}:${where.brandId_provider.provider}`;
         return store.integrations.get(key) ?? null;
+      }),
+      // Read by `resolveBrandAcceptedPayoutMethods` (lib/payout/creator-payout-methods.ts)
+      // on the brand-payout-info write path: a creator may only save a
+      // destination the brand can actually pay.
+      findMany: vi.fn(async ({ where }: any) => {
+        const providers: string[] | undefined = where?.provider?.in;
+        return [...store.integrations.values()].filter(
+          (i) =>
+            i.brandId === where?.brandId &&
+            (where?.status === undefined || i.status === where.status) &&
+            (providers === undefined || providers.includes(i.provider)),
+        );
       }),
     },
   };
@@ -191,6 +215,14 @@ vi.mock("@/lib/encrypt", () => ({
   decrypt: (v: string) => v.replace(/^enc\(|\)$/g, ""),
 }));
 
+// S1: the payout-info routes fingerprint the destination — mock it so no ENCRYPTION_KEY
+// is required and the digest is deterministic.
+vi.mock("@/lib/payout/recipient-fingerprint", () => ({
+  recipientFingerprint: (d: any) =>
+    `fp(${d.method}:${d.paypalEmail ?? ""}:${d.wiseEmail ?? ""}:${d.wisePaymentLink ?? ""})`,
+  maskRecipientEmail: (e: string) => e,
+}));
+
 // Mock getOrCreateBrandCampaign to avoid a complex multi-call fixture
 vi.mock("@/lib/brand-campaign", () => ({
   getOrCreateBrandCampaign: vi.fn(async (brandId: string) => {
@@ -233,6 +265,21 @@ function seedBrand(brandId = "brand-1") {
     brandLogo: null,
     brandColors: null,
     name: "Acme Inc",
+  });
+}
+
+/**
+ * A CONNECTED payout provider for the brand. The brand-payout-info write path
+ * refuses a destination the brand cannot pay, so a creator saving PayPal needs
+ * the brand to actually accept PayPal — otherwise the route 422s before it ever
+ * reaches the upsert this stress test is measuring.
+ */
+function seedIntegration(brandId: string, provider: "PAYPAL" | "WISE") {
+  store.integrations.set(`${brandId}:${provider}`, {
+    id: `int-seed-${provider}`,
+    brandId,
+    provider,
+    status: "CONNECTED",
   });
 }
 
@@ -345,6 +392,7 @@ describe("Stress: POST /api/creator/brand-payout-info — concurrent upserts", (
     seedBrand("brand-1");
     seedCreator("creator-1", "jane@example.com");
     seedMembership("brand-1", "creator-1");
+    seedIntegration("brand-1", "PAYPAL");
     asCreatorSession("creator-1", "jane@example.com");
 
     const makeReq = (i: number) =>

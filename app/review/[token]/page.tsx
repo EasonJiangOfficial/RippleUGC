@@ -1,0 +1,505 @@
+"use client";
+
+/**
+ * /review/[token] — the ANONYMOUS public review page.
+ *
+ * A logged-out surface: no app nav, no sidebar, no dashboard chrome. It is
+ * registered as public + shell-less in `lib/route-classification.ts`; without
+ * that, AppLayout redirects anonymous visitors to /login and the whole feature
+ * is unreachable.
+ *
+ * The path is /review/* rather than /posts/* deliberately — /posts is a guarded
+ * creator prefix in middleware.ts and would bounce the very people this page
+ * exists for.
+ *
+ * States handled, each visually distinct (a person holding a dead link must be
+ * able to tell WHICH kind of dead it is, or they will keep retrying the wrong
+ * fix): loading, invalid token, expired, revoked, not-enabled, video
+ * unavailable, pending (the default actionable state), approved, and feedback
+ * sent.
+ */
+import { useCallback, useEffect, useState, use } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  MessageSquare,
+  Ban,
+  Send,
+  VideoOff,
+} from "lucide-react";
+import type {
+  PublicReviewResponse,
+  PublicReviewView,
+  PublicReviewActionResponse,
+} from "@/lib/review-link/types";
+
+type LoadState =
+  | { kind: "LOADING" }
+  | { kind: "INVALID" }
+  | { kind: "EXPIRED" }
+  | { kind: "REVOKED" }
+  | { kind: "NOT_ENABLED" }
+  | { kind: "READY"; review: PublicReviewView };
+
+/** Shared shell so every terminal screen has identical framing. */
+function Centered({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center px-4 py-10">
+      <div className="w-full max-w-md">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * A terminal message card. `tone` drives the icon colour so the three "dead
+ * link" outcomes do not all read as the same generic error.
+ */
+function MessageCard({
+  icon,
+  title,
+  body,
+  tone,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  body: string;
+  tone: "neutral" | "warning" | "danger" | "success";
+}) {
+  const toneClasses = {
+    neutral: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400",
+    warning: "bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400",
+    danger: "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400",
+    success:
+      "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400",
+  }[tone];
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div
+        className={`mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full ${toneClasses}`}
+      >
+        {icon}
+      </div>
+      <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+        {title}
+      </h1>
+      <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+        {body}
+      </p>
+    </div>
+  );
+}
+
+export default function PublicReviewPage({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}) {
+  const { token } = use(params);
+
+  const [state, setState] = useState<LoadState>({ kind: "LOADING" });
+  const [feedback, setFeedback] = useState("");
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/public/review/${encodeURIComponent(token)}`,
+        { cache: "no-store" },
+      );
+      if (res.status === 404) {
+        setState({ kind: "INVALID" });
+        return;
+      }
+      const data = (await res.json()) as PublicReviewResponse;
+      if (data.state === "OK") {
+        setState({ kind: "READY", review: data.review });
+      } else {
+        setState({ kind: data.state });
+      }
+    } catch {
+      setState({ kind: "INVALID" });
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /** POST an action, then re-render from the SERVER's view of the status. */
+  const act = useCallback(
+    async (action: "approve" | "deny" | "feedback") => {
+      setSubmitting(true);
+      setActionError(null);
+      try {
+        const res = await fetch(
+          `/api/public/review/${encodeURIComponent(token)}/${action}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body:
+              action === "feedback"
+                ? JSON.stringify({ feedback })
+                : JSON.stringify({}),
+          },
+        );
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            state?: string;
+          };
+          // A link that died between load and submit re-renders as that state
+          // rather than showing an inline error over a stale page.
+          if (err.state === "EXPIRED" || err.state === "REVOKED" || err.state === "NOT_ENABLED") {
+            setState({ kind: err.state });
+            return;
+          }
+          setActionError(err.error ?? "Something went wrong. Please try again.");
+          return;
+        }
+        const data = (await res.json()) as PublicReviewActionResponse;
+        // Re-fetch so the page reflects the authoritative server state,
+        // including an idempotent replay (applied: false).
+        void data;
+        await load();
+        setShowFeedback(false);
+      } catch {
+        setActionError("Something went wrong. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [token, feedback, load],
+  );
+
+  if (state.kind === "LOADING") {
+    return (
+      <Centered>
+        <div className="flex items-center justify-center py-20">
+          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+        </div>
+      </Centered>
+    );
+  }
+
+  if (state.kind === "INVALID") {
+    return (
+      <Centered>
+        <MessageCard
+          tone="neutral"
+          icon={<AlertCircle className="h-7 w-7" />}
+          title="This review link isn't valid"
+          body="Double-check the link you were sent — it may have been copied incompletely. If it still doesn't work, ask for a fresh one."
+        />
+      </Centered>
+    );
+  }
+
+  if (state.kind === "EXPIRED") {
+    return (
+      <Centered>
+        <MessageCard
+          tone="warning"
+          icon={<Clock className="h-7 w-7" />}
+          title="This review link has expired"
+          body="Review links stay active for 7 days. Nothing has happened to the video — ask whoever sent it to generate a new link."
+        />
+      </Centered>
+    );
+  }
+
+  if (state.kind === "REVOKED") {
+    return (
+      <Centered>
+        <MessageCard
+          tone="danger"
+          icon={<Ban className="h-7 w-7" />}
+          title="This review link has been turned off"
+          body="The link was switched off by the team that shared it. If you still need to review this video, ask them for a new link."
+        />
+      </Centered>
+    );
+  }
+
+  if (state.kind === "NOT_ENABLED") {
+    return (
+      <Centered>
+        <MessageCard
+          tone="neutral"
+          icon={<Ban className="h-7 w-7" />}
+          title="Public review isn't enabled for this video"
+          body="Link reviews have been switched off for this video. Nothing has happened to it — please review it another way."
+        />
+      </Centered>
+    );
+  }
+
+  const { review } = state;
+  const isPending = review.status === "PENDING";
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+      <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:py-12">
+        {/* Minimal header — a wordmark, deliberately NOT app nav. */}
+        <header className="mb-6">
+          <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+            Video review
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">
+            {review.campaignName ?? "Review this video"}
+          </h1>
+          {review.creatorName && (
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Submitted by {review.creatorName}
+            </p>
+          )}
+        </header>
+
+        {/* ── Video ─────────────────────────────────────────────────────────
+            No fixed aspect box. UGC is usually 9:16 but not always, and a
+            hard-coded portrait frame pillarboxes a portrait video inside a
+            672px-wide card (wide black bars either side). Letting the element
+            size to its own intrinsic ratio — capped by max-h/max-w and centred
+            — fits portrait AND landscape with no bars. min-h keeps the card
+            from collapsing before metadata loads. */}
+        {/* Two columns on desktop, stacked on mobile. A 9:16 video is narrow
+            (~300px), so a single column wastes the whole right-hand side AND
+            pushes Approve / Request changes below the fold on a 900px-tall
+            viewport — the reviewer would have to scroll to find the only two
+            things this page exists for. */}
+        <div className="grid gap-6 md:grid-cols-[minmax(0,320px)_1fr] md:items-start">
+        <div className="flex justify-center md:sticky md:top-8">
+          {review.videoUrl ? (
+            /* The VIDEO is the card. An outer wrapper with its own background
+               would show through beside a portrait video as false pillarbox
+               bars (a 9:16 clip is ~330px wide inside a 672px column), which
+               reads as a broken player rather than a deliberate frame. */
+            <video
+              key={review.videoUrl}
+              src={review.videoUrl}
+              poster={review.thumbnailUrl ?? undefined}
+              controls
+              playsInline
+              preload="metadata"
+              className="max-h-[65vh] w-auto max-w-full rounded-2xl border border-slate-200 bg-black shadow-sm dark:border-slate-800"
+            />
+          ) : (
+            <div className="flex min-h-[280px] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-slate-100 py-16 text-slate-500 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+              <VideoOff className="h-8 w-8" />
+              <p className="px-6 text-center text-sm">
+                This video isn&apos;t available to play right now.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* ── Right column: caption + outcome/actions ───────────────────── */}
+        <div className="min-w-0">
+        {/* ── Caption ───────────────────────────────────────────────────── */}
+        {review.caption.trim() && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Caption
+            </h2>
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+              {review.caption}
+            </p>
+          </section>
+        )}
+
+        {/* ── Outcome / actions ─────────────────────────────────────────── */}
+        <section className="mt-5">
+          {review.status === "APPROVED" && (
+            <MessageCard
+              tone="success"
+              icon={<CheckCircle2 className="h-7 w-7" />}
+              title="Approved"
+              body="Thanks — this video has been approved and is scheduled to publish. Nothing else is needed from you."
+            />
+          )}
+
+          {/* ── ALREADY LIVE — the honest status, and it MATTERS ────────────
+              Links are now created the moment a video is attached, and the
+              overwhelming majority of rows that have a video are already
+              published. Saying "Approved" here would claim a sign-off nobody
+              gave and invite the reviewer to close the tab believing they gave
+              it. This screen says what actually happened and asks for nothing,
+              because there is nothing left to decide. */}
+          {review.status === "ALREADY_PUBLISHED" && (
+            <MessageCard
+              tone="neutral"
+              icon={<Send className="h-7 w-7" />}
+              title="Already published"
+              body="This video is already live on the creator's account, so there's no decision left to make. You're seeing it here for reference."
+            />
+          )}
+
+          {review.status === "DENIED" && (
+            <MessageCard
+              tone="danger"
+              icon={<Ban className="h-7 w-7" />}
+              title="Denied"
+              body="This video was denied and will not be published. The creator has been told. Nothing else is needed from you."
+            />
+          )}
+
+          {review.status === "CHANGES_REQUESTED" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                  <MessageSquare className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Feedback sent
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                    Your notes have been sent to the creator.
+                  </p>
+                  {review.submittedFeedback && (
+                    <blockquote className="mt-3 whitespace-pre-wrap rounded-lg border-l-2 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                      {review.submittedFeedback}
+                    </blockquote>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {review.status === "CLOSED" && (
+            <MessageCard
+              tone="neutral"
+              icon={<AlertCircle className="h-7 w-7" />}
+              title="This review is closed"
+              body="This video is no longer awaiting review. No action is needed."
+            />
+          )}
+
+          {isPending && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+              {actionError && (
+                <p
+                  role="alert"
+                  className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"
+                >
+                  {actionError}
+                </p>
+              )}
+
+              {!showFeedback ? (
+                /* ── APPROVE / DENY, the owner's two verbs ────────────────
+                   Approve is the affirmative and gets the solid colour; Deny
+                   is equally reachable but styled as the destructive
+                   secondary, because it is the one that stops a creator's
+                   video going out. "Request changes" sits underneath as the
+                   softer third option — a denial WITH a reason — so a reviewer
+                   who has something specific to say is not forced to choose
+                   between a bare "no" and saying nothing. */
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-3 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={() => void act("approve")}
+                      disabled={submitting}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {submitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" />
+                      )}
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void act("deny")}
+                      disabled={submitting}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10"
+                    >
+                      <Ban className="h-4 w-4" />
+                      Deny
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFeedback(true);
+                      setActionError(null);
+                    }}
+                    disabled={submitting}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    Deny with feedback
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="review-feedback"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    What needs to change?
+                  </label>
+                  <textarea
+                    id="review-feedback"
+                    value={feedback}
+                    onChange={(e) => setFeedback(e.target.value)}
+                    rows={5}
+                    maxLength={1000}
+                    autoFocus
+                    placeholder="Share what you'd like the creator to adjust…"
+                    className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-200 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-slate-700"
+                  />
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row-reverse">
+                    <button
+                      type="button"
+                      onClick={() => void act("feedback")}
+                      disabled={submitting || feedback.trim().length === 0}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                    >
+                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Send feedback
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFeedback(false)}
+                      disabled={submitting}
+                      className="inline-flex flex-1 items-center justify-center rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+        </div>
+        </div>
+
+        {/* The footer must not promise an action the page is not offering.
+            Since links are minted on video attach, MOST visitors land on a post
+            that is not awaiting a decision — telling them "anyone with this
+            link can respond" while showing no buttons reads as a broken page
+            rather than a finished review. */}
+        <p className="mt-6 text-center text-xs text-slate-400 dark:text-slate-500">
+          {isPending
+            ? "Anyone with this link can respond."
+            : "Anyone with this link can view this video."}{" "}
+          It expires{" "}
+          {new Date(review.expiresAt).toLocaleDateString(undefined, {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })}
+          .
+        </p>
+      </div>
+    </div>
+  );
+}

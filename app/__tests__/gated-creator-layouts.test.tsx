@@ -59,9 +59,20 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/referrals");
   });
 
-  it("/video-feedback page", async () => {
+  it("/video-feedback page is DISABLED (UI cleanup batch 2): it redirects to /posts/create and no longer runs the nav-lock gate", async () => {
     const { default: Page } = await import("@/app/video-feedback/page");
-    await Page();
-    expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/video-feedback");
+    // next/navigation redirect() throws a NEXT_REDIRECT error whose digest
+    // carries the target URL — that IS the redirect happening.
+    let caught: unknown;
+    try {
+      await Page();
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeTruthy();
+    expect(String((caught as { digest?: string })?.digest)).toContain(
+      "/posts/create",
+    );
+    expect(redirectIfCreatorNavLocked).not.toHaveBeenCalled();
   });
 });

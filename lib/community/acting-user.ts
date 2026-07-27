@@ -30,6 +30,23 @@ import { validateImpersonationClaimForSession } from "@/lib/community/impersonat
 export interface ActingUserResult {
   /** The user whose data to serve: impersonated creator, or the session user. */
   actingUserId: string;
+  /**
+   * The LIVE session user (the impersonator when impersonating; otherwise the
+   * same as actingUserId). Callers that must reconcile the DATA's tenant against
+   * the real logged-in user — not the widened acting id — use this. It is the
+   * SESSION user id (owner login → orgId, or the raw team-manager user id).
+   */
+  sessionUserId: string;
+  /**
+   * The ORG the impersonation session is BOUND to (the cookie's/claim's
+   * `leaderId`, i.e. the single brand/community the live session proved it
+   * controls via requireBrandSession). This is the ONLY tenant a "View as"
+   * read may authorize — NOT every org the session user manages. Tenant guards
+   * (lib/community/session-scope.ts) admit a campaign iff its resolved org ===
+   * `scopeOrgId`, so a multi-org leader viewing member M can never reach M's
+   * OTHER-org data. `null` when not impersonating (the guards never run then).
+   */
+  scopeOrgId: string | null;
   /** True when a valid, live impersonation session is in effect. */
   impersonating: boolean;
   /**
@@ -45,6 +62,8 @@ export interface ActingUserResult {
 
 export interface ActingUserError {
   actingUserId: null;
+  sessionUserId: null;
+  scopeOrgId: null;
   impersonating: false;
   leaderId: null;
   error: NextResponse;
@@ -68,6 +87,8 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     if (sessionResult.error || !sessionResult.userId) {
       return {
         actingUserId: null,
+        sessionUserId: null,
+        scopeOrgId: null,
         impersonating: false,
         leaderId: null,
         error:
@@ -95,7 +116,14 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   // No (valid) cookie → act as self. (Cheap exit before any extra DB work — the
   // community-id resolution below only runs when a signed claim is present.)
   if (!claim) {
-    return { actingUserId: userId, impersonating: false, leaderId: null, error: null };
+    return {
+      actingUserId: userId,
+      sessionUserId: userId,
+      scopeOrgId: null,
+      impersonating: false,
+      leaderId: null,
+      error: null,
+    };
   }
 
   // Resolve the org the live session controls (its own org for a BRAND login, or
@@ -111,16 +139,36 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   const orgId = brand.error ? null : brand.brandId;
 
   if (!orgId || claim.leaderId !== orgId) {
-    return { actingUserId: userId, impersonating: false, leaderId: null, error: null };
+    return {
+      actingUserId: userId,
+      sessionUserId: userId,
+      scopeOrgId: null,
+      impersonating: false,
+      leaderId: null,
+      error: null,
+    };
   }
 
   const validClaim = await validateImpersonationClaimForSession(orgId, claim);
   if (!validClaim) {
-    return { actingUserId: userId, impersonating: false, leaderId: null, error: null };
+    return {
+      actingUserId: userId,
+      sessionUserId: userId,
+      scopeOrgId: null,
+      impersonating: false,
+      leaderId: null,
+      error: null,
+    };
   }
 
   return {
     actingUserId: validClaim.creatorId,
+    sessionUserId: userId,
+    // Bind the read to the org the impersonation cookie was minted for (===
+    // orgId, since validateImpersonationClaimForSession required claim.leaderId
+    // === orgId). Tenant guards authorize ONLY this org — never the full set of
+    // brands the session user manages.
+    scopeOrgId: validClaim.leaderId,
     impersonating: true,
     // The org this impersonation is bound to (=== the controlled orgId). Callers
     // reconcile this against the accessed communityId (CJ-7).

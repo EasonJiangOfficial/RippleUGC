@@ -11,6 +11,17 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
@@ -125,12 +136,15 @@ async function fetchReelViews(mediaId: string, accessToken: string): Promise<num
 /**
  * Full sync: fetch all posts, upsert into PlatformPost, fetch views for reels.
  *
- * `force` (default false) bypasses the freeze logic so EVERY post — even
- * old ones — gets fresh view counts. Used by the OAuth reconnect path
- * so that disconnecting + reconnecting an account does what the user
- * expects: a clean resync of every metric. For periodic background
- * refreshes from the Sync & Refresh button, leave `force` off so the
- * freeze (30-day default) throttles API calls.
+ * `options.viewFreezeDays` is the SITE-level window; the effective window is
+ * campaign-over-site (lib/view-freeze.ts) — a campaign's own counting window
+ * wins when set.
+ *
+ * `force` (OAuth reconnect) NO LONGER bypasses the freeze — owner ruling
+ * (stack 2): once a post's counting window ends, its views stop counting,
+ * PERMANENTLY, including through a disconnect + reconnect resync. `force` is
+ * kept in the options type for call-site compatibility; the freeze decision
+ * below deliberately ignores it (this is where the bypass used to live).
  */
 export async function syncInstagramPosts(
   connectedAccountId: string,
@@ -141,8 +155,6 @@ export async function syncInstagramPosts(
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
-  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
-  const force = options.force ?? false;
   console.log(`[IG Sync] Starting for account ${connectedAccountId}`);
   const media = await fetchAllMedia(igUserId, accessToken);
   console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
@@ -152,8 +164,38 @@ export async function syncInstagramPosts(
     console.log(`[IG Sync] Sample media item: id=${item.id}, type=${item.media_type}, view_count=${item.view_count}, keys=${Object.keys(item).join(",")}`);
   }
 
-  // Load the campaign pay rate ONCE (per-account, not per-post) for the snapshot.
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // Load the campaign pay rate ONCE (per-account, not per-post) for the
+  // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
+  // destructured off so the spread below writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const viewFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+  );
+
+  // Mirror each post's IG-hosted thumbnail to durable storage BEFORE the
+  // upsert loop — same bounded-concurrency batch pattern as
+  // lib/popular-creator-sync.ts / lib/inspiration/ingest.ts. `thumbnail_url`/
+  // `media_url` are SIGNED CDN urls that expire within hours; once expired the
+  // stored PlatformPost.mediaUrl renders blank on Top Videos / Latest Posts
+  // grids until a viewer's page load happens to trigger heal-on-serve
+  // (/api/thumbnail). Mirroring here — while the url is still fresh, straight
+  // off the Graph API response — removes that window for good. Idempotent +
+  // best-effort: mirrorThumbnails skips already-durable urls with no network
+  // call, and falls back to the original url on any failure, so a storage
+  // hiccup can never block the sync.
+  const mirroredThumbnails = await mirrorThumbnails(
+    media.map((item) => ({
+      key: `platformpost-instagram-${item.id}`,
+      url: item.thumbnail_url ?? item.media_url ?? null,
+    })),
+  );
+  const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
+    media.map((item, i) => [item.id, mirroredThumbnails[i]]),
+  );
 
   let synced = 0;
   let errors = 0;
@@ -161,12 +203,12 @@ export async function syncInstagramPosts(
   for (const item of media) {
     try {
       const postedAt = new Date(item.timestamp);
-      // Posts older than the freeze window get capped from API refresh
-      // to throttle rate-limit pressure — UNLESS the caller passed
-      // force=true (e.g. OAuth reconnect, where the user expects a
-      // clean resync of every metric).
-      const isFrozen =
-        !force && differenceInDays(new Date(), postedAt) > viewFreezeDays;
+      // Posts older than the counting window are frozen: no view refresh,
+      // display and pay stop counting together. The former `!force &&`
+      // bypass (OAuth reconnect) was REMOVED here (stack 2, owner ruling):
+      // a frozen post stays frozen through reconnect resyncs — the freeze
+      // is a pay-counting boundary, not a rate-limit throttle.
+      const isFrozen = differenceInDays(new Date(), postedAt) > viewFreezeDays;
       const isReel = item.media_type === "VIDEO" || item.media_type === "REELS";
 
       let viewCount = 0;
@@ -189,7 +231,7 @@ export async function syncInstagramPosts(
       const shareCount = 0;
       const savedCount = 0;
 
-      await prisma.platformPost.upsert({
+      const post = await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
             connectedAccountId,
@@ -201,7 +243,9 @@ export async function syncInstagramPosts(
           platformPostId: item.id,
           platform: "INSTAGRAM",
           caption: item.caption ?? null,
-          mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(item.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           permalinkUrl: item.permalink ?? null,
           mediaType: item.media_type,
           viewCount,
@@ -227,7 +271,9 @@ export async function syncInstagramPosts(
         },
         update: {
           caption: item.caption ?? null,
-          mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(item.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           // Refresh ONLY when the API returned one — never null out a stored
           // permalink because a degraded payload omitted the field. This is
           // also the legacy-row backfill: pre-permalink rows heal on their
@@ -235,10 +281,10 @@ export async function syncInstagramPosts(
           ...(item.permalink ? { permalinkUrl: item.permalink } : {}),
           likeCount: item.like_count ?? 0,
           commentCount: item.comments_count ?? 0,
-          // Skip viewCount refresh for frozen posts (rate-limit
-          // throttle). force=true bypasses this — see comment above. The
-          // frozen branch writes NO viewCount, so it must NOT stamp
-          // viewsSyncedAt; the non-frozen branch just fetched views, so it does.
+          // Skip viewCount refresh for frozen posts — the counting window
+          // ended, so the stored count is final (force included; see the
+          // docstring). The frozen branch writes NO viewCount, so it must NOT
+          // stamp viewsSyncedAt; the non-frozen branch just fetched views, so it does.
           ...(isFrozen
             ? { viewsFrozen: true }
             : { viewCount, viewsFrozen: false, viewsSyncedAt: new Date() }),
@@ -246,6 +292,14 @@ export async function syncInstagramPosts(
           // insights-fetch path (planned), not by the cheap listing
           // sync. Don't overwrite existing values with 0 here.
         },
+      });
+      // View-history heartbeat — same operation that just wrote viewCount
+      // (create OR update branch, frozen or not; dedupe collapses a frozen
+      // pass's unchanged value to at most a ~daily heartbeat).
+      await appendViewSnapshot(post.id, {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
       });
       synced++;
     } catch (err) {
@@ -259,9 +313,13 @@ export async function syncInstagramPosts(
 }
 
 /**
- * Refresh view counts for reel/video posts. Respects the freeze (posts
- * older than N days are skipped) unless `force=true` is passed — used
- * by the OAuth reconnect path for a clean resync of every post.
+ * Refresh view counts for reel/video posts. The freeze (posts older than the
+ * campaign-over-site counting window — lib/view-freeze.ts) ALWAYS applies:
+ * the former `force=true` bypass (OAuth reconnect) was removed (stack 2,
+ * owner ruling — a frozen post stays frozen through reconnect resyncs).
+ * `force` now only widens the CANDIDATE set to already-frozen rows so they
+ * are re-evaluated against the current window (e.g. a widened campaign
+ * window legitimately un-freezes them); rows beyond the window stay frozen.
  */
 export async function refreshInstagramViews(
   connectedAccountId: string,
@@ -271,7 +329,10 @@ export async function refreshInstagramViews(
     force?: boolean;
   } = {},
 ): Promise<number> {
-  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
+  const viewFreezeDays = await resolveViewFreezeDaysForAccount(
+    connectedAccountId,
+    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+  );
   const force = options.force ?? false;
 
   const posts = await prisma.platformPost.findMany({
@@ -288,8 +349,9 @@ export async function refreshInstagramViews(
   let updated = 0;
 
   for (const post of posts) {
-    // Skip refreshing posts older than the freeze window unless forced.
-    if (!force && differenceInDays(new Date(), post.postedAt) > viewFreezeDays) {
+    // Posts older than the counting window freeze — force included (the
+    // former `!force &&` bypass was removed; stack 2 owner ruling).
+    if (differenceInDays(new Date(), post.postedAt) > viewFreezeDays) {
       await prisma.platformPost.update({
         where: { id: post.id },
         data: { viewsFrozen: true },
@@ -303,6 +365,7 @@ export async function refreshInstagramViews(
         where: { id: post.id },
         data: { viewCount: views, viewsFrozen: false },
       });
+      await appendViewSnapshot(post.id, { views });
       updated++;
     }
   }

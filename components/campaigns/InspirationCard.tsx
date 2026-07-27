@@ -19,7 +19,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { AddToPlannerSlideout } from "@/components/inspiration/AddToPlannerSlideout";
-import type { TrendingItem } from "@/components/inspiration/TrendingNowSection";
+import type { TrendingItem } from "@/components/inspiration/trending-item";
 import { useToast } from "@/lib/toast-context";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
@@ -77,6 +77,13 @@ export function InspirationCard({
     cachedTranscript ?? null,
   );
   const [transcribing, setTranscribing] = useState(false);
+  // True only for the shared daily ASR budget denial (429
+  // code: "asr_budget_exhausted") — NEVER for a genuine transcription
+  // failure. A budget denial is not the video's fault and a re-click can't
+  // help until the daily counter resets, so — same reasoning as
+  // InlineVideoPlayer's isPermanentlyUnsupported — the button must stop
+  // inviting a retry that is guaranteed to fail identically.
+  const [budgetExhausted, setBudgetExhausted] = useState(false);
   const [copied, setCopied] = useState(false);
   // Separate from the transcript `copied` flag — this is the "copy IG/TikTok
   // source link" affordance so the user doesn't have to open the thumbnail,
@@ -113,6 +120,19 @@ export function InspirationCard({
       const data = await res.json();
 
       if (!res.ok) {
+        // The shared daily ASR budget being spent is NOT a transcription
+        // failure — it's a quota, honest about being retryable tomorrow, and
+        // must never be framed as "Failed to get transcript" (that told a
+        // capacity-limited user their video was broken, prompting a pointless
+        // retry that reports a bug that isn't one). Distinguish on the
+        // route's `code` discriminant, never on message text.
+        if (res.status === 429 && data.code === "asr_budget_exhausted") {
+          setBudgetExhausted(true);
+          toast.error(
+            data.error ?? "Transcription is temporarily at capacity. Please try again later.",
+          );
+          return;
+        }
         toast.error(
           `Failed to get transcript: ${data.error ?? "Unknown error"}`,
         );
@@ -166,6 +186,7 @@ export function InspirationCard({
                 thumbnailUrl,
                 postUrl,
                 viewCount,
+                postedAt,
                 velocity: 0,
                 trendScore: 0,
                 direction: "steady",
@@ -255,7 +276,7 @@ export function InspirationCard({
             {detailOpen && (
               <>
                 {/* Backdrop — elevated layer (z-[110]) so this detail slideout
-                    renders ABOVE the Post Planner slideout (z-[101]) when it's
+                    renders ABOVE the Auto Poster slideout (z-[101]) when it's
                     opened from the planner's inspiration section. At the old
                     z-[100] it rendered BEHIND the planner and the user saw
                     nothing on click. */}
@@ -454,13 +475,24 @@ export function InspirationCard({
                   ) : (
                     <button
                       onClick={handleGetTranscript}
-                      disabled={transcribing}
+                      // Budget-exhausted denials must not offer a retry
+                      // that's a guaranteed no-op until the daily counter
+                      // resets — same reasoning as InlineVideoPlayer's
+                      // isPermanentlyUnsupported. The disabled label states
+                      // WHY (visible text, not a title attribute an AT/
+                      // keyboard user on a disabled control can't reach).
+                      disabled={transcribing || budgetExhausted}
                       className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-3 rounded-xl text-sm font-medium transition-colors"
                     >
                       {transcribing ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
                           Transcribing...
+                        </>
+                      ) : budgetExhausted ? (
+                        <>
+                          <FileText className="w-4 h-4" />
+                          At capacity — try again later
                         </>
                       ) : (
                         <>

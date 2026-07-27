@@ -19,6 +19,13 @@ vi.mock("@/lib/prisma", () => ({
     publicCreatorVideo: {
       findMany: findManyVideos,
       upsert: upsertVideo,
+      // Auto-popularity recompute (2026-07-24): refreshPublicCreator now
+      // folds recomputeAutoPopularity's MAX(viewCount) aggregate into its
+      // success write, so a rotation-scraped stray's maxVideoViews stops
+      // going stale. Default to "no videos" — these tests assert scrape
+      // behavior, not the popularity derivation (see
+      // refresh-public-creator-auto-popularity.test.ts for that).
+      aggregate: vi.fn(async () => ({ _max: { viewCount: null } })),
     },
     connectedAccount: {
       findMany: vi.fn(async () => []),
@@ -37,7 +44,6 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
 
-const igWeb = vi.hoisted(() => vi.fn());
 const igRapid = vi.hoisted(() => vi.fn());
 const igGraph = vi.hoisted(() => vi.fn());
 const igCreatorPostsRapid = vi.hoisted(() => vi.fn());
@@ -46,13 +52,18 @@ const igCreatorPostsRapidWithCutoff = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: igGraph,
   scrapeInstagramViaRapidApi: igRapid,
-  scrapeInstagramViaWebApi: igWeb,
   fetchInstagramCreatorPostsViaRapidApi: igCreatorPostsRapid,
   fetchInstagramCreatorPostsViaRapidApiWithCutoff: igCreatorPostsRapidWithCutoff,
 }));
 
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: vi.fn(async () => []),
+}));
+// Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
+// RapidAPI call — stub it out so this suite never reaches for a real network
+// call (its own concern is the incremental-sync cutoff, not profile sync).
+vi.mock("@/lib/scrape/public-creator-profile-sync", () => ({
+  syncPublicCreatorProfile: vi.fn(async () => null),
 }));
 
 
@@ -102,8 +113,6 @@ describe("refreshPublicCreator — incremental-sync threading", () => {
       { platformVideoId: "v-old-a" },
       { platformVideoId: "v-old-b" },
     ]);
-    // Force the chain into the RapidAPI branch.
-    igWeb.mockRejectedValueOnce(new Error("rate limited"));
     igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
       videos: [
         {
@@ -146,7 +155,6 @@ describe("refreshPublicCreator — incremental-sync threading", () => {
       graphApiUnavailable: false,
     });
     findManyVideos.mockResolvedValueOnce([]); // no rows yet
-    igWeb.mockRejectedValueOnce(new Error("no web"));
     igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
       videos: [
         {
@@ -190,8 +198,6 @@ describe("refreshPublicCreator — incremental-sync threading", () => {
       { platformVideoId: "old1" },
       { platformVideoId: "old2" },
     ]);
-    // Web API empty → fall into RapidAPI.
-    igWeb.mockResolvedValueOnce([]);
     igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
       videos: [],
       cutoffApplied: true, // cutoff fired — success, no new content

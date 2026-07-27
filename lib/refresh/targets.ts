@@ -11,12 +11,24 @@ import type {
   Prisma,
   PublicCreator,
 } from "@prisma/client";
+import { canonicalCreatorUsername } from "@/lib/inspiration/creator-identity";
 
+/**
+ * Canonicalize identically to `PublicCreator.username`'s own canonical form
+ * (`lower(btrim(strip-leading-@(raw)))` — see creator-identity.ts) rather
+ * than a bare `.toLowerCase()`. The two MUST share one implementation: a
+ * key that only lowercases (not trims) drifts from a canonicalized username
+ * the instant either side rewrites a trailing-space handle, and
+ * `ensurePublicCreatorTarget` then mints a SECOND `RefreshTarget` for a
+ * creator that already has one — splitting its `CampaignRefreshLink` rows
+ * across two targets. Four production rows carried the pre-fix drifted key
+ * on 2026-07-26 (see scripts/repair-refresh-target-dedupkey-drift.ts).
+ */
 export function publicCreatorDedupKey(
   platform: Platform,
   username: string,
 ): string {
-  return `pc:${platform}:${username.toLowerCase()}`;
+  return `pc:${platform}:${canonicalCreatorUsername(username)}`;
 }
 
 /** Prisma unique-constraint violation (P2002) — structural, no runtime import. */

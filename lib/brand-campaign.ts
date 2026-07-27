@@ -4,19 +4,32 @@ import { createId } from "@paralleldrive/cuid2";
 /**
  * Get or create the brand's single UGC-program Campaign record.
  * Each brand has exactly one ongoing campaign.
+ *
+ * `orderBy` MUST fully order the candidate set (createdAt, then id) — there
+ * is no unique constraint on (userId, brandId) in the schema, and several
+ * settings-page widgets independently GET /api/brand/campaign on mount, each
+ * running this same non-atomic check-then-create. A brand-new account can
+ * therefore end up with more than one row here, sharing (or nearly sharing)
+ * the same createdAt. Without a secondary tiebreaker, ORDER BY ties are not
+ * guaranteed to resolve to the same row on every call — a PATCH could update
+ * one duplicate while the very next GET resolves to the other, silently
+ * "reverting" any field just saved (reported bug: Daily Video Target
+ * reverting to its default after a page refresh). `id` is unique, so adding
+ * it as the secondary sort key makes the resolved row fully deterministic
+ * across calls even when duplicates already exist in production.
  */
 export async function getOrCreateBrandCampaign(brandId: string) {
   // Try existing — prefer the one where this brand is both owner and brand
   const existing = await prisma.campaign.findFirst({
     where: { brandId, userId: brandId },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   if (existing) return existing;
 
   // Fallback: any campaign where brandId matches (brand created but userId differs)
   const brandLinked = await prisma.campaign.findFirst({
     where: { brandId },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   if (brandLinked) return brandLinked;
 
@@ -38,6 +51,20 @@ export async function getOrCreateBrandCampaign(brandId: string) {
       description: "Ongoing UGC creator program",
       color: primaryColor,
       inviteCode: createId().slice(0, 8).toUpperCase(),
+      // Stack 2 owner ruling: NEW brand programs count views for 14 days
+      // (brand-adjustable 1-365 in Payment Structure). Deliberately an
+      // APP-LEVEL default, not a schema default — existing campaigns keep
+      // NULL (= inherit the admin site setting, byte-identical behavior).
+      viewFreezeDays: 14,
+      // Stack 3 owner ruling: NEW brand programs opt into a 14-day
+      // post-close maturity window out of the box (brand-adjustable in
+      // Payment Structure, or switchable back to CYCLE_ONLY). Same
+      // app-level-default-not-schema-default reasoning as viewFreezeDays
+      // above — existing campaigns keep NULL (= inherit the platform
+      // default, which stays CYCLE_ONLY so no existing brand's money
+      // behavior silently changes).
+      cyclePayoutMode: "MATURITY_WINDOW",
+      maturityWindowDays: 14,
     },
   });
 }

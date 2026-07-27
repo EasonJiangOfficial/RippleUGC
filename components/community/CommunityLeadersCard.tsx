@@ -21,7 +21,7 @@ import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { UserCog, UserPlus, Trash2, ChevronDown } from "lucide-react";
+import { UserCog, UserPlus, Trash2, ChevronDown, Eye } from "lucide-react";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
 import { safeJson } from "@/lib/safe-json";
 
@@ -52,6 +52,7 @@ export function CommunityLeadersCard() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
   const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
 
   const isOwner = viewerRole === "OWNER";
   // Owners AND managers may invite staff (the API enforces the same widening);
@@ -158,6 +159,31 @@ export function CommunityLeadersCard() {
       alert("Network error");
     } finally {
       setRemovingId(null);
+    }
+  };
+
+  // Owner-only: start a read-only "Preview as a team-member role" session for
+  // this seat, then navigate so the middleware re-reads the cookie and the
+  // preview banner appears (the server caps the owner's effective teamRole).
+  const handleViewAsRole = async (member: LeaderEntry) => {
+    if (!member.userId) return;
+    setPreviewingId(member.id);
+    try {
+      const res = await fetch("/api/org/preview-role?orgKind=community", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId: member.userId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.redirect) {
+        window.location.assign(data.redirect);
+        return;
+      }
+      alert(data?.error ?? "Could not start preview");
+    } catch {
+      alert("Network error");
+    } finally {
+      setPreviewingId(null);
     }
   };
 
@@ -287,7 +313,7 @@ export function CommunityLeadersCard() {
           {team.map((member) => (
             <div
               key={member.id}
-              className="flex items-center gap-4 rounded-lg surface-secondary p-3"
+              className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg surface-secondary p-3"
             >
               {member.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -363,6 +389,18 @@ export function CommunityLeadersCard() {
                     </select>
                     <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
                   </div>
+
+                  {member.userId && (
+                    <button
+                      onClick={() => handleViewAsRole(member)}
+                      disabled={previewingId === member.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50"
+                      title="Preview what this seat can see (read-only)"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {previewingId === member.id ? "Starting…" : "View as this role"}
+                    </button>
+                  )}
 
                   <button
                     onClick={() => handleRemove(member.id)}

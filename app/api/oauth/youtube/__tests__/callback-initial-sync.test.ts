@@ -14,7 +14,7 @@
  *   - A failing sync inside after() never breaks the connect response.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
@@ -150,8 +150,12 @@ beforeEach(() => {
   mocks.syncYouTubePosts.mockResolvedValue({ synced: 10, errors: 0 });
   mocks.migrateLinksAfterReconnect.mockResolvedValue(undefined);
   mocks.matchQueueAdd.mockResolvedValue(undefined);
+  // Return a NextResponse (not a bare web Response) so it faithfully mirrors
+  // the real popupCloseOrRedirect return type — the handler calls
+  // res.cookies.delete("wizard_return") on both the success and failure paths,
+  // and only NextResponse carries a `.cookies` accessor.
   mocks.popupCloseOrRedirect.mockImplementation(
-    () => new Response("ok", { status: 200 }),
+    () => new NextResponse("ok", { status: 200 }),
   );
 });
 

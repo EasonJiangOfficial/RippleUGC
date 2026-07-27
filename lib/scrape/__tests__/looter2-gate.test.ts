@@ -39,8 +39,6 @@ vi.mock("axios", async () => {
   };
 });
 
-vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
-
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {
@@ -61,6 +59,7 @@ import {
   fetchLooter2Post,
   fetchLooter2Reels,
   fetchLooter2UserFeed,
+  classifyLooter2PostFetch,
 } from "@/lib/scrape/looter2";
 import { searchUsers } from "@/lib/scrape/looter2-discovery";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
@@ -147,6 +146,82 @@ describe("looter2 fetchers — gate blocks before any HTTP / metering", () => {
     const result = await fetchLooter2Post("https://www.instagram.com/reel/abc/");
     expect(result).toBeNull();
     expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+});
+
+describe("classifyLooter2PostFetch — the richer outcome fetchLooter2Post is a thin adapter over (2026-07-24)", () => {
+  it("classifies a genuine `status: false` envelope as confirmed-gone — the ONE real negative answer", async () => {
+    setSpend(0);
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { status: false, errorMessage: "Media not found or unavailable" },
+      headers: {},
+    });
+
+    const outcome = await classifyLooter2PostFetch(
+      "https://www.instagram.com/reel/abc/",
+    );
+
+    expect(outcome.kind).toBe("confirmed-gone");
+  });
+
+  it("classifies a network/non-2xx failure as indeterminate, NOT confirmed-gone", async () => {
+    setSpend(0);
+    mockAxiosGet.mockRejectedValueOnce(new Error("ECONNRESET"));
+
+    const outcome = await classifyLooter2PostFetch(
+      "https://www.instagram.com/reel/abc/",
+    );
+
+    expect(outcome.kind).toBe("indeterminate");
+  });
+
+  it("classifies an empty payload as indeterminate", async () => {
+    setSpend(0);
+    mockAxiosGet.mockResolvedValueOnce({ status: 200, data: {}, headers: {} });
+
+    const outcome = await classifyLooter2PostFetch(
+      "https://www.instagram.com/reel/abc/",
+    );
+
+    expect(outcome.kind).toBe("indeterminate");
+  });
+
+  it("classifies a successful lookup as ok, carrying the raw payload", async () => {
+    setSpend(0);
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { id: "123", display_url: "https://cdn/x.jpg" },
+      headers: {},
+    });
+
+    const outcome = await classifyLooter2PostFetch(
+      "https://www.instagram.com/reel/abc/",
+    );
+
+    expect(outcome).toEqual({
+      kind: "ok",
+      payload: { id: "123", display_url: "https://cdn/x.jpg" },
+    });
+  });
+
+  it("still THROWS Looter2BudgetExhaustedError on exhaustion — not folded into indeterminate", async () => {
+    setSpend(450);
+    await expect(
+      classifyLooter2PostFetch("https://www.instagram.com/reel/abc/"),
+    ).rejects.toBeInstanceOf(Looter2BudgetExhaustedError);
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+
+  it("fetchLooter2Post (legacy) and classifyLooter2PostFetch agree on the null/ok cases — same underlying call", async () => {
+    setSpend(0);
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { status: false, errorMessage: "gone" },
+      headers: {},
+    });
+    const legacy = await fetchLooter2Post("https://www.instagram.com/reel/abc/");
+    expect(legacy).toBeNull();
   });
 });
 

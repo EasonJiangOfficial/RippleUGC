@@ -25,18 +25,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Scrape helpers — mocked at the module boundary ────────────────────────
-// `igScrapeMock` is the RapidAPI strategy; `igWebScrapeMock` is the free
-// web-API fallback the sync path now tries when RapidAPI fails/returns empty
-// (mirrors the resilient chain in refresh-public-creator.ts). Most IG tests
-// here set RAPIDAPI_KEY and resolve igScrapeMock, so the web fallback never
-// fires unless explicitly exercised.
+// `igScrapeMock` is the RapidAPI (Looter2) strategy — the sole IG scrape
+// strategy for the sync path. It previously had a free-web-API fallback for
+// when RapidAPI failed/returned empty (mirroring refresh-public-creator.ts's
+// own former fallback chain); that fallback depended on the IPRoyal
+// residential proxy and was removed along with it — see
+// lib/popular-creator-sync.ts's scrapeInstagramForSync doc comment.
 const igScrapeMock = vi.hoisted(() => vi.fn());
-const igWebScrapeMock = vi.hoisted(() => vi.fn());
 const tiktokScrapeMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
-  scrapeInstagramViaWebApi: (...args: unknown[]) => igWebScrapeMock(...args),
 }));
 
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
@@ -55,6 +54,11 @@ const prismaMock = vi.hoisted(() => ({
     findMany: vi.fn(),
     upsert: vi.fn(),
     updateMany: vi.fn(),
+    // recomputeAutoPopularity's MAX(viewCount) aggregate, run after every
+    // successful sync. Default 0 — tests that care about the view-threshold
+    // auto-promotion override this per-case (see popular-creator-sync
+    // promotion tests).
+    aggregate: vi.fn(),
   },
   scheduledPost: {
     findMany: vi.fn(),
@@ -188,6 +192,9 @@ beforeEach(() => {
   // stale / nothing referenced" so they're inert unless a test drives them.
   prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+    _max: { viewCount: 0 },
+  });
   prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   // Default `findMany` → [] so calls a test didn't explicitly queue (e.g. the
   // age-out's stale-row lookup, which runs AFTER the new-vs-existing classifier
@@ -201,11 +208,15 @@ beforeEach(() => {
   // here alongside the other persistent mocks.
   mirrorThumbnailsMock.mockImplementation(
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
-      items.map(({ key, url }) =>
-        !url || realIsDurable(url)
-          ? url
-          : `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
-      ),
+      items.map(({ key, url }) => {
+        if (!url) return { url: null, durable: false, reason: "no-url" as const };
+        // Already durable → returned unchanged, no "download".
+        if (realIsDurable(url)) return { url, durable: true };
+        return {
+          url: `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+          durable: true,
+        };
+      }),
   );
   // Default to a present RapidAPI key so the IG sync path runs its primary
   // RapidAPI strategy (igScrapeMock). Tests exercising the missing-key WARN /
@@ -319,28 +330,27 @@ describe("syncCreator", () => {
     expect(prismaMock.publicCreatorVideo.upsert).toHaveBeenCalledTimes(1);
   });
 
-  it("records scrapeError and returns error without throwing when BOTH IG strategies fail", async () => {
+  it("records scrapeError and returns error without throwing when RapidAPI fails (no fallback strategy remains)", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator({ id: "c1" }));
-    // RapidAPI throws, then the web-API fallback also throws — a genuine hard
-    // failure must surface scrapeError (never a silent 0).
+    // RapidAPI throws — a genuine hard failure must surface scrapeError
+    // (never a silent 0). There is no second strategy to fall back to.
     igScrapeMock.mockRejectedValueOnce(new Error("rapid-api 429"));
-    igWebScrapeMock.mockRejectedValueOnce(new Error("web-api 403"));
 
     const result = await syncCreator("c1");
-    expect(result.error).toMatch(/All Instagram methods failed/);
     expect(result.error).toMatch(/rapid-api 429/);
-    expect(result.error).toMatch(/web-api 403/);
     expect(result.newVideoCount).toBe(0);
     expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          scrapeError: expect.stringMatching(/All Instagram methods failed/),
+          scrapeError: expect.stringMatching(/rapid-api 429/),
           lastScrapedAt: expect.any(Date),
         }),
       }),
     );
     // No upsert calls — the scrape failed before write.
     expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
+    // Exactly one attempt — no second (web-API) strategy exists anymore.
+    expect(igScrapeMock).toHaveBeenCalledTimes(1);
   });
 
   it("skips a creator that is NEITHER popular NOR campaign-linked, with skipReason=not-popular-or-linked", async () => {
@@ -504,20 +514,18 @@ describe("syncCreator", () => {
   });
 
   it("treats an empty Instagram result as a hard failure (does NOT clear scrapeError)", async () => {
-    // Regression guard: an empty IG result from the resilient chain means
-    // every strategy failed/returned empty — it must write scrapeError, never
-    // mask it as a healthy 0-video creator (the `if (!videos)` lie).
+    // Regression guard: an empty RapidAPI result must write scrapeError,
+    // never mask it as a healthy 0-video creator (the `if (!videos)` lie).
+    // There is no second strategy to fall back to.
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator());
     igScrapeMock.mockResolvedValueOnce([]); // RapidAPI empty
-    igWebScrapeMock.mockResolvedValueOnce([]); // web-API also empty
 
     const result = await syncCreator("c1");
-    expect(result.error).toMatch(/All Instagram methods failed/);
-    expect(result.error).toMatch(/returned 0 videos/);
+    expect(result.error).toMatch(/RapidAPI: returned 0 videos/);
     expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          scrapeError: expect.stringMatching(/All Instagram methods failed/),
+          scrapeError: expect.stringMatching(/RapidAPI: returned 0 videos/),
           lastScrapedAt: expect.any(Date),
         }),
       }),
@@ -530,24 +538,20 @@ describe("syncCreator", () => {
     );
   });
 
-  it("falls back to the web API when RapidAPI throws (sync resilience)", async () => {
+  it("does NOT fall back when RapidAPI throws — a single provider failure is a hard failure (proxy'd fallback removed)", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator());
     igScrapeMock.mockRejectedValueOnce(new Error("rapid-api 429"));
-    igWebScrapeMock.mockResolvedValueOnce([video("v1")]);
-    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
 
     const result = await syncCreator("c1");
-    expect(igScrapeMock).toHaveBeenCalled();
-    expect(igWebScrapeMock).toHaveBeenCalledWith("alice", 20);
-    expect(result.error).toBeUndefined();
-    expect(result.newVideoCount).toBe(1);
+    expect(igScrapeMock).toHaveBeenCalledTimes(1);
+    expect(result.error).toMatch(/rapid-api 429/);
+    expect(result.newVideoCount).toBe(0);
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
   });
 
-  it("emits the no-RAPIDAPI_KEY WARN and uses the web API directly when the key is unset", async () => {
+  it("emits the no-RAPIDAPI_KEY WARN and fails immediately when the key is unset (no fallback strategy remains)", async () => {
     delete process.env.RAPIDAPI_KEY;
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator());
-    igWebScrapeMock.mockResolvedValueOnce([video("v1")]);
-    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await syncCreator("c1");
@@ -564,9 +568,8 @@ describe("syncCreator", () => {
     );
     expect(matched).toBe(true);
     expect(igScrapeMock).not.toHaveBeenCalled();
-    expect(igWebScrapeMock).toHaveBeenCalledWith("alice", 20);
-    expect(result.error).toBeUndefined();
-    expect(result.newVideoCount).toBe(1);
+    expect(result.error).toMatch(/no RAPIDAPI_KEY configured/);
+    expect(result.newVideoCount).toBe(0);
   });
 });
 
@@ -1073,7 +1076,11 @@ describe("syncCreator thumbnail mirroring", () => {
     // ORIGINAL url rather than throwing, so the sync must never abort.
     mirrorThumbnailsMock.mockImplementation(
       async (items: ReadonlyArray<{ url: string | null }>) =>
-        items.map((it) => it.url),
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
     );
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", platform: "INSTAGRAM" }),

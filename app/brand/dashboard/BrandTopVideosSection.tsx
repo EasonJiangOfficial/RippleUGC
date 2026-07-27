@@ -9,15 +9,31 @@
  * half-width column. The community dashboard keeps its static thumbnail grid
  * inside ContentSection; this card is brand-only.
  *
- * Behavior is unchanged from the in-band original: Day/Week/Month/All/Custom
- * range tabs, custom date picker, "Show more" cursor pagination, monotonic
- * request-id guards, seed reconciliation on parent refetch. ADDED (owner:
- * "allow sort by views and also by time period"): a "Views ↓ / Newest ↓" sort
- * toggle — `recent` re-orders the SAME de-duped list by postedAt desc
- * server-side; `views` keeps the original ranking byte-identical.
+ * Behavior: Day/Week/Month/All/Custom range tabs, custom date picker,
+ * monotonic request-id guards, seed reconciliation on parent refetch. ADDED
+ * (owner: "allow sort by views and also by time period"): a "Views ↓ /
+ * Newest ↓" sort toggle — `recent` re-orders the SAME de-duped list by
+ * postedAt desc server-side; `views` keeps the original ranking
+ * byte-identical.
+ *
+ * PAGINATION (owner 2026-07-21): the footer is PAGE-BASED — Prev/Next with a
+ * "1–5 of N" indicator over the same server offset/nextOffset cursor — the
+ * old "Show more" append-expand is gone (generic UX correction, all three
+ * dashboards).
+ *
+ * CONTROLLED RANGE (owner 2026-07-21, creator dashboard): `controlledRange`
+ * hands the range window to the PARENT — the card hides its own range tabs +
+ * custom picker and refetches whenever the prop window changes (the creator
+ * /dashboard page-level 1d/1w/2w/1m/All/Custom selector drives it). The
+ * brand/community dashboards omit the prop and keep their card-level tabs
+ * exactly as before. The sort toggle stays card-owned in both modes.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Film, ImageOff, Loader2 } from "lucide-react";
+import {
+  CustomRangePicker,
+  SegmentedTabs,
+} from "@/components/dashboard/RangeControls";
 import {
   getPlatformProfileUrl,
   getPlatformVideoUrl,
@@ -46,9 +62,9 @@ import {
 
 /**
  * Fetch one page of top videos for the brand Top-Videos controls. The PARENT owns
- * the network call (it knows the brand endpoint); ContentSection only drives the
- * range tabs / custom picker / Show-more and renders the returned page. Omitted on
- * the community dashboard → the static (top-N) grid renders, unchanged.
+ * the network call (it knows the brand endpoint); the card only drives the
+ * range tabs / custom picker / Prev-Next pager and renders the returned page.
+ * Omitted on the community dashboard → the static (top-N) grid renders, unchanged.
  */
 export type FetchTopVideos = (args: {
   range: TopVideosRange;
@@ -74,32 +90,20 @@ interface RangeTabsProps {
   disabled?: boolean;
 }
 
-/** Segmented Day/Week/Month/All/Custom control, styled like {@link WindowToggle}. */
+/**
+ * Segmented Day/Week/Month/All/Custom control — the shared
+ * {@link SegmentedTabs} (extracted from this file's original markup, DOM
+ * unchanged) under this card's aria-label.
+ */
 function RangeTabs({ value, onChange, disabled }: RangeTabsProps) {
   return (
-    <div
-      role="group"
-      aria-label="Top videos range"
-      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
-        disabled ? "pointer-events-none opacity-60" : ""
-      }`}
-    >
-      {RANGE_TABS.map((t) => (
-        <button
-          key={t.value}
-          type="button"
-          aria-pressed={value === t.value}
-          onClick={() => onChange(t.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-            value === t.value
-              ? "bg-[var(--surface)] text-themed shadow-sm"
-              : "text-themed-muted hover:text-themed"
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
-    </div>
+    <SegmentedTabs
+      options={RANGE_TABS}
+      value={value}
+      onChange={onChange}
+      ariaLabel="Top videos range"
+      disabled={disabled}
+    />
   );
 }
 
@@ -115,89 +119,48 @@ interface SortTabsProps {
   disabled?: boolean;
 }
 
-/** Segmented "Views ↓ / Newest ↓" control, styled like {@link RangeTabs}. */
+/**
+ * Segmented "Views ↓ / Newest ↓" control — the shared {@link SegmentedTabs}
+ * in its button-disabling variant (the original SortTabs DOM, unchanged).
+ */
 function SortTabs({ value, onChange, disabled }: SortTabsProps) {
   return (
-    <div
-      role="group"
-      aria-label="Top videos sort"
-      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
-        disabled ? "pointer-events-none opacity-60" : ""
-      }`}
-    >
-      {SORT_TABS.map((t) => (
-        <button
-          key={t.value}
-          type="button"
-          aria-pressed={value === t.value}
-          disabled={disabled}
-          onClick={() => onChange(t.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-            value === t.value
-              ? "bg-[var(--surface)] text-themed shadow-sm"
-              : "text-themed-muted hover:text-themed"
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
-    </div>
+    <SegmentedTabs
+      options={SORT_TABS}
+      value={value}
+      onChange={onChange}
+      ariaLabel="Top videos sort"
+      disabled={disabled}
+      disableButtons
+    />
   );
 }
 
-interface CustomRangePickerProps {
-  start: string;
-  end: string;
-  onStart: (v: string) => void;
-  onEnd: (v: string) => void;
-  disabled?: boolean;
-}
-
-/** Native start–end date inputs shown only when the `custom` tab is active. */
-function CustomRangePicker({
-  start,
-  end,
-  onStart,
-  onEnd,
-  disabled,
-}: CustomRangePickerProps) {
-  const inputCls =
-    "rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60";
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
-        <span>From</span>
-        <input
-          type="date"
-          aria-label="Custom range start"
-          value={start}
-          max={end || undefined}
-          disabled={disabled}
-          onChange={(e) => onStart(e.target.value)}
-          className={inputCls}
-        />
-      </label>
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
-        <span>To</span>
-        <input
-          type="date"
-          aria-label="Custom range end"
-          value={end}
-          min={start || undefined}
-          disabled={disabled}
-          onChange={(e) => onEnd(e.target.value)}
-          className={inputCls}
-        />
-      </label>
-    </div>
-  );
+/**
+ * PARENT-owned range window for the card (creator dashboard). `start`/`end`
+ * are read only when `range === "custom"` and may be YYYY-MM-DD or full ISO
+ * timestamps (the endpoints accept both).
+ */
+export interface ControlledTopVideosRange {
+  range: TopVideosRange;
+  start?: string;
+  end?: string;
 }
 
 export interface BrandTopVideosProps {
-  /** First page baked into the dashboard payload (all-time top-N), shown until a
-   * tab/refetch replaces it — avoids a blank flash on mount. */
+  /** First page baked into the dashboard payload (top-N of the mount-time
+   * range window), shown until a tab/refetch replaces it — avoids a blank
+   * flash on mount. */
   initialVideos: readonly TopVideo[];
   fetchTopVideos: FetchTopVideos;
+  /**
+   * PAGE-CONTROLLED range (creator dashboard): when set, the card hides its
+   * own range tabs + custom picker and follows THIS window instead — a prop
+   * change refetches page 0. The parent contracts that `initialVideos` is
+   * page 0 of the window it passes at mount/seed time. Omitted
+   * (brand/community dashboards) → the card keeps its own tabs, unchanged.
+   */
+  controlledRange?: ControlledTopVideosRange;
   /** Subtitle scope phrase shown before the first total lands. Defaults to the
    *  brand copy; the community dashboard passes "across the community". */
   scopeLabel?: string;
@@ -212,39 +175,63 @@ export interface BrandTopVideosProps {
 }
 
 /**
+ * Client page size — mirrors the server default (`TOP_VIDEOS_DEFAULT_LIMIT`
+ * in lib/community/dashboard/content.ts; that module is server-only —
+ * importing it here would drag prisma into the client bundle). The fetchers
+ * don't send a `limit`, so every server page is exactly this size; "Prev"
+ * steps back by it.
+ */
+const PAGE_SIZE = 5;
+
+/**
  * BRAND Top-Videos card with Day/Week/Month/All/Custom range tabs, a custom
- * date-range picker, and "Show more" pagination. Owns its own state; the parent
- * only supplies the page fetcher. A monotonic request id guards against a slow
- * earlier range resolving after a newer one (rapid tab toggling), and "Show more"
- * appends the next batch via the server `nextOffset` cursor.
+ * date-range picker, and Prev/Next PAGE pagination ("1–5 of N") over the
+ * server offset/nextOffset cursor. Owns its own state; the parent only
+ * supplies the page fetcher (and, on the creator dashboard, the controlled
+ * range window). A monotonic request id guards against a slow earlier page
+ * resolving after a newer one (rapid tab/page toggling).
  */
 export function BrandTopVideos({
   initialVideos,
   fetchTopVideos,
+  controlledRange,
   scopeLabel = "on your campaign",
   thumbnailHealUrl,
 }: BrandTopVideosProps) {
-  const [range, setRange] = useState<TopVideosRange>("all");
+  const [internalRange, setInternalRange] = useState<TopVideosRange>("all");
   const [sort, setSort] = useState<TopVideosSort>("views");
-  const [customStart, setCustomStart] = useState("");
-  const [customEnd, setCustomEnd] = useState("");
+  const [internalStart, setInternalStart] = useState("");
+  const [internalEnd, setInternalEnd] = useState("");
+  // Controlled mode: the PARENT owns the range window (page-level selector);
+  // the internal tab/picker state is bypassed and the controls are hidden.
+  const isRangeControlled = controlledRange !== undefined;
+  const range = isRangeControlled ? controlledRange.range : internalRange;
+  const customStart = isRangeControlled
+    ? controlledRange.start ?? ""
+    : internalStart;
+  const customEnd = isRangeControlled ? controlledRange.end ?? "" : internalEnd;
   const [videos, setVideos] = useState<TopVideo[]>([...initialVideos]);
+  // 0-based offset of the CURRENT page's first row (drives the rank numbers
+  // and the "X–Y of N" indicator; "Prev" targets pageOffset − PAGE_SIZE).
+  const [pageOffset, setPageOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(
-    // The baked-in payload is the all-time first page; assume more may exist so the
-    // first "Show more" probes the server (which returns nextOffset: null if not).
+    // The baked-in payload is the first page; assume more may exist so the
+    // first "Next" probes the server (which returns nextOffset: null if not).
     initialVideos.length > 0 ? initialVideos.length : null,
   );
   const [total, setTotal] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   // INITIAL-load error (range switch / mount / retry) → replaces the whole card
-  // with an error + Retry. An APPEND ("Show more") failure must NOT wipe the
-  // already-loaded grid, so it surfaces in `appendError` instead — an inline
-  // message + retry near the Show-more button, leaving the videos visible.
+  // with an error + Retry. A PAGE-NAVIGATION (Prev/Next) failure must NOT wipe
+  // the page already on screen, so it surfaces in `pageError` instead — an
+  // inline message + retry near the pager, leaving the rows visible.
   const [error, setError] = useState("");
-  const [appendError, setAppendError] = useState("");
-  // `all` first page comes from the payload, so skip the redundant mount fetch.
+  const [pageError, setPageError] = useState("");
+  // The seed first page comes from the payload, so skip the redundant mount fetch.
   const isInitialAll = useRef(true);
   const requestIdRef = useRef(0);
+  // Offset of the last attempted Prev/Next navigation — the inline retry target.
+  const navOffsetRef = useRef(0);
   // Identity of the last-applied seed. Lets the reconcile effect below tell a
   // genuine parent refetch (new `initialVideos` reference) apart from an
   // ordinary re-render that re-passes the SAME seed — so a "Show more"-appended
@@ -254,113 +241,137 @@ export function BrandTopVideos({
   const customReady = Boolean(customStart && customEnd);
 
   /**
-   * Load page 0 for the active range (replaces the grid), or append the next
-   * batch (`append: true`, uses the live cursor). Custom needs both dates.
+   * Load ONE page at `offset` (replaces the visible page). Custom needs both
+   * dates.
    *
-   * Error handling is split by intent: an INITIAL load (range switch / retry)
-   * failing sets `error` (full-card error + Retry); an APPEND failing sets
-   * `appendError` (inline message near "Show more") and KEEPS the loaded grid.
+   * Error handling is split by intent: an INITIAL load (range/sort switch /
+   * retry, `nav` unset) failing sets `error` (full-card error + Retry); a
+   * PAGE NAVIGATION (`nav: true`, Prev/Next) failing sets `pageError`
+   * (inline message near the pager) and KEEPS the page on screen.
    */
   const load = useCallback(
-    async (opts: { append: boolean }) => {
+    async (opts: { offset: number; nav?: boolean }) => {
       if (range === "custom" && !customReady) return;
       const reqId = ++requestIdRef.current;
-      const offset = opts.append ? nextOffset ?? 0 : 0;
       setIsLoading(true);
-      // An append retry clears only its own inline error (keeps any full-card
-      // error). A fresh load (range switch / custom / full-card retry) replaces
-      // the grid, so clear BOTH channels — otherwise a stale "Show more" inline
-      // alert lingers under the new range's grid.
-      if (opts.append) {
-        setAppendError("");
+      // A navigation retry clears only its own inline error (keeps any
+      // full-card error). A fresh load (range/sort switch / full-card retry)
+      // replaces the page, so clear BOTH channels — otherwise a stale pager
+      // alert lingers under the new range's rows.
+      if (opts.nav) {
+        navOffsetRef.current = opts.offset;
+        setPageError("");
       } else {
         setError("");
-        setAppendError("");
+        setPageError("");
       }
       try {
         const page = await fetchTopVideos({
           range,
           start: range === "custom" ? customStart : undefined,
           end: range === "custom" ? customEnd : undefined,
-          offset,
+          offset: opts.offset,
           sort,
         });
         if (reqId !== requestIdRef.current) return; // superseded by a newer load
-        setVideos((prev) =>
-          opts.append ? [...prev, ...page.videos] : page.videos,
-        );
+        setVideos(page.videos);
+        setPageOffset(opts.offset);
         setNextOffset(page.nextOffset);
         setTotal(page.total);
       } catch (err: unknown) {
         if (reqId !== requestIdRef.current) return;
         const message =
           err instanceof Error ? err.message : "Failed to load top videos";
-        // Append failure: keep the existing grid, surface inline. Initial
-        // failure: full-card error/retry (no grid to preserve yet).
-        if (opts.append) setAppendError(message);
+        // Navigation failure: keep the visible page, surface inline. Initial
+        // failure: full-card error/retry (no page worth preserving yet).
+        if (opts.nav) setPageError(message);
         else setError(message);
       } finally {
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [range, sort, customReady, customStart, customEnd, nextOffset, fetchTopVideos],
+    [range, sort, customReady, customStart, customEnd, fetchTopVideos],
   );
 
-  // Refetch page 0 whenever the range, the sort, or a complete custom range
-  // changes. The initial `all`+`views` render reuses the baked-in payload, so
-  // it's skipped once (the seed IS page 0 of that default combination).
+  // Refetch page 0 whenever the range (own tabs OR controlled prop), the
+  // sort, or a complete custom range changes. The initial render reuses the
+  // baked-in payload, so it's skipped once — in self-owned mode the seed IS
+  // page 0 of the default `all`+`views` combination; in controlled mode the
+  // PARENT contracts that the seed is page 0 of the window it passed at
+  // mount, whatever that window is (e.g. a URL-restored 1w).
   useEffect(() => {
-    if (range === "all" && sort === "views" && isInitialAll.current) {
+    if (
+      (isRangeControlled || range === "all") &&
+      sort === "views" &&
+      isInitialAll.current
+    ) {
       isInitialAll.current = false;
       return;
     }
     isInitialAll.current = false;
     if (range === "custom" && !customReady) return;
-    void load({ append: false });
+    void load({ offset: 0 });
     // `load` is intentionally omitted — we refetch on range/sort/custom-bounds
     // change, not on every cursor mutation (which `load` closes over).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, sort, customStart, customEnd]);
 
   // Reconcile when the PARENT hands down a NEW seed. The dashboard bakes page 0
-  // of the default (all-time) range into `content.topVideos`; on a refresh or a
+  // of the mount-time range window into `content.topVideos`; on a refresh or a
   // 30d/90d trend-window reload the parent refetches and passes a fresh
   // `initialVideos` reference. Without this, the grid + cursor would stay frozen
   // on the old seed while every other chart updated. Keyed on the seed's
-  // IDENTITY, not its contents — so a same-seed re-render after "Show more" does
-  // NOT clobber the appended page (that only happens on a real new reference).
+  // IDENTITY, not its contents — so a same-seed re-render after a page
+  // navigation does NOT clobber the visible page (that only happens on a real
+  // new reference).
   useEffect(() => {
     // Mount run, or a re-render that re-passed the same seed → nothing to do.
     if (initialVideos === seedRef.current) return;
     seedRef.current = initialVideos;
-    // Discard any in-flight range/append load from the OLD seed: bumping the
+    // Discard any in-flight range/page load from the OLD seed: bumping the
     // request id makes its resolve fail the `reqId === requestIdRef.current`
     // guard in `load`, so it can't overwrite the fresh seed.
     requestIdRef.current++;
-    // The new seed IS page 0 of the default range+sort, so re-arm the mount
-    // guard: resetting `range`/`sort` to "all"/"views" (below) must reuse this
-    // seed, not refetch it.
+    // The new seed IS page 0 of the active window's default sort, so re-arm
+    // the mount guard: resetting `sort` to "views" (and `range` to "all" in
+    // self-owned mode) must reuse this seed, not refetch it. In controlled
+    // mode the range is prop-owned — the parent contracts that a new seed
+    // matches its CURRENT window, so only the card-owned state resets.
     isInitialAll.current = true;
     setVideos([...initialVideos]);
+    setPageOffset(0);
     setNextOffset(initialVideos.length > 0 ? initialVideos.length : null);
     setTotal(null);
     setError("");
-    setAppendError("");
+    setPageError("");
     setIsLoading(false);
-    setRange("all");
+    if (!isRangeControlled) {
+      setInternalRange("all");
+      setInternalStart("");
+      setInternalEnd("");
+    }
     setSort("views");
-    setCustomStart("");
-    setCustomEnd("");
-    // Identity-keyed on `initialVideos` only — the setters are stable.
+    // Identity-keyed on `initialVideos` only — the setters are stable and
+    // `isRangeControlled` is fixed for a mounted card.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialVideos]);
 
-  const showCount = videos.length;
   const sortLabel = sort === "recent" ? "Newest posts" : "Most-viewed posts";
   const subtitle =
     total != null
-      ? `${sortLabel} · showing ${showCount} of ${total}`
+      ? `${sortLabel} · ${total} total`
       : `${sortLabel} ${scopeLabel}`;
+
+  // Pager bounds: "Prev" steps back one fixed-size page; "Next" follows the
+  // server cursor. The indicator is 1-based inclusive ("1–5 of 578").
+  const hasPrev = pageOffset > 0;
+  const hasNext = nextOffset != null;
+  const pagerLabel =
+    videos.length > 0
+      ? `${pageOffset + 1}–${pageOffset + videos.length}${
+          total != null ? ` of ${total}` : ""
+        }`
+      : "";
 
   return (
     <ChartCard
@@ -372,9 +383,17 @@ export function BrandTopVideos({
       delay={0.05}
       action={
         // Range tabs over the sort toggle — the half-width card can't fit
-        // both controls side by side without wrapping awkwardly.
+        // both controls side by side without wrapping awkwardly. In
+        // controlled mode the PAGE owns the range selector, so only the
+        // card-owned sort toggle renders.
         <div className="flex flex-col items-end gap-1.5">
-          <RangeTabs value={range} onChange={setRange} disabled={isLoading} />
+          {!isRangeControlled && (
+            <RangeTabs
+              value={range}
+              onChange={setInternalRange}
+              disabled={isLoading}
+            />
+          )}
           {/* Sort stays disabled while custom is missing a date — the refetch
               effect early-returns then, so a toggle would only flip the label
               while the grid kept the prior range's views ranking. */}
@@ -386,13 +405,13 @@ export function BrandTopVideos({
         </div>
       }
     >
-      {range === "custom" && (
+      {!isRangeControlled && range === "custom" && (
         <div className="mb-4">
           <CustomRangePicker
             start={customStart}
             end={customEnd}
-            onStart={setCustomStart}
-            onEnd={setCustomEnd}
+            onStart={setInternalStart}
+            onEnd={setInternalEnd}
             disabled={isLoading}
           />
           {!customReady && (
@@ -408,7 +427,7 @@ export function BrandTopVideos({
           <p className="text-sm text-themed-muted">{error}</p>
           <button
             type="button"
-            onClick={() => void load({ append: false })}
+            onClick={() => void load({ offset: 0 })}
             className="mt-3 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
           >
             Retry
@@ -432,28 +451,30 @@ export function BrandTopVideos({
         <>
           {/* Ranked rows (owner-requested layout): rank · thumbnail · handle/
               email/platform/age/caption · views+likes. Rank is the position in
-              the cumulative ranked list, so "Show more" pages continue 6, 7… */}
+              the ranked list, so page 2 continues 6, 7… */}
           <ol className="space-y-1">
             {videos.map((v, i) => (
               <TopVideoRankedRow
                 key={v.platformPostId}
                 video={v}
-                rank={i + 1}
+                rank={pageOffset + i + 1}
                 thumbnailHealUrl={thumbnailHealUrl}
               />
             ))}
           </ol>
-          {/* Inline APPEND error — a failed "Show more" keeps the loaded grid
+          {/* Inline PAGE-NAVIGATION error — a failed Prev/Next keeps the page
               above and surfaces here with a retry, instead of wiping the card. */}
-          {appendError && (
+          {pageError && (
             <div
               role="alert"
               className="mt-4 flex flex-wrap items-center justify-center gap-2 text-center"
             >
-              <span className="text-xs text-themed-muted">{appendError}</span>
+              <span className="text-xs text-themed-muted">{pageError}</span>
               <button
                 type="button"
-                onClick={() => void load({ append: true })}
+                onClick={() =>
+                  void load({ offset: navOffsetRef.current, nav: true })
+                }
                 disabled={isLoading}
                 className="rounded-md surface-secondary px-2.5 py-1 text-xs font-medium text-themed hover:bg-[var(--surface-hover)] disabled:opacity-60"
               >
@@ -461,16 +482,42 @@ export function BrandTopVideos({
               </button>
             </div>
           )}
-          {nextOffset != null && (
-            <div className="mt-4 flex justify-center">
+          {/* Prev/Next PAGE pagination over the server cursor (replaces the
+              old "Show more" append-expand): fixed-size pages with a
+              1-based "X–Y of N" indicator. Hidden when everything fits on
+              one page. */}
+          {(hasPrev || hasNext) && (
+            <div className="mt-4 flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => void load({ append: true })}
-                disabled={isLoading}
-                className="inline-flex items-center gap-2 rounded-lg surface-secondary px-4 py-2 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
+                onClick={() =>
+                  void load({
+                    offset: Math.max(0, pageOffset - PAGE_SIZE),
+                    nav: true,
+                  })
+                }
+                disabled={isLoading || !hasPrev}
+                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
               >
-                {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                {isLoading ? "Loading…" : "Show more"}
+                Prev
+              </button>
+              <span
+                aria-label="Top videos page"
+                className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
+              >
+                {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {pagerLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (nextOffset != null)
+                    void load({ offset: nextOffset, nav: true });
+                }}
+                disabled={isLoading || !hasNext}
+                className="rounded-lg surface-secondary px-3 py-1.5 text-xs font-medium text-themed transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-60"
+              >
+                Next
               </button>
             </div>
           )}
@@ -557,7 +604,7 @@ function TopVideoRankedRow({
     : null;
 
   const thumbnail = (
-    <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg surface-secondary">
+    <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-lg surface-secondary">
       <PostThumbnail
         src={video.thumbnailUrl}
         healUrl={thumbnailHealUrl ? thumbnailHealUrl(video.postId) : null}
@@ -573,7 +620,7 @@ function TopVideoRankedRow({
   );
 
   return (
-    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
+    <li className="flex items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--surface-hover)]">
       {/* Rank — plain muted number, like the reference. */}
       <span
         aria-label={`rank ${rank}`}

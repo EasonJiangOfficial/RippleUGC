@@ -525,6 +525,42 @@ export default function AdminSettingsTab({
                   onSetSettingsForm({ ...settingsForm, viewFreezeDays: v })
                 }
               />
+              {/* Pay stack 3 (cycle payout maturity window) — owner ruling:
+                  "the brand can also turn this off so the tracking window is
+                  only in the cycle... or set a maturity window ... 14 days or
+                  however many days after the cycle closes, the creator can
+                  still earn money on that post". This is the PLATFORM
+                  default a campaign inherits absent its own override
+                  (lib/pay-cycle-maturity.ts's resolveCyclePayoutMode /
+                  resolveMaturityWindowDays); brands can override per-campaign
+                  on the payments page. */}
+              <div className="mt-4 border-t border-themed pt-4">
+                <AdminToggle
+                  checked={settingsForm.cyclePayoutMode === "MATURITY_WINDOW"}
+                  onChange={(next) =>
+                    onSetSettingsForm({
+                      ...settingsForm,
+                      cyclePayoutMode: next ? "MATURITY_WINDOW" : "CYCLE_ONLY",
+                    })
+                  }
+                  label="Cycle payout maturity window (default)"
+                  description="When on, a post keeps earning bonuses/CPM for a window after its pay cycle closes. When off, earnings stop the moment the cycle closes."
+                />
+                {settingsForm.cyclePayoutMode === "MATURITY_WINDOW" && (
+                  <div className="mt-3 max-w-xs">
+                    <SettingField
+                      label="Maturity window (days after close)"
+                      value={settingsForm.maturityWindowDays}
+                      onChange={(v) =>
+                        onSetSettingsForm({
+                          ...settingsForm,
+                          maturityWindowDays: v,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
             </SettingsGroup>
 
             <SettingsGroup
@@ -546,16 +582,29 @@ export default function AdminSettingsTab({
                 description="Runs once a day at the hour below"
               />
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <SettingField
-                  label="Max creators per run"
-                  value={settingsForm.inspirationMaxScrapePerRun}
-                  onChange={(v) =>
-                    onSetSettingsForm({
-                      ...settingsForm,
-                      inspirationMaxScrapePerRun: v,
-                    })
-                  }
-                />
+                <div>
+                  <SettingField
+                    label="Max creators per run"
+                    value={settingsForm.inspirationMaxScrapePerRun}
+                    onChange={(v) =>
+                      onSetSettingsForm({
+                        ...settingsForm,
+                        inspirationMaxScrapePerRun: v,
+                      })
+                    }
+                  />
+                  {/* Per-run cap, not a rotation-wide total — every tick can
+                      only cover this many oldest-scraped stray creators. If
+                      the stray-creator pool exceeds this number, EVERY tick
+                      saturates it and fires a daily
+                      INSPIRATION_ROTATION_SATURATED alert. Raise this above
+                      the current stray count to clear a persistent warning. */}
+                  <p className="mt-1 text-xs text-themed-dim">
+                    Per run, not total. Raise above your stray-creator count
+                    if you see recurring &quot;rotation saturated&quot;
+                    alerts.
+                  </p>
+                </div>
               </div>
             </SettingsGroup>
 
@@ -701,28 +750,110 @@ export default function AdminSettingsTab({
               icon={Banknote}
               iconBg="bg-sky-500/10"
               iconColor="text-sky-600 dark:text-sky-400"
-              title="Wise automatic payouts"
-              hint="Master switch for the Wise batch-payout lane (brands whose payout rail is Wise)"
+              title="Wise payouts (launch gate)"
+              hint="Automatic-batch switch, global emergency stop, and the per-brand launch allowlist"
               className="lg:col-span-2"
             >
               <AdminToggle
-                checked={settingsForm.wisePayoutsEnabled}
+                checked={settingsForm.wiseAutoBatchEnabled}
                 onChange={(next) =>
                   onSetSettingsForm({
                     ...settingsForm,
-                    wisePayoutsEnabled: next,
+                    wiseAutoBatchEnabled: next,
                   })
                 }
                 label="Automatic Wise batch payouts"
                 description={
-                  settingsForm.wisePayoutsEnabled
+                  settingsForm.wiseAutoBatchEnabled
                     ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
                     : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                Turning this off stops NEW batch sends — it does not cancel Wise
-                transfers already sent to Wise for an in-flight batch.
+                Gates the AUTOMATIC lane only. Turning it off stops NEW batch
+                sends — it does not cancel Wise transfers already sent for an
+                in-flight batch, nor does it stop a manual Pay Now (that is the
+                emergency stop below).
+              </p>
+
+              <div className="mt-4">
+                <AdminToggle
+                  checked={settingsForm.wiseAllSendsEnabled}
+                  onChange={(next) =>
+                    onSetSettingsForm({
+                      ...settingsForm,
+                      wiseAllSendsEnabled: next,
+                    })
+                  }
+                  label="Allow Wise sends (emergency stop)"
+                  description={
+                    settingsForm.wiseAllSendsEnabled
+                      ? "ON — Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
+                      : "OFF — EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
+                  }
+                />
+                <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                  Global kill switch for ALL Wise money movement. Distinct from
+                  the automatic-batch switch above — this also stops manual Pay
+                  Now. Seeded OFF (fail-closed): no Wise money moves until you
+                  turn it on.
+                </p>
+              </div>
+
+              <div className="mt-4">
+                <SettingTextField
+                  label="Optional: restrict Wise to specific brand IDs (leave empty to allow all brands)"
+                  value={(settingsForm.payoutLaunchAllowlist ?? []).join(", ")}
+                  onChange={(v) =>
+                    onSetSettingsForm({
+                      ...settingsForm,
+                      payoutLaunchAllowlist: v
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter((s) => s.length > 0),
+                    })
+                  }
+                  placeholder="brand_abc123, brand_def456"
+                />
+                <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                  Leave EMPTY to allow ALL brands to use Wise — the two switches
+                  above are the only gate. Add brand ids ONLY to run a restricted
+                  canary: Wise is then limited to the listed brands and every other
+                  brand is blocked. Ids are trimmed and de-duped on save.
+                </p>
+              </div>
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-indigo-500/10"
+              iconColor="text-indigo-600 dark:text-indigo-400"
+              title="PayPal payouts (emergency stop)"
+              hint="Global kill switch for every brand-credentialed PayPal send"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.paypalAllSendsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    paypalAllSendsEnabled: next,
+                  })
+                }
+                label="Allow PayPal sends (emergency stop)"
+                description={
+                  settingsForm.paypalAllSendsEnabled
+                    ? "ON — PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
+                    : "OFF — EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Global kill switch for brand-credentialed PayPal money movement
+                only — Ripple&apos;s own escrow PayPal sends are stopped
+                separately by the escrow kill switch. Unlike the Wise switch
+                above, this one is seeded ON: PayPal payouts are live today, so
+                turning this off is a deliberate brake, not restoring a safe
+                default.
               </p>
             </SettingsGroup>
           </div>

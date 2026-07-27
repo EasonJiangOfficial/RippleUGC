@@ -18,6 +18,9 @@ import {
   sessionBelongsInCommunity,
   sessionHasBrandAccess,
   sessionHasCommunityAccess,
+  sessionIsOrgManagerOrOwner,
+  sessionManagesBrandOrg,
+  sessionManagesCommunityOrg,
   sessionOwnsBrandOrg,
   sessionOwnsCommunityOrg,
   workspaceDashboard,
@@ -232,6 +235,219 @@ describe("sessionOwnsBrandOrg / sessionOwnsCommunityOrg — /settings ownership 
     expect(sessionOwnsCommunityOrg({ role: "CREATOR" })).toBe(false);
     expect(sessionOwnsBrandOrg(undefined)).toBe(false);
     expect(sessionOwnsCommunityOrg(undefined)).toBe(false);
+  });
+});
+
+describe("sessionManagesBrandOrg / sessionManagesCommunityOrg — /settings MANAGE gate (OWNER|MANAGER)", () => {
+  // The settings org groups gate on who can MANAGE the org via its API surface.
+  // requireOrgSession (lib/brand-auth.ts) grants a session teamRole OWNER|MANAGER
+  // — so a creator holding a MANAGER seat can already drive every org-settings
+  // API but saw no UI. These per-kind helpers admit OWNER OR MANAGER of the
+  // matching org kind; EDITOR / HEAD_EDITOR / VA stay confined; a missing
+  // orgType claim grants nothing (fail closed).
+  const ownerBrand = { role: "OWNER", orgType: "BRAND" };
+  const managerBrand = { role: "MANAGER", orgType: "BRAND" };
+  const ownerCommunity = { role: "OWNER", orgType: "COMMUNITY" };
+  const managerCommunity = { role: "MANAGER", orgType: "COMMUNITY" };
+  const editorBrand = { role: "EDITOR", orgType: "BRAND" };
+  const headEditorCommunity = { role: "HEAD_EDITOR", orgType: "COMMUNITY" };
+  const vaCommunity = { role: "VA", orgType: "COMMUNITY" };
+  const staleManager = { role: "MANAGER" }; // MANAGER but no orgType claim
+  const staleOwner = { role: "OWNER" }; // OWNER but no orgType claim
+
+  it("role=BRAND is UNCHANGED: brand org → brand only, community org → community only", () => {
+    expect(sessionManagesBrandOrg({ role: "BRAND", orgType: "BRAND" })).toBe(true);
+    expect(sessionManagesCommunityOrg({ role: "BRAND", orgType: "BRAND" })).toBe(
+      false,
+    );
+    expect(
+      sessionManagesCommunityOrg({ role: "BRAND", orgType: "COMMUNITY" }),
+    ).toBe(true);
+    expect(sessionManagesBrandOrg({ role: "BRAND", orgType: "COMMUNITY" })).toBe(
+      false,
+    );
+  });
+
+  it("admits a creator-primary MANAGER seat (case (a): creator assigned to a brand/community)", () => {
+    expect(
+      sessionManagesBrandOrg({ role: "CREATOR", teamMemberships: [managerBrand] }),
+    ).toBe(true);
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [managerCommunity],
+      }),
+    ).toBe(true);
+  });
+
+  it("admits a creator-primary OWNER seat too (OWNER|MANAGER superset of the old owner-only gate)", () => {
+    expect(
+      sessionManagesBrandOrg({ role: "CREATOR", teamMemberships: [ownerBrand] }),
+    ).toBe(true);
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [ownerCommunity],
+      }),
+    ).toBe(true);
+  });
+
+  it("keys on the org kind: a brand MANAGER does not unlock community, and vice-versa", () => {
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [managerBrand],
+      }),
+    ).toBe(false);
+    expect(
+      sessionManagesBrandOrg({
+        role: "CREATOR",
+        teamMemberships: [managerCommunity],
+      }),
+    ).toBe(false);
+  });
+
+  it("DENIES EDITOR / HEAD_EDITOR / VA seats — staff confinement holds", () => {
+    expect(
+      sessionManagesBrandOrg({ role: "CREATOR", teamMemberships: [editorBrand] }),
+    ).toBe(false);
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [headEditorCommunity],
+      }),
+    ).toBe(false);
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [vaCommunity],
+      }),
+    ).toBe(false);
+  });
+
+  it("FAILS CLOSED on a stale (missing-orgType) OWNER or MANAGER claim", () => {
+    expect(
+      sessionManagesBrandOrg({ role: "CREATOR", teamMemberships: [staleManager] }),
+    ).toBe(false);
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [staleManager],
+      }),
+    ).toBe(false);
+    expect(
+      sessionManagesBrandOrg({ role: "CREATOR", teamMemberships: [staleOwner] }),
+    ).toBe(false);
+    expect(
+      sessionManagesCommunityOrg({
+        role: "CREATOR",
+        teamMemberships: [staleOwner],
+      }),
+    ).toBe(false);
+  });
+
+  it("admits BOTH when a creator manages a brand AND a community org (mixed roster)", () => {
+    const user = {
+      role: "CREATOR",
+      teamMemberships: [managerBrand, managerCommunity],
+    };
+    expect(sessionManagesBrandOrg(user)).toBe(true);
+    expect(sessionManagesCommunityOrg(user)).toBe(true);
+  });
+
+  it("is CASE-EXACT: lower-case 'manager' does not qualify", () => {
+    expect(
+      sessionManagesBrandOrg({
+        role: "CREATOR",
+        teamMemberships: [{ role: "manager", orgType: "BRAND" }],
+      }),
+    ).toBe(false);
+  });
+
+  it("denies plain creators (no memberships) and undefined", () => {
+    expect(
+      sessionManagesBrandOrg({ role: "CREATOR", teamMemberships: [] }),
+    ).toBe(false);
+    expect(sessionManagesCommunityOrg({ role: "CREATOR" })).toBe(false);
+    expect(sessionManagesBrandOrg(undefined)).toBe(false);
+    expect(sessionManagesCommunityOrg(undefined)).toBe(false);
+  });
+});
+
+describe("sessionIsOrgManagerOrOwner — creator-opt-in role rail (owner directive)", () => {
+  const managerBrand = { orgType: "BRAND", role: "MANAGER" };
+  const ownerBrand = { orgType: "BRAND", role: "OWNER" };
+  const managerCommunity = { orgType: "COMMUNITY", role: "MANAGER" };
+  const editorBrand = { orgType: "BRAND", role: "EDITOR" };
+  const vaBrand = { orgType: "BRAND", role: "VA" };
+  const headEditorBrand = { orgType: "BRAND", role: "HEAD_EDITOR" };
+
+  it("true for the org owner (role BRAND), both org types, no memberships", () => {
+    expect(sessionIsOrgManagerOrOwner({ role: "BRAND", orgType: "BRAND" })).toBe(true);
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "BRAND", orgType: "COMMUNITY" }),
+    ).toBe(true);
+  });
+
+  it("true for a MANAGER or OWNER team seat (brand OR community org)", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [managerBrand] }),
+    ).toBe(true);
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [ownerBrand] }),
+    ).toBe(true);
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [managerCommunity],
+      }),
+    ).toBe(true);
+  });
+
+  it("true when ANY membership is a manager/owner (mixed roster)", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [vaBrand, managerBrand],
+      }),
+    ).toBe(true);
+  });
+
+  it("FALSE for editor / head-editor / VA seats — the whole point of the gate", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [editorBrand] }),
+    ).toBe(false);
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [headEditorBrand],
+      }),
+    ).toBe(false);
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [vaBrand] }),
+    ).toBe(false);
+  });
+
+  it("FAILS CLOSED on a stale (missing-orgType) MANAGER claim", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [{ role: "MANAGER" }] }),
+    ).toBe(false);
+  });
+
+  it("false for a plain creator (no memberships) and for undefined", () => {
+    expect(sessionIsOrgManagerOrOwner({ role: "CREATOR", teamMemberships: [] })).toBe(
+      false,
+    );
+    expect(sessionIsOrgManagerOrOwner(undefined)).toBe(false);
+  });
+
+  it("is CASE-EXACT: lower-case 'manager' does not qualify", () => {
+    expect(
+      sessionIsOrgManagerOrOwner({
+        role: "CREATOR",
+        teamMemberships: [{ orgType: "BRAND", role: "manager" }],
+      }),
+    ).toBe(false);
   });
 });
 

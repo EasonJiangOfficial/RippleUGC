@@ -3,7 +3,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { requireAdmin } from "@/lib/admin-auth";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { listCampaignTagAssignments } from "@/lib/refresh/tag-queries";
 
@@ -12,7 +14,16 @@ const querySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
+  const { error: adminError } = await requireAdmin();
+  if (adminError) return adminError;
+
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const parsed = querySchema.safeParse({
@@ -27,9 +38,19 @@ export async function GET(req: NextRequest) {
 
   const campaign = await prisma.campaign.findFirst({
     where: { id: parsed.data.campaignId, userId: userId! },
-    select: { id: true },
+    // brandId/userId/masterCampaignId feed the impersonation tenant guard below.
+    select: { id: true, brandId: true, userId: true, masterCampaignId: true },
   });
   if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): tag assignments are the acting user's
+  // private tag labels applied to a campaign's inspiration targets. Under
+  // "View as" only expose them for a campaign OWNED by the bound org
+  // (`scopeOrgId`) — never a campaign M owns under another brand. 404 (this
+  // route's not-owned style). No-op off-impersonation → self-access byte-identical.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 

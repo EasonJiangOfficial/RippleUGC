@@ -28,7 +28,10 @@ import { cn } from "@/lib/utils";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { openOAuthPopup, watchPopupClosed } from "@/lib/oauth-popup";
+import {
+  launchOAuthWithPopupFallback,
+  watchPopupClosed,
+} from "@/lib/oauth-popup";
 import {
   stepListVariants,
   stepItemVariants,
@@ -50,7 +53,7 @@ const PANELS: readonly TourPanel[] = [
   },
   {
     icon: CalendarDays,
-    title: "The post planner",
+    title: "The Auto Poster",
     body: "Your daily posting schedule. The planner builds a slot for each video in your daily limit — attach a video, pick a time, and Ripple posts it to your connected accounts automatically.",
   },
   {
@@ -136,7 +139,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       if (errorReason) {
         setDriveConnecting(false);
         setDriveError(
-          "Drive didn't link — you can connect it anytime from the Post Planner.",
+          "Drive didn't link — you can connect it anytime from the Auto Poster.",
         );
         return;
       }
@@ -149,11 +152,33 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
         onSignal(d.errorReason ?? null);
       }
     };
+    // storage/oauth_signal: the cross-tab, COOP-proof channel. The Drive
+    // callback writes oauth_signal to localStorage; the browser fires `storage`
+    // in OTHER same-origin tabs even when window.opener is severed (COOP) or the
+    // provider forced the OAuth into a NEW tab — the case message + focus both
+    // miss. Mirrors the wiring on /accounts, /campaigns/[id], StepAccounts.
+    const storageHandler = (e: StorageEvent) => {
+      if (e.key !== "oauth_signal" || !e.newValue) return;
+      try {
+        const d = JSON.parse(e.newValue) as {
+          type?: string;
+          platform?: string;
+          errorReason?: string | null;
+        };
+        if (d?.type === "oauth_complete" && d.platform === "google-drive") {
+          onSignal(d.errorReason ?? null);
+        }
+      } catch {
+        // Ignore malformed payloads.
+      }
+    };
     const focusHandler = () => onSignal(null);
     window.addEventListener("message", messageHandler);
+    window.addEventListener("storage", storageHandler);
     window.addEventListener("focus", focusHandler);
     return () => {
       window.removeEventListener("message", messageHandler);
+      window.removeEventListener("storage", storageHandler);
       window.removeEventListener("focus", focusHandler);
     };
   }, [pollDrive]);
@@ -173,7 +198,15 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
     drivePendingRef.current = true;
     setDriveError(null);
     setDriveConnecting(true);
-    const popup = openOAuthPopup(`/api/oauth/google-drive?campaignId=${campaign.id}`);
+    // launchOAuthWithPopupFallback (NOT openOAuthPopup): a BLOCKED desktop popup
+    // (window.open → null) now falls back to a same-tab redirect instead of
+    // leaving "Waiting for Google…" up with nothing navigating. On the redirect
+    // path (mobile or blocked) the page unloads — no popup to watch.
+    const launch = launchOAuthWithPopupFallback(
+      `/api/oauth/google-drive?campaignId=${campaign.id}`,
+    );
+    if (launch.mode === "redirect") return;
+    const popup = launch.window;
     // Detect the user closing/cancelling the popup. The Drive connect had NO
     // spinner cap at all, so a close with no completion signal (the
     // postMessage / focus fallbacks can BOTH miss — window.opener severed by
@@ -253,7 +286,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                   ) : drive !== null && !drive.canConnect ? (
                     <p className="text-sm text-themed-dim">
                       Drive auto-post is a Pro feature — you can link it later from
-                      the Post Planner.
+                      the Auto Poster.
                     </p>
                   ) : (
                     <Button type="button" variant="primary" size="sm" onClick={handleConnectDrive}>

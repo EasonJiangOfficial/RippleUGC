@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -25,12 +27,15 @@ import {
   Unlink,
   ListVideo,
   CalendarDays,
+  Folders,
+  Share2,
+  Users,
+  Lock,
 } from "lucide-react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
-import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import {
   TikTokPostSettings,
@@ -51,10 +56,17 @@ import {
   type InstagramSettings,
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
-import { openOAuthPopup } from "@/lib/oauth-popup";
+import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
+import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
+import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
+import { AccountsContent } from "@/app/accounts/page";
+import { Modal } from "@/components/ui/Modal";
+import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
+import { isNavUnlocked } from "@/lib/creator/onboarding-roadmap-shared";
+import { useSpotlightTarget } from "@/lib/spotlight";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -77,6 +89,9 @@ interface Campaign {
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
+  /** Brand-set required platforms (owner request 2026-07-22). Absent on
+   *  stale/cached payloads → treated as no requirement. */
+  requiredPlatforms?: string[];
   brandId?: string | null;
   brand?: {
     id: string;
@@ -275,13 +290,47 @@ function FolderSearchPicker({
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
-type PlannerTab = "plan" | "calendar";
+type PlannerTab = "plan" | "calendar" | "campaigns" | "accounts";
 
-export default function CreatePostPage() {
+function CreatePostPageInner() {
   const toast = useToast();
 
-  // ─── Tab state ─────────────────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState<PlannerTab>("plan");
+  // ─── Tab state — URL-driven (?tab=plan|calendar|campaigns|accounts) ────────
+  // Deep links like /posts/create?tab=campaigns select the right tab (the old
+  // /campaigns and /tools routes redirect here). Unknown/absent → "plan".
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab: PlannerTab =
+    tabParam === "calendar" || tabParam === "campaigns" || tabParam === "accounts"
+      ? tabParam
+      : "plan";
+  const setActiveTab = useCallback(
+    (next: PlannerTab) => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", next);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  // Onboarding-roadmap gate for the Accounts tab — same rule the old Tools
+  // hub applied to its Accounts tab (isNavUnlocked("/accounts") = campaign
+  // step). Fail-open while the roadmap loads (never flash a false lock).
+  const { roadmap } = useCreatorOnboardingRoadmap();
+  const accountsUnlocked = isNavUnlocked("/accounts", roadmap?.steps ?? []);
+
+  // ─── Modals: staff roster + posting-source (Drive) ─────────────────────────
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [sourceModalOpen, setSourceModalOpen] = useState(false);
+
+  // ─── Spotlight targets — Getting Started checklist CTAs land here and
+  // flash the relevant control (lib/spotlight.ts). ───────────────────────
+  const { ref: connectSourceSpotlightRef } =
+    useSpotlightTarget<HTMLButtonElement>("connect-posting-source");
+  const { ref: campaignTabSpotlightRef } =
+    useSpotlightTarget<HTMLButtonElement>("campaign-tab");
 
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
@@ -399,7 +448,9 @@ export default function CreatePostPage() {
   const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
     (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
   );
-  const dailyTarget = driveCampaign?.dailyVideos ?? 3;
+  // Fallback mirrors the Campaign.dailyVideos column default (1), so an
+  // unloaded/absent campaign displays the real default rather than a stale 3.
+  const dailyTarget = driveCampaign?.dailyVideos ?? 1;
 
   // ─── Fetch drive watch config when campaign changes ────────────────────────
   useEffect(() => {
@@ -625,7 +676,13 @@ export default function CreatePostPage() {
       return;
     }
     oauthPendingRef.current = true;
-    openOAuthPopup(`/api/oauth/google-drive?campaignId=${driveCampaignId}`);
+    // launchOAuthWithPopupFallback (NOT openOAuthPopup): a BLOCKED desktop popup
+    // now falls back to a same-tab redirect instead of doing nothing; mobile
+    // takes the redirect path too. The callback returns via the transport-aware
+    // 302 / postMessage bridge either way.
+    launchOAuthWithPopupFallback(
+      `/api/oauth/google-drive?campaignId=${driveCampaignId}`,
+    );
   };
 
   const handleDisconnect = async () => {
@@ -861,12 +918,26 @@ export default function CreatePostPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-themed">
-            Post Planner
+            Auto Poster
           </h1>
           <p className="mt-2 text-themed-muted">
             Plan your content calendar and schedule videos across platforms.
           </p>
         </div>
+
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-3">
+        {/* Assign Staff — opens the roster of editors (and VAs, when that
+            roster exists) assigned to this creator. Replaces the old inline
+            "Your editors" card (CreatorEditorRoster) that sat on the page. */}
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => setStaffModalOpen(true)}
+        >
+          <Users className="w-4 h-4 mr-1.5" />
+          Assign Staff
+        </Button>
 
         {/* Daily upload counter */}
         {uploadLimit && (() => {
@@ -897,19 +968,49 @@ export default function CreatePostPage() {
             </div>
           );
         })()}
+        </div>
       </div>
 
-      {/* ─── Tab Switcher (sticky) ────────────────────────────────────── */}
-      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
+      {/* Assign Staff modal — the editors roster (read-only; editors/VAs are
+          assigned by brand/community leaders, not picked here). No creator-
+          facing VA roster API exists yet, so the editors roster is the whole
+          list; add a "VAs" section here when one lands. */}
+      <Modal
+        isOpen={staffModalOpen}
+        onClose={() => setStaffModalOpen(false)}
+        title="Assign Staff"
+        size="xl"
+      >
+        <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+          <p className="text-sm text-themed-muted">
+            The editors and VAs working with you. Staff are assigned by your
+            brand or community leaders — if the list is empty, nobody has been
+            assigned to you yet.
+          </p>
+          <CreatorEditorRoster />
+        </div>
+      </Modal>
+
+      {/* Roadmap + to-dos/weekly-goals hub — moved here from the Analytics
+          page (owner directive): the Auto Poster is the creator home, so the
+          onboarding/working surface lives where creators land. The hub is
+          fully self-gating (focus mode, org/creator hide prefs). */}
+      <CreatorWorkspaceHub />
+
+      {/* ─── Tab Switcher (sticky) — Connect posting source shares the row ── */}
+      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 surface-secondary border border-themed rounded-xl p-1 w-fit">
           {([
             { key: "plan" as const, label: "Plan", icon: ListVideo },
             { key: "calendar" as const, label: "Calendar", icon: CalendarDays },
+            { key: "campaigns" as const, label: "Campaigns", icon: Folders },
+            { key: "accounts" as const, label: "Accounts", icon: Share2 },
           ]).map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
             return (
               <button
                 key={key}
+                ref={key === "campaigns" ? campaignTabSpotlightRef : undefined}
                 type="button"
                 onClick={() => setActiveTab(key)}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
@@ -925,31 +1026,79 @@ export default function CreatePostPage() {
             );
           })}
         </div>
+        {activeTab === "plan" && (
+          <Button
+            ref={connectSourceSpotlightRef}
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => setSourceModalOpen(true)}
+          >
+            <HardDrive className="w-4 h-4 mr-1.5" />
+            Connect posting source
+          </Button>
+        )}
       </div>
 
       {activeTab === "calendar" ? (
         <PostCalendar />
+      ) : activeTab === "campaigns" ? (
+        /* ─── Campaigns tab — the full campaigns page content (the old
+           /campaigns route redirects here; /campaigns/join, /campaigns/new
+           and /campaigns/[id] stay separate routes). ─── */
+        <CampaignsPageContent />
+      ) : activeTab === "accounts" ? (
+        /* ─── Accounts tab — the accounts-management surface (formerly on the
+           Tools hub; /tools redirects here). The standalone /accounts route
+           stays untouched — it is the OAuth-callback redirect target. Gated by
+           the same onboarding rule the Tools hub applied. ─── */
+        accountsUnlocked ? (
+          <AccountsContent />
+        ) : (
+          <div className="rounded-2xl surface-card p-8 text-center">
+            <Lock className="mx-auto mb-3 h-8 w-8 text-themed-dim" />
+            <h3 className="text-sm font-semibold text-themed">
+              Connect accounts after your campaign
+            </h3>
+            <p className="mt-2 text-sm text-themed-muted">
+              Set up a campaign first, then link Instagram, TikTok, or YouTube
+              here.
+            </p>
+            <Link
+              href={roadmap?.nextStep?.href ?? "/posts/create?tab=campaigns"}
+              className="mt-4 inline-flex text-sm font-medium text-[var(--color-primary)] hover:opacity-80"
+            >
+              {roadmap?.nextStep?.title ?? "Continue setup"} →
+            </Link>
+          </div>
+        )
       ) : (
         <>
-      {/* ─── Google Drive Auto-Post Section — Pro only ─────────────────── */}
+      {/* Connect posting source lives in the sticky tab row above (owner
+          directive); the Google Drive Auto-Post hero opens in the modal
+          below. */}
+      <Modal
+        isOpen={sourceModalOpen}
+        onClose={() => setSourceModalOpen(false)}
+        size="3xl"
+        title="Google Drive Auto-Post"
+      >
+        <div className="max-h-[70vh] overflow-y-auto pr-1">
+      {/* ─── Google Drive Auto-Post — the modal IS the surface (owner
+          directive): no inner Card chrome, the Modal header owns the
+          title/close; a compact subtitle row replaces the old hero block.
+          Pro only. ─── */}
       <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
-        <Card className="p-5 sm:p-6">
-            {/* Hero header — Drive auto-post is the page's primary flow. */}
-            <div className="flex flex-col items-center text-center mb-6">
-              <div className="w-12 h-12 rounded-2xl bg-blue-600/10 flex items-center justify-center mb-3">
-                <HardDrive className="w-6 h-6 text-blue-500" />
-              </div>
-              <h2 className="text-2xl font-bold text-themed tracking-tight">
-                Google Drive Auto-Post
-              </h2>
-              <p className="mt-1 text-sm text-themed-muted max-w-md">
+        <div>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <p className="text-sm text-themed-muted">
                 Drop videos into a Drive folder and Ripple schedules and posts
                 them for you — hands-free.
               </p>
               <button
                 type="button"
                 onClick={() => setShowInstructions(true)}
-                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all shrink-0"
               >
                 <Info className="w-3.5 h-3.5" />
                 How it works
@@ -1441,17 +1590,18 @@ export default function CreatePostPage() {
                 )}
               </div>
             )}
-          </Card>
+          </div>
       </div>
+        </div>
+      </Modal>
 
-      {/* Planner cluster — manual post planner is always available. */}
+      {/* Planner cluster — manual post planner is always available.
+          (The stats+graph card (PerformanceGraph) and the inline "Your
+          editors" card (CreatorEditorRoster) were removed from the page flow
+          per owner directive — the roster now lives in the Assign Staff
+          modal in the header.) */}
       <>
-      {/* ─── Performance Graph ─────────────────────────────────────────── */}
-      <PerformanceGraph />
-
-      <CreatorEditorRoster />
-
-      {/* ─── Post Planner (Notion-style database table) ─────────────────── */}
+      {/* ─── Auto Poster table (Notion-style database table) ────────────── */}
       <div data-tutorial="post-planner">
         <PostPlannerTable
           refreshKey={plannerKey}
@@ -1509,6 +1659,9 @@ export default function CreatePostPage() {
               // out COMMUNITY programs (metrics-only, not postable) from the
               // "Campaign" picker.
               brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
+              // Required platforms (owner request 2026-07-22) — forces on the
+              // matching destination checkboxes in the slideout.
+              requiredPlatforms: c.requiredPlatforms ?? [],
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}
@@ -1606,14 +1759,14 @@ export default function CreatePostPage() {
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">6</span>
                   <div>
                     <span className="font-medium text-themed">Drop videos in the folder</span>
-                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Post Planner, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
+                    {" -- whenever you add a new video, RippleUGC automatically detects it and downloads it. If the file name matches the caption of a planned post in the Auto Poster, the video fills that post. Otherwise it is scheduled as a new post at the next available time slot, with the file name as the caption"}
                   </div>
                 </li>
                 <li className="flex gap-3">
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">7</span>
                   <div>
                     <span className="font-medium text-themed">Review before posting</span>
-                    {" -- new videos appear as blocks in the Post Planner above. Click any block to edit the caption, hashtags, or schedule time before it goes live"}
+                    {" -- new videos appear as blocks in the Auto Poster above. Click any block to edit the caption, hashtags, or schedule time before it goes live"}
                   </div>
                 </li>
               </ol>
@@ -1644,5 +1797,24 @@ export default function CreatePostPage() {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Default export wraps the page in Suspense: the inner component reads
+ * useSearchParams() for the ?tab deep links, which Next requires under a
+ * Suspense boundary for prerendering (same pattern the old Tools page used).
+ */
+export default function CreatePostPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="relative flex h-[50vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
+        </div>
+      }
+    >
+      <CreatePostPageInner />
+    </Suspense>
   );
 }

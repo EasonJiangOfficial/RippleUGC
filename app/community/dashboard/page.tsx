@@ -11,19 +11,26 @@
  *   → Overview band (shared BrandOverviewSection, variant="community":
  *     Members · Videos · Views · Audience tiles, range-filterable — no Cycle
  *     tab, no Payouts tile; fetches /api/community/overview)
- *   → Trends · Creators · Campaigns · Content (the shared chart sections,
- *     with the month-grid posting calendar + engagement-rate graph +
- *     platform-mix Content band, exactly like the brand side)
+ *   → Trends · Creators · Content (the shared chart sections, with the
+ *     month-grid posting calendar + engagement-rate graph + platform-mix
+ *     Content band, exactly like the brand side)
  *   → Creator-share donuts (who drives the numbers — Top 10 + Others)
  *   → the ONE combined leaderboard (shared CreatorLeaderboard), scoped by the
  *     Overview selector
- *   → Top Videos (interactive: Day/Week/Month/Custom tabs + Show more)
- *   → Latest Posts (newest member posts, cursor-paginated)
+ *   → Top Videos + Latest Posts — two smaller blocks side by side (>=lg),
+ *     mirroring the brand dashboard's Top Videos / Top Creators pairing
+ *     (Top Videos: interactive Day/Week/Month/Custom tabs + Show more;
+ *     Latest Posts: newest member posts, cursor-paginated)
  *
  * REMOVED on owner request: the Brand-breakdown card (inside the Campaigns
  * band — "this doesn't make sense") and the bottom Members table (the unified
  * leaderboard already covers every member; its "View as" action now lives on
  * the leaderboard rows via `onSelect`).
+ *
+ * The Campaigns band itself (community-only "Program performance" / per-
+ * campaign views ranking) was REMOVED ENTIRELY on owner request 2026-07-17
+ * ("there are multiple campaigns that a creator in the community is linked
+ * to. Not just one campaign.") — see charts/DashboardCharts.tsx.
  *
  * Earnings shown here (Trends band, campaign leaderboard) are pre-existing
  * read-only METRICS (leader path only). The 16-visual payload is the
@@ -44,7 +51,6 @@ import type {
   HeroKpis,
   TrendsData,
   CreatorsHealthData,
-  CampaignsData,
   ContentData,
   DashboardWindow,
   TopVideosPage,
@@ -69,7 +75,10 @@ interface DashboardData {
   hero: HeroKpis;
   trends: TrendsData;
   creators: CreatorsHealthData;
-  campaigns: CampaignsData;
+  // No `campaigns` field: the community API omits the bundle entirely (the
+  // per-campaign aggregation never runs for community — see
+  // lib/dashboard/org-dashboard.ts). The shared `DashboardCharts` component's
+  // `campaigns` prop is optional for exactly this reason.
   content: ContentData;
   /** All-time views ranking (money-free), FULL roster; rows carry @handles. */
   leaderboard: CommunityLeaderboardEntry[];
@@ -355,7 +364,6 @@ export default function CommunityDashboardPage() {
       <DashboardCharts
         trends={data.trends}
         creators={data.creators}
-        campaigns={data.campaigns}
         content={data.content}
         window={window}
         onWindowChange={setWindow}
@@ -397,26 +405,45 @@ export default function CommunityDashboardPage() {
           org has no editors. MONEY-FREE (counts + durations only). */}
       <EditorProductivitySection key={`ep-${refreshNonce}`} />
 
-      {/* Top Videos — FULL width, interactive (brand parity): owns its
-          Day/Week/Month/Custom range tabs, views/recent sort + "Show more"
-          pagination via /api/community/top-videos; the payload bakes the
-          all-time first page. */}
-      <BrandTopVideos
-        key={`tv-${refreshNonce}`}
-        initialVideos={data.content.topVideos}
-        fetchTopVideos={fetchTopVideos}
-        scopeLabel="across the community"
-      />
+      {/* Top Videos + Latest Posts — side by side >=lg, stacked on mobile
+          (owner 2026-07-17: "the top post and latest post should be two
+          smaller blocks, just like how it is on the brand side" — mirrors
+          the brand dashboard's Top Videos / Top Creators pairing, the same
+          grid this card's own internal layout (range tabs stacked over sort
+          tabs) is already built to fit at half width). Same data, same
+          fetchers — visual restructure only. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Top Videos — interactive (brand parity): owns its
+            Day/Week/Month/Custom range tabs, views/recent sort + Prev/Next
+            page pagination via /api/community/top-videos; the payload bakes the
+            all-time first page. */}
+        <BrandTopVideos
+          key={`tv-${refreshNonce}`}
+          initialVideos={data.content.topVideos}
+          fetchTopVideos={fetchTopVideos}
+          scopeLabel="across the community"
+          // Self-heal rung for rows served with NO thumbnail URL (legacy
+          // null-mediaUrl syncs). /api/thumbnail's org-scope guard admits the
+          // community leader for any member's post — the same recovery the
+          // brand dashboard wires through its lens route (parity fix).
+          thumbnailHealUrl={(postId) =>
+            `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
+          }
+        />
 
-      {/* Latest Posts — the members' newest posts (postedAt desc), NOT
-          de-duped: IG + TikTok copies are separate rows by design. Shared
-          section pointed at /api/community/latest-posts with its own
-          "View All"/Show-more cursor. */}
-      <LatestPostsSection
-        key={`lp-${refreshNonce}`}
-        fetchLatestPosts={fetchLatestPosts}
-        subtitle="Newest posts across your members · cross-platform copies listed separately"
-      />
+        {/* Latest Posts — the members' newest posts (postedAt desc), NOT
+            de-duped: IG + TikTok copies are separate rows by design. Shared
+            section pointed at /api/community/latest-posts with its own
+            Prev/Next page pager over the server cursor. */}
+        <LatestPostsSection
+          key={`lp-${refreshNonce}`}
+          fetchLatestPosts={fetchLatestPosts}
+          subtitle="Newest posts across your members · cross-platform copies listed separately"
+          thumbnailHealUrl={(postId) =>
+            `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
+          }
+        />
+      </div>
     </div>
   );
 }

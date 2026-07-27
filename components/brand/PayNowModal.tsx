@@ -43,10 +43,18 @@ export interface PayNowPaymentRecord {
   } | null;
 }
 
+/** Which payout rail this modal drives. A PAYMENT posts to the per-Payment
+ * payout routes; a MATURITY_PAYMENT posts to the dedicated maturity-window
+ * payout routes (app/api/brand/maturity-payments/[id]/payout/*). The load flow
+ * (creator payout-info + integrations) is identical for both. */
+export type PayNowKind = "PAYMENT" | "MATURITY_PAYMENT";
+
 interface PayNowModalProps {
   payment: PayNowPaymentRecord | null;
   onClose: () => void;
   onPaid: () => void;
+  /** Defaults to PAYMENT for existing callers. */
+  kind?: PayNowKind;
 }
 
 interface CreatorPayoutInfo {
@@ -83,9 +91,14 @@ type ModalState =
   | { kind: "sending"; method: "PAYPAL" | "WISE" }
   | { kind: "send-error"; method: "PAYPAL" | "WISE"; message: string; payoutInfo: CreatorPayoutInfo }
   | { kind: "success" }
-  // Codex G15: the manual Wise lane returned 202 reconciling:true — sent to Wise but
-  // the funding outcome is not yet confirmed. A distinct, non-"success" outcome.
-  | { kind: "reconciling" };
+  // Codex G15: a payout lane returned 202 reconciling:true — the provider was asked
+  // to move the money but the outcome is not yet confirmed. A distinct,
+  // non-"success" outcome.
+  //
+  // `method` is carried because BOTH rails can now land here and they must not
+  // name each other: Wise via its AMBIGUOUS funding outcome, and PayPal via an
+  // INDETERMINATE/DUPLICATE send outcome (lib/payout/paypal-send-outcome.ts).
+  | { kind: "reconciling"; method: "PAYPAL" | "WISE" };
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -128,7 +141,7 @@ function recipientDetails(info: CreatorPayoutInfo): string {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
+export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayNowModalProps) => {
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
@@ -234,10 +247,12 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
     const payoutInfo = state.kind === "ready" ? state.payoutInfo : state.payoutInfo;
     setState({ kind: "sending", method });
     try {
-      const path =
-        method === "PAYPAL"
-          ? `/api/brand/payments/${payment.id}/payout/paypal`
-          : `/api/brand/payments/${payment.id}/payout/wise`;
+      // Route to the per-Payment or the dedicated maturity-window payout routes.
+      const base =
+        kind === "MATURITY_PAYMENT"
+          ? `/api/brand/maturity-payments/${payment.id}/payout`
+          : `/api/brand/payments/${payment.id}/payout`;
+      const path = method === "PAYPAL" ? `${base}/paypal` : `${base}/wise`;
       const res = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -248,14 +263,17 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
       if (!res.ok) {
         throw new Error(body?.error ?? `Payout failed (${res.status})`);
       }
-      // Codex G15: the manual Wise lane returns 202 { ok:true, status:"SENT",
-      // reconciling:true } for an AMBIGUOUS funding outcome (a network error/timeout
-      // AFTER the transfer was created) — the money MAY be on its way but is not
-      // confirmed. Surface a distinct informational outcome, NOT the plain "sent!"
-      // success. Normal success (no reconciling flag) is unchanged.
+      // Codex G15: a payout lane returns 202 { ok:true, status:"SENT",
+      // reconciling:true } when the money MAY be on its way but is not confirmed —
+      // Wise for an AMBIGUOUS funding outcome (a network error/timeout AFTER the
+      // transfer was created), PayPal for an INDETERMINATE/DUPLICATE send outcome.
+      // Surface a distinct informational outcome, NOT the plain "sent!" success.
+      // Normal success (no reconciling flag) is unchanged.
       if (body?.reconciling === true) {
-        setState({ kind: "reconciling" });
-        toast.info("Sent to Wise — confirming payout");
+        setState({ kind: "reconciling", method });
+        toast.info(
+          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
+        );
         window.setTimeout(() => {
           onPaid();
           onClose();
@@ -301,6 +319,7 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
           <ModalBody
             payment={payment}
             state={state}
+            kind={kind}
             remindLoading={remindLoading}
             onClose={handleClose}
             onSend={handleSend}
@@ -318,6 +337,7 @@ export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
 interface ModalBodyProps {
   payment: PayNowPaymentRecord;
   state: ModalState;
+  kind: PayNowKind;
   remindLoading: boolean;
   onClose: () => void;
   onSend: () => void;
@@ -328,6 +348,7 @@ interface ModalBodyProps {
 function ModalBody({
   payment,
   state,
+  kind,
   remindLoading,
   onClose,
   onSend,
@@ -398,6 +419,7 @@ function ModalBody({
       {state.kind === "ready" && (
         <ReadyBody
           method={state.method}
+          kind={kind}
           payoutInfo={state.payoutInfo}
           amount={payment.amount}
           currency={payment.currency}
@@ -409,6 +431,7 @@ function ModalBody({
       {state.kind === "sending" && (
         <ReadyBody
           method={state.method}
+          kind={kind}
           payoutInfo={null}
           amount={payment.amount}
           currency={payment.currency}
@@ -425,6 +448,7 @@ function ModalBody({
           </div>
           <ReadyBody
             method={state.method}
+            kind={kind}
             payoutInfo={state.payoutInfo}
             amount={payment.amount}
             currency={payment.currency}
@@ -436,7 +460,7 @@ function ModalBody({
         </>
       )}
       {state.kind === "success" && <SuccessBody />}
-      {state.kind === "reconciling" && <ReconcilingBody />}
+      {state.kind === "reconciling" && <ReconcilingBody method={state.method} />}
     </div>
   );
 }
@@ -521,6 +545,29 @@ function NoCreatorInfoBody({
   );
 }
 
+/**
+ * Shown when the creator's chosen rail has no usable provider on the brand side.
+ *
+ * The two rails get DIFFERENT answers, because only one of them has somewhere
+ * to send the brand:
+ *
+ *  - WISE — the Wise connect row exists on `/brand/settings#integrations`, so
+ *    "Connect Wise" is a real, actionable CTA. Unchanged.
+ *  - PAYPAL — there is NO PayPal connect control anywhere in the app. The row
+ *    and its modal were commented out of `PaymentIntegrationsCard` on
+ *    2026-07-22 (owner request: provider not working). The old code offered a
+ *    "Connect PayPal" button here anyway, pointing at that same settings
+ *    anchor — a button whose entire purpose was to reach a control that is not
+ *    on the page it opens. Brands clicked it, found Wise and Stripe, and had no
+ *    way to act. So this branch now states the situation plainly and names the
+ *    only resolution that actually exists (the creator switches rails), instead
+ *    of routing to a dead end.
+ *
+ * Note the PayPal copy is scoped to "this brand can't", NOT "Ripple can't":
+ * escrow-enabled brands are paid out of Ripple's own PayPal account by
+ * `lib/escrow/disburse.ts` with no brand connection involved, so a blanket
+ * "PayPal is unavailable" would be false.
+ */
 function MissingIntegrationBody({
   method,
   onClose,
@@ -528,6 +575,7 @@ function MissingIntegrationBody({
   method: "PAYPAL" | "WISE";
   onClose: () => void;
 }) {
+  const isPaypal = method === "PAYPAL";
   return (
     <div>
       <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
@@ -538,12 +586,24 @@ function MissingIntegrationBody({
           />
           <div>
             <h3 className="text-sm font-medium text-themed">
-              {methodLabel(method)} not connected
+              {isPaypal
+                ? "PayPal payouts aren't available"
+                : "Wise not connected"}
             </h3>
             <p className="mt-1 text-xs text-themed-muted leading-relaxed">
-              This creator is set up to receive payouts via {methodLabel(method)}.
-              Connect {methodLabel(method)} in your brand settings to enable
-              automatic payouts.
+              {isPaypal ? (
+                <>
+                  This creator is set up to receive payouts via PayPal, but
+                  PayPal isn&apos;t available for your account — there&apos;s no
+                  PayPal connection to set up in your settings. Ask them to
+                  switch their payout method to Wise, then pay this one again.
+                </>
+              ) : (
+                <>
+                  This creator is set up to receive payouts via Wise. Connect
+                  Wise in your brand settings to enable automatic payouts.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -552,12 +612,14 @@ function MissingIntegrationBody({
         <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
-        <Link href="/brand/settings#integrations">
-          <Button variant="primary">
-            <Settings className="h-4 w-4 mr-1.5" />
-            Connect {methodLabel(method)}
-          </Button>
-        </Link>
+        {!isPaypal && (
+          <Link href="/brand/settings#integrations">
+            <Button variant="primary">
+              <Settings className="h-4 w-4 mr-1.5" />
+              Connect Wise
+            </Button>
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -565,6 +627,7 @@ function MissingIntegrationBody({
 
 function ReadyBody({
   method,
+  kind,
   payoutInfo,
   amount,
   currency,
@@ -574,6 +637,7 @@ function ReadyBody({
   retryLabel,
 }: {
   method: "PAYPAL" | "WISE";
+  kind: PayNowKind;
   payoutInfo: CreatorPayoutInfo | null;
   amount: number;
   currency: string;
@@ -607,8 +671,9 @@ function ReadyBody({
       </div>
 
       <p className="mb-4 text-xs text-themed-dim leading-relaxed">
-        Funds come from your {methodLabel(method)} account. Ripple never
-        holds funds.
+        {kind === "MATURITY_PAYMENT"
+          ? `Maturity-window top-up for a closed pay cycle, paid via ${methodLabel(method)}. Escrow-backed cycles are funded from Ripple's treasury; otherwise funds come from your ${methodLabel(method)} account.`
+          : `Funds come from your ${methodLabel(method)} account. Ripple never holds funds.`}
       </p>
 
       <div className="flex items-center justify-end gap-2">
@@ -644,10 +709,15 @@ function SuccessBody() {
   );
 }
 
-// Codex G15: the manual Wise lane came back reconciling (202) — sent to Wise but the
-// funding result isn't confirmed yet. Distinct from SuccessBody: amber "confirming",
-// not green "sent!".
-function ReconcilingBody() {
+// Codex G15: a payout lane came back reconciling (202) — the provider was asked to
+// move the money but the result isn't confirmed yet. Distinct from SuccessBody:
+// amber "confirming", not green "sent!".
+//
+// Named by rail rather than hardcoded to Wise: PayPal reaches this state too, via
+// an INDETERMINATE or DUPLICATE send outcome, and telling a brand its PayPal payout
+// was "sent to Wise" would be worse than saying nothing.
+function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
+  const rail = method === "PAYPAL" ? "PayPal" : "Wise";
   return (
     <div className="flex flex-col items-center justify-center py-6">
       <motion.div
@@ -659,10 +729,10 @@ function ReconcilingBody() {
         <Clock className="h-7 w-7" />
       </motion.div>
       <p className="text-sm font-medium text-themed">
-        Sent to Wise — confirming
+        Sent to {rail} — confirming
       </p>
       <p className="mt-1 max-w-xs text-center text-xs text-themed-muted">
-        This payout is being reconciled. We&apos;ll confirm it once Wise reports the
+        This payout is being reconciled. We&apos;ll confirm it once {rail} reports the
         transfer — no need to send it again.
       </p>
     </div>

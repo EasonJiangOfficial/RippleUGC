@@ -17,6 +17,7 @@ const mockPaymentIntegrationFindFirst = vi.fn();
 const mockUsableFunding = vi.fn();
 const mockStripeConnectEnabled = vi.fn();
 const mockWisePayoutsEnabled = vi.fn();
+const mockAssertPayoutLaunchAllowed = vi.fn();
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -34,6 +35,18 @@ vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: (...a: unknown[]) => mockStripeConnectEnabled(...a),
   getWisePayoutsEnabled: (...a: unknown[]) => mockWisePayoutsEnabled(...a),
 }));
+// Launch gate (spec 3.1) — keep the real PayoutLaunchBlockedError for the
+// route's `instanceof` check; drive the throwing gate from the test.
+vi.mock("@/lib/payout/launch-gate", async (importActual) => {
+  const actual = await importActual<
+    typeof import("@/lib/payout/launch-gate")
+  >();
+  return {
+    ...actual,
+    assertPayoutLaunchAllowed: (...a: unknown[]) =>
+      mockAssertPayoutLaunchAllowed(...a),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -47,6 +60,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { PATCH, GET } from "../route";
+import { PayoutLaunchBlockedError } from "@/lib/payout/launch-gate";
 
 function patchReq(body: unknown): NextRequest {
   return new NextRequest("https://app.example.com/api/brand/payout-method", {
@@ -68,6 +82,62 @@ describe("PATCH /api/brand/payout-method", () => {
     mockBlockIfCommunityOrg.mockResolvedValue(null);
     mockPaymentIntegrationFindFirst.mockResolvedValue({ id: "int-1" });
     mockUserUpdate.mockResolvedValue({});
+    // Default: brand is launch-enabled for the requested rail (gate passes).
+    mockAssertPayoutLaunchAllowed.mockResolvedValue(undefined);
+  });
+
+  it("launch gate OFF for WISE → 403 fail-closed, no prerequisite read, no write", async () => {
+    mockAssertPayoutLaunchAllowed.mockRejectedValue(
+      new PayoutLaunchBlockedError("WISE", "NOT_ALLOWLISTED"),
+    );
+
+    const res = await PATCH(patchReq({ method: "WISE" }));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.reason).toBe("NOT_ALLOWLISTED");
+    expect(mockAssertPayoutLaunchAllowed).toHaveBeenCalledWith("brand-1", "WISE");
+    expect(mockPaymentIntegrationFindFirst).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("autoPayout-only PATCH persists brandAutoPayoutEnabled and skips the launch gate + Wise prereq (not a rail selection)", async () => {
+    const res = await PATCH(patchReq({ autoPayout: false }));
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "brand-1" },
+        data: { brandAutoPayoutEnabled: false },
+      }),
+    );
+    expect(mockAssertPayoutLaunchAllowed).not.toHaveBeenCalled();
+  });
+
+  it("method + autoPayout in one PATCH persists both fields", async () => {
+    const res = await PATCH(
+      patchReq({ method: "STRIPE_CONNECT", autoPayout: true }),
+    );
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          brandPayoutMethod: "STRIPE_CONNECT",
+          brandAutoPayoutEnabled: true,
+        },
+      }),
+    );
+  });
+
+  it("maps WISE→WISE and STRIPE_CONNECT→CONNECT when calling the gate", async () => {
+    await PATCH(patchReq({ method: "WISE" }));
+    expect(mockAssertPayoutLaunchAllowed).toHaveBeenCalledWith("brand-1", "WISE");
+
+    mockAssertPayoutLaunchAllowed.mockClear();
+
+    await PATCH(patchReq({ method: "STRIPE_CONNECT" }));
+    expect(mockAssertPayoutLaunchAllowed).toHaveBeenCalledWith(
+      "brand-1",
+      "CONNECT",
+    );
   });
 
   it("creator/no-brand session → 401, no write", async () => {
@@ -209,11 +279,27 @@ describe("GET /api/brand/payout-method", () => {
     expect(res.status).toBe(200);
     expect(json).toEqual({
       method: "WISE",
+      // Per-creator rails: the brand-level auto-payout default rides along.
+      // Missing column on the mocked row → true (back-compat default).
+      autoPayoutEnabled: true,
       hasConnectedWise: true,
       hasActiveConnectFunding: false,
       stripeConnectEnabled: true,
       wisePayoutsEnabled: true,
     });
+  });
+
+  it("carries a persisted brandAutoPayoutEnabled=false through the GET", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      brandPayoutMethod: "STRIPE_CONNECT",
+      brandAutoPayoutEnabled: false,
+    });
+    mockPaymentIntegrationFindFirst.mockResolvedValue(null);
+    mockUsableFunding.mockResolvedValue(true);
+
+    const res = await GET();
+    const json = await res.json();
+    expect(json.autoPayoutEnabled).toBe(false);
   });
 
   it("Codex F1: surfaces a kill switch flipped OFF (fresh read)", async () => {

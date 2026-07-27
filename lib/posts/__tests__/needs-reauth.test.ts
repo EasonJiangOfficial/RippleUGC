@@ -25,6 +25,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
+  reauthActionMessage,
+  reconnectBadgeLabel,
 } from "@/lib/posts/needs-reauth";
 
 beforeEach(() => {
@@ -40,8 +42,8 @@ describe("stampNeedsReauthIfHardFailure", () => {
     ],
     ["Meta permission revoked", "(#200) Permission was revoked for this page"],
     [
-      "Meta confirm-your-identity",
-      "Please confirm your identity to continue",
+      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
     ],
   ];
 
@@ -70,6 +72,38 @@ describe("stampNeedsReauthIfHardFailure", () => {
       "You have reached the daily maximum posting limit for this creator",
     ],
     ["generic/unknown error", "Unknown error"],
+    // Meta's identity checkpoint is a TERMINAL owner action, not a dead
+    // credential. Stamping needsReauthAt here would flip tokenExpired and
+    // enrol the account in the reconnect-nag cron, pushing the creator to
+    // re-run OAuth — which mints a fresh, identically-blocked token and can
+    // never clear the checkpoint. Classified as reconnect-worthy until
+    // 2026-07-26; it is not.
+    [
+      "Meta identity checkpoint (verbatim production string)",
+      "Failed to post to Facebook Confirm your identity before you can publish as this Page",
+    ],
+    [
+      "Meta identity checkpoint (recon paraphrase)",
+      "Please confirm your identity to continue",
+    ],
+    // YouTube resumable-upload (videos.insert) 403s — see
+    // lib/posts/session-invalidated.ts's "DELIBERATELY excluded" comment.
+    // These are the exact THREE forbidden(403) reasons Google's own error
+    // table documents for this method; none is a broken credential. Message
+    // shape mirrors worker/index.ts's `${message} ${apiResponse}` (the axios
+    // error message plus the stringified Google API error body).
+    [
+      "YouTube 403 forbiddenLicenseSetting (invalid license value — our request, not the token)",
+      'Request failed with status code 403 {"error":{"errors":[{"domain":"youtube.video","reason":"forbiddenLicenseSetting","message":"The request attempts to set an invalid license for the video."}],"code":403,"message":"The request attempts to set an invalid license for the video."}}',
+    ],
+    [
+      "YouTube 403 forbiddenPrivacySetting (invalid privacy value — our request, not the token)",
+      'Request failed with status code 403 {"error":{"errors":[{"domain":"youtube.video","reason":"forbiddenPrivacySetting","message":"The request attempts to set an invalid privacy setting for the video."}],"code":403,"message":"The request attempts to set an invalid privacy setting for the video."}}',
+    ],
+    [
+      "YouTube 403 bare forbidden (no Google-documented reason — ambiguous, stays non-reauth by design)",
+      'Request failed with status code 403 {"error":{"errors":[{"domain":"youtube.video","reason":"forbidden","message":"Forbidden"}],"code":403,"message":"Forbidden"}}',
+    ],
   ];
 
   it.each(NON_QUALIFYING_SHAPES)(
@@ -118,5 +152,67 @@ describe("clearNeedsReauth", () => {
     mocks.prisma.connectedAccount.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(clearNeedsReauth("acc-healthy")).resolves.toBeUndefined();
+  });
+});
+
+describe("reconnectBadgeLabel", () => {
+  it('reads "Needs Reconnect" for a POST_FOR_ME account', () => {
+    expect(reconnectBadgeLabel("POST_FOR_ME")).toBe("Needs Reconnect");
+  });
+
+  it.each(["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"])(
+    'reads "Token Expired" for a direct-provider account (%s)',
+    (provider) => {
+      expect(reconnectBadgeLabel(provider)).toBe("Token Expired");
+    },
+  );
+});
+
+describe("reauthActionMessage", () => {
+  it("names the never-granted-Page-permission class for the verbatim Meta production string", () => {
+    const msg = reauthActionMessage(
+      "FACEBOOK",
+      "tradingwifniki",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+    );
+    expect(msg).toMatch(/^Reconnect Facebook/);
+    expect(msg).toMatch(/permission/i);
+    expect(msg).toContain("@tradingwifniki");
+  });
+
+  it("names the TikTok dead-refresh-token class", () => {
+    const msg = reauthActionMessage(
+      "TIKTOK",
+      "spc_T328PgqXW49u",
+      "Refresh token is invalid or expired.",
+    );
+    expect(msg).toMatch(/^Reconnect TikTok/);
+    expect(msg).toContain("@spc_T328PgqXW49u");
+  });
+
+  it("names the generic session-invalidated class for a plain Meta session-invalidated message", () => {
+    const msg = reauthActionMessage(
+      "INSTAGRAM",
+      "reviewer_ig",
+      "Error validating access token: The session has been invalidated",
+    );
+    expect(msg).toMatch(/^Reconnect Instagram/);
+    expect(msg).toMatch(/session/i);
+  });
+
+  it("falls back to a generic-but-actionable reconnect message with no failure text", () => {
+    const msg = reauthActionMessage("YOUTUBE", "studywmariaa", null);
+    expect(msg).toMatch(/^Reconnect YouTube/);
+    expect(msg).toContain("@studywmariaa");
+  });
+
+  it("falls back to the same generic message when the failure text doesn't match any known hard-failure class", () => {
+    const msg = reauthActionMessage(
+      "FACEBOOK",
+      "nik1creates",
+      "HTTP 429 Too Many Requests",
+    );
+    expect(msg).toMatch(/^Reconnect Facebook/);
+    expect(msg).toContain("@nik1creates");
   });
 });

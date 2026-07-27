@@ -19,7 +19,10 @@ import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
-import { startOAuthFlow, watchPopupClosed } from "@/lib/oauth-popup";
+import {
+  launchOAuthWithPopupFallback,
+  watchPopupClosed,
+} from "@/lib/oauth-popup";
 import { parseBoundElsewhere } from "@/lib/oauth-connect-helpers";
 import {
   stepListVariants,
@@ -28,6 +31,11 @@ import {
   StepActions,
 } from "@/components/onboarding/WizardChrome";
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
+import { AlertTriangle } from "lucide-react";
+import {
+  PLATFORM_LABELS,
+  missingRequiredPlatforms,
+} from "@/lib/campaign/required-platforms";
 
 type WizardPlatform = "instagram" | "tiktok";
 
@@ -37,7 +45,7 @@ interface ConnectedAccount {
   readonly username: string;
 }
 
-const POLL_INTERVAL_MS = 3_000;
+const POLL_INTERVAL_MS = 1_500;
 const POLL_MAX_ATTEMPTS = 10;
 const SPINNER_CAP_MS = 90_000;
 
@@ -84,6 +92,14 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   const timersRef = useRef<number[]>([]);
   // Disposer for the popup-closed poller of the in-flight connect (or null).
   const closeWatchRef = useRef<(() => void) | null>(null);
+  // Set true the instant a VERIFIED (payload-bearing postMessage/storage, NOT
+  // the payload-less `focus` fallback) completion signal is received for the
+  // in-flight attempt — see onSignal. Lets runPolling's id-diff `done` check
+  // resolve on a REUSED account id (re-authing an already-linked account)
+  // once we have actual proof this attempt succeeded, instead of grinding
+  // through the full poll budget while the card already reads "Connected"
+  // (the contradictory stuck-spinner bug). Reset per attempt in runConnect.
+  const signalConfirmedRef = useRef(false);
 
   const refreshAccounts = useCallback(async (): Promise<
     readonly ConnectedAccount[]
@@ -134,19 +150,16 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       // campaign's connected accounts only (parseAccounts reads the campaign
       // GET's own connectedAccounts field).
       //
-      // ACCEPTED TRADEOFF (C4, round 2): re-authing/reconnecting the SAME
-      // account that's already on THIS campaign before the snapshot was
-      // taken no longer resolves early — its id is already in snapshotIds,
-      // so `done` never flips true for it, and the spinner runs the full
-      // POLL_MAX_ATTEMPTS budget (10 x 3s = 30s) before falling through in
-      // the `finally` block, instead of clearing the instant PFM re-confirms
-      // it. This is intentional: the alternative (resolve as soon as ANY
-      // same-platform account is present, snapshot or not) is exactly the R4
-      // bug this snapshot fixed. A stale/expired-token re-auth of an
-      // already-linked account is uncommon enough, and self-recovers within
-      // 30s, that trading a longer spinner for correctness here was judged
-      // worth it rather than adding a second signal channel to distinguish
-      // "re-auth of the same row" from "still nothing new".
+      // Re-authing/reconnecting the SAME account already on THIS campaign
+      // would otherwise never resolve early (its id is already in
+      // snapshotIds) — that used to be an accepted tradeoff (the spinner ran
+      // the full POLL_MAX_ATTEMPTS budget while the card already read
+      // "Connected", a contradictory stuck-spinner state). Fixed via
+      // signalConfirmedRef below: once a VERIFIED completion signal proves
+      // THIS attempt genuinely succeeded, the id-diff relaxes to accept the
+      // reused id too — without reopening the R4 bug (resolving on click,
+      // before any signal ever arrives), since signalConfirmedRef only ever
+      // flips true in response to a real signal.
       const baseline = await refreshAccounts();
       const snapshotIds = new Set(baseline.map((a) => a.id));
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
@@ -190,7 +203,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           ? next.some(
               (a) =>
                 a.platform.toUpperCase() === platform.toUpperCase() &&
-                !snapshotIds.has(a.id),
+                (!snapshotIds.has(a.id) || signalConfirmedRef.current),
             )
           : next.length > snapshotIds.size;
         if (done) break;
@@ -206,7 +219,11 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   // postMessage from the popup, the localStorage fallback, and window focus.
   useEffect(() => {
     const onSignal = (
-      signal?: { platform?: unknown; boundElsewhere?: unknown } | null,
+      signal?: {
+        platform?: unknown;
+        boundElsewhere?: unknown;
+        success?: unknown;
+      } | null,
     ) => {
       if (!pendingRef.current) return;
       pendingRef.current = false;
@@ -214,6 +231,13 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       // later close can't reset a flow that already finished.
       closeWatchRef.current?.();
       closeWatchRef.current = null;
+      // An explicit desktop-popup FAILURE (`success:false`) is never proof of
+      // a connection — clear the spinner immediately instead of running the
+      // attach/id-diff poll against an account that was never created.
+      if (signal && (signal as { success?: unknown }).success === false) {
+        setConnecting(null);
+        return;
+      }
       // Seed a one-shot "couldn't attach" outcome the OAuth callback threaded
       // onto the completion signal. slot_occupied is non-idempotent (the row
       // is already orphaned server-side), so the poll below can't re-derive it
@@ -236,6 +260,11 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           setConnecting(null);
           return;
         }
+        // A genuine, payload-bearing completion signal (postMessage/storage —
+        // never the payload-less `focus` fallback) is itself proof THIS
+        // attempt succeeded, even when the resulting row reuses an already-
+        // linked account's id. See signalConfirmedRef's declaration.
+        signalConfirmedRef.current = true;
       }
       void runPolling();
     };
@@ -281,6 +310,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       closeWatchRef.current?.();
       closeWatchRef.current = null;
       pendingRef.current = true;
+      signalConfirmedRef.current = false;
       // Record the platform so the post-connect poll attaches exactly it, and
       // clear any prior "already connected elsewhere" state for a fresh try.
       pendingPlatformRef.current = platform;
@@ -291,8 +321,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         return next;
       });
       setConnecting(platform);
-      const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${campaign.id}`);
-      if (launch.mode === "redirect") return; // page navigates away (mobile)
+      // launchOAuthWithPopupFallback (NOT startOAuthFlow): a BLOCKED desktop
+      // popup (window.open → null) now falls back to the same same-tab redirect
+      // the mobile path uses instead of arming nothing and doing nothing. Both
+      // the mobile redirect and the blocked-popup fallback return mode:redirect
+      // (the page is unloading), so we return early either way.
+      const launch = launchOAuthWithPopupFallback(
+        `/api/oauth/${platform}?campaignId=${campaign.id}`,
+      );
+      if (launch.mode === "redirect") return; // page navigates away
 
       // Primary watchdog: the user closed/cancelled the popup. A cancel emits
       // NO OAuth signal, so — unless a signal has already started the reconcile
@@ -306,6 +343,11 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         if (pollingRef.current || !pendingRef.current) return;
         pendingRef.current = false;
         setConnecting(null);
+        // Final catch-up refresh: a close with no prior signal usually means
+        // a cancel, but covers the rare race where the signal was missed
+        // (e.g. a postMessage that never arrived) and the account actually
+        // did land — the list should reflect the true state either way.
+        void refreshAccounts();
       });
 
       // Backstop watchdog: never trap the step in a spinner if the popup is
@@ -328,6 +370,19 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     accounts.filter((a) => a.platform.toUpperCase() === p.toUpperCase());
 
   const hasAny = accounts.length > 0;
+
+  // Required platforms (owner request 2026-07-22) — VISIBILITY ONLY. This step
+  // only offers Instagram/TikTok connect cards (a pre-existing limitation, not
+  // introduced here); a required YouTube/Facebook must be connected later from
+  // the Accounts page, so the missing-platform copy says so explicitly rather
+  // than implying a control exists on this screen that doesn't.
+  const requiredPlatforms = campaign.requiredPlatforms ?? [];
+  const missingRequired = missingRequiredPlatforms(
+    requiredPlatforms,
+    accounts.map((a) => a.platform),
+  );
+  const CONNECTABLE_HERE = new Set(["INSTAGRAM", "TIKTOK"]);
+  const missingElsewhere = missingRequired.filter((p) => !CONNECTABLE_HERE.has(p));
 
   const renderCard = (
     platform: WizardPlatform,
@@ -410,6 +465,60 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
         title="Connect your accounts"
         sub="Link the Instagram and TikTok accounts this campaign posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
       />
+
+      {requiredPlatforms.length > 0 && (
+        <div
+          data-testid="required-platforms-banner"
+          className="mb-4 rounded-xl border border-themed bg-themed-hover px-4 py-3 text-sm"
+        >
+          <p className="text-themed-muted">
+            This campaign requires posting to:{" "}
+            <span className="font-medium text-themed">
+              {requiredPlatforms
+                .map(
+                  (p) =>
+                    PLATFORM_LABELS[p as keyof typeof PLATFORM_LABELS] ?? p,
+                )
+                .join(", ")}
+            </span>
+            .
+          </p>
+          {missingRequired.length > 0 && (
+            <div
+              data-testid="required-platforms-missing"
+              className="mt-2 flex items-start gap-2 text-amber-600 dark:text-amber-400"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                Not yet connected:{" "}
+                {missingRequired
+                  .map(
+                    (p) =>
+                      PLATFORM_LABELS[p as keyof typeof PLATFORM_LABELS] ?? p,
+                  )
+                  .join(", ")}
+                . Connecting is optional here — you can also connect later
+                from the Accounts page.
+                {missingElsewhere.length > 0 && (
+                  <>
+                    {" "}
+                    {missingElsewhere
+                      .map(
+                        (p) =>
+                          PLATFORM_LABELS[
+                            p as keyof typeof PLATFORM_LABELS
+                          ] ?? p,
+                      )
+                      .join(" and ")}{" "}
+                    isn&apos;t connectable on this step — add it from the
+                    Accounts page.
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {renderCard(

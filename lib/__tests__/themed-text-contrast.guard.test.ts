@@ -11,19 +11,31 @@
  * (the "Add course" button in the screenshot).
  *
  * This is a plain fs-read + regex scan (no AST) over `app/` and
- * `components/` source files. It fails on any line that combines the
- * themed-primary background token (`bg-[var(--color-primary)]`) with a
- * hardcoded light text class (`text-white`, `text-white/NN`, `text-gray-50`,
- * `text-neutral-50`, `text-slate-50`). Fix: use
- * `text-[var(--color-primary-foreground)]` instead — it already computes the
- * right contrast for the ACTIVE brand color.
+ * `components/` source files. It fails on any line that combines a
+ * themed-primary background token with a hardcoded light text class
+ * (`text-white`, `text-white/NN`, `text-gray-50`, `text-neutral-50`,
+ * `text-slate-50`). Fix: use `text-[var(--color-primary-foreground)]`
+ * instead — it already computes the right contrast for the ACTIVE brand
+ * color.
+ *
+ * Themed background tokens (`THEMED_PRIMARY_BG_TOKENS`):
+ *  - `bg-[var(--color-primary)]` — the raw Tailwind arbitrary-value background.
+ *  - `glass-button-primary` — the shared `Button` primary-variant CSS class
+ *    (`app/globals.css` `.glass-button-primary`). This one MISSED the first
+ *    pass of this guard (2026-07) because it hides the same
+ *    `bg-[var(--color-primary)]` behind a class name instead of the literal
+ *    arbitrary-value string — `components/ui/Button.tsx`'s primary variant
+ *    paired it with a hardcoded `text-white` and shipped white-on-cream
+ *    text on every `variant="primary"` button for light-brand-primary orgs
+ *    (community report). Any future `glass-button-*` class that derives its
+ *    background from `--color-primary` the same way must be added here too.
  *
  * Scope note: `bg-primary` is NOT included as a themed token — verified
  * (2026-07-12) that no source file uses it; `tailwind.config.ts` maps only
  * `bg-semantic-primary` to `var(--color-primary)`, and that alias has zero
  * call sites either. If either alias comes into use as a themed
- * background, extend TEXT-BEARING background token list below (and see the
- * companion CONCERNS note in the PR this guard shipped with).
+ * background, extend the token list below (and see the companion CONCERNS
+ * note in the PR this guard shipped with).
  *
  * Excludes: `node_modules`, `portfolio-scaffold/` (a separate, unthemed
  * scaffold app — out of scope per the brief), and test files themselves
@@ -40,11 +52,17 @@ const SCAN_DIRS = ["app", "components"];
 const EXCLUDED_DIR_SEGMENTS = new Set(["node_modules", "portfolio-scaffold", "__tests__"]);
 const SOURCE_EXTENSIONS = [".tsx", ".ts"];
 
-const THEMED_PRIMARY_BG_TOKEN = "bg-[var(--color-primary)]";
+// Any token that marks a line's background as themed off --color-primary —
+// either the raw Tailwind arbitrary value, or a CSS class (globals.css) that
+// derives its background the same way. See file-header comment for why
+// `glass-button-primary` had to be added alongside the literal string.
+const THEMED_PRIMARY_BG_TOKENS = ["bg-[var(--color-primary)]", "glass-button-primary"];
 // Word-boundary-ish: matches text-white / text-white/40 / text-gray-50 /
 // text-neutral-50 / text-slate-50, but NOT text-gray-500, text-white-ish, etc.
-const HARDCODED_LIGHT_TEXT_RE =
-  /\btext-white(\/[0-9]+)?\b|\btext-(gray|neutral|slate)-50\b/;
+// Also flags text-black — a hardcoded dark-ink assumption is just as broken
+// on a dark brand primary as text-white is on a light one.
+const HARDCODED_TEXT_COLOR_RE =
+  /\btext-white(\/[0-9]+)?\b|\btext-black(\/[0-9]+)?\b|\btext-(gray|neutral|slate)-50\b/;
 
 interface Violation {
   file: string;
@@ -77,8 +95,8 @@ function findViolations(): Violation[] {
       const lines = content.split("\n");
       lines.forEach((lineText, idx) => {
         if (
-          lineText.includes(THEMED_PRIMARY_BG_TOKEN) &&
-          HARDCODED_LIGHT_TEXT_RE.test(lineText)
+          THEMED_PRIMARY_BG_TOKENS.some((token) => lineText.includes(token)) &&
+          HARDCODED_TEXT_COLOR_RE.test(lineText)
         ) {
           violations.push({
             file: relative(ROOT, file),
@@ -93,7 +111,7 @@ function findViolations(): Violation[] {
 }
 
 describe("themed-text-contrast guard", () => {
-  it("never pairs bg-[var(--color-primary)] with a hardcoded light text class", () => {
+  it("never pairs a themed brand-primary background token with a hardcoded text color", () => {
     const violations = findViolations();
     if (violations.length > 0) {
       const report = violations
@@ -101,8 +119,9 @@ describe("themed-text-contrast guard", () => {
         .join("\n");
       throw new Error(
         `Found ${violations.length} site(s) pairing a themed brand-primary background ` +
-          `with a hardcoded light text color. Use text-[var(--color-primary-foreground)] ` +
-          `instead (it derives contrast from the ACTIVE brand color's luminance):\n${report}`,
+          `(bg-[var(--color-primary)] or glass-button-primary) with a hardcoded text color. ` +
+          `Use text-[var(--color-primary-foreground)] instead (it derives contrast from the ` +
+          `ACTIVE brand color's luminance):\n${report}`,
       );
     }
     expect(violations).toEqual([]);
@@ -115,8 +134,27 @@ describe("themed-text-contrast guard", () => {
     const goodLine =
       'className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-[var(--color-primary-foreground)]"';
     const isViolation = (line: string) =>
-      line.includes(THEMED_PRIMARY_BG_TOKEN) && HARDCODED_LIGHT_TEXT_RE.test(line);
+      THEMED_PRIMARY_BG_TOKENS.some((token) => line.includes(token)) &&
+      HARDCODED_TEXT_COLOR_RE.test(line);
     expect(isViolation(badLine)).toBe(true);
+    expect(isViolation(goodLine)).toBe(false);
+  });
+
+  // Regression: this is the exact bug that shipped to prod. The class-name
+  // token (`glass-button-primary`) hides the themed background behind CSS
+  // instead of a literal Tailwind arbitrary value, which is exactly what let
+  // Button.tsx's `variant="primary"` slip past the original guard.
+  it("scanner logic: flags glass-button-primary + hardcoded text color (the prod bug pattern)", () => {
+    const badLine = 'className="glass-button-primary inline-flex px-4 py-2 text-white"';
+    const badLineGray = 'className="glass-button-primary inline-flex px-4 py-2 text-gray-50"';
+    const badLineBlack = 'className="glass-button-primary inline-flex px-4 py-2 text-black"';
+    const goodLine = 'primary: "glass-button-primary font-semibold disabled:opacity-50"';
+    const isViolation = (line: string) =>
+      THEMED_PRIMARY_BG_TOKENS.some((token) => line.includes(token)) &&
+      HARDCODED_TEXT_COLOR_RE.test(line);
+    expect(isViolation(badLine)).toBe(true);
+    expect(isViolation(badLineGray)).toBe(true);
+    expect(isViolation(badLineBlack)).toBe(true);
     expect(isViolation(goodLine)).toBe(false);
   });
 });

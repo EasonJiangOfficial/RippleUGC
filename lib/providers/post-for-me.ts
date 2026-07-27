@@ -42,6 +42,7 @@ import { prisma } from "@/lib/prisma";
 import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   cutoffDateFor,
   DEFAULT_CUTOFF_DAYS,
@@ -56,7 +57,17 @@ import type {
   SyncResult,
 } from "./types";
 import { pfmRequest } from "./pfm-request";
-import { isRetryablePfmError, isPfm429 } from "./pfm-backoff";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  isDurableThumbnailUrl,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
+import {
+  isRetryablePfmError,
+  isPfm429,
+  parseRetryAfterMs,
+} from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
 import {
   legacyFacebookPlatformPostId,
@@ -69,6 +80,7 @@ import {
   type DemuxedBatchResult,
   type PfmSocialPostResult as PfmBatchResult,
 } from "./pfm-batch";
+import { resolvePfmInstagramConnectionType } from "./pfm-instagram-connection";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_BASE = "https://api.postforme.dev";
@@ -194,6 +206,52 @@ interface PfmFacebookMetrics {
 interface PfmMediaItem {
   url?: string;
   thumbnail_url?: string;
+}
+
+/**
+ * The thumbnail url PFM's feed exposes for one item.
+ *
+ * Extracted from the sync loop so the SAME derivation can run in a pre-pass
+ * (to batch-mirror every thumbnail with bounded concurrency) and inside the
+ * loop, with no risk of the two drifting apart.
+ *
+ * YouTube: PFM feed items rarely carry a usable `thumbnail_url`, and
+ * `media[0].url` is the VIDEO FILE — an <img> can't render it, so the generic
+ * `thumbnail_url ?? url` fallback stored a URL that showed up as a broken
+ * image (or null when `media` was empty). YouTube thumbnails are
+ * deterministic from the video id and never expire, so default to the
+ * canonical i.ytimg.com URL whenever the feed has no real thumbnail (the same
+ * strategy lib/platform-posts/thumbnail-heal.ts uses).
+ */
+function pfmFeedThumbnailUrl(
+  platform: string,
+  mediaPrimary: PfmMediaItem | null,
+  platformPostId: string,
+): string | null {
+  if (platform === "YOUTUBE") {
+    return (
+      mediaPrimary?.thumbnail_url?.trim() ||
+      `https://i.ytimg.com/vi/${encodeURIComponent(platformPostId)}/hqdefault.jpg`
+    );
+  }
+  return mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
+}
+
+/**
+ * Canonicalize one feed item's platform post id. Pure — shared by the
+ * thumbnail pre-pass and the sync loop so both agree on the row key.
+ * Returns null for an item with no id (the loop counts those as errors).
+ */
+function pfmCanonicalPostId(
+  item: PfmFeedItem,
+  platform: string,
+  platformUserId: string | null,
+): string | null {
+  const raw = item.platform_post_id;
+  if (!raw) return null;
+  return platform === "FACEBOOK"
+    ? normalizeFacebookPlatformPostId(raw, platformUserId)
+    : raw;
 }
 
 interface PfmFeedItem {
@@ -355,6 +413,19 @@ export const postForMeProvider: PostingProvider = {
       // published through Post for Me). Without it, GET feeds is empty.
       permissions: ["posts", "feeds"],
     };
+    // platform_data.instagram.connection_type is the ONLY required field
+    // across every platform's provider-data object (InstagramProviderData
+    // in PFM's OpenAPI spec — verified api.postforme.dev/docs, 2026-07-24).
+    // Left unset, PFM does not pin a connection method and users get
+    // bounced between Meta's "Login with Instagram" and "Login with
+    // Facebook" flows mid-OAuth. TikTok/YouTube/Facebook provider-data
+    // objects expose only an optional `permission_overrides` — there is no
+    // required field to pin for them, so no platform_data is sent.
+    if (platform === "INSTAGRAM") {
+      body.platform_data = {
+        instagram: { connection_type: resolvePfmInstagramConnectionType() },
+      };
+    }
     // redirect_url_override is intentionally NOT sent by default: PFM
     // Quickstart projects reject it outright with HTTP 400 ("Redirect URL
     // Override is not allowed for Quickstart Projects"). On Quickstart the
@@ -562,7 +633,11 @@ export const postForMeProvider: PostingProvider = {
     // entirely — every PFM-synced post had a null snapshot and silently
     // recomputed at the campaign's CURRENT rate. Write the four *Snapshot
     // fields on CREATE only (never on update), matching the IG behavior.
-    const paySnapshot = await loadCampaignPaySnapshot(account.id);
+    // campaignViewFreezeDays is a ride-along (stack 2), not a snapshot
+    // column — drop it so the spread writes only real Prisma columns. (PFM
+    // ingest has no view-freeze pass of its own.)
+    const { campaignViewFreezeDays: _viewFreezeDays, ...paySnapshot } =
+      (await loadCampaignPaySnapshot(account.id)) ?? {};
 
     // ── Ripple-published de-duplication ──────────────────────────────────
     //
@@ -594,6 +669,66 @@ export const postForMeProvider: PostingProvider = {
     const normCaption = (c: string | null | undefined): string =>
       (c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
     const PROMOTE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+    // ─── Durable thumbnail mirroring ────────────────────────────────────────
+    // PFM is the REAL production ingest path for Instagram (most connected
+    // accounts route through it, not META_DIRECT), and it was the last big
+    // PlatformPost producer still storing the platform's own CDN url. Those
+    // urls are SIGNED and expire within hours, so `mediaUrl` rotted into a
+    // blank tile on Top Videos / Latest Posts until a viewer's page load
+    // happened to trigger heal-on-serve. Mirror the bytes onto our storage
+    // here, while the url is still fresh, exactly like instagram-sync /
+    // tiktok-sync already do.
+    //
+    // Two things make a re-sync free rather than a re-download:
+    //   1. the batch runs ONCE per feed with bounded concurrency (not N
+    //      serial downloads inside the loop), and
+    //   2. `alreadyDurableIds` below skips any post whose STORED mediaUrl is
+    //      already ours. That check is essential here (unlike the inspiration
+    //      producers): the incoming feed url is a fresh ephemeral CDN url on
+    //      every single sync, so `mirrorThumbnails`' own
+    //      isDurableThumbnailUrl guard can never short-circuit on the INPUT.
+    const storedThumbnails = await prisma.platformPost.findMany({
+      where: { connectedAccountId: account.id },
+      select: { platformPostId: true, mediaUrl: true },
+    });
+    const alreadyDurableIds = new Set(
+      storedThumbnails
+        .filter((p) => isDurableThumbnailUrl(p.mediaUrl))
+        .map((p) => p.platformPostId),
+    );
+    const feedThumbnailIds = feed.map((item) =>
+      pfmCanonicalPostId(item, account.platform, account.platformUserId),
+    );
+    const mirroredFeedThumbnails = await mirrorThumbnails(
+      feed.map((item, i) => {
+        const id = feedThumbnailIds[i];
+        // Skip (null url ⇒ no network call) when there is no id, or when the
+        // stored row is already durable.
+        if (!id || alreadyDurableIds.has(id)) return { key: "", url: null };
+        const mediaPrimary = Array.isArray(item.media) ? item.media[0] : null;
+        return {
+          key: `platformpost-pfm-${id}`,
+          url: pfmFeedThumbnailUrl(account.platform, mediaPrimary, id),
+        };
+      }),
+    );
+    const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>();
+    feedThumbnailIds.forEach((id, i) => {
+      // An already-durable row is intentionally ABSENT from the map, so the
+      // writes below omit `mediaUrl` entirely and leave the stored durable
+      // url untouched rather than overwriting it with a fresh ephemeral one.
+      if (id && !alreadyDurableIds.has(id)) {
+        mirroredThumbnailById.set(id, mirroredFeedThumbnails[i]);
+      }
+    });
+    /** Prisma data fragment for one item — `{}` when the row is already durable. */
+    const thumbnailFieldsFor = (
+      id: string,
+    ): { mediaUrl?: string | null; thumbnailMirroredAt?: Date | null } => {
+      const result = mirroredThumbnailById.get(id);
+      return result ? platformPostThumbnailFields(result) : {};
+    };
 
     for (const item of feed) {
       try {
@@ -648,20 +783,11 @@ export const postForMeProvider: PostingProvider = {
         }
         const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
         const metrics = normalizeMetrics(item, account.platform);
-        const mediaPrimary = Array.isArray(item.media) ? item.media[0] : null;
-        // YouTube: PFM feed items rarely carry a usable `thumbnail_url`, and
-        // `media[0].url` is the VIDEO FILE — an <img> can't render it, so the
-        // generic `thumbnail_url ?? url` fallback below stored a URL that
-        // showed up as a broken image (or null when `media` was empty).
-        // YouTube thumbnails are deterministic from the video id and never
-        // expire, so default to the canonical i.ytimg.com URL whenever the
-        // feed has no real thumbnail (the same strategy the thumbnail-heal
-        // endpoint uses — lib/platform-posts/thumbnail-heal.ts).
-        const mediaUrl =
-          account.platform === "YOUTUBE"
-            ? mediaPrimary?.thumbnail_url?.trim() ||
-              `https://i.ytimg.com/vi/${encodeURIComponent(platformPostId)}/hqdefault.jpg`
-            : (mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null);
+        // Thumbnail: resolved by the durable-mirror pre-pass above (see
+        // `pfmFeedThumbnailUrl` for the derivation, including the YouTube
+        // i.ytimg.com default). `{}` means "this row already holds a durable
+        // url" — the writes below then omit mediaUrl and keep it.
+        const thumbnailFields = thumbnailFieldsFor(platformPostId);
         // PFM's canonical post URL (PlatformPostDto.platform_url). Trimmed +
         // coalesced so a blank string never overwrites a stored permalink.
         const permalinkUrl = item.platform_url?.trim() || null;
@@ -731,24 +857,34 @@ export const postForMeProvider: PostingProvider = {
                   // intentionally NOT touched (the phantom carries them).
                   platformPostId,
                   caption: item.caption ?? null,
-                  mediaUrl,
+                  ...thumbnailFields,
                   // The phantom was minted at publish time with NO permalink
                   // (PFM only reveals the native URL via this feed).
                   ...(permalinkUrl ? { permalinkUrl } : {}),
                   mediaType,
-                  viewCount: metrics.viewCount,
-                  likeCount: metrics.likeCount,
-                  commentCount: metrics.commentCount,
-                  shareCount: metrics.shareCount,
-                  savedCount: metrics.savedCount,
                   postedAt,
-                  viewsFrozen: false,
-                  // viewCount here comes from this feed fetch's metrics —
-                  // stamp the freshness watermark on the promoted row too.
-                  viewsSyncedAt: new Date(),
+                  // Metric columns + freshness/un-freeze. ALL-PLATFORM sparse
+                  // zero-guard: each counter is written only when > 0, so a
+                  // half-empty refresh can't clobber a stored positive with a
+                  // zero, and viewsSyncedAt stamps only on a positive-view
+                  // write. viewsFrozen un-freezing stays FB-gated to that same
+                  // positive-view condition (Apify facebook-metrics-refresh
+                  // dual writer); non-FB keeps the unconditional un-freeze.
+                  ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
                 },
               });
               if (claim.count > 0) {
+                // View-history heartbeat — only when this claim actually
+                // wrote a positive view count (buildPfmMetricsUpdate's own
+                // zero-guard: a sparse item never touches viewCount, so
+                // there is no fresh value to snapshot here).
+                if (metrics.viewCount > 0) {
+                  await appendViewSnapshot(bestPhantomId, {
+                    views: metrics.viewCount,
+                    likes: metrics.likeCount,
+                    comments: metrics.commentCount,
+                  });
+                }
                 synced++;
                 continue;
               }
@@ -772,7 +908,7 @@ export const postForMeProvider: PostingProvider = {
           }
         }
 
-        await prisma.platformPost.upsert({
+        const savedPost = await prisma.platformPost.upsert({
           where: {
             connectedAccountId_platformPostId: {
               connectedAccountId: account.id,
@@ -784,7 +920,7 @@ export const postForMeProvider: PostingProvider = {
             platformPostId,
             platform: account.platform,
             caption: item.caption ?? null,
-            mediaUrl,
+            ...thumbnailFields,
             permalinkUrl,
             mediaType,
             viewCount: metrics.viewCount,
@@ -807,23 +943,31 @@ export const postForMeProvider: PostingProvider = {
           },
           update: {
             caption: item.caption ?? null,
-            mediaUrl,
+            ...thumbnailFields,
             // Refresh ONLY when present — never null out a stored permalink
             // on a degraded payload. Also the legacy-row backfill path: old
             // rows heal on their next sync pass.
             ...(permalinkUrl ? { permalinkUrl } : {}),
             mediaType,
-            viewCount: metrics.viewCount,
-            likeCount: metrics.likeCount,
-            commentCount: metrics.commentCount,
-            shareCount: metrics.shareCount,
-            savedCount: metrics.savedCount,
-            viewsFrozen: false,
-            // viewCount above came from this feed fetch's metrics — stamp the
-            // freshness watermark on every provider view UPDATE too. (PFM has
-            // no frozen-skip branch; the feed always carries current metrics.)
-            viewsSyncedAt: new Date(),
+            // Metric columns + freshness/un-freeze. ALL-PLATFORM sparse
+            // zero-guard: a sparse feed item (any platform) omits zero/absent
+            // metrics and does NOT stamp viewsSyncedAt, so it can't clobber a
+            // stored positive value nor look "freshly synced". viewsFrozen
+            // un-freezing stays FB-gated to a positive-view write (dual writer
+            // with the Apify facebook-metrics-refresh job — un-freezing on a
+            // sparse write would hide the row from its stale cohort); non-FB
+            // has no such dual writer and keeps the unconditional un-freeze.
+            ...buildPfmMetricsUpdate(account.platform, metrics, new Date()),
           },
+        });
+        // View-history heartbeat — uses the post-write row's stored counts
+        // (create always carries fresh metrics; a sparse update-branch write
+        // that skipped viewCount still snapshots the unchanged stored value,
+        // which the dedupe rule collapses to at most a ~daily heartbeat).
+        await appendViewSnapshot(savedPost.id, {
+          views: savedPost.viewCount,
+          likes: savedPost.likeCount,
+          comments: savedPost.commentCount,
         });
         synced++;
       } catch (err) {
@@ -1147,6 +1291,13 @@ async function fetchAllPostForMeResults(
   return (res.data?.data ?? []).filter((r) => r.post_id === socialPostId);
 }
 
+/** Hard ceiling on the extra wait a single feed-page retry can add — bounds
+ * the total added latency of a full drain (one retry per page, ≤5s each) even
+ * if PFM sends a large `Retry-After`. Mirrors the reconcile-path bound. */
+const MAX_FEED_PAGE_RETRY_WAIT_MS = 5_000;
+/** Fallback wait when PFM 429s/5xxs with no (or unparseable) `Retry-After`. */
+const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
+
 async function fetchSocialAccountFeed(
   providerAccountId: string,
   incremental?: IncrementalSyncOptions,
@@ -1194,14 +1345,47 @@ async function fetchSocialAccountFeed(
       limit: String(PAGE_LIMIT),
     };
     if (cursor) params.cursor = cursor;
-    const res = await axios.get<PfmFeedResponse>(
-      `${getApiBase()}/v1/social-account-feeds/${encodeURIComponent(providerAccountId)}`,
-      {
-        headers: pfmHeaders(),
-        timeout: REQUEST_TIMEOUT_MS,
-        params,
-      },
-    );
+    const getPage = () =>
+      axios.get<PfmFeedResponse>(
+        `${getApiBase()}/v1/social-account-feeds/${encodeURIComponent(providerAccountId)}`,
+        {
+          headers: pfmHeaders(),
+          timeout: REQUEST_TIMEOUT_MS,
+          params,
+        },
+      );
+
+    // ONE bounded retry per page on a transient error (429 / 5xx / network —
+    // the feed GET is idempotent, so a retry can't duplicate anything). The
+    // prod PFM key 429s constantly, and before this a single 429 anywhere in
+    // an up-to-40-page drain aborted the ENTIRE account sync — in both the
+    // brand "Refresh views" path and the nightly worker. Honors `Retry-After`
+    // capped at {@link MAX_FEED_PAGE_RETRY_WAIT_MS}; a second failure on the
+    // SAME page propagates and aborts the account sync exactly as before
+    // (same shape as fetchPfmSocialAccountsWithRetry in pfm-reconcile.ts).
+    let res: Awaited<ReturnType<typeof getPage>>;
+    try {
+      res = await getPage();
+    } catch (err) {
+      if (!isPfm429(err) && !isRetryablePfmError(err)) throw err;
+
+      const retryAfterMs = isAxiosError(err)
+        ? parseRetryAfterMs(err.response?.headers?.["retry-after"], Date.now())
+        : null;
+      const waitMs = Math.min(
+        MAX_FEED_PAGE_RETRY_WAIT_MS,
+        retryAfterMs ?? DEFAULT_FEED_PAGE_RETRY_WAIT_MS,
+      );
+      console.warn(
+        `[POST_FOR_ME sync] account=${providerAccountId} feed page ${page} transient error — one bounded retry`,
+        {
+          status: isAxiosError(err) ? (err.response?.status ?? null) : null,
+          waitMs,
+        },
+      );
+      await sleep(waitMs);
+      res = await getPage();
+    }
     const pageItems = res.data?.data ?? [];
 
     for (const item of pageItems) {
@@ -1315,6 +1499,71 @@ function normalizeMetrics(
     shareCount: m.share_count ?? m.shares ?? 0,
     savedCount: m.favorites ?? 0,
   };
+}
+
+/**
+ * Build the metric-column portion of a PFM sync UPDATE payload (used by BOTH
+ * the ordinary upsert-update branch and the phantom-promotion claim).
+ *
+ * ALL PLATFORMS — sparse zero-guard. `normalizeMetrics` zero-fills any
+ * absent field, so a half-empty provider refresh (any platform, any
+ * provider) must never clobber a stored positive counter with that zero. So
+ * EVERY counter (view/like/comment/share/saved) is written only when it is
+ * `> 0`; a zero/absent incoming value is OMITTED from the update entirely,
+ * leaving whatever is already stored untouched. `viewsSyncedAt` (the
+ * freshness watermark) is likewise stamped ONLY when a positive `viewCount`
+ * is actually written — a sparse item that carries no view data must not
+ * look "freshly synced". Positive values — including a DECREASE to a
+ * smaller positive number, which platforms do legitimately report — always
+ * write; this is a zero/absent guard, never a monotonic-increase clamp. A
+ * row with no prior stored value (first CREATE) is unaffected by any of
+ * this — the `create` branch below writes provider values verbatim,
+ * including legitimate zeros, exactly as it always has.
+ *
+ * `viewsFrozen` un-freezing (reset to `false`) stays FACEBOOK-ONLY, gated to
+ * the same positive-view-write condition as `viewsSyncedAt`. That gate exists
+ * because Facebook has a real DUAL WRITER: the Apify `facebook-metrics-
+ * refresh` worker (worker/facebook-metrics-refresh.ts) writes these SAME
+ * columns from a different source, and un-freezing on a sparse write would
+ * hide the row from that worker's stale cohort. IG/TikTok/YouTube have NO
+ * second writer of these columns for a POST_FOR_ME-routed row — direct-
+ * provider syncs (lib/sync/instagram-sync.ts, tiktok-sync.ts, youtube-sync.ts)
+ * run only for META_DIRECT/TIKTOK_DIRECT/YOUTUBE_DIRECT-routed accounts,
+ * never these — so there is nothing for a gated un-freeze to protect against.
+ * Extending the FB gate to non-FB would therefore be undefended new
+ * behavior, not a fix for an observed hazard — so non-FB keeps the
+ * historical UNCONDITIONAL un-freeze (`viewsFrozen: false` on every update,
+ * sparse or not), untouched by this change.
+ */
+function buildPfmMetricsUpdate(
+  platform: Platform,
+  metrics: {
+    viewCount: number;
+    likeCount: number;
+    commentCount: number;
+    shareCount: number;
+    savedCount: number;
+  },
+  now: Date,
+): Prisma.PlatformPostUpdateManyMutationInput {
+  const payload: Prisma.PlatformPostUpdateManyMutationInput = {};
+  if (metrics.viewCount > 0) {
+    payload.viewCount = metrics.viewCount;
+    payload.viewsSyncedAt = now;
+    payload.viewsFrozen = false;
+  }
+  if (metrics.likeCount > 0) payload.likeCount = metrics.likeCount;
+  if (metrics.commentCount > 0) payload.commentCount = metrics.commentCount;
+  if (metrics.shareCount > 0) payload.shareCount = metrics.shareCount;
+  if (metrics.savedCount > 0) payload.savedCount = metrics.savedCount;
+  if (platform !== "FACEBOOK") {
+    // Non-FB: always un-freeze, unconditionally — NOT gated on a positive
+    // view write. See docstring: no dual-writer hazard exists to defend
+    // against here, so this is intentionally left as the pre-existing
+    // behavior rather than extended to match FB's gate.
+    payload.viewsFrozen = false;
+  }
+  return payload;
 }
 
 function sleep(ms: number): Promise<void> {

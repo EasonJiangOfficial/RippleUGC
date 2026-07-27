@@ -8,6 +8,10 @@
  */
 import { toNum } from "@/lib/money";
 import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
+import {
+  groupPayViews,
+  resolveViewAggregationMode,
+} from "@/lib/pay-aggregate";
 
 export interface ViewBonusTier {
   views: number;
@@ -61,10 +65,12 @@ export function viewsByPlatform(
 /**
  * Returns the applicable pay for a video.
  *
- * Tier matching uses the highest single-platform view total (not the
- * aggregate across platforms) so a video is rewarded for its best
- * performing platform. `perPlatformViews` should come from
- * `Object.values(viewsByPlatform(posts))`.
+ * Tier matching uses the highest single-platform view total by default
+ * (Campaign.viewAggregationMode HIGHEST) so a video is rewarded for its best
+ * performing platform; under COMBINED (stack 2) the platform totals SUM into
+ * the payable count. `perPlatformViews` should come from
+ * `Object.values(viewsByPlatform(posts))`; pass the campaign (or its
+ * viewAggregationMode) via `options` — omitted = HIGHEST, byte-identical.
  *
  * The optional CPM component (lib/pay-cpm.ts) is computed on the same best
  * single-platform views. With cpmMode ADD (default) it rides ON TOP of the
@@ -80,6 +86,7 @@ export function calcPay(
   bonusMode: BonusMode = "REPLACE",
   basePayMinViews: number = 0,
   cpm?: CpmConfig,
+  options?: { viewAggregationMode?: string | null },
 ): {
   pay: number;
   tier: ViewBonusTier | null;
@@ -92,7 +99,12 @@ export function calcPay(
    */
   lanes: { baseBonus: number; cpm: number };
 } {
-  const bestViews = Math.max(0, ...perPlatformViews);
+  // Stack 2: payable views — max under HIGHEST (byte-identical), sum under
+  // COMBINED. `Math.max(0, …)` guard kept for empty input.
+  const bestViews = Math.max(
+    0,
+    groupPayViews(perPlatformViews, resolveViewAggregationMode(options)),
+  );
   // Base pay requires minimum views (0 = no minimum).
   const basePay =
     basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePayPerVideo;
@@ -146,11 +158,21 @@ export function calcPay(
  * non-additive (max), so summing per-video composed pay overstates the total
  * whenever some videos are base-dominant and others CPM-dominant (Bugbot,
  * PR #341). ADD reduces to the plain sum.
+ *
+ * VIDEO PAY ONLY — deliberately excludes the Stack 2 retainer. A retainer is
+ * paid per PAY CYCLE, and none of the estimate surfaces that call this know
+ * how many cycles have elapsed (PayCycle rows only exist once a brand creates
+ * them, retainerAmount is mutable, and there is no proration). Folding a
+ * single cycle's retainer into a lifetime total produces a number that is
+ * systematically N× low while looking authoritative, so the retainer is
+ * surfaced as its own clearly-labelled per-cycle line instead. The accrued
+ * truth lives in the ledger (PayCycleEntry.retainerPay).
  */
 export function composeCampaignTotal(
   rows: ReadonlyArray<{ lanes: { baseBonus: number; cpm: number } }>,
   cpmMode?: string | null,
 ): number {
+  let composed: number;
   if (cpmMode === "REPLACE") {
     let baseBonus = 0;
     let cpm = 0;
@@ -158,9 +180,11 @@ export function composeCampaignTotal(
       baseBonus += r.lanes.baseBonus;
       cpm += r.lanes.cpm;
     }
-    return Math.max(baseBonus, cpm);
+    composed = Math.max(baseBonus, cpm);
+  } else {
+    let total = 0;
+    for (const r of rows) total += r.lanes.baseBonus + r.lanes.cpm;
+    composed = total;
   }
-  let total = 0;
-  for (const r of rows) total += r.lanes.baseBonus + r.lanes.cpm;
-  return total;
+  return composed;
 }

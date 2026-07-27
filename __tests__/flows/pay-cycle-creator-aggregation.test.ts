@@ -30,10 +30,14 @@ const store = vi.hoisted(() => ({
   seq: 0,
 }));
 
-// Legacy (non-Connect) close path — keep the Connect toggle OFF.
+// Legacy (non-Connect) close path — keep the Connect toggle OFF. Per-creator
+// rails: resolveRailFacts also reads the Wise switch + launch gate; OFF keeps
+// the Wise lane unready so every creator stays on the LEGACY path.
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
-  getSiteSettings: vi.fn(),
+  getWisePayoutsEnabled: vi.fn(async () => false),
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
+  getSiteSettings: vi.fn(async () => ({ cyclePayoutMode: "CYCLE_ONLY", maturityWindowDays: 14 })),
   invalidateSettingsCache: vi.fn(),
 }));
 
@@ -302,6 +306,9 @@ vi.mock("@/lib/prisma", () => {
       aggregate: vi.fn(async () => ({ _sum: { amount: 0 } })),
       // closePayCycle (Phase C / WS-F) creates Payment rows per entry. Its
       // read-based reconcile loads existing rows for the cycle via findMany.
+      // Per-creator rails: the close tx stamps railAtClose via updateMany on
+      // every close (LEGACY included) — a count-only no-op for this store.
+      updateMany: vi.fn(async () => ({ count: 0 })),
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async ({ where }: any) => {
         return [...store.payments.values()].filter(
@@ -316,6 +323,18 @@ vi.mock("@/lib/prisma", () => {
     },
     creatorPayoutInfo: {
       findUnique: vi.fn(async () => null),
+    },
+    // Escrow epic (U3 round 2, C2): read UNCONDITIONALLY by closePayCycle's
+    // era-mutual-exclusion check. This store never sets escrowEnabled on any
+    // user, so the escrow branch stays fully inert.
+    payCycleFunding: {
+      findUnique: vi.fn(async () => null),
+    },
+    escrowReservation: {
+      findUnique: vi.fn(async () => null),
+    },
+    progressLogEntry: {
+      findMany: vi.fn(async () => []),
     },
     // Manual pay-cycle create now runs its overlap RE-CHECK + create inside a
     // boundary-lock transaction. Pass this same in-memory client through as the

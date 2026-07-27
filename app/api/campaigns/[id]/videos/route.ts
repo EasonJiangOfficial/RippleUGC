@@ -8,13 +8,21 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
+import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { sortVideosByMostRecentMatch } from "@/lib/matching/sort";
+import { toNumOrNull } from "@/lib/money";
+import { checkBudgetCapAlerts } from "@/lib/alerts/budget-cap/check";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
@@ -23,6 +31,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     select: {
+      // brandId/userId/masterCampaignId feed the impersonation tenant guard below.
+      brandId: true,
+      userId: true,
+      masterCampaignId: true,
       // Display surface (the campaign's video/post grid) — exclude
       // soft-disconnected accounts so a disconnected account's posts don't
       // keep showing as active campaign content forever. PlatformPost rows
@@ -30,10 +42,34 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // route's earnings-query comment), but they shouldn't render here any
       // more than they do on the dashboard's totals.
       connectedAccounts: { where: { disconnectedAt: null }, select: { id: true } },
+      // Rate config + budgetCap — read-only inputs to the best-effort
+      // budget-cap alert check below (lib/alerts/budget-cap/check.ts). Never
+      // written here; the payout engine owns the actual pay math elsewhere.
+      name: true,
+      archivedAt: true,
+      budgetCap: true,
+      paymentPerVideo: true,
+      basePayMinViews: true,
+      viewBonuses: true,
+      viewBonusMode: true,
+      cpmRate: true,
+      cpmViewUnit: true,
+      cpmCapViews: true,
+      cpmTiers: true,
+      cpmMode: true,
+      cpmMinViews: true,
     },
   });
 
   if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" member M must not
+  // read the synced videos + per-platform metrics of a campaign owned by ANOTHER
+  // brand M belongs to. Admit iff the campaign's owning org === the bound org
+  // (`scopeOrgId`). 404 (this route's not-owned style). No-op off-impersonation.
+  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
@@ -146,6 +182,34 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // campaign ever grows beyond that, the cleaner path is a denormalized
   // `lastPostedAt` column on UnifiedVideo updated by the worker.
   const videos = sortVideosByMostRecentMatch(unsortedVideos);
+
+  // Best-effort budget-cap spend-alert check (fail-soft — see check.ts doc).
+  // Awaited so a serverless invocation doesn't get torn down mid-write, but
+  // it can NEVER throw or delay the response with an error; a slow/failed
+  // check only means "no alert fired this request", never a broken page.
+  await checkBudgetCapAlerts(
+    {
+      id,
+      name: campaign.name,
+      brandId: campaign.brandId,
+      archivedAt: campaign.archivedAt,
+      budgetCap: toNumOrNull(campaign.budgetCap),
+      paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
+      basePayMinViews: campaign.basePayMinViews,
+      viewBonuses: (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [],
+      viewBonusMode: campaign.viewBonusMode,
+      cpmRate: toNumOrNull(campaign.cpmRate),
+      cpmViewUnit: campaign.cpmViewUnit,
+      cpmCapViews: campaign.cpmCapViews,
+      cpmTiers: (campaign.cpmTiers as { views: number; ratePerUnit: number }[] | null) ?? [],
+      cpmMode: campaign.cpmMode,
+      cpmMinViews: campaign.cpmMinViews,
+    },
+    videos.map((v) => ({
+      postedAt: v.postedAt,
+      posts: v.posts.map((p) => ({ platform: p.platform, viewCount: p.viewCount })),
+    })),
+  );
 
   return NextResponse.json({ videos });
 }

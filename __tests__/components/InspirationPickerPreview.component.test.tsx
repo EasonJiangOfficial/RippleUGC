@@ -181,7 +181,91 @@ describe("InspirationPickerPanel — inline preview", () => {
     expect(transcribePost).toBeTruthy();
     expect(
       JSON.parse((transcribePost![1] as RequestInit).body as string),
-    ).toEqual({ videoId: "pcv-1" });
+    ).toEqual({ videoId: "pcv-1", referenceType: "PUBLIC_CREATOR_VIDEO" });
+  });
+
+  it("a 429 asr_budget_exhausted denial shows the honest capacity message and disables Get transcript", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/inspiration/videos")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [CARD], nextCursor: null }),
+        } as Response;
+      }
+      if (url.includes("/api/transcribe") && method === "POST") {
+        return {
+          ok: false,
+          status: 429,
+          json: async () => ({
+            error: "Transcription is temporarily at capacity. Please try again later.",
+            code: "asr_budget_exhausted",
+          }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    });
+    const user = userEvent.setup();
+    render(
+      withToast(
+        <InspirationPickerPanel postId="post-1" open onClose={() => {}} onPicked={() => {}} />,
+      ),
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /preview cool dance transition/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /get transcript/i }));
+
+    expect(
+      await screen.findByText(
+        /transcription is temporarily at capacity\. please try again later\./i,
+      ),
+    ).toBeInTheDocument();
+    // No guaranteed-no-op retry once the daily budget is spent.
+    expect(
+      screen.getByRole("button", { name: /get transcript/i }),
+    ).toBeDisabled();
+  });
+
+  it("renders a multi-sentence transcript one sentence per line (display-only reflow)", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/inspiration/videos")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [CARD], nextCursor: null }),
+        } as Response;
+      }
+      if (url.includes("/api/transcribe") && method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ transcript: "Hello world. This is a test." }),
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    });
+    const user = userEvent.setup();
+    render(
+      withToast(
+        <InspirationPickerPanel postId="post-1" open onClose={() => {}} onPicked={() => {}} />,
+      ),
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /preview cool dance transition/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /get transcript/i }));
+
+    // Removing the normalizeScriptSentences() call at the render site would
+    // collapse this back to a single space-joined sentence and fail here.
+    const el = await screen.findByTestId("transcript-text");
+    expect(el.textContent).toBe("Hello world.\nThis is a test.");
   });
 
   it("Back to list returns to the grid", async () => {

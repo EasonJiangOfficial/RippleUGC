@@ -1,0 +1,413 @@
+/**
+ * Visual-verification harness — capture script.
+ *
+ * Standalone script (NOT a Playwright *test*, deliberately): the repo's
+ * `playwright.config.ts` wires `globalSetup: e2e/global-setup.ts`, which
+ * WRITES to the database — forbidden here (`.env.local` in the repo root
+ * points at the PRODUCTION database). This script never touches
+ * `playwright.config.ts` or the DB; it drives the `playwright` library
+ * directly against a plain `next dev` server and a set of stubbed,
+ * fixture-fed `/review/harness/*` routes (see `e2e/visual/README.md`).
+ *
+ * Usage (from the repo root or this worktree root):
+ *   npx tsx e2e/visual/capture.ts
+ *
+ * Requires `next dev` to NOT already be running on the port below (the
+ * script starts its own and kills it on exit). Screenshots land in
+ * `e2e/visual/screenshots/` (gitignored — regenerate, don't commit images).
+ */
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * Arbitrary, unlikely to collide with a dev server on 3000.
+ *
+ * Overridable because this repo is routinely worked by several agents at once
+ * and a fixed port makes two concurrent harness runs fight: the second
+ * `next dev` dies with EADDRINUSE while the FIRST one keeps serving, so the
+ * loser silently screenshots the winner's branch. Set VISUAL_PORT to a unique
+ * value when another capture may be running.
+ */
+const PORT = Number(process.env.VISUAL_PORT ?? 4173);
+const BASE_URL = `http://localhost:${PORT}`;
+const CHROMIUM_PATH = "/Applications/Chromium.app/Contents/MacOS/Chromium";
+const SCREENSHOT_DIR = path.join(__dirname, "screenshots");
+
+interface Surface {
+  slug: string;
+  path: string;
+  /** Extra settle time (ms) beyond networkidle — SlideoutPanel-based
+   *  surfaces animate in (spring transition) and need a beat to finish. */
+  settleMs?: number;
+  /**
+   * Optional interaction to drive BEFORE the screenshot.
+   *
+   * Some states only exist as a result of a user action — a hover-revealed
+   * control, a "Copied" confirmation, the screen after Approve. Capturing them
+   * by hand-feeding a different fixture would prove the fixture renders, not
+   * that the interaction produces the state. So the real control is driven.
+   */
+  action?: (page: Page) => Promise<void>;
+  /** Skip this surface at viewports where the state cannot exist. */
+  viewports?: ReadonlyArray<"desktop" | "mobile">;
+}
+
+const SURFACES: Surface[] = [
+  {
+    slug: "creator-identity-cards",
+    path: "/review/harness/creator-identity-cards",
+  },
+  {
+    slug: "campaign-account-status",
+    path: "/review/harness/campaign-account-status",
+  },
+  { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
+  { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
+  { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
+  {
+    slug: "inspiration-picker-tabs",
+    path: "/review/harness/inspiration-picker-tabs",
+    settleMs: 500,
+  },
+  {
+    slug: "inspiration-picker-tabs-no-campaign",
+    path: "/review/harness/inspiration-picker-tabs-no-campaign",
+    settleMs: 500,
+  },
+  {
+    // The player probes on mount and settles into its shell a tick later;
+    // `networkidle` cannot see that because the probe fetch is stubbed
+    // client-side and never hits the network.
+    slug: "inline-video-player",
+    path: "/review/harness/inline-video-player",
+    settleMs: 500,
+  },
+  {
+    slug: "account-reconnect-banner",
+    path: "/review/harness/account-reconnect-banner",
+  },
+  // "Trending Now" after the popular-creators-only ruling. `settleMs` covers
+  // the section's own fetch → setState → first paint.
+  { slug: "trending-now", path: "/review/harness/trending-now", settleMs: 500 },
+  {
+    slug: "trending-now-thin",
+    path: "/review/harness/trending-now-thin",
+    settleMs: 500,
+  },
+  {
+    slug: "trending-now-empty",
+    path: "/review/harness/trending-now-empty",
+    settleMs: 500,
+  },
+  { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
+  {
+    // PROVES the disabled Finish button's tooltip actually renders on hover —
+    // asserting it exists in the DOM (opacity-0 by default) is not evidence;
+    // this drives a real hover on the real button and screenshots the result.
+    // Desktop only: there is no hover on a touch viewport, which is exactly
+    // why LessonFinishStatus carries the same reason as always-visible text.
+    slug: "lesson-finish-footer-hover",
+    path: "/review/harness/lesson-finish-footer",
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page
+        .getByTestId("lesson-finish-locked")
+        .getByRole("button", { name: /finish/i })
+        .hover();
+      await page.waitForTimeout(200);
+    },
+  },
+
+  // ── The anonymous review page (app/review/[token]/page.tsx) ──────────────
+  // The page loads from a stubbed fetch on mount; `networkidle` cannot see a
+  // client-side stub, hence the settle.
+  {
+    slug: "review-pending",
+    path: "/review/harness/public-review?state=pending",
+    settleMs: 400,
+  },
+  {
+    slug: "review-already-published",
+    path: "/review/harness/public-review?state=already-published",
+    settleMs: 400,
+  },
+  {
+    slug: "review-approved",
+    path: "/review/harness/public-review?state=approved",
+    settleMs: 400,
+  },
+  {
+    slug: "review-changes-requested",
+    path: "/review/harness/public-review?state=changes-requested",
+    settleMs: 400,
+  },
+  {
+    slug: "review-revoked",
+    path: "/review/harness/public-review?state=revoked",
+    settleMs: 400,
+  },
+  {
+    slug: "review-expired",
+    path: "/review/harness/public-review?state=expired",
+    settleMs: 400,
+  },
+  {
+    // POST-DECISION, driven through the REAL Deny button rather than fed as a
+    // fixture — this proves the button wires to the deny action and that the
+    // page re-renders into the denied screen.
+    slug: "review-after-deny",
+    path: "/review/harness/public-review?state=pending",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Deny", exact: true }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+
+  // ── The creator-side share affordance (components/posts/ReviewLinkShare) ──
+  { slug: "review-link-share", path: "/review/harness/review-link-share" },
+  {
+    // HOVER-REVEALED COPY BUTTON. Desktop only: below 640px (and on any coarse
+    // pointer) the button is permanently visible by design, so there is no
+    // hover state to capture there — `review-link-share--mobile-*` above is
+    // the evidence for that case.
+    slug: "review-link-share-hover",
+    path: "/review/harness/review-link-share",
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByTestId("review-link-field").first().hover();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // THE "COPIED" CONFIRMATION, driven by a real click on the real button.
+    slug: "review-link-share-copied",
+    path: "/review/harness/review-link-share",
+    viewports: ["desktop"],
+    action: async (page) => {
+      const field = page.getByTestId("review-link-field").first();
+      await field.hover();
+      await field.getByTestId("review-link-copy").click();
+      await page.waitForTimeout(250);
+    },
+  },
+
+  // ── The review link on the planner's Ripple rows (owner ruling 2026-07-26) ─
+  // The real PostPlannerTable behind a stubbed fetch. It renders from a mount
+  // effect and animates its phase sections in, so it needs a settle.
+  {
+    slug: "planner-review-link",
+    path: "/review/harness/planner-review-link",
+    settleMs: 700,
+  },
+  {
+    // THE HOVER-REVEALED COPY BUTTON, ON A REAL ROW. Desktop only: below 640px
+    // (and on any coarse pointer) it is permanently visible by design, which is
+    // what `planner-review-link--mobile-*` above is the evidence for.
+    //
+    // The row is hovered, NOT the affordance — the reveal is bound to the row's
+    // `group`, and hovering the chip itself would prove the wrong thing.
+    slug: "planner-review-link-hover",
+    path: "/review/harness/planner-review-link",
+    viewports: ["desktop"],
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByTestId("planner-row").first().hover();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // The "Copied" confirmation, driven by a real click on the real button.
+    slug: "planner-review-link-copied",
+    path: "/review/harness/planner-review-link",
+    viewports: ["desktop"],
+    settleMs: 700,
+    action: async (page) => {
+      const row = page.getByTestId("planner-row").first();
+      await row.hover();
+      await row.getByTestId("review-link-copy").click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // THE REPAIR, DRIVEN END TO END: copying a row whose 7 days lapsed mints a
+    // fresh link and copies that. The row's dim, un-clickable label must have
+    // turned into the live blue anchor by the time this lands — otherwise the
+    // feature is still the 7-day pulse this state exists to disprove.
+    slug: "planner-review-link-expired-copied",
+    path: "/review/harness/planner-review-link",
+    viewports: ["desktop"],
+    settleMs: 700,
+    action: async (page) => {
+      const row = page
+        .getByTestId("planner-row")
+        .filter({ hasText: "Gym bag essentials" })
+        .first();
+      await row.hover();
+      await row.getByTestId("review-link-copy").click();
+      await page.waitForTimeout(400);
+    },
+  },
+
+  // Admin creator-curation (owner ruling 2026-07-26). These render the REAL
+  // AdminInspirationTab with a stubbed `fetch`, and the harness clicks into a
+  // sub-view from an effect after mount — so `networkidle` is not enough on
+  // its own and every one of them needs a settle.
+  {
+    slug: "admin-curation-popular",
+    path: "/review/harness/admin-curation-popular",
+    settleMs: 800,
+  },
+  {
+    slug: "admin-curation-all-creators",
+    path: "/review/harness/admin-curation-all-creators",
+    settleMs: 800,
+  },
+  {
+    slug: "admin-curation-review",
+    path: "/review/harness/admin-curation-review",
+    settleMs: 800,
+  },
+  {
+    slug: "admin-curation-review-empty",
+    path: "/review/harness/admin-curation-review-empty",
+    settleMs: 800,
+  },
+  {
+    // AlertGroupCard fetches its member rows only when a group is expanded,
+    // through a client-side stub that never hits the network — so
+    // `networkidle` resolves before the expanded body has rendered.
+    slug: "alert-groups",
+    path: "/review/harness/alert-groups",
+    settleMs: 500,
+  },
+];
+
+/**
+ * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures
+ * just that surface. No arguments captures everything (the original behaviour).
+ */
+const SLUG_FILTER = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+const SELECTED_SURFACES =
+  SLUG_FILTER.length > 0
+    ? SURFACES.filter((s) => SLUG_FILTER.includes(s.slug))
+    : SURFACES;
+
+const VIEWPORTS = [
+  { name: "desktop", width: 1440, height: 900 },
+  { name: "mobile", width: 390, height: 900 },
+] as const;
+
+const THEMES = ["light", "dark"] as const;
+
+async function waitForServer(url: string, timeoutMs: number): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      // Any HTTP response (even a 404) means the Next.js server is up.
+      if (res.status > 0) return;
+    } catch {
+      // Not up yet — keep polling.
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`Dev server did not respond at ${url} within ${timeoutMs}ms`);
+}
+
+function startDevServer(): ChildProcess {
+  const child = spawn(
+    "npx",
+    ["next", "dev", "--port", String(PORT)],
+    {
+      cwd: path.join(__dirname, "..", ".."),
+      env: { ...process.env, NODE_ENV: "development" },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  child.stdout?.on("data", (d) => process.stdout.write(`[next dev] ${d}`));
+  child.stderr?.on("data", (d) => process.stderr.write(`[next dev] ${d}`));
+  return child;
+}
+
+async function main() {
+  mkdirSync(SCREENSHOT_DIR, { recursive: true });
+
+  console.log(`Starting next dev on port ${PORT}...`);
+  const server = startDevServer();
+  const killServer = () => {
+    if (server.pid) {
+      try {
+        process.kill(server.pid, "SIGTERM");
+      } catch {
+        /* already dead */
+      }
+    }
+  };
+  process.on("SIGINT", () => {
+    killServer();
+    process.exit(1);
+  });
+
+  let browser: Browser | undefined;
+  try {
+    await waitForServer(BASE_URL, 60_000);
+    console.log("Dev server is up. Launching Chromium...");
+
+    browser = await chromium.launch({ executablePath: CHROMIUM_PATH });
+
+    const contexts: Record<(typeof THEMES)[number], BrowserContext> = {
+      // `clipboard-write` so the REAL copy handler takes its real
+      // `navigator.clipboard` path — without it the component silently falls
+      // through to the legacy `execCommand` branch and the screenshot would be
+      // evidence for a path most users never hit.
+      light: await browser.newContext({ permissions: ["clipboard-write"] }),
+      dark: await browser.newContext({ permissions: ["clipboard-write"] }),
+    };
+    // Seed localStorage BEFORE any page script runs, in each context, so
+    // ThemeProvider's mount-time read picks it up on first paint.
+    await contexts.dark.addInitScript(() => {
+      window.localStorage.setItem("theme", "dark");
+    });
+    await contexts.light.addInitScript(() => {
+      window.localStorage.setItem("theme", "light");
+    });
+
+    for (const surface of SELECTED_SURFACES) {
+      for (const viewport of VIEWPORTS) {
+        if (surface.viewports && !surface.viewports.includes(viewport.name)) {
+          continue;
+        }
+        for (const theme of THEMES) {
+          const page = await contexts[theme].newPage();
+          await page.setViewportSize({
+            width: viewport.width,
+            height: viewport.height,
+          });
+          await page.goto(`${BASE_URL}${surface.path}`, {
+            waitUntil: "networkidle",
+          });
+          if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
+          if (surface.action) await surface.action(page);
+          const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
+          const outPath = path.join(SCREENSHOT_DIR, filename);
+          await page.screenshot({ path: outPath, fullPage: true });
+          console.log(`  ✓ ${filename}`);
+          await page.close();
+        }
+      }
+    }
+
+    console.log(`\nDone. Screenshots in ${SCREENSHOT_DIR}`);
+  } finally {
+    await browser?.close();
+    killServer();
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

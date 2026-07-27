@@ -10,6 +10,17 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
+import {
+  resolveViewFreezeDays,
+  resolveViewFreezeDaysForAccount,
+} from "@/lib/view-freeze";
+import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
@@ -102,6 +113,12 @@ async function fetchVideoViews(
 
 /**
  * Full sync: fetch all videos, upsert into PlatformPost.
+ *
+ * `force` (OAuth reconnect) NO LONGER bypasses the freeze — owner ruling
+ * (stack 2): a post beyond its campaign-over-site counting window stays
+ * frozen through reconnect resyncs. The option is kept for call-site
+ * compatibility; the freeze decision below deliberately ignores it (this is
+ * where the bypass used to live).
  */
 export async function syncTikTokPosts(
   connectedAccountId: string,
@@ -111,15 +128,42 @@ export async function syncTikTokPosts(
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
-  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
-  const force = options.force ?? false;
-
   console.log(`[TT Sync] Starting for account ${connectedAccountId}`);
   const videos = await fetchAllVideos(accessToken);
   console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
 
-  // Load the campaign pay rate ONCE (per-account, not per-post) for the snapshot.
-  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+  // Load the campaign pay rate ONCE (per-account, not per-post) for the
+  // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
+  // destructured off so the spread below writes only real Prisma columns.
+  const { campaignViewFreezeDays, ...paySnapshot } =
+    (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
+  // Effective counting window (stack 2): campaign override → caller's site
+  // value → 30-day default. `?? null` guards mocked/legacy snapshot shapes.
+  const viewFreezeDays = resolveViewFreezeDays(
+    campaignViewFreezeDays ?? null,
+    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+  );
+
+  // Mirror each video's TikTok-hosted cover to durable storage BEFORE the
+  // upsert loop — same bounded-concurrency batch pattern as
+  // lib/popular-creator-sync.ts / lib/inspiration/ingest.ts. `cover_image_url`
+  // is a SIGNED CDN url that expires within hours; once expired the stored
+  // PlatformPost.mediaUrl renders blank on Top Videos / Latest Posts grids
+  // until a viewer's page load happens to trigger heal-on-serve
+  // (/api/thumbnail). Mirroring here — while the url is still fresh, straight
+  // off the TikTok API response — removes that window for good. Idempotent +
+  // best-effort: mirrorThumbnails skips already-durable urls with no network
+  // call, and falls back to the original url on any failure, so a storage
+  // hiccup can never block the sync.
+  const mirroredThumbnails = await mirrorThumbnails(
+    videos.map((video) => ({
+      key: `platformpost-tiktok-${video.id}`,
+      url: video.cover_image_url ?? null,
+    })),
+  );
+  const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
+    videos.map((video, i) => [video.id, mirroredThumbnails[i]]),
+  );
 
   let synced = 0;
   let errors = 0;
@@ -127,13 +171,14 @@ export async function syncTikTokPosts(
   for (const video of videos) {
     try {
       const postedAt = new Date(video.create_time * 1000);
-      // Freeze logic: posts older than N days don't get view-count
-      // refreshes on periodic syncs (rate-limit throttle). force=true
-      // (e.g. OAuth reconnect) bypasses the freeze for a clean resync.
-      const isFrozen =
-        !force && differenceInDays(new Date(), postedAt) > viewFreezeDays;
+      // Posts older than the counting window are frozen: no view refresh,
+      // display and pay stop counting together. The former `!force &&`
+      // bypass (OAuth reconnect) was REMOVED here (stack 2, owner ruling):
+      // a frozen post stays frozen through reconnect resyncs — the freeze
+      // is a pay-counting boundary, not a rate-limit throttle.
+      const isFrozen = differenceInDays(new Date(), postedAt) > viewFreezeDays;
 
-      await prisma.platformPost.upsert({
+      const post = await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
             connectedAccountId,
@@ -145,7 +190,9 @@ export async function syncTikTokPosts(
           platformPostId: video.id,
           platform: "TIKTOK",
           caption: video.title ?? null,
-          mediaUrl: video.cover_image_url ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           mediaType: "VIDEO",
           viewCount: video.view_count ?? 0,
           likeCount: video.like_count ?? 0,
@@ -170,7 +217,9 @@ export async function syncTikTokPosts(
         },
         update: {
           caption: video.title ?? null,
-          mediaUrl: video.cover_image_url ?? null,
+          ...platformPostThumbnailFields(
+            mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
+          ),
           likeCount: video.like_count ?? 0,
           commentCount: video.comment_count ?? 0,
           // Frozen branch writes NO viewCount → must NOT stamp viewsSyncedAt;
@@ -185,6 +234,16 @@ export async function syncTikTokPosts(
               }),
         },
       });
+      // View-history heartbeat — same operation that just wrote viewCount.
+      // Uses the post-write row (create OR update branch both land here),
+      // so a frozen update (no viewCount write) still snapshots the
+      // unchanged stored value, which the dedupe rule collapses to at most
+      // a ~daily heartbeat.
+      await appendViewSnapshot(post.id, {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
+      });
       synced++;
     } catch (err) {
       console.error(`[TT Sync] Error syncing video ${video.id}:`, err);
@@ -197,8 +256,12 @@ export async function syncTikTokPosts(
 }
 
 /**
- * Refresh view counts for non-frozen TikTok posts. Use the `force`
- * option (e.g. from OAuth reconnect) to bypass the freeze.
+ * Refresh view counts for non-frozen TikTok posts. The freeze (posts older
+ * than the campaign-over-site counting window — lib/view-freeze.ts) ALWAYS
+ * applies: the former `force=true` bypass was removed (stack 2, owner
+ * ruling). `force` now only widens the CANDIDATE set to already-frozen rows
+ * so they re-evaluate against the current window (e.g. a widened campaign
+ * window legitimately un-freezes them); rows beyond the window stay frozen.
  */
 export async function refreshTikTokViews(
   connectedAccountId: string,
@@ -208,7 +271,10 @@ export async function refreshTikTokViews(
     force?: boolean;
   } = {},
 ): Promise<number> {
-  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
+  const viewFreezeDays = await resolveViewFreezeDaysForAccount(
+    connectedAccountId,
+    options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+  );
   const force = options.force ?? false;
 
   const posts = await prisma.platformPost.findMany({
@@ -224,25 +290,24 @@ export async function refreshTikTokViews(
 
   if (posts.length === 0) return 0;
 
-  if (!force) {
-    // Mark newly-frozen posts so future refreshes skip them.
-    const toFreeze = posts.filter(
-      (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
-    );
-    if (toFreeze.length > 0) {
-      await prisma.platformPost.updateMany({
-        where: { id: { in: toFreeze.map((p) => p.id) } },
-        data: { viewsFrozen: true },
-      });
-    }
+  // Mark newly-frozen posts so future refreshes skip them. Runs for force
+  // too — the former `if (!force)` guard was the freeze bypass this ruling
+  // removed (stack 2): a post beyond its counting window freezes, period.
+  const toFreeze = posts.filter(
+    (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
+  );
+  if (toFreeze.length > 0) {
+    await prisma.platformPost.updateMany({
+      where: { id: { in: toFreeze.map((p) => p.id) } },
+      data: { viewsFrozen: true },
+    });
   }
 
-  // Fetch views for whatever's still "active" (or everything when forced).
-  const activeIds = force
-    ? posts.map((p) => p.platformPostId)
-    : posts
-        .filter((p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays)
-        .map((p) => p.platformPostId);
+  // Fetch views ONLY for posts still inside their counting window — the
+  // former force branch fetched everything (the second half of the bypass).
+  const activeIds = posts
+    .filter((p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays)
+    .map((p) => p.platformPostId);
 
   if (activeIds.length === 0) return 0;
 
@@ -254,8 +319,12 @@ export async function refreshTikTokViews(
     if (views !== undefined && views > 0) {
       await prisma.platformPost.update({
         where: { id: post.id },
-        data: { viewCount: views },
+        // viewsFrozen: false — only in-window posts reach here (activeIds),
+        // so a force-included previously-frozen row that is STILL inside a
+        // (widened) window legitimately un-freezes; IG refresh parity.
+        data: { viewCount: views, viewsFrozen: false },
       });
+      await appendViewSnapshot(post.id, { views });
       updated++;
     }
   }

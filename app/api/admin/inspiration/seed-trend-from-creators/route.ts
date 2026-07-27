@@ -21,6 +21,10 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { trendEnrichQueue } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  mirrorThumbnails,
+  thumbnailMirrorFields,
+} from "@/lib/inspiration/thumbnail-mirror";
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireAdmin();
@@ -83,10 +87,31 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    // Mirror each source video's thumbnail to durable storage BEFORE the
+    // upsert loop — same bounded-concurrency batch pattern as
+    // lib/popular-creator-sync.ts / lib/inspiration/ingest.ts. In the common
+    // case the source PublicCreatorVideo.thumbnailUrl is ALREADY a durable
+    // media.rippleugc.com/S3 url (mirrored at its own scrape/refresh time),
+    // so mirrorThumbnails' isDurableThumbnailUrl guard skips it with zero
+    // network calls — this only does real work for the rarer row whose
+    // source mirror never landed. Without this, a raw ephemeral CDN url gets
+    // copied straight into TrendVideo, and TrendVideo is the corpus the
+    // Inspiration Ask agent's citation carousel retrieves from — the root
+    // cause of blank citation-card thumbnails after a seed run. Best-effort:
+    // mirrorThumbnails never throws, falling back to the original url on any
+    // failure, so a storage hiccup can never block seeding.
+    const mirroredThumbnails = await mirrorThumbnails(
+      videos.map((v) => ({
+        key: `trend-${v.creator.platform}-${v.platformVideoId}`,
+        url: v.thumbnailUrl,
+      })),
+    );
+
     let seeded = 0;
     let skipped = 0;
 
-    for (const v of videos) {
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
       // Defensive: drop any row whose creator lost their niche between the
       // query and the loop. The WHERE filter above should already exclude
       // these, but reading-twice keeps the contract explicit.
@@ -109,7 +134,7 @@ export async function POST(req: NextRequest) {
             platformVideoId: v.platformVideoId,
             creatorHandle: v.creator.username,
             caption: v.caption,
-            thumbnailUrl: v.thumbnailUrl,
+            ...thumbnailMirrorFields(mirroredThumbnails[i]),
             mediaUrl: v.mediaUrl,
             postUrl: v.postUrl,
             viewCount: v.viewCount,

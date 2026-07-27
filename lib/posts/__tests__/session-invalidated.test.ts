@@ -1,9 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   isSessionInvalidatedMessage,
+  isNeverGrantedPagePermissionMessage,
   isTikTokRefreshTokenDeadMessage,
+  isMetaIdentityConfirmationMessage,
   isHardCredentialFailureMessage,
   postNeedsAccountReconnect,
+  postNeedsMetaIdentityConfirmation,
+  postHasNeverGrantedPagePermissionFailure,
   reconnectPlatformsFromLogs,
 } from "@/lib/posts/session-invalidated";
 
@@ -41,16 +45,193 @@ describe("session-invalidated", () => {
       ).toBe(true);
     });
 
-    it("detects a confirm-your-identity message", () => {
+    it("is case-insensitive", () => {
+      expect(isSessionInvalidatedMessage("PERMISSION WAS REVOKED")).toBe(true);
+    });
+  });
+
+  describe("Meta never-granted-page-permission shape (verified production string, 2026-07-21 — @Studywmariaa/@nik1creates/@tradingwifniki)", () => {
+    // Verbatim production error text from Meta, copy-pasted from the failing
+    // publish's PostLog entry — NOT recon-paraphrased like the shapes above.
+    // Fires when a creator connects a FB Page but unchecks page permissions
+    // in Facebook's consent dialog: the token is valid (not an invalidated
+    // session) but was never granted the scope PFM needs to impersonate the
+    // page, so it fails every publish attempt identically and forever.
+    const VERBATIM_META_NEVER_GRANTED_ERROR =
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)";
+
+    it("detects the exact verbatim production error string", () => {
+      expect(isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR)).toBe(true);
+    });
+
+    it("is case-insensitive on the verbatim string", () => {
+      expect(
+        isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR.toUpperCase()),
+      ).toBe(true);
+    });
+
+    it("tolerates a curly apostrophe in \"user's page\"", () => {
       expect(
         isSessionInvalidatedMessage(
-          "Please confirm your identity to continue using this account",
+          "permission(s) must be granted before impersonating a user’s page",
         ),
       ).toBe(true);
     });
 
+    it("matches on the permission(s)-must-be-granted phrase alone", () => {
+      expect(
+        isSessionInvalidatedMessage(
+          "pages_show_list permission(s) must be granted before doing that",
+        ),
+      ).toBe(true);
+    });
+
+    it("regression: the pre-existing matched classes still match", () => {
+      expect(isSessionInvalidatedMessage(tokenErr)).toBe(true);
+      expect(
+        isSessionInvalidatedMessage("(#200) Permission was revoked for this page"),
+      ).toBe(true);
+    });
+
+    it("mutation check: a benign transient timeout string still does NOT match", () => {
+      expect(isSessionInvalidatedMessage("ETIMEDOUT: connect timed out")).toBe(false);
+      expect(
+        isSessionInvalidatedMessage("HTTP 502 err:frontline:upstream:bad_gateway"),
+      ).toBe(false);
+    });
+
+    describe("isNeverGrantedPagePermissionMessage — the class-specific matcher", () => {
+      it("matches the verbatim production error string", () => {
+        expect(
+          isNeverGrantedPagePermissionMessage(VERBATIM_META_NEVER_GRANTED_ERROR),
+        ).toBe(true);
+      });
+
+      it("tolerates a curly apostrophe", () => {
+        expect(
+          isNeverGrantedPagePermissionMessage(
+            "permission(s) must be granted before impersonating a user’s page",
+          ),
+        ).toBe(true);
+      });
+
+      it("does NOT match the other Meta shapes (session-invalidated, permission-revoked, confirm-identity)", () => {
+        expect(isNeverGrantedPagePermissionMessage(tokenErr)).toBe(false);
+        expect(
+          isNeverGrantedPagePermissionMessage("(#200) Permission was revoked for this page"),
+        ).toBe(false);
+        expect(
+          isNeverGrantedPagePermissionMessage("Please confirm your identity to continue"),
+        ).toBe(false);
+      });
+
+      it("does NOT match a benign message", () => {
+        expect(isNeverGrantedPagePermissionMessage("Published OK")).toBe(false);
+      });
+    });
+
+    describe("postHasNeverGrantedPagePermissionFailure — logs-level classifier", () => {
+      it("true when an ERROR log matches the never-granted-permission shape", () => {
+        expect(
+          postHasNeverGrantedPagePermissionFailure([
+            { level: "ERROR", message: VERBATIM_META_NEVER_GRANTED_ERROR },
+          ]),
+        ).toBe(true);
+      });
+
+      it("false when the matching log is not ERROR level", () => {
+        expect(
+          postHasNeverGrantedPagePermissionFailure([
+            { level: "WARN", message: VERBATIM_META_NEVER_GRANTED_ERROR },
+          ]),
+        ).toBe(false);
+      });
+
+      it("false for a plain session-invalidated ERROR log (a different Meta shape)", () => {
+        expect(
+          postHasNeverGrantedPagePermissionFailure([{ level: "ERROR", message: tokenErr }]),
+        ).toBe(false);
+      });
+
+      it("false for no logs", () => {
+        expect(postHasNeverGrantedPagePermissionFailure([])).toBe(false);
+      });
+    });
+  });
+
+  describe("Meta identity checkpoint — a TERMINAL owner action, NOT a reconnect", () => {
+    // Verbatim production shape. Meta blocks publishing until the human who
+    // administers the Page completes an identity confirmation in Meta's own
+    // UI. The OAuth credential is valid, so a reconnect mints a fresh and
+    // identically-blocked token — classifying this as a credential failure
+    // (which we did until 2026-07-26) is an unbreakable reconnect loop.
+    const VERBATIM_IDENTITY_ERROR =
+      "Failed to post to Facebook Confirm your identity before you can publish as this Page";
+
+    it("matches the verbatim production string", () => {
+      expect(isMetaIdentityConfirmationMessage(VERBATIM_IDENTITY_ERROR)).toBe(true);
+    });
+
     it("is case-insensitive", () => {
-      expect(isSessionInvalidatedMessage("PERMISSION WAS REVOKED")).toBe(true);
+      expect(
+        isMetaIdentityConfirmationMessage(VERBATIM_IDENTITY_ERROR.toUpperCase()),
+      ).toBe(true);
+    });
+
+    it("does NOT match unrelated messages", () => {
+      expect(isMetaIdentityConfirmationMessage("Published OK")).toBe(false);
+      expect(isMetaIdentityConfirmationMessage(tokenErr)).toBe(false);
+      expect(
+        isMetaIdentityConfirmationMessage("ETIMEDOUT: connect timed out"),
+      ).toBe(false);
+    });
+
+    it("is NOT a session-invalidated shape — the creator is never told to reconnect", () => {
+      expect(isSessionInvalidatedMessage(VERBATIM_IDENTITY_ERROR)).toBe(false);
+      expect(
+        isSessionInvalidatedMessage("Please confirm your identity to continue"),
+      ).toBe(false);
+      expect(
+        postNeedsAccountReconnect([
+          { level: "ERROR", message: VERBATIM_IDENTITY_ERROR },
+        ]),
+      ).toBe(false);
+    });
+
+    it("is NOT a hard credential failure — so needsReauthAt is never stamped", () => {
+      expect(isHardCredentialFailureMessage(VERBATIM_IDENTITY_ERROR)).toBe(false);
+      expect(
+        isHardCredentialFailureMessage("Please confirm your identity to continue"),
+      ).toBe(false);
+    });
+
+    it("postNeedsMetaIdentityConfirmation is true only for an ERROR-level log", () => {
+      expect(
+        postNeedsMetaIdentityConfirmation([
+          { level: "ERROR", message: VERBATIM_IDENTITY_ERROR },
+        ]),
+      ).toBe(true);
+      expect(
+        postNeedsMetaIdentityConfirmation([
+          { level: "WARN", message: VERBATIM_IDENTITY_ERROR },
+        ]),
+      ).toBe(false);
+      expect(postNeedsMetaIdentityConfirmation([])).toBe(false);
+      expect(
+        postNeedsMetaIdentityConfirmation([{ level: "ERROR", message: tokenErr }]),
+      ).toBe(false);
+    });
+
+    it("does not steal the other Meta classes from the reconnect path", () => {
+      expect(isMetaIdentityConfirmationMessage(tokenErr)).toBe(false);
+      expect(
+        isMetaIdentityConfirmationMessage("(#200) Permission was revoked for this page"),
+      ).toBe(false);
+      expect(
+        isMetaIdentityConfirmationMessage(
+          "pages_show_list permission(s) must be granted before impersonating a user's page",
+        ),
+      ).toBe(false);
     });
   });
 
@@ -91,6 +272,14 @@ describe("session-invalidated", () => {
       expect(
         isHardCredentialFailureMessage(
           "Refresh token is invalid or expired",
+        ),
+      ).toBe(true);
+    });
+
+    it("true for the verbatim Meta never-granted-page-permission production string", () => {
+      expect(
+        isHardCredentialFailureMessage(
+          "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
         ),
       ).toBe(true);
     });

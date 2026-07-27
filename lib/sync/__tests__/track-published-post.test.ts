@@ -19,9 +19,18 @@ const mockPlatformPostUpsert = vi.fn();
 const mockPlatformPostFindUnique = vi.fn();
 const mockPlatformPostUpdate = vi.fn();
 const mockConnectedAccountFindUnique = vi.fn();
+const mockRecordAlert = vi.fn();
+
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
+    },
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
       findUnique: (...args: unknown[]) =>
@@ -367,5 +376,254 @@ describe("trackPublishedPost — milestone marker seeding", () => {
 
     const arg = mockPlatformPostUpsert.mock.calls[0][0];
     expect(arg.update).not.toHaveProperty("milestoneEmailedViews");
+  });
+});
+
+// ── Prisma payload schema conformance (incident 2026-07-23) ─────────────────
+//
+// ROOT CAUSE THIS PINS: `loadCampaignPaySnapshot` returns snapshot COLUMNS
+// plus non-column "ride-alongs" (campaignViewFreezeDays — the campaign's LIVE
+// counting-window policy, deliberately never snapshotted). This writer spread
+// the whole object into `create`/`update`, so Prisma rejected the entire
+// upsert with `Unknown argument \`campaignViewFreezeDays\`` — a
+// PrismaClientValidationError, which is NOT a PrismaClientKnownRequestError
+// and so falls straight past the P2002 recovery to the callers, all of which
+// swallow it. Publishing succeeded; the post got no view/earnings tracking.
+//
+// The guard is driven by the REAL Prisma DMMF rather than a hand-copied field
+// list, so it fails for ANY future non-column field added to the snapshot
+// interface — not just this one. That is the durable fix; the destructure in
+// the source is only the instance repair.
+const PLATFORM_POST_FIELDS: ReadonlySet<string> = new Set(
+  Prisma.dmmf.datamodel.models
+    .find((m) => m.name === "PlatformPost")!
+    .fields.map((f) => f.name),
+);
+
+/** Keys in `payload` that are not real PlatformPost model fields. */
+function unknownArgs(payload: Record<string, unknown>): string[] {
+  return Object.keys(payload).filter((k) => !PLATFORM_POST_FIELDS.has(k));
+}
+
+describe("trackPublishedPost — Prisma payload contains only real columns", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPlatformPostUpsert.mockResolvedValue({ id: "pp-1" });
+    mockPlatformPostFindUnique.mockResolvedValue(null);
+    mockConnectedAccountFindUnique.mockResolvedValue({
+      campaign: {
+        paymentPerVideo: new Prisma.Decimal("35.00"),
+        basePayMinViews: 1000,
+        viewBonuses: [{ views: 10000, bonus: 5 }],
+        viewBonusMode: "REPLACE",
+        // The ride-along that broke the mint: a LIVE campaign policy that has
+        // no PlatformPost column and must never reach the Prisma payload.
+        viewFreezeDays: 30,
+      },
+    });
+  });
+
+  // Sanity: the guard is only meaningful if the field genuinely is not a
+  // column. If someone ever adds it to the schema this test tells them the
+  // guard has gone vacuous rather than silently passing forever.
+  it("campaignViewFreezeDays is not a PlatformPost column (guard is not vacuous)", () => {
+    expect(PLATFORM_POST_FIELDS.has("campaignViewFreezeDays")).toBe(false);
+    expect(PLATFORM_POST_FIELDS.has("paymentPerVideoSnapshot")).toBe(true);
+  });
+
+  // Every platform, because the ride-along is platform-independent: it is
+  // present on EVERY snapshot (including the no-campaign EMPTY_SNAPSHOT), so
+  // the mint failed 100% of the time on all four platforms — which is exactly
+  // what production showed (TIKTOK/INSTAGRAM/YOUTUBE/FACEBOOK all affected).
+  it.each(["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"] as const)(
+    "CREATE payload for %s carries no non-column args",
+    async (platform) => {
+      await trackPublishedPost({
+        postTargetId: "tgt-1",
+        connectedAccountId: "acc-1",
+        platform,
+        platformPostId: `${platform}-1`,
+        caption: "x",
+      });
+
+      const { create } = mockPlatformPostUpsert.mock.calls[0][0];
+      expect(unknownArgs(create)).toEqual([]);
+    },
+  );
+
+  it("UPDATE payload carries no non-column args when backfilling a snapshot", async () => {
+    // Existing row with NO snapshot → the update branch spreads the snapshot
+    // too, so the ride-along leaked into BOTH payloads.
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      paymentPerVideoSnapshot: null,
+      viewBonusesSnapshot: null,
+    });
+
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "YOUTUBE",
+      platformPostId: "yt-1",
+      caption: "x",
+    });
+
+    const { update } = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(unknownArgs(update)).toEqual([]);
+  });
+
+  it("the P2002 recovery update also carries no non-column args", async () => {
+    const p2002 = new Prisma.PrismaClientKnownRequestError(
+      "Unique constraint failed",
+      { code: "P2002", clientVersion: "test" },
+    );
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    mockPlatformPostUpsert.mockRejectedValueOnce(p2002);
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      id: "pp-racer",
+      paymentPerVideoSnapshot: null,
+      viewBonusesSnapshot: null,
+    });
+    mockPlatformPostUpdate.mockResolvedValueOnce({ id: "pp-racer" });
+
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "TIKTOK",
+      platformPostId: "tt-1",
+      caption: "x",
+    });
+
+    expect(unknownArgs(mockPlatformPostUpdate.mock.calls[0][0].data)).toEqual(
+      [],
+    );
+  });
+
+  // End-to-end reproduction: a schema-AWARE mock that rejects unknown args the
+  // way real Prisma does. The pre-existing suite's mock accepts any object, so
+  // it could never have caught this — that is why the bug shipped green.
+  it("mint succeeds against a schema-aware Prisma mock (the production failure)", async () => {
+    mockPlatformPostUpsert.mockImplementation((args: Record<string, never>) => {
+      for (const branch of ["create", "update"] as const) {
+        const bad = unknownArgs(
+          (args[branch] ?? {}) as Record<string, unknown>,
+        );
+        if (bad.length > 0) {
+          return Promise.reject(
+            new Prisma.PrismaClientValidationError(
+              `Unknown argument \`${bad[0]}\`. Available options are marked with ?.`,
+              { clientVersion: "test" },
+            ),
+          );
+        }
+      }
+      return Promise.resolve({ id: "pp-1" });
+    });
+
+    await expect(
+      trackPublishedPost({
+        postTargetId: "tgt-1",
+        connectedAccountId: "acc-1",
+        platform: "TIKTOK",
+        platformPostId: "tt-1",
+        caption: "x",
+      }),
+    ).resolves.toEqual({ platformPostRowId: "pp-1" });
+  });
+});
+
+// ── Failed mints must be LOUD (incident 2026-07-23) ─────────────────────────
+//
+// Every caller swallows a tracking failure so the already-live post is still
+// reported published. That is why this ran two days unnoticed. The helper now
+// files a durable SystemAlert before re-throwing.
+describe("trackPublishedPost — records an alert when the mint genuinely fails", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPlatformPostUpsert.mockResolvedValue({ id: "pp-1" });
+    mockPlatformPostFindUnique.mockResolvedValue(null);
+    mockConnectedAccountFindUnique.mockResolvedValue({ campaign: null });
+    mockRecordAlert.mockResolvedValue(undefined);
+  });
+
+  it("files an alert with the ids needed to reconcile, then re-throws", async () => {
+    const boom = new Prisma.PrismaClientValidationError("Unknown argument `x`", {
+      clientVersion: "test",
+    });
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    mockPlatformPostUpsert.mockRejectedValueOnce(boom);
+
+    await expect(
+      trackPublishedPost({
+        postTargetId: "tgt-77",
+        connectedAccountId: "acc-1",
+        platform: "TIKTOK",
+        platformPostId: "tt-9",
+        caption: "secret caption",
+      }),
+    ).rejects.toBe(boom);
+
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    const alert = mockRecordAlert.mock.calls[0][0];
+    expect(alert.severity).toBe("ERROR");
+    expect(alert.code).toBe("PUBLISH_PLATFORM_POST_MINT_FAILED");
+    expect(alert.entityType).toBe("PostTarget");
+    expect(alert.entityId).toBe("tgt-77");
+    expect(alert.error).toBe(boom);
+    expect(alert.context).toEqual({
+      platform: "TIKTOK",
+      platformPostId: "tt-9",
+      connectedAccountId: "acc-1",
+    });
+    // The alert is admin-visible: user content must not ride along in it.
+    expect(JSON.stringify(alert.context)).not.toContain("secret caption");
+  });
+
+  it("does NOT alert when the P2002 race was recovered (that is not a failure)", async () => {
+    const p2002 = new Prisma.PrismaClientKnownRequestError(
+      "Unique constraint failed",
+      { code: "P2002", clientVersion: "test" },
+    );
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    mockPlatformPostUpsert.mockRejectedValueOnce(p2002);
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      id: "pp-racer",
+      paymentPerVideoSnapshot: null,
+      viewBonusesSnapshot: null,
+    });
+    mockPlatformPostUpdate.mockResolvedValueOnce({ id: "pp-racer" });
+
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "INSTAGRAM",
+      platformPostId: "ig-1",
+      caption: "x",
+    });
+
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("alerts when a P2002 fires but the racer row cannot be re-read", async () => {
+    const p2002 = new Prisma.PrismaClientKnownRequestError(
+      "Unique constraint failed",
+      { code: "P2002", clientVersion: "test" },
+    );
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    mockPlatformPostUpsert.mockRejectedValueOnce(p2002);
+    // Recovery re-read finds nothing (row deleted between insert and re-read).
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+
+    await expect(
+      trackPublishedPost({
+        postTargetId: "tgt-1",
+        connectedAccountId: "acc-1",
+        platform: "INSTAGRAM",
+        platformPostId: "ig-1",
+        caption: "x",
+      }),
+    ).rejects.toBe(p2002);
+
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockPlatformPostUpdate).not.toHaveBeenCalled();
   });
 });

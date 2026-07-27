@@ -46,6 +46,12 @@ describe("buildCreatorOnboardingRoadmap", () => {
     expect(r.total).toBe(5);
   });
 
+  it("drive step title is 'Connect posting source', never 'Connect Google Drive' (owner directive 2026-07-22, matches PR #924's Auto Poster copy)", () => {
+    const r = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1, requiresDrive: true }, "PRO");
+    expect(r.steps.find((s) => s.id === "drive")?.title).toBe("Connect posting source");
+    expect(r.steps.some((s) => s.title === "Connect Google Drive")).toBe(false);
+  });
+
   it("marks drive complete when linked or not required", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
@@ -56,7 +62,25 @@ describe("buildCreatorOnboardingRoadmap", () => {
     expect(r.steps.find((s) => s.id === "drive")?.completed).toBe(true);
   });
 
-  it("focusMode until publish", () => {
+  it("focusMode true while plan step incomplete, even with a planned-post-adjacent state (owner scenario predecessor)", () => {
+    // campaign/drive/accounts all done, but zero planned posts yet — plan
+    // step incomplete, so focus mode still holds even though publish is the
+    // reported nextStep... wait: nextStep is "plan" here since plan is the
+    // first incomplete unskipped step.
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    });
+    expect(r.focusMode).toBe(true);
+    expect(r.nextStep?.id).toBe("plan");
+  });
+
+  it("clears focusMode as soon as the plan step completes (owner directive 2026-07-17), even with zero published posts", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -66,11 +90,11 @@ describe("buildCreatorOnboardingRoadmap", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     });
-    expect(r.focusMode).toBe(true);
+    expect(r.focusMode).toBe(false);
     expect(r.nextStep?.id).toBe("publish");
   });
 
-  it("clears focusMode after publish", () => {
+  it("focusMode stays false once plan is done regardless of publish state (100% complete case)", () => {
     const r = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
@@ -109,6 +133,105 @@ describe("buildCreatorOnboardingRoadmap", () => {
   it("preserves effectivePlan", () => {
     const r = buildCreatorOnboardingRoadmap(base, "MAX");
     expect(r.effectivePlan).toBe("MAX");
+  });
+});
+
+describe("focusMode unlocks at the PLAN step, not publish (owner directive 2026-07-17)", () => {
+  it("false when plannedPostCount>=1 even with publishedPostCount=0 (the owner's motivating scenario)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    });
+    expect(r.focusMode).toBe(false);
+  });
+
+  it("true when plan is the only incomplete step (campaign/accounts done, zero planned posts)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    });
+    expect(r.focusMode).toBe(true);
+  });
+
+  it("true when campaign is not set up yet, zero planned posts (earlier step incomplete)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 0,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    expect(r.focusMode).toBe(true);
+    expect(r.nextStep?.id).toBe("campaign");
+  });
+
+  it("true when campaign is done but accounts are not connected, zero planned posts (earlier step incomplete)", () => {
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    expect(r.focusMode).toBe(true);
+    expect(r.nextStep?.id).toBe("accounts");
+  });
+
+  it("the skipped-drive path does not change focusMode semantics (FREE non-trial: drive auto-skipped)", () => {
+    // base has requiresDrive: false, so drive is skipped for a FREE
+    // non-trialing creator — this must not itself unlock or lock focus
+    // mode; only the plan step's own completed flag does.
+    const incomplete = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    expect(incomplete.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
+    expect(incomplete.focusMode).toBe(true);
+
+    const complete = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+    });
+    expect(complete.steps.find((s) => s.id === "drive")?.skipped).toBe(true);
+    expect(complete.focusMode).toBe(false);
+  });
+
+  it("legacy/native creator with published posts but nothing planned: reused plan-step predicate yields focusMode true", () => {
+    // Documents the actual behavior of reusing the plan step's exact
+    // done-condition (plannedPostCount > 0) rather than inventing a new
+    // "planned OR published" predicate: a creator who published without
+    // ever using the in-app planner (plannedPostCount stays 0) still shows
+    // focusMode: true, because the "plan" step itself is not marked
+    // completed. This is a known consequence of reusing the plan step's
+    // condition verbatim, not a bug in this helper.
+    const r = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 1,
+      requiresDrive: true,
+    });
+    expect(r.steps.find((s) => s.id === "plan")?.completed).toBe(false);
+    expect(r.steps.find((s) => s.id === "publish")?.completed).toBe(true);
+    expect(r.focusMode).toBe(true);
   });
 });
 
@@ -155,8 +278,20 @@ describe("isNavUnlocked", () => {
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/tools", "/video-feedback"] as const)("locks %s until publish", (href) => {
+  it.each(["/tools", "/video-feedback"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    // Planned but not yet published: plan step complete, publish step not —
+    // this route must be unlocked already (it no longer waits for publish).
+    const plannedNotPublished = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
@@ -165,12 +300,22 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, mid)).toBe(false);
+    expect(isNavUnlocked(href, plannedNotPublished)).toBe(true);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
-  it.each(["/dashboard/portfolio", "/referrals"] as const)("locks %s until publish", (href) => {
+  it.each(["/dashboard/portfolio", "/referrals", "/dashboard"] as const)("locks %s until plan (not publish)", (href) => {
     const mid = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked(href, mid)).toBe(false);
+    const plannedNotPublished = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
       driveLinked: true,
@@ -179,12 +324,16 @@ describe("isNavUnlocked", () => {
       publishedPostCount: 0,
       requiresDrive: true,
     }).steps;
-    expect(isNavUnlocked(href, mid)).toBe(false);
+    expect(isNavUnlocked(href, plannedNotPublished)).toBe(true);
     expect(isNavUnlocked(href, late)).toBe(true);
   });
 
   it("unlocks unknown paths", () => {
-    expect(isNavUnlocked("/dashboard", early)).toBe(true);
+    // "/dashboard" (Analytics) is no longer an unknown path — it now shares
+    // the "/referrals" plan-gate (owner directive: Analytics greys out +
+    // locks in lockstep with the full-dashboard roadmap gate, same as
+    // Finances/Referrals). Use a genuinely NAV_RULES-absent creator route.
+    expect(isNavUnlocked("/posts/create", early)).toBe(true);
   });
 
   it("fails open when step missing", () => {
@@ -212,10 +361,11 @@ describe("navLockReason", () => {
     ["/accounts", "Set up your campaign"],
     ["/finances", "Connect your accounts"],
     ["/inspiration", "Plan your first week"],
-    ["/tools", "Publish your first video"],
-    ["/video-feedback", "Publish your first video"],
-    ["/dashboard/portfolio", "Publish your first video"],
-    ["/referrals", "Publish your first video"],
+    ["/tools", "Plan your first week"],
+    ["/video-feedback", "Plan your first week"],
+    ["/dashboard/portfolio", "Plan your first week"],
+    ["/referrals", "Plan your first week"],
+    ["/dashboard", "Plan your first week"],
   ] as const)("%s → \"Locked — %s to unlock\" while incomplete", (href, stepTitle) => {
     expect(navLockReason(href, early)).toBe(`Locked — ${stepTitle} to unlock`);
   });
@@ -228,6 +378,7 @@ describe("navLockReason", () => {
     "/video-feedback",
     "/dashboard/portfolio",
     "/referrals",
+    "/dashboard",
   ] as const)("%s → null once every step is completed", (href) => {
     expect(navLockReason(href, late)).toBeNull();
   });
@@ -275,8 +426,38 @@ describe("navLockReason", () => {
   });
 
   it("returns null for a route with no NAV_RULES entry", () => {
-    expect(navLockReason("/dashboard", early)).toBeNull();
+    // "/dashboard" (Analytics) now HAS a NAV_RULES entry — see the dedicated
+    // "/dashboard now shares the plan gate" test below. Use routes that
+    // genuinely carry no rule.
+    expect(navLockReason("/posts/create", early)).toBeNull();
     expect(navLockReason("/campaigns", early)).toBeNull();
+  });
+
+  it("/dashboard (Analytics) now shares the plan gate with /referrals — owner directive: greyed out + locked in lockstep with the full-dashboard roadmap gate", () => {
+    const midLocked = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+    expect(navLockReason("/dashboard", midLocked)).toBe(
+      "Locked — Plan your first week to unlock",
+    );
+    expect(navLockReason("/dashboard", midLocked)).toBe(
+      navLockReason("/referrals", midLocked),
+    );
+
+    const midUnlocked = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      requiresDrive: true,
+    }).steps;
+    expect(navLockReason("/dashboard", midUnlocked)).toBeNull();
   });
 
   it("fails open (null) when the required step can't be found in steps", () => {
@@ -307,6 +488,70 @@ describe("navLockReason", () => {
       const reason = navLockReason(href, mid);
       expect(reason === null).toBe(unlocked);
     }
+  });
+});
+
+describe("first-post-gated tabs unlock at plan, not publish (owner directive 2026-07-17)", () => {
+  // "/dashboard" (Analytics) joined this set later (owner directive: grey
+  // out + lock Analytics in the sidebar in lockstep with the full-dashboard
+  // roadmap gate — the exact condition that already locks Referrals here).
+  const PLAN_GATED_ROUTES = ["/tools", "/dashboard/portfolio", "/referrals", "/video-feedback", "/dashboard"] as const;
+
+  it("planned-but-not-published creator: all four plan-gated routes are unlocked", () => {
+    const steps = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+
+    for (const href of PLAN_GATED_ROUTES) {
+      expect(isNavUnlocked(href, steps)).toBe(true);
+      expect(navLockReason(href, steps)).toBeNull();
+    }
+
+    // Routes gated earlier than publish/plan are untouched by this change.
+    expect(isNavUnlocked("/finances", steps)).toBe(true); // accounts done
+    expect(isNavUnlocked("/inspiration", steps)).toBe(true); // plan done
+  });
+
+  it("not-yet-planned creator: all four plan-gated routes stay locked with plan-step copy", () => {
+    const steps = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 1,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+      requiresDrive: true,
+    }).steps;
+
+    for (const href of PLAN_GATED_ROUTES) {
+      expect(isNavUnlocked(href, steps)).toBe(false);
+      expect(navLockReason(href, steps)).toBe("Locked — Plan your first week to unlock");
+    }
+
+    // /finances only needs accounts (done here) — still unlocked.
+    expect(isNavUnlocked("/finances", steps)).toBe(true);
+    // /inspiration needs plan (not done here) — still locked, same as before.
+    expect(isNavUnlocked("/inspiration", steps)).toBe(false);
+    expect(navLockReason("/inspiration", steps)).toBe("Locked — Plan your first week to unlock");
+  });
+
+  it("/finances still needs accounts specifically (unaffected by the plan-gate move)", () => {
+    const accountsIncomplete = buildCreatorOnboardingRoadmap({
+      ...base,
+      campaignCount: 1,
+      driveLinked: true,
+      accountCount: 0,
+      plannedPostCount: 1,
+      publishedPostCount: 1,
+      requiresDrive: true,
+    }).steps;
+    expect(isNavUnlocked("/finances", accountsIncomplete)).toBe(false);
   });
 });
 

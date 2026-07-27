@@ -28,6 +28,7 @@ import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
+import AdminPayoutTreasuryCard from "./components/AdminPayoutTreasuryCard";
 import AdminReferralsTab from "./components/AdminReferralsTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminInvoicesTab from "./components/AdminInvoicesTab";
@@ -89,8 +90,6 @@ export default function AdminPage() {
   const [addCreatorPlatform, setAddCreatorPlatform] = useState<"INSTAGRAM" | "TIKTOK">("INSTAGRAM");
   const [addCreatorUsername, setAddCreatorUsername] = useState("");
   const [addingCreator, setAddingCreator] = useState(false);
-  const [syncingCreatorId, setSyncingCreatorId] = useState<string | null>(null);
-  const [deletingCreatorId, setDeletingCreatorId] = useState<string | null>(null);
 
 
   // System Health alert counts — fed into the AdminNav badge so the
@@ -344,64 +343,10 @@ export default function AdminPage() {
     }
   };
 
-  // ─── Sync single creator ──────────────────────────────────────────────────
-
-  const handleSyncCreator = async (creatorId: string) => {
-    setSyncingCreatorId(creatorId);
-    setRefreshResult(null);
-    // Look up the username from the already-loaded list so we can show
-    // "Sync queued for @foo" without depending on a response field that the
-    // PATCH endpoint never returned.
-    const creator = inspirationStats?.creators.find((c) => c.id === creatorId);
-    const label = creator ? `@${creator.username}` : "creator";
-    try {
-      const res = await fetch("/api/admin/inspiration", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ creatorId }),
-      });
-      // The PATCH endpoint ONLY enqueues a BullMQ job. It returns
-      // `{ queued: true, creatorId }` — there is no `result.username` or
-      // `result.videosFound`. The previous code read `data.result.username`,
-      // which threw a TypeError on every successful click. That TypeError
-      // landed in the catch below and surfaced as "Sync failed — network
-      // error", masking the real (working!) behaviour.
-      await readAdminApiResponse<{ queued?: boolean; creatorId?: string }>(res);
-      setRefreshResult(
-        `Sync queued for ${label}. Scrape runs in the background. Check back in a couple of minutes.`,
-      );
-      loadInspirationStats();
-    } catch (err) {
-      setRefreshResult(
-        `Sync failed for ${label}: ${describeAdminApiError(err)}`,
-      );
-    } finally {
-      setSyncingCreatorId(null);
-      setTimeout(() => setRefreshResult(null), 8000);
-    }
-  };
-
-  // ─── Delete single creator ────────────────────────────────────────────────
-
-  const handleDeleteCreator = async (creatorId: string) => {
-    setDeletingCreatorId(creatorId);
-    setRefreshResult(null);
-    try {
-      const res = await fetch("/api/admin/inspiration", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ creatorId }),
-      });
-      const data = await readAdminApiResponse<{ message?: string }>(res);
-      setRefreshResult(data?.message ?? "Creator deleted.");
-      loadInspirationStats();
-    } catch (err) {
-      setRefreshResult(`Delete failed: ${describeAdminApiError(err)}`);
-    } finally {
-      setDeletingCreatorId(null);
-      setTimeout(() => setRefreshResult(null), 8000);
-    }
-  };
+  // Per-creator sync/delete moved to the consolidated "All creators" hub on
+  // /inspiration (components/inspiration/AllCreatorsSection.tsx), which owns
+  // its own request state. The handlers and their busy-id state are gone from
+  // here rather than left dangling.
 
 
   // ─── Create brand (callback for ManageTab) ────────────────────────────────
@@ -757,7 +702,7 @@ export default function AdminPage() {
               <button
                 type="submit"
                 disabled={authLoading || !password}
-                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold text-white transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
               >
                 {authLoading ? "Verifying…" : "Unlock"}
               </button>
@@ -863,8 +808,6 @@ export default function AdminPage() {
               addCreatorPlatform={addCreatorPlatform}
               addCreatorUsername={addCreatorUsername}
               addingCreator={addingCreator}
-              syncingCreatorId={syncingCreatorId}
-              deletingCreatorId={deletingCreatorId}
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
               togglingAdminRoleId={togglingAdminRoleId}
@@ -875,8 +818,6 @@ export default function AdminPage() {
               onSetAddCreatorUsername={setAddCreatorUsername}
               onBulkRefresh={handleBulkRefresh}
               onAddCreator={handleAddCreator}
-              onSyncCreator={handleSyncCreator}
-              onDeleteCreator={handleDeleteCreator}
               onDeleteBrand={handleDeleteBrand}
               onTogglePlan={handleTogglePlan}
               onToggleAdminRole={handleToggleAdminRole}
@@ -885,13 +826,22 @@ export default function AdminPage() {
           ) : activeTab === "campaigns" ? (
             <AdminCampaignsTab />
           ) : activeTab === "settings" ? (
-            <AdminSettingsTab
-              settingsForm={settingsForm}
-              saving={saving}
-              saveSuccess={saveSuccess}
-              onSetSettingsForm={setSettingsForm}
-              onSaveSettings={handleSaveSettings}
-            />
+            <>
+              <AdminSettingsTab
+                settingsForm={settingsForm}
+                saving={saving}
+                saveSuccess={saveSuccess}
+                onSetSettingsForm={setSettingsForm}
+                onSaveSettings={handleSaveSettings}
+              />
+              {/* Env-only, read-only status — deliberately its OWN component
+                  with its OWN fetch/Verify actions rather than a SettingsGroup
+                  batched into the staged settingsForm/Save flow above: it has
+                  no field to stage (there is nothing to edit here at all). */}
+              <div className="mt-6">
+                <AdminPayoutTreasuryCard />
+              </div>
+            </>
           ) : activeTab === "referrals" ? (
             <AdminReferralsTab />
           ) : activeTab === "costs" ? (

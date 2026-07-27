@@ -8,6 +8,10 @@ import { z } from "zod";
 import { Prisma, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
+import {
+  scopeControlledCampaignIds,
+  connectedAccountScopeWhere,
+} from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
@@ -21,6 +25,11 @@ import {
   scheduleVaWarmupRemindersForUltraPost,
 } from "@/lib/va/warmup-reminder";
 import { publishPostEvent } from "@/lib/redis-pubsub";
+import {
+  buildReviewLinkSurface,
+  REVIEW_LINK_RAW_COLUMNS,
+} from "@/lib/review-link/surface";
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
@@ -33,6 +42,8 @@ import {
   computeAggregatePay,
   cpmPayForRate,
   resolveRowRate,
+  resolveViewAggregationMode,
+  groupPayViews,
   type AggregateVideoInput,
   type FallbackRate,
   type RateSnapshotRow,
@@ -223,6 +234,8 @@ interface CampaignPayFallback {
   readonly cpmMode: string;
   readonly cpmMinViews: number | null;
   readonly tierEvaluationMode: string;
+  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
+  readonly viewAggregationMode?: string | null;
 }
 
 interface ResolvedPostRate {
@@ -473,8 +486,17 @@ export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
       const av = a.viewCount ?? 0;
       return bv > av || (bv === av && b.id > a.id) ? b : a;
     });
+    // Stack 2: payable views — best-platform max under HIGHEST
+    // (byte-identical), the group's platform SUM under COMBINED. Mode
+    // resolves from the SAME campaign chain as the rate fallback.
+    const payViews = groupPayViews(
+      group.map((r) => r.viewCount ?? 0),
+      resolveViewAggregationMode(
+        options.fallbackCampaignForRow?.(best) ?? campaign,
+      ),
+    );
     const input: AggregateVideoInput = {
-      bestViews: best.viewCount ?? 0,
+      bestViews: payViews,
       rate: resolveRowRate(best, fallbackForRow(best)),
       dealKey: best.id,
       override:
@@ -614,15 +636,39 @@ async function alignWithCampaignAggregate(
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
 async function getHandler(_req: NextRequest, { params }: Params) {
-  const { actingUserId: userId, error } = await resolveActingUserId();
+  const {
+    actingUserId: userId,
+    scopeOrgId,
+    impersonating,
+    error,
+  } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;
+
+  // REASSIGNMENT ESCAPE (codex F3-r4): the post's CAMPAIGN is tenant-scoped
+  // below (~:713), but its `targets` serialize each target's connectedAccount
+  // id/handle AND drive the per-target PlatformPost metrics/mediaUrl/permalink
+  // lookup, and `engagementSessions.connectedAccount` serializes a handle too. A
+  // target's / session's connectedAccount can be REASSIGNED to another org after
+  // the post's campaign guard passes. Embed the scope as a RELATION predicate on
+  // the connectedAccount at BOTH relation boundaries so its CURRENT campaign is
+  // read ATOMICALLY with the child (no snapshot-set check/use race); a reassigned/
+  // detached account drops out, and its PlatformPost is never queried (targetKeys
+  // derive from the filtered targets). `null` off-impersonation → no-op
+  // predicates, byte-identical self-access.
+  const accountScopeWhere = impersonating
+    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+    : null;
 
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     include: {
       video: true,
+      // The post owner's account-wide review-link kill switch
+      // (lib/review-link/gate.ts), for deriving `reviewLink` below. Stripped
+      // from the response — it is an account setting, not page data.
+      user: { select: { reviewLinksDisabled: true } },
       campaign: {
         select: {
           id: true,
@@ -639,6 +685,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           cpmMode: true,
           cpmMinViews: true,
           tierEvaluationMode: true,
+          // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+          viewAggregationMode: true,
           // brandId + brand.orgType feed isBrandSponsoredCampaign so the
           // creator's rejection-feedback card knows whether a brand reviewed it
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
@@ -647,7 +695,26 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         },
       },
       targets: {
-        include: { connectedAccount: true },
+        // Response-safe connectedAccount projection: the enriched targets are
+        // serialized into the post-detail JSON (this route is impersonation-
+        // readable). A bare `include: { connectedAccount: true }` shipped EVERY
+        // ConnectedAccount column — the AES-256-GCM ciphertexts (accessToken,
+        // refreshToken, pageAccessToken, browserCookies), the residential
+        // proxyUrl and the anti-detection fingerprintSeed — to the browser, a
+        // cross-tenant account-takeover primitive. The creator post-detail UI
+        // only reads id / platform / username off each target (see
+        // app/posts/[id]/page.tsx PostTarget + PlannerSlideout), so select
+        // exactly those.
+        //
+        // Reassignment escape (codex F3-r4): under View-as admit only targets
+        // whose connectedAccount is STILL owned by the bound org, read atomically
+        // via the relation predicate. `where: {}` off-impersonation → byte-identical.
+        where: accountScopeWhere ? { connectedAccount: accountScopeWhere } : {},
+        include: {
+          connectedAccount: {
+            select: { id: true, platform: true, username: true },
+          },
+        },
       },
       // Latest decided approval record — feeds the creator's "Brand feedback"
       // card (who/when rejected). Owner-only by construction: this whole query
@@ -662,7 +729,18 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       },
       logs: { orderBy: { createdAt: "desc" } },
       engagementSessions: {
-        where: { recordingUrl: { not: null } },
+        // Reassignment escape (codex F3-r4): `connectedAccount` here has the
+        // same unchecked current-assignment relationship as targets — admit only
+        // sessions on an account STILL owned by the bound org under View-as, read
+        // atomically via the relation predicate. `connectedAccount` is required on
+        // EngagementSession, so a reassigned account (now foreign) is excluded.
+        // No-op off-impersonation.
+        where: {
+          recordingUrl: { not: null },
+          ...(accountScopeWhere
+            ? { connectedAccount: accountScopeWhere }
+            : {}),
+        },
         select: {
           id: true,
           platform: true,
@@ -680,7 +758,25 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   if (!post) {
     // Fall back to PlatformPost or UnifiedVideo (for synced videos from finances)
-    return handlePlatformPostFallback(id, userId!);
+    return handlePlatformPostFallback(id, userId!, { impersonating, scopeOrgId });
+  }
+
+  // Impersonation scope (TENANT-BOUND): a leader "viewing as" a member M may not
+  // read M's post detail (pay config, connected-account identifiers, scheduled
+  // content) for a campaign owned by ANOTHER brand M happens to belong to. Admit
+  // iff the post's CAMPAIGN is owned by the bound org (`scopeOrgId`). A post with
+  // NO campaign linkage is denied under impersonation (fail-closed). 404 (never
+  // reveal a foreign id exists), matching this route's not-found style. No-op /
+  // byte-identical when not impersonating.
+  if (impersonating) {
+    if (
+      !post.campaign ||
+      !(await scopeControlledCampaignIds(scopeOrgId!, [post.campaign.id])).has(
+        post.campaign.id,
+      )
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
   }
 
   // Fetch PlatformPost metrics for each published target.
@@ -814,6 +910,26 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({
     ...post,
     trendingFormat,
+    // Share view for the brand-reviewer link. Derived from columns already
+    // loaded on this row — no extra query, and no mint: a token comes into
+    // existence on the video-ATTACH event (lib/review-link/auto-mint.ts) or
+    // through an explicit POST to /api/brand/posts/[id]/review-link, never as
+    // a side effect of a GET.
+    reviewLink: buildReviewLinkSurface({
+      videoId: post.videoId,
+      autoFeedbackOverride: post.autoFeedbackOverride,
+      ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
+      reviewPublicId: post.reviewPublicId,
+      reviewLinkExpiresAt: post.reviewLinkExpiresAt,
+      reviewLinkRevokedAt: post.reviewLinkRevokedAt,
+    }),
+    // `user` was selected only to feed the gate above.
+    user: undefined,
+    // The derived `reviewLink` above is the ONLY form of the link the client
+    // gets. Until now `...post` shipped the raw `reviewPublicId` — a live
+    // bearer token — on every post-detail GET, whether or not the link was
+    // still valid. Strip the raw columns.
+    ...REVIEW_LINK_RAW_COLUMNS,
     // Surface the latest decision (who/when) as a single object; drop the raw
     // relation array from the payload (`undefined` is stripped by JSON).
     approvalRecords: undefined,
@@ -845,7 +961,11 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
 // ─── Fallback: PlatformPost / UnifiedVideo ───────────────────────────────────
 
-async function handlePlatformPostFallback(id: string, userId: string) {
+async function handlePlatformPostFallback(
+  id: string,
+  userId: string,
+  scope: { impersonating: boolean; scopeOrgId: string | null },
+) {
   // Try as UnifiedVideo (cross-platform matched group)
   const unified = await prisma.unifiedVideo.findFirst({
     where: { id, userId },
@@ -900,6 +1020,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       cpmMode: true,
                       cpmMinViews: true,
                       tierEvaluationMode: true,
+                      // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+                      viewAggregationMode: true,
                     },
                   },
                 },
@@ -914,6 +1036,31 @@ async function handlePlatformPostFallback(id: string, userId: string) {
   if (unified && unified.links.length > 0) {
     const firstPost = unified.links[0].platformPost;
     const campaign = firstPost.connectedAccount.campaign;
+    // Impersonation scope (TENANT-BOUND, P1-GATE2 F4): the fallback serializes
+    // EVERY linked post's handle, metrics, media/permalink and payout inputs — so
+    // it is NOT enough to gate the whole group on links[0]'s campaign. Account
+    // reassignment (app/api/accounts/[id]/route.ts) can split a unified group
+    // across orgs; a group whose FIRST link is org A but which also carries an
+    // org-B link would then leak org B's row to a "View as" org-A leader. Admit
+    // the group only if EVERY link's campaign is owned by the bound org
+    // (`scopeOrgId`); any link with no campaign linkage, or any cross-org link,
+    // denies the whole group (fail-closed). 404 — never reveal a foreign id
+    // exists. No-op / byte-identical when not impersonating.
+    if (scope.impersonating) {
+      const linkCampaignIds = unified.links.map(
+        (l) => l.platformPost.connectedAccount.campaign?.id ?? null,
+      );
+      if (linkCampaignIds.some((cid) => cid === null)) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const allowed = await scopeControlledCampaignIds(
+        scope.scopeOrgId!,
+        linkCampaignIds as string[],
+      );
+      if (!(linkCampaignIds as string[]).every((cid) => allowed.has(cid))) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+    }
     const allLinkedPosts = unified.links.map((l) => l.platformPost);
 
     const targets = unified.links.map((l) => ({
@@ -1021,6 +1168,8 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               cpmMode: true,
               cpmMinViews: true,
               tierEvaluationMode: true,
+              // Stack 2: HIGHEST|COMBINED cross-platform view aggregation.
+              viewAggregationMode: true,
             },
           },
         },
@@ -1030,6 +1179,18 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 
   if (platformPost) {
     const campaign = platformPost.connectedAccount.campaign;
+    // Impersonation scope: admit the standalone synced post only if its campaign
+    // is owned by the bound org (`scopeOrgId`). No campaign → denied under
+    // impersonation (fail-closed). No-op for self.
+    if (
+      scope.impersonating &&
+      (!campaign ||
+        !(
+          await scopeControlledCampaignIds(scope.scopeOrgId!, [campaign.id])
+        ).has(campaign.id))
+    ) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
     const targets = [{
       id: platformPost.id,
@@ -2694,7 +2855,29 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  return NextResponse.json(updated);
+  // ATTACH PATH 2 of 7 — creator uploads a video onto an EXISTING videoless
+  // planner row. This is the owner's "when a creator has a video on the row,
+  // either they upload it..." case, and the only Vercel path that ATTACHES
+  // rather than creates.
+  //
+  // Gated on `videoId !== undefined` (the request actually carried one), not on
+  // the row now having a video: a PATCH that only moves the schedule must not
+  // touch a link the brand already holds. The sync itself is idempotent, so the
+  // gate is an optimisation, not a correctness requirement — but re-running it
+  // on every unrelated PATCH would put a pointless read on the hot planner path.
+  //
+  // Placed AFTER every write path has committed and read the row fresh, so a
+  // retarget/release transaction that rolled back cannot leave us minting for a
+  // video the row no longer has.
+  if (videoId !== undefined) {
+    await syncReviewLinkForPostSafe(id);
+  }
+
+  // Strip the raw link columns from the PATCH response for the same reason the
+  // GET does: the client gets the derived `reviewLink` URL, never the bearer
+  // token itself. Before auto-minting this was theoretical (no row had a
+  // token); now a row that just gained a video has one.
+  return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
 }
 
 export const PATCH = withJsonErrorBoundary("posts/[id] PATCH", patchHandler);

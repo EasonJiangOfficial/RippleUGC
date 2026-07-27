@@ -94,13 +94,31 @@ describe("DELETE /api/admin/inspiration/popular", () => {
       },
     });
 
-    // Durable removal: clears isPopular + niche/rank. The daily sync worker
-    // only scrapes isPopular creators, so this won't be re-added.
+    // Durable removal: clears isPopular + niche/rank/campaign. The daily sync
+    // worker only scrapes isPopular creators, so this won't be re-added.
+    // popularCampaignId is cleared too (repair round 1, verifier-confirmed):
+    // this DELETE-backed removal — not setCreatorPopular({isPopular:false})
+    // directly — is the product's real "turn off popular" path (the trash
+    // button, and the Popular checkbox's uncheck handler), so it must not
+    // leave a stale campaign assignment behind.
+    //
+    // 2026-07-26: the two admin-override flags joined this write, and are now
+    // UNCONDITIONAL (they used to be spread in only for `source: "PLATFORM"`).
+    // isPopular alone is no longer durable — the >=10k auto-promotion applies
+    // to every source, so without `excludedByAdmin: true` the next popularity
+    // reconcile would put a >=10k creator straight back on the page.
     expect(updateMock).toHaveBeenCalledTimes(1);
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "c-1" },
-        data: { isPopular: false, popularNicheId: null, popularRank: 0 },
+        data: {
+          isPopular: false,
+          popularNicheId: null,
+          popularCampaignId: null,
+          popularRank: 0,
+          promotedByAdmin: false,
+          excludedByAdmin: true,
+        },
       }),
     );
   });

@@ -19,7 +19,13 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
-import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
+import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
+import {
+  buildOAuthResumePath,
+  readOAuthTransportCookie,
+} from "@/lib/oauth-transport";
+import { readWizardReturnCookie } from "@/lib/oauth-pfm-return";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { isReviewer } from "@/lib/feature-flags";
@@ -32,6 +38,7 @@ import {
   syncBrandInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -68,27 +75,44 @@ function asNumber(value: unknown): number | null {
 }
 
 function redirectFail(req: NextRequest, reason: string): NextResponse {
-  return popupCloseOrRedirect(
+  logOAuthFailure({ branch: branchForReason(reason), platform: "instagram", reason });
+  // Account-level wizard connects carry a validated wizard_return cookie — send
+  // FAILURES back to the wizard WITH the error code (matching the post-for-me
+  // failUrl pattern) so a mobile / popup-blocked creator sees why and can retry
+  // inline, instead of being ejected to /accounts (P2-2). Campaign / non-wizard
+  // connects have no cookie → default /accounts, byte-identical to before. The
+  // cookie is re-validated against the strict allow-list at read time, so no
+  // open redirect. Clear the one-shot cookie either way.
+  const base = readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
     req,
-    `${process.env.NEXTAUTH_URL}/accounts?error=${encodeURIComponent(reason)}`,
+    `${process.env.NEXTAUTH_URL}${base}${sep}error=${encodeURIComponent(reason)}`,
     "instagram",
     false,
   );
+  res.cookies.delete("wizard_return");
+  return res;
 }
 
 function redirectSuccess(
   req: NextRequest,
   campaignId: string | null,
 ): NextResponse {
-  const target = campaignId
-    ? `/campaigns/${campaignId}?success=instagram`
-    : `/accounts?success=instagram`;
-  return popupCloseOrRedirect(
+  // Account-level connect may carry a validated wizard return (join wizard's
+  // inline connect); campaign connects always return to the campaign (P2-1).
+  const base = campaignId
+    ? `/campaigns/${campaignId}`
+    : readWizardReturnCookie(req) ?? "/accounts";
+  const sep = base.includes("?") ? "&" : "?";
+  const res = popupCloseOrRedirect(
     req,
-    `${process.env.NEXTAUTH_URL}${target}`,
+    `${process.env.NEXTAUTH_URL}${base}${sep}success=instagram`,
     "instagram",
     true,
   );
+  res.cookies.delete("wizard_return");
+  return res;
 }
 
 function logSafeError(step: string, err: unknown): void {
@@ -218,7 +242,23 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
     console.error(
       "[ig-oauth/callback] Session expired during OAuth flow — popup will redirect to /login",
     );
-    return redirectFail(req, "session_expired");
+    // Transport-aware graceful exit: redirect ⇒ 302 /login (resume), popup ⇒
+    // session_expired bridge. Honors a wizard return for the visible-error base,
+    // and resumes the SAME connect (campaignId rides in the OAuth state).
+    const stateForResume = new URL(req.url).searchParams.get("state");
+    const resumeCampaignId = stateForResume?.includes(":")
+      ? stateForResume.split(":").slice(1).join(":")
+      : null;
+    return sessionExpiredResponse(
+      req,
+      "instagram",
+      buildOAuthResumePath(
+        "instagram",
+        resumeCampaignId,
+        readOAuthTransportCookie(req),
+      ),
+      { returnBase: readWizardReturnCookie(req) ?? undefined },
+    );
   }
 
   // Defense in depth: only reviewers should land here. USER/ADMIN are
@@ -346,6 +386,19 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       ),
     );
 
+    // Fire-and-forget: popular-creators corpus reconciliation (owner ruling
+    // 2026-07-23) — the "immediate hook" so this account's handle joins the
+    // corpus right away instead of waiting for the next daily-sync tick. See
+    // lib/inspiration/connected-account-popular-sync.ts.
+    reconcileConnectedAccountsIntoPopularCreators({
+      connectedAccountId: account.id,
+    }).catch((err) =>
+      console.error(
+        "[ig-oauth/callback] reconcileConnectedAccountsIntoPopularCreators failed:",
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
+
     // Run sync after the response is sent, but keep the serverless
     // function alive until it finishes. Without `after()`, Vercel kills
     // the function when the OAuth redirect response is returned, which
@@ -404,12 +457,21 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       userId: userId!,
     });
     if (recycled) {
-      return popupCloseOrRedirect(
+      // Recycled is STILL a success — honor the validated wizard return so an
+      // account-level wizard connect lands back in the wizard, not /accounts
+      // (P2-1). The trial notice belongs on the wizard/accounts, never a
+      // campaign page, so recycled never uses ownedCampaignId (matching the
+      // prior always-/accounts behaviour for non-wizard connects). Clear cookie.
+      const base = readWizardReturnCookie(req) ?? "/accounts";
+      const sep = base.includes("?") ? "&" : "?";
+      const res = popupCloseOrRedirect(
         req,
-        `${process.env.NEXTAUTH_URL}/accounts?success=instagram&notice=trial_recycled`,
+        `${process.env.NEXTAUTH_URL}${base}${sep}success=instagram&notice=trial_recycled`,
         "instagram",
         true,
       );
+      res.cookies.delete("wizard_return");
+      return res;
     }
     return redirectSuccess(req, ownedCampaignId);
   } catch (err: unknown) {

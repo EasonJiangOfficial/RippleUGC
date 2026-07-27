@@ -9,7 +9,7 @@
  * own model so the right table is queried.
  */
 import { describe, it, expect } from "vitest";
-import { trendingThumbType } from "@/components/inspiration/TrendingNowSection";
+import { trendingThumbType } from "@/components/inspiration/trending-item";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 describe("trendingThumbType", () => {

@@ -23,7 +23,10 @@ import { HelpWidget } from "@/components/help/HelpWidget";
 import { GlobalNotificationBell } from "@/components/layout/GlobalNotificationBell";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { AdminImpersonationBanner } from "@/components/AdminImpersonationBanner";
+import { PreviewRoleBanner } from "@/components/PreviewRoleBanner";
+import { StudentViewBanner } from "@/components/StudentViewBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
+import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
 import { useAdminImpersonationStatus } from "@/lib/admin/use-admin-impersonation";
 import { adminActAsWorkspaceRedirect } from "@/lib/admin/act-as-routing";
@@ -72,12 +75,21 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // only a loading spinner before being redirected to /login (the deployed
   // portfolio's "Keep this site live" button visitor is almost never
   // logged into Ripple).
-  const { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace, isVaWorkspace, isEditor } =
+  const { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace, isVaWorkspace, isEditor, isCommunityMemberView } =
     classifyRoute(pathname);
 
   useEffect(() => {
     if (status === "unauthenticated" && !isPublicPage) {
-      router.push("/login");
+      // Preserve the destination across the login round-trip (e.g. a
+      // community invite link deep-linking straight to
+      // /community-view/[communityId]) instead of dropping it — app/login's
+      // resolveLoginRedirect (lib/account-home.ts) already honors an explicit
+      // callbackUrl over its default landing for a plain creator, so setting
+      // it here is enough; safeInternalPath is reused (not a new validator)
+      // as belt-and-suspenders even though `pathname` is router-derived, not
+      // user input.
+      const dest = safeInternalPath(pathname, "");
+      router.push(dest ? `/login?callbackUrl=${encodeURIComponent(dest)}` : "/login");
       return;
     }
 
@@ -133,7 +145,19 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       }
     }
 
-    if (status === "authenticated" && !isPublicPage && !isOnboarding) {
+    if (
+      status === "authenticated" &&
+      !isPublicPage &&
+      !isOnboarding &&
+      !isCommunityMemberView
+    ) {
+      // isCommunityMemberView (/community-view/[communityId]) is exempt: a
+      // creator who joined a community via its invite link/code must be able
+      // to browse it (leaderboard/courses/roadmap, no money/posting) even if
+      // onboardingCompleted hasn't flipped yet — the invite is useless if it
+      // just bounces them into the onboarding wizard instead. Every OTHER
+      // creator surface (posting, payments, campaign creation) keeps the
+      // bounce unchanged.
       // Suppress the onboarding bounce while PendingInviteResolver is auto-
       // accepting an invite: joining an org completes onboarding, but our own
       // profile fetch can read a stale onboardingCompleted=false and push the
@@ -158,6 +182,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     status,
     isPublicPage,
     isOnboarding,
+    isCommunityMemberView,
     router,
     pathname,
     session,
@@ -182,7 +207,16 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // /portfolio/[id]/keep relay stays shell-less for EVERY visitor — see
   // lib/route-classification.ts for the full rule set.
   const isShellLessPage = isShellLessRoute(
-    { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay, isMarketplace, isVaWorkspace, isEditor },
+    {
+      isPublicPage,
+      isOnboarding,
+      isPortfolioMaker,
+      isPortfolioRelay,
+      isMarketplace,
+      isVaWorkspace,
+      isEditor,
+      isCommunityMemberView,
+    },
     status,
   );
 
@@ -212,6 +246,8 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             sees who they are acting as and can exit. Anonymous visitors never
             mount it (no session → no act-as session possible). */}
         {status === "authenticated" && <AdminImpersonationBanner />}
+        {status === "authenticated" && <PreviewRoleBanner />}
+        {status === "authenticated" && <StudentViewBanner />}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -225,6 +261,8 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           shell-full path, e.g. /dashboard where the register redirect lands). */}
       {canResolvePendingInvite && <PendingInviteResolver />}
       <AdminImpersonationBanner />
+      <PreviewRoleBanner />
+      <StudentViewBanner />
       <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
         {/* Global notification bell — see GlobalNotificationBell.tsx for the

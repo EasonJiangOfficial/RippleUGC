@@ -1,5 +1,10 @@
 /**
- * Shared transcription logic for PublicCreatorVideo rows.
+ * Shared transcription logic for reference-video rows — PublicCreatorVideo
+ * (per-creator scraped video) AND TrendVideo (niche-wide discovered corpus).
+ * Both tables carry the same 3 transcription-relevant columns (mediaUrl,
+ * postUrl, transcript); `loadReferenceVideoMedia` / `persistTranscript` below
+ * dispatch on `ReferenceVideoType` so the read/write pair can never drift
+ * onto different tables.
  *
  * Split out of app/api/transcribe/route.ts so the HEAVY path — resolving a
  * pasted-link's direct media URL via the `yt-dlp` binary, downloading the
@@ -9,14 +14,22 @@
  *
  * The Next.js route keeps only the inline fast path (a working mediaUrl that
  * downloads to real bytes on Vercel) and otherwise enqueues a worker job that
- * calls transcribeFromMedia(videoId) here.
+ * calls transcribeFromMedia(videoId, referenceType) here.
  */
 import { execFile } from "child_process";
 import { mkdtemp, readdir, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requestGroqTranscription } from "@/lib/groq-transcription";
+import { normalizeStoredMediaUrl } from "@/lib/storage-url";
+import {
+  findCachedTranscript,
+  saveCachedTranscript,
+} from "@/lib/inspiration/transcript-lookup";
+import { reserveTranscriptionBudget } from "@/lib/transcribe-budget";
+import { NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
 
 /**
  * Browser-like UA so platform CDNs return the actual media bytes rather than
@@ -92,7 +105,13 @@ export async function downloadMediaBytes(
   maxBytes: number = MAX_MEDIA_BYTES,
 ): Promise<ArrayBuffer | null> {
   try {
-    const response = await fetch(url, {
+    // Host-swap a bare-bucket S3 URL onto the CDN. Callers pass a PERSISTED
+    // media URL (e.g. an inspiration row's mirrored `mediaUrl`), and this is an
+    // anonymous GET — it 403s once the bucket blocks public access, and the
+    // failure is indistinguishable here from "no usable bytes" (returns null),
+    // so it would silently degrade transcription rather than raise. No-ops for
+    // every non-bucket URL and when MEDIA_CDN_URL is unset.
+    const response = await fetch(normalizeStoredMediaUrl(url) ?? url, {
       headers: { "User-Agent": BROWSER_USER_AGENT },
       redirect: "follow",
     });
@@ -158,46 +177,163 @@ export async function downloadMediaBytes(
 }
 
 /**
- * Send video bytes to Groq's Whisper API and return the transcript text.
+ * Send video bytes to Groq's Whisper API and return the transcript text PLUS
+ * the audio length Groq reports for it (see
+ * {@link GroqTranscriptionResult} in lib/groq-transcription.ts).
  *
  * Thin file-upload wrapper over the shared low-level caller in
  * lib/groq-transcription.ts (the URL-input path in
  * lib/inspiration/transcribe.ts shares the same request/error code).
  *
+ * `attributionReason` is the cost-meter bucket key (see
+ * `systemAttributionKey` in lib/usage/attribution.ts) — defaults to the
+ * original "public-creator-transcription" so nothing already booked to that
+ * bucket moves; pass `attributionReasonForReferenceType(TREND_VIDEO)` (or the
+ * literal) to book TrendVideo spend to its own bucket so it's separately
+ * observable on the cost dashboard.
+ *
  * Throws on a missing API key, a non-ok Groq response, or an empty
  * transcript so callers can surface a clear failure (route → 5xx/422,
  * worker → BullMQ retry + alert).
+ *
+ * Use this (not the plain-text {@link transcribeBufferWithGroq}) whenever the
+ * caller needs to reconcile the ASR daily budget reservation to Groq's REAL
+ * reported duration instead of the nominal placeholder — see
+ * lib/inspiration/asr-budget.ts's `reconcile`.
+ */
+export async function transcribeBufferWithGroqDetailed(
+  videoBuffer: ArrayBuffer,
+  attributionReason: string = "public-creator-transcription",
+): Promise<{ text: string; durationSec: number | null }> {
+  return requestGroqTranscription(
+    {
+      file: new Blob([videoBuffer], { type: "video/mp4" }),
+      filename: "video.mp4",
+    },
+    { attributionReason },
+  );
+}
+
+/**
+ * Text-only convenience wrapper over {@link transcribeBufferWithGroqDetailed}
+ * — a thin delegate kept so the existing tested contract (a plain
+ * `Promise<string>`) and every current caller that only wants the transcript
+ * text keep working unchanged. Callers that need to reconcile the ASR daily
+ * budget to Groq's REAL reported duration should use
+ * {@link transcribeBufferWithGroqDetailed} directly instead.
  */
 export async function transcribeBufferWithGroq(
   videoBuffer: ArrayBuffer,
+  attributionReason: string = "public-creator-transcription",
 ): Promise<string> {
-  const { text } = await requestGroqTranscription({
-    file: new Blob([videoBuffer], { type: "video/mp4" }),
-    filename: "video.mp4",
-  });
+  const { text } = await transcribeBufferWithGroqDetailed(
+    videoBuffer,
+    attributionReason,
+  );
   return text;
+}
+
+/**
+ * Cost-meter attribution bucket for a reference video's Groq spend, keyed by
+ * source table so TrendVideo transcription spend is observable separately
+ * from PublicCreatorVideo spend on the cost dashboard. Shared by
+ * transcribeFromMedia (below) and the route's inline fast path so the two
+ * call sites can never pick different buckets for the same type.
+ */
+export function attributionReasonForReferenceType(
+  referenceType: ReferenceVideoType,
+): string {
+  return referenceType === ReferenceVideoType.TREND_VIDEO
+    ? "trend-video-transcription"
+    : "public-creator-transcription";
+}
+
+/**
+ * The 3 columns both PublicCreatorVideo and TrendVideo carry for
+ * transcription. Shape is identical across both tables by construction (see
+ * prisma/schema.prisma) so a single interface covers both.
+ */
+interface ReferenceVideoMedia {
+  readonly mediaUrl: string | null;
+  readonly postUrl: string;
+  readonly transcript: string | null;
+}
+
+/**
+ * Load the transcription-relevant columns from whichever table backs
+ * `referenceType`. Paired 1:1 with `persistTranscript` below — both dispatch
+ * on the SAME `referenceType`, so the read and write can never target
+ * different tables for one call. Exported so the route can reuse the exact
+ * dispatch logic instead of duplicating the `if` here.
+ */
+export async function loadReferenceVideoMedia(
+  videoId: string,
+  referenceType: ReferenceVideoType,
+): Promise<ReferenceVideoMedia | null> {
+  const select = { mediaUrl: true, postUrl: true, transcript: true } as const;
+  if (referenceType === ReferenceVideoType.TREND_VIDEO) {
+    return prisma.trendVideo.findUnique({ where: { id: videoId }, select });
+  }
+  return prisma.publicCreatorVideo.findUnique({ where: { id: videoId }, select });
+}
+
+/**
+ * Persist a transcript on whichever table backs `referenceType` — the
+ * write-side counterpart to `loadReferenceVideoMedia`. Exported so the route
+ * can reuse the exact same dispatch logic instead of duplicating the `if`.
+ */
+export async function persistTranscript(
+  videoId: string,
+  referenceType: ReferenceVideoType,
+  transcript: string,
+): Promise<void> {
+  if (referenceType === ReferenceVideoType.TREND_VIDEO) {
+    await prisma.trendVideo.update({ where: { id: videoId }, data: { transcript } });
+    return;
+  }
+  await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { transcript } });
 }
 
 /**
  * The HEAVY transcription path — runs ON THE WORKER (which has yt-dlp).
  *
- * 1. Load the PublicCreatorVideo. Missing row → throw (404-equivalent).
- * 2. Cached transcript → short-circuit, return it.
+ * 1. Load the reference video (PublicCreatorVideo or TrendVideo, per
+ *    `referenceType`). Missing row → throw (404-equivalent).
+ * 2. Cached transcript (this row) → short-circuit, return it.
+ * 2b. Cross-table transcript cache (lib/inspiration/transcript-lookup.ts) →
+ *     short-circuit, persist onto this row, return it. Zero ASR calls. This
+ *     is the MAJORITY transcription path (the route returns 202 and this
+ *     function does the real work) — skipping this check here would bypass
+ *     the cache for most requests.
  * 3. Resolve media: use mediaUrl if it downloads to real (non-HTML) bytes;
  *    otherwise resolve the direct URL from postUrl via yt-dlp and download.
- * 4. Send bytes to Groq Whisper.
- * 5. Persist the transcript (and cache the resolved mediaUrl) on the row.
+ * 3b. Reserve the shared daily ASR budget (lib/transcribe-budget.ts).
+ *     `AsrBudgetExhaustedError` propagates UNCAUGHT — it is a distinct,
+ *     retryable throw, never treated as a transcription failure, and (since
+ *     it fires before any Groq call or persist) poisons no row state.
+ * 4. Send bytes to Groq Whisper. Reconcile the reservation on success, or
+ *    release() it on a genuine ASR failure.
+ * 5. Persist the transcript on the SAME row it was loaded from, then
+ *    write-through the cross-table cache (best-effort) for future requests.
+ *
+ * `referenceType` defaults to PUBLIC_CREATOR_VIDEO. That default is
+ * load-bearing twice over: (a) existing callers (and lib/__tests__/
+ * transcription.test.ts) invoke this with a single arg, and (b) BullMQ jobs
+ * already enqueued in production when this deploys carry job data with NO
+ * `referenceType` field — the worker must keep transcribing those as
+ * PublicCreatorVideo rather than throwing on an undefined type.
  *
  * Returns the transcript, or throws on any hard failure (no media, download
- * failure, Groq error). The worker wrapper turns a throw into a BullMQ retry
- * + alert; the next POST poll then sees either the cached transcript (200) or
+ * failure, Groq error, ASR budget exhausted). The worker wrapper
+ * (worker/scrape.ts's withWorkerAlerts) turns a throw into a BullMQ retry +
+ * alert; the next POST poll then sees either the cached transcript (200) or
  * another processing window.
  */
-export async function transcribeFromMedia(videoId: string): Promise<string> {
-  const video = await prisma.publicCreatorVideo.findUnique({
-    where: { id: videoId },
-    select: { mediaUrl: true, postUrl: true, transcript: true },
-  });
+export async function transcribeFromMedia(
+  videoId: string,
+  referenceType: ReferenceVideoType = ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+): Promise<string> {
+  const video = await loadReferenceVideoMedia(videoId, referenceType);
 
   if (!video) {
     throw new Error(`Video not found: ${videoId}`);
@@ -206,6 +342,17 @@ export async function transcribeFromMedia(videoId: string): Promise<string> {
   // Cached transcript — nothing to do.
   if (video.transcript) {
     return video.transcript;
+  }
+
+  // Cross-table transcript cache — this is the MAJORITY transcription path
+  // (the route returns 202 and this worker function does the real work), so
+  // skipping this check here would bypass the cache for most requests. Same
+  // underlying-media identity check as the route's inline path — see
+  // lib/inspiration/media-key.ts. Zero ASR calls on a hit.
+  const cacheHit = await findCachedTranscript(video.postUrl);
+  if (cacheHit) {
+    await persistTranscript(videoId, referenceType, cacheHit.transcript);
+    return cacheHit.transcript;
   }
 
   let videoBuffer: ArrayBuffer | null = null;
@@ -233,18 +380,57 @@ export async function transcribeFromMedia(videoId: string): Promise<string> {
     );
   }
 
-  const transcript = await transcribeBufferWithGroq(videoBuffer);
+  // Shared daily ASR budget gate (lib/transcribe-budget.ts) — reserved
+  // immediately before the real Groq call, the layer that actually meters ASR
+  // spend for this (majority) worker path. `AsrBudgetExhaustedError` is
+  // DELIBERATELY let through uncaught: it must reach the BullMQ processor as
+  // a distinct, retryable throw — NEVER treated as a download/transcription
+  // failure. It writes nothing (no TranscriptCache row, no persistTranscript
+  // call) before this point, so a budget denial here poisons no row state;
+  // BullMQ's normal retry (attempts: 2, fixed 5s backoff — see
+  // lib/queue.ts's transcribeQueue) picks the job back up rather than any
+  // special-cased "permanently failed" handling.
+  const reservation = await reserveTranscriptionBudget();
 
-  // Persist the transcript (and cache the freshly-resolved mediaUrl, if any) so
-  // future polls short-circuit. This is NOT best-effort: the polling client
-  // only ever reads the transcript back from the DB, so a transcript that
-  // fails to persist is invisible to it. Letting the write throw fails the
-  // BullMQ job (retry + alert) instead of silently producing a transcript no
-  // one can see. The transcript is returned only after a successful write.
-  await prisma.publicCreatorVideo.update({
-    where: { id: videoId },
-    data: { transcript },
-  });
+  let transcript: string;
+  let durationSec: number | null;
+  try {
+    ({ text: transcript, durationSec } = await transcribeBufferWithGroqDetailed(
+      videoBuffer,
+      attributionReasonForReferenceType(referenceType),
+    ));
+  } catch (err) {
+    // Genuine ASR failure (not a budget denial — that throw happens above,
+    // before this try block) — refund the reservation, nothing was
+    // transcribed.
+    await reservation.release();
+    throw err;
+  }
+
+  // Reconcile to Groq's REAL reported duration (F5) — the whole point of the
+  // reserve→reconcile lifecycle is metering ACTUAL minutes, not a flat
+  // nominal figure per call. A missing/non-positive duration (Groq omitted
+  // it) falls back to the reserved nominal seconds rather than fabricating a
+  // "real" duration we don't have (mirrors asr-budget.ts's own documented
+  // fallback for an unknown duration).
+  const actualSec =
+    typeof durationSec === "number" && durationSec > 0
+      ? durationSec
+      : NOMINAL_ASR_SEC;
+  await reservation.reconcile(actualSec);
+
+  // Persist the transcript so future polls short-circuit. This is NOT
+  // best-effort: the polling client only ever reads the transcript back from
+  // the DB, so a transcript that fails to persist is invisible to it. Letting
+  // the write throw fails the BullMQ job (retry + alert) instead of silently
+  // producing a transcript no one can see. The transcript is returned only
+  // after a successful write.
+  await persistTranscript(videoId, referenceType, transcript);
+
+  // Write-through the cross-table cache so the next request for the same
+  // underlying media (any table, any row) is a free hit. Best-effort
+  // internally — never throws.
+  await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
 
   return transcript;
 }

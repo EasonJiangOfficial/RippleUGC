@@ -7,8 +7,11 @@
  * brand → community order (#820). These tests pin, adversarially, exactly which
  * groups each account TYPE sees — the security-critical assertions are the STAFF
  * rows (a flagged VA / editor holding a BRAND/COMMUNITY-org membership must NOT
- * get the brand/community groups — confinement holds because the org gates key on
- * role==="BRAND", which no staff seat ever is).
+ * get the brand/community groups). Under the manager-inclusive gate (#71 round 2)
+ * confinement no longer rests on primary role: sessionManagesBrand/CommunityOrg
+ * admit only OWNER|MANAGER seats (ORG_MANAGER_ROLES) of the matching org kind, so
+ * a VA / EDITOR / HEAD_EDITOR seat is excluded because its role is not in that set
+ * — not because the session is role CREATOR.
  *
  * The child groups are mocked to identity markers so the unit under test is the
  * COMPOSER's gating logic; the REAL facet predicates (lib/team/workspace) run —
@@ -16,8 +19,9 @@
  * isCreatorEnabled / teamMemberships), never injected booleans.
  *
  * MUTATION-SMOKE anchors (verified red, then restored):
- *   (a) drop the `role === "BRAND" &&` guard on showBrand/showCommunity → the
- *       STAFF rows (flagged VA / editor) light up the brand/community group → RED.
+ *   (a) widen ORG_MANAGER_ROLES to include VA/EDITOR (or drop the role check in
+ *       managesOrgOfKind) → the STAFF rows (flagged VA / editor) light up the
+ *       brand/community group → RED.
  *   (b) drop the `isCreatorEnabled` check on showCreatorAccountCard → the
  *       not-enabled brand-owner row shows the card → RED.
  *   (c) flip showCreator to `role === "BRAND" && ...` → pure-creator loses the
@@ -136,11 +140,14 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
     });
   });
 
-  it("COACH / MANAGER (non-staff BRAND-org team member, role CREATOR): account group only — NO brand group", () => {
-    // Documents the accepted owner-centric exclusion: a non-staff team member is
-    // NOT the org owner, so they get their personal account group, never the
-    // brand settings (name / colors / delete-brand). sessionHasBrandAccess would
-    // be permissive here — the `role === "BRAND"` guard is what excludes them.
+  it("MANAGER of a BRAND org (role CREATOR, the populated dual account): account group + brand group", () => {
+    // Manager-inclusive gate (#71 round 2): the owner-centric exclusion is
+    // superseded. A MANAGER seat can already drive every org-settings API —
+    // requireOrgSession (lib/brand-auth.ts) resolves any membership to teamRole
+    // OWNER|MANAGER — so the UI must show the brand group to match that grant.
+    // This is the real, populated "creator assigned to a brand" dual account.
+    // (Staff seats EDITOR / HEAD_EDITOR / VA stay excluded — see the STAFF
+    // CONFINEMENT block below.)
     stubSession({
       role: "CREATOR",
       isCreatorEnabled: false,
@@ -150,7 +157,7 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
     expect(visibleGroups()).toEqual({
       creator: true,
       card: false,
-      brand: false,
+      brand: true,
       community: false,
     });
   });
@@ -160,8 +167,9 @@ describe("unified settings — STAFF CONFINEMENT (the security assertions)", () 
   it("FLAGGED VA on a BRAND org: creator/account group ONLY — never the brand group", () => {
     // A flagged VA can reach /settings (middleware exempts creator pages for
     // flagged staff). Their teamMembership is BRAND-org, so the PERMISSIVE
-    // sessionHasBrandAccess returns true — but showBrand AND-s role==="BRAND",
-    // and a VA is role CREATOR, so the brand group must stay hidden.
+    // sessionHasBrandAccess returns true — but showBrand uses sessionManagesBrandOrg,
+    // which admits only OWNER|MANAGER seats (ORG_MANAGER_ROLES); a VA's role is not
+    // in that set, so the brand group must stay hidden.
     stubSession({
       role: "CREATOR",
       isCreatorEnabled: true,

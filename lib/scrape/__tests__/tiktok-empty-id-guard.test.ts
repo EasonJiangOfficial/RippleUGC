@@ -1,25 +1,23 @@
 /**
- * Tests for the empty-platformVideoId guards in the TikTok inspiration
- * scraper (HIGH hardening bug).
+ * Tests for the empty-platformVideoId guard in the TikTok inspiration
+ * scraper's mapper (HIGH hardening bug).
  *
- * Both TikTok mappers previously produced `platformVideoId: ""` when the
- * source `id` field was missing:
- *   - scrapeViaYtDlp: `String(item.id ?? "")`
- *   - mapTikTokItem:  `String(item.id ?? item.video?.id ?? "")`
+ * `mapTikTokItem` previously produced `platformVideoId: ""` when the source
+ * `id` field was missing:  `String(item.id ?? item.video?.id ?? "")`.
  *
  * PublicCreatorVideo.platformVideoId is a non-nullable String with a unique
  * `@@unique([creatorId, platformVideoId])` constraint, so '' is a legal value
  * and every empty-id item collides on `(creatorId, '')` — N videos collapse
- * into one garbage row. These tests prove empty-id items never enter the
- * returned array (the source-level fix), regardless of which strategy ran.
+ * into one garbage row. This test proves empty-id items never enter the
+ * returned array (the source-level fix).
  *
- * yt-dlp is mocked at `child_process.execFile`; the RapidAPI / web-API paths
- * are mocked at `axios`.
+ * RapidAPI (tiktok-api23) is the sole scrape strategy (the yt-dlp,
+ * profile-page, and web-API strategies that used to precede/follow it were
+ * removed along with the IPRoyal proxy they depended on) — mocked at axios.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockAxiosGet = vi.fn();
-const mockExecFile = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -33,16 +31,6 @@ vi.mock("axios", async () => {
   };
 });
 
-vi.mock("child_process", () => ({
-  execFile: (...args: unknown[]) => mockExecFile(...args),
-}));
-
-// `./proxy` reads no env we care about here, but keep it deterministic so the
-// scraper builds the same args every test run.
-vi.mock("@/lib/scrape/proxy", () => ({
-  getProxyConfig: () => ({}),
-}));
-
 vi.mock("@/lib/redis-pubsub", () => ({
   getPublisher: () => ({
     get: async () => null,
@@ -54,123 +42,81 @@ vi.mock("@/lib/redis-pubsub", () => ({
 
 let scrapeTikTokInspiration: typeof import("@/lib/scrape/tiktok-inspiration").scrapeTikTokInspiration;
 
-
-/**
- * Drive `child_process.execFile(cmd, args, opts, cb)` — the scraper's yt-dlp
- * call — by invoking the trailing callback with the provided stdout (one JSON
- * object per line, matching `--dump-json`).
- */
-function ytDlpReturns(lines: string): void {
-  mockExecFile.mockImplementation(
-    (_cmd: string, _args: string[], _opts: unknown, cb: unknown) => {
-      (cb as (e: Error | null, out: string, err: string) => void)(
-        null,
-        lines,
-        "",
-      );
-    },
-  );
-}
-
-/** Force yt-dlp to fail so a fallback strategy is exercised instead. */
-function ytDlpFails(): void {
-  mockExecFile.mockImplementation(
-    (_cmd: string, _args: string[], _opts: unknown, cb: unknown) => {
-      (cb as (e: Error | null, out: string, err: string) => void)(
-        new Error("yt-dlp boom"),
-        "",
-        "boom",
-      );
-    },
-  );
-}
-
 beforeEach(async () => {
   const mod = await import("@/lib/scrape/tiktok-inspiration");
   scrapeTikTokInspiration = mod.scrapeTikTokInspiration;
-  delete process.env.RAPIDAPI_KEY;
-  delete process.env.SCRAPE_PROXY_URL;
-  delete process.env.SCRAPE_PROXY_URLS;
+  process.env.RAPIDAPI_KEY = "test-key";
 });
 
 afterEach(() => {
   mockAxiosGet.mockReset();
-  mockExecFile.mockReset();
+  delete process.env.RAPIDAPI_KEY;
 });
 
-describe("scrapeViaYtDlp — empty-id guard (HIGH)", () => {
-  it("drops items with a missing/empty id and keeps valid ones", async () => {
-    // Two valid ids + one with no id at all + one with id "" → only 2 survive.
-    const stdout = [
-      JSON.stringify({ id: "111", title: "a", view_count: 10 }),
-      JSON.stringify({ title: "no id here", view_count: 20 }),
-      JSON.stringify({ id: "", title: "empty id", view_count: 30 }),
-      JSON.stringify({ id: "222", title: "b", view_count: 40 }),
-    ].join("\n");
-    ytDlpReturns(stdout);
+describe("mapTikTokItem — empty-id guard via RapidAPI (HIGH)", () => {
+  it("drops items with a missing/empty id and keeps valid ones (top-level + nested video.id)", async () => {
+    // Step 1: resolve secUid. Step 2: fetch posts — 2 valid ids (one
+    // top-level `id`, one nested `video.id`) + one item with no id at all +
+    // one item with id "" → only the 2 valid ones survive.
+    mockAxiosGet
+      .mockResolvedValueOnce({
+        data: { userInfo: { user: { secUid: "SEC123" } } },
+        headers: {},
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            itemList: [
+              { id: "111", desc: "a", stats: { playCount: 10 } },
+              { desc: "no id here", stats: { playCount: 20 } },
+              { id: "", desc: "empty id", stats: { playCount: 30 } },
+              {
+                video: { id: "222" },
+                desc: "nested id",
+                stats: { playCount: 40 },
+              },
+            ],
+          },
+        },
+        headers: {},
+      });
 
     const videos = await scrapeTikTokInspiration("creator");
 
-    expect(videos.map((v) => v.platformVideoId)).toEqual(["111", "222"]);
+    expect(videos.map((v) => v.platformVideoId).sort()).toEqual([
+      "111",
+      "222",
+    ]);
     // No empty-string ids leaked through.
     expect(videos.every((v) => v.platformVideoId !== "")).toBe(true);
     // postUrl for the kept rows must reference the real id, not `undefined`.
-    expect(videos[0].postUrl).not.toContain("/video/undefined");
-    expect(videos[0].postUrl).not.toMatch(/\/video\/$/);
+    expect(
+      videos.some((v) => v.postUrl.includes("/video/undefined")),
+    ).toBe(false);
   });
 
-  it("returns [] (and falls through) when EVERY yt-dlp item lacks an id", async () => {
-    // All empty-id → yt-dlp yields 0 usable videos → strategy falls through.
-    const stdout = [
-      JSON.stringify({ title: "x" }),
-      JSON.stringify({ id: "", title: "y" }),
-    ].join("\n");
-    // First call (yt-dlp) returns only empty-id rows; with no RAPIDAPI_KEY and
-    // axios rejecting the HTML/web-API fallbacks, the whole scrape throws.
-    ytDlpReturns(stdout);
-    mockAxiosGet.mockRejectedValue(new Error("network down"));
+  it("throws when EVERY RapidAPI item lacks an id (0 usable videos, no fallback strategy left)", async () => {
+    mockAxiosGet
+      .mockResolvedValueOnce({
+        data: { userInfo: { user: { secUid: "SEC123" } } },
+        headers: {},
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            itemList: [
+              { desc: "x", stats: { playCount: 1 } },
+              { id: "", desc: "y", stats: { playCount: 2 } },
+            ],
+          },
+        },
+        headers: {},
+      });
 
+    // All items map to null (no usable id) → RapidAPI yields 0 usable
+    // videos → with no other strategy remaining, the whole scrape throws.
     await expect(scrapeTikTokInspiration("creator")).rejects.toThrow(
       /All strategies failed/,
-    );
-  });
-});
-
-describe("mapTikTokItem — empty-id guard via web API (HIGH)", () => {
-  it("drops empty-id items returned by the TikTok web API", async () => {
-    ytDlpFails(); // force fall-through past strategy 1
-
-    // Strategy 3 (profile page HTML) — return HTML with NO parseable data so it
-    // yields [] and we fall through to strategy 4 (web API). The web API path
-    // first GETs the profile page for secUid, then GETs item_list.
-    const profileHtmlNoData = "<html><head><title>nope</title></head><body></body></html>";
-    const profileHtmlWithSecUid =
-      '<html><body><script>"secUid":"SEC123"</script></body></html>';
-    const itemListPayload = {
-      itemList: [
-        { id: "aaa", desc: "valid", stats: { playCount: 5 } },
-        { desc: "no id", stats: { playCount: 9 } }, // no id, no video.id
-        { id: "", desc: "empty id", stats: { playCount: 1 } },
-        { video: { id: "bbb" }, desc: "nested id", stats: { playCount: 7 } },
-      ],
-    };
-
-    // Call order:
-    //  1) scrapeFromProfilePage GET profile → no data
-    //  2) scrapeFromWebApi GET profile → secUid
-    //  3) scrapeFromWebApi GET item_list → payload
-    mockAxiosGet
-      .mockResolvedValueOnce({ data: profileHtmlNoData })
-      .mockResolvedValueOnce({ data: profileHtmlWithSecUid })
-      .mockResolvedValueOnce({ data: itemListPayload });
-
-    const videos = await scrapeTikTokInspiration("creator");
-
-    // Only the two items that resolve a real id survive (top-level + nested).
-    expect(videos.map((v) => v.platformVideoId).sort()).toEqual(["aaa", "bbb"]);
-    expect(videos.every((v) => v.platformVideoId !== "")).toBe(true);
-    expect(videos.some((v) => v.postUrl.includes("/video/undefined"))).toBe(
-      false,
     );
   });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * InspirationSection must NOT fetch /api/campaigns/<id>/inspiration with an
- * empty campaignId. Repro: the Post Planner slideout renders the "Video
+ * empty campaignId. Repro: the Auto Poster slideout renders the "Video
  * Inspiration" panel before a campaign is picked; an empty id produced
  * /api/campaigns//inspiration → 404 → the misleading "Failed to load
  * inspiration sources" / "Network error" the user saw. The guard short-circuits

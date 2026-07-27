@@ -69,7 +69,11 @@ export function buildCreatorOnboardingRoadmap(
     },
     {
       id: "drive",
-      title: "Connect Google Drive",
+      // Renamed from "Connect Google Drive" (owner directive 2026-07-22):
+      // PR #924 already renamed the Auto Poster's own CTA to "Connect
+      // posting source" since Google Drive is one posting-source type among
+      // several — this checklist copy was stale.
+      title: "Connect posting source",
       description: "Ripple watches a folder and fills your planner automatically.",
       href: "/posts/create",
       completed: driveDone,
@@ -94,7 +98,7 @@ export function buildCreatorOnboardingRoadmap(
     {
       id: "publish",
       title: "Publish your first video",
-      description: "Your first post goes live — then the full dashboard unlocks.",
+      description: "Your first post goes live.",
       href: "/posts/create",
       completed: signals.publishedPostCount > 0,
       skipped: false,
@@ -110,7 +114,11 @@ export function buildCreatorOnboardingRoadmap(
     completed: s.completed,
   }));
   const nextStep = steps.find((s) => !s.skipped && !s.completed) ?? null;
-  const publishDone = steps.find((s) => s.id === "publish")?.completed ?? false;
+  // Owner directive 2026-07-17: focus mode now clears at the same point the
+  // four plan-gated nav tabs unlock (#890/#891) — the PLAN step, not publish.
+  // Reuse the "plan" step's own completed flag (built above from
+  // `signals.plannedPostCount > 0`) rather than inventing a second predicate.
+  const planDone = steps.find((s) => s.id === "plan")?.completed ?? false;
 
   return {
     steps,
@@ -119,7 +127,7 @@ export function buildCreatorOnboardingRoadmap(
     total,
     pct,
     nextStep,
-    focusMode: !publishDone,
+    focusMode: !planDone,
     requiresDrive: signals.requiresDrive,
     driveLinked: signals.driveLinked,
     effectivePlan,
@@ -128,12 +136,19 @@ export function buildCreatorOnboardingRoadmap(
 
 const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/finances": "accounts",
-  "/tools": "publish",
+  "/tools": "plan",
   "/accounts": "campaign",
   "/inspiration": "plan",
-  "/dashboard/portfolio": "publish",
-  "/referrals": "publish",
-  "/video-feedback": "publish",
+  "/dashboard/portfolio": "plan",
+  "/referrals": "plan",
+  "/video-feedback": "plan",
+  // Owner directive 2026-07-22: the sidebar's "Analytics" item (href
+  // /dashboard) greys out + locks in lockstep with the SAME "plan" step
+  // that already gates Referrals — this is also exactly the condition
+  // `focusMode`/`gated` uses to show the /dashboard page's own "Complete
+  // your roadmap … to unlock your full dashboard" header, so the nav item
+  // and the page it points to now unlock at the same moment.
+  "/dashboard": "plan",
 };
 
 export function isNavUnlocked(href: string, steps: CreatorOnboardingStep[]): boolean {

@@ -20,8 +20,10 @@
  *
  * Design notes
  * ────────────
- * Scrape backends (instagram-looter2 for IG, yt-dlp/RapidAPI fallback for
- * TikTok) return up to PER_CREATOR_VIDEO_LIMIT videos newest-first.
+ * Scrape backends (instagram-looter2 for IG, tiktok-api23 RapidAPI for
+ * TikTok) return up to PER_CREATOR_VIDEO_LIMIT videos newest-first. Both are
+ * unproxied RapidAPI providers — the IG path's former free-web-API fallback
+ * (proxy-dependent) was removed; see scrapeInstagramForSync's doc comment.
  *
  * INITIAL vs SUBSEQUENT sync (looter2-budget reduction)
  * ─────────────────────────────────────────────────────
@@ -60,14 +62,19 @@
  */
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
-import {
-  scrapeInstagramViaRapidApi,
-  scrapeInstagramViaWebApi,
-} from "@/lib/scrape/instagram-inspiration";
+import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
-import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnails,
+  thumbnailMirrorFields,
+} from "@/lib/inspiration/thumbnail-mirror";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import {
+  deriveAutoIsPopular,
+  type AutoPopularityInputs,
+} from "@/lib/inspiration/popular-view-threshold";
 
 /**
  * SHARED eligibility predicate — the single source of truth for "is this
@@ -136,24 +143,47 @@ export const CAMPAIGN_LINKED_INSPIRATION_WHERE: Prisma.PublicCreatorWhereInput =
 const UNSYNCABLE_PLATFORMS = ["YOUTUBE", "FACEBOOK"] as const;
 
 /**
+ * A PublicCreator auto-sourced from a creator's own connected account
+ * (lib/inspiration/connected-account-popular-sync.ts) whose backing account
+ * is still live. MUST be in the daily-sync target set even while
+ * `isPopular` is still false (0 videos, or under the review bar) —
+ * otherwise a freshly-reconciled row could NEVER accumulate the views that
+ * put it in front of an admin in the review queue
+ * (lib/inspiration/popular-review-queue.ts): the scrape IS what moves
+ * `maxVideoViews`, and that column is the queue's predicate. Once a creator
+ * disconnects (or is deleted), the reconciler's churn pass flips
+ * `autoActive` false, which drops the row out of this arm on the very next
+ * tick — no separate "excluded from future sync" bookkeeping needed.
+ */
+const AUTO_SOURCED_ACTIVE_WHERE: Prisma.PublicCreatorWhereInput = {
+  source: "PLATFORM",
+  autoActive: true,
+};
+
+/**
  * Full selection where-shape for the daily-sync tick's non-scoped findMany:
- * isPopular OR linked to an eligible campaign, excluding platforms that can
- * never actually sync. Exported so worker/popular-creator-daily-sync.ts
- * imports this SAME object rather than re-typing it (lib → worker is the
- * only allowed import direction between these two modules).
+ * isPopular OR linked to an eligible campaign OR auto-sourced-and-active,
+ * excluding platforms that can never actually sync. Exported so
+ * worker/popular-creator-daily-sync.ts imports this SAME object rather than
+ * re-typing it (lib → worker is the only allowed import direction between
+ * these two modules).
  */
 export const POPULAR_OR_LINKED_SELECTION_WHERE: Prisma.PublicCreatorWhereInput = {
   platform: { notIn: [...UNSYNCABLE_PLATFORMS] },
-  OR: [{ isPopular: true }, CAMPAIGN_LINKED_INSPIRATION_WHERE],
+  OR: [
+    { isPopular: true },
+    CAMPAIGN_LINKED_INSPIRATION_WHERE,
+    AUTO_SOURCED_ACTIVE_WHERE,
+  ],
 };
 
 /**
  * Returns true only when `arr` is a non-empty array. Mirrors the guard in
  * refresh-public-creator.ts — `if (!videos)` treats `[]` as truthy, which
- * lets a successful-but-empty response (rate-limited / banned / 0 posts)
- * short-circuit the IG fallback chain and falsely look like a "successful
- * 0-video scrape". Use this guard so an empty result correctly falls through
- * to the next strategy instead of clearing scrapeError on a sick account.
+ * would let a successful-but-empty response (rate-limited / banned / 0
+ * posts) falsely look like a "healthy 0-video scrape" and clear scrapeError
+ * on a sick account. Use this guard so an empty result is correctly treated
+ * as a failure.
  */
 function hasResults(
   arr: InspirationVideoData[] | null | undefined,
@@ -162,98 +192,57 @@ function hasResults(
 }
 
 /**
- * Scrape an Instagram creator for the daily-sync path with a resilient
- * fallback chain that mirrors refresh-public-creator.ts:
+ * Scrape an Instagram creator for the daily-sync path via the Looter2
+ * RapidAPI provider — the sole strategy.
  *
- *   1) RapidAPI (instagram-scraper-stable-api) — the historical sync backend
- *   2) Free web API (proxy'd, no cost/quota) — the resilience backstop
+ * Previously this had a second, resilience-backstop strategy: a free scrape
+ * of IG's public web API, used whenever RapidAPI was unavailable or came
+ * back empty (mirrors refresh-public-creator.ts's own former fallback
+ * chain). That web-API path depended on the IPRoyal residential proxy to
+ * have any chance of getting past IG's bot detection from a datacenter IP.
+ * IPRoyal is out of credit and won't be topped up (owner decision), so the
+ * fallback was removed along with the proxy helper (lib/scrape/proxy.ts).
+ * The sync path now degrades the same way refresh-public-creator.ts always
+ * has: a RapidAPI failure or empty result surfaces directly as a clean
+ * scrapeError (see syncCreator's catch below) instead of falling through to
+ * a proxy'd strategy that no longer exists.
  *
- * Ordering note: the sync path historically scraped via RapidAPI first, so we
- * keep that primary to preserve view-count fidelity (RapidAPI exposes
- * canonical play_count), then fall back to the free web API when RapidAPI is
- * unavailable (missing/lapsed/quota-exhausted key) or returns nothing. This is
- * the durable fix for "0 videos" when RAPIDAPI_KEY lapses: instead of failing
- * outright, the sync now degrades to the proxy'd free path.
- *
- * Throws (with all collected per-strategy reasons) only when EVERY strategy
- * failed or returned empty — so the caller writes a non-null scrapeError on a
- * genuine hard failure and never silently records a clean empty result.
+ * Throws when RapidAPI is unavailable (missing key), errors, or returns
+ * empty — so the caller writes a non-null scrapeError on a genuine hard
+ * failure and never silently records a clean empty result.
+ * Looter2BudgetExhaustedError propagates unchanged — the caller treats a
+ * daily-budget block as a deferral, not a failure (see syncCreator's catch).
  */
 async function scrapeInstagramForSync(
   username: string,
   videoLimit: number,
 ): Promise<InspirationVideoData[]> {
-  const errors: string[] = [];
-  let scraped: InspirationVideoData[] | undefined;
-
   // Observability: a missing key is the #1 operational cause of "0 videos".
-  // Emit a distinctive WARN at the start of the sync attempt — the exact tag
-  // operators grep in Railway logs (mirrors refresh-public-creator.ts:122-125,
-  // tagged for the sync path).
-  const hasRapidApiKey = Boolean(process.env.RAPIDAPI_KEY);
-  if (!hasRapidApiKey) {
+  // Emit a distinctive WARN — the exact tag operators grep in Railway logs
+  // (mirrors refresh-public-creator.ts:122-125, tagged for the sync path).
+  if (!process.env.RAPIDAPI_KEY) {
     console.warn(
       "[popular-creator-sync] bail=no-rapidapi-key — RAPIDAPI_KEY not set; " +
-        `skipping RapidAPI for @${username}, using free web-API fallback only`,
+        `cannot scrape @${username} (no fallback strategy remains)`,
     );
-    errors.push("RapidAPI: skipped (no RAPIDAPI_KEY configured)");
-  } else {
-    // 1) RapidAPI (paid, canonical view counts). The daily-sync path is a
-    // deferrable batch job, so it runs at the "bulk" budget tier — blocked
-    // at 80% of the looter2 daily call budget to reserve headroom for
-    // user-triggered scrapes.
-    try {
-      scraped = await scrapeInstagramViaRapidApi(
-        username,
-        videoLimit,
-        undefined,
-        "bulk",
-      );
-      if (!hasResults(scraped)) {
-        errors.push("RapidAPI: returned 0 videos");
-        console.warn(
-          `[popular-creator-sync] RapidAPI returned 0 videos for @${username}, trying web API`,
-        );
-      }
-    } catch (rapidErr: unknown) {
-      // Daily budget exhausted: rethrow IMMEDIATELY (skip the web-API
-      // fallback). This is not a creator-level failure — the worker loop
-      // must see the typed error and stop the tick instead of re-checking
-      // the gate once per remaining creator.
-      if (rapidErr instanceof Looter2BudgetExhaustedError) throw rapidErr;
-      const rapidMsg =
-        rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
-      errors.push(`RapidAPI: ${rapidMsg}`);
-      console.warn(
-        `[popular-creator-sync] RapidAPI failed for @${username}: ${rapidMsg}, trying web API`,
-      );
-    }
-  }
-
-  // 2) Free web API (proxy'd) — the resilience backstop. Runs whenever
-  // RapidAPI was skipped (no key) or did not return any usable videos.
-  if (!hasResults(scraped)) {
-    try {
-      scraped = await scrapeInstagramViaWebApi(username, videoLimit);
-      if (!hasResults(scraped)) {
-        errors.push("Web API: returned 0 videos");
-      }
-    } catch (webErr: unknown) {
-      const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
-      errors.push(`Web API: ${webMsg}`);
-      console.warn(
-        `[popular-creator-sync] Web API failed for @${username}: ${webMsg}`,
-      );
-    }
-  }
-
-  if (!hasResults(scraped)) {
-    // Every strategy either threw or returned empty. Surface a hard failure so
-    // the caller writes a non-null scrapeError — never let a thrown provider
-    // error get swallowed into a clean empty result.
     throw new Error(
-      `Could not scrape @${username}. All Instagram methods failed: ${errors.join(" | ")}`,
+      `Could not scrape @${username}. RapidAPI: skipped (no RAPIDAPI_KEY configured)`,
     );
+  }
+
+  // RapidAPI (paid, canonical view counts). The daily-sync path is a
+  // deferrable batch job, so it runs at the "bulk" budget tier — blocked at
+  // 80% of the looter2 daily call budget to reserve headroom for
+  // user-triggered scrapes. A budget-exhausted throw propagates unchanged
+  // (see this function's doc comment).
+  const scraped = await scrapeInstagramViaRapidApi(
+    username,
+    videoLimit,
+    undefined,
+    "bulk",
+  );
+  if (!hasResults(scraped)) {
+    throw new Error(`Could not scrape @${username}. RapidAPI: returned 0 videos`);
   }
 
   return scraped;
@@ -430,6 +419,48 @@ export async function retireStaleVideos(
 }
 
 /**
+ * Re-exported from lib/inspiration/popular-view-threshold.ts, which is where
+ * the derivation now lives so that light consumers (the admin service, the
+ * DB-only reconcile pass) can import it without pulling this module's scrape
+ * dependencies into their bundle. Kept exported here because this is the
+ * module every existing call site and test already imports it from.
+ */
+export { deriveAutoIsPopular, type AutoPopularityInputs };
+
+/**
+ * Recompute the two things a video sync can change about a creator's
+ * popular-corpus standing: the denormalized `maxVideoViews` (drives the
+ * "most viral" sort on listPopularCreators AND the admin review-queue
+ * predicate) and the `isPopular` derivation. Aggregates across ALL of the
+ * creator's PublicCreatorVideo rows (including soft-retired ones) — a
+ * creator's all-time best video is what "gotten a video over 10,000 views"
+ * means, not just its currently-active refresh-window rows.
+ *
+ * NOTE since 2026-07-26: `maxVideoViews` no longer feeds the `isPopular`
+ * answer at all (views do not promote — see deriveAutoIsPopular). The two
+ * outputs are computed together purely because one aggregate serves both the
+ * column write and the flag write in a single round trip.
+ *
+ * Called from BOTH syncCreator success paths and from refreshPublicCreator's
+ * stray-rotation path; `isPopular` is always defined, so callers write it
+ * unconditionally.
+ */
+export async function recomputeAutoPopularity(
+  creatorId: string,
+  flags: Omit<AutoPopularityInputs, "maxVideoViews">,
+): Promise<{ maxVideoViews: number; isPopular: boolean }> {
+  const agg = await prisma.publicCreatorVideo.aggregate({
+    where: { creatorId },
+    _max: { viewCount: true },
+  });
+  const maxVideoViews = agg._max.viewCount ?? 0;
+  return {
+    maxVideoViews,
+    isPopular: deriveAutoIsPopular({ ...flags, maxVideoViews }),
+  };
+}
+
+/**
  * Sync a single popular creator: scrape latest videos, upsert by
  * (creatorId, platformVideoId), classify each as new vs updated.
  *
@@ -459,6 +490,13 @@ export async function syncCreator(
       username: true,
       isPopular: true,
       lastScrapedAt: true,
+      // Auto-sourcing provenance — see AUTO_SOURCED_ACTIVE_WHERE (the third
+      // guard arm below) and recomputeAutoPopularity (the post-scrape
+      // qualification derivation at the bottom of this function).
+      source: true,
+      excludedByAdmin: true,
+      promotedByAdmin: true,
+      autoActive: true,
       // Needed only to evaluate the "campaign-linked" branch of the guard
       // below — do we count as an inspiration source for at least one
       // ACTIVE campaign (see ELIGIBLE_CAMPAIGN_LINK_WHERE)? The `where` on
@@ -517,7 +555,13 @@ export async function syncCreator(
   const isCampaignLinked = creator.refreshTargets.some(
     (rt) => rt.campaignLinks.length > 0,
   );
-  if (!creator.isPopular && !isCampaignLinked) {
+  // Auto-sourced-and-active (see AUTO_SOURCED_ACTIVE_WHERE): a freshly
+  // reconciled connected-account row starts isPopular=false and isn't
+  // campaign-linked, so without this third arm it would never be scraped —
+  // and could therefore never accumulate the views needed to auto-promote
+  // past POPULAR_VIEW_THRESHOLD (see recomputeAutoPopularity below).
+  const isAutoSourcedActive = creator.source === "PLATFORM" && creator.autoActive;
+  if (!creator.isPopular && !isCampaignLinked && !isAutoSourcedActive) {
     return {
       creatorId: creator.id,
       platform: creator.platform,
@@ -576,8 +620,8 @@ export async function syncCreator(
   let scraped: InspirationVideoData[] = [];
   try {
     if (creator.platform === "INSTAGRAM") {
-      // Resilient chain: RapidAPI → free web-API fallback. Throws only when
-      // BOTH strategies fail/return empty, so a real provider error reaches
+      // RapidAPI (Looter2) only — see scrapeInstagramForSync's doc comment.
+      // Throws on any failure/empty result, so a real provider error reaches
       // the catch below and writes scrapeError (never a silent 0).
       scraped = await scrapeInstagramForSync(creator.username, videoLimit);
     } else if (creator.platform === "TIKTOK") {
@@ -638,10 +682,22 @@ export async function syncCreator(
 
   if (candidates.length === 0) {
     // Healthy empty result — bump lastScrapedAt + clear any prior error so
-    // the creator doesn't get stuck in a re-tried error state.
+    // the creator doesn't get stuck in a re-tried error state. Still
+    // recompute the auto-popularity derivation: a creator whose EXISTING
+    // videos' view counts drifted past the threshold via a previous sync's
+    // updated (not new) rows can qualify even on a sync with zero new posts.
+    const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
+      creator.id,
+      creator,
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { lastScrapedAt: now, scrapeError: null },
+      data: {
+        lastScrapedAt: now,
+        scrapeError: null,
+        maxVideoViews,
+        isPopular,
+      },
     });
     // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
     // recently must still have rows that fell outside the retention window
@@ -698,7 +754,7 @@ export async function syncCreator(
 
   for (let i = 0; i < candidates.length; i++) {
     const v = candidates[i];
-    const thumbnailUrl = mirroredThumbnails[i];
+    const thumbnail = mirroredThumbnails[i];
     const wasExisting = existingIds.has(v.platformVideoId);
     const row = await prisma.publicCreatorVideo.upsert({
       where: {
@@ -711,7 +767,15 @@ export async function syncCreator(
         creatorId: creator.id,
         platformVideoId: v.platformVideoId,
         caption: v.caption,
-        thumbnailUrl,
+        ...thumbnailMirrorFields(thumbnail),
+        // Phase-1 (fast path) enrichment scalars — pure, zero-I/O, zero-cost
+        // functions of the caption, so a synced row carries a hook + format
+        // label immediately rather than after the enrich queue drains.
+        // Create-branch ONLY: the `update` branch must never overwrite a
+        // transcript-derived hook with a caption-derived one on re-sync. Does
+        // NOT set `enrichedAt` — the row still owes a transcript + embedding,
+        // and the daily-sync worker still enqueues `newVideoIds` for it.
+        ...fastFields({ caption: v.caption }),
         mediaUrl: v.mediaUrl ?? null,
         postUrl: v.postUrl,
         viewCount: v.viewCount,
@@ -721,7 +785,7 @@ export async function syncCreator(
       },
       update: {
         caption: v.caption,
-        thumbnailUrl,
+        ...thumbnailMirrorFields(thumbnail),
         // Don't overwrite a known mediaUrl with null — the IG scraper
         // sometimes omits it on second pass, and a null wipe here would
         // break enrichment retries.
@@ -745,9 +809,24 @@ export async function syncCreator(
     }
   }
 
+  // Recompute AFTER the video upserts above so a video that just crossed
+  // POPULAR_VIEW_THRESHOLD this exact sync shows up in the admin review queue
+  // immediately rather than a tick later. (Before 2026-07-26 this was the
+  // "promoted automatically on next sync" mechanism; the owner replaced
+  // auto-promotion with the approve/reject queue, so what lands instantly now
+  // is the SUGGESTION, not the promotion.)
+  const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
+    creator.id,
+    creator,
+  );
   await prisma.publicCreator.update({
     where: { id: creator.id },
-    data: { lastScrapedAt: now, scrapeError: null },
+    data: {
+      lastScrapedAt: now,
+      scrapeError: null,
+      maxVideoViews,
+      isPopular,
+    },
   });
 
   // RETENTION age-out (subsequent syncs only). The initial sync just backfilled

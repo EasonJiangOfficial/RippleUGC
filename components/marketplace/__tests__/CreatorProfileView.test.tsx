@@ -169,6 +169,37 @@ describe("CreatorProfileView", () => {
     expect(screen.queryByText(/View full portfolio/)).toBeNull();
   });
 
+  it("the generated-site CTA carries nofollow alongside the existing safe rel values", () => {
+    // generatedSiteUrl is creator-controlled (user-provided outbound URL) — it
+    // must not be a followable/indexable link on the public profile.
+    render(<CreatorProfileView profile={makeProfile()} />);
+    const cta = screen.getByRole("link", { name: /View full portfolio/ }) as HTMLAnchorElement;
+    expect(cta.getAttribute("href")).toBe("https://jane.rippleugc.com");
+    // Assert the FULL rel value — nofollow must be ADDED, not replace noopener/noreferrer.
+    expect(cta.getAttribute("rel")).toBe("nofollow noopener noreferrer");
+  });
+
+  it("does NOT add nofollow to internal navigation links (in-page anchor)", () => {
+    // Scope check: nofollow is for the user-controlled outbound generatedSiteUrl
+    // only. Internal links (the #contact hero CTA) must stay followable/
+    // indexable — they are our own site's navigation.
+    render(<CreatorProfileView profile={makeProfile()} />);
+    const heroCta = screen.getByRole("link", { name: /Work with Jane/ }) as HTMLAnchorElement;
+    expect(heroCta.getAttribute("href")).toBe("#contact");
+    // getAttribute returns null when the attribute is absent — normalize to ""
+    // so `.not.toContain` asserts against a string rather than throwing on null.
+    expect(heroCta.getAttribute("rel") ?? "").not.toContain("nofollow");
+
+    // DISABLED (owner directive 2026-07-17): the "Browse all creators" back-link
+    // to /marketplace was removed when the directory route was killed. New
+    // behavior: the back-link no longer renders. Restore the two assertions
+    // below alongside the CreatorProfileView footer link when re-enabling.
+    expect(screen.queryByRole("link", { name: /Browse all creators/ })).toBeNull();
+    // const backLink = screen.getByRole("link", { name: /Browse all creators/ }) as HTMLAnchorElement;
+    // expect(backLink.getAttribute("href")).toBe("/marketplace");
+    // expect(backLink.getAttribute("rel") ?? "").not.toContain("nofollow");
+  });
+
   it("omits empty sections without crashing", () => {
     render(
       <CreatorProfileView
@@ -190,8 +221,11 @@ describe("CreatorProfileView", () => {
     expect(screen.queryByText("Top performing")).toBeNull();
     expect(screen.queryByText("Where to find me")).toBeNull();
     expect(screen.queryByText("About")).toBeNull();
-    // Directory back-link still renders.
-    expect(screen.getByRole("link", { name: /Browse all creators/ })).toBeTruthy();
+    // Directory back-link DISABLED (owner directive 2026-07-17 — /marketplace
+    // route killed): the "Browse all creators" back-link no longer renders.
+    // Restore below when re-enabling.
+    expect(screen.queryByRole("link", { name: /Browse all creators/ })).toBeNull();
+    // expect(screen.getByRole("link", { name: /Browse all creators/ })).toBeTruthy();
   });
 
   it("falls back to initials when no avatar", () => {

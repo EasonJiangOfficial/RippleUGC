@@ -19,10 +19,13 @@ const CACHE_TTL_MS = 30_000; // 30 seconds
 
 /**
  * In-memory mirror of the schema `@default(...)` for every column. This is what a
- * SEEDED `default` row looks like (both payout kill switches default ON in the
- * schema). It is NOT the value returned for a genuinely absent row — see
- * `absentRowFailClosedSettings` (L-2): a MISSING row fails the two payout money
- * seams CLOSED. Never persisted; the migration/admin-write path owns the real row.
+ * SEEDED `default` row looks like. Post Wise-launch the Wise switches default OFF
+ * (fail-closed launch posture) — `stripeConnectEnabled` still defaults ON, but
+ * `wiseAutoBatchEnabled`, `wiseAllSendsEnabled` default false and
+ * `payoutLaunchAllowlist` defaults empty. It is NOT the value returned for a
+ * genuinely absent row — see `absentRowFailClosedSettings` (L-2): a MISSING row
+ * also fails the Stripe Connect money seam CLOSED. Never persisted; the
+ * migration/admin-write path owns the real row.
  */
 function defaultSiteSettings(): SiteSettings {
   return {
@@ -32,13 +35,27 @@ function defaultSiteSettings(): SiteSettings {
     maxFreeRefreshes: 1,
     maxProRefreshes: 3,
     maxMaxRefreshes: 5,
-    viewFreezeDays: 30,
+    viewFreezeDays: 14,
     maintenanceMode: false,
     stripeConnectEnabled: true,
-    wisePayoutsEnabled: true,
+    wiseAutoBatchEnabled: false,
+    wiseAllSendsEnabled: false,
+    // ⚠️ true, unlike every other payout switch here — this is the PayPal
+    // emergency BRAKE, and PayPal sends are LIVE today. See the schema comment
+    // and `getPayPalAllSendsEnabled`. Flipping this literal to false stops
+    // PayPal payouts platform-wide, which is exactly the regression the owner
+    // ruled out when they asked for a kill switch and not a launch gate.
+    paypalAllSendsEnabled: true,
+    payoutLaunchAllowlist: [],
+    // Platform default for cycle payout maturity (pay stack 3) — CYCLE_ONLY
+    // is the byte-identical-to-today behavior; new brand campaigns opt in
+    // individually via lib/brand-campaign.ts, never through this platform
+    // default (a money-behavior seam must never change silently).
+    cyclePayoutMode: "CYCLE_ONLY",
+    maturityWindowDays: 14,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 3,
-    inspirationMaxScrapePerRun: 100,
+    inspirationMaxScrapePerRun: 150,
     autoRefreshEnabled: true,
     autoRefreshHour: 6,
     refreshOrchestratorHour: null,
@@ -55,21 +72,42 @@ function defaultSiteSettings(): SiteSettings {
  *
  * A missing `default` row means the seed migration (…_seed_site_settings_default)
  * has NOT applied yet — a fresh/unseeded DB, or a deploy-ordering window where the
- * worker reads settings before the migration runs. In that state the two payout
- * MONEY seams must NEVER default ON: a missing settings row must never enable money
- * movement. So this overrides `stripeConnectEnabled` and `wisePayoutsEnabled` to
- * FALSE while leaving every OTHER field at its schema default (a missing row still
- * yields sane non-money defaults — refresh caps, freeze window, seat price, etc.).
+ * worker reads settings before the migration runs. In that state the payout MONEY
+ * seams must NEVER default ON: a missing settings row must never enable money
+ * movement. So this overrides `stripeConnectEnabled`, `wiseAutoBatchEnabled` and
+ * `wiseAllSendsEnabled` to FALSE (and the launch allowlist to empty) while leaving
+ * every OTHER field at its schema default (a missing row still yields sane non-money
+ * defaults — refresh caps, freeze window, seat price, etc.).
  *
  * This is reached ONLY when `findUnique` → null. When the row EXISTS (the normal,
- * seeded case) the row's real values win and this is never consulted — so a seeded
- * schema default of ON is preserved exactly.
+ * seeded case) the row's real values win and this is never consulted.
+ *
+ * Post Wise-launch the Wise switches already default false in `defaultSiteSettings`
+ * (fail-closed launch posture) and the allowlist defaults empty, so the only value
+ * this still needs to flip is `stripeConnectEnabled` (schema default ON → OFF here).
+ * The Wise overrides are kept explicit so the fail-closed intent is self-documenting.
+ *
+ * ⚠️ `paypalAllSendsEnabled` is DELIBERATELY NOT overridden to false here, and it is
+ * the one payout switch that stays ALLOWING on an absent row. The rule this function
+ * implements is "a missing settings row must never ENABLE money movement" — but
+ * brand-credentialed PayPal sends are enabled TODAY, with no settings row required
+ * and no column in existence. Forcing this to false would therefore not preserve
+ * today's behaviour; it would CHANGE it, halting every PayPal payout on any DB where
+ * the singleton has not been seeded (a fresh environment, or the window between an
+ * app deploy and its migration). That is a self-inflicted outage, and it is precisely
+ * the "do not block anything that works today" constraint the owner set when they
+ * asked for a kill switch rather than a launch gate. Same reasoning as
+ * lib/escrow/kill-switch.ts, where an absent row means NOT ENGAGED: a BRAKE that
+ * engages itself when its own state is missing is a worse failure than one that
+ * needs an operator to pull it.
  */
 function absentRowFailClosedSettings(): SiteSettings {
   return {
     ...defaultSiteSettings(),
     stripeConnectEnabled: false,
-    wisePayoutsEnabled: false,
+    wiseAutoBatchEnabled: false,
+    wiseAllSendsEnabled: false,
+    payoutLaunchAllowlist: [],
   };
 }
 
@@ -118,21 +156,105 @@ export async function getStripeConnectEnabled(opts?: {
 }
 
 /**
- * Returns the master Wise batch-payout switch (`SiteSettings.wisePayoutsEnabled`,
- * default ON). INDEPENDENT of `stripeConnectEnabled` — Wise pays creators from the
- * brand's OWN Wise balance, a separate rail, so the two kill switches never gate
- * each other.
+ * Returns the AUTOMATIC Wise batch-payout switch (`SiteSettings.wiseAutoBatchEnabled`,
+ * the @map of the legacy `wisePayoutsEnabled` column, default OFF post Wise-launch).
+ * Gates ONLY the automatic batch lane — the manual Wise Pay Now path is gated by the
+ * separate emergency stop `getWiseAllSendsEnabled`. INDEPENDENT of
+ * `stripeConnectEnabled` — Wise pays creators from the brand's OWN Wise balance, a
+ * separate rail, so the kill switches never gate each other.
  *
  * ⚠️ KILL-SWITCH FRESHNESS: same worker/web split-cache caveat as
  * `getStripeConnectEnabled` — the cycle-close routing decision is a MONEY seam, so
  * it passes `{ fresh: true }` to halt the Wise lane within one close instead of up
  * to 30 s later.
  */
-export async function getWisePayoutsEnabled(opts?: {
+export async function getWiseAutoBatchEnabled(opts?: {
   fresh?: boolean;
 }): Promise<boolean> {
   const settings = await getSiteSettings(opts);
-  return settings.wisePayoutsEnabled;
+  return settings.wiseAutoBatchEnabled;
+}
+
+/**
+ * @deprecated Renamed to `getWiseAutoBatchEnabled` (spec 3.1). Kept as a thin
+ * delegating alias so call sites the integrator has not yet swapped keep compiling
+ * against the same automatic-batch switch. Remove once all callers migrate.
+ */
+export async function getWisePayoutsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  return getWiseAutoBatchEnabled(opts);
+}
+
+/**
+ * Returns the GLOBAL Wise emergency-stop switch (`SiteSettings.wiseAllSendsEnabled`,
+ * default OFF). When false, NO Wise money moves at all — this gates EVERY Wise send
+ * including manual Pay Now, and is the FINAL gate checked immediately before transfer
+ * create AND before funding (spec 3.1/§5).
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: this is the emergency stop, so every money seam MUST pass
+ * `{ fresh: true }` — an operator flipping it OFF must halt sends within one tick, not
+ * up to 30 s later. Distinct from `getWiseAutoBatchEnabled` (automatic lane only).
+ */
+export async function getWiseAllSendsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.wiseAllSendsEnabled;
+}
+
+/**
+ * Returns the GLOBAL PayPal emergency-stop switch
+ * (`SiteSettings.paypalAllSendsEnabled`, **default ON**). When false, no
+ * brand-credentialed PayPal payout may be dispatched.
+ *
+ * ⚠️ This is a KILL SWITCH, NOT a launch gate — the inverse posture of
+ * `getWiseAllSendsEnabled`, and the difference is deliberate. PayPal payouts are
+ * live and deliberately uncapped; this exists so an operator can STOP them within
+ * one payment without a deploy, and its default must therefore be ALLOW. Nothing
+ * that works today may be blocked by shipping it.
+ *
+ * `!== false` rather than a bare truthy read, on purpose: only an explicit stored
+ * `false` — an operator pulling the brake — refuses. A row that predates the
+ * column (a stale cached row, or a read that raced the migration) yields
+ * `undefined` and is treated as ALLOW, matching the absent-row reasoning in
+ * `absentRowFailClosedSettings` and lib/escrow/kill-switch.ts. A brake must be
+ * PULLED to engage; it must never engage itself because its own state was
+ * unavailable.
+ *
+ * Note this concerns a SUCCESSFUL read that produced no value. A read that THROWS
+ * is a different case and fails CLOSED at both enforcement points: the
+ * pre-dispatch gate propagates (no send), and the pre-send `beforeSend` hook in
+ * lib/payout/paypal-payouts.ts treats a throw as `false`.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: every money seam MUST pass `{ fresh: true }` — an
+ * operator flipping it OFF must halt sends within one payment, not up to 30 s
+ * later.
+ */
+export async function getPayPalAllSendsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.paypalAllSendsEnabled !== false;
+}
+
+/**
+ * Returns the per-brand Wise-launch allowlist (`SiteSettings.payoutLaunchAllowlist`,
+ * default EMPTY). This is an OPTIONAL restriction, NOT a required opt-in list (owner
+ * decision 2026-07-22): an EMPTY allowlist means ALL brands are allowed on the Wise rails
+ * (the two Wise switches are the only gate); a NON-EMPTY allowlist restricts the Wise
+ * rails to the listed brand ids only. The empty-vs-membership semantics live in
+ * `lib/payout/launch-gate.ts` (`brandPassesLaunchAllowlist`) — this getter only returns
+ * the raw array.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: the launch gate is a MONEY/config seam, so callers pass
+ * `{ fresh: true }` so a change to the restriction takes effect within one tick.
+ */
+export async function getPayoutLaunchAllowlist(opts?: {
+  fresh?: boolean;
+}): Promise<string[]> {
+  const settings = await getSiteSettings(opts);
+  return settings.payoutLaunchAllowlist;
 }
 
 /** Invalidate the in-memory cache (call after PATCH). */

@@ -13,14 +13,13 @@ import {
   DUPLICATE_VIEWS_MESSAGE,
   MAX_PAY_RATE,
   MAX_PAY_VIEWS,
-  violatesBonusExclusivity,
-  BONUS_EXCLUSIVITY_MESSAGE,
   violatesFlatMonotonicRates,
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { sanitizeAnchorDays } from "@/lib/pay-cycle-dates";
 import { notifyCampaignPayUpdated } from "@/lib/notification-service";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { REQUIRED_PLATFORM_OPTIONS } from "@/lib/campaign/required-platforms";
 
 // Propagated fields whose change is worth alerting the creator about: the pay
 // lane only. Name/color/hashtag edits propagate silently.
@@ -36,6 +35,17 @@ const PAY_KEYS = [
   "cpmMode",
   "cpmMinViews",
   "tierEvaluationMode",
+  // Stack 2: counting rules + retainer are pay terms too.
+  "viewAggregationMode",
+  "viewFreezeDays",
+  "retainerEnabled",
+  "retainerAmount",
+  "flatRateEnabled",
+  "flatRateAmount",
+  // Pay stack 3: cycle payout maturity window — post-close top-up eligibility
+  // is a pay term same as the freeze/aggregation settings above.
+  "cyclePayoutMode",
+  "maturityWindowDays",
 ] as const;
 
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
@@ -85,6 +95,22 @@ const patchSchema = z.object({
   tierEvaluationMode: z
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
+  // Stack 2: how a cross-platform video group's views feed pay math.
+  // HIGHEST (default, today) = best platform's count; COMBINED = platforms sum.
+  viewAggregationMode: z.enum(["HIGHEST", "COMBINED"]).optional(),
+  // Stack 2: per-campaign view counting window in days (1-365, matching the
+  // admin site-setting bounds). null = inherit the admin site setting.
+  viewFreezeDays: z.number().int().min(1).max(365).nullable().optional(),
+  // Stack 2: fixed per-creator-per-cycle retainer, paid at cycle close to
+  // every active roster member (zero-post creators included; no proration).
+  retainerEnabled: z.boolean().optional(),
+  retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
+  // One-time flat rate — a SINGLE payment per creator per campaign. Once-only
+  // is enforced by CampaignFlatRateClaim at close, never by this config, so
+  // raising the amount or re-arming the lane cannot re-pay an already-paid
+  // creator.
+  flatRateEnabled: z.boolean().optional(),
+  flatRateAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
   payCycleFrequency: z
     .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY", "DAYS_OF_MONTH"])
     .nullable()
@@ -110,6 +136,14 @@ const patchSchema = z.object({
   // so a creator sees the campaign is in approval mode (read-only on their side).
   requireApproval: z.boolean().optional(),
   approvalMode: z.enum(["NONE", "ON_SITE", "DISCORD", "SLACK"]).optional(),
+  // Required platforms (owner request 2026-07-22): the subset of
+  // REQUIRED_PLATFORM_OPTIONS this campaign requires a creator to post to.
+  // Empty array clears the requirement. Unknown values 400 via the enum.
+  requiredPlatforms: z.array(z.enum(REQUIRED_PLATFORM_OPTIONS)).max(4).optional(),
+  // Pay stack 3 (cycle payout maturity window): null = inherit the admin
+  // site setting (mirrors viewFreezeDays' inherit convention above).
+  cyclePayoutMode: z.enum(["CYCLE_ONLY", "MATURITY_WINDOW"]).nullable().optional(),
+  maturityWindowDays: z.number().int().min(1).max(365).nullable().optional(),
 });
 
 /**
@@ -240,35 +274,29 @@ export async function PATCH(req: NextRequest) {
   if (data.cpmMinViews !== undefined) updateData.cpmMinViews = data.cpmMinViews;
   if (data.tierEvaluationMode !== undefined)
     updateData.tierEvaluationMode = data.tierEvaluationMode;
+  // Stack 2: counting rules + retainer.
+  if (data.viewAggregationMode !== undefined)
+    updateData.viewAggregationMode = data.viewAggregationMode;
+  if (data.viewFreezeDays !== undefined)
+    updateData.viewFreezeDays = data.viewFreezeDays;
+  if (data.retainerEnabled !== undefined)
+    updateData.retainerEnabled = data.retainerEnabled;
+  if (data.retainerAmount !== undefined)
+    updateData.retainerAmount = data.retainerAmount;
+  if (data.flatRateEnabled !== undefined)
+    updateData.flatRateEnabled = data.flatRateEnabled;
+  if (data.flatRateAmount !== undefined)
+    updateData.flatRateAmount = data.flatRateAmount;
+  // Pay stack 3: cycle payout maturity window.
+  if (data.cyclePayoutMode !== undefined)
+    updateData.cyclePayoutMode = data.cyclePayoutMode;
+  if (data.maturityWindowDays !== undefined)
+    updateData.maturityWindowDays = data.maturityWindowDays;
 
-  // Bonus-type exclusivity (view bonuses XOR CPM), enforced at the EDIT
-  // boundary: when this payload touches the bonus/CPM lanes, the RESULTING
-  // pay structure (payload merged over the current row) may activate at most
-  // one of them. Untouched legacy rows that already carry both keep paying
-  // both — only a pay-structure save forces the choice.
-  if (
-    data.viewBonuses !== undefined ||
-    data.cpmRate !== undefined ||
-    data.cpmTiers !== undefined
-  ) {
-    const resulting = {
-      viewBonuses:
-        data.viewBonuses !== undefined
-          ? data.viewBonuses
-          : ((campaign.viewBonuses as ReadonlyArray<unknown> | null) ?? null),
-      cpmRate: data.cpmRate !== undefined ? data.cpmRate : campaign.cpmRate,
-      cpmTiers:
-        data.cpmTiers !== undefined
-          ? data.cpmTiers
-          : ((campaign.cpmTiers as ReadonlyArray<unknown> | null) ?? null),
-    };
-    if (violatesBonusExclusivity(resulting)) {
-      return NextResponse.json(
-        { error: BONUS_EXCLUSIVITY_MESSAGE },
-        { status: 400 },
-      );
-    }
-  }
+  // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
+  // both, or neither may be active on top of base pay. The former view
+  // bonuses XOR CPM edit-boundary gate is removed — the aggregate engine
+  // always composed a both-active structure (see lib/pay-validation.ts).
 
   // COMBINED_FLAT monotonic-rate guard: a downward rate step creates a payout
   // cliff (crossing it reprices ALL views lower). Validate the RESULTING mode +
@@ -352,6 +380,8 @@ export async function PATCH(req: NextRequest) {
     updateData.requireApproval = data.requireApproval;
   if (data.approvalMode !== undefined)
     updateData.approvalMode = data.approvalMode;
+  if (data.requiredPlatforms !== undefined)
+    updateData.requiredPlatforms = [...new Set(data.requiredPlatforms)];
 
   // Uniqueness check for name
   if (updateData.name && updateData.name !== campaign.name) {
@@ -404,6 +434,32 @@ export async function PATCH(req: NextRequest) {
     // (also brand-sponsored) routes correctly.
     "requireApproval",
     "approvalMode",
+    // Stack 2: the counting rules must live on the REPLICA rows too — the
+    // engine resolves viewAggregationMode from the post's account's campaign
+    // (the replica) and the sync paths resolve viewFreezeDays the same way.
+    // Retainer config rides along for consistency (the pay-cycle engine reads
+    // it from the brand's master, but a stale replica copy would misinform
+    // any future creator-side surface).
+    "viewAggregationMode",
+    "viewFreezeDays",
+    "retainerEnabled",
+    "retainerAmount",
+    // One-time flat rate — same replica-propagation rationale as the retainer
+    // above. The pay-cycle engine reads it from the brand's MASTER campaign
+    // and the CampaignFlatRateClaim rows are keyed by that master's id, so
+    // propagating the config to replicas is display parity only; it can never
+    // mint a second claim.
+    "flatRateEnabled",
+    "flatRateAmount",
+    // Pay stack 3: same rationale as viewFreezeDays above — the pay-cycle
+    // engine reads this from the brand's master campaign, but a stale
+    // replica copy would misinform any future creator-side surface.
+    "cyclePayoutMode",
+    "maturityWindowDays",
+    // Required platforms (owner request 2026-07-22) — brand-controlled, same
+    // propagation rule as Auto Feedback: every creator replica reflects the
+    // brand's set, read-only on the creator side.
+    "requiredPlatforms",
   ]);
   const propagateData = Object.fromEntries(
     Object.entries(updateData).filter(([k]) => BRAND_CONTROLLED_KEYS.has(k)),

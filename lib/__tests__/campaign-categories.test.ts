@@ -132,7 +132,7 @@ describe("categorizeCampaigns", () => {
   });
 });
 
-describe("excludeCommunityCampaigns (Post Planner postable-campaign picker)", () => {
+describe("excludeCommunityCampaigns (Auto Poster postable-campaign picker)", () => {
   it("drops community campaigns, keeps own + partnered-brand", () => {
     const result = excludeCommunityCampaigns([
       ownCampaign,

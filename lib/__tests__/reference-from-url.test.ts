@@ -16,6 +16,15 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+// ─── Queue mock ─────────────────────────────────────────────────────────────
+// reference-from-url now auto-enqueues phase-2 enrichment after creating a row
+// (lib/inspiration/auto-enrich.ts). Stubbed here so this suite never opens a
+// real Redis connection; the enqueue BEHAVIOUR is asserted in
+// lib/__tests__/reference-from-url-auto-enrich.test.ts.
+vi.mock("@/lib/queue", () => ({
+  popularCreatorEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
+
 // ─── fetch-single-video mock ────────────────────────────────────────────────
 // parseVideoUrl is the real implementation (pure URL parsing) so the tests
 // exercise the actual platform / id extraction; fetchSingleVideo is stubbed.
@@ -30,7 +39,7 @@ vi.mock("@/lib/scrape/fetch-single-video", async () => {
 });
 
 // ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
-// reference-from-url cross-module imports mirrorThumbnailToStorage; mock that.
+// reference-from-url cross-module imports the BATCH helper mirrorThumbnails.
 // `isDurableThumbnailUrl` keeps its real implementation so the module's
 // idempotency guard (skip already-durable URLs — no mirror call) is exercised.
 const { mirrorThumbnailMock } = vi.hoisted(() => ({
@@ -40,7 +49,7 @@ vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
   const actual = await vi.importActual<
     typeof import("@/lib/inspiration/thumbnail-mirror")
   >("@/lib/inspiration/thumbnail-mirror");
-  return { ...actual, mirrorThumbnailToStorage: mirrorThumbnailMock };
+  return { ...actual, mirrorThumbnails: mirrorThumbnailMock };
 });
 
 import {
@@ -60,8 +69,15 @@ beforeEach(() => {
   prismaMock.trendVideo.findUnique.mockResolvedValue(null);
   // Default: mirror succeeds with a durable URL derived from the key.
   mirrorThumbnailMock.mockImplementation(
-    async (key: string) =>
-      `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map((it) =>
+        it.url
+          ? {
+              url: `https://media.rippleugc.com/inspiration/example-videos/${it.key}.jpg`,
+              durable: true,
+            }
+          : { url: null, durable: false, reason: "no-url" as const },
+      ),
   );
 });
 
@@ -235,10 +251,9 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
 
     // Mirrored under a reference-scoped key before the upsert.
-    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
-      "reference-7300000000000000001",
-      "https://t/thumb.jpg",
-    );
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith([
+      { key: "reference-7300000000000000001", url: "https://t/thumb.jpg" },
+    ]);
     const durable =
       "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg";
     const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
@@ -247,7 +262,7 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     expect(videoArg.update.thumbnailUrl).toBe(durable);
   });
 
-  it("SKIPS mirroring when the scraped thumbnail is already durable", async () => {
+  it("SKIPS mirroring (zero network) when the scraped thumbnail is already durable", async () => {
     const durable =
       "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg";
     fetchSingleVideoMock.mockResolvedValue({
@@ -263,19 +278,37 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-1" });
     prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-new" });
 
+    // Drive the REAL mirrorThumbnails through the mock so the production
+    // isDurableThumbnailUrl short-circuit is what is actually under test — a
+    // test that stubs the whole batch helper could never catch its removal.
+    const actual = await vi.importActual<
+      typeof import("@/lib/inspiration/thumbnail-mirror")
+    >("@/lib/inspiration/thumbnail-mirror");
+    mirrorThumbnailMock.mockImplementation(actual.mirrorThumbnails);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
     await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
 
-    // Already-durable → no network, stored as-is in both branches.
-    expect(mirrorThumbnailMock).not.toHaveBeenCalled();
+    // Already-durable → ZERO network calls, stored as-is in both branches.
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
     const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
     expect(videoArg.create.thumbnailUrl).toBe(durable);
     expect(videoArg.update.thumbnailUrl).toBe(durable);
   });
 
   it("does NOT throw and falls back to the original url when mirroring fails", async () => {
-    // mirrorThumbnailToStorage is best-effort: it returns the ORIGINAL url on
+    // The mirror is best-effort: it reports durable:false and carries the ORIGINAL url on
     // failure (never throws). Simulate that contract here.
-    mirrorThumbnailMock.mockImplementation(async (_key: string, url: string) => url);
+    mirrorThumbnailMock.mockImplementation(
+      async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+        items.map((it) => ({
+          url: it.url,
+          durable: false,
+          reason: "upstream-not-ok" as const,
+        })),
+    );
     fetchSingleVideoMock.mockResolvedValue({
       platform: "TIKTOK",
       platformVideoId: "7300000000000000001",
@@ -296,6 +329,212 @@ describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () 
     // Falls back to the original (still-ephemeral) url rather than aborting.
     expect(videoArg.create.thumbnailUrl).toBe("https://t/thumb.jpg");
     expect(videoArg.update.thumbnailUrl).toBe("https://t/thumb.jpg");
+  });
+});
+
+describe("resolvePublicCreatorVideoFromUrl — real-handle resolution (2026-07-26)", () => {
+  const IG_URL = "https://www.instagram.com/reel/DZMQVoIOQl9/";
+
+  it("creates the creator under the REAL Instagram handle when metadata.author is present — no ref: row", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "INSTAGRAM",
+      platformVideoId: "3912574031218936189",
+      caption: "nursing tips",
+      thumbnailUrl: "https://cdn/thumb.jpg",
+      viewCount: 12_000,
+      likeCount: 900,
+      commentCount: 40,
+      postedAt: new Date("2024-05-01T00:00:00.000Z"),
+      author: {
+        username: "aymaranursingstudent",
+        displayName: "Aymara the nursing student",
+        profilePicUrl: "https://cdn.instagram.com/pic.jpg",
+        platformUserId: "16320616845",
+      },
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-real" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-real" });
+
+    const res = await resolvePublicCreatorVideoFromUrl(IG_URL);
+
+    expect(res.created).toBe(true);
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.where.platform_username).toEqual({
+      platform: "INSTAGRAM",
+      username: "aymaranursingstudent",
+    });
+    expect(creatorArg.create.username).toBe("aymaranursingstudent");
+    expect(creatorArg.create.username).not.toMatch(/^ref:/);
+    expect(creatorArg.create.displayName).toBe("Aymara the nursing student");
+    expect(creatorArg.create.profilePicUrl).toBe("https://cdn.instagram.com/pic.jpg");
+    expect(creatorArg.create.igUserId).toBe("16320616845");
+    expect(creatorArg.create.igUserIdResolvedAt).toBeInstanceOf(Date);
+    // Still never explicitly writes a popularity field — a resolved paste
+    // becomes eligible for the normal auto-promotion like any other row,
+    // but this module itself never sets it (owner ruling, 2026-07-26).
+    expect(creatorArg.create).not.toHaveProperty("isPopular");
+    expect(creatorArg.create).not.toHaveProperty("popularNicheId");
+  });
+
+  it("creates the creator under the REAL TikTok handle (from the permalink, via author.username) instead of a synthetic one", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000123",
+      caption: "recipe",
+      thumbnailUrl: null,
+      viewCount: 500,
+      likeCount: 10,
+      commentCount: 1,
+      postedAt: new Date("2024-06-01T00:00:00.000Z"),
+      author: {
+        username: "chefjohn",
+        displayName: null,
+        profilePicUrl: null,
+        platformUserId: null,
+      },
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-tt" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-tt" });
+
+    await resolvePublicCreatorVideoFromUrl(
+      "https://www.tiktok.com/@chefjohn/video/7300000000000000123",
+    );
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.create.username).toBe("chefjohn");
+    // No displayName/profilePicUrl/igUserId supplied for TikTok here — the
+    // update/create payload must not fabricate values we don't have.
+    expect(creatorArg.create).not.toHaveProperty("displayName");
+    expect(creatorArg.create).not.toHaveProperty("profilePicUrl");
+    expect(creatorArg.create).not.toHaveProperty("igUserId");
+  });
+
+  it("falls back to the synthetic ref: handle when metadata.author is explicitly null", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "INSTAGRAM",
+      platformVideoId: "999",
+      caption: null,
+      thumbnailUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+      author: null,
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-fallback" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-fallback" });
+
+    await resolvePublicCreatorVideoFromUrl("https://www.instagram.com/reel/999abc/");
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.create.username).toBe("ref:instagram:999");
+  });
+
+  it("falls back to the synthetic ref: handle when author.username is blank/whitespace", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "INSTAGRAM",
+      platformVideoId: "1000",
+      caption: null,
+      thumbnailUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+      author: { username: "   ", displayName: null, profilePicUrl: null, platformUserId: null },
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-blank" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-blank" });
+
+    await resolvePublicCreatorVideoFromUrl("https://www.instagram.com/reel/1000abc/");
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.create.username).toBe("ref:instagram:1000");
+  });
+
+  it("does not clobber an existing creator's displayName/profilePicUrl when the fetch has no value to offer", async () => {
+    // author present (real handle wins) but with no displayName/profilePic —
+    // the update object must OMIT those keys entirely rather than write null,
+    // so an existing non-null value on the row is left untouched.
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "INSTAGRAM",
+      platformVideoId: "2000",
+      caption: null,
+      thumbnailUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+      author: { username: "realhandle", displayName: null, profilePicUrl: null, platformUserId: null },
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-noclobber" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-noclobber" });
+
+    await resolvePublicCreatorVideoFromUrl("https://www.instagram.com/reel/2000abc/");
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.update).not.toHaveProperty("displayName");
+    expect(creatorArg.update).not.toHaveProperty("profilePicUrl");
+    expect(creatorArg.update).not.toHaveProperty("igUserId");
+  });
+
+  it("DOES include displayName/profilePicUrl/igUserId in the update payload when the fetch has fresh values", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "INSTAGRAM",
+      platformVideoId: "3000",
+      caption: null,
+      thumbnailUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+      author: {
+        username: "realhandle2",
+        displayName: "Real Handle Two",
+        profilePicUrl: "https://cdn/pic2.jpg",
+        platformUserId: "42",
+      },
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-fresh" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-fresh" });
+
+    await resolvePublicCreatorVideoFromUrl("https://www.instagram.com/reel/3000abc/");
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.update.displayName).toBe("Real Handle Two");
+    expect(creatorArg.update.profilePicUrl).toBe("https://cdn/pic2.jpg");
+    expect(creatorArg.update.igUserId).toBe("42");
+    expect(creatorArg.update.igUserIdResolvedAt).toBeInstanceOf(Date);
+  });
+
+  it("never sets igUserId for a resolved TikTok handle (INSTAGRAM-only field)", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000456",
+      caption: null,
+      thumbnailUrl: null,
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: null,
+      author: {
+        username: "somehandle",
+        displayName: "Some Handle",
+        profilePicUrl: "https://cdn/pic3.jpg",
+        // Hypothetical: even if a platformUserId were ever supplied for
+        // TikTok, igUserId must stay INSTAGRAM-only.
+        platformUserId: "99999",
+      },
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-tt2" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-tt2" });
+
+    await resolvePublicCreatorVideoFromUrl(
+      "https://www.tiktok.com/@somehandle/video/7300000000000000456",
+    );
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    expect(creatorArg.create).not.toHaveProperty("igUserId");
+    expect(creatorArg.create.displayName).toBe("Some Handle");
   });
 });
 
@@ -370,4 +609,5 @@ describe("resolvePublicCreatorVideoFromUrl — popular-creator isolation (HIGH-1
     expect(creatorArg.update).not.toHaveProperty("isPopular");
     expect(creatorArg.update).not.toHaveProperty("popularNicheId");
   });
+
 });

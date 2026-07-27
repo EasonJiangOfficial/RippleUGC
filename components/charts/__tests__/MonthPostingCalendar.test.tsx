@@ -3,7 +3,8 @@
  * Component tests for MonthPostingCalendar (the pure Sun→Sat month grid).
  *
  * Covers:
- *   - one cell per day, labeled "Jun 1" … "Jun 30", with weekday headers
+ *   - one cell per day, labeled with just the day number ("1" … "30" — the
+ *     compact-calendar pass), with weekday headers
  *   - the leading pad offsets day 1 under its weekday column
  *   - hover/focus tooltip carries the exact post count ("{N} posts on …")
  *   - footer stats render (active days / total posts / peak day)
@@ -44,12 +45,16 @@ function renderJune(
 }
 
 describe("MonthPostingCalendar — grid", () => {
-  it("renders one cell per day labeled 'Jun 1' … 'Jun 30'", () => {
+  it("renders one cell per day labeled with just the day NUMBER ('1' … '30') at this compact size", () => {
     renderJune();
     const cells = screen.getAllByRole("gridcell");
     expect(cells).toHaveLength(30);
-    expect(screen.getByText("Jun 1")).toBeTruthy();
-    expect(screen.getByText("Jun 30")).toBeTruthy();
+    // Compaction pass (owner: "does not have to be that big") drops the
+    // in-cell label from "Jun 1" to just "1" — the month already reads from
+    // the nav heading, so the day number alone reads clearly at the smaller
+    // cell size. The full date lives in the a11y label / tooltip / title.
+    expect(cells[0]).toHaveTextContent("1");
+    expect(cells[29]).toHaveTextContent("30");
     expect(cells[0]).toHaveAttribute("data-date", "2026-06-01");
     expect(cells[7]).toHaveAttribute("data-count", "3"); // Jun 8
   });

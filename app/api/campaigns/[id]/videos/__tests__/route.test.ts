@@ -105,10 +105,29 @@ describe("GET /api/campaigns/[id]/videos", () => {
     expect(mockPrisma.campaign.findFirst).toHaveBeenCalledWith({
       where: { id: "c1", userId: "u1" },
       select: {
+        // Tenant columns for the View-as (impersonation) scope guard (wave B).
+        brandId: true,
+        userId: true,
+        masterCampaignId: true,
         connectedAccounts: {
           where: { disconnectedAt: null },
           select: { id: true },
         },
+        // Rate config + budgetCap — read-only inputs to the best-effort
+        // budget-cap alert check (lib/alerts/budget-cap/check.ts).
+        name: true,
+        archivedAt: true,
+        budgetCap: true,
+        paymentPerVideo: true,
+        basePayMinViews: true,
+        viewBonuses: true,
+        viewBonusMode: true,
+        cpmRate: true,
+        cpmViewUnit: true,
+        cpmCapViews: true,
+        cpmTiers: true,
+        cpmMode: true,
+        cpmMinViews: true,
       },
     });
     // The findMany's `in` filter only ever sees the ids Prisma's own

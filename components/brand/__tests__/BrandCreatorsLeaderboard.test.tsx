@@ -547,4 +547,294 @@ describe("BrandCreatorsLeaderboard", () => {
     expect(onRemove).toHaveBeenCalledWith("carol");
     expect(routerPush).not.toHaveBeenCalled();
   });
+
+  it("keeps the Actions cell whitespace-nowrap (stable rendering inside the horizontally-scrollable table wrapper)", () => {
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample()}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const aliceRow = bodyRows().find((r) => within(r).queryByText("Alice"))!;
+    const actionsCell = within(aliceRow).getByRole("button", {
+      name: /view as/i,
+    }).closest("td")!;
+    expect(actionsCell.className).toMatch(/whitespace-nowrap/);
+  });
+
+  describe("Status column (org-assigned member status)", () => {
+    const ONBOARDING = { id: "s1", label: "Onboarding", color: "#112233" };
+    const ACTIVE = { id: "s2", label: "Active", color: "#22c55e" };
+
+    it("renders a Status header and a per-row dropdown with the org's definitions + 'No status'", () => {
+      const onStatusChange = vi.fn();
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" ? { ...c, status: ONBOARDING } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[ONBOARDING, ACTIVE]}
+          onStatusChange={onStatusChange}
+        />,
+      );
+
+      expect(screen.getByText("Status", { selector: "th, th *" })).toBeTruthy();
+
+      const select = screen.getByRole("combobox", {
+        name: /set status for alice/i,
+      }) as HTMLSelectElement;
+      expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+        "No status",
+        "Onboarding",
+        "Active",
+      ]);
+      expect(select.value).toBe("s1");
+      // Alice's current status also renders as the colored pill.
+      expect(screen.getByTitle("Onboarding")).toBeTruthy();
+    });
+
+    it("delegates a change to onStatusChange(creatorId, statusId) and 'No status' → null, without row navigation", () => {
+      const onStatusChange = vi.fn();
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "bob" ? { ...c, status: ACTIVE } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[ONBOARDING, ACTIVE]}
+          onStatusChange={onStatusChange}
+        />,
+      );
+
+      const aliceSelect = screen.getByRole("combobox", {
+        name: /set status for alice/i,
+      });
+      fireEvent.change(aliceSelect, { target: { value: "s2" } });
+      expect(onStatusChange).toHaveBeenCalledWith("alice", "s2");
+
+      const bobSelect = screen.getByRole("combobox", {
+        name: /set status for bob/i,
+      });
+      fireEvent.change(bobSelect, { target: { value: "" } });
+      expect(onStatusChange).toHaveBeenCalledWith("bob", null);
+
+      // Interacting with the status control never triggers the row click-nav.
+      fireEvent.click(aliceSelect);
+      expect(routerPush).not.toHaveBeenCalled();
+    });
+
+    it("without onStatusChange (read-only view-as) renders the pill but NO dropdown", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" ? { ...c, status: ONBOARDING } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[ONBOARDING, ACTIVE]}
+        />,
+      );
+      expect(screen.getByTitle("Onboarding")).toBeTruthy();
+      expect(
+        screen.queryByRole("combobox", { name: /set status for alice/i }),
+      ).toBeNull();
+    });
+
+    it("org with NO definitions: each row offers the 'Set up statuses…' settings link", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample()}
+          viewingAs={null}
+          onViewAs={onViewAs}
+          statusOptions={[]}
+          onStatusChange={vi.fn()}
+        />,
+      );
+      const links = screen.getAllByRole("link", { name: /set up statuses/i });
+      expect(links).toHaveLength(3);
+      expect(links[0].getAttribute("href")).toBe("/settings");
+    });
+  });
+
+  // ── Accounts column — collapsed platform summary ───────────────────────────
+  //
+  // Unlike the community roster cards, BrandLeaderboardCreator only ever
+  // carries the AGGREGATE distinct-platform set + total connectedAccountCount
+  // (GET /api/brand/creators dedupes per-platform, no per-account handles) —
+  // there was never a chip WALL here, just a bare count. This collapses to a
+  // platform-icon + count summary and, on click, reveals each platform's full
+  // name (the fullest detail this data actually supports).
+  describe("Accounts column — collapsed platform summary", () => {
+    it("shows a collapsed summary with platform icons + count, aria-expanded false", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice"
+              ? { ...c, platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] }
+              : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      const toggle = screen.getByRole("button", {
+        name: /show connected platforms for alice/i,
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      // Collapsed: no full platform names rendered yet.
+      expect(screen.queryByText(/Instagram · TikTok · YouTube/)).toBeNull();
+    });
+
+    it("reveals the full platform names on click and flips to Hide / aria-expanded true", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice"
+              ? { ...c, platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] }
+              : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      // Re-query after the click — React re-renders the row between clicks,
+      // and a cached node reference can become stale (same convention as the
+      // sort-header tests above).
+      fireEvent.click(
+        screen.getByRole("button", { name: /show connected platforms for alice/i }),
+      );
+      const toggle = screen.getByRole("button", {
+        name: /hide connected platforms for alice/i,
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByText("Instagram · TikTok · YouTube")).toBeTruthy();
+    });
+
+    it("does not navigate the row when the accounts toggle is clicked", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "bob" ? { ...c, platforms: ["TIKTOK"] } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      const toggle = screen.getByRole("button", {
+        name: /show connected platforms for bob/i,
+      });
+      fireEvent.click(toggle);
+      expect(routerPush).not.toHaveBeenCalled();
+    });
+
+    it("expands rows independently — Alice open does not open Bob", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" || c.id === "bob"
+              ? { ...c, platforms: ["TIKTOK"] }
+              : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /show connected platforms for alice/i }),
+      );
+      expect(
+        screen
+          .getByRole("button", { name: /hide connected platforms for alice/i })
+          .getAttribute("aria-expanded"),
+      ).toBe("true");
+      expect(
+        screen
+          .getByRole("button", { name: /show connected platforms for bob/i })
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
+    });
+
+    it("renders no toggle for a creator with zero connected platforms", () => {
+      render(
+        <BrandCreatorsLeaderboard
+          creators={sample().map((c) =>
+            c.id === "alice" ? { ...c, platforms: [], connectedAccountCount: 0 } : c,
+          )}
+          viewingAs={null}
+          onViewAs={onViewAs}
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: /connected platforms for alice/i }),
+      ).toBeNull();
+    });
+  });
+});
+
+/**
+ * Progress-log freshness indicator — sourced from the roster embed's
+ * `latestEntry` (no extra fetch per row). Three states per the spec: today
+ * (green dot), stale ≥3d (amber), and never (dim, no icon).
+ */
+describe("BrandCreatorsLeaderboard · progress-log freshness", () => {
+  const onViewAs = vi.fn();
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows 'Logged today' when the latest entry is today's UTC day", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample().map((c) =>
+          c.id === "alice"
+            ? {
+                ...c,
+                latestEntry: {
+                  authorRole: "MEMBER" as const,
+                  entryDate: `${today}T00:00:00.000Z`,
+                  bodyPreview: "Posted a reel",
+                },
+              }
+            : c,
+        )}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    expect(screen.getByText("Logged today")).toBeInTheDocument();
+  });
+
+  it("shows an amber 'Last update Nd ago' once stale (≥3 days)", () => {
+    const stale = new Date(Date.now() - 4 * 86_400_000).toISOString();
+    render(
+      <BrandCreatorsLeaderboard
+        creators={sample().map((c) =>
+          c.id === "alice"
+            ? {
+                ...c,
+                latestEntry: {
+                  authorRole: "LEADER" as const,
+                  entryDate: stale,
+                  bodyPreview: "Checked in",
+                },
+              }
+            : c,
+        )}
+        viewingAs={null}
+        onViewAs={onViewAs}
+      />,
+    );
+    const chip = screen.getByText(/Last update 4d ago/i);
+    expect(chip.className).toMatch(/amber/);
+  });
+
+  it("shows 'No updates yet' when the creator has never posted (latestEntry absent)", () => {
+    render(
+      <BrandCreatorsLeaderboard creators={sample()} viewingAs={null} onViewAs={onViewAs} />,
+    );
+    expect(screen.getAllByText("No updates yet").length).toBe(sample().length);
+  });
 });

@@ -103,8 +103,8 @@ export const InviteCreatorsCard = ({
                   <label className="block text-sm font-medium text-themed-muted mb-1.5">
                     Invite Code
                   </label>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:text-cyan-300 border border-themed">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 truncate rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 font-mono text-sm text-cyan-500 dark:text-cyan-300 border border-themed">
                       {inviteCode ?? "-"}
                     </code>
                     <Button size="sm" variant="secondary" onClick={copyCode}>
@@ -134,8 +134,8 @@ export const InviteCreatorsCard = ({
                     <label className="block text-sm font-medium text-themed-muted mb-1.5">
                       Invite Link
                     </label>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 truncate rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-0 flex-1 truncate rounded-lg bg-black/5 dark:bg-white/5 px-4 py-2.5 text-sm text-themed-muted font-mono border border-themed">
                         {inviteLink}
                       </div>
                       <Button

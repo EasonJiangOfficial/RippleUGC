@@ -29,10 +29,18 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { ApprovalModeCard } from "@/components/brand/approval/ApprovalModeCard";
+import { RequiredPlatformsCard } from "@/components/brand/RequiredPlatformsCard";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
 import { PayoutCycleCard } from "@/components/settings/PayoutCycleCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { FeaturesSettingsCard } from "@/components/settings/FeaturesSettingsCard";
+import { MemberDashboardVisibilityCard } from "@/components/settings/MemberDashboardVisibilityCard";
+import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
+import { TrackerPhaseSettings } from "@/components/settings/TrackerPhaseSettings";
+import { SidebarItemsSettingsCard } from "@/components/settings/SidebarItemsSettingsCard";
+import { BRAND_HIDEABLE_NAV_ITEMS } from "@/lib/org/hideable-nav-items";
+import { OwnerOnlyBadge, OWNER_ONLY_TITLE } from "@/components/settings/OwnerOnlyBadge";
+import { cn } from "@/lib/utils";
 import {
   Building2,
   Globe,
@@ -84,8 +92,29 @@ interface BrandCampaignResponse {
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export function BrandSettingsSections() {
+/**
+ * @param isOwner  Whether the acting session OWNS the brand org (vs. a MANAGER
+ *                 seat — see sessionOwnsBrandOrg, app/settings/page.tsx). This
+ *                 whole group now renders for OWNER *or* MANAGER, but several
+ *                 cards here stay OWNER-only server-side:
+ *                  - Program Details: brandName/name/brandWebsite AND the logo
+ *                    upload/delete both hit OWNER-only routes (requireBrandOwner
+ *                    on PATCH /api/brand/settings and POST/DELETE /api/brand/logo).
+ *                    The card's Save ALSO fires a parallel PATCH /api/brand/campaign
+ *                    (description/hashtags/dailyVideos — manager-OK) — mixing an
+ *                    owner-only and a manager-ok route behind ONE Save button is
+ *                    exactly the cross-route PARTIAL SAVE this prop exists to
+ *                    prevent, so for a manager the WHOLE card disables rather
+ *                    than splitting the form.
+ *                  - Brand Colors: PATCH /api/brand/settings only — owner-only.
+ *                  - Danger Zone: DELETE /api/brand/delete — owner-only.
+ *                 Defaults to true (owner) so any caller that forgets the prop
+ *                 fails safe to today's behavior rather than silently locking
+ *                 an actual owner out.
+ */
+export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean }) {
   const toast = useToast();
+  const disabled = !isOwner;
 
   // Loading states
   const [isLoading, setIsLoading] = useState(true);
@@ -167,6 +196,7 @@ export function BrandSettingsSections() {
   // ── Profile Handlers ──────────────────────────────────────────────────
 
   const handleSaveProfile = async () => {
+    if (disabled) return; // defense in depth — inputs/Save are also disabled below.
     if (!settings.brandName.trim()) {
       toast.error("Brand name is required");
       return;
@@ -264,6 +294,7 @@ export function BrandSettingsSections() {
   // ── Logo Upload Handlers ──────────────────────────────────────────────
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return; // defense in depth — the file input is also disabled below.
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -298,6 +329,7 @@ export function BrandSettingsSections() {
   };
 
   const handleLogoDelete = async () => {
+    if (disabled) return; // defense in depth — the Remove logo control is also disabled below.
     try {
       const res = await fetch("/api/brand/logo", { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to remove logo");
@@ -313,6 +345,7 @@ export function BrandSettingsSections() {
   // ── Color Handlers ────────────────────────────────────────────────────
 
   const handleSaveColors = async () => {
+    if (disabled) return; // defense in depth — the Save button is also disabled below.
     setIsSavingColors(true);
     try {
       const res = await fetch("/api/brand/settings", {
@@ -346,6 +379,7 @@ export function BrandSettingsSections() {
   // ── Delete Account ────────────────────────────────────────────────────
 
   const handleDeleteAccount = async () => {
+    if (disabled) return; // defense in depth — the Delete Account button is also disabled below.
     if (deleteConfirm !== "DELETE") return;
     setIsDeleting(true);
     try {
@@ -387,9 +421,10 @@ export function BrandSettingsSections() {
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Program Details</h2>
+          {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
 
-        <div className="space-y-4">
+        <div className={cn("space-y-4", disabled && "opacity-60")}>
           {/* Brand Name */}
           <div>
             <label className="text-sm text-themed-muted mb-1.5 block">
@@ -402,6 +437,7 @@ export function BrandSettingsSections() {
                 setSettings({ ...settings, brandName: e.target.value })
               }
               placeholder="Acme Corp"
+              disabled={disabled}
             />
           </div>
 
@@ -417,6 +453,7 @@ export function BrandSettingsSections() {
                 setSettings({ ...settings, name: e.target.value })
               }
               placeholder="Jane Doe"
+              disabled={disabled}
             />
           </div>
 
@@ -432,6 +469,7 @@ export function BrandSettingsSections() {
                 setSettings({ ...settings, brandWebsite: e.target.value })
               }
               placeholder="https://example.com"
+              disabled={disabled}
             />
           </div>
 
@@ -442,12 +480,12 @@ export function BrandSettingsSections() {
             </label>
             <div className="flex items-center gap-4">
               {/* Current logo preview (clickable to upload) */}
-              <label className="relative cursor-pointer group">
+              <label className={cn("relative group", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleLogoUpload}
-                  disabled={isUploadingLogo}
+                  disabled={isUploadingLogo || disabled}
                   className="hidden"
                 />
                 <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
@@ -482,7 +520,8 @@ export function BrandSettingsSections() {
                   <button
                     type="button"
                     onClick={handleLogoDelete}
-                    className="mt-2 text-xs text-red-500 hover:text-red-400"
+                    disabled={disabled}
+                    className="mt-2 text-xs text-red-500 hover:text-red-400 disabled:opacity-50 disabled:hover:text-red-500 disabled:cursor-not-allowed"
                   >
                     Remove logo
                   </button>
@@ -505,6 +544,7 @@ export function BrandSettingsSections() {
               }
               className="glass-input w-full resize-none rounded-xl px-4 py-3 text-sm"
               placeholder="Describe your program, goals, creator expectations..."
+              disabled={disabled}
             />
           </div>
 
@@ -520,6 +560,7 @@ export function BrandSettingsSections() {
                 setSettings({ ...settings, programHashtags: e.target.value })
               }
               placeholder="#brand #ugc #fyp"
+              disabled={disabled}
             />
             {(() => {
               const tagCount = settings.programHashtags
@@ -554,6 +595,7 @@ export function BrandSettingsSections() {
                   programDailyVideos: parseInt(e.target.value, 10) || 0,
                 })
               }
+              disabled={disabled}
             />
           </div>
 
@@ -563,7 +605,8 @@ export function BrandSettingsSections() {
               size="sm"
               onClick={handleSaveProfile}
               isLoading={isSavingProfile}
-              disabled={!settings.brandName.trim()}
+              disabled={disabled || !settings.brandName.trim()}
+              title={disabled ? OWNER_ONLY_TITLE : undefined}
             >
               <Save className="h-4 w-4 mr-1.5" />
               Save Program Details
@@ -577,9 +620,10 @@ export function BrandSettingsSections() {
         <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
           <Palette className="h-5 w-5 text-blue-500 dark:text-blue-400" />
           <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
+          {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
 
-        <div className="space-y-5">
+        <div className={cn("space-y-5", disabled && "opacity-60")}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Primary Color */}
             <div>
@@ -594,7 +638,8 @@ export function BrandSettingsSections() {
                     onChange={(e) =>
                       setColors({ ...colors, primary: e.target.value })
                     }
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                    disabled={disabled}
+                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                   />
                 </div>
                 <Input
@@ -604,6 +649,7 @@ export function BrandSettingsSections() {
                   }
                   placeholder="#3B82F6"
                   className="font-mono text-sm"
+                  disabled={disabled}
                 />
               </div>
             </div>
@@ -621,7 +667,8 @@ export function BrandSettingsSections() {
                     onChange={(e) =>
                       setColors({ ...colors, secondary: e.target.value })
                     }
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                    disabled={disabled}
+                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                   />
                 </div>
                 <Input
@@ -631,6 +678,7 @@ export function BrandSettingsSections() {
                   }
                   placeholder="#06B6D4"
                   className="font-mono text-sm"
+                  disabled={disabled}
                 />
               </div>
             </div>
@@ -649,7 +697,8 @@ export function BrandSettingsSections() {
                   onChange={(e) =>
                     setColors({ ...colors, background: e.target.value })
                   }
-                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                  disabled={disabled}
+                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                 />
                 <Input
                   value={colors.background}
@@ -658,12 +707,14 @@ export function BrandSettingsSections() {
                   }
                   placeholder="#0B1020"
                   className="font-mono text-sm"
+                  disabled={disabled}
                 />
                 <Button
                   size="sm"
                   variant="ghost"
                   className="shrink-0"
                   onClick={() => setColors({ ...colors, background: null })}
+                  disabled={disabled}
                 >
                   Reset
                 </Button>
@@ -672,7 +723,8 @@ export function BrandSettingsSections() {
               <button
                 type="button"
                 onClick={() => setColors({ ...colors, background: "#0B1020" })}
-                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors"
+                disabled={disabled}
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-themed-muted disabled:hover:border-themed"
               >
                 + Use a custom background
               </button>
@@ -731,6 +783,8 @@ export function BrandSettingsSections() {
               size="sm"
               onClick={handleSaveColors}
               isLoading={isSavingColors}
+              disabled={disabled}
+              title={disabled ? OWNER_ONLY_TITLE : undefined}
             >
               <Save className="h-4 w-4 mr-1.5" />
               Save Colors
@@ -740,22 +794,52 @@ export function BrandSettingsSections() {
       </Card>
 
       {/* ── Payout Cycle ───────────────────────────────────────────── */}
+      {/* Manager-OK: PATCH /api/brand/campaign uses requireBrandSession (owner
+          OR manager) — no owner-only field gate. */}
       <PayoutCycleCard />
 
       {/* ── Post Approval (Auto Feedback) ──────────────────────────── */}
+      {/* Manager-OK: same /api/brand/campaign route as PayoutCycleCard. */}
       <ApprovalModeCard />
+
+      {/* ── Required platforms ────────────────────────────────────── */}
+      <RequiredPlatformsCard />
 
       {/* Messaging Integrations (Discord / Slack) moved to the Alerts page,
           where alert routing now lives. */}
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
+      {/* Self-gating: renders only for the org account itself (session role
+          BRAND === teamRole OWNER in this system, see CreatorAlertEmailCard's
+          isOrgAccount check) — a MANAGER session's role is never "BRAND", so
+          this already renders null for managers with no change needed here. */}
       <CreatorAlertEmailCard />
 
       {/* ── Visibility ──────────────────────────────────────────────── */}
-      <VisibilitySettingsCard endpoint="/api/brand/settings" />
+      {/* Owner-only on the BRAND surface: the whole PATCH /api/brand/settings
+          route is requireBrandOwner. */}
+      <VisibilitySettingsCard endpoint="/api/brand/settings" disabled={disabled} />
 
       {/* ── Features ───────────────────────────────────────────────── */}
-      <FeaturesSettingsCard endpoint="/api/brand/settings" />
+      <FeaturesSettingsCard endpoint="/api/brand/settings" disabled={disabled} />
+
+      {/* ── Sidebar Items (visibility only) ──────────────────────────── */}
+      <SidebarItemsSettingsCard
+        endpoint="/api/brand/settings"
+        items={BRAND_HIDEABLE_NAV_ITEMS}
+        disabled={disabled}
+      />
+
+      {/* ── Member dashboard (Roadmap / To-dos + Weekly goals visibility) ── */}
+      <MemberDashboardVisibilityCard endpoint="/api/brand/settings" disabled={disabled} />
+
+      {/* ── Member statuses (custom card statuses) ─────────────────── */}
+      {/* Manager-OK: /api/org/member-statuses uses requireOrgSession (owner OR
+          manager) with no owner-only field gate. */}
+      <MemberStatusSettings orgKind="brand" />
+
+      {/* ── Tracker phases (creator progress-tracker phases) ───────── */}
+      <TrackerPhaseSettings orgKind="brand" />
 
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <Card className="p-5 border-red-500/20">
@@ -764,6 +848,7 @@ export function BrandSettingsSections() {
           <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
             Danger Zone
           </h2>
+          {disabled && <OwnerOnlyBadge className="ml-auto" />}
         </div>
 
         <p className="text-sm text-themed-muted mb-4">
@@ -772,11 +857,12 @@ export function BrandSettingsSections() {
           be undone.
         </p>
 
-        <div className="flex gap-3">
+        <div className={cn("flex gap-3", disabled && "opacity-60")}>
           <Input
             value={deleteConfirm}
             onChange={(e) => setDeleteConfirm(e.target.value)}
             placeholder='Type "DELETE" to confirm'
+            disabled={disabled}
           />
           <Button
             variant="danger"
@@ -784,7 +870,8 @@ export function BrandSettingsSections() {
             className="shrink-0 h-12"
             onClick={handleDeleteAccount}
             isLoading={isDeleting}
-            disabled={deleteConfirm !== "DELETE"}
+            disabled={disabled || deleteConfirm !== "DELETE"}
+            title={disabled ? OWNER_ONLY_TITLE : undefined}
           >
             <Trash2 className="h-4 w-4 mr-1.5" />
             Delete Account

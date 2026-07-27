@@ -20,6 +20,7 @@ export const ALERT_SOURCES = {
   POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich",
   POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync",
   MEDIA_URL_BACKFILL: "worker/media-url-backfill",
+  VIDEO_MIRROR: "worker/video-mirror",
   POPULAR_CREATOR_METRIC_REFRESH: "worker/popular-creator-metric-refresh",
   FORMAT_DISCOVER: "worker/format-discover",
   TREND_INGEST: "worker/trend-ingest",
@@ -70,10 +71,34 @@ export const ALERT_SOURCES = {
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
   CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
+  // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
+  // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
+  // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
+  // mutates ledger state.
+  CRON_ESCROW_RECONCILE: "cron/escrow-reconcile",
+  // Cycle payout maturity window — nightly sweep (worker/index.ts) that
+  // recomputes the delta for PENDING PayCycleMaturitySettlement rows whose
+  // windowEndsAt has passed and flips them to READY/SKIPPED. Read + persist
+  // only — never moves money.
+  CRON_MATURITY_SETTLEMENT: "cron/maturity-settlement",
+  // Cycle payout maturity window — the brand-confirm settle action itself
+  // (lib/pay-cycle-service.ts's settleCycleMaturity, called from
+  // app/api/brand/pay-cycles/[id]/maturity-settle). Mirrors ESCROW_CYCLE_CLOSE's
+  // role for closePayCycle: files the MATURITY_SETTLEMENT_HELD warning when the
+  // escrow gate can't cover the recomputed top-up. Distinct from the CRON_*
+  // source above because this fires from a synchronous, brand-triggered action,
+  // never from the nightly sweep.
+  PAY_CYCLE_MATURITY_SETTLE: "pay-cycle/maturity-settle",
   // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
   API_BRAND_WISE_PAYOUT: "api/brand/wise-payout",
+  // Brand-triggered PayPal payout lanes (app/api/brand/payments/[id]/payout/paypal
+  // and the brand-credential half of the maturity sibling). The PayPal twin of
+  // API_BRAND_WISE_PAYOUT: money moving from the BRAND'S own PayPal account on an
+  // operator's click, so it is filed apart from ESCROW_DISBURSEMENT, which means
+  // Ripple's own treasury.
+  API_BRAND_PAYPAL_PAYOUT: "api/brand/paypal-payout",
   // Wise notifications endpoint (app/api/webhooks/wise). Post-CONFIRM reversals and
   // payout-failure/refund events that need operator/brand attention are filed here.
   API_WISE_WEBHOOK: "api/wise/webhook",
@@ -85,12 +110,37 @@ export const ALERT_SOURCES = {
   API_OAUTH_YOUTUBE: "api/oauth/youtube/callback",
   API_POSTS_CREATE: "api/posts (POST)",
   API_POSTS_UPDATE: "api/posts/[id] (PATCH)",
+  // Cross-table transcript cache + ASR daily budget gate (lib/transcribe-budget.ts),
+  // wired into POST /api/transcribe. Distinct from PROVIDER_GROQ (genuine ASR
+  // call failures) — this source is specifically the cost-guard denial path.
+  API_TRANSCRIBE: "api/transcribe",
   API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
   API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
   // ULTRA admin ops (Inc 9) — the Ultra-approve route cancels the creator's
   // legacy PRO/MAX Stripe subscription; cancel failures are alerted here.
   API_ADMIN_ULTRA_APPROVE: "api/admin/ultra/applications/[id] (PATCH)",
   API_RESEND_WEBHOOK: "api/resend/webhook",
+  // Escrow epic (U6) — the admin break-glass manual ledger adjustment tool
+  // (POST /api/admin/escrow/[brandId]/adjust). Every successful adjustment
+  // files an alert here (not just failures) — spec §4.4 requires "every
+  // adjustment alerts + is logged", since this is the one path that can move
+  // an escrow balance without a Stripe/Wise/PayPal event behind it.
+  API_ADMIN_ESCROW_ADJUST: "api/admin/escrow/[brandId]/adjust",
+  // U6 fast-follow (H12) — the second-approver workflow. An APPROVED
+  // proposal alerts through the SAME code as a direct adjustment
+  // (ESCROW_MANUAL_ADJUSTMENT, below) since it results in the exact same
+  // kind of ledger write; this source distinguishes "came from a proposal"
+  // in the alert feed's source column.
+  API_ADMIN_ESCROW_PROPOSAL_APPROVE: "api/admin/escrow/proposals/[proposalId]/approve",
+  // Freeze/unfreeze admin actions (drill-in page).
+  API_ADMIN_ESCROW_FREEZE: "api/admin/escrow/[brandId]/freeze",
+  API_ADMIN_ESCROW_UNFREEZE: "api/admin/escrow/[brandId]/unfreeze",
+  // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
+  // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
+  // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
+  // source/codes that don't exist yet. Added here as a minimal, additive
+  // deviation — flagged in the U2 build report.
+  API_BRAND_ESCROW_DEPOSIT: "api/brand/escrow/deposit",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
   PROVIDER_GROQ: "provider/groq",
@@ -99,6 +149,11 @@ export const ALERT_SOURCES = {
   INTERNAL_NOTIFICATIONS: "internal/notifications",
   INTERNAL_ALERTS: "internal/alerts",
   INTERNAL_PLAN_SYNC: "internal/plan-sync",
+  // Escrow epic (U3, spec §3.3/§4.5) — fired directly from closePayCycle's
+  // escrow branch (lib/pay-cycle-service.ts), mirroring how STRIPE_CONNECT_PAYOUTS
+  // / WISE_BATCH_PAYOUTS above are reused from the SAME call site rather than a
+  // worker file. Only ever fires for an escrow-enabled brand (User.escrowEnabled).
+  ESCROW_CYCLE_CLOSE: "escrow/cycle-close",
   // Anti-trial-recycle enforcement (lib/connected-account/trial-fingerprint.ts).
   // Platform-agnostic (called from every OAuth callback), so it gets its own
   // subsystem source rather than borrowing a per-platform OAuth source.
@@ -113,6 +168,10 @@ export const ALERT_SOURCES = {
   // boundaries (app/error.tsx, app/global-error.tsx).
   CLIENT_RUNTIME: "client/runtime",
   CLIENT_RENDER: "client/render",
+  // Escrow epic (U4) — the disbursement router (lib/escrow/disburse.ts +
+  // worker/escrow-disburse.ts) that pays creators out of Ripple-held
+  // balances for escrow-enabled brands.
+  ESCROW_DISBURSEMENT: "escrow/disbursement",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -132,6 +191,14 @@ export const ALERT_CODES = {
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
   PUBLISH_VIDEO_MISSING: "PUBLISH_VIDEO_MISSING",
   PUBLISH_PROVIDER_INELIGIBLE: "PUBLISH_PROVIDER_INELIGIBLE",
+  // The post went live and providerPostId was stored, but minting its
+  // PlatformPost row failed (lib/sync/track-published-post.ts). NOT a publish
+  // failure — the post is on the platform. The consequence is silent: without
+  // that row the post gets no view-count or earnings tracking at all. Every
+  // caller treats tracking as best-effort and swallows the throw, so this
+  // alert is the only durable signal. Reconcile with
+  // scripts/backfill-platform-post-mints.ts.
+  PUBLISH_PLATFORM_POST_MINT_FAILED: "PUBLISH_PLATFORM_POST_MINT_FAILED",
   // Generic worker
   WORKER_UNHANDLED_ERROR: "WORKER_UNHANDLED_ERROR",
   WORKER_STALLED: "WORKER_STALLED",
@@ -141,12 +208,58 @@ export const ALERT_CODES = {
   // transcription stack consolidated onto Groq — historical SystemAlert rows
   // keep the old string; only newly-recorded alerts use this code.
   ASR_FAILED: "ASR_FAILED",
+  // The shared daily ASR minutes budget (lib/inspiration/asr-budget.ts) is
+  // fully spent — lib/transcribe-budget.ts's reserveTranscriptionBudget threw
+  // AsrBudgetExhaustedError. Cost-guard denial, NOT a provider failure: fires
+  // at most once per UTC day (Redis SET NX EX dedupe). `context` carries
+  // { spentMinutes, limitMinutes, retryAt }.
+  ASR_BUDGET_EXHAUSTED: "ASR_BUDGET_EXHAUSTED",
   OPENAI_FAILED: "OPENAI_FAILED",
   EMBEDDING_FAILED: "EMBEDDING_FAILED",
   ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",
+  // A SINGLE video was classified TERMINAL by lib/inspiration/enrich-error-
+  // classifier.ts and flipped to `unEnrichable = true` — it will never be
+  // re-picked, so without this alert the row disappears from the pipeline
+  // silently. Now that enrichment is enqueued automatically from every
+  // producer, "it silently never enriched" is exactly the failure mode nobody
+  // would notice.
+  //
+  // DELIBERATELY FILED WITH NO entityType/entityId, unlike most per-row
+  // conditions: computeFingerprint() folds those into the dedup hash, so an
+  // entity-scoped alert would mint ONE SystemAlert ROW PER DEAD VIDEO. One
+  // deleted creator can strand hundreds of rows in a single batch, which is
+  // how a health signal becomes a flood nobody reads. Filing it unscoped
+  // collapses every terminal row into ONE row whose `occurrenceCount` is the
+  // magnitude and whose `recentOccurrences` ring buffer carries the last few
+  // ids/reasons — plus lib/alerts/throttle.ts caps the write rate globally.
+  // WARN, not ERROR: a permanently-unenrichable video is an expected steady-
+  // state trickle (deleted posts, private accounts), not an outage.
+  ENRICHMENT_ROW_UNENRICHABLE: "ENRICHMENT_ROW_UNENRICHABLE",
   // Scrape
   SCRAPE_FAILED: "SCRAPE_FAILED",
   SCRAPE_RATE_LIMITED: "SCRAPE_RATE_LIMITED",
+  // HTTP 402 Payment Required from a metered scrape provider (RapidAPI): the
+  // plan is exhausted or the subscription is unpaid.
+  //
+  // Why this is not SCRAPE_RATE_LIMITED: 402 is a BILLING condition. It never
+  // clears on its own, no backoff helps, and every retry spends another
+  // metered call that cannot succeed — the only fix is the account owner
+  // topping up or upgrading the plan. Filed under "rate limited" it read as
+  // routine throttling and was ignored for 422 occurrences while Instagram
+  // scraping was, in fact, dead.
+  //
+  // Distinct from ASR_BUDGET_EXHAUSTED (our OWN self-imposed daily ceiling,
+  // which resets tomorrow) — this one is the PROVIDER refusing to serve us.
+  // Also distinct from SCRAPE_FAILED: nothing is wrong with the creator.
+  SCRAPE_PROVIDER_PAYMENT_REQUIRED: "SCRAPE_PROVIDER_PAYMENT_REQUIRED",
+  // yt-dlp pin staleness (worker/scrape.ts): the deliberately-pinned yt-dlp
+  // release is older than the review threshold (release tags are dates, so
+  // this is pure offline date math — no network call in the boot path).
+  // WARN, not an outage: extraction may still work, but TikTok/IG web-API
+  // churn makes a stale extractor the classic silent failure mode — the pin
+  // was introduced precisely because a stale binary killed TikTok scraping
+  // in prod. Fingerprint-deduped, so the daily re-check increments one row.
+  YT_DLP_PIN_STALE: "YT_DLP_PIN_STALE",
   // Inspiration rotation (daily refresh coverage, PR-A): the stray-creator
   // rotation tick's per-run cap (SiteSettings.inspirationMaxScrapePerRun) was
   // fully consumed — some stray creators were NOT covered this tick. WARN,
@@ -154,6 +267,61 @@ export const ALERT_CODES = {
   // remainder, but a persistently-saturated rotation means the cap needs
   // raising in admin SiteSettings. `context` carries cap/totalStrays/remaining.
   INSPIRATION_ROTATION_SATURATED: "INSPIRATION_ROTATION_SATURATED",
+  // Inspiration-refresh same-day error-retry catch-up (inspiration-fix FIX 4,
+  // lib/inspiration-error-retry.ts): the sub-job errored
+  // INSPIRATION_ERROR_RETRY_MAX_ATTEMPTS times in a row on the SAME UTC day —
+  // the bounded same-day catch-up gives up until tomorrow's due tick. WARN,
+  // not an outage on its own (a single day's inspiration refresh is delayed,
+  // not lost), but a persistent same-day failure streak needs an operator's
+  // eyes. `context` carries the attempt count + the last failure's message.
+  INSPIRATION_REFRESH_RETRY_EXHAUSTED: "INSPIRATION_REFRESH_RETRY_EXHAUSTED",
+  // Niche trend ingestion (worker/trend-ingest.ts) has produced NOTHING for
+  // longer than its staleness threshold — the SILENT-ZERO failure mode.
+  //
+  // Why this code has to exist at all: every layer below the fan-out is
+  // best-effort by design. `discoverTikTokByHashtag` catches provider errors
+  // and returns `[]`; `ingestNiche` collects per-hashtag failures into
+  // `result.errors` and RESOLVES rather than throwing. So `withWorkerAlerts`
+  // (which only fires on a THROW) sees a clean success on every tick, and the
+  // job reports `discovered=0 created=0` into stdout that nobody reads. The
+  // pipeline can therefore write zero rows for WEEKS while every dashboard
+  // says the worker is healthy — which is exactly what happened: TrendVideo's
+  // newest row sat at 2026-07-22 with no signal in the alert feed at all.
+  //
+  // The probe reads `max(TrendVideoMetric.capturedAt)`, NOT TrendVideo's own
+  // timestamps, because lib/inspiration/ingest.ts is the ONLY writer of that
+  // table — the admin corpus tool (POST /api/admin/inspiration/
+  // seed-trend-from-creators) creates TrendVideo rows with no metric sample,
+  // so a manual seed can never mask a dead cron.
+  //
+  // Severity escalates WARN → ERROR with staleness (recordAlert only ever
+  // raises severity, never lowers it), and the fan-out calls `resolveAlert`
+  // once ingestion recovers so a LATER stall reopens as a fresh incident
+  // rather than deduping into the stale row. Deliberately NOT fired while the
+  // TREND_INGEST_ENABLED=false kill switch is engaged: an intentional halt is
+  // a deferral, not a failure. `context` carries { lastIngestAt, ageHours,
+  // thresholdHours, niches }.
+  TREND_INGEST_STALLED: "TREND_INGEST_STALLED",
+  // Per-PLATFORM companion to TREND_INGEST_STALLED, entity-scoped to
+  // { entityType: "platform", entityId: <Platform> }.
+  //
+  // TREND_INGEST_STALLED measures max(TrendVideoMetric.capturedAt) across the
+  // WHOLE corpus, so one healthy platform hides every other one: with TikTok
+  // discovery restored in #1096 and writing hourly, an Instagram leg that
+  // silently returns zero forever reads as a perfectly fresh pipeline. Measured
+  // 2026-07-26 in production — TIKTOK last sample 0.7h old, INSTAGRAM 1,924
+  // TrendVideo rows and ZERO metric samples ever — and the global watchdog is
+  // green.
+  //
+  // Fires ONLY when the corpus overall is fresh (an all-platform stall is the
+  // global alert's job, not N duplicates of it) and ONLY for a platform that HAS
+  // produced samples before. A platform that has never ingested is not a silent
+  // regression — it is a documented, deliberate absence (Instagram discovery is
+  // unwired; see lib/scrape/hashtag-discovery.ts's bottom-of-file probe
+  // evidence) — and alerting on it every hour forever would be noise nobody can
+  // action. `context` carries { platform, lastIngestAt, ageHours,
+  // thresholdHours }.
+  TREND_INGEST_PLATFORM_STALLED: "TREND_INGEST_PLATFORM_STALLED",
   // OAuth
   OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
   OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",
@@ -238,6 +406,27 @@ export const ALERT_CODES = {
   // once the switch is turned back on). Alert-only so an operator knows a queued
   // batch was intentionally halted. Entity-scoped per cycle.
   WISE_BATCH_KILLED_BY_SWITCH: "WISE_BATCH_KILLED_BY_SWITCH",
+  // Escrow epic (U3, spec §3.3/§4.5) — an escrow-enabled brand's pay cycle close
+  // recomputed a positive owed total that EscrowAccount.availableCents can't
+  // cover (or the account is FROZEN / has never received a deposit). The cycle
+  // is set to PayCycleStatus.HELD instead of CLOSED — no Payment rows minted,
+  // no money moves. `context` carries { payCycleId, brandId, owedCents,
+  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN (not an
+  // operator failure — the fix is the brand funding their balance); entity-
+  // scoped per cycle so a repeated still-short retry dedupes to one row that
+  // just bumps occurrenceCount, and a later sufficient retry lets the NEXT
+  // distinct incident (a different cycle) file its own row.
+  ESCROW_CYCLE_HELD: "ESCROW_CYCLE_HELD",
+  // Cycle payout maturity window — settleCycleMaturity's escrow gate
+  // (evaluateMaturitySettlementGate) found a positive owedCents that the
+  // brand's EscrowAccount can't cover (or the account is FROZEN / missing).
+  // The settlement stays in its pre-settle status (no PayCycleMaturityPayment
+  // rows minted, no money moves) so the brand can retry after funding.
+  // `context` carries { payCycleId, settlementId, brandId, owedCents,
+  // availableCents, shortfallCents, accountStatus }. Brand-facing WARN, same
+  // dedupe/occurrenceCount shape as ESCROW_CYCLE_HELD, entity-scoped per
+  // settlement.
+  MATURITY_SETTLEMENT_HELD: "MATURITY_SETTLEMENT_HELD",
   // Codex G3(b) — a Wise transfer's FUNDING was DEFINITIVELY rejected: the fund
   // endpoint returned an explicit non-COMPLETED business status (e.g. REJECTED with
   // errorCode transfer.insufficient_funds). No money moved; the Payment is marked
@@ -251,6 +440,19 @@ export const ALERT_CODES = {
   // guessed FAILED) so the hourly track backstop + the 6h stuck alert reconcile it.
   // Alert-only. Entity-scoped per payment.
   WISE_FUND_INDETERMINATE: "WISE_FUND_INDETERMINATE",
+  // The PayPal twin of WISE_FUND_INDETERMINATE: a payout POST timed out, could
+  // not be reached, returned 5xx, or came back 2xx-but-unreadable, so we cannot
+  // tell whether PayPal accepted the batch — OR PayPal refused it as a duplicate
+  // sender_batch_id, which proves an EARLIER attempt WAS accepted.
+  //
+  // Either way the row is LEFT SENT with providerStatus FUNDING_INDETERMINATE
+  // (never guessed FAILED, never guessed PAID), no PAYOUT ledger entry is posted,
+  // and no escrow reservation is released or reopened — so the cents can never
+  // become spendable again for money that may already have left. Nothing
+  // resolves this automatically: PayPal exposes no create-time ambiguity signal
+  // and we may hold no batch id, so MANUAL RECONCILIATION is required against
+  // sender_batch_id `ripple-{paymentId}`. Alert-only. Entity-scoped per payment.
+  PAYPAL_SEND_INDETERMINATE: "PAYPAL_SEND_INDETERMINATE",
   // Codex G5(a) — a Wise reversal-class state (bounced_back / funds_refunded /
   // charged_back) arrived for a Payment that is ALREADY CONFIRMED. Wise can send
   // funds_refunded AFTER outgoing_payment_sent, so money we already showed the
@@ -389,6 +591,47 @@ export const ALERT_CODES = {
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
+  // Google refused a Drive token refresh for an AUTH reason — retrying can
+  // NEVER fix it, so the folder stops importing until someone acts. Raised by
+  // both the drive-watch poll and the proactive drive-token-refresh cron.
+  //
+  // Severity encodes WHO must act (lib/drive/access-token.ts DriveTokenAuthError):
+  //   CONFIG (`invalid_client` / `unauthorized_client` / our missing-env
+  //     preflight) => CRITICAL. Our OAuth client is wrong ON THIS SERVICE —
+  //     typically GOOGLE_CLIENT_ID/SECRET unset on the worker that runs the
+  //     `scrape` role. Every folder on the process is affected and NO user can
+  //     fix it; an operator sets the env vars. This is the failure that went
+  //     unnoticed for lack of an alert: a whole integration rotted behind a
+  //     `console.error` in a per-folder catch, visible only by grepping logs.
+  //   GRANT (`invalid_grant`) => ERROR. One user's consent was revoked/expired;
+  //     only that user reconnecting Drive fixes it.
+  //
+  // Entity-scoped per folder so a persistent failure collapses into
+  // occurrenceCount across the 2-min poll ticks instead of spamming; `context`
+  // carries folderId/folderName/userId, the raw Google error, and the
+  // actionable cause string.
+  DRIVE_TOKEN_AUTH_FAILED: "DRIVE_TOKEN_AUTH_FAILED",
+  // The SOCIAL-ACCOUNT twin of DRIVE_TOKEN_AUTH_FAILED, raised by the nightly
+  // token-refresh cron (lib/token-refresh.ts `refreshExpiringTokens`).
+  //
+  // CONFIG-class ONLY, and therefore always CRITICAL: our OAuth client is
+  // missing/blank/wrong ON THIS SERVICE (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET
+  // for YouTube, TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET for TikTok), so EVERY
+  // account on that platform fails to refresh and NO user can fix it.
+  //
+  // It exists because the failure is otherwise indistinguishable from a dead
+  // grant, and the two remediations are OPPOSITE: a dead grant means "that user
+  // must reconnect"; a config fault means "an operator sets an env var and the
+  // stored tokens are fine". The cron used to email every affected user
+  // "reconnect your account" for BOTH — a re-consent that fixes nothing and
+  // destroys the signal. Accounts counted here are deliberately EXCLUDED from
+  // that email fan-out; `context` carries the platform, the required env var
+  // names, and the affected account/user counts.
+  //
+  // Entity-scoped per PLATFORM so a persistent misconfiguration dedupes into
+  // occurrenceCount across nightly runs rather than opening a new incident
+  // every 24 h.
+  TOKEN_REFRESH_CONFIG_FAILED: "TOKEN_REFRESH_CONFIG_FAILED",
   // ULTRA RAW-arrival footage signal: the metadata-only RAW poll saw NEW footage
   // for an Ultra creator who has ZERO open script rows AND zero live pool tasks
   // (nothing to attach the footage to). Non-ERROR (WARN) — footage arrived early
@@ -449,6 +692,103 @@ export const ALERT_CODES = {
   ANOMALY_INFLUX: "ANOMALY_INFLUX",
   ANOMALY_SPIKE: "ANOMALY_SPIKE",
   ANOMALY_OUTAGE: "ANOMALY_OUTAGE",
+  // Escrow epic (U7) — daily reconciliation (spec §7 / §4.5). Money-adjacent:
+  // every one of these is alert-only, NEVER an auto-correction.
+  // (a) internal invariant sweep: an EscrowAccount's cached availableCents/
+  // reservedCents diverged from the replayed-from-ledger truth
+  // (lib/escrow/ledger.ts assertEscrowInvariant). CRITICAL — never auto-fixed.
+  ESCROW_LEDGER_DRIFT: "ESCROW_LEDGER_DRIFT",
+  // Treasury shortfall — INTENTIONALLY SHARED across two granularities (noted
+  // cross-unit, not a naming defect): (b) U7's daily reconciliation cron:
+  // Σ(brands' ledger obligation) drifted from Ripple's own physical
+  // Stripe+Wise balances beyond tolerance, `context` carries the aggregate
+  // per-rail breakdown, no entity scope (one row per day). AND U4's
+  // disbursement router: a SPECIFIC leg's RIPPLE-OWNED physical balance is
+  // SHORT of what that leg needs to pay right now, even though the escrow
+  // LEDGER says it's funded — the whole leg is held (no partial sends),
+  // `context` carries { rail, requiredCents, availableCents, reason },
+  // entity-scoped per (payCycleId, rail) so repeated ticks dedupe. Both are
+  // CRITICAL, owner-facing, and describe the same underlying failure mode
+  // (Ripple's real cash is short of the ledger's promise) at different
+  // points in time — U7 catches it on a daily sweep, U4 catches it live at
+  // the moment of send.
+  ESCROW_TREASURY_SHORT: "ESCROW_TREASURY_SHORT",
+  // (b) U7's treasury check could NOT be evaluated this run — a required
+  // rail's balance fetch failed (Stripe/Wise API error), so drift was
+  // deliberately NOT asserted either way (never silently green, never
+  // falsely CRITICAL).
+  ESCROW_TREASURY_CHECK_FAILED: "ESCROW_TREASURY_CHECK_FAILED",
+  // (c) reservation hygiene: an EscrowReservation has sat OPEN well past the
+  // same-day reserve-at-close/disburse window — a stuck/abandoned disbursement
+  // (kill switch left off, crashed job, or the cycle's campaign was deleted
+  // mid-flight — schema.prisma cascades the reservation row away in that case,
+  // so a still-existing OPEN row past the threshold is the observable signal).
+  // WARN — informational, no money moved.
+  ESCROW_RESERVATION_STALE: "ESCROW_RESERVATION_STALE",
+  // (c2) reservation hygiene for the MATURITY table. Structurally invisible to
+  // ESCROW_RESERVATION_STALE above, which only ever queried `escrowReservation`
+  // — a stranded EscrowMaturityReservation produced no signal at all.
+  //
+  // The usual cause is NOT a slow disbursement: a definitively FAILED maturity
+  // payout posts a MATURITY_PAYOUT_REVERSAL that credits its cents back into
+  // the reservation for a retry, and if that retry never comes while the
+  // settlement is already terminal, the cents are stranded — reserved forever,
+  // owed to nobody. WARN, and NO money is moved by the alert: the reconciler is
+  // read-only, and releasing is a deliberate operator action gated on
+  // `releaseMaturityReservationLeftover`. The alert's `classification` says
+  // whether releasing is even permitted, or whether a payout is still in
+  // flight and the cents must stay put.
+  ESCROW_MATURITY_RESERVATION_STALE: "ESCROW_MATURITY_RESERVATION_STALE",
+  // Escrow epic (U4) — a disbursement leg could not even be ATTEMPTED
+  // because Ripple's platform credentials for that rail are not configured
+  // (missing env vars) — a clean, alerted HELD state, never a crash. Also
+  // covers PayPal's documented balance-unverifiable gap (see
+  // lib/escrow/treasury.ts). ERROR (operator-actionable, not yet a proven
+  // money-safety incident like ESCROW_TREASURY_SHORT). `context` carries
+  // { rail, reason }. Entity-scoped per (payCycleId, rail).
+  ESCROW_PAYOUT_HELD: "ESCROW_PAYOUT_HELD",
+  // Escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts) is ENGAGED and
+  // has REFUSED a dispatch, or an operator has just engaged/disengaged it.
+  // ALWAYS CRITICAL, in BOTH directions — a kill switch nobody can see in the
+  // feed is its own outage, and "who restarted payouts" matters as much as
+  // "who stopped them". `context` carries { engaged, actor/engagedBy,
+  // engagedAt, killSwitchReason, rail }. Refusal alerts are entity-scoped per
+  // (payCycleId, rail) so repeated 5-minute ticks dedupe through the
+  // fingerprint throttle rather than flooding; engage/disengage alerts are
+  // scoped to the singleton switch row.
+  ESCROW_KILL_SWITCH_ENGAGED: "ESCROW_KILL_SWITCH_ENGAGED",
+  // The kill-switch STORE could not be read at dispatch time. CRITICAL
+  // regardless of which way it failed safe: an unreadable emergency brake is
+  // an incident even when payouts correctly continued. `context.failingClosed`
+  // distinguishes the latched (refusing) case from the default fail-open one.
+  ESCROW_KILL_SWITCH_UNREADABLE: "ESCROW_KILL_SWITCH_UNREADABLE",
+  // Escrow epic (U6) — an admin posted a manual ADJUSTMENT ledger entry via
+  // the break-glass tool (app/admin/escrow/[brandId], POST .../adjust).
+  // Always recorded (WARN — audited-but-expected, not a failure) so every
+  // out-of-band balance change is visible in the alert feed with its actor,
+  // amount, and reason. `context` carries { adminUserId, brandId,
+  // amountCents, reason, ledgerEntryId }.
+  ESCROW_MANUAL_ADJUSTMENT: "ESCROW_MANUAL_ADJUSTMENT",
+  // U6 fast-follow (H12) — an account's FROZEN/ACTIVE status flipped via the
+  // admin drill-in. `context` carries { adminUserId, brandId, reason }.
+  ESCROW_ACCOUNT_FREEZE_TOGGLED: "ESCROW_ACCOUNT_FREEZE_TOGGLED",
+  // Escrow epic U2 (deposit lifecycle) — see the ALERT_SOURCES.API_BRAND_ESCROW_DEPOSIT
+  // comment above for why these are added outside the spec's nominal U6 ownership
+  // of this file. Names match spec §4.5 exactly.
+  //
+  // A brand deposit (CARD dispute or ACH R01/late-return) failed pre-settlement,
+  // or reversed AFTER settlement. `context` carries the depositId + method +
+  // reversal kind so an operator can see exactly which top-up failed/reversed.
+  ESCROW_DEPOSIT_FAILED: "ESCROW_DEPOSIT_FAILED",
+  // A ledger bucket write was refused because it would have gone negative — the
+  // account was FROZEN instead (never let a bucket go negative). CRITICAL:
+  // needs an operator ADJUSTMENT + manual reconciliation.
+  ESCROW_NEGATIVE_GUARD: "ESCROW_NEGATIVE_GUARD",
+  // Scope addition (coordinator, U7 round 2): the hourly escrow-deposit-release
+  // cron's call to U2's releaseDueEscrowDeposits() threw. ERROR (not CRITICAL —
+  // self-healing: un-released deposits stay SETTLED_HELD and are retried next
+  // tick; already-committed releases before the failure are not lost).
+  ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

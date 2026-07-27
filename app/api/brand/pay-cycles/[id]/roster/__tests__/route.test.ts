@@ -31,6 +31,10 @@ const mocks = vi.hoisted(() => ({
     payCycleFunding: { findUnique: vi.fn() },
     connectedPayoutAccount: { findMany: vi.fn() },
     payoutTransfer: { findMany: vi.fn() },
+    // Per-creator rails: rail facts + Wise integration/email probes.
+    user: { findUnique: vi.fn() },
+    paymentIntegration: { findFirst: vi.fn() },
+    creatorPayoutInfo: { findMany: vi.fn() },
   },
 }));
 
@@ -42,12 +46,26 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 // The flag-ON chip path is covered by connect-status.test.ts.
 vi.mock("@/lib/site-settings", () => ({
   getStripeConnectEnabled: vi.fn(async () => false),
+  // Per-creator rails: resolveRailFacts reads the Wise switch + launch gate.
+  // OFF here keeps the Wise lane unready (payoutRail.warning coverage below);
+  // the CreatorPayoutInfo probe itself is unconditional (payoutMethod display).
+  getWisePayoutsEnabled: vi.fn(async () => false),
+  getPayoutLaunchAllowlist: vi.fn(async () => []),
   getSiteSettings: vi.fn(),
   invalidateSettingsCache: vi.fn(),
 }));
 // Identity passthrough — image signing is not under test.
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: async (v: string | null) => v ?? null,
+}));
+// Fake symmetric "encryption" — matches the `enc(<plaintext>)` convention used
+// by the CreatorPayoutInfo fixtures below and elsewhere in the payout suites.
+vi.mock("@/lib/encrypt", () => ({
+  decrypt: (ciphertext: string) => {
+    const m = /^enc\(([\s\S]*)\)$/.exec(ciphertext);
+    if (!m) throw new Error("bad ciphertext");
+    return m[1];
+  },
 }));
 
 import { GET } from "@/app/api/brand/pay-cycles/[id]/roster/route";
@@ -149,6 +167,13 @@ beforeEach(() => {
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
   mocks.prisma.platformPost.groupBy.mockResolvedValue([]);
+  // Per-creator rails defaults: brand on Stripe default, no Wise integration.
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    brandPayoutMethod: "STRIPE_CONNECT",
+    brandAutoPayoutEnabled: true,
+  });
+  mocks.prisma.paymentIntegration.findFirst.mockResolvedValue(null);
+  mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/brand/pay-cycles/[id]/roster — authz", () => {
@@ -409,6 +434,67 @@ describe("GET /api/brand/pay-cycles/[id]/roster — CLOSED cycle (frozen)", () =
     );
   });
 
+  /**
+   * Unfunded Wise transfers must never read as PAID here either. This roster and the
+   * pay-cycles list share lib/payout-status.ts precisely so the two surfaces can never
+   * disagree on what "paid" means — see the cross-surface agreement test below.
+   */
+  it("haltedBeforeFund (SENT + HALTED_BEFORE_FUND) is PROCESSING, not PAID", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        status: "SENT",
+        transaction: { providerStatus: "HALTED_BEFORE_FUND" },
+      },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.payoutStatus).toBe("PROCESSING");
+    expect(alice.payoutStatus).not.toBe("PAID");
+  });
+
+  it("AMBIGUOUS funding (SENT + FUNDING_INDETERMINATE) is PROCESSING, not PAID", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        status: "SENT",
+        transaction: { providerStatus: "FUNDING_INDETERMINATE" },
+      },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.payoutStatus).toBe("PROCESSING");
+    expect(alice.payoutStatus).not.toBe("PAID");
+  });
+
+  it("REGRESSION: a normal successful send (SENT + SENT) is still PAID", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        status: "SENT",
+        transaction: { providerStatus: "SENT" },
+      },
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
+    expect(alice.payoutStatus).toBe("PAID");
+  });
+
+  it("selects the provider transaction so the funded/unfunded split is derivable", async () => {
+    mocks.prisma.payment.findMany.mockResolvedValue([]);
+    await GET(req(), params());
+    expect(mocks.prisma.payment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          transaction: { select: { providerStatus: true } },
+        }),
+      }),
+    );
+  });
+
   it("breaks payout ties by name ascending", async () => {
     mocks.prisma.payCycleEntry.findMany.mockResolvedValue([]);
     const res = await GET(req(), params());
@@ -489,5 +575,127 @@ describe("GET /api/brand/pay-cycles/[id]/roster — view freshness (test 14a)", 
     const body = await res.json();
     const alice = body.creators.find((c: { id: string }) => c.id === "creator-a");
     expect(alice.viewsSyncedAt).toBeNull();
+  });
+});
+
+describe("GET /api/brand/pay-cycles/[id]/roster — payoutMethod (owner directive 2026-07-23, creator-owned, read-only here)", () => {
+  function creatorRow(overrides: {
+    payoutRailOverride?: "STRIPE_CONNECT" | "WISE" | null;
+  } = {}) {
+    return {
+      creatorId: "creator-a",
+      creator: { id: "creator-a", name: "Alice", image: null },
+      payoutRailOverride: overrides.payoutRailOverride ?? null,
+      autoPayoutOverride: null,
+    };
+  }
+
+  it("no rail override and no CreatorPayoutInfo → awaiting-setup (kind null, not ready)", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([creatorRow()]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators[0];
+    expect(alice.payoutMethod).toEqual({ kind: null, ready: false });
+  });
+
+  it("rail override STRIPE_CONNECT wins over any CreatorPayoutInfo, ready reflects the connected-account probe", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      creatorRow({ payoutRailOverride: "STRIPE_CONNECT" }),
+    ]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        method: "PAYPAL",
+        details: "enc(irrelevant-when-stripe-wins)",
+      },
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    const alice = body.creators[0];
+    expect(alice.payoutMethod.kind).toBe("STRIPE_CONNECT");
+    // This test file forces the Connect lane OFF (site-settings mock), so a
+    // STRIPE_CONNECT creator always reads not-ready here — pinned so a future
+    // change to the gate doesn't silently flip this without a test noticing.
+    expect(alice.payoutMethod.ready).toBe(false);
+  });
+
+  it("rail unset, CreatorPayoutInfo method PAYPAL with a decryptable email → PAYPAL, ready", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([creatorRow()]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        method: "PAYPAL",
+        details: `enc(${JSON.stringify({ paypalEmail: "alice@example.com" })})`,
+      },
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.creators[0].payoutMethod).toEqual({
+      kind: "PAYPAL",
+      ready: true,
+    });
+  });
+
+  it("rail unset, CreatorPayoutInfo method WISE with an email → WISE, ready (legacy identity, no automatic lane)", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([creatorRow()]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        method: "WISE",
+        details: `enc(${JSON.stringify({ wiseEmail: "alice@wise.com" })})`,
+      },
+    ]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.creators[0].payoutMethod).toEqual({ kind: "WISE", ready: true });
+  });
+
+  it("rail override WISE but no email on file → WISE, NOT ready (details incomplete)", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      creatorRow({ payoutRailOverride: "WISE" }),
+    ]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([]);
+
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(body.creators[0].payoutMethod).toEqual({ kind: "WISE", ready: false });
+  });
+
+  it("a PAYPAL CreatorPayoutInfo row with an undecryptable/corrupt blob → PAYPAL, NOT ready (never throws)", async () => {
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([creatorRow()]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([
+      { creatorId: "creator-a", method: "PAYPAL", details: "not-encrypted-garbage" },
+    ]);
+
+    const res = await GET(req(), params());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.creators[0].payoutMethod).toEqual({ kind: "PAYPAL", ready: false });
+  });
+
+  it("CreatorPayoutInfo is fetched even when the Wise lane is unready (unconditional, unlike the pre-existing gate)", async () => {
+    // beforeEach already forces the Wise lane unready (getWisePayoutsEnabled
+    // false). This is the READ-ONLY display's whole point: a creator's own
+    // PayPal/Wise choice must be visible to the brand regardless of whether
+    // the brand's own Wise integration happens to be ready.
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([creatorRow()]);
+    mocks.prisma.creatorPayoutInfo.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        method: "PAYPAL",
+        details: `enc(${JSON.stringify({ paypalEmail: "a@x.com" })})`,
+      },
+    ]);
+    await GET(req(), params());
+    expect(mocks.prisma.creatorPayoutInfo.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { brandId: BRAND_ID, creatorId: { in: ["creator-a"] } },
+      }),
+    );
   });
 });

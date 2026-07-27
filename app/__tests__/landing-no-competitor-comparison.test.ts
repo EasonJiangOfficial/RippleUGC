@@ -1,0 +1,64 @@
+/**
+ * Competitor comparison ("How we stack up") section removed from BOTH the
+ * landing page and the pricing page (owner-approved, 2026-07-24). This is a
+ * follow-up to the landing-only removal in #1026: the owner has now asked
+ * for the same removal on /pricing. The dynamic import + render of
+ * <CompetitorComparisonTable> come out of app/page.tsx AND app/pricing/page.tsx.
+ * components/CompetitorComparisonTable.tsx itself is NOT deleted — it is left
+ * in the tree unreferenced in case it's needed again — so this suite pins:
+ * gone from the landing page, gone from the pricing page, component source
+ * still intact.
+ *
+ * app/page.tsx is a heavy "use client" component (three.js Brain3D, framer-
+ * motion, several ssr:false dynamic imports), so a full jsdom render is both
+ * slow and fragile. This mirrors the repo's static-source guard convention
+ * (app/__tests__/landing-nav-no-marketplace.test.ts, landing-no-ai-feedback.test.ts).
+ */
+import { readFileSync } from "node:fs";
+import { describe, it, expect } from "vitest";
+
+/** Strip JSX comments {/* … *​/}, block comments, and // line comments. */
+function stripComments(src: string): string {
+  return src
+    .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, "") // {/* … */} JSX comments
+    .replace(/\/\*[\s\S]*?\*\//g, "") // /* … */ block comments
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1"); // // line comments (skip URLs' `://`)
+}
+
+const landingSource = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const landingActive = stripComments(landingSource);
+
+const pricingSource = readFileSync(new URL("../pricing/page.tsx", import.meta.url), "utf8");
+const pricingActive = stripComments(pricingSource);
+
+const componentSource = readFileSync(
+  new URL("../../components/CompetitorComparisonTable.tsx", import.meta.url),
+  "utf8",
+);
+
+describe("landing page renders no competitor-comparison section (landing-only removal, #1026)", () => {
+  it("no ACTIVE import of CompetitorComparisonTable survives on the landing page", () => {
+    expect(landingActive).not.toContain("CompetitorComparisonTable");
+  });
+
+  it("no ACTIVE <CompetitorComparisonTable /> render survives on the landing page", () => {
+    expect(landingActive).not.toMatch(/<CompetitorComparisonTable\b/);
+  });
+});
+
+describe("components/CompetitorComparisonTable.tsx is NOT deleted (kept in tree, unreferenced)", () => {
+  it("the shared component still exports CompetitorComparisonTable and its 'How we stack up' copy", () => {
+    expect(componentSource).toContain("export function CompetitorComparisonTable");
+    expect(componentSource).toContain("How we stack up");
+  });
+});
+
+describe("pricing page renders no competitor-comparison section (follow-up removal, 2026-07-24)", () => {
+  it("no ACTIVE import of CompetitorComparisonTable survives on the pricing page", () => {
+    expect(pricingActive).not.toContain("CompetitorComparisonTable");
+  });
+
+  it("no ACTIVE <CompetitorComparisonTable /> render survives on the pricing page", () => {
+    expect(pricingActive).not.toMatch(/<CompetitorComparisonTable\b/);
+  });
+});
