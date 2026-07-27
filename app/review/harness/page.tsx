@@ -28,6 +28,10 @@ export default function HarnessIndex() {
       label: "Inspiration picker — three-tab row (no campaign)",
     },
     {
+      href: "/review/harness/inline-video-player",
+      label: "InlineVideoPlayer — preparing / failed / unsupported shells",
+    },
+    {
       href: "/review/harness/trending-now",
       label: "Trending Now — full feed (paginated)",
     },
