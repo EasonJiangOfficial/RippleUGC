@@ -70,6 +70,7 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { fastFields } from "@/lib/inspiration/fast-fields";
 import {
   deriveAutoIsPopular,
   type AutoPopularityInputs,
@@ -762,6 +763,14 @@ export async function syncCreator(
         platformVideoId: v.platformVideoId,
         caption: v.caption,
         ...thumbnailMirrorFields(thumbnail),
+        // Phase-1 (fast path) enrichment scalars — pure, zero-I/O, zero-cost
+        // functions of the caption, so a synced row carries a hook + format
+        // label immediately rather than after the enrich queue drains.
+        // Create-branch ONLY: the `update` branch must never overwrite a
+        // transcript-derived hook with a caption-derived one on re-sync. Does
+        // NOT set `enrichedAt` — the row still owes a transcript + embedding,
+        // and the daily-sync worker still enqueues `newVideoIds` for it.
+        ...fastFields({ caption: v.caption }),
         mediaUrl: v.mediaUrl ?? null,
         postUrl: v.postUrl,
         viewCount: v.viewCount,

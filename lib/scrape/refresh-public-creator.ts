@@ -8,7 +8,6 @@
  *
  * Writes scraped videos to PublicCreatorVideo (shared across all users).
  */
-import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { fetchInstagramCreatorPostsViaRapidApiWithCutoff } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
@@ -16,14 +15,17 @@ import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget"
 import { TikTokApi23BudgetExhaustedError } from "./tiktok-api23-budget";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
-import { Looter2RateLimitError } from "./looter2";
+import {
+  Looter2RateLimitError,
+  Looter2PaymentRequiredError,
+} from "./looter2";
 import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
-import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
-import { utcDateKey } from "@/lib/date-utc";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
@@ -287,6 +289,13 @@ export async function refreshPublicCreator(
           platformVideoId: video.platformVideoId,
           caption: video.caption,
           ...thumbnailMirrorFields(thumbnail),
+          // Phase-1 (fast path) enrichment scalars — pure, zero-cost functions
+          // of the caption, written in the same statement as the row instead
+          // of waiting on the background pass. Create-branch ONLY: the
+          // `update` branch below must never overwrite a transcript-derived
+          // hook with a caption-derived one on re-scrape. Does NOT set
+          // `enrichedAt` — the row still owes a transcript + embedding.
+          ...fastFields({ caption: video.caption }),
           mediaUrl: video.mediaUrl ?? null,
           postUrl: video.postUrl,
           viewCount: video.viewCount,
@@ -412,37 +421,35 @@ export async function refreshPublicCreator(
           err instanceof Error ? err.message : String(err),
         );
       }
-      try {
-        const dateKey = utcDateKey(new Date());
-        // verifier round 1, item 2 — the previous jobId
-        // `rotation-enrich-<id>-<dateKey>` deduped-to-noop against a
-        // RETAINED COMPLETED job (BullMQ treats `add()` with an existing
-        // jobId as a silent no-op — see lib/queue.ts:86-102 for the same
-        // failure pattern's original writeup). A stray creator (never
-        // covered by the enrich worker's default poll — PR-A item 3) that
-        // gets scraped TWICE the same day, finding NEW videos the second
-        // time, would collide on that jobId and silently drop the second
-        // batch from enrichment forever — a stray has no poll safety-net to
-        // pick it up later. Folding a short deterministic content hash of
-        // the sorted videoIds into the jobId means two same-day calls with
-        // DIFFERENT videoIds get DIFFERENT jobIds (both enqueue), while two
-        // calls with the SAME videoIds still collapse to the same jobId
-        // (a genuine duplicate/retry with identical content still dedupes).
-        const videoIdsHash = createHash("sha256")
-          .update([...newVideoIds].sort().join(","))
-          .digest("hex")
-          .slice(0, 12);
-        await popularCreatorEnrichQueue.add(
-          "rotation-enrich",
-          { videoIds: newVideoIds },
-          { jobId: `rotation-enrich-${creator.id}-${dateKey}-${videoIdsHash}` },
-        );
-      } catch (err) {
-        console.warn(
-          `[PublicCreator Refresh] Failed to enqueue enrichment for ${newVideoIds.length} new videos (@${creator.username}):`,
-          err instanceof Error ? err.message : String(err),
-        );
-      }
+      // verifier round 1, item 2 — the jobId is `rotation-enrich-<id>-
+      // <dateKey>-<contentHash>`. An earlier `rotation-enrich-<id>-<dateKey>`
+      // deduped-to-noop against a RETAINED COMPLETED job (BullMQ treats
+      // `add()` with an existing jobId as a silent no-op — see
+      // lib/inspiration/auto-enrich-policy.ts "Rule 3" and `videoMirrorJobId`
+      // in lib/queue.ts for the bullmq lua that does it). A stray creator
+      // (never covered by the enrich worker's default poll — PR-A item 3)
+      // that gets scraped TWICE the same day, finding NEW videos the second
+      // time, would collide on that jobId and silently drop the second batch
+      // from enrichment forever — a stray has no poll safety-net to pick it
+      // up later. Folding a short deterministic content hash of the sorted
+      // videoIds into the jobId means two same-day calls with DIFFERENT
+      // videoIds get DIFFERENT jobIds (both enqueue), while two calls with the
+      // SAME videoIds still collapse (a genuine duplicate/retry still dedupes).
+      //
+      // Now routed through the shared `enqueueAutoEnrich` helper so this path,
+      // the pasted-reference path, and the backfill script share ONE copy of
+      // the jobId rule and ONE copy of the no-scraper platform gate. The
+      // helper also bounds the wait: the producer Redis connection leaves
+      // ioredis's offline queue enabled, so a bare `add()` HANGS rather than
+      // rejecting during an outage — which in this loop would stall the whole
+      // rotation, not just this creator. The jobId SHAPE is unchanged.
+      await enqueueAutoEnrich({
+        jobName: "rotation-enrich",
+        logPrefix: `[PublicCreator Refresh] @${creator.username}:`,
+        jobIdPrefix: `rotation-enrich-${creator.id}`,
+        platform: creator.platform,
+        videoIds: newVideoIds,
+      });
     }
 
     return {
@@ -454,6 +461,28 @@ export async function refreshPublicCreator(
     };
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : "Unknown error";
+
+    // HTTP 402 Payment Required — the PROVIDER's plan is exhausted/unpaid.
+    //
+    // Handled here, ahead of everything else, for the task-#46 reason: a
+    // budget/quota denial is NOT a creator failure. Stamping `scrapeError` on
+    // the creator would (a) show a red "Couldn't fetch" chip for a healthy
+    // account, and (b) advance `lastScrapedAt`, quietly demoting a creator we
+    // never actually scraped to the BACK of the oldest-first rotation — the
+    // precise shape of the bug where budget exhaustion suppressed recoverable
+    // content. So: no scrapeError, no lastScrapedAt bump, and rethrow the
+    // TYPED error so worker/scrape.ts can give up without retrying (every
+    // retry is another metered call that cannot succeed) and the alert layer
+    // can file it as SCRAPE_PROVIDER_PAYMENT_REQUIRED rather than as
+    // throttling.
+    if (err instanceof Looter2PaymentRequiredError) {
+      console.error(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `provider payment required (HTTP 402) — owner action needed, not a ` +
+          `creator problem (${errMsg})`,
+      );
+      throw err;
+    }
 
     // Daily-budget deferral is NOT a failure (inspiration-fix): the gate
     // throws when the day's provider budget is spent — routine cost-control,
@@ -540,7 +569,10 @@ export async function refreshAllPublicCreators(
   maxCreators = 100
 ): Promise<RefreshResult[]> {
   const creators = await prisma.publicCreator.findMany({
-    orderBy: { lastScrapedAt: "asc" }, // oldest-scraped first
+    // never-scraped first, then oldest-scraped. Postgres orders NULLs LAST for
+    // ASC, which starved never-scraped creators out of every capped window —
+    // see the long note in worker/refresh-orchestrator-tick.ts.
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: maxCreators,
   });
 

@@ -158,7 +158,26 @@ export async function runInspirationRefreshJob(
   const cap = settings.inspirationMaxScrapePerRun;
   const creators = await prisma.publicCreator.findMany({
     where: STRAY_ROTATION_WHERE,
-    orderBy: { lastScrapedAt: "asc" },
+    // ── FAIRNESS: nulls FIRST, not Postgres's default nulls LAST ────────────
+    //
+    // `ORDER BY "lastScrapedAt" ASC` in Postgres puts NULLs LAST. A creator
+    // that has NEVER been scraped therefore sorted BEHIND every creator that
+    // had been — including ones scraped minutes ago. Once the already-scraped
+    // stray pool reached the cap, the never-scraped rows could not be reached
+    // by any tick, ever: the rotation is not "slow to get to them", it is
+    // structurally incapable of getting to them.
+    //
+    // Measured against production on 2026-07-26: 180 strays, 137 with a
+    // timestamp and 43 with NULL, cap 150 → the window was 137 scraped rows +
+    // only 13 NULLs. After that tick all 150 carry timestamps, so the next
+    // tick's window is 150 non-NULL rows and the remaining 30 never-scraped
+    // creators are unreachable indefinitely. That is what the "0 videos /
+    // never scraped" rows in the admin list are, and no cap increase fixes
+    // it — raising the cap only moves the starvation line.
+    //
+    // Nulls-first is also the correct PRIORITY independent of the bug: a
+    // creator with no videos at all is the one the corpus most needs filled.
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: cap,
     select: { id: true, username: true, platform: true },
   });
@@ -206,8 +225,11 @@ export async function runInspirationRefreshJob(
           code: ALERT_CODES.INSPIRATION_ROTATION_SATURATED,
           message:
             `Inspiration rotation saturated: cap=${cap} reached this tick, ` +
-            `${remaining} stray creator(s) not covered. Raise ` +
-            `SiteSettings.inspirationMaxScrapePerRun if this persists.`,
+            `${remaining} stray creator(s) not covered. The rotation is FAIR ` +
+            `(never-scraped creators sort first, then oldest-scraped), so the ` +
+            `backlog drains over successive ticks — raise ` +
+            `SiteSettings.inspirationMaxScrapePerRun only if you want it ` +
+            `drained faster and accept the extra metered scrape calls.`,
           context: { cap, totalStrays, remaining },
         });
       }

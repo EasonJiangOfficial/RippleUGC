@@ -47,6 +47,14 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-picker-tabs-no-campaign",
     settleMs: 500,
   },
+  {
+    // The player probes on mount and settles into its shell a tick later;
+    // `networkidle` cannot see that because the probe fetch is stubbed
+    // client-side and never hits the network.
+    slug: "inline-video-player",
+    path: "/review/harness/inline-video-player",
+    settleMs: 500,
+  },
 ];
 
 const VIEWPORTS = [

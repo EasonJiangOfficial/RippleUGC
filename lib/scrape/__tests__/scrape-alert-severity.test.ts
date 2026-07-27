@@ -35,6 +35,7 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: recordAlertMock }));
 
 // Imports after the mocks.
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
+import { Looter2PaymentRequiredError } from "@/lib/scrape/looter2";
 import { withWorkerAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
@@ -82,6 +83,90 @@ describe("classifyScrapeError", () => {
       // Crucially: no `code` override, so the wrapper keeps SCRAPE_FAILED.
       expect(out?.code, msg).toBeUndefined();
     }
+  });
+
+  // ── HTTP 402 Payment Required ────────────────────────────────────────────
+  //
+  // Regression guard for a CONFIRMED production mis-classification. The
+  // verbatim message below is the one behind the 422-occurrence
+  // `worker/scrape-creator/SCRAPE_RATE_LIMITED` row, and it contains NO rate
+  // limiting at all: the old bare-`/429/` substring test matched the digits
+  // "429" inside the Instagram user id `34296334179` (offset 88 —
+  // 34_429_6334179). A hard billing outage was therefore filed as routine
+  // WARN throttling and ignored.
+  const PROD_402_MESSAGE =
+    "Looter2 /user-feeds failed and /reels returned no data: Looter2 " +
+    "/user-feeds failed (id=34296334179, status=402): Request failed with " +
+    "status code 402";
+
+  it("the id `34296334179` really does contain `429` — the substring trap this guards", () => {
+    expect(PROD_402_MESSAGE).toContain("34296334179");
+    expect(/429/.test(PROD_402_MESSAGE)).toBe(true); // the naive test's match
+    expect(/rate.?limit|too many requests/i.test(PROD_402_MESSAGE)).toBe(false);
+  });
+
+  it("the verbatim production 402 → SCRAPE_PROVIDER_PAYMENT_REQUIRED at ERROR, never SCRAPE_RATE_LIMITED", () => {
+    const out = classifyScrapeError(new Error(PROD_402_MESSAGE));
+    expect(out).toEqual({
+      code: ALERT_CODES.SCRAPE_PROVIDER_PAYMENT_REQUIRED,
+      severity: "ERROR",
+    });
+    expect(out?.code).not.toBe(ALERT_CODES.SCRAPE_RATE_LIMITED);
+    // A billing condition needs the owner — it must NOT be softened to WARN.
+    expect(out?.severity).not.toBe("WARN");
+  });
+
+  it("a typed Looter2PaymentRequiredError classifies structurally (statusCode 402)", () => {
+    const err = new Looter2PaymentRequiredError("/user-feeds", "quota spent");
+    expect(err.statusCode).toBe(402);
+    expect(classifyScrapeError(err)).toEqual({
+      code: ALERT_CODES.SCRAPE_PROVIDER_PAYMENT_REQUIRED,
+      severity: "ERROR",
+    });
+  });
+
+  it("a structural `status: 402` on a plain Error also classifies as billing", () => {
+    const err = Object.assign(new Error("Looter2 /post failed"), { status: 402 });
+    expect(classifyScrapeError(err)).toEqual({
+      code: ALERT_CODES.SCRAPE_PROVIDER_PAYMENT_REQUIRED,
+      severity: "ERROR",
+    });
+  });
+
+  it("an id containing `429` no longer masquerades as a rate limit", () => {
+    // Same trap, without any 402 in the message: an otherwise-unremarkable
+    // failure whose id happens to contain 429 must NOT be called a rate limit.
+    const out = classifyScrapeError(
+      new Error("Looter2 /post failed (id=34296334179): socket hang up"),
+    );
+    expect(out).toBeUndefined();
+  });
+
+  it("real 429s still classify as SCRAPE_RATE_LIMITED (no regression)", () => {
+    const structural = Object.assign(new Error("provider said no"), {
+      statusCode: 429,
+    });
+    expect(classifyScrapeError(structural)).toEqual({
+      code: ALERT_CODES.SCRAPE_RATE_LIMITED,
+      severity: "WARN",
+    });
+    expect(
+      classifyScrapeError(new Error("Looter2 /id failed (status=429)")),
+    ).toEqual({ code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" });
+  });
+
+  it("402 is NOT treated as a permanent creator failure (task #46 conflation)", () => {
+    // A billing denial says nothing about the creator. It must not land in the
+    // WARN "terminal private/deleted account" bucket that leaves the code as
+    // the default SCRAPE_FAILED — that is how budget exhaustion once got
+    // recorded as a scraper miss and suppressed recoverable content.
+    const out = classifyScrapeError(
+      new Error(
+        "Could not scrape @someone. All strategies failed: Looter2 /user-feeds failed (status=402)",
+      ),
+    );
+    expect(out?.code).toBe(ALERT_CODES.SCRAPE_PROVIDER_PAYMENT_REQUIRED);
+    expect(out?.severity).toBe("ERROR");
   });
 
   it("UNEXPECTED failures return undefined so the wrapper keeps ERROR", () => {

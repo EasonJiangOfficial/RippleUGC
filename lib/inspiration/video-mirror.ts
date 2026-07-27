@@ -102,6 +102,56 @@ export const MIRROR_FETCH_TIMEOUT_MS = 60_000;
 export const MIRROR_FAILURE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * How many times ONE mirror job will ask tiktok-api23 to resolve a play
+ * address before giving up — and why this is 5 rather than 1.
+ *
+ * ## The measurement that set these numbers (2026-07-26, live production URLs)
+ *
+ * `/api/download/video` does NOT answer deterministically per post. Against 15
+ * distinct unmirrored production TikTok postUrls (49 calls total, raw axios,
+ * read-only):
+ *
+ *   - a SUCCESS is HTTP 200 with a `play` field, and takes ~3.4–3.9 s;
+ *   - a FAILURE is HTTP **204 with a zero-length body** — no `play` field —
+ *     and comes back in ~0.38–1.0 s (median ~0.43 s);
+ *   - per-CALL success was 12/49 ≈ **24–31%**, and failures are close to
+ *     INDEPENDENT between calls rather than a property of the post.
+ *
+ * The independence is the load-bearing part, and it was measured directly: a
+ * tight in-process loop (1.5 s between calls) cleared a 204 on **4 of 4** URLs
+ * within 2–4 calls, in 5.5–10.0 s of wall time. A separate run at a 250 ms gap
+ * cleared only 3 of 5 and left two URLs failing 6 times straight, so the gap is
+ * not free — sub-second retries land inside the same provider-side "cold"
+ * window and correlate. ~1.2 s is the cheapest gap that still decorrelates.
+ *
+ * ## Why this belongs here and not in the BullMQ retry
+ *
+ * Before this loop existed, a 204 failed the whole job in ~0.5 s and the job's
+ * `attempts: 2` / fixed 10 s backoff meant the user watched "Preparing this
+ * video…" for TEN SECONDS while nothing at all was running, for a retry that
+ * only ever got ONE more call (~31%). Production bore that out: 15 of 22 TikTok
+ * jobs needed the retry, and 7 of 22 (32%) still exhausted both attempts and
+ * then locked the row out for a full 24 h via {@link MIRROR_FAILURE_COOLDOWN_MS}.
+ *
+ * Five in-process calls cost ~5×0.43 s + 4×1.2 s ≈ 6.9 s worst case — LESS than
+ * the single 10 s backoff they replace — and take per-job resolve success from
+ * ~31% to ~1−0.69⁵ ≈ **84%**, or ~97% once the job-level retry is counted.
+ *
+ * Do NOT "simplify" this back to a single call: the 204 is the dominant
+ * failure in the `WORKER_JOB_FAILED` alert
+ * (`fetch-failed (rapidapi download-endpoint resolve failed)`), and one call is
+ * a coin flip weighted against us.
+ */
+export const TIKTOK_RESOLVE_ATTEMPTS = 5;
+
+/**
+ * Gap between in-process resolve attempts. See
+ * {@link TIKTOK_RESOLVE_ATTEMPTS} — 250 ms was measured to correlate with the
+ * previous failure, ~1.2–1.5 s was not.
+ */
+export const TIKTOK_RESOLVE_RETRY_DELAY_MS = 1_200;
+
+/**
  * Browser-realistic User-Agent for the CDN byte fetch.
  *
  * NOT cosmetic: `scontent.cdninstagram.com` returns 403 to bot-looking
@@ -397,8 +447,12 @@ export interface MirrorTikTokVideoDeps {
     id: string,
     sourceUrl: string,
   ) => Promise<VideoMirrorResult>;
+  /** Injectable delay, so the retry loop runs instantly under test. */
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly logger?: { warn: (msg: string) => void; log: (msg: string) => void };
 }
+
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * Mirror one TikTok post's video bytes to S3 under the SAME deterministic key
@@ -445,6 +499,7 @@ export async function mirrorTikTokVideoToStorage(
   const logger = deps.logger ?? CONSOLE_LOGGER;
   const resolve = deps.resolve ?? resolveTikTokPlayableUrl;
   const mirrorDirect = deps.mirrorDirect ?? mirrorVideoToStorage;
+  const sleep = deps.sleep ?? realSleep;
 
   if (!isMirrorableTikTokPageUrl(pageUrl)) {
     // Fail CLOSED, and terminally: nothing about a payload carrying a
@@ -468,14 +523,43 @@ export async function mirrorTikTokVideoToStorage(
     return { status: "failed", reason: "fetch-failed", detail: "no RAPIDAPI_KEY configured" };
   }
 
-  const resolved = await resolve(pageUrl, apiKey);
+  // Retry the resolve IN-PROCESS rather than letting a 204 fail the whole job
+  // and burn the queue's fixed backoff. See TIKTOK_RESOLVE_ATTEMPTS for the
+  // measurements: the 204 is a transient, near-independent per-call outcome, so
+  // N cheap calls beat one call plus a 10 s wait by a wide margin.
+  let resolved: { url: string; contentType: string } | null = null;
+  let attemptsSpent = 0;
+  for (let attempt = 1; attempt <= TIKTOK_RESOLVE_ATTEMPTS; attempt++) {
+    attemptsSpent = attempt;
+    resolved = await resolve(pageUrl, apiKey);
+    if (resolved) break;
+    logger.warn(
+      `[video-mirror] RapidAPI resolve attempt ${attempt}/${TIKTOK_RESOLVE_ATTEMPTS} failed for ${source}/${id}`,
+    );
+    if (attempt < TIKTOK_RESOLVE_ATTEMPTS) {
+      await sleep(TIKTOK_RESOLVE_RETRY_DELAY_MS);
+    }
+  }
+
   if (!resolved) {
-    logger.warn(`[video-mirror] RapidAPI resolve failed for ${source}/${id}`);
+    logger.warn(
+      `[video-mirror] RapidAPI resolve failed for ${source}/${id} after ${attemptsSpent} attempts`,
+    );
     return {
       status: "failed",
       reason: "fetch-failed",
-      detail: "rapidapi download-endpoint resolve failed",
+      // Attempt count is carried into the failure detail (and therefore into
+      // the WORKER_JOB_FAILED alert context) so the alert distinguishes "one
+      // unlucky call" from "the endpoint is genuinely down for this post" —
+      // previously every resolve failure collapsed to one opaque string.
+      detail: `rapidapi download-endpoint resolve failed after ${attemptsSpent} attempts`,
     };
+  }
+
+  if (attemptsSpent > 1) {
+    logger.log(
+      `[video-mirror] RapidAPI resolve for ${source}/${id} succeeded on attempt ${attemptsSpent}`,
+    );
   }
 
   const result = await mirrorDirect(source, id, resolved.url);
