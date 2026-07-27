@@ -66,6 +66,7 @@ import { isAllowlistedThumbnailHost } from "@/lib/inspiration/thumbnail-proxy";
 // instead, which is already imported directly into the app today
 // (app/api/admin/inspiration/route.ts), so no lazy-import boundary is needed.
 import { resolveTikTokPlayableUrl } from "@/lib/scrape/tiktok-inspiration";
+import type { TikTokApi23Tier } from "@/lib/scrape/tiktok-api23-budget";
 
 /** Which table a mirrored row lives in. Mirrors the play route's `source`. */
 export type VideoMirrorSource =
@@ -213,6 +214,56 @@ export function shouldEnqueueVideoMirror(
   if (row.mirroredVideoKey) return false;
   if (!row.videoMirrorAttemptedAt) return true;
   return now - row.videoMirrorAttemptedAt.getTime() >= MIRROR_FAILURE_COOLDOWN_MS;
+}
+
+/**
+ * How long a FAILED speculative warm attempt suppresses further warm attempts
+ * for the same row.
+ *
+ * Longer than the live cooldown (24h) on purpose. The live cooldown is tuned
+ * for a human who is standing there and may well try again; this one is tuned
+ * for spend. A row that failed a warm pass has already cost ~3.2 metered
+ * RapidAPI calls for nothing, nobody is waiting on it, and the dominant
+ * permanent causes (deleted post, geo-blocked media, region-locked CDN) do not
+ * heal in a day. Re-testing it once a week is ample, and it keeps a
+ * re-run of the backfill from spending its whole budget re-failing the same
+ * doomed rows — which is what "resumable" has to mean in a metered system.
+ */
+export const WARM_MIRROR_FAILURE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A row's mirror state as the WARM selector reads it — both cooldowns. */
+export interface WarmVideoMirrorState extends VideoMirrorState {
+  readonly videoMirrorWarmAttemptedAt: Date | null;
+}
+
+/**
+ * Should a SPECULATIVE (pre-play) mirror be enqueued for this row?
+ *
+ * Strictly more conservative than {@link shouldEnqueueVideoMirror}: it honours
+ * BOTH cooldowns, because warm work must never re-spend a metered resolve on a
+ * row that just failed for either reason. The reverse is deliberately NOT
+ * true — `shouldEnqueueVideoMirror` ignores `videoMirrorWarmAttemptedAt`
+ * entirely, so a warm failure can never make a row less playable than it
+ * already was. See PublicCreatorVideo.videoMirrorWarmAttemptedAt's schema
+ * comment for why that asymmetry is the load-bearing safety property of this
+ * whole feature.
+ *
+ * Pure — no I/O — so an ingest hook can filter a batch for free. It is the
+ * SECOND of three de-dup layers: the deterministic BullMQ jobId collapses
+ * bursts, this predicate filters at enqueue time, and the warm worker re-reads
+ * the row at run time (a warm job may sit queued for hours, so only the worker
+ * can rule out a video that got mirrored in the meantime).
+ */
+export function shouldWarmMirror(
+  row: WarmVideoMirrorState,
+  now: number = Date.now(),
+): boolean {
+  if (!shouldEnqueueVideoMirror(row, now)) return false;
+  if (!row.videoMirrorWarmAttemptedAt) return true;
+  return (
+    now - row.videoMirrorWarmAttemptedAt.getTime() >=
+    WARM_MIRROR_FAILURE_COOLDOWN_MS
+  );
 }
 
 /**
@@ -436,6 +487,7 @@ export interface MirrorTikTokVideoDeps {
   readonly resolve?: (
     postUrl: string,
     apiKey: string,
+    tier?: TikTokApi23Tier,
   ) => Promise<{ url: string; contentType: string } | null>;
   /**
    * Injectable direct-fetch-and-upload, so tests never touch the network or
@@ -495,6 +547,20 @@ export async function mirrorTikTokVideoToStorage(
   id: string,
   pageUrl: string,
   deps: MirrorTikTokVideoDeps = {},
+  /**
+   * Which daily-budget tier the resolve calls below spend against.
+   *
+   * DEFAULTS TO `"interactive"`, which both preserves the pre-existing
+   * behaviour exactly and matches `resolveTikTokPlayableUrl`'s own default —
+   * but note that the default is now the *explicit* choice of a live play
+   * rather than an accident of nobody passing an argument. Before this
+   * parameter existed the call below was `resolve(pageUrl, apiKey)` with no
+   * tier at all, which meant EVERY mirror job billed the interactive
+   * 6,000/day ceiling and was invisible to the 80% bulk reserve. Warm work
+   * passes `"warm"` and is cut off at 45% of the daily limit, so speculative
+   * mirroring physically cannot eat the headroom that protects live scraping.
+   */
+  tier: TikTokApi23Tier = "interactive",
 ): Promise<VideoMirrorResult> {
   const logger = deps.logger ?? CONSOLE_LOGGER;
   const resolve = deps.resolve ?? resolveTikTokPlayableUrl;
@@ -531,7 +597,7 @@ export async function mirrorTikTokVideoToStorage(
   let attemptsSpent = 0;
   for (let attempt = 1; attempt <= TIKTOK_RESOLVE_ATTEMPTS; attempt++) {
     attemptsSpent = attempt;
-    resolved = await resolve(pageUrl, apiKey);
+    resolved = await resolve(pageUrl, apiKey, tier);
     if (resolved) break;
     logger.warn(
       `[video-mirror] RapidAPI resolve attempt ${attempt}/${TIKTOK_RESOLVE_ATTEMPTS} failed for ${source}/${id}`,
@@ -603,14 +669,26 @@ export interface VideoMirrorDb {
 export async function recordVideoMirrorOutcome(
   source: VideoMirrorSource,
   id: string,
-  outcome: { status: "mirrored"; key: string } | { status: "failed" },
+  outcome:
+    | { status: "mirrored"; key: string }
+    /**
+     * `warm: true` routes the stamp to `videoMirrorWarmAttemptedAt` INSTEAD of
+     * `videoMirrorAttemptedAt` — never both. This is the one line that stops a
+     * speculative failure from turning a merely-cold row into a 24h dead end
+     * for a real user; see the schema comment on
+     * PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full argument and
+     * the ~90–225-row blast radius it avoids on a single backfill pass.
+     */
+    | { status: "failed"; warm?: boolean },
   db: VideoMirrorDb,
   now: Date = new Date(),
 ): Promise<void> {
   const data =
     outcome.status === "mirrored"
       ? { mirroredVideoKey: outcome.key, mirroredVideoAt: now }
-      : { videoMirrorAttemptedAt: now };
+      : outcome.warm
+        ? { videoMirrorWarmAttemptedAt: now }
+        : { videoMirrorAttemptedAt: now };
   const args = { where: { id }, data };
   try {
     if (source === "TREND_VIDEO") {
@@ -674,6 +752,10 @@ export interface VideoMirrorJobPayload {
   readonly sourceUrl?: string;
   readonly pageUrl?: string;
   readonly strategy?: "direct-fetch" | "yt-dlp";
+  /** Absent === "interactive" — see lib/queue.ts#VideoMirrorJobData.tier. */
+  readonly tier?: TikTokApi23Tier;
+  /** Absent === false === a live, user-triggered mirror. */
+  readonly warm?: boolean;
 }
 
 export interface RunVideoMirrorJobDeps {
@@ -688,6 +770,7 @@ export interface RunVideoMirrorJobDeps {
     source: VideoMirrorSource,
     id: string,
     pageUrl: string,
+    tier?: TikTokApi23Tier,
   ) => Promise<VideoMirrorResult>;
   readonly logger?: { warn: (msg: string) => void; log: (msg: string) => void };
 }
@@ -729,14 +812,28 @@ export async function runVideoMirrorJob(
   // Absent strategy === "direct-fetch": jobs enqueued before the field existed
   // are still in Redis and must keep taking the Instagram path untouched.
   const strategy = data.strategy ?? "direct-fetch";
+  // Absent warm === false, for the same backward-compat reason: a job already
+  // sitting in Redis when this shipped is by definition a live one.
+  const warm = data.warm === true;
 
   let result: VideoMirrorResult;
   if (strategy === "yt-dlp") {
     if (!data.pageUrl) {
       result = { status: "failed", reason: "missing-source", detail: "no pageUrl" };
     } else {
-      const run = deps.mirrorTikTok ?? mirrorTikTokVideoToStorage;
-      result = await run(source, videoId, data.pageUrl);
+      // NOT `deps.mirrorTikTok ?? mirrorTikTokVideoToStorage` — the real
+      // function's 4th parameter is its DEPS bag and its 5th is the tier, so
+      // handing it the tier positionally in slot 4 would silently pass a
+      // string where an object is expected: every injectable (resolve,
+      // mirrorDirect, sleep) would read as undefined, the tier would be
+      // dropped back to its "interactive" default, and the budget threading
+      // this whole change exists for would be a no-op that still type-checked
+      // at the call site. The adapter keeps the seam's signature honest.
+      const run =
+        deps.mirrorTikTok ??
+        ((s: VideoMirrorSource, i: string, p: string, t?: TikTokApi23Tier) =>
+          mirrorTikTokVideoToStorage(s, i, p, {}, t ?? "interactive"));
+      result = await run(source, videoId, data.pageUrl, data.tier ?? "interactive");
     }
   } else {
     if (!data.sourceUrl) {
@@ -760,8 +857,14 @@ export async function runVideoMirrorJob(
   if (isTerminalMirrorFailure(result.reason)) {
     // Arm the cooldown NOW rather than waiting for a final attempt that will
     // never come — without this stamp every play would re-enqueue the same
-    // doomed job forever.
-    await recordVideoMirrorOutcome(source, videoId, { status: "failed" }, deps.db);
+    // doomed job forever. On the warm path this arms the WARM cooldown only,
+    // so a malformed warm payload still cannot dead-end a real user's click.
+    await recordVideoMirrorOutcome(
+      source,
+      videoId,
+      { status: "failed", warm },
+      deps.db,
+    );
     logger.log(
       `[video-mirror] ${source}/${videoId} is permanently unmirrorable (${result.reason}) — not retrying`,
     );
@@ -769,7 +872,12 @@ export async function runVideoMirrorJob(
   }
 
   if (isFinalMirrorAttempt(attempt.attemptsMade, attempt.configuredAttempts)) {
-    await recordVideoMirrorOutcome(source, videoId, { status: "failed" }, deps.db);
+    await recordVideoMirrorOutcome(
+      source,
+      videoId,
+      { status: "failed", warm },
+      deps.db,
+    );
   }
 
   throw new Error(
@@ -777,6 +885,228 @@ export async function runVideoMirrorJob(
       result.detail ? ` (${result.detail})` : ""
     }`,
   );
+}
+
+// ─── Warm-job pre-check (the third and final de-dup layer) ──────────────────
+
+/** Read seam for the warm pre-check — the three mirrorable tables. */
+export interface VideoMirrorReadDb {
+  trendVideo: { findUnique: (args: unknown) => Promise<unknown> };
+  publicCreatorVideo: { findUnique: (args: unknown) => Promise<unknown> };
+  trendingFormatExampleVideo: { findUnique: (args: unknown) => Promise<unknown> };
+}
+
+/** The mirror-state columns the warm pre-check selects. */
+const WARM_STATE_SELECT = {
+  mirroredVideoKey: true,
+  videoMirrorAttemptedAt: true,
+  videoMirrorWarmAttemptedAt: true,
+} as const;
+
+/**
+ * Re-read one row's mirror state. Returns `null` when the row no longer
+ * exists (deleted between enqueue and run — entirely possible for a warm job
+ * that has been queued for hours).
+ */
+export async function readWarmMirrorState(
+  source: VideoMirrorSource,
+  id: string,
+  db: VideoMirrorReadDb,
+): Promise<WarmVideoMirrorState | null> {
+  const args = { where: { id }, select: WARM_STATE_SELECT };
+  const table =
+    source === "TREND_VIDEO"
+      ? db.trendVideo
+      : source === "TRENDING_FORMAT_EXAMPLE"
+        ? db.trendingFormatExampleVideo
+        : db.publicCreatorVideo;
+  return (await table.findUnique(args)) as WarmVideoMirrorState | null;
+}
+
+export type WarmVideoMirrorJobOutcome =
+  | VideoMirrorJobOutcome
+  /** The pre-check ruled the job out before spending anything. */
+  | { readonly status: "skipped-stale"; readonly reason: "gone" | "not-warmable" }
+  /**
+   * Today's warm allowance is gone. DISTINCT from `skipped-stale` on purpose:
+   * that one means "this row no longer wants warming", whereas this one means
+   * "this row still wants warming and we declined to pay for it today". The
+   * row is left completely untouched so the next pass picks it straight back
+   * up — see {@link runWarmVideoMirrorJob}.
+   */
+  | { readonly status: "skipped-budget"; readonly reason: "warm-budget-exhausted" };
+
+/** Just the field {@link runWarmVideoMirrorJob} reads off a budget check. */
+export interface WarmBudgetVerdict {
+  readonly allowed: boolean;
+}
+
+export interface RunWarmVideoMirrorJobDeps extends RunVideoMirrorJobDeps {
+  /** Injectable read seam — defaults to `deps.db` narrowed to findUnique. */
+  readonly readDb: VideoMirrorReadDb;
+  /**
+   * Injectable warm-budget probe. Defaults to
+   * `checkTikTokApi23Budget("warm")`, imported lazily so this module's
+   * "importing it performs NO I/O" promise (and the Next.js app's import
+   * graph) are unchanged — only a metered warm job on the worker ever loads it.
+   */
+  readonly checkWarmBudget?: () => Promise<WarmBudgetVerdict>;
+}
+
+/**
+ * Does this job's strategy spend METERED provider calls?
+ *
+ * Only the TikTok path does. Instagram (`direct-fetch`) mirrors a CDN url the
+ * payload already carries — zero provider calls of any kind — which is why the
+ * budget gate below is scoped rather than blanket: refusing free work because
+ * a paid budget is gone would throw away the cheapest half of the feature.
+ */
+function isMeteredMirrorJob(data: VideoMirrorJobPayload): boolean {
+  return (data.strategy ?? "direct-fetch") === "yt-dlp";
+}
+
+/**
+ * The warm worker's body: RE-READ the row, then delegate to
+ * {@link runVideoMirrorJob} only if the row still wants warming.
+ *
+ * ## Why the re-read is not optional
+ *
+ * The deterministic jobId collapses a burst, and `shouldWarmMirror` filters at
+ * enqueue time — but a warm job is enqueued at INGEST and may not reach a
+ * worker slot for hours, because the warm queue is deliberately paced (its own
+ * limiter, concurrency 2, and a budget tier that cuts it off at 45% of the
+ * day). In that gap the video may well have been mirrored already — most
+ * obviously by a real user clicking play on it, which is precisely the
+ * outcome warming is trying to cause. Without this check the warm job would
+ * then re-download bytes we already hold and, for TikTok, re-spend ~3.2
+ * metered RapidAPI calls to do it. Neither de-dup layer above can see that:
+ * one is a Redis key, the other read the row before the gap.
+ *
+ * This is also, concretely, what makes the backfill script's "never re-mirror
+ * an already-mirrored video" guarantee hold at RUN time rather than only at
+ * selection time.
+ *
+ * ## Why it then checks the BUDGET, and why that check is not optional
+ *
+ * Hitting the warm ceiling is this tier's DESIGNED steady state, not an
+ * incident (lib/scrape/tiktok-api23-budget.ts#WARM_BLOCK_FRACTION says so
+ * explicitly, and suppresses the alert for exactly that reason). So whatever
+ * happens at the ceiling happens EVERY DAY the cold backlog is bigger than one
+ * day's allowance — which is the whole premise of a resumable backfill.
+ *
+ * Without this gate, what happened there was actively destructive.
+ * `resolveTikTokPlayableUrl` returns `null` both for a genuine 204 and for a
+ * budget refusal — indistinguishable to its caller — so a budget-blocked job
+ * walked the entire {@link TIKTOK_RESOLVE_ATTEMPTS} loop (~4.8 s of a warm slot
+ * spent sleeping between five refusals), returned `fetch-failed`, and, because
+ * the warm queue runs `attempts: 1` and so attempt 1 IS the final attempt,
+ * stamped `videoMirrorWarmAttemptedAt` — a SEVEN-DAY exclusion
+ * ({@link WARM_MIRROR_FAILURE_COOLDOWN_MS}) applied to a row nothing had been
+ * spent on. The blast radius was the entire deferred tail: every job the
+ * backfill queued past today's allowance, plus every trending-head row the
+ * ingest hook enqueued after the ceiling was reached, blacklisted for a week
+ * without a single metered call. That silently falsified both claims the
+ * feature rests on — the script's "re-run tomorrow; the selector resumes
+ * itself" and the ingest hook's "re-running is free".
+ *
+ * Declining EARLY and stamping NOTHING is what makes the daily cap a pause
+ * instead of a delete.
+ *
+ * Ordering is deliberate: the row re-read comes first, so an already-mirrored
+ * row short-circuits without so much as a Redis read for a budget number.
+ *
+ * RESIDUAL, stated honestly: a job that passes this gate and then crosses the
+ * ceiling MID-JOB (the counter is incremented per resolve call, and one job
+ * makes up to five) still takes the old path and still stamps. That is bounded
+ * by the warm pool's concurrency — at most `WARM_MIRROR_CONCURRENCY` rows per
+ * ceiling crossing, i.e. ~2 rows a day — and self-heals after the cooldown.
+ * Closing it completely would mean changing `resolveTikTokPlayableUrl`'s
+ * `null`-means-both return contract, which is shared with the LIVE play path;
+ * that is a wider blast radius than the ~2 rows it would buy back.
+ */
+export async function runWarmVideoMirrorJob(
+  data: VideoMirrorJobPayload,
+  attempt: { attemptsMade: number; configuredAttempts?: number },
+  deps: RunWarmVideoMirrorJobDeps,
+  now: number = Date.now(),
+): Promise<WarmVideoMirrorJobOutcome> {
+  const logger = deps.logger ?? CONSOLE_LOGGER;
+  const { videoId, source } = data;
+
+  let state: WarmVideoMirrorState | null;
+  try {
+    state = await readWarmMirrorState(source, videoId, deps.readDb);
+  } catch (err) {
+    // A read failure must not fail the job loudly — but it must also not let
+    // the job proceed blind and spend money on a row we cannot vouch for.
+    // Skipping is free and the row will be re-picked by the next warm pass.
+    logger.warn(
+      `[video-mirror-warm] state re-read failed for ${source}/${videoId}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return { status: "skipped-stale", reason: "not-warmable" };
+  }
+
+  if (!state) {
+    logger.log(`[video-mirror-warm] ${source}/${videoId} no longer exists — skipping`);
+    return { status: "skipped-stale", reason: "gone" };
+  }
+
+  if (!shouldWarmMirror(state, now)) {
+    logger.log(
+      `[video-mirror-warm] ${source}/${videoId} no longer needs warming (${
+        state.mirroredVideoKey ? "already mirrored" : "inside a failure cooldown"
+      }) — skipping before spending anything`,
+    );
+    return { status: "skipped-stale", reason: "not-warmable" };
+  }
+
+  // Metered work only — free Instagram direct-fetch warming keeps running when
+  // the TikTok allowance is gone. See {@link isMeteredMirrorJob}.
+  if (isMeteredMirrorJob(data)) {
+    let allowed: boolean;
+    try {
+      const check = deps.checkWarmBudget
+        ? await deps.checkWarmBudget()
+        : await defaultWarmBudgetCheck();
+      allowed = check.allowed;
+    } catch (err) {
+      // Match `checkTikTokApi23Budget`'s own fail-open contract: a counter
+      // hiccup must not stall warming. The real ceiling is still enforced
+      // per-call inside `resolveTikTokPlayableUrl`, and the warm worker's
+      // limiter bounds the burst a fail-open window can produce.
+      logger.warn(
+        `[video-mirror-warm] warm budget check failed for ${source}/${videoId} — proceeding: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      allowed = true;
+    }
+
+    if (!allowed) {
+      logger.log(
+        `[video-mirror-warm] ${source}/${videoId} deferred — today's warm ` +
+          "allowance is spent. Nothing stamped; the next pass picks it up.",
+      );
+      return { status: "skipped-budget", reason: "warm-budget-exhausted" };
+    }
+  }
+
+  return runVideoMirrorJob(data, attempt, deps);
+}
+
+/**
+ * The production warm-budget probe. Lazily imported so `lib/inspiration/video-
+ * mirror.ts` keeps its "importing performs NO I/O" property and the Next.js
+ * app's import graph is untouched — only a metered warm job on the Railway
+ * worker ever loads the budget module through this path.
+ */
+async function defaultWarmBudgetCheck(): Promise<WarmBudgetVerdict> {
+  const { checkTikTokApi23Budget } = await import(
+    "@/lib/scrape/tiktok-api23-budget"
+  );
+  return checkTikTokApi23Budget("warm");
 }
 
 /**

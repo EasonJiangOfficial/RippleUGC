@@ -2065,7 +2065,40 @@ model PublicCreatorVideo {
   /// Last time a mirror attempt FAILED (worker-written). Gates a cooldown so a
   /// permanently-unmirrorable row (deleted post, geo-blocked media) is not
   /// re-enqueued on every single play forever. NULL means "never failed".
+  ///
+  /// Written ONLY by a mirror attempt a real user was waiting on (the play
+  /// route's live enqueue). A speculative WARM attempt must never write it —
+  /// see `videoMirrorWarmAttemptedAt` below for why that distinction is
+  /// load-bearing rather than tidy.
   videoMirrorAttemptedAt DateTime?
+  /// Last time a speculative WARM (pre-play) mirror attempt failed — see
+  /// lib/inspiration/warm-mirror.ts.
+  ///
+  /// ## Why this is a SEPARATE column and not a reuse of the one above
+  ///
+  /// `shouldEnqueueVideoMirror` reads `videoMirrorAttemptedAt` as "a previous
+  /// attempt failed, we are inside the 24h cooldown", and the play route turns
+  /// that into a TERMINAL `unavailable` / `tiktok-mirror-failed` answer with no
+  /// live attempt at all. That contract is correct for a failure a user
+  /// actually witnessed, and catastrophic for one they did not: warming runs
+  /// against thousands of rows nobody has clicked, and the measured
+  /// post-retry failure rate is ~2.4–6%. Had warm failures shared that column,
+  /// a single backfill pass over the cold TikTok corpus would have stamped
+  /// roughly 90–225 rows into an instant 24h dead end for every real user —
+  /// strictly WORSE than leaving them cold, because a cold row at least tries.
+  ///
+  /// So the two cooldowns are deliberately asymmetric, and the asymmetry only
+  /// works in one direction:
+  ///   - the WARM selector honours BOTH columns (don't re-spend a metered
+  ///     resolve on a row that just failed either way);
+  ///   - `shouldEnqueueVideoMirror` — the live play path — honours only
+  ///     `videoMirrorAttemptedAt` and ignores this column ENTIRELY, so a warm
+  ///     failure leaves the row exactly as playable as it found it.
+  ///
+  /// Also what makes the backfill genuinely resumable: a re-run skips rows it
+  /// already tried and failed, instead of re-burning ~3.2 metered calls each on
+  /// the same doomed posts.
+  videoMirrorWarmAttemptedAt DateTime?
   viewCount             Int                          @default(0)
   likeCount             Int                          @default(0)
   commentCount          Int                          @default(0)
@@ -2396,6 +2429,10 @@ model TrendingFormatExampleVideo {
   mirroredVideoKey       String?   @db.Text
   mirroredVideoAt        DateTime?
   videoMirrorAttemptedAt DateTime?
+  /// Speculative WARM (pre-play) mirror failure stamp — see
+  /// PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full rationale.
+  /// Read by the warm selector, IGNORED by the live play path on purpose.
+  videoMirrorWarmAttemptedAt DateTime?
   viewCount       Int       @default(0)
   likeCount       Int       @default(0)
   commentCount    Int       @default(0)
@@ -2487,6 +2524,10 @@ model TrendVideo {
   mirroredVideoKey       String?   @db.Text
   mirroredVideoAt        DateTime?
   videoMirrorAttemptedAt DateTime?
+  /// Speculative WARM (pre-play) mirror failure stamp — see
+  /// PublicCreatorVideo.videoMirrorWarmAttemptedAt for the full rationale.
+  /// Read by the warm selector, IGNORED by the live play path on purpose.
+  videoMirrorWarmAttemptedAt DateTime?
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)
   commentCount    Int      @default(0)

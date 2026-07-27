@@ -66,11 +66,18 @@
  * worker). NEVER imported by the Next.js app.
  */
 import { Worker, Job } from "bullmq";
-import { videoMirrorQueue, type VideoMirrorJobData } from "@/lib/queue";
+import {
+  videoMirrorQueue,
+  videoMirrorWarmQueue,
+  VIDEO_MIRROR_WARM_QUEUE_NAME,
+  type VideoMirrorJobData,
+} from "@/lib/queue";
 import { prisma } from "@/lib/prisma";
 import {
   runVideoMirrorJob,
+  runWarmVideoMirrorJob,
   type VideoMirrorDb,
+  type VideoMirrorReadDb,
 } from "@/lib/inspiration/video-mirror";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
@@ -149,8 +156,114 @@ videoMirrorWorker.on("failed", (job, err) => {
   console.error(`[video-mirror] Job ${job?.id} failed:`, err.message);
 });
 
-console.log(
-  "[video-mirror] Ready — listening for inspiration-video-mirror jobs",
+// ─── Warm (speculative, pre-play) mirror worker ─────────────────────────────
+
+/** Prisma narrowed to the READ seam the warm pre-check needs. */
+const mirrorReadDb = prisma as unknown as VideoMirrorReadDb;
+
+/**
+ * Concurrency for the warm pool.
+ *
+ * TWO, not the live pool's four, and the difference is the entire point of
+ * this worker existing: the live worker's 4 slots must be STRUCTURALLY
+ * incapable of being occupied by speculative work. BullMQ priority alone
+ * could not deliver that — it orders the FETCH but does not preempt a job
+ * already in a slot, and since #1101 a TikTok job holds its slot for up to
+ * ~7 s of in-process resolve retries plus the byte download. A live play
+ * arriving to find all 4 slots full of warm work would have waited 10–15 s,
+ * i.e. WORSE than the ~10.3 s #1101 just bought.
+ *
+ * Two is also enough: warm throughput is governed by the budget tier and the
+ * limiter below, not by parallelism, and a lower number bounds the extra peak
+ * memory this second pool adds (the mirror buffers a whole body before its
+ * single PutObjectCommand).
+ */
+const WARM_MIRROR_CONCURRENCY = 2;
+
+/**
+ * Rate limiter for the warm pool — an INDEPENDENT second governor, not a
+ * convenience.
+ *
+ * The primary spend control is the "warm" tiktok-api23 budget tier (blocked at
+ * 45% of the daily limit, lib/scrape/tiktok-api23-budget.ts). But that gate
+ * FAILS OPEN by design: `checkTikTokApi23Budget` returns `{ allowed: true }`
+ * on any Redis read error, because a counter hiccup must never break live
+ * scraping. During such a blip the budget is not a cap at all, so something
+ * else has to bound the burst — this.
+ *
+ * 12 jobs/minute is chosen to be non-binding in the healthy path (concurrency
+ * 2 with ~7–10 s TikTok jobs tops out around 12–17 jobs/min anyway) while
+ * capping a fail-open window at ~12 jobs ≈ ~38 metered calls per minute
+ * instead of an unbounded drain of the backlog.
+ *
+ * NOTE this option is why the warm work needed its own Worker rather than a
+ * priority on the existing one: `WorkerOptions.limiter` throttles the WHOLE
+ * worker, so adding one to the shared queue to pace a backfill would have
+ * rate-limited real users' plays by exactly the same amount.
+ */
+const WARM_MIRROR_LIMITER = { max: 12, duration: 60_000 } as const;
+
+const videoMirrorWarmWorker = new Worker<VideoMirrorJobData>(
+  VIDEO_MIRROR_WARM_QUEUE_NAME,
+  async (job: Job<VideoMirrorJobData>) => {
+    const { videoId, source } = job.data;
+    const strategy = job.data.strategy ?? "direct-fetch";
+    console.log(
+      `[video-mirror-warm] starting job=${job.id} ${source}/${videoId} (${strategy})`,
+    );
+    return runWarmVideoMirrorJob(
+      job.data,
+      { attemptsMade: job.attemptsMade, configuredAttempts: job.opts.attempts },
+      { db: mirrorDb, readDb: mirrorReadDb },
+    );
+  },
+  {
+    connection: getRedisConnection(),
+    concurrency: WARM_MIRROR_CONCURRENCY,
+    limiter: WARM_MIRROR_LIMITER,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 1,
+  },
 );
 
-export { videoMirrorWorker, videoMirrorQueue };
+// PER-JOB FAILURE ALERTS ARE DELIBERATELY SUPPRESSED HERE — and only those.
+//
+// The live worker alerts on every failed job because a live failure means a
+// real user just watched a spinner die. A warm failure means nobody noticed
+// anything: the row is left exactly as playable as it was, by construction (a
+// warm failure writes only `videoMirrorWarmAttemptedAt`, which the play path
+// ignores entirely). At the measured ~2.4–6% post-retry failure rate, per-job
+// alerting would file ~8 alerts over even a 130-row pass and ~225 over a full
+// backfill, every one of them describing a speculative system behaving as
+// designed. That is precisely how an alert channel becomes noise and a real
+// WORKER_JOB_FAILED stops being read.
+//
+// STALLED alerts are KEPT (`skipFailedAlert` suppresses only the former). A
+// stalled warm job is a genuinely different signal — it means the pool itself
+// is wedged, not that one third-party resolve came back 204 — and it is rare
+// enough that it cannot storm.
+//
+// Failures remain observable without an alert: logged below, retained in the
+// queue's `failed` set (`removeOnFail: { count: 200 }`), and recorded on the
+// row as `videoMirrorWarmAttemptedAt`. If a warm-specific alert is ever wanted
+// it should be an AGGREGATE ("warm failure rate exceeded X% today") with one
+// fingerprint and no entityId — never one per job.
+attachWorkerEventAlerts(videoMirrorWarmWorker, ALERT_SOURCES.VIDEO_MIRROR, {
+  skipFailedAlert: true,
+});
+
+videoMirrorWarmWorker.on("failed", (job, err) => {
+  console.warn(`[video-mirror-warm] Job ${job?.id} failed:`, err.message);
+});
+
+console.log(
+  "[video-mirror] Ready — listening for inspiration-video-mirror jobs " +
+    `(+ warm pool: ${VIDEO_MIRROR_WARM_QUEUE_NAME}, concurrency ${WARM_MIRROR_CONCURRENCY})`,
+);
+
+export {
+  videoMirrorWorker,
+  videoMirrorQueue,
+  videoMirrorWarmWorker,
+  videoMirrorWarmQueue,
+};
