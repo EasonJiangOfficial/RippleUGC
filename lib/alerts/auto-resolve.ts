@@ -9,6 +9,16 @@
  * `worker/inspiration-ask` still showing "You've hit your weekly limit ·
  * resets Jul 15" thirteen days after that limit reset.
  *
+ * NOTE that that motivating example is deliberately NOT covered by the rules
+ * below. `worker/inspiration-ask/WORKER_JOB_FAILED` only re-runs when a user
+ * asks a question, so its silence measures demand, not health — exactly the
+ * "nothing re-runs it" case described under WHY THAT IS SAFE. It is quoted here
+ * because it shows what the stale-row problem looks like, not because this
+ * sweep closes it; closing it needs a quota-aware clear condition (read the
+ * current quota, resolve iff it has reset), which is a different mechanism and
+ * belongs with the code that owns the quota. Grouping (the admin panel change)
+ * is what stops rows like it from crowding the feed in the meantime.
+ *
  * THE RULE. An open alert is auto-resolved when BOTH hold:
  *
  *   1. Its (source, code) has an explicit rule below. There is NO global

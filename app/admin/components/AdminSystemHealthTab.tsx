@@ -33,6 +33,7 @@ import {
 } from "recharts";
 import {
   AlertOctagon,
+  AlertCircle,
   AlertTriangle,
   Info,
   ShieldCheck,
@@ -103,7 +104,7 @@ interface AlertListResponse {
  * opened 22, one per watch folder). Ungrouped, that reads as 22 incidents;
  * grouped, it is one row that says "22 alerts".
  */
-interface AlertGroup {
+export interface AlertGroup {
   key: string;
   source: string;
   code: string;
@@ -129,15 +130,23 @@ const SEVERITY_META: Record<
   Severity,
   { label: string; icon: typeof Info; tone: string; ringTone: string }
 > = {
+  // CRITICAL is deliberately the ONLY filled chip in the scale. Everything else
+  // is a soft tint of its hue, so the eye lands on a critical row first.
+  //
+  // It used to be byte-identical to ERROR (same icon, same `text-red-600
+  // bg-red-500/10`), which made the two indistinguishable in the feed. That is
+  // load-bearing now that rows are GROUPED: a group reports the WORST severity
+  // it folds and the list sorts worst-first, so if CRITICAL renders like ERROR
+  // the entire ranking is invisible and the owner has to read every line.
   CRITICAL: {
     label: "Critical",
     icon: AlertOctagon,
-    tone: "text-red-600 dark:text-red-400 bg-red-500/10",
-    ringTone: "ring-red-500/20",
+    tone: "text-white bg-red-600 dark:bg-red-500",
+    ringTone: "ring-red-500/40",
   },
   ERROR: {
     label: "Error",
-    icon: AlertOctagon,
+    icon: AlertCircle,
     tone: "text-red-600 dark:text-red-400 bg-red-500/10",
     ringTone: "ring-red-500/20",
   },
@@ -858,7 +867,7 @@ function AlertRowCard({
  * from ONE Google Drive incident looked like 22 users needing to reconnect
  * Drive. Here it is one CRITICAL line that says "22 alerts".
  */
-function AlertGroupCard({
+export function AlertGroupCard({
   group,
   stateFilter,
   expanded,

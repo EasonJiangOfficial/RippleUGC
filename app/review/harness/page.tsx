@@ -31,6 +31,10 @@ export default function HarnessIndex() {
       href: "/review/harness/inline-video-player",
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
+    {
+      href: "/review/harness/alert-groups",
+      label: "Admin alert feed — grouped rows, drill-down, empty state",
+    },
   ];
 
   return (
