@@ -35,6 +35,10 @@ interface Surface {
 }
 
 const SURFACES: Surface[] = [
+  {
+    slug: "creator-identity-cards",
+    path: "/review/harness/creator-identity-cards",
+  },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
   {
