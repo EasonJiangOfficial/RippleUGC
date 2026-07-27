@@ -94,6 +94,34 @@ interface AlertListResponse {
   offset: number;
 }
 
+/**
+ * One (source, code) fold of the feed — see the GROUPING note in
+ * app/api/admin/alerts/route.ts.
+ *
+ * `alertCount` is the whole point: an incident that hits N entities opens N
+ * SystemAlert rows sharing one source/code (the Google Drive auth failure
+ * opened 22, one per watch folder). Ungrouped, that reads as 22 incidents;
+ * grouped, it is one row that says "22 alerts".
+ */
+interface AlertGroup {
+  key: string;
+  source: string;
+  code: string;
+  severity: Severity;
+  alertCount: number;
+  occurrenceCount: number;
+  openCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+interface AlertGroupListResponse {
+  groups: AlertGroup[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 const POLL_MS = 30_000;
 const PAGE_SIZE = 50;
 
@@ -682,10 +710,308 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
   );
 }
 
+/**
+ * One SystemAlert row: collapsed summary + expandable context / recent
+ * occurrences / resolve action.
+ *
+ * Extracted so the flat feed and the expanded body of a grouped row render the
+ * SAME markup instead of two drifting copies of it.
+ */
+function AlertRowCard({
+  r,
+  expandedId,
+  onToggleExpand,
+  resolvingId,
+  onResolve,
+}: {
+  r: AlertRow;
+  expandedId: string | null;
+  onToggleExpand: (id: string | null) => void;
+  resolvingId: string | null;
+  onResolve: (id: string) => Promise<void>;
+}): ReactElement {
+
+  const meta = SEVERITY_META[r.severity];
+  const Icon = meta.icon;
+  const expanded = expandedId === r.id;
+  const isResolved = r.resolvedAt !== null;
+  return (
+    <div
+      key={r.id}
+      className={`rounded-md border border-[var(--glass-border)] transition ${
+        isResolved ? "opacity-60" : ""
+      }`}
+    >
+      <button
+        onClick={() => onToggleExpand(expanded ? null : r.id)}
+        className="w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-[var(--surface-secondary)] transition"
+      >
+        <span className={`inline-flex items-center justify-center h-7 w-7 rounded-md ${meta.tone}`}>
+          <Icon className="h-3.5 w-3.5" />
+        </span>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-mono text-themed-dim">{r.source}</span>
+            <span className="text-[10px] uppercase tracking-wide font-mono text-themed-dim">
+              {r.code}
+            </span>
+            {r.occurrenceCount > 1 && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
+                ×{r.occurrenceCount}
+              </span>
+            )}
+            {r.reopenCount > 0 && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
+                reopened ×{r.reopenCount}
+              </span>
+            )}
+            {isResolved && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                resolved
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-themed line-clamp-2 mt-0.5">
+            {r.message}
+          </div>
+          <div className="text-[10px] text-themed-dim mt-0.5">
+            first {formatRelative(r.firstSeenAt)} · last {formatRelative(r.lastSeenAt)}
+            {r.entityType && r.entityId && (
+              <>
+                {" · "}
+                <span className="font-mono">
+                  {r.entityType}:{r.entityId.slice(0, 8)}…
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 text-themed-dim transition-transform ${expanded ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {expanded && (
+        <div className="border-t border-[var(--glass-border)] px-3 py-3 space-y-3 bg-[var(--surface-secondary)]">
+          {r.contextTruncated && (
+            <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+              <AlertTriangle className="h-3 w-3" />
+              Context was redacted + truncated for size: original payload exceeded the 16 KB cap.
+            </div>
+          )}
+          <details>
+            <summary className="text-[10px] font-mono text-themed-dim cursor-pointer flex items-center gap-1">
+              <ChevronRight className="h-3 w-3" />
+              context
+            </summary>
+            <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-black/5 dark:bg-white/5 rounded p-2 mt-1">
+              {JSON.stringify(r.context, null, 2)}
+            </pre>
+          </details>
+          {Array.isArray(r.recentOccurrences) && r.recentOccurrences.length > 0 && (
+            <details>
+              <summary className="text-[10px] font-mono text-themed-dim cursor-pointer flex items-center gap-1">
+                <ChevronRight className="h-3 w-3" />
+                recent occurrences
+              </summary>
+              <ul className="text-[10px] text-themed font-mono mt-1 space-y-0.5">
+                {(r.recentOccurrences as { at: string; excerpt: string }[]).map((e, i) => (
+                  <li key={`${e.at}-${i}`}>
+                    <span className="text-themed-dim">{e.at}</span> {e.excerpt}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="flex items-center gap-2 pt-1">
+            {!isResolved ? (
+              <button
+                onClick={() => void onResolve(r.id)}
+                disabled={resolvingId === r.id}
+                className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition disabled:opacity-50"
+              >
+                {resolvingId === r.id ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3" />
+                )}
+                Resolve
+              </button>
+            ) : (
+              <span className="text-[10px] text-themed-dim">
+                Will auto-reopen if the same failure mode fires again.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One grouped feed row: every open alert sharing a (source, code), folded into
+ * a single line. Expanding it fetches the member rows on demand and renders
+ * them with the same AlertRowCard the flat feed uses.
+ *
+ * This is the fix for the misread that motivated grouping: 22 CRITICAL rows
+ * from ONE Google Drive incident looked like 22 users needing to reconnect
+ * Drive. Here it is one CRITICAL line that says "22 alerts".
+ */
+function AlertGroupCard({
+  group,
+  stateFilter,
+  expanded,
+  onToggle,
+  expandedId,
+  onToggleExpand,
+  resolvingId,
+  onResolve,
+}: {
+  group: AlertGroup;
+  stateFilter: "open" | "resolved" | "all";
+  expanded: boolean;
+  onToggle: () => void;
+  expandedId: string | null;
+  onToggleExpand: (id: string | null) => void;
+  resolvingId: string | null;
+  onResolve: (id: string) => Promise<void>;
+}): ReactElement {
+  const [members, setMembers] = useState<AlertRow[] | null>(null);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const meta = SEVERITY_META[group.severity] ?? SEVERITY_META.INFO;
+  const Icon = meta.icon;
+  const SourceIcon = getSourceIcon(group.source);
+  const fullyResolved = group.openCount === 0;
+
+  // Member rows are fetched only when the group is opened — the collapsed feed
+  // costs two aggregate queries no matter how many rows it folds.
+  useEffect(() => {
+    if (!expanded || members !== null) return;
+    let cancelled = false;
+    const p = new URLSearchParams({
+      source: group.source,
+      code: group.code,
+      state: stateFilter,
+      limit: "200",
+    });
+    fetch(`/api/admin/alerts?${p.toString()}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<AlertListResponse>;
+      })
+      .then((json) => {
+        if (!cancelled) setMembers(json.rows);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setMembersError(
+            err instanceof Error ? err.message : "Failed to load alerts",
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [expanded, members, group.source, group.code, stateFilter]);
+
+  return (
+    <div
+      className={`rounded-md border border-[var(--glass-border)] transition ${
+        fullyResolved ? "opacity-60" : ""
+      }`}
+    >
+      <button
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-[var(--surface-secondary)] transition"
+      >
+        <span
+          className={`inline-flex items-center justify-center h-7 w-7 shrink-0 rounded-md ${meta.tone}`}
+        >
+          <Icon className="h-3.5 w-3.5" />
+        </span>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono text-themed">
+              <SourceIcon className="h-3 w-3 text-themed-dim" />
+              {group.source}
+            </span>
+            <span className="text-[10px] uppercase tracking-wide font-mono text-themed-dim">
+              {group.code}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap mt-1">
+            {/* The headline number: distinct alerts folded into this one line. */}
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed font-mono tabular-nums">
+              {group.alertCount} {group.alertCount === 1 ? "alert" : "alerts"}
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
+              ×{group.occurrenceCount.toLocaleString()}
+            </span>
+            {fullyResolved ? (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                resolved
+              </span>
+            ) : (
+              stateFilter === "all" &&
+              group.openCount < group.alertCount && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
+                  {group.openCount} open
+                </span>
+              )
+            )}
+          </div>
+          <div className="text-[10px] text-themed-dim mt-0.5">
+            first {formatRelative(group.firstSeenAt)} · last{" "}
+            {formatRelative(group.lastSeenAt)}
+          </div>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-themed-dim transition-transform ${
+            expanded ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {expanded && (
+        <div className="border-t border-[var(--glass-border)] p-3 space-y-1.5 bg-[var(--surface-secondary)]">
+          {membersError ? (
+            <div className="text-xs text-red-500 py-2">{membersError}</div>
+          ) : members === null ? (
+            <div className="flex items-center gap-2 py-2 text-xs text-themed-dim">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Loading {group.alertCount}{" "}
+              {group.alertCount === 1 ? "alert" : "alerts"}…
+            </div>
+          ) : (
+            members.map((r) => (
+              <AlertRowCard
+                key={r.id}
+                r={r}
+                expandedId={expandedId}
+                onToggleExpand={onToggleExpand}
+                resolvingId={resolvingId}
+                onResolve={onResolve}
+              />
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AdminSystemHealthTab() {
   const [subView, setSubView] = useState<SubView>("overview");
   const [pendingExpandFp, setPendingExpandFp] = useState<string | null>(null);
   const [rows, setRows] = useState<AlertRow[]>([]);
+  // Grouped mode is the DEFAULT. One incident routinely opens many rows (the
+  // fingerprint folds entityType+entityId), and the flat feed made a single
+  // Google Drive auth failure read as 22 separate CRITICAL incidents.
+  const [grouped, setGrouped] = useState(true);
+  const [groups, setGroups] = useState<AlertGroup[]>([]);
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -710,8 +1036,9 @@ export default function AdminSystemHealthTab() {
     if (q) p.set("q", q);
     p.set("limit", String(PAGE_SIZE));
     p.set("offset", String(offset));
+    if (grouped) p.set("group", "1");
     return p.toString();
-  }, [severityFilter, sourceFilter, stateFilter, q, offset]);
+  }, [severityFilter, sourceFilter, stateFilter, q, offset, grouped]);
 
   const load = useCallback(
     async (opts: { quiet?: boolean } = {}): Promise<void> => {
@@ -720,9 +1047,15 @@ export default function AdminSystemHealthTab() {
       try {
         const res = await fetch(`/api/admin/alerts?${buildQuery()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as AlertListResponse;
-        setRows(json.rows);
-        setTotal(json.total);
+        // The route returns `groups` in grouped mode and `rows` otherwise;
+        // reading both off one parse keeps this independent of which mode the
+        // in-flight request was built for (the toggle can flip mid-fetch).
+        const json = (await res.json()) as Partial<
+          AlertListResponse & AlertGroupListResponse
+        >;
+        setRows(json.rows ?? []);
+        setGroups(json.groups ?? []);
+        setTotal(json.total ?? 0);
         setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load alerts");
@@ -859,8 +1192,12 @@ export default function AdminSystemHealthTab() {
               System Health
             </h2>
             <p className="text-xs text-themed-muted mt-1">
-              Unified worker / API / cron failure feed. Polls every 30 s. Open
-              alerts: <span className="font-mono tabular-nums font-medium text-themed">{total}</span>.
+              Unified worker / API / cron failure feed. Polls every 30 s.{" "}
+              {grouped ? "Problem types" : "Alerts"}:{" "}
+              <span className="font-mono tabular-nums font-medium text-themed">
+                {total}
+              </span>
+              .
             </p>
           </div>
           <button
@@ -911,6 +1248,31 @@ export default function AdminSystemHealthTab() {
             <option value="resolved">Resolved</option>
             <option value="all">All</option>
           </select>
+
+          {/* Grouping toggle. ON collapses every alert sharing a source/code
+              into one line, so a multi-entity incident reads as ONE problem. */}
+          <button
+            onClick={() => {
+              setOffset(0);
+              setExpandedGroupKey(null);
+              setExpandedId(null);
+              setGrouped((v) => !v);
+            }}
+            aria-pressed={grouped}
+            title={
+              grouped
+                ? "Grouped: one line per source/code"
+                : "Flat: one line per alert row"
+            }
+            className={`text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition ${
+              grouped
+                ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
+                : "text-themed-muted hover:text-themed border border-[var(--glass-border)]"
+            }`}
+          >
+            <Layers className="h-3 w-3" />
+            Group by type
+          </button>
 
           <div className="relative">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-themed-dim pointer-events-none" />
@@ -971,131 +1333,41 @@ export default function AdminSystemHealthTab() {
           </div>
         ) : error ? (
           <div className="text-center py-10 text-xs text-red-500">{error}</div>
-        ) : rows.length === 0 ? (
+        ) : (grouped ? groups.length : rows.length) === 0 ? (
           <div className="text-center py-12 text-sm text-themed-dim flex flex-col items-center gap-2">
             <ShieldCheck className="h-6 w-6 text-emerald-500" />
             <div>No {stateFilter === "open" ? "open" : ""} alerts.</div>
           </div>
+        ) : grouped ? (
+          <div className="space-y-1.5">
+            {groups.map((g) => (
+              <AlertGroupCard
+                key={g.key}
+                group={g}
+                stateFilter={stateFilter}
+                expanded={expandedGroupKey === g.key}
+                onToggle={() =>
+                  setExpandedGroupKey(expandedGroupKey === g.key ? null : g.key)
+                }
+                expandedId={expandedId}
+                onToggleExpand={setExpandedId}
+                resolvingId={resolvingId}
+                onResolve={handleResolve}
+              />
+            ))}
+          </div>
         ) : (
           <div className="space-y-1.5">
-            {rows.map((r) => {
-              const meta = SEVERITY_META[r.severity];
-              const Icon = meta.icon;
-              const expanded = expandedId === r.id;
-              const isResolved = r.resolvedAt !== null;
-              return (
-                <div
-                  key={r.id}
-                  className={`rounded-md border border-[var(--glass-border)] transition ${
-                    isResolved ? "opacity-60" : ""
-                  }`}
-                >
-                  <button
-                    onClick={() => setExpandedId(expanded ? null : r.id)}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-[var(--surface-secondary)] transition"
-                  >
-                    <span className={`inline-flex items-center justify-center h-7 w-7 rounded-md ${meta.tone}`}>
-                      <Icon className="h-3.5 w-3.5" />
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-mono text-themed-dim">{r.source}</span>
-                        <span className="text-[10px] uppercase tracking-wide font-mono text-themed-dim">
-                          {r.code}
-                        </span>
-                        {r.occurrenceCount > 1 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
-                            ×{r.occurrenceCount}
-                          </span>
-                        )}
-                        {r.reopenCount > 0 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
-                            reopened ×{r.reopenCount}
-                          </span>
-                        )}
-                        {isResolved && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                            resolved
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-themed line-clamp-2 mt-0.5">
-                        {r.message}
-                      </div>
-                      <div className="text-[10px] text-themed-dim mt-0.5">
-                        first {formatRelative(r.firstSeenAt)} · last {formatRelative(r.lastSeenAt)}
-                        {r.entityType && r.entityId && (
-                          <>
-                            {" · "}
-                            <span className="font-mono">
-                              {r.entityType}:{r.entityId.slice(0, 8)}…
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <ChevronDown
-                      className={`h-4 w-4 text-themed-dim transition-transform ${expanded ? "rotate-180" : ""}`}
-                    />
-                  </button>
-
-                  {expanded && (
-                    <div className="border-t border-[var(--glass-border)] px-3 py-3 space-y-3 bg-[var(--surface-secondary)]">
-                      {r.contextTruncated && (
-                        <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                          <AlertTriangle className="h-3 w-3" />
-                          Context was redacted + truncated for size: original payload exceeded the 16 KB cap.
-                        </div>
-                      )}
-                      <details>
-                        <summary className="text-[10px] font-mono text-themed-dim cursor-pointer flex items-center gap-1">
-                          <ChevronRight className="h-3 w-3" />
-                          context
-                        </summary>
-                        <pre className="text-[10px] text-themed font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto bg-black/5 dark:bg-white/5 rounded p-2 mt-1">
-                          {JSON.stringify(r.context, null, 2)}
-                        </pre>
-                      </details>
-                      {Array.isArray(r.recentOccurrences) && r.recentOccurrences.length > 0 && (
-                        <details>
-                          <summary className="text-[10px] font-mono text-themed-dim cursor-pointer flex items-center gap-1">
-                            <ChevronRight className="h-3 w-3" />
-                            recent occurrences
-                          </summary>
-                          <ul className="text-[10px] text-themed font-mono mt-1 space-y-0.5">
-                            {(r.recentOccurrences as { at: string; excerpt: string }[]).map((e, i) => (
-                              <li key={`${e.at}-${i}`}>
-                                <span className="text-themed-dim">{e.at}</span> {e.excerpt}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      )}
-                      <div className="flex items-center gap-2 pt-1">
-                        {!isResolved ? (
-                          <button
-                            onClick={() => void handleResolve(r.id)}
-                            disabled={resolvingId === r.id}
-                            className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition disabled:opacity-50"
-                          >
-                            {resolvingId === r.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <CheckCircle2 className="h-3 w-3" />
-                            )}
-                            Resolve
-                          </button>
-                        ) : (
-                          <span className="text-[10px] text-themed-dim">
-                            Will auto-reopen if the same failure mode fires again.
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {rows.map((r) => (
+              <AlertRowCard
+                key={r.id}
+                r={r}
+                expandedId={expandedId}
+                onToggleExpand={setExpandedId}
+                resolvingId={resolvingId}
+                onResolve={handleResolve}
+              />
+            ))}
           </div>
         )}
 
