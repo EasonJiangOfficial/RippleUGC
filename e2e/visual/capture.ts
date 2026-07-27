@@ -60,6 +60,30 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
+  // Admin creator-curation (owner ruling 2026-07-26). These render the REAL
+  // AdminInspirationTab with a stubbed `fetch`, and the harness clicks into a
+  // sub-view from an effect after mount — so `networkidle` is not enough on
+  // its own and every one of them needs a settle.
+  {
+    slug: "admin-curation-popular",
+    path: "/review/harness/admin-curation-popular",
+    settleMs: 800,
+  },
+  {
+    slug: "admin-curation-all-creators",
+    path: "/review/harness/admin-curation-all-creators",
+    settleMs: 800,
+  },
+  {
+    slug: "admin-curation-review",
+    path: "/review/harness/admin-curation-review",
+    settleMs: 800,
+  },
+  {
+    slug: "admin-curation-review-empty",
+    path: "/review/harness/admin-curation-review-empty",
+    settleMs: 800,
+  },
   {
     // AlertGroupCard fetches its member rows only when a group is expanded,
     // through a client-side stub that never hits the network — so
