@@ -55,6 +55,10 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inline-video-player",
     settleMs: 500,
   },
+  {
+    slug: "account-reconnect-banner",
+    path: "/review/harness/account-reconnect-banner",
+  },
 ];
 
 const VIEWPORTS = [
