@@ -55,6 +55,14 @@ function sessionResponse(role: string) {
   } as unknown as Response;
 }
 
+function sessionResponseFor(user: Record<string, unknown>) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ user }),
+  } as unknown as Response;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   nav.search = "";
@@ -124,5 +132,73 @@ describe("LoginPage — non-BRAND honors the validated callbackUrl (#60)", () =>
       expect(mockPush).toHaveBeenCalledWith("/enable-creator"),
     );
     expect(mockSignOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("LoginPage — VA / editor landings (resolveLoginRedirect, unconditional)", () => {
+  // These exercise the REAL sessionIsVa/sessionIsEditor (not mocked in this
+  // file) through the shared resolveLoginRedirect helper — locking that the
+  // refactor into lib/account-home.ts kept the credential-flow wiring intact.
+
+  it("lands a VA on /va, ignoring a deep-link callbackUrl", async () => {
+    nav.search = "callbackUrl=/dashboard";
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue(
+      sessionResponseFor({
+        role: "CREATOR",
+        teamMemberships: [{ role: "VA", orgType: "BRAND" }],
+      }),
+    );
+    render(<LoginPage />);
+    await user.type(screen.getByLabelText("Email address"), "va@example.com");
+    await user.type(screen.getByLabelText("Password"), "password123");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/va"));
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it("lands an editor on /editor, ignoring a deep-link callbackUrl", async () => {
+    nav.search = "callbackUrl=/dashboard";
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue(
+      sessionResponseFor({
+        role: "CREATOR",
+        teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
+      }),
+    );
+    render(<LoginPage />);
+    await user.type(
+      screen.getByLabelText("Email address"),
+      "editor@example.com",
+    );
+    await user.type(screen.getByLabelText("Password"), "password123");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/editor"));
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it("lands a coaching account on its org dashboard with no callbackUrl", async () => {
+    nav.search = "";
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue(
+      sessionResponseFor({
+        role: "CREATOR",
+        isCoachingAccount: true,
+        teamMemberships: [{ role: "MANAGER", orgType: "COMMUNITY" }],
+      }),
+    );
+    render(<LoginPage />);
+    await user.type(
+      screen.getByLabelText("Email address"),
+      "coach@example.com",
+    );
+    await user.type(screen.getByLabelText("Password"), "password123");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+
+    await waitFor(() =>
+      expect(mockPush).toHaveBeenCalledWith("/community/dashboard"),
+    );
   });
 });
