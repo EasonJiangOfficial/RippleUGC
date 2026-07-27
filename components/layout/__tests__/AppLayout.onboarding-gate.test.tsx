@@ -22,6 +22,25 @@ import { render, waitFor } from "@testing-library/react";
 const useSession = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ useSession: () => useSession() }));
 
+// A spy that WRAPS the real safeInternalPath (not a stub) — the "unsafe
+// pathname" test below needs to assert the guard actually ran, not just that
+// its (coincidentally pre-existing) output landed on plain "/login": bare
+// "/login" was already the unconditional pre-fix behavior for every
+// unauthenticated visit, so an output-only assertion can't tell "the guard
+// ran and produced /login" apart from "the guard was deleted entirely and
+// /login is all this code path ever did".
+const safeInternalPathMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/safe-redirect", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/safe-redirect")>();
+  return {
+    safeInternalPath: (raw: string | null | undefined, fallback: string) => {
+      safeInternalPathMock(raw, fallback);
+      return actual.safeInternalPath(raw, fallback);
+    },
+  };
+});
+
 const push = vi.hoisted(() => vi.fn());
 const replace = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
@@ -148,6 +167,13 @@ describe("AppLayout — unauthenticated redirect preserves the destination", () 
     render(<AppLayout>content</AppLayout>);
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+    // The output assertion above is satisfied by ANY code that always pushes
+    // bare "/login" for an unauthenticated visit — which was the entire
+    // pre-fix behavior, callbackUrl or not. Pin the guard itself: AppLayout
+    // must have actually run the pathname through safeInternalPath (which is
+    // what turns this unsafe value into the "" fallback) rather than never
+    // consulting it at all.
+    expect(safeInternalPathMock).toHaveBeenCalledWith("//evil.example.com", "");
   });
 });
 
