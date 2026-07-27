@@ -2,25 +2,28 @@
  * Minting, rotating, and revoking the public review token.
  *
  * ────────────────────────────────────────────────────────────────────────────
- * LAZY MINTING — the decision, and why.
+ * SUPERSEDED 2026-07-26 — LAZY MINTING IS NO LONGER THE POLICY.
  *
- * The token is minted on FIRST SHARE, never eagerly for every post.
+ * This file used to argue for minting on FIRST SHARE only, on the grounds that
+ * "a token that exists is a token that can leak" and that eager minting would
+ * "arm a live capability URL for every post in the table". That reasoning is
+ * preserved here rather than deleted, because it is the cost side of a trade
+ * the owner has now made in the other direction:
  *
- * The owner asked for "a public URL basically for all the posts", and lazy
- * minting delivers exactly that: every eligible post CAN have a link, one
- * click away. What it avoids is every post HAVING one. A token that exists is
- * a token that can leak — through a database dump, a log line, an over-broad
- * API response, a support screenshot, or a future endpoint that innocently
- * spreads a post row. Eager minting would arm a live capability URL for every
- * post in the table, including the overwhelming majority nobody will ever
- * share, and each of those URLs would approve a video and publish it to a real
- * social account.
+ *   "The link itself should be just on all posts, on all Ripple rows If a
+ *    Creator has a video attached to the row"
  *
- * Lazy minting keeps the blast radius proportional to actual use: the set of
- * live tokens equals the set of posts a human deliberately shared. It also
- * makes expiry meaningful (the 7-day clock starts at the share, not at post
- * creation) and gives the audit trail a real signal — `reviewLinkCreatedAt`
- * answers "when was this exposed?", which an eagerly-minted column could not.
+ * Links are now minted automatically the moment a video is attached — see
+ * `lib/review-link/auto-mint.ts`, which is the primary caller. The blast radius
+ * is bounded not by laziness any more but by three other things: minting fires
+ * on ATTACH EVENTS so nothing is backfilled (the 2,125 rows that already have a
+ * video get no token), the token stays a 128-bit CSPRNG value scoped to exactly
+ * one post, and the 7-day expiry now starts at the attach rather than at a
+ * share.
+ *
+ * The functions below are unchanged in contract and remain the ONLY writers of
+ * `reviewPublicId` besides the CAS in `auto-mint.ts`. `mintReviewLink` is still
+ * used by the authenticated brand endpoint for an explicit re-share/rotate.
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { randomBytes } from "crypto";
@@ -71,6 +74,7 @@ export async function mintReviewLink(
   const existing = await prisma.scheduledPost.findUnique({
     where: { id: postId },
     select: {
+      videoId: true,
       reviewPublicId: true,
       reviewLinkExpiresAt: true,
       reviewLinkRevokedAt: true,
@@ -99,6 +103,11 @@ export async function mintReviewLink(
     where: { id: postId },
     data: {
       reviewPublicId: token,
+      // Record WHICH video this token belongs to, exactly as the auto-mint path
+      // does. Without this an explicit brand re-share would leave the identity
+      // null, and the very next attach hook would read that as "provenance
+      // unknown" and rotate the URL the brand had just copied.
+      reviewLinkVideoId: existing?.videoId ?? null,
       reviewLinkCreatedAt: now,
       reviewLinkExpiresAt: expiresAt,
       // Minting or rotating always clears a previous revocation — the new

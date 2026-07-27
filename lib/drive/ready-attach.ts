@@ -47,6 +47,7 @@ import {
   summarizeAttachSessionBreaks,
 } from "@/lib/editor/locked-post";
 import { computeSessionNetMs } from "@/lib/editor/breaks";
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 
 /** Terminal editor sub-state — a row past editing must not be re-accounted. */
 const EDITOR_DONE = "DONE";
@@ -132,6 +133,24 @@ export async function importUltraReadyFile(
     );
     return { outcome: "held", reason: attach.reason };
   }
+
+  // ATTACH PATH 7 of 7 — ULTRA READY code-matched attach. The CAS above wrote
+  // videoId + PENDING_APPROVAL in one transaction, so this row is both the
+  // newest arrival AND one of the few that can genuinely be acted on: an Ultra
+  // script row lands in PENDING_APPROVAL, which is exactly the state the
+  // Approve/Deny buttons require.
+  //
+  // Placed after the transaction has COMMITTED, never inside it. Minting in the
+  // same transaction would hand out a token that a later `AttachAbort` rollback
+  // silently un-writes, and a token nobody can account for is worse than a
+  // slightly later mint.
+  //
+  // This row can gain a video MORE THAN ONCE: a VA revision detaches it
+  // (`lib/va/brand-decision.ts` writes videoId: null) and the editor's
+  // re-exported READY file re-attaches here. The sync's video-identity check is
+  // what makes that rotate the token instead of leaving the brand's URL
+  // pointing at a superseded cut.
+  await syncReviewLinkForPostSafe(verdict.row.id);
 
   return { outcome: "attached", postId: verdict.row.id };
 }

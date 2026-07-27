@@ -32,6 +32,22 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/public-review?state=pending",
+      label: "Public review page — awaiting a decision (Approve / Deny)",
+    },
+    {
+      href: "/review/harness/public-review?state=already-published",
+      label: "Public review page — already live (honest status, no buttons)",
+    },
+    {
+      href: "/review/harness/public-review?state=revoked",
+      label: "Public review page — revoked link",
+    },
+    {
+      href: "/review/harness/review-link-share",
+      label: "Brand review link — slide-out + post-card share affordance",
+    },
+    {
       href: "/review/harness/alert-groups",
       label: "Admin alert feed — grouped rows, drill-down, empty state",
     },
