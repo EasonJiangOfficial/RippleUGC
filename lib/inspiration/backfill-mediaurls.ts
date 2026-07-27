@@ -119,6 +119,60 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
+ * True when `err` signals a BILLING/QUOTA condition — HTTP 402 Payment
+ * Required (our RapidAPI plan is exhausted/unpaid) or a daily-budget-gate
+ * throw (Looter2BudgetExhaustedError / TikTokApi23BudgetExhaustedError) —
+ * rather than evidence that the underlying post/account is actually gone.
+ *
+ * MUST be checked before the "Could not scrape @... All strategies failed"
+ * pattern below. `scrapeTikTokInspiration` (lib/scrape/tiktok-inspiration.ts)
+ * has exactly ONE strategy (tiktok-api23): whether that strategy fails with a
+ * 402, a budget-exhausted gate, or a genuine dead-account signal, EVERY one of
+ * those outcomes gets folded into the identical
+ * "Could not scrape @<user>. All strategies failed: api23: <summary>"
+ * envelope (see that function's `attempts` accumulator) — so without this
+ * guard running FIRST, a billing/quota outage is indistinguishable from a
+ * dead account and gets misclassified as permanent. A read-only production
+ * probe (2026-07-26) found exactly this: 13 PublicCreatorVideo rows across 8
+ * otherwise-unrelated TikTok creators were all marked
+ * `unEnrichable=true, unEnrichableReason="post-deleted-or-private"` on the
+ * SAME single day (2026-07-22) — an outage-shaped burst, not organic
+ * individual deletions, which would scatter over time. Only 1 of those 8
+ * creators has since posted a healthy (non-unEnrichable) video, consistent
+ * with the backfill's own per-creator empty-feed cache (once a creator's feed
+ * attempt fails permanent, every other candidate row from that SAME creator
+ * in the same run is marked dead too, without a second scrape attempt) rather
+ * than 7 creators genuinely vanishing at once.
+ *
+ * Instagram's Looter2PaymentRequiredError also reaches here with "(HTTP 402)"
+ * in its message when the IG scraper backfill leg (`scrapeInstagramViaRapidApi`)
+ * throws — same guard covers both platforms.
+ */
+function isBillingOrQuotaError(err: unknown): boolean {
+  if (typeof err === "object" && err !== null) {
+    const status =
+      (err as { statusCode?: unknown }).statusCode ??
+      (err as { status?: unknown }).status;
+    if (status === 402) return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  // Digit-boundary-safe — mirrors lib/scrape/scrape-alert-severity.ts's
+  // mentionsHttpStatusInContext (duplicated rather than imported: that module
+  // already imports isPermanentScrapeError FROM this one, so importing back
+  // would create a cycle).
+  if (
+    /(?:status|http|code)\W{0,12}(?<![0-9])402(?![0-9])|\((?<![0-9])402(?![0-9])\)/i.test(
+      msg,
+    )
+  ) {
+    return true;
+  }
+  if (/payment required/i.test(msg)) return true;
+  if (/budget exhausted/i.test(msg)) return true;
+  return false;
+}
+
+/**
  * Detect "post no longer exists" scrape errors (404 / "user not found" /
  * Instagram's not-found envelope) vs. transient errors (timeout, 5xx). The
  * former should mark unEnrichable; the latter should be left alone.
@@ -129,6 +183,11 @@ function defaultSleep(ms: number): Promise<void> {
  * burn one more scrape call next run. The asymmetric cost favors caution.
  */
 export function isPermanentScrapeError(err: unknown): boolean {
+  // Billing/quota is NEVER "the post is gone" — checked first, see
+  // isBillingOrQuotaError's doc for the confirmed production mislabel this
+  // guards against.
+  if (isBillingOrQuotaError(err)) return false;
+
   const msg = err instanceof Error ? err.message : String(err);
   // Common 4xx signatures from looter2 / TikTok web / yt-dlp.
   if (/\b404\b/.test(msg)) return true;

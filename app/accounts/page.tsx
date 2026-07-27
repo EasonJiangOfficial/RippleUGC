@@ -17,6 +17,7 @@ import { safeJson } from "@/lib/safe-json";
 // import { Toggle } from "@/components/ui/Toggle";
 
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
@@ -979,7 +980,17 @@ export function AccountsContent() {
                     {account.tokenExpired && (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
-                        Token Expired
+                        {/* POST_FOR_ME accounts: PFM auto-refreshes the
+                            underlying OAuth token transparently, so this flag
+                            (needsReauthAt, health-sweep #40) is NEVER an
+                            actual token expiry — it's a dead refresh token,
+                            revoked permission, or invalidated session. "Token
+                            Expired" was misleading (and gave the creator no
+                            explanation of what to do); name the actual state
+                            instead. Direct-provider accounts still show the
+                            literal, accurate "Token Expired" for a real
+                            tokenExpiresAt-based expiry. */}
+                        {reconnectBadgeLabel(account.provider)}
                       </Badge>
                     )}
                     {!account.tokenExpired &&

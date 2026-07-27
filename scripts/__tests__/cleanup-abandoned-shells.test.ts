@@ -60,7 +60,18 @@ describe("buildAbandonedShellWhere", () => {
       ultraScriptDroppedAt: null,
       script: null,
       referenceVideoId: null,
+      creativePhase: "NOT_STARTED",
     });
+  });
+
+  it("refuses to claim a row whose creator moved it out of NOT_STARTED", () => {
+    // This predicate is the CAS guard on a write that flips rows to CANCELLED,
+    // so a missing clause here CANCELS live work rather than merely over-alerting.
+    // In production on 2026-07-26, 5 of the 7 rows the cron's matching alert was
+    // firing on sat in creativePhase FILMING or FEEDBACK — a column only a human
+    // writes. See ACTIVE_PRODUCTION_MARKERS in lib/posts/recover-scheduled.ts.
+    const where = buildAbandonedShellWhere(1_700_000_000_000, SEVEN_DAYS_MS);
+    expect(where.creativePhase).toBe("NOT_STARTED");
   });
 
   it("defaults CLEANUP_MIN_AGE_MS to 7 days when the env override is unset", () => {

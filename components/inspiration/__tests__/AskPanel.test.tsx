@@ -25,7 +25,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AskPanel, AnswerWithCitations } from "@/components/inspiration/AskPanel";
+import { AskPanel } from "@/components/inspiration/AskPanel";
+import { AnswerWithCitations } from "@/components/inspiration/ask-shared";
 import type { AskCitation } from "@/lib/inspiration/ask";
 
 vi.mock("framer-motion", () => {

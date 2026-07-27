@@ -9,6 +9,10 @@ import {
 } from "@/lib/creator/api-prefixes";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import { ADMIN_IMPERSONATION_COOKIE } from "@/lib/admin/impersonation-cookie";
+import {
+  resolveLoginRedirect,
+  type AccountHomeUser,
+} from "@/lib/account-home";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -230,6 +234,51 @@ export async function middleware(req: NextRequest) {
         { error: `Too many login attempts. Try again in ${retryAfterSec} seconds.` },
         { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
       );
+    }
+  }
+
+  // ── Already-signed-in visit to a login page: skip straight to the app ──────
+  // A valid session on /login or /login/brand would just re-authenticate the
+  // SAME account, so send it straight to where a fresh sign-in would land —
+  // resolveLoginRedirect (lib/account-home.ts) is the ONE rule shared with
+  // app/login/page.tsx's post-credential redirect, so the two destinations
+  // can never drift apart.
+  //
+  // Deliberately server-side (not a client useSession guard): the login form
+  // is never served to an authenticated visitor at all, so there is no
+  // flash-then-redirect, and no interference with the client-side signOut()
+  // bounce in app/login/page.tsx's credential flow (that flow clears the
+  // session cookie and awaits the clear BEFORE it ever navigates to a
+  // /login* path — by the time this block sees that follow-up request,
+  // there is no token, so it does not fire).
+  //
+  // Loop guard: a destination that resolves back to /login or /login/brand
+  // (e.g. an attacker- or accident-supplied `callbackUrl=/login`) is never
+  // honored — it would otherwise redirect an authenticated visitor right
+  // back to the page they're leaving, forever. Recompute WITHOUT the
+  // callback in that case, which always lands on a fixed, non-login path.
+  const isLoginPage = pathname === "/login" || pathname === "/login/brand";
+  if (isLoginPage && req.method === "GET") {
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+
+    if (token) {
+      const loginUser: AccountHomeUser = {
+        role: token.role as string | undefined,
+        orgType: token.orgType as string | null | undefined,
+        isCoachingAccount: token.isCoachingAccount as boolean | undefined,
+        teamMemberships: token.teamMemberships as
+          | { orgType?: string; role?: string }[]
+          | undefined,
+      };
+      const rawCallback = req.nextUrl.searchParams.get("callbackUrl");
+      let dest = resolveLoginRedirect(loginUser, rawCallback);
+      if (dest.startsWith("/login")) {
+        dest = resolveLoginRedirect(loginUser, null);
+      }
+      return NextResponse.redirect(new URL(dest, req.url));
     }
   }
 

@@ -93,16 +93,21 @@ export async function resolveReviewLink(
     return { kind: "UNAVAILABLE", state: REVIEW_LINK_STATE.EXPIRED };
   }
 
-  // The two-party gate is re-evaluated on EVERY request, not just at mint
-  // time. That is what makes the toggle a real off-switch: a creator or brand
-  // who turns auto-feedback off kills every already-minted link for their
-  // posts instantly, without having to hunt down and revoke each one.
+  // The gate is re-evaluated on EVERY request, not just at mint time. That is
+  // what keeps the two kill switches REAL: flipping `User.reviewLinksDisabled`
+  // or a post's `autoFeedbackOverride` to false kills every already-minted link
+  // instantly, without hunting down and revoking each one. At ~41 new links a
+  // day, per-post revocation alone would not be a usable response to a leak.
+  //
+  // It is also what stops a live token outliving its video. `videoId` can be
+  // set back to null AFTER minting (a VA revision detach in
+  // `lib/va/brand-decision.ts`, a slot-fill rollback in `worker/index.ts`), and
+  // re-checking here is the only thing standing between that and a public URL
+  // that resolves to a row with nothing to watch.
   const allowed = publicReviewLinkAllowed({
     videoId: row.videoId,
-    campaign: row.campaign,
     autoFeedbackOverride: row.autoFeedbackOverride,
-    creatorAutoFeedbackEnabled: row.user?.autoFeedbackEnabled ?? false,
-    brandAutoFeedbackEnabled: row.campaign?.brand?.autoFeedbackEnabled ?? false,
+    ownerLinksDisabled: row.user?.reviewLinksDisabled ?? false,
   });
   if (!allowed) {
     return { kind: "UNAVAILABLE", state: REVIEW_LINK_STATE.NOT_ENABLED };

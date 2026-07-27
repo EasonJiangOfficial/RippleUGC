@@ -99,74 +99,71 @@ function inputs(overrides: Partial<AutoPopularityInputs> = {}): AutoPopularityIn
   };
 }
 
-describe("deriveAutoIsPopular — qualification matrix", () => {
-  it("a row just under the threshold does NOT qualify", () => {
+describe("deriveAutoIsPopular — the decision matrix", () => {
+  // ── REWRITTEN 2026-07-26 (second ruling of the day) ────────────────────
+  //
+  // This block used to be a "qualification matrix" asserting that a row at or
+  // over POPULAR_VIEW_THRESHOLD became popular automatically:
+  //
+  //   "a row exactly AT the threshold qualifies (>=)"          -> true
+  //   "a row over the threshold qualifies"                     -> true
+  //   "an ADMIN-sourced row over the threshold qualifies"      -> true
+  //   "promotedByAdmin beats excludedByAdmin"                  -> true
+  //   "autoActive is ignored for ADMIN rows"                   -> true (50k)
+  //
+  // The owner reversed that ruling: "dont auto put creators with over 10k
+  // views per vid as a popular creator, notify me in admin page and I
+  // manually get to reject or approve them". Those five assertions are
+  // INVERTED below rather than deleted — each one is now pinned to the
+  // opposite answer, so a regression that re-wires the view count into the
+  // derivation turns this suite red instead of passing quietly. The view bar
+  // still exists; it feeds the review queue
+  // (lib/inspiration/popular-review-queue.ts), which has its own suite.
+
+  it("a row under the review bar is not popular", () => {
     expect(
       deriveAutoIsPopular(inputs({ maxVideoViews: POPULAR_VIEW_THRESHOLD - 1 })),
     ).toBe(false);
   });
 
-  it("a row exactly AT the threshold qualifies (>=)", () => {
+  it("a row exactly AT the bar is NOT auto-promoted (views no longer promote)", () => {
     expect(
       deriveAutoIsPopular(inputs({ maxVideoViews: POPULAR_VIEW_THRESHOLD })),
-    ).toBe(true);
-  });
-
-  it("a row over the threshold qualifies", () => {
-    expect(
-      deriveAutoIsPopular(inputs({ maxVideoViews: POPULAR_VIEW_THRESHOLD + 1 })),
-    ).toBe(true);
-  });
-
-  // ── The 2026-07-26 ruling: source no longer gates the bar ──
-  //
-  // This is the exact inversion of the assertion this suite used to carry
-  // ("ADMIN rows are never derived"). An ADMIN row over the bar promoting is
-  // THE bug fix — @aahir_hacks (42,195 views, source ADMIN) was invisible on
-  // the Popular Creators page because of the old bail.
-  it("an ADMIN-sourced row over the threshold qualifies, same as PLATFORM", () => {
-    expect(
-      deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: 42_195 })),
-    ).toBe(true);
-  });
-
-  it("an ADMIN-sourced row under the threshold does NOT qualify", () => {
-    expect(
-      deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: 1_989 })),
     ).toBe(false);
   });
 
-  it("source makes no difference at any view count", () => {
-    for (const views of [0, 9_999, 10_000, 1_000_000]) {
-      expect(deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: views }))).toBe(
-        deriveAutoIsPopular(inputs({ source: "PLATFORM", maxVideoViews: views })),
-      );
+  it("a row far OVER the bar is NOT auto-promoted either", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ maxVideoViews: 10_000_000 })),
+    ).toBe(false);
+  });
+
+  it("an ADMIN-sourced row over the bar is NOT auto-promoted", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ source: "ADMIN", maxVideoViews: 42_195 })),
+    ).toBe(false);
+  });
+
+  it("no view count promotes anything, at any source", () => {
+    for (const views of [0, 9_999, 10_000, 1_000_000, Number.MAX_SAFE_INTEGER]) {
+      for (const source of ["ADMIN", "PLATFORM"] as const) {
+        expect(
+          deriveAutoIsPopular(inputs({ source, maxVideoViews: views })),
+          `source=${source} views=${views}`,
+        ).toBe(false);
+      }
     }
   });
 
-  // ── Override precedence ──
+  // ── The one thing that DOES promote ──
 
-  it("excludedByAdmin is a PERMANENT override — false regardless of view count", () => {
-    expect(
-      deriveAutoIsPopular(inputs({ excludedByAdmin: true, maxVideoViews: 10_000_000 })),
-    ).toBe(false);
-  });
-
-  it("excludedByAdmin holds for ADMIN rows too (the widened bar must not resurrect a removal)", () => {
-    expect(
-      deriveAutoIsPopular(
-        inputs({ source: "ADMIN", excludedByAdmin: true, maxVideoViews: 10_000_000 }),
-      ),
-    ).toBe(false);
-  });
-
-  it("promotedByAdmin OVERRIDES the view threshold — true at zero views", () => {
+  it("promotedByAdmin is the only input that makes a row popular — true at zero views", () => {
     expect(
       deriveAutoIsPopular(inputs({ promotedByAdmin: true, maxVideoViews: 0 })),
     ).toBe(true);
   });
 
-  it("promotedByAdmin overrides the threshold for ADMIN rows too", () => {
+  it("promotedByAdmin promotes ADMIN rows too", () => {
     expect(
       deriveAutoIsPopular(
         inputs({ source: "ADMIN", promotedByAdmin: true, maxVideoViews: 12 }),
@@ -174,19 +171,39 @@ describe("deriveAutoIsPopular — qualification matrix", () => {
     ).toBe(true);
   });
 
-  it("promotedByAdmin beats excludedByAdmin (write paths keep them exclusive, but pin the order)", () => {
+  // ── Override precedence ──
+
+  it("excludedByAdmin is a PERMANENT no — false regardless of view count", () => {
+    expect(
+      deriveAutoIsPopular(inputs({ excludedByAdmin: true, maxVideoViews: 10_000_000 })),
+    ).toBe(false);
+  });
+
+  it("excludedByAdmin holds for ADMIN rows too", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({ source: "ADMIN", excludedByAdmin: true, maxVideoViews: 10_000_000 }),
+      ),
+    ).toBe(false);
+  });
+
+  // INVERTED: precedence flipped deliberately. Every write path keeps the two
+  // flags mutually exclusive, so this only fires on a row corrupted by a hand
+  // edit — and the safe answer for a corrupted row is "stay off the public
+  // page", not "go live".
+  it("excludedByAdmin beats promotedByAdmin if a corrupted row ever has both", () => {
     expect(
       deriveAutoIsPopular(
         inputs({ promotedByAdmin: true, excludedByAdmin: true, maxVideoViews: 0 }),
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   // ── autoActive: a disconnected PLATFORM row outranks everything ──
   //
   // Needed because the DB-only reconcile pass sweeps EVERY row, including
   // churned ones that no scrape-selection predicate would ever have reached.
-  it("a churned PLATFORM row (autoActive false) is never popular, even over the bar", () => {
+  it("a churned PLATFORM row (autoActive false) is never popular", () => {
     expect(
       deriveAutoIsPopular(inputs({ autoActive: false, maxVideoViews: 999_999 })),
     ).toBe(false);
@@ -200,12 +217,29 @@ describe("deriveAutoIsPopular — qualification matrix", () => {
     ).toBe(false);
   });
 
-  it("autoActive is ignored for ADMIN rows (the column is PLATFORM-only provenance)", () => {
+  // INVERTED: previously "autoActive is ignored for ADMIN rows" asserted TRUE
+  // at 50,000 views, which was really asserting the view bar. autoActive is
+  // still ignored for ADMIN rows — the correct way to show that now is that a
+  // PROMOTED admin row stays popular with autoActive false.
+  it("autoActive is ignored for ADMIN rows (a promoted ADMIN row stays popular)", () => {
+    expect(
+      deriveAutoIsPopular(
+        inputs({
+          source: "ADMIN",
+          autoActive: false,
+          promotedByAdmin: true,
+          maxVideoViews: 0,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("an un-promoted ADMIN row with autoActive false is still not popular", () => {
     expect(
       deriveAutoIsPopular(
         inputs({ source: "ADMIN", autoActive: false, maxVideoViews: 50_000 }),
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 
@@ -223,21 +257,36 @@ describe("recomputeAutoPopularity", () => {
     expect(result.isPopular).toBe(false);
   });
 
-  it("promotes a creator whose aggregate crossed the threshold", async () => {
+  // REWRITTEN — these two used to assert "promotes a creator whose aggregate
+  // crossed the threshold" / "promotes an ADMIN row too". They now pin that
+  // the aggregate is still read and written while the flag stays false.
+  it("reports the crossed aggregate but does NOT promote on it", async () => {
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
       _max: { viewCount: 15_000 },
     });
     const result = await recomputeAutoPopularity("c1", flags());
     expect(result.maxVideoViews).toBe(15_000);
-    expect(result.isPopular).toBe(true);
+    expect(result.isPopular).toBe(false);
   });
 
-  it("promotes an ADMIN row too, and no longer returns undefined for it", async () => {
+  it("does not promote an ADMIN row on views either, however large", async () => {
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
       _max: { viewCount: 500_000 },
     });
     const result = await recomputeAutoPopularity("c1", flags({ source: "ADMIN" }));
     expect(result.maxVideoViews).toBe(500_000);
+    expect(result.isPopular).toBe(false);
+  });
+
+  it("keeps a PROMOTED creator popular while refreshing its view count", async () => {
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 3 },
+    });
+    const result = await recomputeAutoPopularity(
+      "c1",
+      flags({ promotedByAdmin: true }),
+    );
+    expect(result.maxVideoViews).toBe(3);
     expect(result.isPopular).toBe(true);
   });
 
@@ -250,6 +299,59 @@ describe("recomputeAutoPopularity", () => {
       where: { creatorId: "c1" },
       _max: { viewCount: true },
     });
+  });
+
+  // ─── Finding 1 (2026-07-26): a creator-identity merge survivor's popular
+  // status must SURVIVE the next recompute, not just the merge's own write.
+  // `applyMerge` never writes `isPopular` directly — it moves the loser's
+  // videos onto the survivor FIRST (so the aggregate below is over the
+  // UNION), then calls exactly this function.
+  //
+  // REWRITTEN 2026-07-26 (second ruling of the day, landed after this test
+  // was originally written): views no longer auto-promote AT ALL — see the
+  // "decision matrix" describe block above. A merge that repoints a viral
+  // loser's videos onto a quiet survivor is therefore NOT, by itself,
+  // promotion: `maxVideoViews` still reflects the honest post-merge union
+  // (it still feeds the "most viral" sort and the admin review queue), but
+  // `isPopular` tracks only the survivor's own promotedByAdmin/excludedByAdmin
+  // flags, same as any other recompute.
+  it("a merge survivor's maxVideoViews reflects the (now-repointed) popular loser's aggregated views, but the merge alone does NOT auto-promote it", async () => {
+    // production pair: nickdpredicts (survivor, quiet) <- talkswitnick
+    // (loser, viral) — talkswitnick's videos have already been moved onto
+    // nickdpredicts's creatorId by the time this runs (applyMerge steps 1-2
+    // precede step 6), so the aggregate now reflects the union.
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_500_000 }, // talkswitnick's viral video, now creatorId=survivor
+    });
+    const result = await recomputeAutoPopularity(
+      "survivor",
+      flags({ source: "PLATFORM", autoActive: true }),
+    );
+    expect(result.maxVideoViews).toBe(4_500_000);
+    expect(result.isPopular).toBe(false);
+  });
+
+  it("...but a merge survivor that WAS already promotedByAdmin stays popular through the recompute, merged-in views or not", async () => {
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_500_000 },
+    });
+    const result = await recomputeAutoPopularity(
+      "survivor",
+      flags({ source: "PLATFORM", autoActive: true, promotedByAdmin: true }),
+    );
+    expect(result.maxVideoViews).toBe(4_500_000);
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("...but excludedByAdmin still wins even after a merge brings in enough views to qualify", () => {
+    // Requirement: "excludedByAdmin must never decrease" — an admin's
+    // removal survives regardless of which side of the merge carried it or
+    // how many views the union crosses.
+    expect(
+      deriveAutoIsPopular(
+        inputs({ excludedByAdmin: true, maxVideoViews: 4_500_000 }),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -285,7 +387,12 @@ function video(id: string, viewCount: number) {
   };
 }
 
-describe("syncCreator — auto-promotion on view-threshold crossing", () => {
+// REWRITTEN 2026-07-26 — this block was "syncCreator — auto-promotion on
+// view-threshold crossing". A sync no longer promotes anyone; what it does is
+// keep `maxVideoViews` (the review-queue input) honest while leaving the
+// popularity flag entirely to the admin overrides. The three promotion
+// assertions below are inverted, not removed.
+describe("syncCreator — popularity + maxVideoViews recompute", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.RAPIDAPI_KEY = "test-key";
@@ -305,7 +412,10 @@ describe("syncCreator — auto-promotion on view-threshold crossing", () => {
     prismaMock.scheduledPost.findMany.mockResolvedValue([]);
   });
 
-  it("a PLATFORM creator crossing 10k views on this exact sync gets isPopular: true written", async () => {
+  // INVERTED — was "a PLATFORM creator crossing 10k views on this exact sync
+  // gets isPopular: true written". It must now write the new view count (so
+  // the review queue sees it) and leave isPopular false.
+  it("a PLATFORM creator crossing 10k writes the views but is NOT promoted", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValue(creator());
     igScrapeMock.mockResolvedValue([video("v1", 12_000)]);
     prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
@@ -318,7 +428,7 @@ describe("syncCreator — auto-promotion on view-threshold crossing", () => {
       expect.objectContaining({
         where: { id: "c1" },
         data: expect.objectContaining({
-          isPopular: true,
+          isPopular: false,
           maxVideoViews: 12_000,
         }),
       }),
@@ -341,11 +451,12 @@ describe("syncCreator — auto-promotion on view-threshold crossing", () => {
     );
   });
 
-  // THE EXTERNAL-CREATOR BUG FIX (owner ruling 2026-07-26). This test is the
-  // inverse of the one it replaces, which asserted an ADMIN row's isPopular
-  // was NEVER written. Modelled on the real reported row: @aahir_hacks,
-  // source ADMIN, best video 42,195 views, isPopular false.
-  it("an ADMIN-curated creator past the threshold IS promoted by the sync", async () => {
+  // INVERTED AGAIN — was "an ADMIN-curated creator past the threshold IS
+  // promoted by the sync" (the 2026-07-26 morning fix, modelled on the real
+  // row @aahir_hacks / 42,195 views). The owner reversed that the same day:
+  // an over-the-bar external creator now goes to the review queue, and the
+  // sync must not promote it on the way past.
+  it("an ADMIN-curated creator past the bar is NOT promoted by the sync", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValue(
       creator({ source: "ADMIN", isPopular: true, username: "aahir_hacks" }),
     );
@@ -358,7 +469,7 @@ describe("syncCreator — auto-promotion on view-threshold crossing", () => {
 
     expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ isPopular: true, maxVideoViews: 42_195 }),
+        data: expect.objectContaining({ isPopular: false, maxVideoViews: 42_195 }),
       }),
     );
   });
@@ -495,7 +606,9 @@ describe("syncCreator — auto-promotion on view-threshold crossing", () => {
   it("recomputes on a healthy-EMPTY scrape too (no new videos this tick, still refreshes maxVideoViews/isPopular)", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValue(
       // Subsequent sync (already ingested) so the empty-candidates branch runs.
-      creator({ lastScrapedAt: new Date() }),
+      // PROMOTED, so isPopular has a non-default answer to assert — otherwise
+      // this test would pass vacuously now that views never promote.
+      creator({ lastScrapedAt: new Date(), promotedByAdmin: true, isPopular: true }),
     );
     prismaMock.publicCreatorVideo.count.mockResolvedValue(3);
     // A non-empty (successful) scrape whose only video is OLDER than the

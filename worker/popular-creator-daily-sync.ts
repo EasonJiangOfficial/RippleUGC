@@ -13,8 +13,10 @@
  * (lib/scrape/looter2-budget.ts) still protects interactive/user-triggered
  * scrapes: bulk-tier calls (this worker included) defer once today's spend
  * hits 80% of the daily limit, and any creators skipped that way are simply
- * picked up on the NEXT tick, oldest-`lastScrapedAt`-first (see the
- * Looter2BudgetExhaustedError handling below). Owner is raising the RapidAPI
+ * picked up on the NEXT tick, never-scraped-then-oldest-`lastScrapedAt`-first
+ * (see the Looter2BudgetExhaustedError handling below — NULLS FIRST so a
+ * budget-exhaustion `break` can never permanently strand a never-scraped
+ * creator behind the already-scraped pool). Owner is raising the RapidAPI
  * Instagram plan limit if the ~3x call-volume increase from daily (vs.
  * every-3-days) needs more daily/monthly headroom.
  *
@@ -242,6 +244,13 @@ async function runDailySync(
   // up-front and 400s otherwise ("Toggle the popular flag first"), so
   // widening this branch would silently disagree with that caller's own
   // contract. See CONCERNS in the PR description.
+  // NULLS FIRST (not Postgres's ASC default of NULLS LAST): a never-scraped
+  // creator must sort ahead of one scraped a moment ago, or a budget-exhausted
+  // `break` below (see the deferred/Looter2BudgetExhaustedError handling)
+  // permanently strands it behind the already-scraped pool — the same
+  // rotation-starvation defect #1102 fixed in worker/refresh-orchestrator-
+  // tick.ts, reproduced here because this tick has its own independent
+  // selection query.
   const creators = scopedCreatorId
     ? await prisma.publicCreator.findMany({
         where: { id: scopedCreatorId, isPopular: true },
@@ -249,7 +258,7 @@ async function runDailySync(
       })
     : await prisma.publicCreator.findMany({
         where: POPULAR_OR_LINKED_SELECTION_WHERE,
-        orderBy: { lastScrapedAt: "asc" },
+        orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
         select: { id: true, username: true, platform: true },
       });
 
@@ -315,8 +324,9 @@ async function runDailySync(
       // Looter2 daily budget exhausted (bulk tier blocks at 80% of the
       // day's call budget): STOP the tick instead of re-hitting the gate
       // once per remaining creator. The deferred creators are simply
-      // picked up by tomorrow's tick (orderBy lastScrapedAt asc puts them
-      // first). The once-per-day admin alert is fired by the gate itself
+      // picked up by tomorrow's tick (orderBy lastScrapedAt asc NULLS FIRST
+      // puts never-scraped creators first, then oldest-scraped). The
+      // once-per-day admin alert is fired by the gate itself
       // (lib/scrape/looter2-budget.ts), not here.
       if (err instanceof Looter2BudgetExhaustedError) {
         deferred = creators.length - i;

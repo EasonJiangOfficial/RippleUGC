@@ -116,6 +116,35 @@ export function isTikTokRefreshTokenDeadMessage(message: string): boolean {
   return TIKTOK_REFRESH_TOKEN_DEAD.test(message);
 }
 
+// ─── YouTube resumable-upload (videos.insert) 403s — DELIBERATELY excluded ──
+//
+// Per Google's own error table (developers.google.com/youtube/v3/docs/errors,
+// videos.insert section, verified 2026-07-26) there are exactly THREE
+// `forbidden (403)` reasons for this method:
+//   - `forbidden`               — no description given.
+//   - `forbiddenLicenseSetting` — "The request attempts to set an invalid
+//                                 license for the video."
+//   - `forbiddenPrivacySetting` — "The request attempts to set an invalid
+//                                 privacy setting for the video."
+// None of the three are a hard credential failure, so none are folded into
+// isHardCredentialFailureMessage below:
+//   - forbiddenLicenseSetting / forbiddenPrivacySetting are OUR OWN request
+//     rejecting a metadata value (license / privacyStatus) the channel isn't
+//     eligible for — a request-shape/channel-eligibility problem, not a
+//     broken token. Reconnecting changes nothing: the very next retry with
+//     the same metadata fails identically.
+//   - bare `forbidden` carries no Google-documented reason text, so it is
+//     genuinely ambiguous from the message alone. We do NOT guess it into a
+//     reconnect prompt: a dead/revoked Google OAuth token surfaces as 401
+//     (unauthenticated — the credential itself is rejected), not 403
+//     (authenticated but not authorized) — the mere fact this is a 403 is
+//     evidence AGAINST a credential cause. A false "reconnect" nudge on a
+//     healthy channel sends the creator through a pointless OAuth flow,
+//     which is worse than the generic failure message they'd see instead.
+// This stays unclassified/non-reauth BY DESIGN — see
+// lib/posts/__tests__/needs-reauth.test.ts's negative coverage for all three
+// shapes (locks the decision so a future edit doesn't silently fold one in).
+
 /**
  * True for Meta's identity-checkpoint shape — a TERMINAL action the Page's
  * human owner must complete in Meta's own UI. Explicitly NOT a credential

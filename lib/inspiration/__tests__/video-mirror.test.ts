@@ -437,7 +437,16 @@ describe("mirrorTikTokVideoToStorage", () => {
     expect(res.status === "mirrored" && res.key).toBe(
       videoMirrorObjectKey("TREND_VIDEO", "vid-1", "video/mp4"),
     );
-    expect(d.resolve).toHaveBeenCalledWith(TIKTOK_PAGE_URL, "test-rapidapi-key");
+    // Third argument is the daily-budget TIER. A live/default mirror spends
+    // against "interactive"; warm-at-ingest passes "warm" instead (see
+    // lib/inspiration/warm-mirror.ts). Asserted here so the tier can never be
+    // silently dropped back to resolveTikTokPlayableUrl's own default, which
+    // is what made every mirror job invisible to the bulk reserve before.
+    expect(d.resolve).toHaveBeenCalledWith(
+      TIKTOK_PAGE_URL,
+      "test-rapidapi-key",
+      "interactive",
+    );
     expect(d.mirrorDirect).toHaveBeenCalledWith(
       "TREND_VIDEO",
       "vid-1",
@@ -609,7 +618,7 @@ describe("mirrorTikTokVideoToStorage", () => {
 
     expect(d.resolve.mock.calls.length).toBeGreaterThan(0);
     for (const call of d.resolve.mock.calls) {
-      expect(call).toEqual([TIKTOK_PAGE_URL, "test-rapidapi-key"]);
+      expect(call).toEqual([TIKTOK_PAGE_URL, "test-rapidapi-key", "interactive"]);
     }
     // No second engine, and specifically no attempt to fetch the PAGE url as
     // if it were media — the failure mode PR #78's deletion was guarding.
@@ -750,7 +759,13 @@ describe("runVideoMirrorJob — strategy dispatch", () => {
       d,
     );
 
-    expect(d.mirrorTikTok).toHaveBeenCalledWith("TREND_VIDEO", "vid-1", TIKTOK_PAGE_URL);
+    // Fourth argument is the budget tier, defaulted from the job payload.
+    expect(d.mirrorTikTok).toHaveBeenCalledWith(
+      "TREND_VIDEO",
+      "vid-1",
+      TIKTOK_PAGE_URL,
+      "interactive",
+    );
     expect(d.mirrorDirect).not.toHaveBeenCalled();
     expect(out).toEqual({ status: "mirrored", key: MIRRORED.key, bytes: 1024 });
   });

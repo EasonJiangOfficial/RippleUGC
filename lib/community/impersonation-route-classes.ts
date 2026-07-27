@@ -86,6 +86,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/admin/inspiration/backfill-mediaurls/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/inspiration/bulk-enrich-creators/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/inspiration/discover-formats/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/inspiration/popular-review/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> lists PublicCreator corpus rows, never any user's own data
   "app/api/admin/inspiration/popular/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/inspiration/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/inspiration/seed-trend-from-creators/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -476,6 +477,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/portfolio/submit/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/public/review/[token]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link approve, authorized solely by the capability token — never calls resolveActingUserId
+  "app/api/public/review/[token]/deny/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link deny (reasonless reject), authorized solely by the capability token — never calls resolveActingUserId
   "app/api/public/review/[token]/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link feedback, authorized solely by the capability token — never calls resolveActingUserId
   "app/api/public/review/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> fully anonymous, resolved from the 32-hex token alone; returns a narrow allowlisted projection with no connected-account data
   "app/api/posts/[id]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -487,6 +489,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/posts/[id]/reference-video/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/reject/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/retry-link/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/posts/[id]/review-link/route.ts": "mutation-only (middleware-blocked)", // no GET handler (POST re-mints the creator's own expired review link); middleware 403s all non-GET /api/* under a view-as cookie — which is also why GET /api/posts refuses to derive a reviewLink while impersonating
   "app/api/posts/[id]/retry-target/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/route.ts": "scoped-by-relation", // targets AND engagementSessions both constrained by connectedAccountScopeWhere relation predicate (r4 directive A)
   "app/api/posts/[id]/transcribe/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

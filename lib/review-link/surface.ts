@@ -11,12 +11,10 @@
  *
  * Three separate reasons, each sufficient on its own:
  *
- *  1. ELIGIBILITY. `publicReviewLinkAllowed` needs the CREATOR's and the
- *     BRAND's `User.autoFeedbackEnabled`. Those are other parties' account
- *     settings; shipping them to the browser to run an `&&` client-side would
- *     export two people's consent flags to every card render. The server has
- *     them already, so it returns the CONCLUSION (`null` = not eligible) and
- *     the inputs stay put.
+ *  1. ELIGIBILITY. `publicReviewLinkAllowed` needs the post owner's
+ *     account-wide `User.reviewLinksDisabled` kill switch. That is an account
+ *     setting; the server has it already, so it returns the CONCLUSION
+ *     (`null` = not eligible) and the input stays put.
  *
  *  2. THE TOKEN IS A BEARER CREDENTIAL. Only an ACTIVE link's URL is ever
  *     serialized (see `ReviewLinkSurface.url`). A revoked or expired token
@@ -24,9 +22,18 @@
  *
  *  3. NO MINTING ON RENDER. This function is PURE — it reads columns already
  *     loaded with the post and never writes. A planner board rendering fifty
- *     cards performs zero extra queries and mints zero tokens. Minting stays
- *     where it belongs: an explicit, deliberate POST to
- *     `/api/brand/posts/[id]/review-link`, one human click at a time.
+ *     cards performs zero extra queries and mints zero tokens. Minting happens
+ *     on the ATTACH event (`lib/review-link/auto-mint.ts`), never as a side
+ *     effect of somebody looking at a page — a render-time mint would turn
+ *     scrolling the planner into a token factory and would make the audit
+ *     column `reviewLinkCreatedAt` answer "when was this last viewed?" instead
+ *     of "when was this exposed?".
+ *
+ *     THE ONE OTHER MINT PATH IS A CLICK, NOT A RENDER: the creator's
+ *     `POST /api/posts/[id]/review-link` re-mints a link whose 7 days lapsed,
+ *     driven by the copy button in `components/posts/ReviewLinkShare`. That is
+ *     what keeps EXPIRED from being a dead end (the TTL bounds each URL; the
+ *     affordance is permanent) without giving a page load the power to write.
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { publicReviewLinkAllowed } from "./gate";
@@ -34,17 +41,19 @@ import { buildReviewLinkUrl } from "./token";
 import type { ReviewLinkSurface, ReviewLinkSurfaceState } from "./types";
 
 /**
- * The post columns this needs. Exactly the gate's inputs plus the four link
+ * The post columns this needs. Exactly the gate's inputs plus the three link
  * columns — declared as a structural type (not a Prisma payload) so a route
  * can satisfy it from any shape of `select`, and so the unit tests need no
  * database.
+ *
+ * `campaign` and the two `autoFeedbackEnabled` flags are GONE as of
+ * 2026-07-26; a post no longer needs a brand-linked campaign or anybody's
+ * consent to carry a link. See `lib/review-link/gate.ts`.
  */
 export interface ReviewLinkSurfaceInput {
   readonly videoId: string | null;
-  readonly campaign: { brandId: string | null } | null;
   readonly autoFeedbackOverride: boolean | null;
-  readonly creatorAutoFeedbackEnabled: boolean;
-  readonly brandAutoFeedbackEnabled: boolean;
+  readonly ownerLinksDisabled: boolean;
   readonly reviewPublicId: string | null;
   readonly reviewLinkExpiresAt: Date | null;
   readonly reviewLinkRevokedAt: Date | null;
@@ -85,12 +94,18 @@ export function resolveReviewLinkState(
  *
  * `null` and `{ state: "NONE" }` are DIFFERENT and the distinction is the
  * whole point:
- *   - `null`      → this post may not have a public link at all (no video, no
- *                   brand, or a party has auto-feedback off). Render nothing.
- *   - `"NONE"`    → it may, and simply has not been shared yet.
+ *   - `null`      → this post may not have a public link at all (no video yet,
+ *                   or a kill switch is thrown). Render nothing.
+ *   - `"NONE"`    → it may, and does not have one yet.
  *
  * Collapsing the two would either advertise a link on posts that can never
  * have one, or hide the affordance on posts that should offer it.
+ *
+ * `"NONE"` is now the UNUSUAL state rather than the resting one: a row with a
+ * video attached is minted a token at attach time, and the rows attached
+ * before that shipped are swept by `lib/review-link/backfill.ts`. So a videoed
+ * row showing NONE means the backfill has not been run yet on this deployment,
+ * or the mint lost a race. It is still not an error, and the copy says so.
  */
 export function buildReviewLinkSurface(
   post: ReviewLinkSurfaceInput,
@@ -101,10 +116,8 @@ export function buildReviewLinkSurface(
   // is the single column both the direct upload and every Drive path write.
   const eligible = publicReviewLinkAllowed({
     videoId: post.videoId,
-    campaign: post.campaign,
     autoFeedbackOverride: post.autoFeedbackOverride,
-    creatorAutoFeedbackEnabled: post.creatorAutoFeedbackEnabled,
-    brandAutoFeedbackEnabled: post.brandAutoFeedbackEnabled,
+    ownerLinksDisabled: post.ownerLinksDisabled,
   });
   if (!eligible) return null;
 
@@ -134,4 +147,6 @@ export const REVIEW_LINK_RAW_COLUMNS = {
   reviewLinkCreatedAt: undefined,
   reviewLinkExpiresAt: undefined,
   reviewLinkRevokedAt: undefined,
+  // Not a credential, but it names an internal Video id and has no client use.
+  reviewLinkVideoId: undefined,
 } as const;

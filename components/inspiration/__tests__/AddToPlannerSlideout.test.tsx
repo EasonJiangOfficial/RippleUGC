@@ -15,7 +15,7 @@ import {
   AddToPlannerSlideout,
   type AddToPlannerSlideoutProps,
 } from "@/components/inspiration/AddToPlannerSlideout";
-import type { TrendingItem } from "@/components/inspiration/TrendingNowSection";
+import type { TrendingItem } from "@/components/inspiration/trending-item";
 import { ToastProvider } from "@/lib/toast-context";
 
 function withToast(node: ReactNode) {

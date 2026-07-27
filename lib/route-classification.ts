@@ -50,6 +50,22 @@ export interface RouteClassification {
    * security boundary; this only controls chrome.
    */
   isVaWorkspace: boolean;
+  /**
+   * `/community-view/[communityId]` (+ any `?tab=` sub-route) — the
+   * CREATOR-FACING (member) view of a community, reached after joining via a
+   * community invite link/code. Auth-required (NOT public — an
+   * unauthenticated visitor is still bounced to /login) but EXEMPT from
+   * AppLayout's onboarding-completion redirect: a creator who joined a
+   * community must be able to browse it (leaderboard/courses/roadmap — no
+   * money, no posting, per the page's own docblock) WITHOUT first finishing
+   * the full onboarding wizard, or the invite link bounces them away from the
+   * very thing it invited them to. The membership + auth boundary is enforced
+   * server-side by the page itself (notFound() for a non-member / anonymous
+   * visitor); this flag only controls the CLIENT onboarding bounce. Every
+   * OTHER creator surface (posting, payments, campaign creation) is
+   * untouched — this exempts viewing only.
+   */
+  isCommunityMemberView: boolean;
 }
 
 export function classifyRoute(pathname: string): RouteClassification {
@@ -135,6 +151,9 @@ export function classifyRoute(pathname: string): RouteClassification {
     pathname === "/editor" || pathname.startsWith("/editor/");
   // The VA workspace — auth-required but shell-less (see isVaWorkspace doc).
   const isVaWorkspace = pathname === "/va" || pathname.startsWith("/va/");
+  // The community member view — auth-required, shell-FULL (see doc above).
+  const isCommunityMemberView =
+    pathname === "/community-view" || pathname.startsWith("/community-view/");
 
   const isPublicPage =
     pathname === "/" ||
@@ -160,6 +179,7 @@ export function classifyRoute(pathname: string): RouteClassification {
     isMarketplace,
     isEditor,
     isVaWorkspace,
+    isCommunityMemberView,
   };
 }
 

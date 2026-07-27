@@ -297,6 +297,11 @@ interface NormalisedRow extends InspirationVideoCard {
   readonly _createdAt: Date;
   /** Creator handle (TrendVideo.creatorHandle / PublicCreator.username). */
   readonly creatorHandle: string | null;
+  /**
+   * Cross-source identity key (never exposed on the wire — stripped by
+   * `toCard`). See `dedupePromotedPad`.
+   */
+  readonly postUrl: string | null;
 }
 
 const TREND_SELECT = {
@@ -310,6 +315,9 @@ const TREND_SELECT = {
   viewCount: true,
   likeCount: true,
   creatorHandle: true,
+  // Cross-source identity key only — never exposed on the wire (`toCard`
+  // doesn't copy it). See `dedupePromotedPad` below for why this is needed.
+  postUrl: true,
 } as const;
 
 const PCV_SELECT = {
@@ -322,6 +330,8 @@ const PCV_SELECT = {
   viewCount: true,
   likeCount: true,
   creator: { select: { platform: true, username: true } },
+  // Cross-source identity key only — never exposed on the wire.
+  postUrl: true,
 } as const;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -338,6 +348,7 @@ function normaliseTrend(v: any): NormalisedRow {
     likeCount: v.likeCount ?? 0,
     _createdAt: v.createdAt,
     creatorHandle: v.creatorHandle ?? null,
+    postUrl: v.postUrl ?? null,
   };
 }
 
@@ -354,9 +365,41 @@ function normalisePcv(v: any): NormalisedRow {
     likeCount: v.likeCount ?? 0,
     _createdAt: v.createdAt,
     creatorHandle: v.creator?.username ?? null,
+    postUrl: v.postUrl ?? null,
   };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+/**
+ * Drop PublicCreatorVideo rows that `lib/inspiration/ingest.ts`'s Lane A has
+ * already PROMOTED into a TrendVideo row (see that module's doc comment).
+ * Lane A copies `postUrl` verbatim onto the new/upserted TrendVideo row, so a
+ * promoted video temporarily exists as two distinct DB rows — the original
+ * PublicCreatorVideo and its TrendVideo copy — sharing one real-world
+ * `postUrl`.
+ *
+ * `lib/inspiration/trending-feed.ts`'s `getTrendingFeed` already guards this
+ * exact case for the Inspiration page's "Trending Now" section (primary wins
+ * on a shared `postUrl`). This picker's "All" and "Trending" tabs merge the
+ * same two tables but had no equivalent guard, so a promoted video rendered
+ * TWICE in the campaign planner's reference-video picker: once as its
+ * TREND_VIDEO copy, once as the original PUBLIC_CREATOR_VIDEO row.
+ *
+ * TrendVideo (`primaryRows`) always wins — same precedence as
+ * `getTrendingFeed`. `postUrl` is required (non-null) on both models in the
+ * schema; the `Boolean(u)` guard is defensive only (e.g. legacy/mocked rows
+ * that omit it), never a case the DB can actually produce.
+ */
+function dedupePromotedPad(
+  primaryRows: readonly NormalisedRow[],
+  padRows: readonly NormalisedRow[],
+): NormalisedRow[] {
+  const primaryPostUrls = new Set(
+    primaryRows.map((r) => r.postUrl).filter((u): u is string => Boolean(u)),
+  );
+  if (primaryPostUrls.size === 0) return [...padRows];
+  return padRows.filter((r) => !r.postUrl || !primaryPostUrls.has(r.postUrl));
+}
 
 /** Strip the internal fields before returning on the wire. */
 function toCard(c: NormalisedRow): InspirationVideoCard {
@@ -479,10 +522,15 @@ async function listRecent(
       : Promise.resolve([]),
   ]);
 
-  const merged: NormalisedRow[] = [
-    ...trendRows.map(normaliseTrend),
-    ...pcvRows.map(normalisePcv),
-  ].sort(compareStrictDesc);
+  // TrendVideo is primary; drop any PublicCreatorVideo row Lane A has already
+  // promoted into a TrendVideo row (shared `postUrl`) so the same real-world
+  // video can't render twice in the "All" tab. See `dedupePromotedPad`.
+  const normalisedTrend = trendRows.map(normaliseTrend);
+  const dedupedPcv = dedupePromotedPad(normalisedTrend, pcvRows.map(normalisePcv));
+
+  const merged: NormalisedRow[] = [...normalisedTrend, ...dedupedPcv].sort(
+    compareStrictDesc,
+  );
 
   const windowRows = merged.slice(0, windowSize);
   // The row that will start the NEXT window, if there is one.
@@ -575,15 +623,20 @@ async function listTrending(
     return trendScore(row.viewCount, posted, now);
   };
 
+  const scoredTrend: ScoredRow[] = trendRows.map((v: any) => {
+    const row = normaliseTrend(v);
+    return { ...row, _score: score(row, v.postedAt) };
+  });
+  const scoredPcv: ScoredRow[] = pcvRows.map((v: any) => {
+    const row = normalisePcv(v);
+    return { ...row, _score: score(row, v.postedAt) };
+  });
+  // TrendVideo is primary; drop any PublicCreatorVideo row Lane A has already
+  // promoted into a TrendVideo row (shared `postUrl`) — same guard as the
+  // "All" tab in `listRecent`. See `dedupePromotedPad`.
   const scored: ScoredRow[] = [
-    ...trendRows.map((v: any) => {
-      const row = normaliseTrend(v);
-      return { ...row, _score: score(row, v.postedAt) };
-    }),
-    ...pcvRows.map((v: any) => {
-      const row = normalisePcv(v);
-      return { ...row, _score: score(row, v.postedAt) };
-    }),
+    ...scoredTrend,
+    ...(dedupePromotedPad(scoredTrend, scoredPcv) as ScoredRow[]),
   ];
   /* eslint-enable @typescript-eslint/no-explicit-any */
 

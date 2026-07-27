@@ -17,11 +17,22 @@
  * end — a PDF/text-only lesson is finishable immediately). `POST .../finish`
  * enforces the same rule server-side, so the UI never reimplements the gate.
  *
+ * FINISH MOVED UP (owner 2026-07-26): the Finish control now lives beside the
+ * lesson title (`LessonFinishButton`, right under the video), not in a sticky
+ * bottom footer, and is ALWAYS rendered while the lesson isn't finished —
+ * grayed out (`aria-disabled`, NOT the native `disabled` attribute, which
+ * would also suppress hover/focus and silently kill the tooltip) with a
+ * hover/focus tooltip when `canFinish` is false, active when true. The
+ * gate-reason and write-failure recovery copy (`LessonFinishStatus`) moved up
+ * alongside it, immediately below the title row, so a member never has to
+ * scroll past PDF/text/resources to find out why the button beside the title
+ * won't respond, or to reach the "Try again" recourse.
+ *
  * Backed by /api/community/member/course, /api/community/courses/lessons/[id]/
  * play (video and/or pdf, each signed independently), /progress (playhead
  * pings), and /finish (the explicit completion action).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
 
@@ -286,14 +297,48 @@ type MediaState = "idle" | "loading" | "ready" | "error";
  * read the same to the member:
  *   - "transient" — no answer at all (offline, DNS, aborted) or a 5xx. Worth
  *     another go, and only worth mentioning once it persists.
- *   - "blocked"   — a 403. Something is refusing the write outright, so progress
- *     genuinely CANNOT be recorded in this session. Retrying is pointless, and
- *     telling the member to keep watching would be a lie.
+ *   - "preview"   — a 403 carrying `code: "read_only_session"`, i.e. the
+ *     middleware's read-only wall (View as / Preview as a role / Student view).
+ *     A DELIBERATE refusal for a viewer who is not the member: nothing is wrong
+ *     with the lesson, and nothing the viewer does can change it inside the
+ *     preview.
+ *   - "blocked"   — any other 403. Something is refusing the write outright, so
+ *     progress genuinely CANNOT be recorded in this session. Retrying is
+ *     pointless, and telling the member to keep watching would be a lie.
  *   - "rejected"  — any other 4xx: a real client/server disagreement. Also not
  *     retryable, also not something more watching can fix.
+ *
+ * ONLY "transient" is retryable. That distinction is the whole reason this is an
+ * enum rather than a boolean: offering a member a "Try again" button on a 403 —
+ * which will answer identically forever — is the dead-end this file already
+ * fixed once for the gate copy, re-created as a button.
  */
-type PingOutcome = "ok" | "transient" | "blocked" | "rejected";
+type PingOutcome = "ok" | "transient" | "preview" | "blocked" | "rejected";
 type PingFailure = Exclude<PingOutcome, "ok">;
+
+/** The one failure a manual retry can actually resolve. */
+function isRetryable(failure: PingFailure): boolean {
+  return failure === "transient";
+}
+
+/**
+ * The colour a ping state is spoken in.
+ *
+ * amber-700 rather than the more obvious amber-600 for the warning tone: this is
+ * 12px text, and amber-600 on the light card lands at ~3.2:1, under the 4.5:1
+ * WCAG AA floor for body text. amber-700 is ~5:1. Dark mode keeps amber-400
+ * (~11:1 on the dark card).
+ *
+ * "preview" is deliberately NOT amber. It is the one state that is not a fault —
+ * a leader or admin previewing the course is being refused on purpose — and
+ * painting a working-as-designed message in warning colours sends the only
+ * person who ever sees it hunting a bug that does not exist.
+ */
+function pingToneClass(failure: PingFailure | null): string {
+  return failure === "preview"
+    ? "text-themed-muted"
+    : "text-amber-700 dark:text-amber-400";
+}
 
 /**
  * What the member is told when pings are failing.
@@ -308,10 +353,48 @@ type PingFailure = Exclude<PingOutcome, "ok">;
 const PING_ERROR_COPY: Record<PingFailure, string> = {
   transient:
     "We can’t reach the server to save your progress. Check your connection — Finish stays locked until it saves.",
+  // Not an error, and deliberately not phrased as one: the ONLY people who ever
+  // see this are a leader/admin previewing the course as a student, and their
+  // writes are refused on purpose. Saying "something went wrong" would send them
+  // hunting a bug that is not there — this is the one failure state that is
+  // working exactly as designed.
+  preview:
+    "You’re previewing this lesson, so watch progress isn’t recorded and Finish stays locked. Members see it unlock normally.",
   blocked:
     "Your progress isn’t being saved in this session, so Finish can’t unlock here. Try reloading the page.",
   rejected: "We couldn’t save your progress on this lesson. Reload the page and try again.",
 };
+
+/**
+ * Shown after a manual retry that the SERVER ACCEPTED and which still did not
+ * open the gate.
+ *
+ * This state is real and is not a bug: `maxPositionSec` may only advance as fast
+ * as the server's own clock allows (lib/community/courses.ts `allowedMaxPosition`),
+ * so playback that happened while pings were failing was never banked and cannot
+ * be claimed retroactively by one catch-up ping. Reverting to "Watch to the end
+ * of the video to unlock Finish." here would be the same lie this component
+ * already removed elsewhere — the member DID watch to the end. Name the real
+ * cause and give the one instruction that works.
+ */
+const RETRY_SAVED_STILL_LOCKED_COPY =
+  "Saved — but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
+
+/**
+ * The disabled Finish button's hover/focus tooltip (owner-specified, verbatim
+ * including the final period).
+ *
+ * This is a FIXED string — it does not vary with WHY `canFinish` is false
+ * (ordinary "keep watching" vs. a stalled ping keeping the last-known gate
+ * state at `false`). The owner's ask was specifically for this one line on
+ * hover; the more precise reason (ping failures, preview mode, etc.) still
+ * gets its own copy in `LessonFinishStatus`, which sits directly beneath the
+ * button and needs no hover to be seen.
+ */
+const FINISH_DISABLED_TOOLTIP_COPY = "Complete the video entirely to mark as finished.";
+/** Stable id: exactly one lesson is ever mounted at a time (LessonPlayer is
+ *  keyed by lesson id), so a static id can't collide. */
+const FINISH_DISABLED_TOOLTIP_ID = "lesson-finish-disabled-reason";
 
 /**
  * The ANCHOR ping's retry budget: at most this many requests, never closer
@@ -349,6 +432,20 @@ const ANCHOR_RETRY_GAP_SEC = 2;
 const PING_TIMEOUT_MS = 10_000;
 
 /**
+ * The result of one ping, as the UI needs it.
+ *
+ * `canFinish` is the server's gate verdict echoed back by an ACCEPTED ping, and
+ * `null` whenever there is no verdict to report (the ping failed, or a 2xx body
+ * that would not parse). Callers must distinguish `false` from `null`: "the
+ * server says not yet" and "the server never answered" lead to completely
+ * different copy.
+ */
+interface PingResult {
+  outcome: PingOutcome;
+  canFinish: boolean | null;
+}
+
+/**
  * POST one playhead ping and CLASSIFY the result. Pure transport — it holds no
  * component state, so the caller decides what the outcome means for the UI.
  */
@@ -372,7 +469,18 @@ async function deliverPing(
     clearTimeout(timer);
   }
   if (!res.ok) {
-    if (res.status === 403) return { outcome: "blocked" };
+    if (res.status === 403) {
+      // Separate the read-only PREVIEW wall from every other 403. The wall is
+      // lib/community/mutation-guard.ts, which 403s every non-GET /api/ request
+      // while a View-as / Preview-as-a-role / Student-view cookie is present and
+      // tags the body `code: "read_only_session"`. Reading that code does not
+      // widen the boundary by one byte — the request is still refused, and the
+      // only client that can ever receive the response is the one that sent the
+      // cookie. It just lets the UI stop calling a designed refusal a failure.
+      const body = await res.json().catch(() => undefined);
+      const code = (body as { code?: unknown } | undefined)?.code;
+      return { outcome: code === "read_only_session" ? "preview" : "blocked" };
+    }
     return { outcome: res.status >= 500 ? "transient" : "rejected" };
   }
   // A 2xx whose body will not parse still RECORDED the playhead; only the echoed
@@ -410,6 +518,18 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   // everything is landing (and reset the moment one does).
   const [pingError, setPingError] = useState<PingFailure | null>(null);
   const transientRun = useRef(0);
+  // A manual retry is in flight (its own flag — `finishing` is a different
+  // request and must not disable this button, or vice versa).
+  const [retrying, setRetrying] = useState(false);
+  // A manual retry the server ACCEPTED that still left the gate shut. Held
+  // separately from `pingError` because it is not a failure: the write landed.
+  const [savedStillLocked, setSavedStillLocked] = useState(false);
+  // The playhead of the most recent ping that did NOT land — exactly what the
+  // "Try again" button re-sends. Re-sending the failed request (rather than the
+  // live playhead) is what makes the button honest after `onEnded`: the position
+  // that failed to save IS the end of the video, and it stays that way however
+  // the member pokes at the player afterwards.
+  const pendingPosition = useRef<number | null>(null);
 
   // The playhead at which a ping was last DISPATCHED. See onTimeUpdate: this is
   // a rate limiter, not a record of what the server holds, and it advances on
@@ -426,11 +546,14 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   // a timeupdate below the resume point is a pre-seek artifact; afterwards it is
   // the member deliberately scrubbing, and must not be ignored.
   const resumeSeekIssued = useRef(false);
-  // The Finish affordance sits in a sticky footer INSIDE the lesson card, so on
-  // a long lesson (video + PDF + text can run ~2000px) it stays reachable from
-  // wherever the member actually is — the owner's rule is that a button
-  // *appears* when the video ends, and a control two viewport-heights below the
-  // player does not read as appearing at all.
+  // The Finish affordance sits beside the lesson title, directly under the
+  // video (owner 2026-07-26) — no longer a sticky bottom footer. That trades
+  // away the old "reachable from anywhere on a 2000px lesson" guarantee, but
+  // it is the explicit ask: the control is ALWAYS visible up front (grayed out
+  // until unlocked) rather than appearing/being scrolled-to once the video
+  // ends, so there is no "does it still exist" question to answer by
+  // scrolling in the first place. The false→true focus-shift below still
+  // makes the unlock itself perceptible without hunting for it.
   //
   // There is exactly ONE Finish control. It is never duplicated: a second
   // button near the player plus one at the bottom would be two submit paths
@@ -497,16 +620,23 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   // is exactly how a member ends up staring at "Watch to the end of the video to
   // unlock Finish." on a lesson they just watched end to end.
   const reportProgress = useCallback(
-    async (positionSec: number, opts: { final?: boolean } = {}): Promise<PingOutcome> => {
+    async (positionSec: number, opts: { final?: boolean } = {}): Promise<PingResult> => {
       const { outcome, data } = await deliverPing(lesson.id, positionSec);
 
       if (outcome === "ok") {
-        if (typeof data?.canFinish === "boolean") setCanFinish(data.canFinish);
+        const gate = typeof data?.canFinish === "boolean" ? data.canFinish : null;
+        if (gate !== null) setCanFinish(gate);
         if (typeof data?.finished === "boolean") setFinished(data.finished);
         transientRun.current = 0;
+        pendingPosition.current = null;
         setPingError(null);
-        return outcome;
+        return { outcome, canFinish: gate };
       }
+
+      // Whatever failed, remember WHAT it was trying to say so a retry can say it
+      // again. Set for every failure kind, not just the retryable one — the
+      // button's availability is decided by `isRetryable`, in one place.
+      pendingPosition.current = positionSec;
 
       if (outcome === "transient") {
         transientRun.current += 1;
@@ -518,16 +648,49 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         // quiet would leave the member waiting on an unlock that is never
         // coming.
         if (opts.final || transientRun.current >= 2) setPingError("transient");
-        return outcome;
+        return { outcome, canFinish: null };
       }
 
-      // Blocked or rejected: the server made a DECISION, it did not have an
-      // accident. Say so immediately and stop implying that watching more helps.
+      // Preview, blocked or rejected: the server made a DECISION, it did not have
+      // an accident. Say so immediately and stop implying that watching more helps.
       setPingError(outcome);
-      return outcome;
+      return { outcome, canFinish: null };
     },
     [lesson.id],
   );
+
+  /**
+   * The way out of a failed final ping.
+   *
+   * Re-sends the ping that did not land. This is the ONLY in-page recourse a
+   * member has once `onEnded` has fired: playback is over, so no further
+   * `onTimeUpdate` ping is coming, and the gate cannot move without one. Before
+   * this the member's only options were to reload (which resumes at a stale
+   * position and re-watch from there) or to give up on the lesson.
+   *
+   * Offered ONLY for "transient" (see `isRetryable`). A 403/4xx answers
+   * identically every time, so a button on those states would be a control that
+   * cannot work — the exact defect class this repo fixed in task #47.
+   *
+   * A retry the server ACCEPTS may still leave Finish locked, because
+   * `allowedMaxPosition` will not credit watch time that was never reported. That
+   * is a distinct, honest state (`savedStillLocked`) rather than a silent revert
+   * to the "watch to the end" copy the member has already satisfied.
+   */
+  async function retryPing() {
+    const position = pendingPosition.current;
+    if (position === null || retrying) return;
+    setRetrying(true);
+    setSavedStillLocked(false);
+    try {
+      // `final: true` — a manual retry is the member explicitly asking; a silent
+      // second failure would be worse than the first.
+      const { outcome, canFinish: gate } = await reportProgress(position, { final: true });
+      if (outcome === "ok" && gate === false) setSavedStillLocked(true);
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   async function finish() {
     // Single guarded submit path. `disabled={finishing}` covers the ordinary
@@ -659,7 +822,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                   anchorLastTrySec.current = t;
                   anchorInFlight.current = true;
                   lastSent.current = t;
-                  void reportProgress(t).then((outcome) => {
+                  void reportProgress(t).then(({ outcome }) => {
                     anchorInFlight.current = false;
                     // Latch on success — or on a verdict that retrying cannot
                     // change. A 403 or a 400 will fail identically every time,
@@ -681,6 +844,16 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 // later carries strictly more progress at no extra cost. The
                 // anchor above is the one exception, because it is the only ping
                 // whose TIMING is load-bearing: it starts the server's clock.
+                //
+                // A backwards jump re-arms the interval, for the same reason the
+                // anchor's does: playhead time can move backwards. Without it, a
+                // member who replays a finished lesson (the recourse the footer
+                // offers when a retry banked less than the full video) sends NO
+                // pings at all until the playhead climbs back past the old
+                // dispatch point + 15 — which, on a replay, it never does. The
+                // throttle is still 15 playhead-seconds between dispatches, so
+                // this cannot become a request storm.
+                if (t < lastSent.current) lastSent.current = t;
                 if (t - lastSent.current >= 15) {
                   lastSent.current = t;
                   void reportProgress(t);
@@ -706,14 +879,41 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         </div>
       )}
 
+      {/* Lesson title + the Finish affordance, "up here" beside it (owner
+          2026-07-26) rather than in a footer below everything. `min-w-0` on
+          the title is load-bearing at 390px: without it a long title cannot
+          shrink to make room for the button beside it and the row overflows
+          — the same class of fix as the aside's `min-w-0` above. Mutually
+          exclusive with the Finish control: a finished lesson shows the
+          Completed pill and nothing else here. */}
       <div className="flex items-start justify-between gap-3">
-        <h2 className="text-xl font-semibold text-themed">{lesson.title}</h2>
-        {finished && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-500">
-            <CheckCircle2 className="h-4 w-4" /> Completed
-          </span>
+        <h2 className="min-w-0 flex-1 text-xl font-semibold text-themed">{lesson.title}</h2>
+        {finished ? (
+          <LessonCompletedPill />
+        ) : (
+          <LessonFinishButton
+            canFinish={canFinish}
+            finishing={finishing}
+            onFinish={() => void finish()}
+            finishRef={finishRef}
+          />
         )}
       </div>
+
+      {/* The gate reason / write-failure recovery copy moves up alongside the
+          button (see the finishRef comment above for why) rather than staying
+          behind at the old sticky-footer spot. */}
+      {!finished && (
+        <LessonFinishStatus
+          canFinish={canFinish}
+          finishError={finishError}
+          pingError={pingError}
+          savedStillLocked={savedStillLocked}
+          retrying={retrying}
+          canRetry={pendingPosition.current !== null}
+          onRetry={() => void retryPing()}
+        />
+      )}
 
       {lesson.description && (
         <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-themed-muted">
@@ -808,57 +1008,201 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         </div>
       )}
 
-      {/* Finish — ABSENT until canFinish is true (D2: gated on the video
-          reaching its end whenever the lesson has one at all; a PDF/text-only
-          lesson is finishable immediately). Reads the server's canFinish;
-          never reimplements the gate client-side.
+    </div>
+  );
+}
 
-          Sticky so the unlock is perceptible from where the member is standing
-          when the video ends, rather than ~2000px below it. `aria-live` makes
-          the same transition perceptible to a screen reader, and the button is
-          focused on the false→true edge (see the effect above). */}
-      {!finished && (
-        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 mt-5 rounded-none border-x-0 border-b-0 border-t border-themed surface-card px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6">
-          <div role="status" aria-live="polite">
-            {canFinish ? (
+/** The "Completed" pill shown in the title row once a lesson is finished — in
+ *  place of the Finish control, never alongside it. Exported so the visual
+ *  harness renders the same markup rather than a copy that can drift. */
+export function LessonCompletedPill() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-500">
+      <CheckCircle2 className="h-4 w-4" /> Completed
+    </span>
+  );
+}
+
+/**
+ * The Finish control itself — beside the lesson title (owner 2026-07-26), not
+ * a sticky bottom footer. ALWAYS rendered while the lesson isn't finished:
+ * grayed out and non-actionable while `canFinish` is false, active once it
+ * flips true. Never simply absent — that was the old behaviour this replaces.
+ *
+ * THE DISABLED-BUTTON TRAP: a native `disabled` attribute stops a `<button>`
+ * from firing mouse events in most browsers — no `hover`, no `mouseenter` —
+ * and a `title` on it is not reliably shown either. Hanging a tooltip off a
+ * natively-disabled button ships a tooltip that silently never appears. So
+ * the "locked" state uses `aria-disabled` instead (communicates
+ * non-operability to assistive tech without touching real interactivity) plus
+ * a GUARDED no-op `onClick`, and the tooltip is an ordinary DOM node revealed
+ * by CSS on `:hover`/`:focus-within` of a wrapping element — not the native
+ * `title` attribute, which Playwright cannot reliably prove rendered (it's
+ * drawn outside the page's own render tree). The button stays in the natural
+ * tab order on purpose (no `tabIndex={-1}`) so a keyboard user reaches it,
+ * hears/sees it announced as unavailable, and can still reveal the reason via
+ * focus — removing it from the tab order would un-announce it, which the caller
+ * must not do.
+ *
+ * TOUCH: there is no hover on touch, so the tooltip alone is not an answer at
+ * 390px. `LessonFinishStatus`, rendered directly beneath this button, carries
+ * the same reason as an always-visible, non-hover paragraph — see there.
+ *
+ * `finishing` (mid-submit) still uses the native `disabled` attribute: no
+ * tooltip is needed for that transient state (a spinner communicates it),
+ * so none of the hover-blocking trap above applies to it.
+ */
+export function LessonFinishButton({
+  canFinish,
+  finishing,
+  onFinish,
+  finishRef,
+}: {
+  canFinish: boolean;
+  finishing: boolean;
+  onFinish: () => void;
+  finishRef?: Ref<HTMLButtonElement>;
+}) {
+  const locked = !canFinish;
+
+  return (
+    <span className="group/finish relative inline-block shrink-0">
+      <button
+        ref={finishRef}
+        type="button"
+        aria-disabled={locked || undefined}
+        aria-describedby={locked ? FINISH_DISABLED_TOOLTIP_ID : undefined}
+        disabled={finishing}
+        onClick={() => {
+          // Guarded no-op rather than native `disabled` — see the component
+          // doc comment. `finishing` is still checked here too, belt and
+          // suspenders with the native `disabled` above.
+          if (locked || finishing) return;
+          onFinish();
+        }}
+        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+          locked
+            ? "cursor-not-allowed surface-secondary text-themed-dim"
+            : "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
+        }`}
+      >
+        {finishing ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <CheckCircle2 className="h-4 w-4" />
+        )}
+        {finishing ? "Finishing…" : "Finish"}
+      </button>
+      {locked && (
+        <span
+          id={FINISH_DISABLED_TOOLTIP_ID}
+          role="tooltip"
+          className="pointer-events-none absolute right-0 top-full z-20 mt-2 w-52 rounded-md border border-themed surface-card px-2.5 py-1.5 text-xs text-themed opacity-0 shadow-md transition-opacity duration-150 group-hover/finish:opacity-100 group-focus-within/finish:opacity-100"
+        >
+          {FINISH_DISABLED_TOOLTIP_COPY}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The gate-reason / write-failure recovery copy that used to share a sticky
+ * footer with the Finish button. Moved up to sit directly beneath the title
+ * row alongside `LessonFinishButton` (owner 2026-07-26) rather than staying
+ * behind at the bottom of a lesson that can run ~2000px (video + PDF + text):
+ * the retry affordance and the "why is it locked" reason are exactly as much
+ * a function of the button's actionability as the button itself, so leaving
+ * them at the old spot would have split one control across a scroll a member
+ * should not have to make.
+ *
+ * `role="status" aria-live="polite"` is preserved so a state change (e.g. a
+ * dropped ping) is still announced to a screen reader without requiring focus
+ * to be on this element.
+ *
+ * Exported and fully props-driven so the visual harness
+ * (app/review/harness/lesson-finish-footer) renders the REAL component in every
+ * state rather than a copy that silently drifts from it — see e2e/visual/README.
+ */
+export function LessonFinishStatus({
+  canFinish,
+  finishError,
+  pingError,
+  savedStillLocked,
+  retrying,
+  canRetry,
+  onRetry,
+}: {
+  canFinish: boolean;
+  finishError: string | null;
+  pingError: PingFailure | null;
+  savedStillLocked: boolean;
+  retrying: boolean;
+  /** Is there a failed ping to re-send at all? False before anything has failed. */
+  canRetry: boolean;
+  onRetry: () => void;
+}) {
+  // The retry affordance appears ONLY where it can actually work: there has to be
+  // a re-sendable failed ping, and the failure has to be the kind a second
+  // attempt can resolve. A 403 or a 400 answers identically every time, so a
+  // button there would be theatre. `savedStillLocked` gets no button either — the
+  // ping it would re-send has already been accepted, and the thing that is
+  // missing is watch time, which only playback can supply. The copy says exactly
+  // that instead.
+  const showRetry = canRetry && pingError !== null && isRetryable(pingError);
+  // Nothing to show (unlocked, no error) collapses the spacing to zero — but
+  // the `role="status"` div below stays mounted regardless (see doc comment):
+  // only its CONTENT is conditional, never its presence, so an aria-live
+  // region that already exists in the DOM is what changes, which is what
+  // makes screen readers reliably announce the change at all.
+  const hasContent = Boolean(pingError || savedStillLocked || !canFinish || finishError);
+
+  return (
+    <div className={hasContent ? "mt-2" : undefined}>
+      <div role="status" aria-live="polite">
+        {pingError || savedStillLocked ? (
+          // The gate copy is FALSE in both of these: `canFinish` only ever changes
+          // in a ping response, so no amount of further watching unlocks anything
+          // until one lands — and once one HAS landed and still said no, the
+          // member has already done the watching the gate copy asks for. Say what
+          // is actually wrong instead, and offer the way out when there is one.
+          //
+          // Below `sm` the button drops UNDER the copy instead of squeezing it:
+          // at 390px a side-by-side layout leaves the message ~200px wide and
+          // four lines tall, which is the state a member reads when they are
+          // already frustrated.
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+            <p className={`min-w-0 text-xs sm:flex-1 ${pingToneClass(pingError)}`}>
+              {pingError ? PING_ERROR_COPY[pingError] : RETRY_SAVED_STILL_LOCKED_COPY}
+            </p>
+            {showRetry && (
               <button
-                ref={finishRef}
-                onClick={() => void finish()}
-                disabled={finishing}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
+                onClick={onRetry}
+                disabled={retrying}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed hover:surface-secondary disabled:opacity-60"
               >
-                {finishing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4" />
-                )}
-                {finishing ? "Finishing…" : "Finish"}
+                {retrying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {retrying ? "Saving…" : "Try again"}
               </button>
-            ) : pingError ? (
-              // The gate copy is FALSE while pings are failing: `canFinish` only
-              // ever changes in a ping response, so no amount of further
-              // watching can unlock anything until one lands. Say what is
-              // actually wrong instead.
-              //
-              // amber-700 rather than the more obvious amber-600: this is 12px
-              // text, and amber-600 on the light card lands at ~3.2:1, under the
-              // 4.5:1 WCAG AA floor for body text. amber-700 is ~5:1. Dark mode
-              // keeps amber-400 (~11:1 on the dark card).
-              <p className="text-xs text-amber-700 dark:text-amber-400">
-                {PING_ERROR_COPY[pingError]}
-              </p>
-            ) : (
-              <p className="text-xs text-themed-muted">
-                Watch to the end of the video to unlock Finish.
-              </p>
             )}
           </div>
-          {finishError && (
-            <p role="alert" className="mt-2 text-xs text-red-500">
-              {finishError}
+        ) : (
+          !canFinish && (
+            // The TOUCH- and screen-reader-reachable equivalent of the hover
+            // tooltip on the disabled Finish button above: always visible, no
+            // interaction required. Wording differs slightly from the tooltip
+            // on purpose (this one names the unlock action explicitly) but
+            // means the same thing.
+            <p className="text-xs text-themed-muted">
+              Watch to the end of the video to unlock Finish.
             </p>
-          )}
-        </div>
+          )
+        )}
+      </div>
+      {finishError && (
+        <p role="alert" className="mt-2 text-xs text-red-500">
+          {finishError}
+        </p>
       )}
     </div>
   );

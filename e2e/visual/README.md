@@ -58,7 +58,8 @@ production credentials.
 ## Running it
 
 ```bash
-npx tsx e2e/visual/capture.ts
+npx tsx e2e/visual/capture.ts             # every surface
+npx tsx e2e/visual/capture.ts alert-groups  # just one (or several) by slug
 ```
 
 This starts its own `next dev` on port 4173 (won't collide with a dev server
@@ -70,7 +71,12 @@ images) for every `(surface, viewport, theme)` combination:
 
 - Surfaces: `popular-creator-panel`, `pay-flat-rate`, `inspiration-picker-tabs`
   (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case),
-  `inline-video-player` (preparing / failed / unsupported shells).
+  `inline-video-player` (preparing / failed / unsupported shells), the anonymous
+  review page in six states (`review-pending`, `review-already-published`,
+  `review-approved`, `review-changes-requested`, `review-revoked`,
+  `review-expired`, plus `review-after-deny` which drives the REAL Deny button),
+  the share affordance (`review-link-share`, `-hover`, `-copied`), and
+  `alert-groups` (grouped admin alert feed: collapsed, drilled-in, empty).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).
@@ -90,6 +96,13 @@ judge (spacing, contrast, truncation, wrapping, dark/light parity).
    any existing harness page.
 4. Add it to the `SURFACES` array in `e2e/visual/capture.ts` and to the index
    at `app/review/harness/page.tsx`.
+
+A surface may also declare `action` (a Playwright callback driven before the
+screenshot) and `viewports` (skip viewports where the state cannot exist). Use
+`action` for states that only exist as a RESULT of interaction — a hover-revealed
+control, a "Copied" confirmation, the screen after Approve/Deny. Driving the real
+control proves the interaction produces the state; hand-feeding a different
+fixture only proves the fixture renders.
 
 ## What this is NOT
 

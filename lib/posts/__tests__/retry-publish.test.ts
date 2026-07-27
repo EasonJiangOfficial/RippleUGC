@@ -75,6 +75,14 @@ const store = vi.hoisted(() => ({
   post: null as any,
   account: null as any,
   postLogs: [] as Array<{ level: string; message: string }>,
+  // Seeded PRIOR ERROR PostLog messages (most-recent-first) for the
+  // needsReauthAt terminal precheck's classification lookup — separate from
+  // postLogs above (which records what THIS call writes).
+  priorErrorLogs: [] as Array<{ message: string }>,
+  // Every connectedAccount.updateMany call this test run made, for spy-style
+  // assertions on the stamp/clear call shape (e.g. "clearNeedsReauth was
+  // called on success" even when it's a behavioral no-op).
+  connectedAccountUpdateManyCalls: [] as Array<{ where: any; data: any }>,
   // Ordered log of the claim transaction's lock/write operations, used to pin
   // the parent → target lock-acquisition order (deadlock-cycle fix). Each label
   // is pushed by the corresponding prisma mock method below.
@@ -150,6 +158,25 @@ vi.mock("@/lib/prisma", () => {
         store.txCalls.push("connectedAccount.update");
         return store.account;
       },
+      // Backs stampNeedsReauthIfHardFailure / clearNeedsReauth (lib/posts/
+      // needs-reauth.ts), run for real against this mock (not stubbed away)
+      // so the stamp/clear/precheck tests below exercise the actual
+      // classification + first-detection-wins + no-op-when-already-clear
+      // logic, not just a spy assertion. Distinguishes stamp vs clear by
+      // `data.needsReauthAt` (a Date for stamp, null for clear) — the two
+      // functions never write any other shape.
+      updateMany: async ({ where, data }: any) => {
+        store.connectedAccountUpdateManyCalls.push({ where, data });
+        if (where.id !== store.account.id) return { count: 0 };
+        if (data.needsReauthAt === null) {
+          if (store.account.needsReauthAt == null) return { count: 0 };
+          store.account.needsReauthAt = null;
+          return { count: 1 };
+        }
+        if (store.account.needsReauthAt != null) return { count: 0 };
+        store.account.needsReauthAt = data.needsReauthAt;
+        return { count: 1 };
+      },
     },
     postLog: {
       create: async ({ data }: any) => {
@@ -159,6 +186,10 @@ vi.mock("@/lib/prisma", () => {
       // The exhaustion give-up handler probes for an existing WARN line to
       // dedupe per episode; no prior line in these single-shot tests → write.
       findFirst: async () => null,
+      // Backs the needsReauthAt terminal precheck's best-effort classification
+      // lookup (most recent ERROR PostLogs for this post). Tests seed
+      // store.priorErrorLogs pre-ordered (most-recent-first).
+      findMany: async () => store.priorErrorLogs,
     },
     user: { findUnique: async () => ({ adminRole: null }) },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
@@ -199,6 +230,8 @@ function makeTarget(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   store.postLogs = [];
+  store.priorErrorLogs = [];
+  store.connectedAccountUpdateManyCalls = [];
   store.txCalls = [];
   store.forceClaimLost = false;
   mockScheduleTransientRetry.mockResolvedValue({
@@ -215,6 +248,7 @@ beforeEach(() => {
     username: "alice",
     provider: "POST_FOR_ME",
     disconnectedAt: null,
+    needsReauthAt: null,
   };
   store.post = {
     id: "sp_1",
@@ -516,5 +550,146 @@ describe("retryPublishTarget — transient (5xx/network) auto-retry", () => {
     expect(r).toMatchObject({ ok: false, status: 409 });
     expect(store.target.status).toBe("PUBLISHING");
     expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * needsReauthAt stamp / clear / terminal-precheck (health-sweep #40 follow-
+ * up). This was the ONE failure-recording path (of five in the codebase)
+ * that never stamped needsReauthAt — a manual "Post again" / email retry-
+ * link click against a hard-broken account produced a real, wasted provider
+ * call every time. stampNeedsReauthIfHardFailure / clearNeedsReauth run for
+ * REAL here (against the mocked prisma above), not as spies, so these tests
+ * exercise the actual classification + first-detection-wins logic, not just
+ * "was the function called".
+ */
+describe("retryPublishTarget — needsReauthAt stamp on hard-credential failure", () => {
+  const HARD_FAMILIES: Array<[string, string]> = [
+    [
+      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+    ],
+    [
+      "TikTok dead refresh token (verbatim production string)",
+      "Refresh token is invalid or expired.",
+    ],
+    [
+      "Meta session invalidated",
+      "Error validating access token: The session has been invalidated",
+    ],
+  ];
+
+  it.each(HARD_FAMILIES)(
+    "stamps needsReauthAt when the retry itself fails with a hard-credential shape: %s",
+    async (_label, providerMessage) => {
+      store.target = makeTarget({ providerPostId: null });
+      mockPublishForAccount.mockRejectedValue(new Error(providerMessage));
+
+      const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+      expect(r).toMatchObject({ ok: false, status: 500 });
+      expect(store.target.status).toBe("FAILED");
+      expect(store.account.needsReauthAt).toBeInstanceOf(Date);
+    },
+  );
+
+  it("does NOT stamp needsReauthAt for the TikTok active-creator cap — still auto-retries via the cap branch", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(
+      new Error("reached_active_user_cap: too many posts in 24h"),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "TIKTOK_RATE_CAP",
+    });
+    // Re-armed FAILED so a later retry (after the cap window resets) can
+    // succeed — unchanged cap behavior (requirement: don't touch this).
+    expect(store.target.status).toBe("FAILED");
+    expect(store.account.needsReauthAt).toBeNull();
+  });
+
+  it("does NOT stamp needsReauthAt for a transient 5xx — still schedules the bounded auto-retry", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(axiosError(502));
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 500 });
+    expect(store.account.needsReauthAt).toBeNull();
+    expect(mockScheduleTransientRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls clearNeedsReauth on a successful retry (safe no-op when the account was already healthy)", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "tt_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
+    const clearCall = store.connectedAccountUpdateManyCalls.find(
+      (c) => c.data.needsReauthAt === null,
+    );
+    expect(clearCall).toBeDefined();
+    expect(clearCall?.where).toMatchObject({
+      id: "acc_1",
+      needsReauthAt: { not: null },
+    });
+  });
+});
+
+describe("retryPublishTarget — terminal precheck when needsReauthAt is already set", () => {
+  it("refuses fast (400) without calling the provider, and names the specific failure class", async () => {
+    store.account.needsReauthAt = new Date("2026-07-01T00:00:00.000Z");
+    store.priorErrorLogs = [
+      { message: "Refresh token is invalid or expired." },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    if (!r.ok) expect(r.error).toMatch(/^Reconnect TikTok/);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    // Never claimed FAILED→PUBLISHING — the precheck returns before the
+    // atomic claim transaction runs at all.
+    expect(store.target.status).toBe("FAILED");
+    expect(store.txCalls).not.toContain("tx:begin");
+  });
+
+  it("falls back to a generic-but-actionable message when no classifiable prior ERROR log exists", async () => {
+    store.account.needsReauthAt = new Date("2026-07-01T00:00:00.000Z");
+    store.priorErrorLogs = [];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    if (!r.ok) expect(r.error).toMatch(/^Reconnect TikTok/);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+
+  it("does NOT block a user who has since reconnected (needsReauthAt cleared before this call)", async () => {
+    // Simulates clearNeedsReauth having already run from a completely
+    // different code path (e.g. the OAuth reconnect callback) before this
+    // retry — retryPublishTarget reads `account` fresh on every call, so it
+    // sees needsReauthAt already null here and is never blocked.
+    store.account.needsReauthAt = null;
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "tt_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
   });
 });

@@ -40,6 +40,7 @@ import {
 } from "@/lib/inspiration/thumbnail-mirror";
 import { fastFields } from "@/lib/inspiration/fast-fields";
 import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
+import { warmMirrorPastedReference } from "@/lib/inspiration/warm-mirror";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -258,7 +259,16 @@ export async function resolvePublicCreatorVideoFromUrl(
       likeCount: metadata.likeCount,
       commentCount: metadata.commentCount,
     },
-    select: { id: true, enrichedAt: true, unEnrichable: true },
+    select: {
+      id: true,
+      enrichedAt: true,
+      unEnrichable: true,
+      postUrl: true,
+      mediaUrl: true,
+      mirroredVideoKey: true,
+      videoMirrorAttemptedAt: true,
+      videoMirrorWarmAttemptedAt: true,
+    },
   });
 
   // ── Phase 2: automatic background enrichment ("from any source") ──────────
@@ -271,13 +281,23 @@ export async function resolvePublicCreatorVideoFromUrl(
   // pasted video could never be transcribed, embedded, or vector-indexed, ever
   // (1,231 such rows in production at the time of writing, 686 of which
   // already have a usable mediaUrl). The `videoIds` job branch bypasses that
-  // scope filter, which makes this enqueue the row's ONLY path to enrichment.
+  // scope filter, which makes this enqueue ONE path to enrichment for this row
+  // — but, on its own, a ONE-SHOT path: nothing before FINDING 1's fix below
+  // could ever re-reach this row a second time (a re-paste short-circuits on
+  // findExistingReference above, before this code even runs again).
   //
   // Best-effort and non-blocking by construction: `enqueueAutoEnrich` never
   // throws and never waits longer than AUTO_ENRICH_ENQUEUE_TIMEOUT_MS, because
-  // a Redis hiccup must not fail — or stall — a user's paste. Losing it costs
-  // latency only; the row stays `enrichedAt = null` for the next producer run
-  // or `scripts/backfill-auto-enrich.ts`.
+  // a Redis hiccup must not fail — or stall — a user's paste. Losing THIS
+  // enqueue costs latency only, not correctness: the row stays
+  // `enrichedAt = null`, and — FINDING 1 fix, post-#1103 repair — is
+  // re-discovered and re-enqueued by the low-frequency repeatable stray sweep
+  // (`lib/inspiration/auto-enrich-sweep.ts`, registered as
+  // `STRAY_SWEEP_JOB_NAME` in worker/popular-creator-enrich.ts), which is the
+  // thing that actually makes this safety net real. (The recurring 15-minute
+  // poll and `scripts/backfill-auto-enrich.ts` do NOT cover this population —
+  // the former by design, per its creator-scope comment; the latter because
+  // it is a human-run CLI script wired into no worker, cron, or queue.)
   await enqueueAutoEnrich({
     jobName: "reference-enrich",
     logPrefix: "[reference-from-url]",
@@ -290,6 +310,23 @@ export async function resolvePublicCreatorVideoFromUrl(
     // `enrichedAt IS NULL AND unEnrichable = false` and no-ops authoritatively.
     alreadyResolved: Boolean(video.enrichedAt) || Boolean(video.unEnrichable),
   });
+
+  // Start the mirror at PASTE time rather than at PLAY time. This is the
+  // highest-intent surface in the product — someone pasting a reference link
+  // is usually watching it within seconds — so it buys most or all of the
+  // ~10 s first-play resolve as head start.
+  //
+  // Deliberately on the LIVE queue at the INTERACTIVE tier, NOT the warm one:
+  // pacing a video a user is actively waiting for behind the warm limiter, and
+  // billing it to a tier that cuts off at 45% of the day, would be exactly
+  // backwards. See warmMirrorPastedReference's doc.
+  //
+  // Never throws (enqueueVideoMirror races a 1s timeout and swallows errors),
+  // and nothing below depends on it.
+  await warmMirrorPastedReference(
+    { ...video, platform: prismaPlatform },
+    "PUBLIC_CREATOR_VIDEO",
+  );
 
   return {
     type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,

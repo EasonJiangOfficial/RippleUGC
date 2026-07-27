@@ -24,7 +24,48 @@
  *     noise — surfaces as an async CLIENT_UNHANDLED_REJECTION from the landing
  *     route's react-three-fiber Brain3D. The page keeps working (the brain just
  *     doesn't paint), so there is nothing to fix in our code.
+ *
+ * The last group is HOST-INJECTED script noise — see INJECTED_HOST_SCRIPT_NOISE
+ * below for why those two entries are not our bugs to fix.
  */
+/**
+ * Errors thrown by scripts the HOST BROWSER / native wrapper injects into our
+ * document. They are attributed to our origin (the injected script has no file
+ * of its own, so the engine reports the document URL) but not a single byte of
+ * them is ours, so there is nothing in this repo to fix — the same category as
+ * the `*-extension://` entries above, just injected by the page host instead of
+ * an extension.
+ *
+ * Both entries were verified against production `SystemAlert` rows before being
+ * added, and `grep` over the whole repo finds neither identifier in any source
+ * file, build config, or bundled dependency:
+ *
+ *   - `window.webkit.messagehandlers` — an iOS/WKWebView native bridge. The
+ *     recorded stack is
+ *     `sendDataToNative@https://www.rippleugc.com/:1:1142` →
+ *     `sendPageHideMessage@…/:1:3712`: three frames inside the HTML DOCUMENT
+ *     (our own chunks all live under `/_next/static/chunks/…`). An in-app
+ *     browser injects a `pagehide` bridge and it throws when `window.webkit`
+ *     is absent. 7 occurrences on route "/".
+ *   - `can't find variable: emptyranges` — WebKit's own built-in
+ *     `modern-media-controls` script, whose stack is the frame triple
+ *     `played@ / syncControl@ / handleEvent@` with NO URL at all (engine
+ *     internals). Fires while a Safari user scrubs a <video>; playback is
+ *     unaffected. 12 occurrences across "/posts/create" and "/campaigns/:id".
+ *
+ * These are matched narrowly on the exact injected identifier, not on a generic
+ * substring like "webkit", so a real bug of ours that merely mentions the word
+ * still reports.
+ */
+export const INJECTED_HOST_SCRIPT_NOISE: readonly string[] = [
+  "window.webkit.messagehandlers",
+  // The injected bridge's own function name — matched against the STACK, so the
+  // Chromium phrasing of the same throw ("Cannot read properties of undefined
+  // (reading 'messageHandlers')") is caught too.
+  "sendpagehidemessage",
+  "can't find variable: emptyranges",
+];
+
 export const CLIENT_NOISE_SUBSTRINGS: readonly string[] = [
   "resizeobserver loop",
   "error creating webgl context",
@@ -42,6 +83,7 @@ export const CLIENT_NOISE_SUBSTRINGS: readonly string[] = [
   "load failed",
   "networkerror when attempting to fetch resource",
   "non-error promise rejection captured",
+  ...INJECTED_HOST_SCRIPT_NOISE,
 ];
 
 /** True when the (name, message, stack) triple is benign browser/extension noise. */
