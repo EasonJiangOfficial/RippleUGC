@@ -979,7 +979,19 @@ export function AccountsContent() {
                     {account.tokenExpired && (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
-                        Token Expired
+                        {/* POST_FOR_ME accounts: PFM auto-refreshes the
+                            underlying OAuth token transparently, so this flag
+                            (needsReauthAt, health-sweep #40) is NEVER an
+                            actual token expiry — it's a dead refresh token,
+                            revoked permission, or invalidated session. "Token
+                            Expired" was misleading (and gave the creator no
+                            explanation of what to do); name the actual state
+                            instead. Direct-provider accounts still show the
+                            literal, accurate "Token Expired" for a real
+                            tokenExpiresAt-based expiry. */}
+                        {account.provider === "POST_FOR_ME"
+                          ? "Needs Reconnect"
+                          : "Token Expired"}
                       </Badge>
                     )}
                     {!account.tokenExpired &&
