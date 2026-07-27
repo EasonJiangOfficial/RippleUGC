@@ -5,39 +5,38 @@
  * Popular Creators page depends on:
  *
  *   - `maxVideoViews` ← live MAX(PublicCreatorVideo.viewCount)
- *   - `isPopular`     ← deriveAutoIsPopular(source, override flags, views)
+ *   - `isPopular`     ← deriveAutoIsPopular(source, override flags)
  *
- * ─── Why this exists (two independent bugs, one fix) ────────────────────────
+ * ─── Why this exists ────────────────────────────────────────────────────────
  *
- * BUG 1 — external creators never auto-promoted. `deriveAutoIsPopular` used
- * to bail for every `source !== "PLATFORM"` row, so the entire admin-curated
- * "External creators" corpus was exempt from the >=10k view bar. The owner
- * hit this directly: an external creator with a 42,195-view video was absent
- * from Popular Creators. That bail is now gone — but fixing the derivation
- * alone is NOT enough to actually promote anyone, which is the whole reason
- * this module exists. The derivation only ever runs as a side effect of a
- * SCRAPE, and the daily-sync target set
- * (POPULAR_OR_LINKED_SELECTION_WHERE) is `isPopular OR campaign-linked OR
- * PLATFORM+autoActive` — an already-not-popular, not-campaign-linked ADMIN
- * row matches none of those arms. Such a creator is only ever touched by the
- * hourly STRAY_ROTATION_WHERE rotation in worker/refresh-orchestrator-tick.ts,
- * which is capped (SiteSettings.inspirationMaxScrapePerRun) and walks the
- * whole stray pool oldest-first, so promotion would trickle in over days and
- * would burn a paid RapidAPI scrape per creator to discover a fact already
- * sitting in our own database.
- *
- * BUG 2 — `maxVideoViews` drifts stale. worker/popular-creator-metric-refresh.ts
+ * `maxVideoViews` drifts stale. worker/popular-creator-metric-refresh.ts
  * re-polls per-video view counts on its own 1,000-calls/day budget and writes
  * `PublicCreatorVideo.viewCount` WITHOUT recomputing the denormalized parent
  * column. A 2026-07-26 production probe found 58 of 309 creators-with-videos
  * disagreeing with a live MAX(viewCount) — every single one UNDERSTATED (view
  * counts only climb), and 34 of them stored under the 10k bar while their live
- * max was already over it. That drift corrupts BOTH the "most viral" sort on
- * listPopularCreators AND the promotion decision itself.
+ * max was already over it. That drift corrupts the "most viral" sort on
+ * listPopularCreators AND — since 2026-07-26 — the REVIEW QUEUE, whose
+ * predicate is `maxVideoViews >= POPULAR_VIEW_THRESHOLD`: an understated
+ * column means a creator the owner should be asked about never surfaces.
  *
- * Both are the same shape of problem — a derived column that only refreshes
- * when something expensive happens — so both get the same fix: a cheap,
- * idempotent, whole-corpus sweep that reads what we already know.
+ * The fix is a cheap, idempotent, whole-corpus sweep that reads what we
+ * already know, rather than paying for a scrape to rediscover it.
+ *
+ * ─── What this pass no longer does ─────────────────────────────────────────
+ *
+ * It used to PROMOTE. Until 2026-07-26 `deriveAutoIsPopular` returned true for
+ * any row over the 10k view bar, and this sweep was the mechanism that
+ * actually applied that to the whole corpus. The owner reversed the ruling
+ * ("dont auto put creators with over 10k views per vid as a popular creator,
+ * notify me in admin page and I manually get to reject or approve them"), so
+ * the derivation now reads `promotedByAdmin` and nothing else. This pass
+ * therefore promotes nobody — but it is MORE load-bearing than before, not
+ * less: it is what keeps the review queue's input column honest, and it is
+ * what enforces a demotion/removal across the corpus without a scrape.
+ *
+ * The `promoted` / `demoted` counters below still exist and still mean
+ * "isPopular flipped", they just can no longer flip on view count alone.
  *
  * ─── Cost ──────────────────────────────────────────────────────────────────
  *
@@ -127,10 +126,9 @@ export async function reconcileAutoPopularity(): Promise<AutoPopularityReconcile
     const popularChanged = isPopular !== c.isPopular;
     if (!viewsChanged && !popularChanged) continue;
 
-    // Write ONLY the two derived columns. Notably NOT popularNicheId: an
-    // auto-promoted creator gets no niche, exactly like today's PLATFORM
-    // auto-promotion path, so it surfaces under the "All" niche filter and
-    // under a specific niche only if an admin had already assigned one.
+    // Write ONLY the two derived columns. Notably NOT popularNicheId or
+    // popularCampaignId: those are curation state an admin owns, and a
+    // whole-corpus sweep must never clear or invent them.
     await prisma.publicCreator.update({
       where: { id: c.id },
       data: { maxVideoViews, isPopular },
