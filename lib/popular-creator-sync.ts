@@ -75,6 +75,7 @@ import {
   deriveAutoIsPopular,
   type AutoPopularityInputs,
 } from "@/lib/inspiration/popular-view-threshold";
+import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
 
 /**
  * SHARED eligibility predicate — the single source of truth for "is this
@@ -488,6 +489,9 @@ export async function syncCreator(
       id: true,
       platform: true,
       username: true,
+      // Read so the feed scrape can FILL it when it is still null — never to
+      // overwrite it. See feedDisplayNameFill for the precedence rules.
+      displayName: true,
       isPopular: true,
       lastScrapedAt: true,
       // Auto-sourcing provenance — see AUTO_SOURCED_ACTIVE_WHERE (the third
@@ -697,6 +701,13 @@ export async function syncCreator(
         scrapeError: null,
         maxVideoViews,
         isPopular,
+        // Derived from `scraped`, NOT `candidates`: the cursor filter above
+        // can empty `candidates` while the scrape still returned real posts
+        // (every one of them older than the overlap window). Those posts
+        // carry the author's name just the same, and this is the one code
+        // path where a creator with no NEW content would otherwise never
+        // pick one up.
+        ...feedDisplayNameFill(creator.displayName, scraped),
       },
     });
     // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
@@ -826,6 +837,11 @@ export async function syncCreator(
       scrapeError: null,
       maxVideoViews,
       isPopular,
+      // FILL-IF-NULL only — a name already on the row came from a better
+      // source (admin edit, or the provider's own profile endpoint) and is
+      // never overwritten by a feed scrape. See
+      // lib/inspiration/creator-display-name.ts for the precedence order.
+      ...feedDisplayNameFill(creator.displayName, scraped),
     },
   });
 

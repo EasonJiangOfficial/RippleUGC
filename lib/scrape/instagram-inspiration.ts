@@ -29,6 +29,7 @@ import {
   shouldStopAtPost,
   type IncrementalSyncOptions,
 } from "./incremental-sync";
+import { extractProviderDisplayName } from "@/lib/inspiration/creator-display-name";
 import {
   fetchLooter2Post,
   fetchLooter2Reels,
@@ -78,6 +79,26 @@ export interface InspirationVideoData {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
+  /**
+   * The video author's human-readable name, when the FEED payload carried
+   * one — IG `user.full_name` / `owner.full_name`, TikTok `author.nickname`.
+   * Already run through `extractProviderDisplayName`
+   * (lib/inspiration/creator-display-name.ts), so it is either a real name or
+   * `null`; never a handle echo, never whitespace.
+   *
+   * Added 2026-07-27 to close PR #1119's explicitly-deferred follow-up: the
+   * daily feed sync could not fill `PublicCreator.displayName` because THIS
+   * type carried no author name, so the string already sitting in the payload
+   * we parse on every tick was discarded. `lib/popular-creator-sync.ts` and
+   * `lib/scrape/refresh-public-creator.ts` now apply it fill-if-null via
+   * `feedDisplayNameFill`. Zero extra API calls — same billed request.
+   *
+   * OPTIONAL and nullable on purpose: not every payload shape carries an
+   * author object, and a missing name must never blank a name we already
+   * hold. Producers that have no author source at all (the PFM-preferred
+   * refresh path, oEmbed fallbacks) simply leave it undefined.
+   */
+  authorDisplayName?: string | null;
 }
 
 /**
@@ -507,6 +528,11 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     videos.push({
       platformVideoId,
       caption: rawCaption,
+      // The author's real name, when this item's payload carried a user
+      // object — free (no extra request), and the ONLY displayName source
+      // the daily sync has for a creator whose weekly profile-endpoint
+      // cadence has not come round. See extractFeedAuthorDisplayName.
+      authorDisplayName: extractFeedAuthorDisplayName(media, cleanUsername),
       thumbnailUrl:
         media.image_versions2?.candidates?.[0]?.url ??
         media.thumbnail_url ??
@@ -560,6 +586,49 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   }
   console.log(`[IG Inspiration] ${videos.length} videos (of ${rawPosts.length} posts) for @${cleanUsername}`);
   return { videos, cutoffApplied: cutoffSkipCount > 0 };
+}
+
+/**
+ * Extract the author's human-readable name from ONE looter2 FEED item, or
+ * `null` when the payload carries none.
+ *
+ * Reads `owner` and `user`, in that order, because IG ships the same user
+ * object under two different keys depending on which shape the endpoint
+ * returned — `owner` on the GraphQL media node (VERIFIED live 2026-07-26 by
+ * PR #1124's `/post` probe, see {@link extractLooter2Owner}), `user` on the
+ * V1 item shape `/user-feeds` returns (the same `{ pk, username, full_name,
+ * profile_pic_url }` user object `lib/scrape/looter2.ts`'s `searchUsers`
+ * parses from its own live-verified FLAT response). The field NAME inside
+ * that object — `full_name` — is identical in both and is confirmed by both
+ * call sites.
+ *
+ * HONEST LIMIT: whether a `/user-feeds` ITEM embeds its user object at all
+ * was not re-probed for this change — doing so costs a billed RapidAPI call
+ * and this task was read-only against production. The failure mode if it
+ * does not is precisely nothing: no `owner`/`user` key means `null` means no
+ * `displayName` write, exactly the status quo. Nothing regresses on a miss;
+ * the win only materializes on a hit.
+ *
+ * `expectedHandle` is the creator we scraped, used to reject the very common
+ * echo (`full_name` set to the handle itself) via the shared
+ * `extractProviderDisplayName` rule — the SAME guard the profile-endpoint
+ * path applies, so a name can never mean two different things depending on
+ * which call produced it.
+ */
+export function extractFeedAuthorDisplayName(
+  media: Record<string, unknown>,
+  expectedHandle: string,
+): string | null {
+  for (const key of ["owner", "user"] as const) {
+    const raw = media[key];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const name = extractProviderDisplayName(
+      (raw as Record<string, unknown>).full_name,
+      expectedHandle,
+    );
+    if (name) return name;
+  }
+  return null;
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   isCanonicalCreatorUsername,
   isHandleShapedUsername,
   creatorIdentityKey,
+  isTitleOnlyAccountUsernamePlatform,
   resolveCreatorIdentityFromConnectedAccount,
 } from "@/lib/inspiration/creator-identity";
 
@@ -169,11 +170,85 @@ describe("resolveCreatorIdentityFromConnectedAccount", () => {
   });
 
   it("trims before deciding — an untrimmed handle is still a handle", () => {
+    // Was asserted on YOUTUBE until 2026-07-27. Moved to TIKTOK because
+    // YouTube now refuses categorically (see the block below); the TRIMMING
+    // behaviour under test is platform-independent and still fully covered.
     expect(
       resolveCreatorIdentityFromConnectedAccount({
-        platform: "YOUTUBE",
+        platform: "TIKTOK",
         username: "Lokiemployed ",
       }),
     ).toEqual({ username: "lokiemployed", displayName: "Lokiemployed" });
+  });
+});
+
+describe("YouTube ConnectedAccount usernames are never handles", () => {
+  it("isTitleOnlyAccountUsernamePlatform is true for YOUTUBE only", () => {
+    expect(isTitleOnlyAccountUsernamePlatform("YOUTUBE")).toBe(true);
+    expect(isTitleOnlyAccountUsernamePlatform("INSTAGRAM")).toBe(false);
+    expect(isTitleOnlyAccountUsernamePlatform("TIKTOK")).toBe(false);
+    expect(isTitleOnlyAccountUsernamePlatform("FACEBOOK")).toBe(false);
+  });
+
+  it.each([
+    // The 7 production folds that PASS the shape guard and are nonetheless
+    // worn by 2–5 DISTINCT real YouTube channels each (measured 2026-07-27):
+    // maria x5, jake x4, alex x3, jordy/naomi/daniel/shehriyar/savanaah x2.
+    "Maria",
+    "Jake",
+    "Alex",
+    "Jordy",
+    "Naomi",
+    "Daniel",
+    "Shehriyar",
+    "savanaah",
+    // The one-word case that shape alone can never separate from a handle.
+    "Lokiemployed",
+  ])(
+    "REFUSES the shape-passing one-word channel title %p — a title is not an identity",
+    (title) => {
+      expect(
+        resolveCreatorIdentityFromConnectedAccount({
+          platform: "YOUTUBE",
+          username: title,
+        }),
+      ).toBeNull();
+    },
+  );
+
+  it("REFUSES even when the provider also gave us a displayName", () => {
+    expect(
+      resolveCreatorIdentityFromConnectedAccount({
+        platform: "YOUTUBE",
+        username: "Nick Dominguez",
+        displayName: "Nick Dominguez",
+      }),
+    ).toBeNull();
+  });
+
+  it("REFUSES the OAuth callback's own fallback string", () => {
+    // app/api/oauth/youtube/callback/route.ts:
+    //   const username = channel.snippet?.title ?? "YouTube Channel";
+    expect(
+      resolveCreatorIdentityFromConnectedAccount({
+        platform: "YOUTUBE",
+        username: "YouTube Channel",
+      }),
+    ).toBeNull();
+  });
+
+  it("leaves INSTAGRAM and TIKTOK resolution untouched", () => {
+    expect(
+      resolveCreatorIdentityFromConnectedAccount({
+        platform: "INSTAGRAM",
+        username: "Maria",
+      }),
+    ).toEqual({ username: "maria", displayName: "Maria" });
+    expect(
+      resolveCreatorIdentityFromConnectedAccount({
+        platform: "TIKTOK",
+        username: "jake",
+      }),
+    ).toEqual({ username: "jake", displayName: null });
   });
 });
