@@ -33,6 +33,58 @@ describe("isClientNoise", () => {
     ).toBe(false);
   });
 
+  /**
+   * Host-injected script noise — see INJECTED_HOST_SCRIPT_NOISE in
+   * lib/alerts/client-noise.ts. Both payloads below are verbatim from
+   * production SystemAlert rows (client/runtime CLIENT_UNHANDLED_ERROR,
+   * 19 occurrences combined). Neither identifier exists anywhere in this
+   * repo — they are thrown by scripts the in-app browser / WebKit itself
+   * injects into our document, so there is no code of ours to fix.
+   */
+  it("flags the iOS/WKWebView native-bridge throw (Safari phrasing)", () => {
+    expect(
+      isClientNoise(
+        "TypeError",
+        "undefined is not an object (evaluating 'window.webkit.messageHandlers')",
+        "sendDataToNative@https://www.rippleugc.com/:1:1142\nsendPageHideMessage@https://www.rippleugc.com/:1:3712",
+      ),
+    ).toBe(true);
+  });
+
+  it("flags the same native-bridge throw in Chromium phrasing (stack match)", () => {
+    // Chromium words the throw differently, so the message substring misses —
+    // the injected function name in the stack is what catches it.
+    expect(
+      isClientNoise(
+        "TypeError",
+        "Cannot read properties of undefined (reading 'messageHandlers')",
+        "at sendDataToNative (https://www.rippleugc.com/:1:1142)\n    at sendPageHideMessage (https://www.rippleugc.com/:1:3712)",
+      ),
+    ).toBe(true);
+  });
+
+  it("flags WebKit's own modern-media-controls EmptyRanges throw", () => {
+    expect(
+      isClientNoise(
+        "ReferenceError",
+        "Can't find variable: EmptyRanges",
+        "played@\nsyncControl@\nhandleEvent@",
+      ),
+    ).toBe(true);
+  });
+
+  it("does NOT flag one of OUR errors that merely mentions webkit", () => {
+    // The filter matches the injected identifier, not the vendor word — a real
+    // bug in our own webkit-prefixed CSS/AudioContext code must still report.
+    expect(
+      isClientNoise(
+        "TypeError",
+        "w.webkitAudioContext is not a constructor",
+        "at NotificationInbox (https://www.rippleugc.com/_next/static/chunks/abc.js:1:1)",
+      ),
+    ).toBe(false);
+  });
+
   it("flags the un-actionable WebGL context-creation failure (device/GPU noise)", () => {
     // three.js WebGLRenderer's exact throw when a device can't grant a context —
     // surfaces as an async rejection from the landing Brain3D; page still works.

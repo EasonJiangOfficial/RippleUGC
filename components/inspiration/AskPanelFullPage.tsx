@@ -13,13 +13,15 @@ import {
   X,
   Trash2,
 } from "lucide-react";
+// Shared leaf, NOT "./AskPanel" — importing the panel back from here is what
+// created the TDZ import cycle. See ./ask-shared.tsx.
 import {
   AnswerWithCitations,
   relativeTime,
   SUGGESTIONS,
   type ChatTurn,
   type HistoryItem,
-} from "./AskPanel";
+} from "./ask-shared";
 
 export interface AskPanelFullPageProps {
   open: boolean;

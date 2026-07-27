@@ -84,7 +84,9 @@ import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscript
 import { type ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { trendingThumbType, type TrendingItem } from "./TrendingNowSection";
+// Leaf module, NOT "./TrendingNowSection" — importing the section back from
+// here is what created the TDZ import cycle. See ./trending-item.ts.
+import { trendingThumbType, type TrendingItem } from "./trending-item";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 

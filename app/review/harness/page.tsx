@@ -36,6 +36,10 @@ export default function HarnessIndex() {
       label: "Lesson Finish footer — gate, unlock, and write-failure states",
     },
     {
+      href: "/review/harness/alert-groups",
+      label: "Admin alert feed — grouped rows, drill-down, empty state",
+    },
+    {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
     },
