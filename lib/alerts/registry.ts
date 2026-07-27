@@ -217,6 +217,24 @@ export const ALERT_CODES = {
   OPENAI_FAILED: "OPENAI_FAILED",
   EMBEDDING_FAILED: "EMBEDDING_FAILED",
   ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",
+  // A SINGLE video was classified TERMINAL by lib/inspiration/enrich-error-
+  // classifier.ts and flipped to `unEnrichable = true` — it will never be
+  // re-picked, so without this alert the row disappears from the pipeline
+  // silently. Now that enrichment is enqueued automatically from every
+  // producer, "it silently never enriched" is exactly the failure mode nobody
+  // would notice.
+  //
+  // DELIBERATELY FILED WITH NO entityType/entityId, unlike most per-row
+  // conditions: computeFingerprint() folds those into the dedup hash, so an
+  // entity-scoped alert would mint ONE SystemAlert ROW PER DEAD VIDEO. One
+  // deleted creator can strand hundreds of rows in a single batch, which is
+  // how a health signal becomes a flood nobody reads. Filing it unscoped
+  // collapses every terminal row into ONE row whose `occurrenceCount` is the
+  // magnitude and whose `recentOccurrences` ring buffer carries the last few
+  // ids/reasons — plus lib/alerts/throttle.ts caps the write rate globally.
+  // WARN, not ERROR: a permanently-unenrichable video is an expected steady-
+  // state trickle (deleted posts, private accounts), not an outage.
+  ENRICHMENT_ROW_UNENRICHABLE: "ENRICHMENT_ROW_UNENRICHABLE",
   // Scrape
   SCRAPE_FAILED: "SCRAPE_FAILED",
   SCRAPE_RATE_LIMITED: "SCRAPE_RATE_LIMITED",
