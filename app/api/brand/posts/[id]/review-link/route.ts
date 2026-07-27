@@ -31,10 +31,9 @@ type Params = { params: Promise<{ id: string }> };
 /**
  * Resolve the post and prove it belongs to this brand.
  *
- * Selects the toggle columns too, so the mint path can refuse to create a
- * token for a post whose parties have not both opted in — minting a token that
- * `resolveReviewLink` would immediately reject as NOT_ENABLED would hand the
- * brand a dead URL and no explanation.
+ * Selects the kill-switch columns too, so the mint path can refuse to create a
+ * token that `resolveReviewLink` would immediately reject as NOT_ENABLED —
+ * handing the brand a dead URL with no explanation is worse than a clean 409.
  */
 async function resolvePost(brandId: string, postId: string) {
   const post = await prisma.scheduledPost.findUnique({
@@ -43,9 +42,9 @@ async function resolvePost(brandId: string, postId: string) {
       id: true,
       videoId: true,
       autoFeedbackOverride: true,
-      user: { select: { autoFeedbackEnabled: true } },
+      user: { select: { reviewLinksDisabled: true } },
       campaign: {
-        select: { brandId: true, brand: { select: { autoFeedbackEnabled: true } } },
+        select: { brandId: true },
       },
     },
   });
@@ -81,16 +80,14 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // disagree.
   const allowed = publicReviewLinkAllowed({
     videoId: post.videoId,
-    campaign: post.campaign,
     autoFeedbackOverride: post.autoFeedbackOverride,
-    creatorAutoFeedbackEnabled: post.user?.autoFeedbackEnabled ?? false,
-    brandAutoFeedbackEnabled: post.campaign?.brand?.autoFeedbackEnabled ?? false,
+    ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
   });
   if (!allowed) {
     return NextResponse.json(
       {
         error:
-          "Public review is not enabled for this video. Both the creator and the brand must turn on auto feedback, and the video must be attached.",
+          "This video can't have a review link. Attach a video first, or check that review links haven't been switched off for this post.",
       },
       { status: 409 },
     );

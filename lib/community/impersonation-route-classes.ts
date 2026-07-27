@@ -477,6 +477,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/portfolio/submit/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/public/review/[token]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link approve, authorized solely by the capability token — never calls resolveActingUserId
+  "app/api/public/review/[token]/deny/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link deny (reasonless reject), authorized solely by the capability token — never calls resolveActingUserId
   "app/api/public/review/[token]/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link feedback, authorized solely by the capability token — never calls resolveActingUserId
   "app/api/public/review/[token]/route.ts": "exempt: public capability-token (no session acting-user)", // GET does not call resolveActingUserId -> fully anonymous, resolved from the 32-hex token alone; returns a narrow allowlisted projection with no connected-account data
   "app/api/posts/[id]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
