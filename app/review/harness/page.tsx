@@ -32,6 +32,10 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/alert-groups",
+      label: "Admin alert feed — grouped rows, drill-down, empty state",
+    },
+    {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
     },
