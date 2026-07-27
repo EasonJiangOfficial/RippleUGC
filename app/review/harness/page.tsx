@@ -71,6 +71,11 @@ export default function HarnessIndex() {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
     },
+    {
+      href: "/review/harness/campaign-account-status",
+      label:
+        "Campaign vs accounts page — expired-account label agreement",
+    },
   ];
 
   return (

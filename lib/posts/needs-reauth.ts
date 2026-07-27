@@ -100,6 +100,30 @@ const REAUTH_PLATFORM_LABELS: Record<string, string> = {
  * PostLog message observed for this target/account, if any — callers decide
  * how far back to look.
  */
+/**
+ * The label an expired-token account row should show — shared by
+ * app/accounts/page.tsx and app/campaigns/[id]/page.tsx so the two surfaces
+ * never disagree about the same account. PR #1113 taught the accounts page
+ * to distinguish these two classes but only reached that ONE page (the
+ * campaign detail page's connected-account cards were out of its owned
+ * paths and kept showing a generic, occasionally-misleading "Expired" for
+ * both classes until this fix).
+ *
+ * POST_FOR_ME: PFM auto-refreshes the underlying OAuth token transparently,
+ * so a flagged PFM row (tokenExpired driven by needsReauthAt — health-sweep
+ * #40) is NEVER an actual token expiry — it's a dead refresh token, revoked
+ * permission, or invalidated session. "Token Expired" would be misleading
+ * (and gives the creator no explanation of what to do); name the actual
+ * state instead.
+ * Direct-provider accounts (META_DIRECT/TIKTOK_DIRECT/YOUTUBE_DIRECT): the
+ * flag reflects a real `tokenExpiresAt`-based expiry (see
+ * app/api/accounts/route.ts / app/api/campaigns/[id]/route.ts), so the
+ * literal label is accurate.
+ */
+export function reconnectBadgeLabel(provider: string): string {
+  return provider === "POST_FOR_ME" ? "Needs Reconnect" : "Token Expired";
+}
+
 export function reauthActionMessage(
   platform: string,
   username: string,
