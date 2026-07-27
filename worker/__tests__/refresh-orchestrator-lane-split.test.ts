@@ -127,16 +127,30 @@ vi.mock("@/lib/matching/link-scheduled", () => ({
 }));
 
 import {
+  AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS,
+  AUTO_REFRESH_VIEWS_DEADLINE_FLOOR_MS,
   AUTO_REFRESH_VIEWS_LOCK_NAME,
   AUTO_REFRESH_VIEWS_LOCK_TTL_MS,
-  AUTO_REFRESH_VIEWS_DEADLINE_MS,
+  AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS,
+  AUTO_REFRESH_VIEWS_MS_PER_USER,
+  computeAutoRefreshViewsDeadlineMs,
   INSPIRATION_ROTATION_LOCK_NAME,
   INSPIRATION_ROTATION_LOCK_TTL_MS,
   rotateForDay,
   runAutoRefreshViewsTick,
   runInspirationRotationTick,
   runRefreshOrchestratorTick,
+  worstCaseCoverageDays,
 } from "../refresh-orchestrator-tick";
+
+/**
+ * The production measurement this whole PR is about: 2,946,427 ms for 55
+ * users. Every arithmetic assertion below is anchored to it rather than to a
+ * hand-copied constant.
+ */
+const MEASURED_RUN_MS = 2_946_427;
+const MEASURED_USERS = 55;
+const MEASURED_MS_PER_USER = MEASURED_RUN_MS / MEASURED_USERS; // ≈ 53,571 ms
 
 function settings(overrides: Partial<SiteSettings> = {}): SiteSettings {
   return {
@@ -375,7 +389,7 @@ describe("lane split — each lane owns its own heartbeat", () => {
 // ─── 3. The heavy lane is bounded ───────────────────────────────────────────
 
 describe("view-sync lane — the tick cannot exceed its bound", () => {
-  it("stops at the deadline and reports the users it did not reach", async () => {
+  it("stops at the budget and reports the users it did not reach", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-26T06:00:00.000Z"));
     // Base order u1..u5; the day-rotation is a pure permutation, so the count
@@ -402,11 +416,7 @@ describe("view-sync lane — the tick cannot exceed its bound", () => {
     expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(3);
     const hb = writesFor("auto-refresh-views");
     expect(hb).toHaveLength(1);
-    expect(hb[0].message).toContain("TRUNCATED");
-    expect(hb[0].message).toContain("2 user(s) not refreshed");
-    // A truncated day is surfaced as an error so it is visible in admin,
-    // not silently reported as a clean run.
-    expect(hb[0].status).toBe("error");
+    expect(hb[0].message).toContain("2 of 5 user(s) deferred");
   });
 
   it("does not truncate — and reports no remainder — when the work fits", async () => {
@@ -422,16 +432,23 @@ describe("view-sync lane — the tick cannot exceed its bound", () => {
     expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
     const hb = writesFor("auto-refresh-views");
     expect(hb[0].status).toBe("ok");
+    expect(hb[0].message).not.toContain("BOUNDED");
     expect(hb[0].message).not.toContain("TRUNCATED");
   });
 
-  it("the lock TTL is strictly GREATER than the deadline it guards", () => {
+  it("the lock TTL is strictly GREATER than the LARGEST budget it can guard", () => {
     // A TTL shorter than its own critical section lets a second replica in
     // mid-run; the deleted `safeWithCronLock(\"inspiration-refresh\", 5 min)`
-    // wrapper guarded a 49-minute body and was exactly that shape.
+    // wrapper guarded a 49-minute body and was exactly that shape. The budget
+    // is fleet-sized now, so the TTL must clear its CEILING, not one sample.
     expect(AUTO_REFRESH_VIEWS_LOCK_TTL_MS).toBeGreaterThan(
-      AUTO_REFRESH_VIEWS_DEADLINE_MS,
+      AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS,
     );
+    for (const n of [0, 1, 55, 57, 500, 100_000]) {
+      expect(AUTO_REFRESH_VIEWS_LOCK_TTL_MS).toBeGreaterThan(
+        computeAutoRefreshViewsDeadlineMs(n),
+      );
+    }
     // ...and the rotation's TTL dwarfs its enqueue-only body.
     expect(INSPIRATION_ROTATION_LOCK_TTL_MS).toBeGreaterThan(60_000);
   });
@@ -443,6 +460,203 @@ describe("view-sync lane — the tick cannot exceed its bound", () => {
     const views = calls.find((c) => c[0] === AUTO_REFRESH_VIEWS_LOCK_NAME);
     expect(rotation?.[1]).toBe(INSPIRATION_ROTATION_LOCK_TTL_MS);
     expect(views?.[1]).toBe(AUTO_REFRESH_VIEWS_LOCK_TTL_MS);
+  });
+});
+
+// ─── 3b. The bound must not trip on ordinary fleet growth ───────────────────
+
+describe("view-sync budget — fleet growth must not be a scheduled outage", () => {
+  it("THE REGRESSION: the budget clears the measured per-user cost at every plausible fleet size", () => {
+    // The first cut of this bound was a flat 50 min — only ~1.8% above the
+    // 2,946,427 ms / 55-user run it was meant to protect. The deadline is
+    // checked at the TOP of iteration i, where i users have already run, so a
+    // fleet of n truncates iff (n - 1) × per-user cost ≥ the bound.
+    const fixed50Min = 50 * 60 * 1000;
+    const truncatesUnderFixedBound = (n: number): boolean =>
+      (n - 1) * MEASURED_MS_PER_USER >= fixed50Min;
+
+    let firstTruncatingFleetSize = 0;
+    for (let n = 1; n <= 1000; n++) {
+      if (truncatesUnderFixedBound(n)) {
+        firstTruncatingFleetSize = n;
+        break;
+      }
+    }
+    // THREE more creators connecting an account is all it took. (The exact
+    // figure is 58, not the 57 a 53.6 s/user rounding suggests: 56 × 53,571.4
+    // = 2,999,998.4 ms clears 3,000,000 ms by 1.6 ms. The margin being
+    // measurable in MILLISECONDS is the finding, not a reprieve.)
+    expect(firstTruncatingFleetSize).toBe(58);
+    expect(firstTruncatingFleetSize - MEASURED_USERS).toBeLessThanOrEqual(3);
+
+    // The fleet-sized budget cannot be crossed by headcount alone. Below the
+    // ceiling it is a flat ~3.4x the measured per-user cost, at any size.
+    for (const users of [55, 57, 58, 60, 80]) {
+      const budget = computeAutoRefreshViewsDeadlineMs(users);
+      expect(budget).toBeGreaterThan(users * MEASURED_MS_PER_USER);
+      expect(budget / (users * MEASURED_MS_PER_USER)).toBeGreaterThan(3);
+    }
+    // Above ~80 users the CEILING takes over — deliberately, since it is the
+    // pathology bound — but it still clears the whole fleet's measured cost
+    // well past 4x today's headcount. Beyond that the answer is the per-user
+    // BullMQ queue this PR flags as its follow-up, not a bigger number.
+    for (const users of [120, 200, 250]) {
+      expect(computeAutoRefreshViewsDeadlineMs(users)).toBeGreaterThan(
+        users * MEASURED_MS_PER_USER,
+      );
+    }
+  });
+
+  it("is clamped by a floor for tiny fleets and a ceiling for huge ones", () => {
+    expect(computeAutoRefreshViewsDeadlineMs(0)).toBe(
+      AUTO_REFRESH_VIEWS_DEADLINE_FLOOR_MS,
+    );
+    expect(computeAutoRefreshViewsDeadlineMs(1)).toBe(
+      AUTO_REFRESH_VIEWS_DEADLINE_FLOOR_MS,
+    );
+    expect(computeAutoRefreshViewsDeadlineMs(100_000)).toBe(
+      AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS,
+    );
+    // In between it is linear in the fleet size.
+    const mid = Math.ceil(
+      AUTO_REFRESH_VIEWS_DEADLINE_FLOOR_MS / AUTO_REFRESH_VIEWS_MS_PER_USER,
+    );
+    expect(computeAutoRefreshViewsDeadlineMs(mid + 1)).toBe(
+      (mid + 1) * AUTO_REFRESH_VIEWS_MS_PER_USER,
+    );
+    // Monotonic — growth never SHRINKS the budget.
+    for (let n = 1; n < 200; n++) {
+      expect(computeAutoRefreshViewsDeadlineMs(n + 1)).toBeGreaterThanOrEqual(
+        computeAutoRefreshViewsDeadlineMs(n),
+      );
+    }
+  });
+
+  it("58 users at the MEASURED per-user cost complete without truncating", async () => {
+    // End-to-end reproduction of the finding: three more creators connect an
+    // account and the fleet reaches 58, the first size at which the old flat
+    // 50-minute bound truncates (see the arithmetic above). Under the
+    // fleet-sized budget the same pass finishes clean.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-26T06:00:00.000Z"));
+    const perUserMs = Math.round(MEASURED_MS_PER_USER);
+    prismaMock.user.findMany.mockResolvedValue(
+      Array.from({ length: 58 }, (_, i) => user(`u${i}`)),
+    );
+    providersMock.syncPostsForAccount.mockImplementation(async () => {
+      vi.setSystemTime(new Date(Date.now() + perUserMs));
+      return { synced: 1, errors: 0 };
+    });
+
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(58);
+    const hb = writesFor("auto-refresh-views");
+    expect(hb).toHaveLength(1);
+    expect(hb[0].status).toBe("ok");
+    expect(hb[0].message).not.toContain("TRUNCATED");
+    expect(hb[0].message).not.toContain("BOUNDED");
+  });
+});
+
+// ─── 3c. A bounded pass must not read as a failure ──────────────────────────
+
+describe("worstCaseCoverageDays — how long the day-rotation takes to come round", () => {
+  it("is 1 day when the pass covers everyone", () => {
+    expect(worstCaseCoverageDays(5, 5)).toBe(1);
+    expect(worstCaseCoverageDays(9, 5)).toBe(1);
+    expect(worstCaseCoverageDays(0, 0)).toBe(1);
+  });
+
+  it("is `total - covered + 1` when the pass is bounded", () => {
+    // The offset advances by exactly one user per UTC day, so day d covers
+    // [d, d + covered) and the least-served user waits total - covered + 1.
+    expect(worstCaseCoverageDays(56, 57)).toBe(2);
+    expect(worstCaseCoverageDays(3, 5)).toBe(3);
+    expect(worstCaseCoverageDays(56, 200)).toBe(145);
+  });
+
+  it("is Infinity when nothing is covered — nothing ever comes round", () => {
+    expect(worstCaseCoverageDays(0, 10)).toBe(Infinity);
+  });
+});
+
+describe("view-sync lane — truncation severity drives the admin tile", () => {
+  it("a bounded pass INSIDE the coverage guarantee reports ok, not error", async () => {
+    // The permanently-red tile is the second half of the regression: a run
+    // that defers 2 of 5 users comes back round in 3 days, well inside the
+    // guarantee. Reporting that as `error` trains operators to ignore the
+    // tile, which is worse than no tile.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-26T06:00:00.000Z"));
+    prismaMock.user.findMany.mockResolvedValue([
+      user("u1"),
+      user("u2"),
+      user("u3"),
+      user("u4"),
+      user("u5"),
+    ]);
+    providersMock.syncPostsForAccount.mockImplementation(async () => {
+      vi.setSystemTime(new Date(Date.now() + 20 * 60 * 1000));
+      return { synced: 1, errors: 0 };
+    });
+
+    await runAutoRefreshViewsTick({
+      deadlineMs: 50 * 60 * 1000,
+      sleep: noopSleep,
+    });
+
+    const hb = writesFor("auto-refresh-views");
+    expect(hb).toHaveLength(1);
+    expect(worstCaseCoverageDays(3, 5)).toBeLessThanOrEqual(
+      AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS,
+    );
+    expect(hb[0].status).toBe("ok");
+    expect(hb[0].message).toContain("BOUNDED");
+    expect(hb[0].message).not.toContain("TRUNCATED");
+    expect(hb[0].message).toContain("worst case 3 day(s)");
+  });
+
+  it("a bounded pass BEYOND the coverage guarantee reports error", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-26T06:00:00.000Z"));
+    prismaMock.user.findMany.mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) => user(`u${i}`)),
+    );
+    providersMock.syncPostsForAccount.mockImplementation(async () => {
+      vi.setSystemTime(new Date(Date.now() + 20 * 60 * 1000));
+      return { synced: 1, errors: 0 };
+    });
+
+    // t=0 → u0 (→20m), t=20 → u1 (→40m), t=40 ≥ 40 → stop. 2 of 12 covered,
+    // so the least-served user waits 12 - 2 + 1 = 11 days > the guarantee.
+    await runAutoRefreshViewsTick({
+      deadlineMs: 40 * 60 * 1000,
+      sleep: noopSleep,
+    });
+
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
+    expect(worstCaseCoverageDays(2, 12)).toBeGreaterThan(
+      AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS,
+    );
+    const hb = writesFor("auto-refresh-views");
+    expect(hb).toHaveLength(1);
+    expect(hb[0].status).toBe("error");
+    expect(hb[0].message).toContain("TRUNCATED");
+    expect(hb[0].message).toContain("10 of 12 user(s) not refreshed");
+    expect(hb[0].message).toContain("11 day(s)");
+  });
+
+  it("a pass where every sync errored is still an error, truncated or not", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-26T06:00:00.000Z"));
+    prismaMock.user.findMany.mockResolvedValue([user("u1")]);
+    providersMock.syncPostsForAccount.mockRejectedValue(new Error("provider down"));
+
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+
+    const hb = writesFor("auto-refresh-views");
+    expect(hb[0].status).toBe("error");
   });
 });
 

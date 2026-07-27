@@ -57,9 +57,11 @@
  * means the cron is not firing.
  *
  * The heavy lane is additionally DEADLINE-BOUNDED (see
- * AUTO_REFRESH_VIEWS_DEADLINE_MS) so it can never again occupy most of an
- * hour under a lock, and its user order is DAY-ROTATED so a truncated run
- * does not starve the same tail users every day.
+ * `computeAutoRefreshViewsDeadlineMs`) so a runaway pass can never occupy the
+ * lane indefinitely, and its user order is DAY-ROTATED so a truncated run
+ * does not starve the same tail users every day. The budget is derived from
+ * the FLEET SIZE, not a fixed wall clock — a bound that a healthy system
+ * crosses by merely growing is a scheduled outage, not a safety bound.
  */
 import type { Prisma, SiteSettings } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -113,22 +115,88 @@ export const INSPIRATION_ROTATION_LOCK_TTL_MS = 5 * 60 * 1000;
 export const AUTO_REFRESH_VIEWS_LOCK_NAME = "auto-refresh-views";
 
 /**
- * HARD wall-clock cap on the all-user view-sync loop. Checked at the top of
- * every user iteration; when it has passed, the loop stops and reports the
- * remainder instead of running on.
+ * ─── WHY THE BUDGET IS PER-USER AND NOT A FIXED WALL CLOCK ──────────────────
  *
- * 50 minutes keeps a full cycle inside the hourly cron cadence with margin.
+ * The first cut of this bound was a flat 50 minutes, and that number was
+ * WRONG BY CONSTRUCTION: the production run this whole PR is about measured
+ * 2,946,427 ms for 55 users — 49.11 min, only ~1.8% under the bound meant to
+ * protect it. Per-user cost is 2,946,427 / 55 = 53.6 s, so the very next
+ * iteration to be *started* under a 50-min bound is number 56:
+ *
+ *     56 × 53.6 s = 50.0 min ≥ deadline → truncate
+ *
+ * Two more creators connecting an account would have flipped the daily sync
+ * into a permanent partial pass — every day, forever, growing. A bound that a
+ * healthy system crosses by GROWING is not a safety bound, it is a scheduled
+ * outage.
+ *
+ * The fix is to bound the thing that is actually pathological. Fleet growth is
+ * normal and expected; per-user COST blowing up (a provider degrading, a
+ * retry storm, an account with a runaway post count) is not. So the budget is
+ * granted PER ELIGIBLE USER, and the wall-clock bound falls out of the fleet
+ * size instead of contradicting it.
+ */
+
+/**
+ * Wall-clock budget granted per eligible user. 3 min is ~3.4× the 53.6 s/user
+ * measured in production, so ordinary latency variance never truncates — only
+ * a sustained >3× per-user regression does, which is exactly the pathology
+ * this bound exists to catch.
+ */
+export const AUTO_REFRESH_VIEWS_MS_PER_USER = 3 * 60 * 1000;
+
+/**
+ * Floor for the computed budget. A small fleet still gets a sane allowance —
+ * e.g. 4 users where one owns 40 connected accounts must not be truncated by
+ * a 12-minute budget. (The loop always starts user 0 regardless: the deadline
+ * is checked at the TOP of an iteration and elapsed is ~0 at i=0, so a run can
+ * never make zero progress.)
+ */
+export const AUTO_REFRESH_VIEWS_DEADLINE_FLOOR_MS = 50 * 60 * 1000;
+
+/**
+ * Ceiling — the actual pathology bound, and the only fixed wall clock left.
+ *
+ * 4 h is one sixth of the lane's own 24 h period, which keeps a run and its
+ * lock nowhere near tomorrow's scheduled tick, and covers 268 users at the
+ * measured 53.6 s/user (~5× the current fleet). Past that the answer is not a
+ * bigger number — it is the per-user BullMQ queue already flagged as this
+ * PR's follow-up.
+ *
  * The deadline bounds the LOOP, not an individual `syncPostsForAccount` call
  * — that call has no timeout of its own — so the true worst case is
  * `deadline + one user's sync`. That overrun is what the lock TTL's slack
  * below exists to cover.
  */
-export const AUTO_REFRESH_VIEWS_DEADLINE_MS = 50 * 60 * 1000;
+export const AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS = 4 * 60 * 60 * 1000;
 
 /**
- * Lock TTL for the view-sync lane, deliberately GREATER than the worst-case
- * runtime of the section it guards (deadline 50 min + 15 min of slack for the
- * in-flight user the deadline cannot interrupt).
+ * Wall-clock budget for a pass over `userCount` eligible users:
+ * `clamp(userCount × per-user budget, floor, ceiling)`.
+ *
+ * Exported and pure so the arithmetic that produced the original near-binding
+ * bound is testable rather than re-derived by hand in a comment.
+ */
+export function computeAutoRefreshViewsDeadlineMs(userCount: number): number {
+  const budget = Math.max(0, userCount) * AUTO_REFRESH_VIEWS_MS_PER_USER;
+  return Math.min(
+    AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS,
+    Math.max(AUTO_REFRESH_VIEWS_DEADLINE_FLOOR_MS, budget),
+  );
+}
+
+/**
+ * Slack for the ONE user the deadline cannot interrupt (it is checked between
+ * users, never mid-user — a half-synced user would skip its hash/caption/link
+ * steps). 15 min is ~17× the measured per-user cost.
+ */
+export const AUTO_REFRESH_VIEWS_LOCK_SLACK_MS = 15 * 60 * 1000;
+
+/**
+ * Lock TTL for the view-sync lane, DERIVED so it cannot drift away from the
+ * bound it is supposed to cover: ceiling + one-user slack, i.e. strictly
+ * greater than the worst-case runtime `computeAutoRefreshViewsDeadlineMs`
+ * can ever return.
  *
  * Both directions are real failure modes and this is the trade-off:
  *   - TTL shorter than the critical section → the lock expires mid-run and a
@@ -139,8 +207,43 @@ export const AUTO_REFRESH_VIEWS_DEADLINE_MS = 50 * 60 * 1000;
  * so a lock held by a dead process is always reclaimable. A LIVE holder keeps
  * the lock via cron-lock's token-checked renewal heartbeat (every TTL/3), so
  * this TTL's practical job is bounding how long a DEAD holder blocks the lane.
+ * At 4 h 15 min a replica that dies right after the 06:00 target hour frees
+ * the lane by ~10:15 the SAME UTC day, and `shouldRunAutoRefresh`'s catch-up
+ * branch picks the day up on the next hourly tick — so the widened TTL costs
+ * lateness, never a lost day.
  */
-export const AUTO_REFRESH_VIEWS_LOCK_TTL_MS = 65 * 60 * 1000;
+export const AUTO_REFRESH_VIEWS_LOCK_TTL_MS =
+  AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS + AUTO_REFRESH_VIEWS_LOCK_SLACK_MS;
+
+/**
+ * Coverage guarantee for a truncated pass, in UTC days.
+ *
+ * `rotateForDay` advances the starting offset by exactly ONE user per day, so
+ * a pass that covers `covered` of `total` users comes back round to the
+ * least-served user within `total - covered + 1` days (see
+ * `worstCaseCoverageDays`). Inside this many days truncation is a HEALTHY
+ * bounded pass — the tail is served late, not starved — and the lane reports
+ * `ok`. Beyond it the day-rotation can no longer promise timely coverage and
+ * the lane reports `error`, which is the signal an operator should actually
+ * act on.
+ */
+export const AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS = 7;
+
+/**
+ * Worst-case number of UTC days between two refreshes for the LEAST-served
+ * user, given a bounded pass covering `covered` of `total` users and a
+ * day-rotation that advances the start offset by one user per day.
+ *
+ * Day d covers users [d, d + covered) mod total, so each user is covered on
+ * `covered` days out of every `total` and the longest gap is
+ * `total - covered + 1`. Full coverage → 1 (every day). Zero coverage →
+ * `Infinity` (nothing ever comes round).
+ */
+export function worstCaseCoverageDays(covered: number, total: number): number {
+  if (total <= 0 || covered >= total) return 1;
+  if (covered <= 0) return Infinity;
+  return total - covered + 1;
+}
 
 export interface AutoRefreshJobResult {
   totalUsers: number;
@@ -150,11 +253,19 @@ export interface AutoRefreshJobResult {
   truncated: boolean;
   /** Users the deadline left unprocessed this run (0 when not truncated). */
   usersRemaining: number;
+  /** The budget this run actually used — fleet-sized unless overridden. */
+  deadlineMs: number;
 }
 
 export interface AutoRefreshRunOptions {
-  /** `Date.now()`-comparable epoch ms after which no NEW user is started. */
-  deadlineAt: number;
+  /**
+   * `Date.now()`-comparable epoch ms the run started. The deadline is
+   * `startedAt + budget`, and the budget is only knowable once the eligible
+   * users have been counted — so the job computes it, not the caller.
+   */
+  startedAt: number;
+  /** Fixed budget override (tests); defaults to the fleet-sized budget. */
+  deadlineMs?: number;
   /** Current time — drives the day-rotation of the user order. */
   now: Date;
   /**
@@ -203,7 +314,7 @@ async function runAutoRefreshViewsJob(
   settings: SiteSettings,
   options: AutoRefreshRunOptions,
 ): Promise<AutoRefreshJobResult> {
-  const { deadlineAt, now, sleep = realSleep } = options;
+  const { startedAt, now, sleep = realSleep } = options;
   let totalUsers = 0;
   let totalSynced = 0;
   let totalErrors = 0;
@@ -245,21 +356,32 @@ async function runAutoRefreshViewsJob(
     },
   });
 
+  // The budget is FLEET-SIZED, so it can only be computed once the eligible
+  // users are known. That ordering is the whole repair: a bound derived from
+  // the work in front of it cannot be crossed by the work simply growing.
+  const deadlineMs =
+    options.deadlineMs ?? computeAutoRefreshViewsDeadlineMs(users.length);
+  const deadlineAt = startedAt + deadlineMs;
+
   const ordered = rotateForDay(users, now);
 
   for (let i = 0; i < ordered.length; i++) {
     // DEADLINE — checked before STARTING a user, never mid-user: a half-synced
     // user would leave its hash/caption/link matching steps unrun. Bounding at
     // user granularity means the overrun is at most one user's sync, which is
-    // exactly the slack AUTO_REFRESH_VIEWS_LOCK_TTL_MS budgets for.
+    // exactly the slack AUTO_REFRESH_VIEWS_LOCK_SLACK_MS budgets for.
     if (Date.now() >= deadlineAt) {
       const usersRemaining = ordered.length - i;
+      const coverageDays = worstCaseCoverageDays(totalUsers, ordered.length);
       console.warn(
-        `[auto-refresh-views] Deadline reached after ${totalUsers} user(s) — ` +
+        `[auto-refresh-views] Budget of ${Math.round(deadlineMs / 60000)}m ` +
+          `spent after ${totalUsers}/${ordered.length} user(s) — ` +
           `${usersRemaining} user(s) NOT refreshed this run. Tomorrow's run ` +
-          `starts one position further along (day-rotated order), so the tail ` +
-          `is served rather than starved; if this keeps happening the fleet has ` +
-          `outgrown a single-tick sync.`,
+          `starts one position further along (day-rotated order), so the ` +
+          `least-served user comes back round within ${coverageDays} day(s). ` +
+          `Sustained truncation means per-user cost has regressed past the ` +
+          `${Math.round(AUTO_REFRESH_VIEWS_MS_PER_USER / 1000)}s/user budget, ` +
+          `or the fleet has outgrown a single-tick sync.`,
       );
       return {
         totalUsers,
@@ -267,6 +389,7 @@ async function runAutoRefreshViewsJob(
         totalErrors,
         truncated: true,
         usersRemaining,
+        deadlineMs,
       };
     }
 
@@ -319,6 +442,7 @@ async function runAutoRefreshViewsJob(
     totalErrors,
     truncated: false,
     usersRemaining: 0,
+    deadlineMs,
   };
 }
 
@@ -379,12 +503,18 @@ export async function runInspirationRefreshJob(
     //
     // HEAD-OF-LINE SAFETY: nulls-first is only sound because every TERMINAL
     // scrape path in lib/scrape/refresh-public-creator.ts stamps
-    // `lastScrapedAt` — success (:395), the unsupported-platform skip (:213),
-    // interactive budget exhaustion (:522) and generic terminal failure
-    // (:542). The one deliberate non-stamping path is BULK budget exhaustion
-    // (:490-508), which is a DEFERRAL, not an attempt, and must keep its
-    // priority. A permanently-failing creator therefore still stamps and
-    // rotates out; it cannot pin the head of the queue.
+    // `lastScrapedAt`. Line numbers below are the `lastScrapedAt:` field
+    // itself, at this branch's merge base (bd218847):
+    //   - success                        :396  (update call :393)
+    //   - unsupported-platform skip      :214  (update call :211)
+    //   - interactive budget exhaustion  :547  (update call :544)
+    //   - generic terminal failure       :567  (update call :565)
+    // The two deliberate NON-stamping paths are BULK budget exhaustion
+    // (:516-534) — a DEFERRAL, not an attempt, so it must keep its rotation
+    // priority — and the HTTP 402 Looter2PaymentRequiredError rethrow
+    // (:503-510), which is a global provider-plan condition that every
+    // creator hits equally and so cannot pin any single creator at the head.
+    // A permanently-failing creator therefore still stamps and rotates out.
     orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: cap,
     select: { id: true, username: true, platform: true },
@@ -678,7 +808,10 @@ export async function runInspirationRotationTick(): Promise<void> {
  * lib/auto-refresh-schedule.ts's "no same-day retry storm" rule forbids. What
  * makes truncation safe instead is `rotateForDay` — tomorrow's run starts one
  * position further along, so the users the deadline cut off are the FIRST ones
- * served next time rather than being permanently at the back.
+ * served next time rather than being permanently at the back. Truncation
+ * therefore reports `ok` while that rotation still meets
+ * AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS, and only escalates to `error` when it
+ * cannot — see the heartbeat write below.
  */
 export async function runAutoRefreshViewsTick(options?: {
   /** Override the wall-clock budget (tests). */
@@ -725,26 +858,43 @@ export async function runAutoRefreshViewsTick(options?: {
           "[auto-refresh-views] Starting daily view refresh for all users...",
         );
 
-        const deadlineMs = options?.deadlineMs ?? AUTO_REFRESH_VIEWS_DEADLINE_MS;
         result = await runAutoRefreshViewsJob(settings, {
-          deadlineAt: start + deadlineMs,
+          startedAt: start,
+          deadlineMs: options?.deadlineMs,
           now,
           sleep: options?.sleep,
         });
 
         const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors`;
         const syncFailed = result.totalSynced === 0 && result.totalErrors > 0;
+        const budgetMin = Math.round(result.deadlineMs / 60000);
+        const eligible = result.totalUsers + result.usersRemaining;
+        const coverageDays = worstCaseCoverageDays(result.totalUsers, eligible);
+        // A truncated pass is only a FAILURE when day-rotation can no longer
+        // bring the least-served user round inside the coverage guarantee.
+        // Reporting every truncation as `error` (the first cut of this PR) is
+        // what turned a benign slightly-over-budget run into a permanently-red
+        // admin tile — a bounded pass that defers a handful of users to
+        // tomorrow is the mechanism working, not the mechanism failing.
+        const coverageDegraded =
+          result.truncated && coverageDays > AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS;
         await writeHeartbeat({
           service: "auto-refresh-views",
-          // A truncated run is reported as `error` on purpose: the day's sync
-          // did NOT cover everyone, and that must be visible in the admin
-          // panel rather than reading as a clean "ok".
-          status: syncFailed || result.truncated ? "error" : "ok",
+          status: syncFailed || coverageDegraded ? "error" : "ok",
           lastRunAt: new Date().toISOString(),
           lastDurationMs: Date.now() - start,
-          message: result.truncated
-            ? `TRUNCATED at ${Math.round(deadlineMs / 60000)}m deadline — ${base}; ${result.usersRemaining} user(s) not refreshed`
-            : base,
+          message: !result.truncated
+            ? base
+            : coverageDegraded
+              ? `TRUNCATED at ${budgetMin}m budget — ${base}; ` +
+                `${result.usersRemaining} of ${eligible} user(s) not refreshed, and the ` +
+                `day-rotation needs up to ${coverageDays} day(s) to come back round — ` +
+                `past the ${AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS}-day coverage guarantee. ` +
+                `The fleet has outgrown a single-tick sync.`
+              : `BOUNDED at ${budgetMin}m budget — ${base}; ` +
+                `${result.usersRemaining} of ${eligible} user(s) deferred to tomorrow's ` +
+                `day-rotated pass (worst case ${coverageDays} day(s) between refreshes, ` +
+                `guarantee ${AUTO_REFRESH_VIEWS_MAX_COVERAGE_DAYS})`,
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : "Unknown error";
