@@ -28,6 +28,10 @@ export default function HarnessIndex() {
       label: "Inspiration picker — three-tab row (no campaign)",
     },
     {
+      href: "/review/harness/inline-video-player",
+      label: "InlineVideoPlayer — preparing / failed / unsupported shells",
+    },
+    {
       href: "/review/harness/lesson-finish-footer",
       label: "Lesson Finish footer — gate, unlock, and write-failure states",
     },

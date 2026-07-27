@@ -689,22 +689,34 @@ export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
     //     network/S3 blip — and a slow backoff would just let the URL expire.
     //     More attempts would burn bandwidth re-downloading a URL already gone.
     //   - "yt-dlp" (TikTok): the payload carries a PAGE url, which never
-    //     expires, so expiry is not the limiter here. Two stays anyway because
-    //     a yt-dlp failure is USUALLY not transient and is UNDIAGNOSABLE from
-    //     the error text: TikTok answers a deleted post and a datacenter-IP
-    //     block with the byte-identical string "Your IP address is blocked
-    //     from accessing this post" (measured 2026-07-24). Retrying such a job
-    //     harder cannot tell those apart and just spends bandwidth. The real
-    //     retry governor is the row's 24h `videoMirrorAttemptedAt` cooldown
+    //     expires, so expiry is not the limiter here. Two stays because the
+    //     RapidAPI flakiness this queue used to absorb with a long backoff is
+    //     now absorbed IN-PROCESS instead — see
+    //     lib/inspiration/video-mirror.ts#TIKTOK_RESOLVE_ATTEMPTS, which makes
+    //     five resolve calls inside ONE job attempt. What is left for this
+    //     retry to cover is a genuinely different failure (a CDN blip on the
+    //     byte download, an S3 hiccup), not a 204 from the resolve endpoint.
+    //     The real retry governor for a doomed post is still the row's 24h
+    //     `videoMirrorAttemptedAt` cooldown
     //     (lib/inspiration/video-mirror.ts#MIRROR_FAILURE_COOLDOWN_MS), which
     //     re-opens the job on a later play — not this attempt count.
+    //
+    // WHY 5 s AND NOT 10 s. The old 10 s existed to space out RapidAPI resolve
+    // retries, and it was the single largest block of dead air on a first
+    // TikTok play: production timings (2026-07-26, complete BullMQ history)
+    // showed 15 of 22 TikTok jobs retrying, with enqueue→last-attempt-start of
+    // 10.6–13.7 s — i.e. ~10 s during which NOTHING ran while the user watched
+    // "Preparing this video…". That spacing job moved in-process, so this
+    // backoff only needs to outlast a transient network/S3 blip. 5 s is also
+    // strictly better for the Instagram "direct-fetch" case, whose payload is a
+    // signed CDN URL actively expiring while we wait.
     //
     // `removeOnFail` RETAINS an exhausted job's key, which is why the jobId is
     // bucketed by that same cooldown — see `videoMirrorJobId` below. Re-adding
     // a retained jobId is a silent no-op in bullmq, so a static id would make
     // the cooldown above unreachable.
     attempts: 2,
-    backoff: { type: "fixed", delay: 10_000 },
+    backoff: { type: "fixed", delay: 5_000 },
     removeOnComplete: { count: 200 },
     removeOnFail: { count: 500 },
   },
@@ -801,6 +813,21 @@ export interface VideoMirrorJobData {
  * single-flight is exactly as strong as it was. (`matchJobId` above applies the
  * same trick with a 60s bucket, for the same underlying reason.)
  *
+ * ## The `force` bucket — what makes the Retry button honest
+ *
+ * A user who hits Retry on a `tiktok-mirror-failed` panel is asking for
+ * ANOTHER attempt right now, inside the 24h cooldown. Both de-dup layers stand
+ * in the way: `shouldEnqueueVideoMirror` says no (the route overrides that
+ * explicitly), and — the subtler one — the cooldown-bucketed id above is still
+ * the SAME string as the failed job whose key `removeOnFail` retained, so
+ * `add()` would be the silent no-op documented above and the button would do
+ * visibly nothing for a full day. `force` therefore switches to a SEPARATE id
+ * namespace (`video-mirror-force-…`) bucketed at
+ * {@link VIDEO_MIRROR_FORCE_BUCKET_MS}, so a forced retry is a genuinely new
+ * job while repeated clicks inside one bucket still collapse into one download.
+ * The distinct `force-` prefix (rather than just a different bucket width)
+ * keeps the two namespaces from ever colliding on an integer.
+ *
  * `now` is injectable so a test can sit either side of a bucket boundary
  * deterministically; production always passes the real clock.
  */
@@ -808,10 +835,20 @@ export function videoMirrorJobId(
   videoId: string,
   source: VideoMirrorJobData["source"],
   now: number = Date.now(),
+  opts: { force?: boolean } = {},
 ): string {
-  const bucket = Math.floor(now / MIRROR_FAILURE_COOLDOWN_MS);
-  return `video-mirror-${source}-${videoId}-${bucket}`;
+  const width = opts.force ? VIDEO_MIRROR_FORCE_BUCKET_MS : MIRROR_FAILURE_COOLDOWN_MS;
+  const bucket = Math.floor(now / width);
+  const ns = opts.force ? "force-" : "";
+  return `video-mirror-${ns}${source}-${videoId}-${bucket}`;
 }
+
+/**
+ * Bucket width for USER-FORCED mirror retries (the Retry button). Ten minutes
+ * is short enough that a person who waits and tries again gets a real new
+ * attempt, and long enough that mashing the button is one job, not twenty.
+ */
+export const VIDEO_MIRROR_FORCE_BUCKET_MS = 10 * 60 * 1000;
 
 /**
  * Hard cap on how long a playback request will wait for the mirror enqueue.
@@ -843,6 +880,7 @@ const VIDEO_MIRROR_ENQUEUE_TIMEOUT_MS = 1_000;
  */
 export async function enqueueVideoMirror(
   data: VideoMirrorJobData,
+  opts: { force?: boolean } = {},
 ): Promise<boolean> {
   try {
     // `.catch` here (rather than relying on the outer try) guarantees the race
@@ -851,7 +889,9 @@ export async function enqueueVideoMirror(
     // repo means a green suite that still exits 1 (the `Errors N error` class).
     const accepted = videoMirrorQueue
       .add("inspiration-video-mirror", data, {
-        jobId: videoMirrorJobId(data.videoId, data.source),
+        jobId: videoMirrorJobId(data.videoId, data.source, Date.now(), {
+          force: opts.force,
+        }),
       })
       .then(() => true)
       .catch((err: unknown) => {
