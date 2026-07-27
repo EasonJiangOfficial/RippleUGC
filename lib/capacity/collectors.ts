@@ -51,9 +51,55 @@ async function safe(
   }
 }
 
-/** Start of the current UTC month. */
-function monthStartUtc(now: Date = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+/**
+ * Day-of-month the Resend subscription renews on. Resend meters the included
+ * volume per BILLING PERIOD, not per calendar month, and this account's period
+ * rolls over on the 15th — so a calendar-month window double-counts everything
+ * sent between the 1st and the 14th, which already belongs to the PREVIOUS
+ * period's (now-reset) meter.
+ *
+ * Confirmed empirically against production on 2026-07-26: the calendar-month
+ * count was 3,712 while the 15th-to-15th count was 1,763 — and Resend's own
+ * dashboard read 1,618. The calendar window was off by 2.1x; the billing
+ * window lands within noise of the provider's own number.
+ *
+ * Env-overridable (`RESEND_BILLING_CYCLE_DAY`) so a plan/anniversary change is
+ * a Railway variable rather than a redeploy. Values outside 1..28 are rejected
+ * back to the default — days 29-31 do not exist in every month, so allowing
+ * them would silently skew the window in February.
+ */
+export const RESEND_BILLING_CYCLE_DAY_DEFAULT = 15;
+
+export function resendBillingCycleDay(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.RESEND_BILLING_CYCLE_DAY;
+  if (raw === undefined || raw === null || raw.trim() === "") {
+    return RESEND_BILLING_CYCLE_DAY_DEFAULT;
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 28) {
+    console.warn(
+      `[capacity/collectors] RESEND_BILLING_CYCLE_DAY=${JSON.stringify(raw)} ` +
+        `is not an integer in 1..28 — using ${RESEND_BILLING_CYCLE_DAY_DEFAULT}`,
+    );
+    return RESEND_BILLING_CYCLE_DAY_DEFAULT;
+  }
+  return n;
+}
+
+/**
+ * Start of the billing period containing `now`, for a subscription that renews
+ * on `cycleDay` of each month (UTC). On or after the cycle day → this month's
+ * cycle day; before it → LAST month's cycle day. `Date.UTC` normalizes the
+ * month rollover, so December → January is handled without special-casing.
+ */
+export function billingPeriodStartUtc(now: Date, cycleDay: number): Date {
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth();
+  return now.getUTCDate() >= cycleDay
+    ? new Date(Date.UTC(y, m, cycleDay))
+    : new Date(Date.UTC(y, m - 1, cycleDay));
 }
 
 // ─── Authoritative DB collectors ────────────────────────────────────────────
@@ -78,7 +124,13 @@ export async function collectS3Storage(): Promise<CollectedMetric> {
   });
 }
 
-/** Resend sends this UTC month: EmailOutbox SENT via resend since month start. */
+/**
+ * Resend sends in the CURRENT BILLING PERIOD: EmailOutbox SENT via resend
+ * since the period start (see `billingPeriodStartUtc` / the cycle-day note
+ * above). Deliberately NOT `monthStartUtc` — the provider's meter resets on
+ * the renewal day, so a calendar-month window counts sends the provider has
+ * already forgotten and inflates the percentage.
+ */
 export async function collectResend(
   now: Date = new Date(),
 ): Promise<CollectedMetric> {
@@ -87,7 +139,7 @@ export async function collectResend(
       where: {
         status: "SENT",
         provider: "resend",
-        sentAt: { gte: monthStartUtc(now) },
+        sentAt: { gte: billingPeriodStartUtc(now, resendBillingCycleDay()) },
       },
     });
     return count;

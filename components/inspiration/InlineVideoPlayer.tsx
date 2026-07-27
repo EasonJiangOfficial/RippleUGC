@@ -60,6 +60,12 @@ type ProbeState = "playable" | "preparing" | "unavailable" | "unsupported";
 interface ProbeResult {
   state: ProbeState;
   reason?: string;
+  /** Present only when `state === "playable"` — the already-resolved playable
+   *  URL, so the <video> does not have to make a second round trip through the
+   *  play route just to be 302'd to it. Optional on purpose: a response without
+   *  it (an older deployment, or any future state that withholds it) falls back
+   *  to the redirecting route URL, which still works. */
+  url?: string;
 }
 
 /**
@@ -76,12 +82,38 @@ interface ProbeResult {
  */
 type PlayerState = "probing" | "preparing" | "playing" | "unavailable";
 
-/** Poll cadence for the "preparing" (TikTok mirror-in-progress) state — see
- *  this component's module doc, C5 in the play-route contract. */
-const POLL_INTERVAL_MS = 3000;
-/** 20 polls * 3s = a 60s ceiling before giving up and showing a retryable
- *  "preparing-timeout" state instead of spinning forever. */
-const MAX_POLLS = 20;
+/**
+ * Poll cadence for the "preparing" (TikTok mirror-in-progress) state — see
+ * this component's module doc, C5 in the play-route contract.
+ *
+ * RAMPED, not flat. This used to be a constant 3000 ms, which meant the player
+ * learned the mirror was ready an average of 1.5 s (and up to 3.4 s) after the
+ * video was ALREADY PLAYABLE — pure dead spinner appended to every cold play.
+ * That is expensive precisely where the distribution is densest: production
+ * mirror jobs finish at a p50 of ~6 s and the fastest finish in ~3.5 s, so the
+ * first few seconds are where an answer is most likely to be waiting.
+ *
+ * The gap for poll N is `POLL_SCHEDULE_MS[N-1]`, falling back to the last entry
+ * once the ramp is exhausted. Cheap: the probe path is a DB read plus a presign
+ * and never touches RapidAPI for TikTok, and the probe rate-limit bucket is
+ * already 240/min (play route) specifically to absorb polling — 23 polls a
+ * minute sits an order of magnitude under it.
+ */
+const POLL_SCHEDULE_MS = [600, 900, 1200, 1800, 2400, 3000] as const;
+
+/** Gap before poll number `n` (1-indexed: the delay AFTER the nth response). */
+function pollDelayMs(n: number): number {
+  return POLL_SCHEDULE_MS[Math.min(n, POLL_SCHEDULE_MS.length) - 1];
+}
+
+/**
+ * Ceiling before giving up with a retryable "preparing-timeout" instead of
+ * spinning forever. 23 polls across the ramp above sums to 57.9 s of wall
+ * clock — deliberately the SAME ~58 s ceiling the old 20 × 3000 ms gave, so
+ * the ramp buys responsiveness without shortening how long we are willing to
+ * wait. (The user-facing promise has always been "about a minute".)
+ */
+const MAX_POLLS = 23;
 
 /**
  * Hard ceiling on ONE probe request.
@@ -99,6 +131,26 @@ const MAX_POLLS = 20;
  * does, which is what guarantees words + a Retry button rather than a spinner.
  */
 const PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * Whether a probe-supplied `url` is safe to hand to `<video src>`.
+ *
+ * The play route only ever returns a presigned S3 GET or an allowlisted CDN
+ * URL, so in practice this always passes — but the value crosses the network as
+ * JSON and lands directly in a live subresource, which is exactly the shape
+ * that deserves a scheme check rather than trust. Anything that isn't an
+ * absolute http(s) URL falls back to the route URL, which cannot be anything
+ * other than our own origin.
+ */
+function isSafePlaybackUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether Retry can ever succeed, given the last known state/reason reported
@@ -157,12 +209,27 @@ function unavailableMessage(platform: string, reason: string | undefined): strin
   return "Playback isn't available for this video right now.";
 }
 
-/** Secondary "preparing" line — honest about WHY it's slow, only when we
- *  actually know (the TikTok-mirror-in-progress reason); a generic line
- *  otherwise rather than inventing a platform-specific claim. */
+/**
+ * Secondary "preparing" line — honest about WHY it's slow, only when we
+ * actually know (the TikTok-mirror-in-progress reason); a generic line
+ * otherwise rather than inventing a platform-specific claim.
+ *
+ * THIS COPY NO LONGER SAYS "this only happens once", and must not say it again.
+ * The sentence was true per video and false as a promise to the reader: only 15
+ * of 3,653 TikTok inspiration rows were mirrored when this was measured
+ * (2026-07-26 — 0.4%), so a person browsing the feed hits an unmirrored video
+ * on very nearly every click. "Only happens once" invites them to read the wait
+ * as a one-off toll they have already paid; in reality it recurs per video,
+ * essentially every time. It was also, for a third of attempts, a wait that
+ * ended in a failure panel rather than a video.
+ *
+ * "First plays take a few seconds" is the honest version: it sets the same
+ * expectation, names the real cost, and — because it is plural and general —
+ * never implies the user has finished paying it.
+ */
 function preparingSecondaryMessage(reason: string | undefined): string {
   if (reason === "tiktok-mirror-pending") {
-    return "Fetching it from TikTok — this only happens once.";
+    return "Downloading it from TikTok — first plays take a few seconds.";
   }
   return "This only takes a moment.";
 }
@@ -196,12 +263,19 @@ function preparingSecondaryMessage(reason: string | undefined): string {
  *
  * On mount (and whenever `id`, `source`, or a manual Retry changes), this
  * fetches `?probe=1` against the play route. A "preparing" answer polls again
- * every `POLL_INTERVAL_MS` up to `MAX_POLLS` times before giving up with a
+ * on the RAMPED cadence in `POLL_SCHEDULE_MS` (fast while an answer is most
+ * likely, settling to 3 s) up to `MAX_POLLS` times before giving up with a
  * retryable "preparing-timeout". A "playable" answer mounts a real <video>
- * pointed at the SAME url without `probe=1`, which redirects to the resolved
- * CDN bytes. Both "unavailable" and "unsupported" server states land in the
- * same degraded shell below; `isPermanentlyUnsupported` decides whether that
- * shell offers Retry.
+ * pointed at the `url` the probe already resolved — falling back to the same
+ * route url without `probe=1`, which redirects to those same bytes, whenever
+ * the server does not supply one. Both "unavailable" and "unsupported" server
+ * states land in the same degraded shell below; `isPermanentlyUnsupported`
+ * decides whether that shell offers Retry.
+ *
+ * A manual Retry additionally sends `retry=1` on its FIRST probe, which asks
+ * the play route to override the 24h mirror-failure cooldown once. Before that
+ * existed, Retry on a `tiktok-mirror-failed` panel re-rendered the identical
+ * panel for a full day — a button that could not do the thing it named.
  *
  * EVERY state is bounded and captioned, which is a hard requirement rather than
  * a nicety: `probing` by `PROBE_TIMEOUT_MS` on each request, `preparing` by
@@ -219,6 +293,9 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
   const [probeState, setProbeState] = useState<ProbeState | null>(null);
   const [reason, setReason] = useState<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
+  /** The URL the probe already resolved, when it supplied one. Null means
+   *  "fall back to the redirecting route URL". */
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
 
   // `id`/`source` can change on a live component (the slide-out is keyed by
   // video id, but guard here too rather than relying solely on the parent to
@@ -235,6 +312,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     setProbeState(null);
     setReason(undefined);
     setAttempt(0);
+    setResolvedUrl(null);
   }
 
   useEffect(() => {
@@ -243,11 +321,16 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     let pollsSoFar = 0;
 
     const probeUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}&probe=1`;
+    // A manual Retry (`attempt > 0`) asks the server to override the 24h mirror
+    // failure cooldown ONCE — see the play route's `retry=1` branch. Only the
+    // FIRST probe of the retry carries it; the polls that follow are ordinary
+    // status checks and must not each re-force a new job.
+    const firstProbeUrl = attempt > 0 ? `${probeUrl}&retry=1` : probeUrl;
 
-    async function probeOnce() {
+    async function probeOnce(url: string) {
       let result: ProbeResult;
       try {
-        const res = await fetch(probeUrl, {
+        const res = await fetch(url, {
           cache: "no-store",
           // Bounds BOTH the response headers and the body read — the signal
           // stays live until the body is consumed, so a route that answers
@@ -285,6 +368,11 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
         setPlayerState("playing");
         setProbeState(result.state);
         setReason(result.reason);
+        // Only accept an absolute http(s) URL. The <video> src is the one place
+        // a server-supplied string becomes a live subresource, so a relative or
+        // exotic-scheme value (`javascript:`, `data:`) is dropped in favour of
+        // the route URL rather than trusted.
+        setResolvedUrl(isSafePlaybackUrl(result.url) ? result.url! : null);
         return;
       }
 
@@ -299,7 +387,10 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
           setReason("preparing-timeout");
           return;
         }
-        timer = setTimeout(probeOnce, POLL_INTERVAL_MS);
+        // Ramped, not fixed — see POLL_SCHEDULE_MS. Scheduled AFTER the
+        // response resolves (not on a fixed wall-clock cadence), so a slow
+        // probe can never stack overlapping requests.
+        timer = setTimeout(() => probeOnce(probeUrl), pollDelayMs(pollsSoFar));
         return;
       }
 
@@ -310,7 +401,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
       setReason(result.reason);
     }
 
-    probeOnce();
+    probeOnce(firstProbeUrl);
 
     return () => {
       cancelled = true;
@@ -324,10 +415,16 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     setPlayerState("probing");
     setProbeState(null);
     setReason(undefined);
+    setResolvedUrl(null);
     setAttempt((n) => n + 1);
   }
 
-  const playUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}`;
+  const routePlayUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}`;
+  // Prefer the URL the probe already resolved (one fewer round trip, and media
+  // Range requests go straight to the origin instead of re-entering the route
+  // on every seek). Falls back to the redirecting route URL whenever the server
+  // did not supply one.
+  const playUrl = resolvedUrl ?? routePlayUrl;
   const permanentlyUnsupported = isPermanentlyUnsupported(probeState, reason);
   const showFallbackLink = playerState === "unavailable" && !!postUrl;
 

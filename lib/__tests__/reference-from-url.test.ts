@@ -16,6 +16,15 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+// ─── Queue mock ─────────────────────────────────────────────────────────────
+// reference-from-url now auto-enqueues phase-2 enrichment after creating a row
+// (lib/inspiration/auto-enrich.ts). Stubbed here so this suite never opens a
+// real Redis connection; the enqueue BEHAVIOUR is asserted in
+// lib/__tests__/reference-from-url-auto-enrich.test.ts.
+vi.mock("@/lib/queue", () => ({
+  popularCreatorEnrichQueue: { add: vi.fn(async () => ({ id: "job" })) },
+}));
+
 // ─── fetch-single-video mock ────────────────────────────────────────────────
 // parseVideoUrl is the real implementation (pure URL parsing) so the tests
 // exercise the actual platform / id extraction; fetchSingleVideo is stubbed.
