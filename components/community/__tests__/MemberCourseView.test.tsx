@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
-import { MemberCourseView } from "@/components/community/MemberCourseView";
+import { MemberCourseView, LessonFinishButton } from "@/components/community/MemberCourseView";
 
 const searchParams: { lesson: string | null } = { lesson: null };
 vi.mock("next/navigation", () => ({
@@ -113,7 +113,7 @@ describe("MemberCourseView — rendering all present formats together (headline 
 });
 
 describe("MemberCourseView — Finish gating (D2: video governs whenever present)", () => {
-  it("Finish is ABSENT while canFinish is false and PRESENT once a progress ping reports canFinish:true (video+text still gates on the video)", async () => {
+  it("Finish renders DISABLED (grayed out, non-clickable) while canFinish is false, and becomes ENABLED once a progress ping reports canFinish:true (video+text still gates on the video)", async () => {
     const l = lesson({
       hasVideo: true,
       hasText: true,
@@ -144,6 +144,9 @@ describe("MemberCourseView — Finish gating (D2: video governs whenever present
           }),
         } as Response;
       }
+      if (url.includes("/finish") && method === "POST") {
+        throw new Error("Finish must never be POSTed while the button is disabled");
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -154,15 +157,24 @@ describe("MemberCourseView — Finish gating (D2: video governs whenever present
     // the auto-select-first-lesson effect has actually flipped `active`,
     // which happens a tick after the title first appears in the sidebar.
     expect(await screen.findByText(/Watch to the end of the video/i)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+    // ALWAYS rendered now (owner 2026-07-26) — never absent, just disabled.
+    const lockedBtn = screen.getByRole("button", { name: /finish/i });
+    expect(lockedBtn).toHaveAttribute("aria-disabled", "true");
+    // Clicking the disabled button must not reach the network at all — the
+    // /finish throw above would fail the test if it somehow did.
+    fireEvent.click(lockedBtn);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/finish"))).toBe(
+      false,
+    );
 
     const video = await findEl<HTMLVideoElement>("video");
     Object.defineProperty(video, "duration", { value: 120, configurable: true });
     fireEvent.ended(video);
 
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /finish/i })).toBeTruthy(),
-    );
+    await waitFor(() => {
+      const btn = screen.getByRole("button", { name: /finish/i });
+      expect(btn).not.toHaveAttribute("aria-disabled");
+    });
   });
 
   it("a PDF-only lesson shows Finish immediately", async () => {
@@ -207,7 +219,7 @@ describe("MemberCourseView — Finish gating (D2: video governs whenever present
     expect(await screen.findByRole("button", { name: /finish/i })).toBeTruthy();
   });
 
-  it("handles the 409 video_not_finished race gracefully — re-hides Finish and shows an inline message", async () => {
+  it("handles the 409 video_not_finished race gracefully — re-disables Finish and shows an inline message", async () => {
     // Client believes canFinish is true (stale/optimistic), but the server's
     // high-water mark disagrees when Finish is actually pressed.
     const l = lesson({ hasVideo: true, canFinish: true, durationSec: 120 });
@@ -247,7 +259,11 @@ describe("MemberCourseView — Finish gating (D2: video governs whenever present
     await waitFor(() =>
       expect(screen.getByText(/Keep watching to the end of the video/i)).toBeTruthy(),
     );
-    expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+    // Re-disabled, not removed — the button is never simply absent.
+    expect(screen.getByRole("button", { name: /finish/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });
 
@@ -312,8 +328,14 @@ describe("MemberCourseView — Finish reachability + single-submit guard (round-
 
     render(<MemberCourseView communityId="community-1" />);
 
-    // Before the unlock: no Finish button exists at all yet to steal focus.
+    // Before the unlock: the (disabled) Finish button exists, but nothing has
+    // programmatically focused it yet — the effect only fires on the
+    // false→true edge, never on mount.
     await screen.findByText(/Watch to the end of the video/i);
+    expect(screen.getByRole("button", { name: /finish/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(document.activeElement).toBe(document.body);
 
     const video = await findEl<HTMLVideoElement>("video");
@@ -386,5 +408,50 @@ describe("MemberCourseView — ?lesson= deep-link (the roadmap tab depends on th
     render(<MemberCourseView communityId="community-1" />);
 
     await waitFor(() => expect(screen.getByText("bbb")).toBeTruthy());
+  });
+});
+
+describe("LessonFinishButton — always rendered, disabled-with-tooltip (owner 2026-07-26)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders disabled (aria-disabled, NOT the native disabled attribute) when canFinish is false, and a click does NOT call onFinish", () => {
+    const onFinish = vi.fn();
+    render(<LessonFinishButton canFinish={false} finishing={false} onFinish={onFinish} />);
+
+    const btn = screen.getByRole("button", { name: /finish/i });
+    // aria-disabled, not native `disabled` — a natively disabled button does
+    // not reliably fire hover/focus events in browsers, which would silently
+    // kill the tooltip below. See the component doc comment.
+    expect(btn).toHaveAttribute("aria-disabled", "true");
+    expect(btn).not.toBeDisabled();
+
+    fireEvent.click(btn);
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it("the disabled button's tooltip copy is present in the DOM, wired via aria-describedby", () => {
+    render(<LessonFinishButton canFinish={false} finishing={false} onFinish={() => {}} />);
+
+    const btn = screen.getByRole("button", { name: /finish/i });
+    const describedById = btn.getAttribute("aria-describedby");
+    expect(describedById).toBeTruthy();
+
+    const tooltip = document.getElementById(describedById as string);
+    expect(tooltip).toBeTruthy();
+    expect(tooltip).toHaveTextContent("Complete the video entirely to mark as finished.");
+  });
+
+  it("renders enabled (no aria-disabled) when canFinish is true, and a click calls onFinish", () => {
+    const onFinish = vi.fn();
+    render(<LessonFinishButton canFinish={true} finishing={false} onFinish={onFinish} />);
+
+    const btn = screen.getByRole("button", { name: /finish/i });
+    expect(btn).not.toHaveAttribute("aria-disabled");
+    expect(btn).not.toHaveAttribute("aria-describedby");
+
+    fireEvent.click(btn);
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 });
