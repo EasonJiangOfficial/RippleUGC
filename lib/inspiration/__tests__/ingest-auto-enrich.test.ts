@@ -6,6 +6,21 @@
  * `ingestNiche` and every "nudges" test below fails (0 calls); revert the
  * `fastFields(...)` spread in the create branch and the fast-path tests fail
  * (hook/format undefined). Confirmed red before the implementation landed.
+ *
+ * ─── Popular-creators-only gating (2026-07-26) ───────────────────────────────
+ * This test drives `ingestNiche` through Lane B (the metered TikTok hashtag
+ * lane, mocked via `discoverTikTokByHashtag`) to exercise the phase-1/phase-2
+ * logic in isolation from Lane A. Since the popular-creators-only ruling,
+ * Lane B is OFF unless `TREND_INGEST_HASHTAG_DISCOVERY=true`, and EVERY
+ * admitted video — from either lane — must pass the live popularity gate
+ * (`loadPopularCreatorKeys` / `isFromPopularCreator`, see
+ * lib/inspiration/trending-creator-filter.ts). `beforeEach` below opts the
+ * hashtag lane in and stubs `publicCreator.findMany` so `video()`'s fixed
+ * `creatorHandle: "creator"` on `TIKTOK` reads as popular; `afterEach`
+ * restores the env var so this file can't leak the lane on into any other
+ * suite. `publicCreatorVideo.findMany` (Lane A's own source table) is also
+ * stubbed to `[]` so Lane A contributes nothing and stays out of these
+ * Lane-B-focused assertions.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -14,6 +29,8 @@ const { prismaMock } = vi.hoisted(() => ({
     niche: { findUnique: vi.fn() },
     trendVideo: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
     trendVideoMetric: { create: vi.fn() },
+    publicCreator: { findMany: vi.fn() },
+    publicCreatorVideo: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -58,6 +75,9 @@ const video = (id: string, caption: string | null = "grwm before my shift") => (
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Opt the metered hashtag lane (Lane B) in — this file drives ingestNiche
+  // through it deliberately, isolated from Lane A. See the module doc above.
+  process.env.TREND_INGEST_HASHTAG_DISCOVERY = "true";
   prismaMock.niche.findUnique.mockResolvedValue({
     id: "n1",
     name: "Fitness",
@@ -65,6 +85,14 @@ beforeEach(() => {
   });
   prismaMock.trendVideo.findUnique.mockResolvedValue(null);
   prismaMock.trendVideo.create.mockResolvedValue({ id: "tv-new" });
+  // The popularity gate: `video()`'s fixed creatorHandle "creator" on TIKTOK
+  // (the only platform Lane B's hashtag discovery admits) reads as popular.
+  prismaMock.publicCreator.findMany.mockResolvedValue([
+    { platform: "TIKTOK", username: "creator" },
+  ]);
+  // Lane A's own source table — stubbed empty so it contributes nothing and
+  // stays out of these Lane-B-focused assertions.
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   mirrorThumbnailMock.mockImplementation(
     async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
       items.map((it) =>
@@ -79,6 +107,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
   vi.restoreAllMocks();
 });
 

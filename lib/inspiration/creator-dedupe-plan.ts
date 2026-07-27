@@ -46,18 +46,50 @@ export interface DedupeCandidateRow {
   platformVideoIds: string[];
 }
 
-/** All rows sharing one `(platform, lower(btrim(username)))` fold. */
+/**
+ * How a group was discovered. Defaults to `"fold"` (the ORIGINAL #1104
+ * username-fold signal) when omitted, so every pre-existing fixture/call
+ * site that never set it keeps behaving exactly as before.
+ *
+ *  - `"fold"`: rows share `lower(btrim(username))` — case/whitespace
+ *    duplicates. classifyGroup applies the original evidence ladder
+ *    (video overlap / handle uniqueness / connected identity).
+ *  - `"identity"`: rows share a non-null `igUserId` across DIFFERENT
+ *    usernames — a RENAME. DEFINITIVE (the provider's own numeric account
+ *    id), so classifyGroup always returns "same-account" for these. A
+ *    handle rename can never be seen by the username fold, which is
+ *    exactly why this signal exists (see module doc).
+ *  - `"video-overlap"`: rows share >= CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD
+ *    provider video ids across DIFFERENT usernames with NO matching
+ *    igUserId. WEAK evidence alone — could be one person legitimately
+ *    running several distinct accounts (cross-posting), or a scrape
+ *    mis-attribution — so classifyGroup always returns "ambiguous" for
+ *    these; never merged without --force, same as the original 9
+ *    ambiguous YouTube fold groups.
+ */
+export type GroupKind = "fold" | "identity" | "video-overlap";
+
+/** All rows one grouping signal considers the same real-world account. */
 export interface DedupeGroup {
   platform: Platform;
-  /** The canonical username every row in the group folds to. */
+  /**
+   * For `kind: "fold"` (default): the canonical username every row in the
+   * group folds to. For `"identity"` / `"video-overlap"` groups (which by
+   * construction span DIFFERENT usernames) this is a cosmetic label for
+   * reporting only — e.g. `"nickdpredicts ↔ talkswitnick"` — never a real
+   * fold, and never consulted by classifyGroup for those kinds.
+   */
   fold: string;
   rows: DedupeCandidateRow[];
   /**
    * How many DISTINCT `ConnectedAccount.platformUserId` values the platform
    * currently associates with this fold. 1 ⇒ one real account wore both
    * rows; ≥2 ⇒ the string is a display name shared by several real accounts.
+   * Meaningless (and unused) for `"identity"` / `"video-overlap"` groups.
    */
   distinctPlatformUserIds: number;
+  /** See {@link GroupKind}. Omitted ⇒ `"fold"`. */
+  kind?: GroupKind;
 }
 
 export type GroupVerdict = "same-account" | "ambiguous";
@@ -94,6 +126,19 @@ export interface GroupClassification {
  * channel-id backfill can still resolve.
  */
 export function classifyGroup(group: DedupeGroup): GroupClassification {
+  if (group.kind === "identity") {
+    return {
+      verdict: "same-account",
+      reason: `equal non-null igUserId across ${group.rows.length} rows — same provider account under a different handle (a rename), independent of the username fold`,
+    };
+  }
+  if (group.kind === "video-overlap") {
+    return {
+      verdict: "ambiguous",
+      reason:
+        "shares provider video id(s) across DIFFERENT usernames with no matching igUserId — evidence alone, not proof: could be one person cross-posting under several real accounts, or a scrape mis-attribution",
+    };
+  }
   const overlap = duplicatePlatformVideoIds(group.rows);
   if (overlap.length > 0) {
     return {
@@ -212,6 +257,21 @@ export interface MergedFlags {
   autoActive: boolean;
 }
 
+/**
+ * One exact (creatorId, platformVideoId) row applyMerge must act on.
+ * Precise per-row instructions rather than a flat `platformVideoId[]` list
+ * scoped to `{ creatorId: { in: loserIds } }` — see finding 3 / #1104-repair:
+ * on a 3+-row group, a video id held by TWO losers but not the survivor must
+ * lose only the SECOND holder's copy, and a batched `creatorId: { in:
+ * loserIds }` predicate cannot express "all but one of these losers" — it
+ * either matches all of them (deleting the video from the corpus entirely,
+ * the bug) or none.
+ */
+export interface VideoRowInstruction {
+  creatorId: string;
+  platformVideoId: string;
+}
+
 export interface MergePlan {
   platform: Platform;
   fold: string;
@@ -224,15 +284,35 @@ export interface MergePlan {
   flags: MergedFlags;
   absorbed: AbsorbedFields;
   /**
-   * `platformVideoId`s the survivor already holds AND a loser also holds.
-   * Re-pointing these would violate `@@unique([creatorId, platformVideoId])`,
-   * so the loser's copy is DELETED instead of moved. These are the only
-   * PublicCreatorVideo rows this merge destroys, and the count is exactly the
-   * expected drop in the table's total.
+   * `platformVideoId`s deleted rather than moved — reporting/gate-(c) view.
+   * On a group larger than 2 rows the SAME id can appear more than once
+   * (one entry per redundant holder deleted), so `.length` is the number of
+   * ROWS deleted, not the number of distinct ids — exactly the count gate
+   * (c) needs to balance the projected `PublicCreatorVideo` total. See
+   * `videoDeletions` for the exact (creatorId, platformVideoId) rows this
+   * summarizes — applyMerge executes THAT, never a re-derivation from this
+   * flat list.
    */
   duplicateVideoIds: string[];
-  /** Loser-held `platformVideoId`s that move to the survivor. */
+  /** Loser-held `platformVideoId`s that move to the survivor (reporting view; see `videoRepoints`). */
   repointedVideoIds: string[];
+  /**
+   * Exact rows to DELETE. Every entry's `platformVideoId` is already held by
+   * the survivor OR by an earlier (donors-ordered) loser — the row is
+   * strictly redundant. Executing these individually (never a batched
+   * `creatorId: { in: loserIds } `) is what makes a 3+-row group safe: only
+   * the SPECIFIC redundant holder is deleted, never every holder of an id
+   * that happens to repeat across losers.
+   */
+  videoDeletions: VideoRowInstruction[];
+  /**
+   * Exact rows to REPOINT onto the survivor — exactly ONE holder per
+   * distinct `platformVideoId` not already on the survivor (the first
+   * holder encountered in donors order; every OTHER holder of that same id
+   * is a `videoDeletions` entry instead, never a second repoint of the same
+   * id, which would violate `@@unique([creatorId, platformVideoId])`).
+   */
+  videoRepoints: VideoRowInstruction[];
 }
 
 /**
@@ -293,26 +373,66 @@ export function planMerge(group: DedupeGroup): MergePlan {
   absorb("popularNicheId", survivor.popularNicheId, (r) => r.popularNicheId);
   absorb("popularCampaignId", survivor.popularCampaignId, (r) => r.popularCampaignId);
 
-  const displayName = pickDisplayName(group.rows, group.fold);
+  // `pickDisplayName`'s username-rescue fallback assumes every row's
+  // username is a variant of the SAME handle (the fold) — exactly true for
+  // "fold" groups, but never true for "identity"/"video-overlap"
+  // (cross-fold) groups, where the two rows are genuinely DIFFERENT real
+  // handles. Passing the cosmetic "A ↔ B" label as `fold` there would never
+  // match either username, so the fallback would "rescue" one handle as a
+  // fake displayName for the other — nonsensical (a handle is not a display
+  // name). Cross-fold groups therefore only ever absorb an EXISTING
+  // displayName, never synthesize one from the other row's handle.
+  const displayName =
+    group.kind === "identity" || group.kind === "video-overlap"
+      ? group.rows.map((r) => r.displayName?.trim()).find((d): d is string => !!d) ?? null
+      : pickDisplayName(group.rows, group.fold);
   if (survivor.displayName === null && displayName) {
     absorbed.displayName = displayName;
   }
 
-  const canonicalUsername = group.fold;
+  // Rename-class ("identity") merges must NOT force the survivor onto the
+  // group's cosmetic label — group.fold there is a "usernameA ↔ usernameB"
+  // display string, not a real shared fold, and the two rows are genuinely
+  // different real handles (one is the account's CURRENT handle). The
+  // survivor keeps its own handle; only a hygiene canonicalization of that
+  // SAME handle (trim/case) is ever applied, never a cross-handle rewrite.
+  // Only "fold" groups (the original case/whitespace-collision class) ever
+  // rewrite the survivor onto a shared canonical fold.
+  const canonicalUsername =
+    group.kind === "identity"
+      ? canonicalCreatorUsername(survivor.username)
+      : group.fold;
   const usernameRewrite =
     survivor.username === canonicalUsername
       ? null
       : { from: survivor.username, to: canonicalUsername };
 
-  const survivorVideoIds = new Set(survivor.platformVideoIds);
+  // `claimedBy` tracks, per distinct platformVideoId, WHICH row (the
+  // survivor, or the first loser encountered in donors/oldest-first order)
+  // already "owns" it in the merged result. Every OTHER holder of that same
+  // id — a second, third, ... loser — is redundant and gets its OWN
+  // (creatorId, platformVideoId) deletion instruction, never a batched one
+  // scoped to every loser. This is the finding-3 fix: on a 2-row group there
+  // is only ever at most one other holder, so this reduces to the original
+  // behavior exactly (see the existing fixture tests below); on a 3+-row
+  // group it is what stops a video held by two losers (but not the
+  // survivor) from being deleted from BOTH instead of moved from one.
+  const claimedBy = new Map<string, string>();
+  for (const videoId of survivor.platformVideoIds) claimedBy.set(videoId, survivor.id);
   const duplicateVideoIds: string[] = [];
   const repointedVideoIds: string[] = [];
-  const claimed = new Set(survivorVideoIds);
-  for (const loser of losers) {
-    for (const videoId of loser.platformVideoIds) {
-      if (claimed.has(videoId)) duplicateVideoIds.push(videoId);
-      else {
-        claimed.add(videoId);
+  const videoDeletions: VideoRowInstruction[] = [];
+  const videoRepoints: VideoRowInstruction[] = [];
+  for (const loser of donors) {
+    for (const videoId of new Set(loser.platformVideoIds)) {
+      if (claimedBy.has(videoId)) {
+        // Survivor, or an earlier loser, already holds this id — THIS
+        // loser's copy specifically is the redundant one.
+        videoDeletions.push({ creatorId: loser.id, platformVideoId: videoId });
+        duplicateVideoIds.push(videoId);
+      } else {
+        claimedBy.set(videoId, loser.id);
+        videoRepoints.push({ creatorId: loser.id, platformVideoId: videoId });
         repointedVideoIds.push(videoId);
       }
     }
@@ -329,6 +449,8 @@ export function planMerge(group: DedupeGroup): MergePlan {
     absorbed,
     duplicateVideoIds,
     repointedVideoIds,
+    videoDeletions,
+    videoRepoints,
   };
 }
 
@@ -394,4 +516,123 @@ export function planNormalize(
     displayName:
       row.displayName === null && rawTrimmed !== to ? rawTrimmed : null,
   };
+}
+
+/**
+ * ─── Cross-fold rename detection (finding 1, 2026-07-26) ───────────────────
+ *
+ * PR #1104 merged only CASE-FOLD duplicates — groups under
+ * `lower(btrim(username))`. That definition structurally cannot see a handle
+ * RENAME: two rows for the same real account under two DIFFERENT handles
+ * never share a fold, so they were invisible to the original detector and
+ * the partial unique index it shipped. A production probe (2026-07-26) found
+ * exactly this: 3 Instagram accounts each holding two `PublicCreator` rows —
+ * one per handle the account has worn — proven by a shared, provider-issued,
+ * numeric `igUserId`.
+ *
+ * The functions below are the pure "how do we FIND a rename" half. What to
+ * do once found is unchanged: `classifyGroup` treats an `"identity"`-kind
+ * group as definitively the same account (the numeric id IS the account),
+ * and a `"video-overlap"`-kind group — evidence that is real but not proof —
+ * as ambiguous, exactly like the original 9 ambiguous YouTube fold groups.
+ */
+
+/** A PublicCreator row reduced to what cross-fold video-overlap detection needs. */
+export interface VideoOverlapCandidateRow {
+  id: string;
+  platform: Platform;
+  /** Canonical username — used only to tell rows in the SAME fold apart (excluded). */
+  fold: string;
+  platformVideoIds: readonly string[];
+}
+
+/** A pair of DIFFERENT-fold rows sharing provider video ids on one platform. */
+export interface VideoOverlapPair {
+  platform: Platform;
+  aId: string;
+  bId: string;
+  sharedVideoIds: string[];
+}
+
+/**
+ * Minimum shared provider video ids for a cross-fold pair to be surfaced at
+ * all. Chosen from production evidence, not guessed: it is the LOWEST count
+ * among the two real corroborated pairs found in production (samba.liftz /
+ * tradingwifniki, 3 shared ids; nik1talks / nik1vibez, 7). A threshold of 3
+ * surfaces every pair with at least as much evidence as the weakest
+ * confirmed case, while suppressing the far more common single-shared-id
+ * accident (a duet, a repost, a scrape mis-attribution touching just one
+ * id) that carries no real signal alone in a corpus this size. Below-
+ * threshold overlap is invisible to this detector entirely — it is not
+ * reported as ambiguous, it is simply not considered evidence.
+ *
+ * This is independent of, and does not gate, the "identity" (igUserId)
+ * signal — a proven pair is proven regardless of how many videos it shares.
+ */
+export const CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD = 3;
+
+/**
+ * Find every pair of DIFFERENT-fold, same-platform rows sharing at least
+ * `threshold` provider video ids. Pure, no I/O — callers load rows and
+ * (separately) decide whether a pair is already accounted for by a stronger
+ * signal (e.g. a matching `igUserId`) before treating it as ambiguous.
+ *
+ * Implemented as an inverted index (videoId -> holder ids) rather than an
+ * O(n^2) row-pair scan: only rows that actually share at least one video id
+ * ever get compared, which is the overwhelming majority-empty case in a
+ * corpus where most creators share nothing.
+ */
+export function findCrossFoldVideoOverlapPairs(
+  rows: readonly VideoOverlapCandidateRow[],
+  threshold: number = CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD,
+): VideoOverlapPair[] {
+  const foldById = new Map(rows.map((r) => [r.id, r.fold]));
+  const platformById = new Map(rows.map((r) => [r.id, r.platform]));
+
+  // videoId key -> holder row ids (scoped per platform so two platforms can
+  // never be compared even if a provider video id string were to collide).
+  const holdersByVideo = new Map<string, Set<string>>();
+  for (const row of rows) {
+    for (const videoId of new Set(row.platformVideoIds)) {
+      const key = `${row.platform} ${videoId}`;
+      let holders = holdersByVideo.get(key);
+      if (!holders) holdersByVideo.set(key, (holders = new Set()));
+      holders.add(row.id);
+    }
+  }
+
+  const sharedByPair = new Map<
+    string,
+    { platform: Platform; aId: string; bId: string; sharedVideoIds: string[] }
+  >();
+  for (const [key, holders] of holdersByVideo) {
+    if (holders.size < 2) continue;
+    const videoId = key.slice(key.indexOf(" ") + 1);
+    const ids = [...holders].sort();
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const aId = ids[i];
+        const bId = ids[j];
+        if (foldById.get(aId) === foldById.get(bId)) continue; // same fold — not this detector's job
+        const pairKey = `${aId}|${bId}`;
+        let entry = sharedByPair.get(pairKey);
+        if (!entry) {
+          sharedByPair.set(
+            pairKey,
+            (entry = {
+              platform: platformById.get(aId)!,
+              aId,
+              bId,
+              sharedVideoIds: [],
+            }),
+          );
+        }
+        entry.sharedVideoIds.push(videoId);
+      }
+    }
+  }
+
+  return [...sharedByPair.values()]
+    .filter((p) => p.sharedVideoIds.length >= threshold)
+    .sort((a, b) => (a.aId < b.aId ? -1 : a.aId > b.aId ? 1 : a.bId < b.bId ? -1 : 1));
 }

@@ -30,7 +30,12 @@
  * bumped forward by a later, unrelated failure of the same account.
  */
 import { prisma } from "@/lib/prisma";
-import { isHardCredentialFailureMessage } from "@/lib/posts/session-invalidated";
+import {
+  isHardCredentialFailureMessage,
+  isNeverGrantedPagePermissionMessage,
+  isTikTokRefreshTokenDeadMessage,
+  isSessionInvalidatedMessage,
+} from "@/lib/posts/session-invalidated";
 
 /**
  * Stamp `needsReauthAt = now()` on `connectedAccountId` when `failureText`
@@ -72,4 +77,45 @@ export async function clearNeedsReauth(
     where: { id: connectedAccountId, needsReauthAt: { not: null } },
     data: { needsReauthAt: null },
   });
+}
+
+const REAUTH_PLATFORM_LABELS: Record<string, string> = {
+  FACEBOOK: "Facebook",
+  INSTAGRAM: "Instagram",
+  TIKTOK: "TikTok",
+  YOUTUBE: "YouTube",
+};
+
+/**
+ * Build the actionable "reconnect" message for `retryPublishTarget`'s
+ * terminal precheck (an account already flagged `needsReauthAt`, whose next
+ * retry can only fail the exact same way). Names the SPECIFIC failure class
+ * via the existing per-class matchers in session-invalidated.ts — a "Reconnect
+ * Facebook — Ripple needs page permissions" style message — instead of a
+ * generic "reconnect" nudge, when a recent hard-failure message is available
+ * to classify. Falls back to a generic-but-still-actionable message when none
+ * is (e.g. the flag was set from an older post whose PostLog isn't in scope).
+ *
+ * `recentFailureText` should be the most recent hard-credential-shaped ERROR
+ * PostLog message observed for this target/account, if any — callers decide
+ * how far back to look.
+ */
+export function reauthActionMessage(
+  platform: string,
+  username: string,
+  recentFailureText?: string | null,
+): string {
+  const label = REAUTH_PLATFORM_LABELS[platform.toUpperCase()] ?? platform;
+  if (recentFailureText) {
+    if (isNeverGrantedPagePermissionMessage(recentFailureText)) {
+      return `Reconnect ${label} — Ripple needs a Page permission @${username} didn't grant last time. Reconnect and approve every requested permission.`;
+    }
+    if (isTikTokRefreshTokenDeadMessage(recentFailureText)) {
+      return `Reconnect TikTok — @${username}'s access expired and can't auto-refresh. Reconnect the account to keep posting.`;
+    }
+    if (isSessionInvalidatedMessage(recentFailureText)) {
+      return `Reconnect ${label} — @${username}'s session was invalidated. Reconnect the account to keep posting.`;
+    }
+  }
+  return `Reconnect ${label} — @${username} needs to be reconnected before Ripple can publish to it again.`;
 }

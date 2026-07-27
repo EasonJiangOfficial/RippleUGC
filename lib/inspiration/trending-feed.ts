@@ -47,6 +47,7 @@ import {
   type TrendDirection,
 } from "./trends";
 import { diversifyByCreator, MAX_VIDEOS_PER_CREATOR } from "./search";
+import { selectPopularCreatorTrendVideoIds } from "./trending-creator-filter";
 
 /** Origin of a trending feed item — primary corpus vs. admin-curated fallback. */
 export type TrendingFeedSource = "TREND_VIDEO" | "PUBLIC_CREATOR";
@@ -119,13 +120,39 @@ function scoreRow(
 }
 
 /**
- * The "Trending Now" feed — recent TrendVideos ranked by trendScore, padded
- * with admin-curated PublicCreatorVideos (from admin-marked popular
- * creators) so the section is never blank when the TrendVideo corpus is
- * thin. THE FIX: both pools are scored with the identical `trendScore` and
- * sorted TOGETHER before the per-creator cap is applied — a low-view primary
- * row can no longer outrank a high-view pad row just because it happened to
- * come from the primary corpus.
+ * The "Trending Now" feed — recent TrendVideos ranked by trendScore, unioned
+ * with PublicCreatorVideos from admin-marked popular creators. THE FIX (2026-
+ * 07-26): both pools are scored with the identical `trendScore` and sorted
+ * TOGETHER before the per-creator cap is applied — a low-view primary row can
+ * no longer outrank a high-view pad row just because it happened to come from
+ * the primary corpus.
+ *
+ * ─── POPULAR CREATORS ONLY (owner ruling, 2026-07-26) ───────────────────────
+ * BOTH pools are now restricted to creators who are CURRENTLY popular:
+ *   - the PublicCreatorVideo pool already was, via `creator.isPopular` — a
+ *     real relation filter, so it needs nothing new;
+ *   - the TrendVideo pool is restricted by an id prefilter that semi-joins
+ *     `TrendVideo.creatorHandle` back onto `PublicCreator` on
+ *     `lower(btrim(...))`, platform-scoped. See
+ *     ./trending-creator-filter.ts for why the match folds case/whitespace
+ *     and why this is a live join rather than a denormalized flag.
+ *
+ * Nothing is deleted — a TrendVideo row from a non-popular creator stays in
+ * the table (it still feeds Inspiration Ask retrieval, semantic search and
+ * format discovery), it just never reaches this feed. Relaxing the rule later
+ * is a one-line revert of the prefilter, with no backfill.
+ *
+ * MEASURED CONSEQUENCE (production, read-only probe, 2026-07-26): of 2,662
+ * TrendVideo rows, 2,095 (78.7%) are from popular creators — but ALL of those
+ * arrived through the admin seed-from-creators tool, and every one of the 514
+ * rows that hashtag discovery actually ingested is from a NON-popular creator
+ * (0 hits in each of the last-7d / 7-30d / older buckets). Inside the feed's
+ * short recency windows the surviving TrendVideo contribution is therefore
+ * currently ZERO (7d: 0 of 42; 14d: 0 of 54; 30d: 0 of 105) and the feed is
+ * served entirely by the popular-creator pool, which is healthy in the same
+ * windows (7d: 791 videos, 14d: 1,477, 30d: 3,049). The section does not go
+ * empty. lib/inspiration/ingest.ts is what re-points ingestion so the primary
+ * corpus stops being 100% unusable content.
  */
 export async function getTrendingFeed(
   options: { nicheId?: string; recencyDays?: number; limit?: number } = {},
@@ -135,9 +162,27 @@ export async function getTrendingFeed(
   const since = new Date(Date.now() - recencyDays * 24 * 60 * 60 * 1000);
   const now = new Date();
 
-  const [trendRows, pcvRows] = await Promise.all([
+  // Popular-creator gate for the primary pool. Resolved to ids first because
+  // the handle→creator match needs SQL (`lower(btrim(...))` on both sides,
+  // platform-scoped) that Prisma's query builder cannot express, and because
+  // the CANDIDATE_POOL cap must be applied AFTER the gate — capping first and
+  // filtering in JS would hand back a pool made mostly of rows we then throw
+  // away. The typed `findMany` below still owns every other filter.
+  const popularTrendVideoIds = await selectPopularCreatorTrendVideoIds({
+    since,
+    nicheId: options.nicheId,
+    limit: CANDIDATE_POOL,
+  });
+
+  const fetchTrendRows = () =>
     prisma.trendVideo.findMany({
       where: {
+        // The popularity gate. Redundant-looking alongside the filters below
+        // — the prefilter applied them too — but they are deliberately kept
+        // in BOTH places: this typed `where` stays the single readable
+        // statement of what the feed shows, and it keeps holding even if the
+        // prefilter is ever relaxed or replaced.
+        id: { in: popularTrendVideoIds },
         postedAt: { gte: since },
         ...(options.nicheId ? { nicheId: options.nicheId } : {}),
         // Exclude rows CONFIRMED permanently unrecoverable — see
@@ -153,7 +198,16 @@ export async function getTrendingFeed(
           select: { viewCount: true, capturedAt: true },
         },
       },
-    }),
+    });
+
+  // Skip the round-trip entirely when the gate admitted nothing — an
+  // `id IN ()` query returns the same empty result at the cost of a query, and
+  // an empty gate is the common case today (see the docstring).
+  const trendRowsPromise: Promise<Awaited<ReturnType<typeof fetchTrendRows>>> =
+    popularTrendVideoIds.length === 0 ? Promise.resolve([]) : fetchTrendRows();
+
+  const [trendRows, pcvRows] = await Promise.all([
+    trendRowsPromise,
     prisma.publicCreatorVideo.findMany({
       where: {
         postedAt: { gte: since },

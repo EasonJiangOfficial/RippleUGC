@@ -1,20 +1,34 @@
 /**
- * Merge the case-collision duplicate `PublicCreator` rows, and canonicalize
- * the usernames that are left.
+ * Merge duplicate `PublicCreator` rows, and canonicalize the usernames that
+ * are left.
  *
  * Owner ruling 2026-07-26: "Yes, merge and prevent recurrence" — and, when
  * shown two examples, "there are other duplicates not just those 2". There
- * are 76.
+ * are 76 case/whitespace duplicates (#1104) — and, per a follow-up
+ * production re-probe, a SECOND duplicate class #1104 could not see at all
+ * (finding 1, below).
  *
- * ─── What went wrong ───────────────────────────────────────────────────────
- * `@@unique([platform, username])` is a Postgres unique index and Postgres
- * unique indexes are CASE-SENSITIVE, so ("YOUTUBE","Eason Jiang") and
- * ("YOUTUBE","eason jiang") are two legal rows for one creator. Two producers
- * exploited that (see lib/inspiration/creator-identity.ts for the full
- * history); the second one forked 74 creators in a 22-second window on its
- * first backfill tick. Recurrence is prevented by the producer fix plus
- * prisma/migrations/20260726140000_public_creator_ci_unique_username. THIS
- * script cleans up what already landed.
+ * ─── Three independent grouping signals ────────────────────────────────────
+ *   1. USERNAME FOLD (original, #1104): `(platform, lower(btrim(username)))`
+ *      — case/whitespace duplicates. `@@unique([platform, username])` is a
+ *      Postgres unique index and Postgres unique indexes are CASE-SENSITIVE,
+ *      so ("YOUTUBE","Eason Jiang") and ("YOUTUBE","eason jiang") are two
+ *      legal rows for one creator. Recurrence is prevented by the producer
+ *      fix plus prisma/migrations/20260726140000_public_creator_ci_unique_username.
+ *   2. IG USER ID (NEW, finding 1): `(platform, igUserId)` for non-null
+ *      igUserId — a handle RENAME. The username fold structurally cannot
+ *      see this (the two rows have different folds by definition), but the
+ *      provider's own numeric account id is DEFINITIVE proof they are one
+ *      account. A 2026-07-26 production probe found exactly 3 such pairs.
+ *      ALWAYS mergeable (see classifyGroup's `"identity"` branch).
+ *   3. VIDEO OVERLAP (NEW, finding 1): rows on the same platform, different
+ *      usernames, sharing >= CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD provider
+ *      video ids, with NO matching igUserId. WEAK evidence alone (could be
+ *      one person legitimately running several distinct accounts, or a
+ *      scrape mis-attribution) — ALWAYS ambiguous, exactly like the
+ *      original 9 ambiguous YouTube fold pairs. Never merged, `--force`
+ *      included. Reported so an admin can investigate with more context
+ *      than this script has (e.g. publish-log account ownership).
  *
  * ─── DRY RUN IS THE DEFAULT AND IS GENUINELY READ-ONLY ─────────────────────
  * Without `--apply` this process issues SELECTs only. It prints the complete
@@ -33,21 +47,26 @@
  *     --force              Bypass the safety gates. Prints what it is bypassing.
  *
  * ─── Safety gates (all must hold before --apply writes anything) ───────────
- *   (a) every merge group is exactly 2 rows
- *   (b) total merge groups <= 80
+ *   (a) every merge group (any signal) is exactly 2 rows
+ *   (b) total collision groups (any signal) <= 90
  *   (c) projected PublicCreatorVideo total == current total - duplicate videos,
  *       with the duplicates itemized per group
  *   (d) no row carrying excludedByAdmin=true loses that flag
+ *   (e) renames introduce no NEW collision
  * A failing gate aborts BEFORE the first write, printing which gate failed.
+ * A row claimed by more than one MERGEABLE group (across signals) is a
+ * separate, harder abort — see the overlap check in main().
  *
  * ─── What it will NOT do ───────────────────────────────────────────────────
- *   * AMBIGUOUS groups are never merged. Nine YouTube pairs map to 2–5
- *     distinct channel ids each; merging them would conflate real accounts.
+ *   * AMBIGUOUS groups are never merged — the original 9 YouTube fold pairs
+ *     (2–5 distinct channel ids each) plus any new video-overlap pairs.
  *     They are printed for admin review. See classifyGroup.
  *   * `ref:<platform>:<videoId>` synthetic stub rows are skipped entirely —
  *     a separate branch owns those.
- *   * Nothing is deleted except a loser creator row and its videos that the
- *     survivor already holds under the same provider video id.
+ *   * Nothing is deleted except a loser creator row and the SPECIFIC
+ *     (creatorId, platformVideoId) video rows the plan marks redundant —
+ *     never every video under an id that merely repeats across losers (see
+ *     applyMerge's `videoDeletions` step — finding 3 / #1104-repair).
  *
  * ─── Ordering ──────────────────────────────────────────────────────────────
  * Run this AFTER the producer fix is deployed. The merge deletes lowercase
@@ -58,6 +77,17 @@
  * finds the ADMIN survivor, and skips it as admin-owned. (Canonicalizing the
  * survivors' usernames also independently defuses this, but do not rely on
  * that for the rows whose survivor stays non-canonical.)
+ *
+ * ─── Recurrence prevention for the NEW igUserId signal ─────────────────────
+ * Unlike the fold signal, there is NO unique index yet blocking a future
+ * rename from minting a second row for the same igUserId — a
+ * `CREATE UNIQUE INDEX ... ON "PublicCreator" (platform, "igUserId") WHERE
+ * "igUserId" IS NOT NULL` is the obvious candidate (same partial-index
+ * precedent as 20260726140000), but it is NOT satisfiable against
+ * production today (the 3 pairs above violate it) — it can only be added
+ * once this script's identity-groups have actually been merged in
+ * production. See the worktree report for why that migration is
+ * deliberately NOT included in this branch yet.
  */
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
@@ -66,16 +96,24 @@ import {
   classifyGroup,
   planMerge,
   planNormalize,
+  findCrossFoldVideoOverlapPairs,
+  CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD,
   type DedupeCandidateRow,
   type DedupeGroup,
   type MergePlan,
   type NormalizePlan,
+  type VideoOverlapCandidateRow,
 } from "@/lib/inspiration/creator-dedupe-plan";
 import { canonicalCreatorUsername } from "@/lib/inspiration/creator-identity";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { publicCreatorDedupKey } from "@/lib/refresh/targets";
 
-const MAX_GROUPS = 80;
+// 76 pre-existing username-fold groups + 3 proven cross-fold igUserId
+// (rename) groups + 2 weak, never-merged cross-fold video-overlap groups
+// measured in production on 2026-07-26 = 81. Capped at 90 for headroom
+// without losing the gate's job as a circuit breaker: still far below the
+// full 574-row corpus, so a runaway/bogus grouping bug still trips it.
+const MAX_GROUPS = 90;
 const EXPECTED_ROWS_PER_GROUP = 2;
 
 /** Synthetic reference stubs (lib/posts/reference-from-url.ts) — not ours. */
@@ -87,7 +125,8 @@ interface FoldRow {
   ids: string[];
 }
 
-async function loadGroups(): Promise<DedupeGroup[]> {
+/** Original #1104 signal: rows sharing `(platform, lower(btrim(username)))`. */
+async function loadFoldGroups(): Promise<DedupeGroup[]> {
   const folds = await prisma.$queryRaw<FoldRow[]>`
     SELECT platform::text AS platform,
            lower(btrim(username)) AS fold,
@@ -123,6 +162,109 @@ async function loadGroups(): Promise<DedupeGroup[]> {
     rows: f.ids.map((id) => byId.get(id)!).filter(Boolean),
     distinctPlatformUserIds:
       identitiesByFold.get(`${f.platform}:${f.fold}`)?.size ?? 0,
+  }));
+}
+
+/**
+ * NEW signal (finding 1, 2026-07-26): rows sharing a non-null `igUserId` —
+ * the provider's own numeric Instagram account id — across DIFFERENT
+ * usernames. This is what the username fold can never see: a handle RENAME.
+ * DEFINITIVE by construction (see classifyGroup's `"identity"` branch), so
+ * every group this returns is always mergeable.
+ */
+async function loadIdentityGroups(): Promise<DedupeGroup[]> {
+  const igGroups = await prisma.$queryRaw<
+    Array<{ platform: string; igUserId: string; ids: string[] }>
+  >`
+    SELECT platform::text AS platform,
+           "igUserId" AS "igUserId",
+           array_agg(id ORDER BY "createdAt" ASC) AS ids
+      FROM "PublicCreator"
+     WHERE "igUserId" IS NOT NULL
+       AND lower(btrim(username)) NOT LIKE ${REF_STUB_PREFIX + "%"}
+     GROUP BY platform, "igUserId"
+    HAVING count(*) > 1
+     ORDER BY platform, "igUserId"`;
+
+  const allIds = igGroups.flatMap((g) => g.ids);
+  if (allIds.length === 0) return [];
+  const rows = await loadCandidateRows(allIds);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  return igGroups.map((g) => ({
+    platform: g.platform as Platform,
+    // Cosmetic label only — these rows are DIFFERENT real handles by
+    // construction (that is the entire point of this signal), never a
+    // shared fold. See DedupeGroup.fold's doc.
+    fold: g.ids.map((id) => byId.get(id)?.username ?? id).join(" ↔ "),
+    rows: g.ids.map((id) => byId.get(id)!).filter(Boolean),
+    distinctPlatformUserIds: 0, // unused by classifyGroup's "identity" branch
+    kind: "identity" as const,
+  }));
+}
+
+/**
+ * NEW signal (finding 1, 2026-07-26): pairs of DIFFERENT-username rows on
+ * the same platform sharing >= CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD provider
+ * video ids, with NO matching `igUserId` (a pair that has one is already
+ * covered — more strongly — by loadIdentityGroups, and must not ALSO be
+ * reported here as merely ambiguous). WEAK evidence only — classifyGroup's
+ * `"video-overlap"` branch always returns ambiguous; these are reported for
+ * admin review and never merged, `--force` included, exactly like the
+ * original 9 ambiguous YouTube fold groups.
+ */
+async function loadVideoOverlapGroups(
+  identityGroups: readonly DedupeGroup[],
+): Promise<DedupeGroup[]> {
+  const provenPairKeys = new Set<string>();
+  for (const g of identityGroups) {
+    const ids = g.rows.map((r) => r.id).sort();
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) provenPairKeys.add(`${ids[i]}|${ids[j]}`);
+    }
+  }
+
+  const rows = await prisma.publicCreator.findMany({
+    where: { NOT: { username: { startsWith: REF_STUB_PREFIX } } },
+    select: { id: true, platform: true, username: true },
+  });
+  const videos = await prisma.publicCreatorVideo.findMany({
+    select: { creatorId: true, platformVideoId: true },
+  });
+  const videosByCreator = new Map<string, string[]>();
+  for (const v of videos) {
+    const list = videosByCreator.get(v.creatorId);
+    if (list) list.push(v.platformVideoId);
+    else videosByCreator.set(v.creatorId, [v.platformVideoId]);
+  }
+
+  const candidateRows: VideoOverlapCandidateRow[] = rows.map((r) => ({
+    id: r.id,
+    platform: r.platform,
+    fold: canonicalCreatorUsername(r.username),
+    platformVideoIds: videosByCreator.get(r.id) ?? [],
+  }));
+  const pairs = findCrossFoldVideoOverlapPairs(
+    candidateRows,
+    CROSS_FOLD_VIDEO_OVERLAP_THRESHOLD,
+  );
+
+  const neededIds = new Set<string>();
+  const survivingPairs = pairs.filter((p) => !provenPairKeys.has(`${p.aId}|${p.bId}`));
+  for (const p of survivingPairs) {
+    neededIds.add(p.aId);
+    neededIds.add(p.bId);
+  }
+  if (survivingPairs.length === 0) return [];
+  const candidates = await loadCandidateRows([...neededIds]);
+  const byId = new Map(candidates.map((r) => [r.id, r]));
+
+  return survivingPairs.map((p) => ({
+    platform: p.platform,
+    fold: `${byId.get(p.aId)?.username ?? p.aId} ↔ ${byId.get(p.bId)?.username ?? p.bId}`,
+    rows: [byId.get(p.aId)!, byId.get(p.bId)!].filter(Boolean),
+    distinctPlatformUserIds: 0, // unused by classifyGroup's "video-overlap" branch
+    kind: "video-overlap" as const,
   }));
 }
 
@@ -169,25 +311,36 @@ async function loadCandidateRows(ids: string[]): Promise<DedupeCandidateRow[]> {
   }));
 }
 
+/**
+ * `NormalizePlan` doesn't carry `platform` (the pure planner never needs
+ * it), but applying the plan does — realigning the RefreshTarget dedupKey
+ * (finding 2) requires `publicCreatorDedupKey(platform, ...)`. Carried
+ * locally rather than widening the shared pure interface, so the existing
+ * `planNormalize` unit tests (which construct plans without a platform)
+ * stay untouched.
+ */
+type NormalizePlanWithPlatform = NormalizePlan & { platform: Platform };
+
 /** Non-colliding rows whose username is not stored in canonical form. */
 async function loadNormalizeTargets(
-  mergedFoldKeys: ReadonlySet<string>,
-  ambiguousFoldKeys: ReadonlySet<string>,
-): Promise<NormalizePlan[]> {
+  excludedRowIds: ReadonlySet<string>,
+): Promise<NormalizePlanWithPlatform[]> {
   const rows = await prisma.publicCreator.findMany({
     where: { NOT: { username: { startsWith: REF_STUB_PREFIX } } },
     select: { id: true, platform: true, username: true, displayName: true },
   });
-  const plans: NormalizePlan[] = [];
+  const plans: NormalizePlanWithPlatform[] = [];
   for (const row of rows) {
-    const foldKey = `${row.platform}:${canonicalCreatorUsername(row.username)}`;
     // Rows inside a merge group are handled by the merge itself, and rows in
     // an AMBIGUOUS group must keep their current form: canonicalizing both
     // sides of "Alex"/"alex" would collide them into one identity, which is
-    // exactly the conflation we refused to perform.
-    if (mergedFoldKeys.has(foldKey) || ambiguousFoldKeys.has(foldKey)) continue;
+    // exactly the conflation we refused to perform. Excluded by ROW ID, not
+    // by fold key: an "identity"/"video-overlap" (cross-fold) group's two
+    // rows have DIFFERENT folds, so a fold-keyed set could only ever catch
+    // one side of it — see the finding-1 rename-class groups.
+    if (excludedRowIds.has(row.id)) continue;
     const plan = planNormalize(row);
-    if (plan) plans.push(plan);
+    if (plan) plans.push({ ...plan, platform: row.platform });
   }
   return plans;
 }
@@ -270,22 +423,35 @@ function evaluateGates(
 
 async function applyMerge(plan: MergePlan): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    // 1. Delete the loser's videos the survivor ALREADY holds. Re-pointing
-    //    them would violate @@unique([creatorId, platformVideoId]); these are
-    //    the same provider video scraped twice, so one copy is redundant.
-    if (plan.duplicateVideoIds.length > 0) {
+    // 1. Delete EXACTLY the (creatorId, platformVideoId) rows the plan marked
+    //    redundant — never a batched `creatorId: { in: loserIds }` predicate.
+    //    On a 2-row group these are identical; on a 3+-row group (which
+    //    finding-1's new igUserId/video-overlap grouping signals can now
+    //    produce) they are NOT: a video held by two losers but not the
+    //    survivor must lose only the SECOND holder's copy, and a batched
+    //    IN-list predicate cannot express that — it matches every holder,
+    //    deleting the video from the corpus entirely instead of moving one
+    //    copy to the survivor. See planMerge's `videoDeletions` doc (finding
+    //    3 / #1104-repair) and dedupe-public-creators-plan.test.ts's 3-row
+    //    fixture, which pins exactly this.
+    for (const del of plan.videoDeletions) {
       await tx.publicCreatorVideo.deleteMany({
-        where: {
-          creatorId: { in: plan.loserIds },
-          platformVideoId: { in: plan.duplicateVideoIds },
-        },
+        where: { creatorId: del.creatorId, platformVideoId: del.platformVideoId },
       });
     }
-    // 2. Move every remaining loser video onto the survivor.
-    await tx.publicCreatorVideo.updateMany({
-      where: { creatorId: { in: plan.loserIds } },
-      data: { creatorId: plan.survivorId },
-    });
+    // 2. Move exactly the one surviving copy of every non-survivor video onto
+    //    the survivor — one `updateMany` per (creatorId, platformVideoId)
+    //    pair, never a blanket `creatorId: { in: loserIds } ` move (which, on
+    //    a 3+-row group, could try to move a video that step 1 above already
+    //    deleted from a DIFFERENT loser under the same id — harmless in that
+    //    specific case since it would match 0 rows, but the precise per-row
+    //    form is correct BY CONSTRUCTION rather than by accident of overlap).
+    for (const rep of plan.videoRepoints) {
+      await tx.publicCreatorVideo.updateMany({
+        where: { creatorId: rep.creatorId, platformVideoId: rep.platformVideoId },
+        data: { creatorId: plan.survivorId },
+      });
+    }
     // 3. Move refresh targets (and therefore their CampaignRefreshLinks).
     await tx.refreshTarget.updateMany({
       where: { publicCreatorId: { in: plan.loserIds } },
@@ -346,25 +512,57 @@ async function applyMerge(plan: MergePlan): Promise<void> {
   }
 
   // 7. Realign the survivor's refresh-target dedup key with its (possibly
-  //    rewritten) username, so ensurePublicCreatorTarget resolves to the
-  //    existing target instead of minting a second one for the same creator.
-  //    Skipped on collision — an existing target already owns that key, and
-  //    both point at the survivor anyway.
+  //    rewritten) username — see realignRefreshTargetDedupKey.
   if (plan.usernameRewrite) {
-    const wantedKey = publicCreatorDedupKey(plan.platform, plan.canonicalUsername);
-    const staleKey = publicCreatorDedupKey(plan.platform, plan.usernameRewrite.from);
-    if (wantedKey !== staleKey) {
-      const taken = await prisma.refreshTarget.findUnique({
-        where: { dedupKey: wantedKey },
-        select: { id: true },
-      });
-      if (!taken) {
-        await prisma.refreshTarget.updateMany({
-          where: { dedupKey: staleKey, publicCreatorId: plan.survivorId },
-          data: { dedupKey: wantedKey },
-        });
-      }
-    }
+    await realignRefreshTargetDedupKey(
+      plan.survivorId,
+      plan.platform,
+      plan.usernameRewrite.from,
+      plan.usernameRewrite.to,
+    );
+  }
+}
+
+/**
+ * Realign a PublicCreator's RefreshTarget.dedupKey after its username
+ * changes, so `ensurePublicCreatorTarget` keeps resolving to the SAME
+ * existing target instead of minting a second one for a creator that
+ * already has one.
+ *
+ * Shared by applyMerge (step 7, above — the survivor's username may be
+ * rewritten to a canonical fold or absorb a rename) AND the normalizePlans
+ * apply loop (finding 2: before this fix, normalizing a non-colliding
+ * singleton's username had NO equivalent of this step — the exact gap that
+ * left 4 production RefreshTarget rows holding a pre-canonicalization key,
+ * one of them already split across two targets. See
+ * scripts/repair-refresh-target-dedupkey-drift.ts, which repairs the rows
+ * this bug already produced).
+ *
+ * Skipped on collision — an existing target already owns the wanted key, and
+ * (for the applyMerge caller) both point at the survivor anyway; for the
+ * normalize caller a collision here would mean a genuine second target
+ * already exists for this creator, which is exactly what
+ * repair-refresh-target-dedupkey-drift.ts exists to fix — this function
+ * only prevents NEW drift, it does not repair existing drift.
+ */
+export async function realignRefreshTargetDedupKey(
+  publicCreatorId: string,
+  platform: Platform,
+  fromUsername: string,
+  toUsername: string,
+): Promise<void> {
+  const wantedKey = publicCreatorDedupKey(platform, toUsername);
+  const staleKey = publicCreatorDedupKey(platform, fromUsername);
+  if (wantedKey === staleKey) return;
+  const taken = await prisma.refreshTarget.findUnique({
+    where: { dedupKey: wantedKey },
+    select: { id: true },
+  });
+  if (!taken) {
+    await prisma.refreshTarget.updateMany({
+      where: { dedupKey: staleKey, publicCreatorId },
+      data: { dedupKey: wantedKey },
+    });
   }
 }
 
@@ -392,7 +590,19 @@ async function main(): Promise<void> {
     where: { displayName: { not: null } },
   });
 
-  const groups = await loadGroups();
+  // ─── Group discovery: 3 independent signals (finding 1) ──────────────────
+  //   1. loadFoldGroups        — original #1104 case/whitespace-fold signal.
+  //   2. loadIdentityGroups    — NEW: shared igUserId across a RENAME.
+  //      Always mergeable (definitive) by construction.
+  //   3. loadVideoOverlapGroups — NEW: shared video ids across a rename with
+  //      NO matching igUserId. Always ambiguous (weak) by construction; the
+  //      identity groups are passed in so a pair already proven via igUserId
+  //      is never ALSO reported here as merely ambiguous.
+  const foldGroups = await loadFoldGroups();
+  const identityGroups = await loadIdentityGroups();
+  const videoOverlapGroups = await loadVideoOverlapGroups(identityGroups);
+  const groups = [...foldGroups, ...identityGroups, ...videoOverlapGroups];
+
   const mergeable: DedupeGroup[] = [];
   const ambiguous: Array<{ group: DedupeGroup; reason: string }> = [];
   for (const group of groups) {
@@ -400,6 +610,34 @@ async function main(): Promise<void> {
     if (c.verdict === "same-account") mergeable.push(group);
     else ambiguous.push({ group, reason: c.reason });
   }
+
+  // Safety check: no row may participate in more than one MERGEABLE group.
+  // Not expected against today's production data (the fold and identity
+  // signals target disjoint rows), but two independent grouping signals
+  // could in principle both claim the same row, and silently picking one
+  // plan over the other would be a heuristic, not a decision. Abort loudly
+  // instead — before any classification/gate work below, and long before
+  // any write.
+  const mergeableRowGroupCount = new Map<string, number>();
+  for (const g of mergeable) {
+    for (const r of g.rows) {
+      mergeableRowGroupCount.set(r.id, (mergeableRowGroupCount.get(r.id) ?? 0) + 1);
+    }
+  }
+  const overlappingRowIds = [...mergeableRowGroupCount.entries()].filter(
+    ([, n]) => n > 1,
+  );
+  if (overlappingRowIds.length > 0) {
+    console.error(
+      `[dedupe-public-creators] ABORTED — ${overlappingRowIds.length} row(s) claimed by more than one mergeable group ` +
+        `(needs manual review, refusing to guess which plan wins): ${overlappingRowIds
+          .map(([id, n]) => `${id} (${n}x)`)
+          .join(", ")}`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const merges = mergeable.map(planMerge);
 
   const duplicateVideoTotal = merges.reduce(
@@ -412,13 +650,14 @@ async function main(): Promise<void> {
   );
   const projectedVideoTotal = currentVideoTotal - duplicateVideoTotal;
 
-  const mergedFoldKeys = new Set(merges.map((p) => `${p.platform}:${p.fold}`));
-  const ambiguousFoldKeys = new Set(
-    ambiguous.map((a) => `${a.group.platform}:${a.group.fold}`),
-  );
-  const normalizePlans = normalize
-    ? await loadNormalizeTargets(mergedFoldKeys, ambiguousFoldKeys)
-    : [];
+  // Row-id (not fold-key) exclusion set — a cross-fold ("identity" /
+  // "video-overlap") group's two rows have DIFFERENT folds, so a fold-keyed
+  // set could only ever exclude one side of it from normalization. See
+  // loadNormalizeTargets's doc.
+  const excludedRowIds = new Set<string>();
+  for (const g of mergeable) for (const r of g.rows) excludedRowIds.add(r.id);
+  for (const { group } of ambiguous) for (const r of group.rows) excludedRowIds.add(r.id);
+  const normalizePlans = normalize ? await loadNormalizeTargets(excludedRowIds) : [];
 
   // ─── Report ──────────────────────────────────────────────────────────────
   console.log("");
@@ -427,7 +666,10 @@ async function main(): Promise<void> {
   console.log(`PublicCreatorVideo rows             : ${fmt(currentVideoTotal)}`);
   console.log(`rows with excludedByAdmin           : ${fmt(currentExcluded)}`);
   console.log(`rows with a non-null displayName    : ${fmt(currentDisplayNames)}`);
-  console.log(`fold-collision groups               : ${fmt(groups.length)}`);
+  console.log(`collision groups (all signals)      : ${fmt(groups.length)}`);
+  console.log(`  username-fold (original #1104)    : ${fmt(foldGroups.length)}`);
+  console.log(`  igUserId rename  (NEW, finding 1)  : ${fmt(identityGroups.length)}`);
+  console.log(`  video-overlap    (NEW, finding 1)  : ${fmt(videoOverlapGroups.length)}`);
   console.log(`  mergeable (same account)          : ${fmt(mergeable.length)}`);
   console.log(`  AMBIGUOUS (left alone)            : ${fmt(ambiguous.length)}`);
 
@@ -437,11 +679,10 @@ async function main(): Promise<void> {
     const survivor = mergeable
       .find((g) => g.platform === plan.platform && g.fold === plan.fold)!
       .rows.find((r) => r.id === plan.survivorId)!;
-    const losers = mergeable
-      .find((g) => g.platform === plan.platform && g.fold === plan.fold)!
-      .rows.filter((r) => r.id !== plan.survivorId);
+    const group = mergeable.find((g) => g.platform === plan.platform && g.fold === plan.fold)!;
+    const losers = group.rows.filter((r) => r.id !== plan.survivorId);
     console.log(
-      `${plan.platform.padEnd(9)} ${plan.fold.padEnd(34)} keep "${survivor.username}" (${survivor.source}, v${survivor.platformVideoIds.length}, t${survivor.refreshTargetCount})` +
+      `[${(group.kind ?? "fold").padEnd(13)}] ${plan.platform.padEnd(9)} ${plan.fold.padEnd(34)} keep "${survivor.username}" (${survivor.source}, v${survivor.platformVideoIds.length}, t${survivor.refreshTargetCount})` +
         ` <- drop ${losers.map((l) => `"${l.username}" (${l.source}, v${l.platformVideoIds.length}, t${l.refreshTargetCount})`).join(", ")}` +
         (plan.usernameRewrite ? ` · rename -> "${plan.usernameRewrite.to}"` : "") +
         (plan.absorbed.displayName ? ` · displayName="${plan.absorbed.displayName}"` : "") +
@@ -459,7 +700,7 @@ async function main(): Promise<void> {
   if (ambiguous.length === 0) console.log("(none)");
   for (const { group, reason } of ambiguous) {
     console.log(
-      `${group.platform.padEnd(9)} ${group.fold.padEnd(24)} ${reason} :: ` +
+      `[${(group.kind ?? "fold").padEnd(13)}] ${group.platform.padEnd(9)} ${group.fold.padEnd(24)} ${reason} :: ` +
         group.rows
           .map(
             (r) =>
@@ -516,6 +757,15 @@ async function main(): Promise<void> {
   const allRows = await prisma.publicCreator.findMany({
     select: { id: true, platform: true, username: true },
   });
+  // Only "fold"-kind ambiguous groups need this exclusion (two DIFFERENT
+  // real usernames colliding onto one canonical form). "identity" /
+  // "video-overlap" ambiguous groups are cross-fold by construction — their
+  // two rows already have different folds and nothing here renames them
+  // onto each other — so including their cosmetic labels is harmless (they
+  // can never match a real row's canonical fold).
+  const ambiguousFoldKeys = new Set(
+    ambiguous.map((a) => `${a.group.platform}:${a.group.fold}`),
+  );
   const collisionCheck = checkNoNewCollision(
     allRows,
     merges,
@@ -586,6 +836,13 @@ async function main(): Promise<void> {
         ...(p.displayName ? { displayName: p.displayName } : {}),
       },
     });
+    // Finding 2: this row's RefreshTarget.dedupKey (if it has one) was
+    // computed from its PRE-canonicalization username. Without this, the
+    // next `ensurePublicCreatorTarget` call for the now-canonical handle
+    // looks up the NEW key, misses, and mints a second target — splitting
+    // this creator's CampaignRefreshLink rows across two targets. Same
+    // realignment applyMerge's step 7 performs for a merge survivor.
+    await realignRefreshTargetDedupKey(p.id, p.platform, p.from, p.to);
     normalized++;
   }
   console.log(`canonicalized usernames: ${normalized}`);
@@ -606,6 +863,14 @@ async function main(): Promise<void> {
     HAVING count(*) > 1`;
   const stillNonCanonical = await prisma.$queryRaw<Array<{ n: bigint }>>`
     SELECT count(*)::bigint AS n FROM "PublicCreator" WHERE username <> lower(btrim(username))`;
+  const remainingIdentity = await prisma.$queryRaw<
+    Array<{ platform: string; igUserId: string; n: bigint }>
+  >`
+    SELECT platform::text AS platform, "igUserId" AS "igUserId", count(*)::bigint AS n
+      FROM "PublicCreator"
+     WHERE "igUserId" IS NOT NULL
+     GROUP BY platform, "igUserId"
+    HAVING count(*) > 1`;
 
   console.log("");
   console.log("──────── VERIFIED POST-STATE (fresh independent queries) ────────");
@@ -617,8 +882,10 @@ async function main(): Promise<void> {
     `rows with excludedByAdmin           : ${fmt(afterExcluded)} (was ${fmt(currentExcluded)}) ${afterExcluded >= currentExcluded ? "OK" : "LOST A FLAG"}`,
   );
   console.log(`rows with a non-null displayName    : ${fmt(afterDisplayNames)} (was ${fmt(currentDisplayNames)})`);
-  console.log(`remaining fold-collision groups     : ${remaining.length}`);
+  console.log(`remaining username-fold collisions   : ${remaining.length}`);
   for (const r of remaining) console.log(`  ${r.platform} ${r.fold} n=${r.n}`);
+  console.log(`remaining igUserId (rename) collisions: ${remainingIdentity.length}`);
+  for (const r of remainingIdentity) console.log(`  ${r.platform} igUserId=${r.igUserId} n=${r.n}`);
   console.log(`rows still non-canonical            : ${stillNonCanonical[0]?.n ?? 0}`);
 }
 

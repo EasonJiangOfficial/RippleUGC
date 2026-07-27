@@ -79,6 +79,20 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inline-video-player",
     settleMs: 500,
   },
+  // "Trending Now" after the popular-creators-only ruling. `settleMs` covers
+  // the section's own fetch → setState → first paint.
+  { slug: "trending-now", path: "/review/harness/trending-now", settleMs: 500 },
+  {
+    slug: "trending-now-thin",
+    path: "/review/harness/trending-now-thin",
+    settleMs: 500,
+  },
+  {
+    slug: "trending-now-empty",
+    path: "/review/harness/trending-now-empty",
+    settleMs: 500,
+  },
+  { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
 
   // ── The anonymous review page (app/review/[token]/page.tsx) ──────────────
   // The page loads from a stubbed fetch on mount; `networkidle` cannot see a

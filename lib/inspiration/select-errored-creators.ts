@@ -131,25 +131,38 @@ export async function selectErroredCreatorIds(
   } as const;
 
   // (a) errored — scrapeError explicitly set by syncCreator's catch path.
+  // In the normal scrape-failure paths, `lastScrapedAt` is always stamped in
+  // the SAME update as `scrapeError` (see lib/scrape/refresh-public-creator.ts
+  // and lib/popular-creator-sync.ts), so a row matching `scrapeError: { not:
+  // null }` should already carry a non-null `lastScrapedAt`. One narrow edge
+  // case breaks that invariant though: app/api/admin/inspiration/route.ts's
+  // PUT handler stamps `scrapeError` on a BRAND-NEW creator (lastScrapedAt
+  // still null) when `scrapeQueue.add()` throws right after creation. NULLS
+  // FIRST costs nothing when no null exists and closes that edge case when
+  // it does, so both queries use it for consistency.
   const errored = await prisma.publicCreator.findMany({
     where: {
       ...baseCreatorWhere(),
       scrapeError: { not: null },
     },
     select,
-    orderBy: { lastScrapedAt: "asc" },
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
   });
 
   // (b) stale — zero PublicCreatorVideo rows with postedAt in the recent
   // window. `videos: { none: { postedAt: >= cutoff } }` matches creators with
-  // NO recent video, which includes creators with no videos at all.
+  // NO recent video, which includes creators with no videos at all — i.e.
+  // this query's result set CAN and DOES contain `lastScrapedAt: null` rows
+  // (never-scraped creators). Postgres's `ASC` default sorts NULLs LAST,
+  // which would push exactly those never-scraped rows to the back of the
+  // list — the one group `--limit` should prioritize, not starve.
   const stale = await prisma.publicCreator.findMany({
     where: {
       ...baseCreatorWhere(),
       videos: { none: { postedAt: { gte: staleCutoff } } },
     },
     select,
-    orderBy: { lastScrapedAt: "asc" },
+    orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
   });
 
   // Union, de-duplicated by id. Errored wins the `reason` label and ordering

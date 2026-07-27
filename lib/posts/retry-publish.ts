@@ -51,6 +51,12 @@ import {
 } from "@/lib/posts/final-caption";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
 import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
+import {
+  stampNeedsReauthIfHardFailure,
+  clearNeedsReauth,
+  reauthActionMessage,
+} from "@/lib/posts/needs-reauth";
+import { isHardCredentialFailureMessage } from "@/lib/posts/session-invalidated";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -112,6 +118,47 @@ export async function retryPublishTarget(params: {
       ok: false,
       status: 400,
       error: "Account is disconnected. Reconnect first.",
+    };
+  }
+
+  // Terminal precheck (health-sweep #40 follow-up): an account already
+  // flagged needsReauthAt has a known-dead credential (dead refresh token /
+  // revoked permission / invalidated session) — every retry against it can
+  // only fail the exact same way, burning a real provider call for nothing
+  // (18 hard-credential "Retry failed for …" rows in 14 days before this
+  // fix, all from this exact gap). Fail fast with an actionable, class-
+  // specific message instead of calling the provider.
+  //
+  // `account` is a FRESH read from this call's own findFirst above — a user
+  // who reconnected since the flag was set (which runs clearNeedsReauth)
+  // sees needsReauthAt already null here and is never blocked.
+  if (account.needsReauthAt) {
+    // Best-effort classification: look at the most recent ERROR PostLogs for
+    // THIS post for a message the existing per-class matchers recognize, so
+    // the returned copy can name the specific problem (session invalidated /
+    // page permission never granted / TikTok refresh token dead) instead of
+    // a generic "reconnect" nudge. No match (or a lookup hiccup) still fails
+    // fast — reauthActionMessage falls back to a generic-but-actionable
+    // message.
+    const recentErrors = await prisma.postLog
+      .findMany({
+        where: { scheduledPostId: postId, level: "ERROR" },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: { message: true },
+      })
+      .catch(() => [] as { message: string }[]);
+    const hardFailure = recentErrors.find((l) =>
+      isHardCredentialFailureMessage(l.message),
+    );
+    return {
+      ok: false,
+      status: 400,
+      error: reauthActionMessage(
+        account.platform,
+        account.username,
+        hardFailure?.message ?? null,
+      ),
     };
   }
 
@@ -434,6 +481,17 @@ export async function retryPublishTarget(params: {
       },
     });
 
+    // A successful publish is live proof the credential is healthy — clear
+    // any prior needsReauthAt flag (health-sweep #40). Best-effort: this must
+    // never fail an already-live publish. Mirrors the worker publish loop and
+    // batch-publish's applyBatchResult.
+    await clearNeedsReauth(account.id).catch((e) => {
+      console.error(
+        `[retry-publish] failed to clear needsReauthAt for account ${account.id}:`,
+        e instanceof Error ? e.message : e,
+      );
+    });
+
     // Register the retried post as a PlatformPost immediately so it is tracked
     // (views / earnings / matching) identically to a scraped post. Best-effort:
     // the post is already live.
@@ -561,6 +619,20 @@ export async function retryPublishTarget(params: {
         level: "ERROR",
         message: fullMessage,
       },
+    });
+
+    // Hard provider-credential failure (dead refresh token, invalidated/
+    // revoked session)? Flag the account for reconnect (health-sweep #40) —
+    // first detection wins. Best-effort: must not change the retry response.
+    // Mirrors the worker publish loop and batch-publish's applyBatchResult —
+    // this was the ONE failure-recording path that never stamped, so a
+    // manual "Post again" / email retry-link click against a hard-broken
+    // account stayed invisible to the creator.
+    await stampNeedsReauthIfHardFailure(account.id, fullMessage).catch((e) => {
+      console.error(
+        `[retry-publish] failed to stamp needsReauthAt for account ${account.id}:`,
+        e instanceof Error ? e.message : e,
+      );
     });
 
     // TikTok's 24h active-creator cap is a transient platform limit — retrying

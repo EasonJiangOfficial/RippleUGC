@@ -300,6 +300,59 @@ describe("recomputeAutoPopularity", () => {
       _max: { viewCount: true },
     });
   });
+
+  // ─── Finding 1 (2026-07-26): a creator-identity merge survivor's popular
+  // status must SURVIVE the next recompute, not just the merge's own write.
+  // `applyMerge` never writes `isPopular` directly — it moves the loser's
+  // videos onto the survivor FIRST (so the aggregate below is over the
+  // UNION), then calls exactly this function.
+  //
+  // REWRITTEN 2026-07-26 (second ruling of the day, landed after this test
+  // was originally written): views no longer auto-promote AT ALL — see the
+  // "decision matrix" describe block above. A merge that repoints a viral
+  // loser's videos onto a quiet survivor is therefore NOT, by itself,
+  // promotion: `maxVideoViews` still reflects the honest post-merge union
+  // (it still feeds the "most viral" sort and the admin review queue), but
+  // `isPopular` tracks only the survivor's own promotedByAdmin/excludedByAdmin
+  // flags, same as any other recompute.
+  it("a merge survivor's maxVideoViews reflects the (now-repointed) popular loser's aggregated views, but the merge alone does NOT auto-promote it", async () => {
+    // production pair: nickdpredicts (survivor, quiet) <- talkswitnick
+    // (loser, viral) — talkswitnick's videos have already been moved onto
+    // nickdpredicts's creatorId by the time this runs (applyMerge steps 1-2
+    // precede step 6), so the aggregate now reflects the union.
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_500_000 }, // talkswitnick's viral video, now creatorId=survivor
+    });
+    const result = await recomputeAutoPopularity(
+      "survivor",
+      flags({ source: "PLATFORM", autoActive: true }),
+    );
+    expect(result.maxVideoViews).toBe(4_500_000);
+    expect(result.isPopular).toBe(false);
+  });
+
+  it("...but a merge survivor that WAS already promotedByAdmin stays popular through the recompute, merged-in views or not", async () => {
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_500_000 },
+    });
+    const result = await recomputeAutoPopularity(
+      "survivor",
+      flags({ source: "PLATFORM", autoActive: true, promotedByAdmin: true }),
+    );
+    expect(result.maxVideoViews).toBe(4_500_000);
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("...but excludedByAdmin still wins even after a merge brings in enough views to qualify", () => {
+    // Requirement: "excludedByAdmin must never decrease" — an admin's
+    // removal survives regardless of which side of the merge carried it or
+    // how many views the union crosses.
+    expect(
+      deriveAutoIsPopular(
+        inputs({ excludedByAdmin: true, maxVideoViews: 4_500_000 }),
+      ),
+    ).toBe(false);
+  });
 });
 
 // ─── syncCreator end-to-end — promotion happens AT sync time ───────────────
