@@ -64,6 +64,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/campaign-account-status",
   },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
+  { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
   {
     slug: "inspiration-picker-tabs",

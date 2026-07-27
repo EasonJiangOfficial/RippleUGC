@@ -11,6 +11,7 @@ import {
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
 import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
+import { PLACEHOLDER_HANDLE_PREFIX } from "@/lib/inspiration/placeholder-handle";
 
 /**
  * Only surface creator videos POSTED within this window on the popular-creators
@@ -219,6 +220,26 @@ export async function listPopularCreators(
     where: {
       isPopular: true,
       ...(nicheId ? { popularNicheId: nicheId } : {}),
+      // An unresolved `ref:<platform>:<id>` placeholder row
+      // (lib/inspiration/placeholder-handle.ts) must never be listed here even
+      // while its `isPopular` column still reads true in the DB: it has no
+      // real handle, so its card renders with a profile link that 404s.
+      //
+      // Two independent paths could otherwise put one on this page:
+      //   1. The 33 rows that were already `isPopular: true` before the
+      //      view-based promotion rule was killed. The grandfathering
+      //      migration (20260726150000) deliberately skipped `ref:%`, so they
+      //      DO self-heal — but only on the next daily reconcile tick
+      //      (lib/inspiration/auto-popularity-reconcile.ts). This exclusion
+      //      makes it take effect on deploy instead of up to a day later.
+      //   2. An admin promoting one out of the review queue by hand. Under the
+      //      admin-only model `promotedByAdmin` is the ONLY thing that sets
+      //      isPopular, so nothing downstream would second-guess that click.
+      // Both stop mattering once scripts/repair-ref-placeholder-creators.ts
+      // resolves the rows to real handles; until then this is the guard.
+      NOT: {
+        username: { startsWith: PLACEHOLDER_HANDLE_PREFIX, mode: "insensitive" },
+      },
     },
     orderBy: [
       { maxVideoViews: "desc" },

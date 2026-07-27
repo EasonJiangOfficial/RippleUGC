@@ -252,6 +252,45 @@ describe("getPlatformProfileUrl", () => {
   });
 });
 
+describe("getPlatformProfileUrl — ref: placeholder handles never link out (2026-07-26)", () => {
+  // A `ref:<platform>:<id>` username (lib/posts/reference-from-url.ts:
+  // deriveCreatorUsername) has no real account behind it — a constructed
+  // instagram.com/tiktok.com/youtube.com URL from that raw key would 404.
+  // Checked BEFORE any platform branch, so no hint can bypass it.
+  it("returns null for a ref: placeholder handle on INSTAGRAM", () => {
+    expect(
+      getPlatformProfileUrl("INSTAGRAM", "ref:instagram:3917425314200894411"),
+    ).toBeNull();
+  });
+
+  it("returns null for a ref: placeholder handle on TIKTOK", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "ref:tiktok:7300000000000000001")).toBeNull();
+  });
+
+  it("returns null for a ref: placeholder handle on YOUTUBE", () => {
+    expect(getPlatformProfileUrl("YOUTUBE", "ref:youtube:dQw4w9WgXcQ")).toBeNull();
+  });
+
+  it("is case-insensitive on the ref: prefix", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "REF:instagram:123")).toBeNull();
+  });
+
+  it("a placeholder handle stays null even with a TikTok permalink hint", () => {
+    // A hint should never let a placeholder row bypass the guard.
+    expect(
+      getPlatformProfileUrl("TIKTOK", "ref:tiktok:123", {
+        sampleVideoUrl: "https://www.tiktok.com/@realhandle/video/123",
+      }),
+    ).toBeNull();
+  });
+
+  it("a real handle at the same call shape is unaffected", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "eason.lifts")).toBe(
+      "https://www.instagram.com/eason.lifts/",
+    );
+  });
+});
+
 describe("getPlatformProfileUrl — hints for YouTube channel id + TikTok handle", () => {
   it("YouTube: a channel id beats the (title) username — the @title 404s", () => {
     // Stored username is the channel TITLE ("Ryan Vee Thomas"), which makes a

@@ -13,6 +13,8 @@ import { InspirationThumb } from "./InspirationThumb";
 import { formatCompact } from "./format";
 import { canPlayInline } from "./InlineVideoPlayer";
 import type { VideoPreviewItem } from "./VideoPreviewSlideout";
+import { getPlatformProfileUrl } from "@/lib/platform-display";
+import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 
 export interface PopularCreatorCardData {
   id: string;
@@ -31,15 +33,6 @@ export interface PopularCreatorCardData {
     viewCount: number;
     likeCount: number;
   }>;
-}
-
-function profileUrl(
-  platform: PopularCreatorCardData["platform"],
-  username: string,
-): string {
-  if (platform === "TIKTOK") return `https://www.tiktok.com/@${username}`;
-  if (platform === "YOUTUBE") return `https://www.youtube.com/@${username}`;
-  return `https://www.instagram.com/${username}`;
 }
 
 /** Card for one admin-curated popular creator on the Inspiration page. */
@@ -63,6 +56,15 @@ export function PopularCreatorCard({
   // VIDEO rows only (no PublicCreator source type), and the platform-glyph
   // fallback below is an acceptable render when a pic eventually expires.
   const proxiedProfilePic = proxiedThumbUrl(creator.profilePicUrl);
+  // An unresolved `ref:<platform>:<id>` synthetic placeholder (see
+  // lib/inspiration/placeholder-handle.ts) has no real account behind it —
+  // getPlatformProfileUrl returns null for one on every platform, and this
+  // card must never link out to a constructed instagram.com/tiktok.com URL
+  // built from the raw placeholder key, nor print that key as text.
+  const isPlaceholder = isPlaceholderHandle(creator.username);
+  const profileHref = getPlatformProfileUrl(creator.platform, creator.username);
+  const nameLabel =
+    creator.displayName || (isPlaceholder ? "Unknown creator" : `@${creator.username}`);
   return (
     <GlassCard className="flex flex-col gap-3.5 !p-4 transition-colors hover:bg-themed-hover">
       {/* Header */}
@@ -72,7 +74,7 @@ export function PopularCreatorCard({
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={proxiedProfilePic}
-              alt={`${creator.displayName || creator.username} profile photo`}
+              alt={`${creator.displayName || (isPlaceholder ? "Unknown creator" : creator.username)} profile photo`}
               loading="lazy"
               decoding="async"
               onError={() => setProfileBroken(true)}
@@ -89,20 +91,26 @@ export function PopularCreatorCard({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <a
-            href={profileUrl(creator.platform, creator.username)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:text-blue-400"
-          >
-            <span className="truncate">
-              {creator.displayName || `@${creator.username}`}
+          {profileHref ? (
+            <a
+              href={profileHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:text-blue-400"
+            >
+              <span className="truncate">{nameLabel}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-100" />
+            </a>
+          ) : (
+            <span className="inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed">
+              <span className="truncate">{nameLabel}</span>
             </span>
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-100" />
-          </a>
-          <p className="truncate text-xs text-themed-dim">
-            @{creator.username}
-          </p>
+          )}
+          {!isPlaceholder && (
+            <p className="truncate text-xs text-themed-dim">
+              @{creator.username}
+            </p>
+          )}
         </div>
         {creator.platform === "TIKTOK" ? (
           <TikTokIcon className="h-4 w-4 shrink-0 text-themed-muted" />
@@ -240,7 +248,12 @@ function VideoThumb({
               source: "PUBLIC_CREATOR_VIDEO",
               thumbnailUrl: video.thumbnailUrl,
               title: null,
-              subtitle: `@${creator.username}`,
+              // An unresolved `ref:` placeholder creator has no real handle
+              // to show in the preview slide-out's subtitle — suppress it
+              // rather than surfacing the raw placeholder key.
+              subtitle: isPlaceholderHandle(creator.username)
+                ? null
+                : `@${creator.username}`,
               postUrl: video.postUrl,
             })
           }

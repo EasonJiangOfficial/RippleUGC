@@ -122,3 +122,102 @@ describe("fetchInstagramPostViaRapidApi — thumbnail field mapper", () => {
     expect(result?.thumbnailUrl).toBeNull();
   });
 });
+
+describe("extractLooter2Owner / fetchInstagramPostViaRapidApi — owner mapping (2026-07-26)", () => {
+  // Verified live against https://www.instagram.com/reel/DZMQVoIOQl9/:
+  // owner.username = "aymaranursingstudent", full_name = "Aymara the nursing
+  // student", id = "16320616845", profile_pic_url present,
+  // edge_followed_by.count = null (so this must never surface a follower
+  // count from this endpoint).
+  it("maps a full owner object into result.owner", async () => {
+    fetchLooter2PostMock.mockResolvedValueOnce({
+      pk: "3912574031218936189",
+      display_url: "https://cdn/x.jpg",
+      owner: {
+        username: "aymaranursingstudent",
+        full_name: "Aymara the nursing student",
+        id: "16320616845",
+        profile_pic_url: "https://cdn.instagram.com/pic.jpg",
+        is_private: false,
+        is_verified: false,
+        edge_followed_by: { count: null },
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result?.owner).toEqual({
+      username: "aymaranursingstudent",
+      fullName: "Aymara the nursing student",
+      profilePicUrl: "https://cdn.instagram.com/pic.jpg",
+      platformUserId: "16320616845",
+    });
+  });
+
+  it("accepts a numeric owner.id and coerces it to a string", async () => {
+    fetchLooter2PostMock.mockResolvedValueOnce({
+      pk: "1",
+      display_url: "https://cdn/x.jpg",
+      owner: { username: "natgeo", id: 787132 },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result?.owner).toEqual({
+      username: "natgeo",
+      fullName: null,
+      profilePicUrl: null,
+      platformUserId: "787132",
+    });
+  });
+
+  it("returns owner: null when the payload has no owner field", async () => {
+    fetchLooter2PostMock.mockResolvedValueOnce({
+      pk: "2",
+      display_url: "https://cdn/x.jpg",
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result?.owner).toBeNull();
+  });
+
+  it("treats a blank/whitespace owner.username as absent (owner: null)", async () => {
+    fetchLooter2PostMock.mockResolvedValueOnce({
+      pk: "3",
+      display_url: "https://cdn/x.jpg",
+      owner: { username: "   ", full_name: "Someone" },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result?.owner).toBeNull();
+  });
+
+  it("treats a non-object owner (e.g. a string or array) as absent (owner: null)", async () => {
+    fetchLooter2PostMock.mockResolvedValueOnce({
+      pk: "4",
+      display_url: "https://cdn/x.jpg",
+      owner: "not-an-object",
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result?.owner).toBeNull();
+  });
+});

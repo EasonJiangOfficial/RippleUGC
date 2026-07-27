@@ -147,6 +147,63 @@ describe("listPopularCreators — dead-thumbnail exclusion (2026-07-24)", () => 
   });
 });
 
+describe("listPopularCreators — placeholder-handle exclusion (2026-07-26, defence-in-depth for a1)", () => {
+  it("sends a NOT/startsWith(ref:, insensitive) exclusion on username in the where clause", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([]);
+
+    await listPopularCreators();
+
+    const call = prismaMock.publicCreator.findMany.mock.calls[0][0];
+    expect(call.where.NOT).toEqual({
+      username: { startsWith: "ref:", mode: "insensitive" },
+    });
+  });
+
+  // Behavioral proof, not just a call-shape assertion: apply the EXACT where
+  // clause the production code sends against a small fixture set, the same
+  // way a real Postgres WHERE would — this is what actually proves a
+  // placeholder-username row with isPopular:true never reaches the caller,
+  // even before the next daily reconcile tick demotes it for real.
+  it("omits a placeholder-username creator from the result even though isPopular is true in the (mocked) DB", async () => {
+    const all = [
+      creator({
+        id: "real",
+        username: "writingwitheason",
+        _count: { videos: 1 },
+        videos: [video("v1", "real", 500)],
+      }),
+      creator({
+        id: "stub",
+        username: "ref:instagram:3917425314200894411",
+        _count: { videos: 1 },
+        videos: [video("v2", "stub", 900_000)],
+      }),
+      creator({
+        id: "stub-upper",
+        username: "REF:tiktok:123",
+        _count: { videos: 1 },
+        videos: [video("v3", "stub-upper", 900_000)],
+      }),
+    ];
+    prismaMock.publicCreator.findMany.mockImplementation(
+      async ({ where }: { where: { NOT?: { username?: { startsWith: string; mode?: string } } } }) => {
+        const clause = where.NOT?.username;
+        if (!clause) return all;
+        const prefix = clause.mode === "insensitive" ? clause.startsWith.toLowerCase() : clause.startsWith;
+        return all.filter((c) => {
+          const username = c.username!;
+          const uname = clause.mode === "insensitive" ? username.toLowerCase() : username;
+          return !uname.startsWith(prefix);
+        });
+      },
+    );
+
+    const result = await listPopularCreators();
+
+    expect(result.map((r) => r.id)).toEqual(["real"]);
+  });
+});
+
 describe("listPopularCreators — recency-window fallback", () => {
   it("window-hit: unchanged behavior, no fallback query issued", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValue([

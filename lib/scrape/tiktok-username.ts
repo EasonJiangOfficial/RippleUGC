@@ -6,7 +6,10 @@
  *     (e.g. "Ryan Vee", "Maria :)") — these look like display names that
  *     leaked into the `username` column from an upstream resolution bug;
  *   - `ref:tiktok:<numeric>` placeholder rows — an id-resolution fallback
- *     that was never replaced with a real handle.
+ *     that was never replaced with a real handle. See
+ *     `lib/inspiration/placeholder-handle.ts` for the single definition of
+ *     that prefix, shared with the popular-creators pipeline's own
+ *     placeholder guard.
  *
  * Both shapes burn every scrape strategy attempt (yt-dlp, tiktok-api23,
  * profile-page, web-API) for a guaranteed failure. This module is the single
@@ -17,6 +20,7 @@
  * Real TikTok usernames are 1–24 characters of letters, numbers,
  * underscores, and periods — no spaces, no other punctuation.
  */
+import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
 
 /** TikTok's documented username length ceiling. */
 const TIKTOK_USERNAME_MAX_LENGTH = 24;
@@ -38,6 +42,6 @@ export function isValidTikTokUsername(username: string): boolean {
   const trimmed = username.trim();
   if (!trimmed) return false;
   if (trimmed.length > TIKTOK_USERNAME_MAX_LENGTH) return false;
-  if (trimmed.toLowerCase().startsWith("ref:")) return false;
+  if (isPlaceholderHandle(trimmed)) return false;
   return TIKTOK_USERNAME_PATTERN.test(trimmed);
 }

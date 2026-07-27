@@ -17,10 +17,30 @@
  *      unique constraint so a double-paste doesn't duplicate).
  *
  * IMPORTANT — manual references must NOT pollute the popular-creators /
- * trending surfaces. We never set `isPopular` (or any popular-* field) on
+ * trending surfaces. We never SET `isPopular` (or any popular-* field) on
  * the find-or-created PublicCreator, and we never write to TrendVideo. A
  * paste only ever *reads* TrendVideo (step 2) or *creates* a plain
  * PublicCreatorVideo (step 3).
+ *
+ * That guarantee briefly stopped resting on this module's own restraint.
+ * When `isPopular` became a DERIVED column recomputed for every row by the
+ * daily reconcile pass, a `ref:` stub — which defaults to `source: ADMIN` and
+ * isolates one real, often high-view video — promoted ITSELF onto Popular
+ * Creators without this module ever writing the column: 33 of 44 production
+ * `ref:` rows were found live `isPopular: true` that way. The owner then
+ * reversed view-based promotion entirely (2026-07-26), so `deriveAutoIsPopular`
+ * now reads `promotedByAdmin` and nothing else, and that specific escape route
+ * is closed for every row, placeholder or not.
+ *
+ * Two guards remain, because "nothing auto-promotes" is not the same as "a
+ * broken card can never appear":
+ *   - `listPopularCreators` (lib/inspiration/popular-creators.ts) filters
+ *     `ref:` handles out of the public page outright, so neither a not-yet-
+ *     reconciled legacy row nor an admin's stray click on the review queue can
+ *     put a dead profile link in front of a user.
+ *   - The real fix is upstream, below: a pasted reference now finds-or-creates
+ *     under the video's REAL author handle whenever the scrape recovers one,
+ *     so new `ref:` stubs are only minted when no author is recoverable at all.
  *
  * The route layer attaches the resolved row to the post by calling the same
  * `linkReferenceVideo` helper the existing PATCH route uses, so the snapshot
@@ -38,6 +58,8 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { isPlaceholderHandle } from "@/lib/inspiration/placeholder-handle";
+import { extractTikTokHandle } from "@/lib/platform-display";
 import { fastFields } from "@/lib/inspiration/fast-fields";
 import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 import { warmMirrorPastedReference } from "@/lib/inspiration/warm-mirror";
@@ -83,21 +105,38 @@ function toPrismaPlatform(platform: VideoPlatform): Platform {
 // ─── Creator handle derivation ───────────────────────────────────────────────
 
 /**
- * Derive a stable PublicCreator username for a *newly created* (library-miss)
- * pasted video.
+ * Derive a SYNTHETIC PublicCreator username for a *newly created*
+ * (library-miss) pasted video whose REAL author handle could not be
+ * recovered from the scrape. This is now a FALLBACK, not the always-taken
+ * path — see {@link resolvePublicCreatorVideoFromUrl}, which prefers the
+ * video's real author handle whenever `fetchSingleVideo` recovers one.
  *
- * Pollution guard (codex HIGH-1)
- * ──────────────────────────────
- * On the CREATE path we ALWAYS isolate the video under a synthetic creator —
- * even for TikTok, whose permalink carries the real author handle. If we
- * find-or-created under the real handle, a paste of some popular creator's
- * clip would attach a PublicCreatorVideo to that creator's row, where it
- * could later be picked up by the popular-creator enrich / metric-refresh /
- * format-discovery surfaces (or surface in listPopularCreators if an admin
- * ever flags that creator). Those surfaces are gated on `isPopular` /
- * `popularNicheId`, which a synthetic creator never has — so keying every
- * pasted ref to a synthetic creator keeps manual refs fully out of the
- * trending/popular pipeline regardless of who the original author was.
+ * Pollution guard (codex HIGH-1) — why it no longer needs to be universal
+ * ────────────────────────────────────────────────────────────────────────
+ * Until 2026-07-26 the CREATE path ALWAYS isolated the pasted video under a
+ * synthetic creator — even for TikTok, whose permalink carries the real
+ * author handle — specifically so a paste of some popular creator's clip
+ * could never attach a PublicCreatorVideo to that creator's row (which could
+ * later be picked up by the popular-creator enrich / metric-refresh /
+ * format-discovery surfaces). The cost of that blanket rule was the bug this
+ * change fixes: every paste minted a handle-less stub whose Creator Card
+ * links to a profile that 404s.
+ *
+ * What made the blanket rule affordable to drop is that popularity is no
+ * longer inferable from corpus membership. `deriveAutoIsPopular` now returns
+ * true for `promotedByAdmin` and nothing else (owner ruling 2026-07-26 killed
+ * the >=10k view bar), so attaching a pasted video to a real creator's row
+ * cannot promote that creator — an admin has to click. The enrich /
+ * metric-refresh surfaces the guard was really protecting are all gated on
+ * `isPopular` / `popularNicheId`, which that click alone controls.
+ *
+ * This function therefore now covers only the residual case: a video whose
+ * author genuinely cannot be recovered (the Instagram fetch surfaced no
+ * `owner`, or a TikTok short link with no `@handle` in the URL). Those rows
+ * still get the `ref:<platform>:<id>` handle below, and
+ * `listPopularCreators` filters them off the public page outright so a dead
+ * profile link can never render. (`scripts/repair-ref-placeholder-creators.ts`
+ * retroactively resolves the `ref:` rows minted before this fix landed.)
  *
  * The synthetic handle is intentionally namespaced (`ref:<platform>:<id>`)
  * so it can never collide with a real scraped handle and is obvious in the
@@ -119,18 +158,6 @@ export function deriveCreatorUsername(
 ): string {
   const idPart = platformVideoId.trim() || "unknown";
   return `ref:${parsed.platform.toLowerCase()}:${idPart}`;
-}
-
-/** Pull the `@username` author handle out of a TikTok permalink, sans `@`. */
-function extractTikTokHandle(url: string): string | null {
-  try {
-    const u = new URL(url);
-    const m = u.pathname.match(/\/@([^/]+)\/video\/\d+/);
-    if (m && m[1]) return m[1];
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 // ─── Public API ──────────────────────────────────────────────────────────────
@@ -193,13 +220,70 @@ export async function resolvePublicCreatorVideoFromUrl(
     if (existing) return existing;
   }
 
-  // Find-or-create the creator. NEVER set isPopular / popular* — these
-  // manual refs must not surface on the popular-creators / trending pages.
-  const username = deriveCreatorUsername(parsed, platformVideoId);
+  // Find-or-create the creator. We still never WRITE isPopular / popular*
+  // here, and under the admin-only promotion rule (deriveAutoIsPopular reads
+  // `promotedByAdmin` and nothing else) no downstream pass can set it either
+  // — becoming popular now takes an explicit admin click, never a view count.
+  //
+  // Prefer the video's REAL author handle when the scrape recovered one —
+  // Instagram's `/post?url=` `owner`, or TikTok's permalink `@handle` (see
+  // fetch-single-video.ts's SingleVideoAuthor). A resolved paste finds-or-
+  // creates under THAT handle and behaves like any other corpus row from here
+  // on; deriveCreatorUsername's synthetic `ref:` handle is now only the
+  // fallback for the residual case where no real handle is recoverable at all.
+  const authorUsername = metadata.author?.username?.trim();
+  const hasRealHandle = Boolean(authorUsername) && !isPlaceholderHandle(authorUsername);
+  const username = hasRealHandle
+    ? authorUsername!
+    : deriveCreatorUsername(parsed, platformVideoId);
+
+  // Only fill displayName/profilePicUrl/igUserId when we actually have a
+  // value — the `update` branch must never clobber an existing non-null
+  // value with null (a sibling fix elsewhere is closing the general
+  // displayName gap and must not be stomped by this path).
+  const creatorCreateData: {
+    platform: Platform;
+    username: string;
+    displayName?: string;
+    profilePicUrl?: string;
+    igUserId?: string;
+    igUserIdResolvedAt?: Date;
+  } = { platform: prismaPlatform, username };
+  const creatorUpdateData: {
+    displayName?: string;
+    profilePicUrl?: string;
+    igUserId?: string;
+    igUserIdResolvedAt?: Date;
+  } = {};
+
+  if (hasRealHandle) {
+    const displayName = metadata.author?.displayName?.trim();
+    if (displayName) {
+      creatorCreateData.displayName = displayName;
+      creatorUpdateData.displayName = displayName;
+    }
+    const profilePicUrl = metadata.author?.profilePicUrl?.trim();
+    if (profilePicUrl) {
+      creatorCreateData.profilePicUrl = profilePicUrl;
+      creatorUpdateData.profilePicUrl = profilePicUrl;
+    }
+    // igUserId is Instagram-only (see PublicCreator.igUserId's schema doc) —
+    // caches the numeric user id resolveInstagramUserId would otherwise
+    // spend a billed /id?username= call to recover.
+    const platformUserId = metadata.author?.platformUserId?.trim();
+    if (platformUserId && prismaPlatform === Platform.INSTAGRAM) {
+      const resolvedAt = new Date();
+      creatorCreateData.igUserId = platformUserId;
+      creatorCreateData.igUserIdResolvedAt = resolvedAt;
+      creatorUpdateData.igUserId = platformUserId;
+      creatorUpdateData.igUserIdResolvedAt = resolvedAt;
+    }
+  }
+
   const creator = await prisma.publicCreator.upsert({
     where: { platform_username: { platform: prismaPlatform, username } },
-    create: { platform: prismaPlatform, username },
-    update: {},
+    create: creatorCreateData,
+    update: creatorUpdateData,
     select: { id: true },
   });
 

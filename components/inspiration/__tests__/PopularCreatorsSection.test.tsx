@@ -132,8 +132,11 @@ describe("PopularCreatorsSection · tile click opens the on-RippleUGC preview (o
     await screen.findByText("Creator c1");
     const anchors = Array.from(container.querySelectorAll("a"));
     expect(anchors).toHaveLength(1);
+    // Trailing slash: the card builds this href via the shared
+    // getPlatformProfileUrl (lib/platform-display.ts) — see
+    // PopularCreatorCard.test.tsx for that switch's dedicated coverage.
     expect(anchors[0].getAttribute("href")).toBe(
-      "https://www.instagram.com/creator-c1",
+      "https://www.instagram.com/creator-c1/",
     );
   });
 
