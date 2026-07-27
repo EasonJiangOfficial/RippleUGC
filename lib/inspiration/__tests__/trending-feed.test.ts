@@ -9,13 +9,39 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+// ─── Popular-creator gate ───────────────────────────────────────────────────
+// The TrendVideo pool is now admitted by an id prefilter that semi-joins
+// creatorHandle back onto PublicCreator (owner ruling, 2026-07-26 — Trending
+// shows popular creators ONLY). Its SQL is covered directly by
+// trending-creator-filter.test.ts; here it is mocked so these tests stay about
+// ranking. `mockTrendPool` below keeps the gate and the row mock in sync.
+const { popularIdsMock } = vi.hoisted(() => ({ popularIdsMock: vi.fn() }));
+vi.mock("@/lib/inspiration/trending-creator-filter", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/trending-creator-filter")
+  >("@/lib/inspiration/trending-creator-filter");
+  return { ...actual, selectPopularCreatorTrendVideoIds: popularIdsMock };
+});
+
 import { getTrendingFeed } from "@/lib/inspiration/trending-feed";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  prismaMock.trendVideo.findMany.mockResolvedValue([]);
+  mockTrendPool([]);
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  popularIdsMock.mockResolvedValue([]);
 });
+
+/**
+ * Stage a TrendVideo candidate pool whose creators ALL pass the popularity
+ * gate — i.e. exactly what the DB returns for rows the gate admitted. Every
+ * pre-existing ranking test uses this, so none of them silently depend on the
+ * gate being absent.
+ */
+function mockTrendPool(rows: Array<{ id: string } & Record<string, unknown>>) {
+  popularIdsMock.mockResolvedValue(rows.map((r) => r.id));
+  prismaMock.trendVideo.findMany.mockResolvedValue(rows);
+}
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
 
@@ -63,7 +89,7 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
     // Exactly the reported scenario: a 102-view TrendVideo must not outrank
     // a 2.2M-view popular-creator pad row. Both posted at the same instant
     // so the only thing that can separate them is viewCount → trendScore.
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({ id: "low-view-primary", viewCount: 102, postedAt: hoursAgo(2) }),
     ]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
@@ -81,7 +107,7 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
   });
 
   it("still ranks a hot primary row above a stale pad row (order follows score both ways)", async () => {
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({ id: "hot-primary", viewCount: 500_000, postedAt: hoursAgo(3) }),
     ]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
@@ -101,7 +127,7 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
     const rows = Array.from({ length: 5 }, (_, i) =>
       trendVideoRow({ id: `tv${i}`, postUrl: `https://t/${i}`, viewCount: 100 + i }),
     );
-    prismaMock.trendVideo.findMany.mockResolvedValue(rows);
+    mockTrendPool(rows);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
       pcvRow({ id: "should-be-considered", viewCount: 9_000_000 }),
     ]);
@@ -112,7 +138,7 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
   });
 
   it("dedupes a postUrl that appears in both pools, keeping the primary copy", async () => {
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({ id: "primary-copy", postUrl: "https://dup/1", viewCount: 1000 }),
     ]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
@@ -147,6 +173,10 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
   });
 
   it("excludes dead-thumbnail rows from both queries", async () => {
+    // Stage a pool so the TrendVideo query actually runs — with an empty
+    // popularity gate the feed short-circuits it away entirely (see the
+    // "skips the TrendVideo query" test below).
+    mockTrendPool([trendVideoRow()]);
     await getTrendingFeed();
     expect(prismaMock.trendVideo.findMany.mock.calls[0][0].where).toMatchObject({
       thumbnailDeadAt: null,
@@ -157,7 +187,7 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
   });
 
   it("annotates a primary row's trend direction from its metric timeseries", async () => {
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({
         id: "rising",
         viewCount: 50_000,
@@ -177,7 +207,7 @@ describe("getTrendingFeed (defect 1 — union ranking, not concatenation)", () =
 describe("getTrendingFeed (defect 2 — postedAt, not scrape time)", () => {
   it("returns postedAt on every item (not a scrape timestamp)", async () => {
     const posted = hoursAgo(5);
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({ id: "tv1", postedAt: posted }),
     ]);
     const feed = await getTrendingFeed();
@@ -185,7 +215,7 @@ describe("getTrendingFeed (defect 2 — postedAt, not scrape time)", () => {
   });
 
   it("handles a null/missing postedAt without crashing, scoring it lowest rather than throwing", async () => {
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({ id: "no-date", postedAt: null, viewCount: 999_999 }),
       trendVideoRow({ id: "has-date", postUrl: "https://t/2", postedAt: hoursAgo(1), viewCount: 100 }),
     ]);
@@ -204,11 +234,106 @@ describe("getTrendingFeed (defect 2 — postedAt, not scrape time)", () => {
   });
 
   it("treats an unparsable postedAt the same as null, not as an epoch date", async () => {
-    prismaMock.trendVideo.findMany.mockResolvedValue([
+    mockTrendPool([
       trendVideoRow({ id: "garbage-date", postedAt: "not-a-date" as unknown as Date }),
     ]);
     const feed = await getTrendingFeed();
     expect(feed[0].postedAt).toBeNull();
     expect(Number.isFinite(feed[0].trendScore)).toBe(true);
+  });
+});
+
+describe("getTrendingFeed (owner ruling — popular creators ONLY)", () => {
+  it("shows no TrendVideo row whose creator is not popular", async () => {
+    // The reported bug: F1, Sky News, Bleacher Report and BBNaija are real
+    // TrendVideo rows — hashtag/keyword discovery returns whatever account is
+    // winning the tag, and a media brand trivially clears any view bar. The
+    // gate admits nothing, so none of them reach the feed no matter how many
+    // views they have.
+    popularIdsMock.mockResolvedValue([]);
+    prismaMock.trendVideo.findMany.mockResolvedValue([
+      trendVideoRow({ id: "f1", creatorHandle: "f1", viewCount: 141_564 }),
+      trendVideoRow({
+        id: "skynews",
+        creatorHandle: "skynews",
+        postUrl: "https://t/sky",
+        viewCount: 117_630,
+      }),
+    ]);
+
+    const feed = await getTrendingFeed({ limit: 24 });
+    expect(feed).toEqual([]);
+  });
+
+  it("keeps only the gated ids when the pool is mixed", async () => {
+    // The DB can only return what the `id IN (...)` clause asked for, so the
+    // realistic mixed case is: the gate admits one of two candidates.
+    popularIdsMock.mockResolvedValue(["popular-row"]);
+    prismaMock.trendVideo.findMany.mockResolvedValue([
+      trendVideoRow({
+        id: "popular-row",
+        creatorHandle: "rence",
+        viewCount: 4_500_000,
+      }),
+    ]);
+
+    const feed = await getTrendingFeed({ limit: 24 });
+    expect(feed.map((f) => f.id)).toEqual(["popular-row"]);
+  });
+
+  it("passes the gate the SAME recency window, niche and pool cap as the row query", async () => {
+    mockTrendPool([trendVideoRow()]);
+    await getTrendingFeed({ nicheId: "niche-7", recencyDays: 7 });
+
+    const gateArg = popularIdsMock.mock.calls[0][0];
+    expect(gateArg.nicheId).toBe("niche-7");
+    expect(gateArg.limit).toBe(300); // CANDIDATE_POOL
+    // ±1 min of tolerance — `since` is computed from Date.now() twice.
+    const expectedSince = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    expect(Math.abs(gateArg.since.getTime() - expectedSince)).toBeLessThan(60_000);
+
+    const rowWhere = prismaMock.trendVideo.findMany.mock.calls[0][0].where;
+    expect(rowWhere.nicheId).toBe("niche-7");
+    expect(rowWhere.id).toEqual({ in: ["tv1"] });
+  });
+
+  it("skips the TrendVideo query entirely when the gate admits nothing", async () => {
+    // Currently the common case in production: inside the feed's 7/14/30-day
+    // windows, ZERO TrendVideo rows are from popular creators.
+    popularIdsMock.mockResolvedValue([]);
+    await getTrendingFeed();
+    expect(prismaMock.trendVideo.findMany).not.toHaveBeenCalled();
+  });
+
+  it("still serves a full feed from popular creators' own videos when the gate admits no TrendVideo row", async () => {
+    // The section must NOT go empty just because the primary corpus is all
+    // non-popular — the PublicCreatorVideo pool carries it (791 videos in the
+    // last 7 days in production).
+    popularIdsMock.mockResolvedValue([]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) =>
+        pcvRow({
+          id: `pad${i}`,
+          postUrl: `https://t/pad${i}`,
+          viewCount: 1_000_000 - i,
+          creator: {
+            platform: "INSTAGRAM",
+            username: `creator${i}`,
+            popularNicheId: "n1",
+          },
+        }),
+      ),
+    );
+
+    const feed = await getTrendingFeed({ limit: 24 });
+    expect(feed).toHaveLength(12);
+    expect(feed.every((f) => f.source === "PUBLIC_CREATOR")).toBe(true);
+  });
+
+  it("requires the pad pool to be popular-only at the DB boundary", async () => {
+    await getTrendingFeed();
+    expect(
+      prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where.creator,
+    ).toMatchObject({ isPopular: true });
   });
 });

@@ -32,6 +32,18 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/trending-now",
+      label: "Trending Now — full feed (paginated)",
+    },
+    {
+      href: "/review/harness/trending-now-thin",
+      label: "Trending Now — thin feed (Daily range, one page)",
+    },
+    {
+      href: "/review/harness/trending-now-empty",
+      label: "Trending Now — empty state (no popular-creator posts in range)",
+    },
+    {
       href: "/review/harness/lesson-finish-footer",
       label: "Lesson Finish footer — gate, unlock, and write-failure states",
     },

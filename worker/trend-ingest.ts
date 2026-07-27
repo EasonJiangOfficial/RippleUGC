@@ -3,14 +3,22 @@
  *
  * Processes "trend-ingest" jobs. A repeatable scheduler job (`fanout: true`)
  * fans out one per-niche job for every Niche; each per-niche job runs
- * `ingestNiche` to discover trending TikTok videos and upsert TrendVideo +
- * TrendVideoMetric rows.
+ * `ingestNiche` to discover videos and upsert TrendVideo + TrendVideoMetric
+ * rows.
  *
- * TikTok-ONLY since #984 removed Instagram hashtag discovery along with the
- * IPRoyal proxy it depended on — see lib/scrape/hashtag-discovery.ts's
- * bottom-of-file note for the 2026-07-26 live-probe evidence that the IG
- * surface this repo already pays for (instagram-looter2 `/tag-feeds`) carries
- * no video posts at all and so cannot restore that leg.
+ * POPULAR CREATORS ONLY (owner ruling, 2026-07-26): `ingestNiche`'s default
+ * source is now popular creators' OWN videos, read from PublicCreatorVideo at
+ * zero provider cost, and every write passes a live popularity gate. The
+ * metered hashtag/keyword lane is off unless `TREND_INGEST_HASHTAG_DISCOVERY=
+ * true` — it has never once ingested a popular creator's video. See
+ * lib/inspiration/ingest.ts's module doc for the measurement behind both.
+ *
+ * The hashtag lane is TikTok-ONLY since #984 removed Instagram hashtag
+ * discovery along with the IPRoyal proxy it depended on — see
+ * lib/scrape/hashtag-discovery.ts's bottom-of-file note for the 2026-07-26
+ * live-probe evidence that the IG surface this repo already pays for
+ * (instagram-looter2 `/tag-feeds`) carries no video posts at all and so
+ * cannot restore that leg.
  *
  * Runs on the Railway worker (registered via a side-effect import from
  * worker/index.ts) so scraping happens off Vercel IPs.
@@ -34,11 +42,19 @@ const INGEST_INTERVAL_MS =
 
 /**
  * How stale the ingested corpus may get before the fan-out tick files a
- * TREND_INGEST_STALLED alert. A healthy run appends one TrendVideoMetric
- * sample per discovered video across every niche, so 48h of ZERO samples is
- * far outside normal variance (it is not a quiet weekend — the tick is
- * hourly and niche-independent). Escalates to ERROR after a full week.
- * Both overridable so ops can retune without a redeploy.
+ * TREND_INGEST_STALLED alert.
+ *
+ * The threshold used to be justified by "a healthy run appends one sample per
+ * discovered video, every tick" — that is NO LONGER the model. Since the
+ * popular-creators-only change a sample is appended only when a video's counts
+ * actually MOVED (see lib/inspiration/ingest.ts's `upsertTrendVideo`), so the
+ * signal is now "the corpus's numbers changed", not "the cron ran". 48h still
+ * holds with margin: the source counts are re-measured by
+ * worker/popular-creator-metric-refresh.ts, whose tier 1 (posted < 7 days —
+ * exactly what the popular-creator lane promotes first, `postedAt desc`)
+ * refreshes DAILY across hundreds of videos, so across all niches at least one
+ * count moves every day. Escalates to ERROR after a full week. Both
+ * overridable so ops can retune without a redeploy.
  */
 const STALL_WARN_HOURS =
   Number(process.env.TREND_INGEST_STALL_WARN_HOURS) || 48;
@@ -77,6 +93,14 @@ function maxVideosPerNiche(): number {
  * writer of that table. The admin corpus tool (POST
  * /api/admin/inspiration/seed-trend-from-creators) mints TrendVideo rows with
  * no metric sample, so a manual seed cannot make a dead cron look alive.
+ *
+ * As of the popular-creators-only change, ingest appends a sample only when a
+ * video's engagement counts actually MOVED (see upsertTrendVideo's doc), so
+ * this reads as "the corpus's numbers last changed" rather than "the cron last
+ * ran". The popular-creator corpus is re-measured by
+ * worker/popular-creator-metric-refresh.ts far inside the 48h WARN threshold;
+ * if THAT worker dies, this alert firing is still correct — the trend corpus
+ * really has gone stale — it just names trend-ingest as the messenger.
  *
  * NEVER throws and never blocks the fan-out — a watchdog that can break the
  * job it watches is worse than no watchdog.
@@ -248,9 +272,11 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
     // ─── Fan-out tick: enqueue one job per niche ─────────────────────────
     if (job.data.fanout) {
       // Spend guardrail / kill switch: trend ingestion sweeps every niche
-      // every tick (hourly), and every seed term costs 1-4 metered
-      // tiktok-api23 `/api/search/video` calls — the closest thing to a
-      // "scrape everything on a timer" cost driver. Set
+      // every tick (hourly). The metered part of that sweep — 1-4 tiktok-api23
+      // `/api/search/video` calls per seed term, the closest thing to a
+      // "scrape everything on a timer" cost driver — is now off by default
+      // (TREND_INGEST_HASHTAG_DISCOVERY), leaving the default sweep a pure DB
+      // read. This switch still halts the whole thing without a redeploy. Set
       // TREND_INGEST_ENABLED=false to halt it without a redeploy (mirrors the
       // other crons' kill switches); the per-call bulk budget gate in
       // lib/scrape/tiktok-api23-budget.ts is the finer-grained guard.
@@ -288,7 +314,9 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
     console.log(
       `[trend-ingest] Niche ${nicheId}: discovered=${result.discovered} ` +
         `created=${result.created} updated=${result.updated} ` +
-        `metrics=${result.metricsAppended} errors=${result.errors.length}`,
+        `metrics=${result.metricsAppended} ` +
+        `skippedNonPopular=${result.skippedNonPopular} ` +
+        `errors=${result.errors.length}`,
     );
     if (result.errors.length > 0) {
       console.warn(
