@@ -75,6 +75,7 @@ import {
   utcStartOfDayNDaysAgo,
 } from "@/lib/date-utc";
 import { claimDailyRefresh } from "@/lib/refresh-cap";
+import { REVIEW_LINK_RAW_COLUMNS } from "@/lib/review-link/surface";
 
 export async function GET(_req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -684,6 +685,15 @@ export async function GET(_req: NextRequest) {
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
+      // LAST, so it wins over the `...post` spread. Same defect class as the
+      // planner list (app/api/posts/route.ts): the recent-posts fetch is an
+      // `include:` — the FULL ScheduledPost row — so `reviewPublicId` rides the
+      // wire by default. Auto-minting on attach populates it on ordinary rows,
+      // and this endpoint loads on every dashboard visit under View-as, so
+      // without the strip an org leader would receive the member's live
+      // approve-capable bearer tokens. The dashboard renders none of these
+      // columns; the derived `reviewLink` surface is the only sanctioned path.
+      ...REVIEW_LINK_RAW_COLUMNS,
     };
   });
 

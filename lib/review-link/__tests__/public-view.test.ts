@@ -44,11 +44,10 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
     reviewLinkExpiresAt: new Date("2026-08-01T00:00:00.000Z"),
     reviewLinkRevokedAt: null,
     autoFeedbackOverride: null,
-    user: { name: "Ava Chen", autoFeedbackEnabled: true },
+    user: { name: "Ava Chen", reviewLinksDisabled: false },
     campaign: {
       name: "Summer Glow Launch",
       brandId: "brand-1",
-      brand: { autoFeedbackEnabled: true },
     },
     video: { storagePath: "videos/a.webm", thumbnailPath: "thumbs/a.jpg" },
     ...overrides,
@@ -70,7 +69,10 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
     // creators, and brand-internal fields are all NO.
     expect(toPublicReviewView(row())).toEqual({
       status: "PENDING",
-      availableActions: ["APPROVE", "FEEDBACK"],
+      // DENY joined APPROVE and FEEDBACK on 2026-07-26 — the owner asked for
+      // "approve the video or deny it", and a deny that required a written
+      // paragraph (which is all `FEEDBACK` was) is not a deny button.
+      availableActions: ["APPROVE", "DENY", "FEEDBACK"],
       campaignName: "Summer Glow Launch",
       caption: "Morning routine w/ the new serum ☀️ #ad",
       creatorName: "Ava Chen",
@@ -101,18 +103,36 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
     // The authenticated queue helper `approvalCreatorName` DOES fall back to
     // email. That helper is deliberately not reused on this surface; a
     // nameless creator must come back null, not an email address.
-    const view = toPublicReviewView(row({ user: { name: null, autoFeedbackEnabled: true } }));
+    const view = toPublicReviewView(row({ user: { name: null, reviewLinksDisabled: false } }));
     expect(view.creatorName).toBeNull();
     expect(JSON.stringify(view)).not.toMatch(/@/);
   });
 
   it("never exposes the raw internal post status", () => {
-    // SCHEDULED / PUBLISHING / PARTIALLY_PUBLISHED are brand-internal
-    // pipeline states — they must all collapse to the coarse public status.
-    for (const internal of ["SCHEDULED", "PUBLISHING", "PARTIALLY_PUBLISHED"]) {
+    // SCHEDULED / PUBLISHING are brand-internal pipeline states — they must
+    // collapse to the coarse public status.
+    for (const internal of ["SCHEDULED", "PUBLISHING"]) {
       const view = toPublicReviewView(row({ status: internal }));
       expect(view.status).toBe("APPROVED");
       expect(JSON.stringify(view)).not.toContain(internal);
+    }
+    // REWRITTEN 2026-07-26: PUBLISHED / PARTIALLY_PUBLISHED used to collapse
+    // into "APPROVED" alongside the pre-publish states. They now report
+    // ALREADY_PUBLISHED. The privacy property this case exists for is
+    // unchanged and still asserted — the raw internal enum never reaches the
+    // wire — but claiming "Approved" for a video that shipped with no decision
+    // was a lie the auto-minted link would have told 2,005 times.
+    //
+    // NOTE the leak assertion here is an EXACT-VALUE check, not a substring
+    // one: "ALREADY_PUBLISHED" contains the literal "PUBLISHED", so a
+    // `not.toContain` would fail on a correct implementation. Exact equality is
+    // the stronger check anyway — it pins the one value allowed on the wire
+    // rather than merely ruling out one spelling.
+    for (const internal of ["PUBLISHED", "PARTIALLY_PUBLISHED"]) {
+      const view = toPublicReviewView(row({ status: internal }));
+      expect(view.status).toBe("ALREADY_PUBLISHED");
+      expect(view.status).not.toBe(internal);
+      expect(view.availableActions).toEqual([]);
     }
   });
 });
@@ -167,9 +187,27 @@ describe("toPublicReviewView — video availability", () => {
 });
 
 describe("toPublicStatus / availableActionsFor", () => {
-  it("maps a reasoned reject to CHANGES_REQUESTED and a bare one to CLOSED", () => {
+  it("maps a reasoned reject to CHANGES_REQUESTED and a bare one to DENIED", () => {
+    // REWRITTEN 2026-07-26. A reasonless reject used to collapse to the generic
+    // "CLOSED", which was fine when the only way to reject was to write a
+    // reason. Now that a bare Deny button exists, reporting a successful deny
+    // as "closed" would leave the reviewer with no confirmation their answer
+    // registered. The reasoned branch is unchanged.
     expect(toPublicStatus("REJECTED", "too long")).toBe("CHANGES_REQUESTED");
-    expect(toPublicStatus("REJECTED", null)).toBe("CLOSED");
+    expect(toPublicStatus("REJECTED", null)).toBe("DENIED");
+  });
+
+  it("separates ALREADY-LIVE from APPROVED", () => {
+    // The honest-status rule. Pre-publish states still read APPROVED (a
+    // decision was made and the video is on its way); published states must
+    // NOT, because auto-minting hands out links on 2,005 rows whose video
+    // shipped with no decision at all.
+    expect(toPublicStatus("SCHEDULED", null)).toBe("APPROVED");
+    expect(toPublicStatus("PUBLISHING", null)).toBe("APPROVED");
+    expect(toPublicStatus("PUBLISHED", null)).toBe("ALREADY_PUBLISHED");
+    expect(toPublicStatus("PARTIALLY_PUBLISHED", null)).toBe(
+      "ALREADY_PUBLISHED",
+    );
   });
 
   it("maps unknown/terminal states to CLOSED rather than leaking them", () => {
@@ -179,9 +217,20 @@ describe("toPublicStatus / availableActionsFor", () => {
   });
 
   it("offers actions ONLY while genuinely pending", () => {
-    expect(availableActionsFor("PENDING")).toEqual(["APPROVE", "FEEDBACK"]);
+    // The "posts not awaiting a decision" rule, pinned. Every non-PENDING
+    // status renders the video with an honest label and NO buttons — the link
+    // is now minted for every row with a video, and in production today not one
+    // row is PENDING_APPROVAL, so this empty list is what the overwhelming
+    // majority of links will show.
+    expect(availableActionsFor("PENDING")).toEqual([
+      "APPROVE",
+      "DENY",
+      "FEEDBACK",
+    ]);
     expect(availableActionsFor("APPROVED")).toEqual([]);
+    expect(availableActionsFor("ALREADY_PUBLISHED")).toEqual([]);
     expect(availableActionsFor("CHANGES_REQUESTED")).toEqual([]);
+    expect(availableActionsFor("DENIED")).toEqual([]);
     expect(availableActionsFor("CLOSED")).toEqual([]);
   });
 });

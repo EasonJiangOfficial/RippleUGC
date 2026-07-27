@@ -16,12 +16,21 @@
  * script starts its own and kills it on exit). Screenshots land in
  * `e2e/visual/screenshots/` (gitignored — regenerate, don't commit images).
  */
-import { chromium, type Browser, type BrowserContext } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
-const PORT = 4173; // arbitrary, unlikely to collide with a dev server on 3000
+/**
+ * Arbitrary, unlikely to collide with a dev server on 3000.
+ *
+ * Overridable because this repo is routinely worked by several agents at once
+ * and a fixed port makes two concurrent harness runs fight: the second
+ * `next dev` dies with EADDRINUSE while the FIRST one keeps serving, so the
+ * loser silently screenshots the winner's branch. Set VISUAL_PORT to a unique
+ * value when another capture may be running.
+ */
+const PORT = Number(process.env.VISUAL_PORT ?? 4173);
 const BASE_URL = `http://localhost:${PORT}`;
 const CHROMIUM_PATH = "/Applications/Chromium.app/Contents/MacOS/Chromium";
 const SCREENSHOT_DIR = path.join(__dirname, "screenshots");
@@ -32,6 +41,17 @@ interface Surface {
   /** Extra settle time (ms) beyond networkidle — SlideoutPanel-based
    *  surfaces animate in (spring transition) and need a beat to finish. */
   settleMs?: number;
+  /**
+   * Optional interaction to drive BEFORE the screenshot.
+   *
+   * Some states only exist as a result of a user action — a hover-revealed
+   * control, a "Copied" confirmation, the screen after Approve. Capturing them
+   * by hand-feeding a different fixture would prove the fixture renders, not
+   * that the interaction produces the state. So the real control is driven.
+   */
+  action?: (page: Page) => Promise<void>;
+  /** Skip this surface at viewports where the state cannot exist. */
+  viewports?: ReadonlyArray<"desktop" | "mobile">;
 }
 
 const SURFACES: Surface[] = [
@@ -60,6 +80,81 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
+
+  // ── The anonymous review page (app/review/[token]/page.tsx) ──────────────
+  // The page loads from a stubbed fetch on mount; `networkidle` cannot see a
+  // client-side stub, hence the settle.
+  {
+    slug: "review-pending",
+    path: "/review/harness/public-review?state=pending",
+    settleMs: 400,
+  },
+  {
+    slug: "review-already-published",
+    path: "/review/harness/public-review?state=already-published",
+    settleMs: 400,
+  },
+  {
+    slug: "review-approved",
+    path: "/review/harness/public-review?state=approved",
+    settleMs: 400,
+  },
+  {
+    slug: "review-changes-requested",
+    path: "/review/harness/public-review?state=changes-requested",
+    settleMs: 400,
+  },
+  {
+    slug: "review-revoked",
+    path: "/review/harness/public-review?state=revoked",
+    settleMs: 400,
+  },
+  {
+    slug: "review-expired",
+    path: "/review/harness/public-review?state=expired",
+    settleMs: 400,
+  },
+  {
+    // POST-DECISION, driven through the REAL Deny button rather than fed as a
+    // fixture — this proves the button wires to the deny action and that the
+    // page re-renders into the denied screen.
+    slug: "review-after-deny",
+    path: "/review/harness/public-review?state=pending",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Deny", exact: true }).click();
+      await page.waitForTimeout(400);
+    },
+  },
+
+  // ── The creator-side share affordance (components/posts/ReviewLinkShare) ──
+  { slug: "review-link-share", path: "/review/harness/review-link-share" },
+  {
+    // HOVER-REVEALED COPY BUTTON. Desktop only: below 640px (and on any coarse
+    // pointer) the button is permanently visible by design, so there is no
+    // hover state to capture there — `review-link-share--mobile-*` above is
+    // the evidence for that case.
+    slug: "review-link-share-hover",
+    path: "/review/harness/review-link-share",
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByTestId("review-link-field").first().hover();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // THE "COPIED" CONFIRMATION, driven by a real click on the real button.
+    slug: "review-link-share-copied",
+    path: "/review/harness/review-link-share",
+    viewports: ["desktop"],
+    action: async (page) => {
+      const field = page.getByTestId("review-link-field").first();
+      await field.hover();
+      await field.getByTestId("review-link-copy").click();
+      await page.waitForTimeout(250);
+    },
+  },
+
   // Admin creator-curation (owner ruling 2026-07-26). These render the REAL
   // AdminInspirationTab with a stubbed `fetch`, and the harness clicks into a
   // sub-view from an effect after mount — so `networkidle` is not enough on
@@ -168,8 +263,12 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM_PATH });
 
     const contexts: Record<(typeof THEMES)[number], BrowserContext> = {
-      light: await browser.newContext(),
-      dark: await browser.newContext(),
+      // `clipboard-write` so the REAL copy handler takes its real
+      // `navigator.clipboard` path — without it the component silently falls
+      // through to the legacy `execCommand` branch and the screenshot would be
+      // evidence for a path most users never hit.
+      light: await browser.newContext({ permissions: ["clipboard-write"] }),
+      dark: await browser.newContext({ permissions: ["clipboard-write"] }),
     };
     // Seed localStorage BEFORE any page script runs, in each context, so
     // ThemeProvider's mount-time read picks it up on first paint.
@@ -182,6 +281,9 @@ async function main() {
 
     for (const surface of SELECTED_SURFACES) {
       for (const viewport of VIEWPORTS) {
+        if (surface.viewports && !surface.viewports.includes(viewport.name)) {
+          continue;
+        }
         for (const theme of THEMES) {
           const page = await contexts[theme].newPage();
           await page.setViewportSize({
@@ -192,6 +294,7 @@ async function main() {
             waitUntil: "networkidle",
           });
           if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
+          if (surface.action) await surface.action(page);
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
           const outPath = path.join(SCREENSHOT_DIR, filename);
           await page.screenshot({ path: outPath, fullPage: true });

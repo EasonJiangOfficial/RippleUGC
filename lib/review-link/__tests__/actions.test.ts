@@ -28,6 +28,7 @@ import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "@/lib/review-link/constants";
 
 const POST_ID = "post-1";
 const BRAND_ID = "brand-1";
+const CREATOR_ID = "creator-1";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -43,6 +44,7 @@ function primeReads(before: string, after: string, reason: string | null = null)
       status: before,
       rejectionReason: null,
       reviewDecidedVia: null,
+      userId: CREATOR_ID,
     })
     .mockResolvedValueOnce({ status: after, rejectionReason: reason });
 }
@@ -146,16 +148,30 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
     expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
-  it.each(["SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED"])(
+  // The REPLAY property is unchanged: every post-approval status short-circuits
+  // without touching the decision core, so no double-publish is possible. Only
+  // the reported LABEL differs — a replay landing on a post that has since gone
+  // live now reads ALREADY_PUBLISHED rather than APPROVED (see toPublicStatus).
+  it.each([
+    ["SCHEDULED", "APPROVED"],
+    ["PUBLISHING", "APPROVED"],
+    ["PUBLISHED", "ALREADY_PUBLISHED"],
+    ["PARTIALLY_PUBLISHED", "ALREADY_PUBLISHED"],
+  ])(
     "is idempotent for an approved post already at %s",
-    async (status) => {
+    async (status, expectedPublicStatus) => {
       mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
         status,
         rejectionReason: null,
         reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
+        userId: "creator-1",
       });
       const result = await applyReviewLinkDecision(POST_ID, BRAND_ID, "APPROVED", null);
-      expect(result).toEqual({ ok: true, applied: false, status: "APPROVED" });
+      expect(result).toEqual({
+        ok: true,
+        applied: false,
+        status: expectedPublicStatus,
+      });
       expect(mocks.handleApprovalDecision).not.toHaveBeenCalled();
     },
   );
@@ -278,9 +294,124 @@ describe("feedback — recorded through the shared reject path", () => {
   });
 
   it("still applies the decision when there is no brand to notify", async () => {
+    // REWRITTEN 2026-07-26. This used to assert `createNotification` was never
+    // called at all, which was true when the brand was the only recipient. The
+    // property it protects — "a missing brand must not block the decision, and
+    // must not produce a notification addressed to nobody" — is unchanged and
+    // asserted more precisely below. What is NEW is that the CREATOR is now
+    // notified regardless, which matters most on exactly this shape of row: a
+    // creator-own post has no brand, so before this the denial reached nobody's
+    // bell at all.
     primeReads("PENDING_APPROVAL", "REJECTED", "nope");
     const result = await applyReviewLinkDecision(POST_ID, null, "REJECTED", "nope");
     expect(result.ok).toBe(true);
+
+    const recipients = mocks.createNotification.mock.calls.map(
+      (c) => c[0].userId,
+    );
+    expect(recipients).not.toContain(BRAND_ID);
+    expect(recipients).not.toContain(null);
+    expect(recipients).toEqual([CREATOR_ID]);
+  });
+});
+
+/**
+ * THE DENIAL MUST REACH THE CREATOR.
+ *
+ * Before this, a link denial notified the creator by EMAIL only
+ * (`sendApprovalDecisionEmail`, inside handleApprovalDecision) plus an SSE
+ * status flip. Nothing landed in the bell — while every other creator-facing
+ * event in the codebase goes through `createNotification`. The person who made
+ * this decision is anonymous and unreachable, so a denial the creator might
+ * miss in an inbox is the gap that matters most.
+ */
+describe("deny — the creator is notified in-app, not only by email", () => {
+  it("notifies the CREATOR on a reasonless deny", async () => {
+    primeReads("PENDING_APPROVAL", "REJECTED", null);
+
+    const result = await applyReviewLinkDecision(POST_ID, BRAND_ID, "REJECTED", null);
+
+    expect(result).toEqual({ ok: true, applied: true, status: "DENIED" });
+
+    const creatorCall = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.userId === CREATOR_ID);
+    expect(creatorCall).toBeDefined();
+    expect(creatorCall.type).toBe("BRAND_REJECTED");
+    expect(creatorCall.title).toMatch(/denied/i);
+    expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
+    // Deduped so a re-decision cannot spam the bell.
+    expect(creatorCall.dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+  });
+
+  it("notifies the CREATOR with the reason on a reasoned deny", async () => {
+    primeReads("PENDING_APPROVAL", "REJECTED", "cut the intro");
+
+    const result = await applyReviewLinkDecision(
+      POST_ID,
+      BRAND_ID,
+      "REJECTED",
+      "cut the intro",
+    );
+
+    expect(result.ok).toBe(true);
+    expect((result as { status: string }).status).toBe("CHANGES_REQUESTED");
+
+    const creatorCall = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.userId === CREATOR_ID);
+    expect(creatorCall.title).toMatch(/changes requested/i);
+    expect(creatorCall.body).toContain("cut the intro");
+  });
+
+  it("tells the BRAND a deny is a deny, not a change request", async () => {
+    primeReads("PENDING_APPROVAL", "REJECTED", null);
+    await applyReviewLinkDecision(POST_ID, BRAND_ID, "REJECTED", null);
+
+    const brandCall = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.userId === BRAND_ID);
+    expect(brandCall.type).toBe("BRAND_REJECTED");
+    expect(brandCall.title).toMatch(/denied/i);
+    expect(brandCall.body).toMatch(/no reason was given/i);
+  });
+
+  it("does NOT notify the creator on an APPROVE (POST_PUBLISHED already covers it)", async () => {
+    primeReads("PENDING_APPROVAL", "SCHEDULED");
+    await applyReviewLinkDecision(POST_ID, BRAND_ID, "APPROVED", null);
+
+    const creatorCall = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.userId === CREATOR_ID);
+    expect(creatorCall).toBeUndefined();
+  });
+
+  it("does NOT notify anyone on an idempotent REPLAY of a denial", async () => {
+    // A retry must not re-alert either party — the decision already happened.
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "REJECTED",
+      rejectionReason: null,
+      reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
+      userId: CREATOR_ID,
+    });
+
+    const result = await applyReviewLinkDecision(POST_ID, BRAND_ID, "REJECTED", null);
+
+    expect(result).toEqual({ ok: true, applied: false, status: "DENIED" });
+    expect(mocks.createNotification).not.toHaveBeenCalled();
+    expect(mocks.handleApprovalDecision).not.toHaveBeenCalled();
+  });
+
+  it("does NOT notify when the shared decision core refuses", async () => {
+    primeReads("PENDING_APPROVAL", "PENDING_APPROVAL");
+    mocks.handleApprovalDecision.mockResolvedValue({
+      success: false,
+      error: "Post is already decided",
+    });
+
+    const result = await applyReviewLinkDecision(POST_ID, BRAND_ID, "REJECTED", null);
+
+    expect(result.ok).toBe(false);
     expect(mocks.createNotification).not.toHaveBeenCalled();
   });
 });
