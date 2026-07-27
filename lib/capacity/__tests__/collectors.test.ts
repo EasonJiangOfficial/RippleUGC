@@ -4,7 +4,7 @@
  * graceful-degradation contract: an unreadable metric → null/estimated, NEVER a
  * false 0/ok. Also verifies Promise.allSettled isolation in collectAll.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { prismaMock, redisMock } = vi.hoisted(() => ({
   prismaMock: {
@@ -32,6 +32,8 @@ import {
   collectRapidApi,
   collectAll,
   parseInfoNumber,
+  billingPeriodStartUtc,
+  resendBillingCycleDay,
 } from "../collectors";
 
 beforeEach(() => {
@@ -79,16 +81,72 @@ describe("collectS3Storage — SUM(Video.sizeBytes)", () => {
   });
 });
 
-describe("collectResend — EmailOutbox SENT this month", () => {
-  it("filters on status SENT + provider resend + sentAt >= monthStart", async () => {
+describe("collectResend — EmailOutbox SENT this BILLING PERIOD", () => {
+  afterEach(() => {
+    delete process.env.RESEND_BILLING_CYCLE_DAY;
+  });
+
+  it("counts from the 15th of THIS month once the 15th has passed — NOT the 1st", async () => {
+    // The bug: a calendar-month window counted sends the provider's meter had
+    // already reset and forgotten. Measured on production 2026-07-26 the
+    // calendar count was 3,712 vs 1,763 for the billing window, against a
+    // dashboard figure of 1,618 — a 2.1x overcount that pushed a healthy
+    // account "over quota".
     prismaMock.emailOutbox.count.mockResolvedValueOnce(42);
-    const now = new Date("2026-06-08T07:00:00Z");
+    const now = new Date("2026-06-26T07:00:00Z");
     const m = await collectResend(now);
     expect(m.used).toBe(42);
     const where = prismaMock.emailOutbox.count.mock.calls[0][0].where;
     expect(where.status).toBe("SENT");
     expect(where.provider).toBe("resend");
-    expect(where.sentAt.gte).toEqual(new Date(Date.UTC(2026, 5, 1)));
+    expect(where.sentAt.gte).toEqual(new Date(Date.UTC(2026, 5, 15)));
+    // Explicitly NOT the calendar-month start.
+    expect(where.sentAt.gte).not.toEqual(new Date(Date.UTC(2026, 5, 1)));
+  });
+
+  it("before the 15th, the window starts on LAST month's 15th", async () => {
+    prismaMock.emailOutbox.count.mockResolvedValueOnce(7);
+    await collectResend(new Date("2026-06-08T07:00:00Z"));
+    const where = prismaMock.emailOutbox.count.mock.calls[0][0].where;
+    expect(where.sentAt.gte).toEqual(new Date(Date.UTC(2026, 4, 15)));
+  });
+
+  it("rolls over the year boundary (Jan 8 → Dec 15 of the previous year)", async () => {
+    prismaMock.emailOutbox.count.mockResolvedValueOnce(1);
+    await collectResend(new Date("2026-01-08T00:00:00Z"));
+    const where = prismaMock.emailOutbox.count.mock.calls[0][0].where;
+    expect(where.sentAt.gte).toEqual(new Date(Date.UTC(2025, 11, 15)));
+  });
+
+  it("exactly ON the cycle day counts from that day (inclusive), not last month", async () => {
+    prismaMock.emailOutbox.count.mockResolvedValueOnce(1);
+    await collectResend(new Date("2026-06-15T00:00:00Z"));
+    const where = prismaMock.emailOutbox.count.mock.calls[0][0].where;
+    expect(where.sentAt.gte).toEqual(new Date(Date.UTC(2026, 5, 15)));
+  });
+
+  it("RESEND_BILLING_CYCLE_DAY overrides the renewal day", async () => {
+    process.env.RESEND_BILLING_CYCLE_DAY = "3";
+    prismaMock.emailOutbox.count.mockResolvedValueOnce(1);
+    await collectResend(new Date("2026-06-08T07:00:00Z"));
+    const where = prismaMock.emailOutbox.count.mock.calls[0][0].where;
+    expect(where.sentAt.gte).toEqual(new Date(Date.UTC(2026, 5, 3)));
+  });
+
+  it("a malformed / out-of-range cycle day falls back to 15 (never throws)", () => {
+    for (const bad of ["abc", "0", "29", "31", "-4", "2.5"]) {
+      process.env.RESEND_BILLING_CYCLE_DAY = bad;
+      expect(resendBillingCycleDay(), bad).toBe(15);
+    }
+  });
+
+  it("billingPeriodStartUtc is pure UTC month math", () => {
+    expect(billingPeriodStartUtc(new Date("2026-03-01T00:00:00Z"), 15)).toEqual(
+      new Date(Date.UTC(2026, 1, 15)),
+    );
+    expect(billingPeriodStartUtc(new Date("2026-03-31T23:59:59Z"), 15)).toEqual(
+      new Date(Date.UTC(2026, 2, 15)),
+    );
   });
 
   it("a DB error degrades to null", async () => {

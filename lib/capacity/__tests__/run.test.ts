@@ -87,8 +87,8 @@ describe("runCapacityCheck — all OK", () => {
 
 describe("runCapacityCheck — over quota", () => {
   it("a provider at >=90% → crit, emails + files a SystemAlert", async () => {
-    // resend limit default 3000 → 2900 = 96.7% → crit.
-    collectAllMock.mockResolvedValueOnce(fullCollect({ resend: 2900 }));
+    // resend limit default 50,000 → 48,000 = 96% → crit.
+    collectAllMock.mockResolvedValueOnce(fullCollect({ resend: 48_000 }));
     const r = await runCapacityCheck(NOW);
     expect(r.crit).toBe(1);
     expect(r.emailed).toBe(true);
@@ -103,8 +103,8 @@ describe("runCapacityCheck — over quota", () => {
   });
 
   it("a provider at exactly 80% → warn, emails (WARN SystemAlert)", async () => {
-    // resend 2400 / 3000 = 80% exactly → warn.
-    collectAllMock.mockResolvedValueOnce(fullCollect({ resend: 2400 }));
+    // resend 40,000 / 50,000 = 80% exactly → warn.
+    collectAllMock.mockResolvedValueOnce(fullCollect({ resend: 40_000 }));
     const r = await runCapacityCheck(NOW);
     expect(r.warn).toBe(1);
     expect(r.crit).toBe(0);
@@ -129,7 +129,7 @@ describe("runCapacityCheck — graceful degradation", () => {
 
   it("snapshot upsert failure does not crash the run", async () => {
     snapshotMock.upsert.mockRejectedValue(new Error("db down"));
-    collectAllMock.mockResolvedValueOnce(fullCollect({ resend: 2900 }));
+    collectAllMock.mockResolvedValueOnce(fullCollect({ resend: 48_000 }));
     await expect(runCapacityCheck(NOW)).resolves.toBeDefined();
     expect(sendWarningMock).toHaveBeenCalled(); // email still went out
   });
