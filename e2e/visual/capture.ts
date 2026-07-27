@@ -83,6 +83,10 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inline-video-player",
     settleMs: 500,
   },
+  {
+    slug: "account-reconnect-banner",
+    path: "/review/harness/account-reconnect-banner",
+  },
   // "Trending Now" after the popular-creators-only ruling. `settleMs` covers
   // the section's own fetch → setState → first paint.
   { slug: "trending-now", path: "/review/harness/trending-now", settleMs: 500 },

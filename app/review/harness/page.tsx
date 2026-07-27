@@ -32,6 +32,11 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/account-reconnect-banner",
+      label:
+        "AccountReconnectBanner — identity checkpoint vs. reconnect classes",
+    },
+    {
       href: "/review/harness/trending-now",
       label: "Trending Now — full feed (paginated)",
     },

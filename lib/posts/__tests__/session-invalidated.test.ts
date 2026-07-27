@@ -3,8 +3,10 @@ import {
   isSessionInvalidatedMessage,
   isNeverGrantedPagePermissionMessage,
   isTikTokRefreshTokenDeadMessage,
+  isMetaIdentityConfirmationMessage,
   isHardCredentialFailureMessage,
   postNeedsAccountReconnect,
+  postNeedsMetaIdentityConfirmation,
   postHasNeverGrantedPagePermissionFailure,
   reconnectPlatformsFromLogs,
 } from "@/lib/posts/session-invalidated";
@@ -39,14 +41,6 @@ describe("session-invalidated", () => {
       expect(
         isSessionInvalidatedMessage(
           "This permission has been revoked by the user",
-        ),
-      ).toBe(true);
-    });
-
-    it("detects a confirm-your-identity message", () => {
-      expect(
-        isSessionInvalidatedMessage(
-          "Please confirm your identity to continue using this account",
         ),
       ).toBe(true);
     });
@@ -96,9 +90,6 @@ describe("session-invalidated", () => {
       expect(isSessionInvalidatedMessage(tokenErr)).toBe(true);
       expect(
         isSessionInvalidatedMessage("(#200) Permission was revoked for this page"),
-      ).toBe(true);
-      expect(
-        isSessionInvalidatedMessage("Please confirm your identity to continue"),
       ).toBe(true);
     });
 
@@ -165,6 +156,82 @@ describe("session-invalidated", () => {
       it("false for no logs", () => {
         expect(postHasNeverGrantedPagePermissionFailure([])).toBe(false);
       });
+    });
+  });
+
+  describe("Meta identity checkpoint — a TERMINAL owner action, NOT a reconnect", () => {
+    // Verbatim production shape. Meta blocks publishing until the human who
+    // administers the Page completes an identity confirmation in Meta's own
+    // UI. The OAuth credential is valid, so a reconnect mints a fresh and
+    // identically-blocked token — classifying this as a credential failure
+    // (which we did until 2026-07-26) is an unbreakable reconnect loop.
+    const VERBATIM_IDENTITY_ERROR =
+      "Failed to post to Facebook Confirm your identity before you can publish as this Page";
+
+    it("matches the verbatim production string", () => {
+      expect(isMetaIdentityConfirmationMessage(VERBATIM_IDENTITY_ERROR)).toBe(true);
+    });
+
+    it("is case-insensitive", () => {
+      expect(
+        isMetaIdentityConfirmationMessage(VERBATIM_IDENTITY_ERROR.toUpperCase()),
+      ).toBe(true);
+    });
+
+    it("does NOT match unrelated messages", () => {
+      expect(isMetaIdentityConfirmationMessage("Published OK")).toBe(false);
+      expect(isMetaIdentityConfirmationMessage(tokenErr)).toBe(false);
+      expect(
+        isMetaIdentityConfirmationMessage("ETIMEDOUT: connect timed out"),
+      ).toBe(false);
+    });
+
+    it("is NOT a session-invalidated shape — the creator is never told to reconnect", () => {
+      expect(isSessionInvalidatedMessage(VERBATIM_IDENTITY_ERROR)).toBe(false);
+      expect(
+        isSessionInvalidatedMessage("Please confirm your identity to continue"),
+      ).toBe(false);
+      expect(
+        postNeedsAccountReconnect([
+          { level: "ERROR", message: VERBATIM_IDENTITY_ERROR },
+        ]),
+      ).toBe(false);
+    });
+
+    it("is NOT a hard credential failure — so needsReauthAt is never stamped", () => {
+      expect(isHardCredentialFailureMessage(VERBATIM_IDENTITY_ERROR)).toBe(false);
+      expect(
+        isHardCredentialFailureMessage("Please confirm your identity to continue"),
+      ).toBe(false);
+    });
+
+    it("postNeedsMetaIdentityConfirmation is true only for an ERROR-level log", () => {
+      expect(
+        postNeedsMetaIdentityConfirmation([
+          { level: "ERROR", message: VERBATIM_IDENTITY_ERROR },
+        ]),
+      ).toBe(true);
+      expect(
+        postNeedsMetaIdentityConfirmation([
+          { level: "WARN", message: VERBATIM_IDENTITY_ERROR },
+        ]),
+      ).toBe(false);
+      expect(postNeedsMetaIdentityConfirmation([])).toBe(false);
+      expect(
+        postNeedsMetaIdentityConfirmation([{ level: "ERROR", message: tokenErr }]),
+      ).toBe(false);
+    });
+
+    it("does not steal the other Meta classes from the reconnect path", () => {
+      expect(isMetaIdentityConfirmationMessage(tokenErr)).toBe(false);
+      expect(
+        isMetaIdentityConfirmationMessage("(#200) Permission was revoked for this page"),
+      ).toBe(false);
+      expect(
+        isMetaIdentityConfirmationMessage(
+          "pages_show_list permission(s) must be granted before impersonating a user's page",
+        ),
+      ).toBe(false);
     });
   });
 
