@@ -17,6 +17,17 @@
  * end — a PDF/text-only lesson is finishable immediately). `POST .../finish`
  * enforces the same rule server-side, so the UI never reimplements the gate.
  *
+ * FINISH MOVED UP (owner 2026-07-26): the Finish control now lives beside the
+ * lesson title (`LessonFinishButton`, right under the video), not in a sticky
+ * bottom footer, and is ALWAYS rendered while the lesson isn't finished —
+ * grayed out (`aria-disabled`, NOT the native `disabled` attribute, which
+ * would also suppress hover/focus and silently kill the tooltip) with a
+ * hover/focus tooltip when `canFinish` is false, active when true. The
+ * gate-reason and write-failure recovery copy (`LessonFinishStatus`) moved up
+ * alongside it, immediately below the title row, so a member never has to
+ * scroll past PDF/text/resources to find out why the button beside the title
+ * won't respond, or to reach the "Try again" recourse.
+ *
  * Backed by /api/community/member/course, /api/community/courses/lessons/[id]/
  * play (video and/or pdf, each signed independently), /progress (playhead
  * pings), and /finish (the explicit completion action).
@@ -370,6 +381,22 @@ const RETRY_SAVED_STILL_LOCKED_COPY =
   "Saved — but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
 
 /**
+ * The disabled Finish button's hover/focus tooltip (owner-specified, verbatim
+ * including the final period).
+ *
+ * This is a FIXED string — it does not vary with WHY `canFinish` is false
+ * (ordinary "keep watching" vs. a stalled ping keeping the last-known gate
+ * state at `false`). The owner's ask was specifically for this one line on
+ * hover; the more precise reason (ping failures, preview mode, etc.) still
+ * gets its own copy in `LessonFinishStatus`, which sits directly beneath the
+ * button and needs no hover to be seen.
+ */
+const FINISH_DISABLED_TOOLTIP_COPY = "Complete the video entirely to mark as finished.";
+/** Stable id: exactly one lesson is ever mounted at a time (LessonPlayer is
+ *  keyed by lesson id), so a static id can't collide. */
+const FINISH_DISABLED_TOOLTIP_ID = "lesson-finish-disabled-reason";
+
+/**
  * The ANCHOR ping's retry budget: at most this many requests, never closer
  * together than ANCHOR_RETRY_GAP_SEC of playback, never two in flight at once.
  *
@@ -519,11 +546,14 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   // a timeupdate below the resume point is a pre-seek artifact; afterwards it is
   // the member deliberately scrubbing, and must not be ignored.
   const resumeSeekIssued = useRef(false);
-  // The Finish affordance sits in a sticky footer INSIDE the lesson card, so on
-  // a long lesson (video + PDF + text can run ~2000px) it stays reachable from
-  // wherever the member actually is — the owner's rule is that a button
-  // *appears* when the video ends, and a control two viewport-heights below the
-  // player does not read as appearing at all.
+  // The Finish affordance sits beside the lesson title, directly under the
+  // video (owner 2026-07-26) — no longer a sticky bottom footer. That trades
+  // away the old "reachable from anywhere on a 2000px lesson" guarantee, but
+  // it is the explicit ask: the control is ALWAYS visible up front (grayed out
+  // until unlocked) rather than appearing/being scrolled-to once the video
+  // ends, so there is no "does it still exist" question to answer by
+  // scrolling in the first place. The false→true focus-shift below still
+  // makes the unlock itself perceptible without hunting for it.
   //
   // There is exactly ONE Finish control. It is never duplicated: a second
   // button near the player plus one at the bottom would be two submit paths
@@ -849,14 +879,41 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         </div>
       )}
 
+      {/* Lesson title + the Finish affordance, "up here" beside it (owner
+          2026-07-26) rather than in a footer below everything. `min-w-0` on
+          the title is load-bearing at 390px: without it a long title cannot
+          shrink to make room for the button beside it and the row overflows
+          — the same class of fix as the aside's `min-w-0` above. Mutually
+          exclusive with the Finish control: a finished lesson shows the
+          Completed pill and nothing else here. */}
       <div className="flex items-start justify-between gap-3">
-        <h2 className="text-xl font-semibold text-themed">{lesson.title}</h2>
-        {finished && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-500">
-            <CheckCircle2 className="h-4 w-4" /> Completed
-          </span>
+        <h2 className="min-w-0 flex-1 text-xl font-semibold text-themed">{lesson.title}</h2>
+        {finished ? (
+          <LessonCompletedPill />
+        ) : (
+          <LessonFinishButton
+            canFinish={canFinish}
+            finishing={finishing}
+            onFinish={() => void finish()}
+            finishRef={finishRef}
+          />
         )}
       </div>
+
+      {/* The gate reason / write-failure recovery copy moves up alongside the
+          button (see the finishRef comment above for why) rather than staying
+          behind at the old sticky-footer spot. */}
+      {!finished && (
+        <LessonFinishStatus
+          canFinish={canFinish}
+          finishError={finishError}
+          pingError={pingError}
+          savedStillLocked={savedStillLocked}
+          retrying={retrying}
+          canRetry={pendingPosition.current !== null}
+          onRetry={() => void retryPing()}
+        />
+      )}
 
       {lesson.description && (
         <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-themed-muted">
@@ -951,48 +1008,125 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         </div>
       )}
 
-      {!finished && (
-        <LessonFinishFooter
-          canFinish={canFinish}
-          finishing={finishing}
-          finishError={finishError}
-          finishRef={finishRef}
-          onFinish={() => void finish()}
-          pingError={pingError}
-          savedStillLocked={savedStillLocked}
-          retrying={retrying}
-          canRetry={pendingPosition.current !== null}
-          onRetry={() => void retryPing()}
-        />
-      )}
     </div>
   );
 }
 
+/** The "Completed" pill shown in the title row once a lesson is finished — in
+ *  place of the Finish control, never alongside it. Exported so the visual
+ *  harness renders the same markup rather than a copy that can drift. */
+export function LessonCompletedPill() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-500">
+      <CheckCircle2 className="h-4 w-4" /> Completed
+    </span>
+  );
+}
+
 /**
- * The sticky Finish footer — the ONE place a member is told where they stand on
- * a lesson, and the only control that completes one.
+ * The Finish control itself — beside the lesson title (owner 2026-07-26), not
+ * a sticky bottom footer. ALWAYS rendered while the lesson isn't finished:
+ * grayed out and non-actionable while `canFinish` is false, active once it
+ * flips true. Never simply absent — that was the old behaviour this replaces.
  *
- * ABSENT until `canFinish` is true (D2: gated on the video reaching its end
- * whenever the lesson has one at all; a PDF/text-only lesson is finishable
- * immediately). Reads the server's `canFinish`; never reimplements the gate
- * client-side.
+ * THE DISABLED-BUTTON TRAP: a native `disabled` attribute stops a `<button>`
+ * from firing mouse events in most browsers — no `hover`, no `mouseenter` —
+ * and a `title` on it is not reliably shown either. Hanging a tooltip off a
+ * natively-disabled button ships a tooltip that silently never appears. So
+ * the "locked" state uses `aria-disabled` instead (communicates
+ * non-operability to assistive tech without touching real interactivity) plus
+ * a GUARDED no-op `onClick`, and the tooltip is an ordinary DOM node revealed
+ * by CSS on `:hover`/`:focus-within` of a wrapping element — not the native
+ * `title` attribute, which Playwright cannot reliably prove rendered (it's
+ * drawn outside the page's own render tree). The button stays in the natural
+ * tab order on purpose (no `tabIndex={-1}`) so a keyboard user reaches it,
+ * hears/sees it announced as unavailable, and can still reveal the reason via
+ * focus — removing it from the tab order would un-announce it, which the caller
+ * must not do.
  *
- * Sticky so the unlock is perceptible from where the member is standing when the
- * video ends, rather than ~2000px below it. `aria-live` makes the same
- * transition perceptible to a screen reader, and the button is focused on the
- * false→true edge (see LessonPlayer's effect).
+ * TOUCH: there is no hover on touch, so the tooltip alone is not an answer at
+ * 390px. `LessonFinishStatus`, rendered directly beneath this button, carries
+ * the same reason as an always-visible, non-hover paragraph — see there.
+ *
+ * `finishing` (mid-submit) still uses the native `disabled` attribute: no
+ * tooltip is needed for that transient state (a spinner communicates it),
+ * so none of the hover-blocking trap above applies to it.
+ */
+export function LessonFinishButton({
+  canFinish,
+  finishing,
+  onFinish,
+  finishRef,
+}: {
+  canFinish: boolean;
+  finishing: boolean;
+  onFinish: () => void;
+  finishRef?: Ref<HTMLButtonElement>;
+}) {
+  const locked = !canFinish;
+
+  return (
+    <span className="group/finish relative inline-block shrink-0">
+      <button
+        ref={finishRef}
+        type="button"
+        aria-disabled={locked || undefined}
+        aria-describedby={locked ? FINISH_DISABLED_TOOLTIP_ID : undefined}
+        disabled={finishing}
+        onClick={() => {
+          // Guarded no-op rather than native `disabled` — see the component
+          // doc comment. `finishing` is still checked here too, belt and
+          // suspenders with the native `disabled` above.
+          if (locked || finishing) return;
+          onFinish();
+        }}
+        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+          locked
+            ? "cursor-not-allowed surface-secondary text-themed-dim"
+            : "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
+        }`}
+      >
+        {finishing ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <CheckCircle2 className="h-4 w-4" />
+        )}
+        {finishing ? "Finishing…" : "Finish"}
+      </button>
+      {locked && (
+        <span
+          id={FINISH_DISABLED_TOOLTIP_ID}
+          role="tooltip"
+          className="pointer-events-none absolute right-0 top-full z-20 mt-2 w-52 rounded-md border border-themed surface-card px-2.5 py-1.5 text-xs text-themed opacity-0 shadow-md transition-opacity duration-150 group-hover/finish:opacity-100 group-focus-within/finish:opacity-100"
+        >
+          {FINISH_DISABLED_TOOLTIP_COPY}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The gate-reason / write-failure recovery copy that used to share a sticky
+ * footer with the Finish button. Moved up to sit directly beneath the title
+ * row alongside `LessonFinishButton` (owner 2026-07-26) rather than staying
+ * behind at the bottom of a lesson that can run ~2000px (video + PDF + text):
+ * the retry affordance and the "why is it locked" reason are exactly as much
+ * a function of the button's actionability as the button itself, so leaving
+ * them at the old spot would have split one control across a scroll a member
+ * should not have to make.
+ *
+ * `role="status" aria-live="polite"` is preserved so a state change (e.g. a
+ * dropped ping) is still announced to a screen reader without requiring focus
+ * to be on this element.
  *
  * Exported and fully props-driven so the visual harness
  * (app/review/harness/lesson-finish-footer) renders the REAL component in every
  * state rather than a copy that silently drifts from it — see e2e/visual/README.
  */
-export function LessonFinishFooter({
+export function LessonFinishStatus({
   canFinish,
-  finishing,
   finishError,
-  finishRef,
-  onFinish,
   pingError,
   savedStillLocked,
   retrying,
@@ -1000,10 +1134,7 @@ export function LessonFinishFooter({
   onRetry,
 }: {
   canFinish: boolean;
-  finishing: boolean;
   finishError: string | null;
-  finishRef?: Ref<HTMLButtonElement>;
-  onFinish: () => void;
   pingError: PingFailure | null;
   savedStillLocked: boolean;
   retrying: boolean;
@@ -1019,31 +1150,22 @@ export function LessonFinishFooter({
   // missing is watch time, which only playback can supply. The copy says exactly
   // that instead.
   const showRetry = canRetry && pingError !== null && isRetryable(pingError);
+  // Nothing to show (unlocked, no error) collapses the spacing to zero — but
+  // the `role="status"` div below stays mounted regardless (see doc comment):
+  // only its CONTENT is conditional, never its presence, so an aria-live
+  // region that already exists in the DOM is what changes, which is what
+  // makes screen readers reliably announce the change at all.
+  const hasContent = Boolean(pingError || savedStillLocked || !canFinish || finishError);
 
   return (
-    <div className="sticky bottom-0 z-10 -mx-4 -mb-4 mt-5 rounded-none border-x-0 border-b-0 border-t border-themed surface-card px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6">
+    <div className={hasContent ? "mt-2" : undefined}>
       <div role="status" aria-live="polite">
-        {canFinish ? (
-          <button
-            ref={finishRef}
-            onClick={onFinish}
-            disabled={finishing}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
-          >
-            {finishing ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" />
-            )}
-            {finishing ? "Finishing…" : "Finish"}
-          </button>
-        ) : pingError || savedStillLocked ? (
+        {pingError || savedStillLocked ? (
           // The gate copy is FALSE in both of these: `canFinish` only ever changes
           // in a ping response, so no amount of further watching unlocks anything
           // until one lands — and once one HAS landed and still said no, the
           // member has already done the watching the gate copy asks for. Say what
           // is actually wrong instead, and offer the way out when there is one.
-          //
           //
           // Below `sm` the button drops UNDER the copy instead of squeezing it:
           // at 390px a side-by-side layout leaves the message ~200px wide and
@@ -1065,9 +1187,16 @@ export function LessonFinishFooter({
             )}
           </div>
         ) : (
-          <p className="text-xs text-themed-muted">
-            Watch to the end of the video to unlock Finish.
-          </p>
+          !canFinish && (
+            // The TOUCH- and screen-reader-reachable equivalent of the hover
+            // tooltip on the disabled Finish button above: always visible, no
+            // interaction required. Wording differs slightly from the tooltip
+            // on purpose (this one names the unlock action explicitly) but
+            // means the same thing.
+            <p className="text-xs text-themed-muted">
+              Watch to the end of the video to unlock Finish.
+            </p>
+          )
         )}
       </div>
       {finishError && (

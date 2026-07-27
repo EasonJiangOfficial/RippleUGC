@@ -204,7 +204,13 @@ describe("a dropped FINAL ping is recoverable in-page", () => {
     // It re-sends the position that FAILED — the end of the video — not whatever
     // the player happens to be showing now.
     expect(h.pings).toEqual([0, 120, 120]);
-    expect(await screen.findByRole("button", { name: /^finish$/i })).toBeTruthy();
+    // The button was present-but-disabled the whole time (owner 2026-07-26);
+    // what actually changes on a successful retry is that it becomes enabled.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^finish$/i })).not.toHaveAttribute(
+        "aria-disabled",
+      ),
+    );
     expect(screen.queryByText(TRANSIENT_COPY)).toBeNull();
     expect(screen.queryByRole("button", { name: RETRY_BUTTON })).toBeNull();
   });
