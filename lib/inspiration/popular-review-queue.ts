@@ -32,16 +32,41 @@
  *
  * ─── Forward-only ───────────────────────────────────────────────────────────
  *
- * The queue was EMPTY at the moment this shipped (production probe 2026-07-26:
- * 0 rows over the bar and not already popular), because everything over the
- * bar had already been auto-promoted under the old rule and was then
- * grandfathered into `promotedByAdmin`. That is correct and expected — the
- * queue fills going forward, as creators newly cross 10k. The admin UI's empty
- * state says so in as many words rather than looking broken.
+ * The queue is EMPTY on the day this ships, and the reason is worth stating
+ * precisely because an earlier version of this comment got it wrong.
+ *
+ * Everything over the bar had already been auto-promoted under the old rule
+ * and is grandfathered into `promotedByAdmin` by the migration, so it leaves
+ * the queue by construction. The 33 `ref:` placeholder rows are the ONE
+ * population that does not follow that path: the migration deliberately skips
+ * them (`AND "username" NOT LIKE 'ref:%'`), so the first post-deploy reconcile
+ * demotes them — which is correct, they are the broken, un-clickable cards the
+ * owner reported. Without the `username` arm below they would then land in the
+ * queue as its only contents, and the owner's first sight of this feature
+ * would be 33 rows reading "HANDLE UNRESOLVED" with no avatar and no profile
+ * link — a work-list of decisions no human can actually make.
+ *
+ * So a placeholder is not queued. It is not rejected either (no flag is set):
+ * it is simply not a reviewable subject yet. Once the separate repair branch
+ * resolves `ref:instagram:178414…` to a real handle, the row becomes
+ * recognisable and enters the queue on its own, with no backfill and no
+ * second decision to remember.
+ *
+ * The queue then fills going forward, as creators newly cross the bar. The
+ * admin UI's empty state says so in as many words rather than looking broken.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { POPULAR_VIEW_THRESHOLD } from "@/lib/inspiration/popular-view-threshold";
+
+/**
+ * Prefix marking a `PublicCreator.username` as an unresolved placeholder
+ * rather than a real handle. Declared here, above the queue predicate, so the
+ * SQL-side exclusion and the render-side {@link isPlaceholderUsername} check
+ * read from ONE literal and cannot drift into disagreeing about what a
+ * placeholder is.
+ */
+export const PLACEHOLDER_USERNAME_PREFIX = "ref:";
 
 /**
  * The pending-review predicate, as one reusable Prisma where-shape so the
@@ -53,6 +78,12 @@ export const POPULAR_REVIEW_QUEUE_WHERE: Prisma.PublicCreatorWhereInput = {
   promotedByAdmin: false,
   excludedByAdmin: false,
   isPopular: false,
+  // Unresolved `ref:` placeholders are not reviewable subjects — the whole
+  // workflow is recognition ("Sky News", "F1"), and these rows have no handle,
+  // no avatar and no working profile link. See this module's header: they are
+  // excluded, NOT rejected, so a row re-enters the queue by itself once its
+  // handle is resolved. Kept in lockstep with isPlaceholderUsername() below.
+  username: { not: { startsWith: PLACEHOLDER_USERNAME_PREFIX } },
   // PLATFORM rows need a live backing account; ADMIN rows have no such
   // concept (`autoActive` is always true and meaningless for them), so they
   // are admitted unconditionally rather than by relying on the column's
@@ -80,7 +111,7 @@ export const POPULAR_REVIEW_PAGE_SIZE = 100;
  *     News", "F1"), so an unrecognisable row has to explain itself.
  */
 export function isPlaceholderUsername(username: string): boolean {
-  return username.startsWith("ref:");
+  return username.startsWith(PLACEHOLDER_USERNAME_PREFIX);
 }
 
 /**
