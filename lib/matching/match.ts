@@ -39,46 +39,95 @@ const BRAND_LOCK_FLAG_SELECT = {
  * Run pairwise matching for all hashed PlatformPosts of a user.
  */
 export async function matchByHash(userId: string): Promise<MatchResult> {
-  // Load all successful hashes with their account info and existing links
-  const hashes = await prisma.platformPostHash.findMany({
+  // ── Load hashes WITHOUT ever loading a REQUIRED relation ──────────────────
+  //
+  // This used to be one `platformPostHash.findMany` that selected the REQUIRED
+  // `platformPost` relation (and, nested inside it, the REQUIRED
+  // `connectedAccount`). Prisma resolves relations in a SEPARATE round-trip
+  // from the parent rows, and when a required relation's row disappears
+  // between the two it does not return null — it THROWS:
+  //
+  //   Invalid `prisma.platformPostHash.findMany()` invocation in
+  //   /app/lib/matching/match.ts:43:48
+  //   Inconsistent query result: Field platformPost is required to return
+  //   data, got `null` instead.
+  //
+  // which is the production failure (job `match-after-oauth`, 2026-07-18) that
+  // aborted the whole match run. It is a RACE, not corrupt data: a read-only
+  // check against production on 2026-07-26 found ZERO orphaned
+  // PlatformPostHash rows. `match-after-oauth` runs moments after an OAuth
+  // connect/reconnect, exactly when ConnectedAccount rows (and their
+  // cascade-deleted PlatformPost + PlatformPostHash children) are churning.
+  //
+  // Retrying would not fix it — the query itself is the defect. So the loads
+  // are restructured to touch only OPTIONAL relations, for which Prisma
+  // returns null and lets us skip the row:
+  //   1. accounts   — fetched directly, no relation load at all.
+  //   2. posts      — filtered by accountId; `hash` and `unifiedVideoLink` are
+  //                   both optional (`PlatformPostHash?` / `UnifiedVideoLink?`).
+  // The in-memory join then rebuilds the exact same shape the pairwise loop
+  // below already expects, so no downstream logic changes.
+  const accounts = await prisma.connectedAccount.findMany({
+    where: { userId },
+    select: { id: true, platform: true, campaignId: true },
+  });
+  if (accounts.length === 0) {
+    return { groupsCreated: 0, linksCreated: 0, groupsMerged: 0 };
+  }
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+
+  const postRows = await prisma.platformPost.findMany({
     where: {
-      hashFailed: false,
-      hashValue: { not: "" },
-      platformPost: {
-        connectedAccount: { userId },
-        // Only fuzzy-match EXTERNAL/scraped posts. A post Ripple published
-        // (scheduledPostTargetId set, or — for PFM — back-linked to its
-        // PostTarget at feed-sync) is grouped DETERMINISTICALLY by
-        // linkFromScheduledPosts, so the hash matcher must never touch it
-        // (it would mis-group or split the legs before the deterministic
-        // linker runs). The user's rule: matching algorithm only for posts
-        // NOT posted through Ripple.
-        scheduledPostTargetId: null,
-      },
+      connectedAccountId: { in: accounts.map((a) => a.id) },
+      // Only fuzzy-match EXTERNAL/scraped posts. A post Ripple published
+      // (scheduledPostTargetId set, or — for PFM — back-linked to its
+      // PostTarget at feed-sync) is grouped DETERMINISTICALLY by
+      // linkFromScheduledPosts, so the hash matcher must never touch it
+      // (it would mis-group or split the legs before the deterministic
+      // linker runs). The user's rule: matching algorithm only for posts
+      // NOT posted through Ripple.
+      scheduledPostTargetId: null,
+      hash: { is: { hashFailed: false, hashValue: { not: "" } } },
     },
     select: {
       id: true,
-      platformPostId: true,
-      hashValue: true,
-      platformPost: {
+      connectedAccountId: true,
+      unifiedVideoLink: {
         select: {
           id: true,
-          connectedAccountId: true,
-          connectedAccount: { select: { platform: true, campaignId: true } },
-          unifiedVideoLink: {
-            select: {
-              id: true,
-              unifiedVideoId: true,
-              manualOverride: true,
-            },
-          },
-          // Money-safety (F3): a brand-locked post must never auto-group with a
-          // dirty sibling, and a dirty post must never auto-group into a
-          // brand-locked group.
-          ...BRAND_LOCK_FLAG_SELECT,
+          unifiedVideoId: true,
+          manualOverride: true,
         },
       },
+      // Money-safety (F3): a brand-locked post must never auto-group with a
+      // dirty sibling, and a dirty post must never auto-group into a
+      // brand-locked group.
+      ...BRAND_LOCK_FLAG_SELECT,
+      hash: { select: { id: true, hashValue: true } },
     },
+  });
+
+  const hashes = postRows.flatMap(({ hash, ...post }) => {
+    // `hash` is null only if the row was deleted between the two round-trips
+    // (the `hash: { is: … }` filter above already required one to exist) —
+    // the very race that used to throw. Skipping is correct: a post with no
+    // hash cannot participate in hash matching.
+    const account = accountById.get(post.connectedAccountId);
+    if (!hash || !account) return [];
+    return [
+      {
+        id: hash.id,
+        platformPostId: post.id,
+        hashValue: hash.hashValue,
+        platformPost: {
+          ...post,
+          connectedAccount: {
+            platform: account.platform,
+            campaignId: account.campaignId,
+          },
+        },
+      },
+    ];
   });
 
   // Load match exclusions for this user
