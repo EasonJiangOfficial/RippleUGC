@@ -25,6 +25,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
+  reauthActionMessage,
 } from "@/lib/posts/needs-reauth";
 
 beforeEach(() => {
@@ -122,5 +123,54 @@ describe("clearNeedsReauth", () => {
     mocks.prisma.connectedAccount.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(clearNeedsReauth("acc-healthy")).resolves.toBeUndefined();
+  });
+});
+
+describe("reauthActionMessage", () => {
+  it("names the never-granted-Page-permission class for the verbatim Meta production string", () => {
+    const msg = reauthActionMessage(
+      "FACEBOOK",
+      "tradingwifniki",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+    );
+    expect(msg).toMatch(/^Reconnect Facebook/);
+    expect(msg).toMatch(/permission/i);
+    expect(msg).toContain("@tradingwifniki");
+  });
+
+  it("names the TikTok dead-refresh-token class", () => {
+    const msg = reauthActionMessage(
+      "TIKTOK",
+      "spc_T328PgqXW49u",
+      "Refresh token is invalid or expired.",
+    );
+    expect(msg).toMatch(/^Reconnect TikTok/);
+    expect(msg).toContain("@spc_T328PgqXW49u");
+  });
+
+  it("names the generic session-invalidated class for a plain Meta session-invalidated message", () => {
+    const msg = reauthActionMessage(
+      "INSTAGRAM",
+      "reviewer_ig",
+      "Error validating access token: The session has been invalidated",
+    );
+    expect(msg).toMatch(/^Reconnect Instagram/);
+    expect(msg).toMatch(/session/i);
+  });
+
+  it("falls back to a generic-but-actionable reconnect message with no failure text", () => {
+    const msg = reauthActionMessage("YOUTUBE", "studywmariaa", null);
+    expect(msg).toMatch(/^Reconnect YouTube/);
+    expect(msg).toContain("@studywmariaa");
+  });
+
+  it("falls back to the same generic message when the failure text doesn't match any known hard-failure class", () => {
+    const msg = reauthActionMessage(
+      "FACEBOOK",
+      "nik1creates",
+      "HTTP 429 Too Many Requests",
+    );
+    expect(msg).toMatch(/^Reconnect Facebook/);
+    expect(msg).toContain("@nik1creates");
   });
 });
