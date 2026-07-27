@@ -352,7 +352,9 @@ describe("AdminInspirationTab — Demote and Remove are distinct", () => {
     creatorsPayload = [
       creator({ isPopular: true, promotedByAdmin: true, maxVideoViews: 42_195 }),
     ];
-    const confirmSpy = vi.fn(() => true);
+    // Typed parameter, not `vi.fn(() => true)`: without it TypeScript infers
+    // the call tuple as `[]` and `mock.calls[0][0]` is a compile error.
+    const confirmSpy = vi.fn((_message?: string) => true);
     vi.stubGlobal("confirm", confirmSpy);
     renderTab();
     await openPopularCreatorsTab();

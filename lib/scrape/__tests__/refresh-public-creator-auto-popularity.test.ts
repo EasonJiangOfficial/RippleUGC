@@ -169,6 +169,11 @@ function strayCreator(
     // gone. Overridable here so the churn-resurrection guard can be pinned.
     autoActive: boolean;
     maxVideoViews: number;
+    // The row's CURRENT popularity, i.e. the state the refresh starts from.
+    // Not a derivation input (deriveAutoIsPopular reads the flags, never
+    // this) — it is here so a test can seed an already-popular row and assert
+    // the refresh LEAVES it popular rather than only that it turns it on.
+    isPopular: boolean;
   }> = {},
 ) {
   return {

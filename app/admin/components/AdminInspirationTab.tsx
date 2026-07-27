@@ -856,13 +856,17 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         <p className="text-xs uppercase tracking-wider text-themed/40">
           Add a public creator
         </p>
-        <div className="flex items-center gap-2">
+        {/* `flex-wrap` + a min-width on the input: PRE-EXISTING mobile bug,
+            not introduced by the curation work — at 390px the un-wrapped row
+            pushed "Add & scrape" past the card's right edge, clipping it.
+            Caught by the 390px visual pass on the adjacent panel. */}
+        <div className="flex flex-wrap items-center gap-2">
           <input
             value={addInput}
             onChange={(e) => setAddInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !adding && addCreator()}
             placeholder="Paste a profile URL or type @handle (e.g. https://instagram.com/babblershii or @khaby.lame)"
-            className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
             disabled={adding}
           />
           <select
@@ -1144,7 +1148,16 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     different at a glance: Demote is an outlined, neutral
                     button with a down-arrow; Remove is a filled red button
                     with a ban icon. They used to be one button that always
-                    did the strong thing. */}
+                    did the strong thing.
+
+                    Grouped in their own non-wrapping flex box on purpose: the
+                    row is one `flex-wrap` container, so as direct siblings
+                    Demote and Remove wrapped INDEPENDENTLY — Remove dropped to
+                    its own line under the handle, reading as though it
+                    belonged to the creator's name rather than to the action
+                    cluster. The two buttons the owner has to tell apart must
+                    stay adjacent, so they wrap together or not at all. */}
+                <div className="flex items-center gap-2 shrink-0">
                 {!c.isPopular && (
                   <button
                     onClick={() => setOverride(c, "PROMOTE")}
@@ -1186,6 +1199,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     </button>
                   </>
                 )}
+                </div>
                 {busyId === c.id && (
                   <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
                 )}
@@ -2057,12 +2071,22 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
  *     so they are kept — just not in the owner's face, and relabelled in
  *     plain language.
  *
- * NOTE ON COORDINATION: concurrent branches were reported to be making
- * enrichment automatic on every scrape and restricting Trending Now to popular
- * creators. Neither had landed on `origin/main` at ce6df384 (both branches sat
- * at zero commits ahead), so nothing was deleted on the strength of them. The
- * enrichment removal above rests only on the 15-minute poll that is already on
- * main.
+ * NOTE ON COORDINATION: two concurrent branches were in flight — one making
+ * enrichment automatic on every scrape, one restricting Trending Now to
+ * popular creators. Nothing here was deleted on the strength of either: the
+ * enrichment removal above rests only on the 15-minute repeatable poll
+ * (worker/popular-creator-enrich.ts, ENRICH_INTERVAL_MS) that was already on
+ * main independently.
+ *
+ * The enrichment branch has since MERGED (#1103, "automatic two-phase
+ * enrichment on scrape, from any source"), which only strengthens that
+ * removal — enrichment now happens on every scrape from any source, so the
+ * button's backlog is drained from both ends.
+ *
+ * The Trending-Now branch has NOT merged, which is exactly why "Seed Trend
+ * index from popular creators" is still here. When it lands, that button
+ * becomes redundant (its ingest reads popular creators' own videos hourly at
+ * zero provider cost) and should be deleted then — not before.
  *
  * Every removed BUTTON leaves its API route in place
  * (/api/admin/inspiration/bulk-enrich-creators, .../sync-group-inspiration).
