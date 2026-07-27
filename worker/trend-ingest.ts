@@ -42,11 +42,19 @@ const INGEST_INTERVAL_MS =
 
 /**
  * How stale the ingested corpus may get before the fan-out tick files a
- * TREND_INGEST_STALLED alert. A healthy run appends one TrendVideoMetric
- * sample per discovered video across every niche, so 48h of ZERO samples is
- * far outside normal variance (it is not a quiet weekend — the tick is
- * hourly and niche-independent). Escalates to ERROR after a full week.
- * Both overridable so ops can retune without a redeploy.
+ * TREND_INGEST_STALLED alert.
+ *
+ * The threshold used to be justified by "a healthy run appends one sample per
+ * discovered video, every tick" — that is NO LONGER the model. Since the
+ * popular-creators-only change a sample is appended only when a video's counts
+ * actually MOVED (see lib/inspiration/ingest.ts's `upsertTrendVideo`), so the
+ * signal is now "the corpus's numbers changed", not "the cron ran". 48h still
+ * holds with margin: the source counts are re-measured by
+ * worker/popular-creator-metric-refresh.ts, whose tier 1 (posted < 7 days —
+ * exactly what the popular-creator lane promotes first, `postedAt desc`)
+ * refreshes DAILY across hundreds of videos, so across all niches at least one
+ * count moves every day. Escalates to ERROR after a full week. Both
+ * overridable so ops can retune without a redeploy.
  */
 const STALL_WARN_HOURS =
   Number(process.env.TREND_INGEST_STALL_WARN_HOURS) || 48;
