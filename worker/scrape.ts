@@ -13,7 +13,10 @@ import { existsSync } from "fs";
 import { Worker, Job, UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
-import { Looter2RateLimitError } from "@/lib/scrape/looter2";
+import {
+  Looter2RateLimitError,
+  Looter2PaymentRequiredError,
+} from "@/lib/scrape/looter2";
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
 import { transcribeFromMedia } from "@/lib/transcription";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
@@ -218,6 +221,21 @@ scrapeWorker = new Worker<ScrapeJobData>(
     try {
       await processScrapeJob(job);
     } catch (err) {
+      // HTTP 402 Payment Required: the RapidAPI plan is exhausted/unpaid.
+      // Give up on THIS job immediately — no BullMQ attempt retry and, above
+      // all, no `scrapeWorker.rateLimit()` backoff-and-requeue. Retrying a
+      // payment failure spends another metered call that cannot succeed; the
+      // 422 SCRAPE_RATE_LIMITED occurrences were exactly that waste. Only the
+      // account owner can clear it, and the ERROR-tier
+      // SCRAPE_PROVIDER_PAYMENT_REQUIRED alert (already recorded by
+      // processScrapeJob's classifier) is what tells them.
+      if (err instanceof Looter2PaymentRequiredError) {
+        console.error(
+          `[scrape] Looter2 402 for creator ${job.data.creatorId} — ` +
+            `RapidAPI plan exhausted/unpaid; giving up without retry`,
+        );
+        throw new UnrecoverableError(err.message);
+      }
       if (!(err instanceof Looter2RateLimitError)) throw err;
 
       const maxAttempts = job.opts.attempts ?? 1;
