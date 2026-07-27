@@ -12,6 +12,7 @@ import { PostCard } from "@/components/posts/PostCard";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import {
   ManualMatchPanel,
@@ -73,7 +74,6 @@ import {
   Video as VideoIcon,
   Plus,
   Trash2,
-  ShieldAlert,
   DollarSign,
   Eye,
   Pencil,
@@ -129,6 +129,11 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
+  // Drives which label an expired row shows (see AccountStatusIndicator /
+  // lib/posts/needs-reauth.ts's reconnectBadgeLabel) — POST_FOR_ME reads
+  // "Needs Reconnect", every direct provider reads "Token Expired". Already
+  // selected + returned by app/api/campaigns/[id]/route.ts.
+  provider: string;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
   cookieLinked: boolean;
@@ -2127,11 +2132,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">@{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`@${a.username}`} />
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
@@ -2204,11 +2205,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">@{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={`@${a.username}`} />
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
@@ -2278,11 +2275,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
                       {expired ? (
                         <button
                           onClick={() => startConnect("youtube")}
@@ -2352,11 +2345,7 @@ export default function CampaignDetailPage() {
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
-                        <span className="text-sm text-themed-muted">{a.username}</span>
-                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
-                      </div>
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
                       {expired ? (
                         <button
                           onClick={() => startConnect("facebook")}

@@ -1,0 +1,128 @@
+import { notFound } from "next/navigation";
+import { ShieldAlert } from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
+import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
+import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
+
+/**
+ * Visual-verification harness — the campaign detail page's connected-account
+ * badge now agrees with app/accounts/page.tsx for the same account state.
+ *
+ * BEFORE this fix: app/campaigns/[id]/page.tsx showed a generic "Expired"
+ * for every flagged account regardless of provider, while app/accounts/page.tsx
+ * (PR #1113) said "Needs Reconnect" for POST_FOR_ME and "Token Expired" for a
+ * direct provider — the two surfaces could disagree about the very same
+ * account.
+ *
+ * AFTER: both surfaces defer to the SAME helper, `reconnectBadgeLabel`
+ * (lib/posts/needs-reauth.ts). The left column renders the REAL
+ * `AccountStatusIndicator` the campaign page uses (imported, not copied —
+ * cannot drift). The right column reproduces the accounts page's `Badge`
+ * markup with the real `Badge` component + `reconnectBadgeLabel` + the same
+ * `ShieldAlert` icon, so the two can be read side by side for the same
+ * account state.
+ *
+ * Gated out of production builds; renders only under `next dev`. Fixture
+ * data only, never a live query. See `e2e/visual/README.md`.
+ */
+export default function CampaignAccountStatusHarness() {
+  if (process.env.NODE_ENV === "production") notFound();
+
+  const rows: Array<{
+    label: string;
+    provider: string;
+    expired: boolean;
+    username: string;
+  }> = [
+    {
+      label: "POST_FOR_ME, flagged (dead refresh token / revoked permission)",
+      provider: "POST_FOR_ME",
+      expired: true,
+      username: "creator_ig",
+    },
+    {
+      label: "META_DIRECT, flagged (real tokenExpiresAt-based expiry)",
+      provider: "META_DIRECT",
+      expired: true,
+      username: "creator_fb",
+    },
+    {
+      label: "YOUTUBE_DIRECT, flagged (real tokenExpiresAt-based expiry)",
+      provider: "YOUTUBE_DIRECT",
+      expired: true,
+      username: "Creator Channel",
+    },
+    {
+      label: "Healthy account (not expired)",
+      provider: "POST_FOR_ME",
+      expired: false,
+      username: "creator_tt",
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-3xl space-y-8">
+        <div>
+          <h1 className="text-lg font-semibold text-themed">
+            Harness: campaign page vs accounts page — expired-account label
+          </h1>
+          <p className="mt-1 text-xs text-themed/50">
+            Both columns must show the identical label for the same row:
+            "Needs Reconnect" for POST_FOR_ME, "Token Expired" for a direct
+            provider. Never the generic "Expired".
+          </p>
+        </div>
+
+        <div className="hidden sm:grid grid-cols-2 gap-4 text-xs font-semibold text-themed-dim">
+          <div>Campaign page (app/campaigns/[id]/page.tsx)</div>
+          <div>Accounts page (app/accounts/page.tsx)</div>
+        </div>
+
+        <div className="space-y-4">
+          {rows.map((row) => (
+            <section
+              key={row.label}
+              className="rounded-xl border border-themed p-3"
+            >
+              <p className="mb-2 text-xs text-themed-dim">{row.label}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <p className="mb-1 text-[10px] uppercase tracking-wide text-themed-dim sm:hidden">
+                    Campaign page
+                  </p>
+                  <div className="p-3 rounded-xl surface-secondary border border-themed">
+                    <AccountStatusIndicator
+                      expired={row.expired}
+                      provider={row.provider}
+                      usernameLabel={
+                        row.username.includes(" ")
+                          ? row.username
+                          : `@${row.username}`
+                      }
+                    />
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1 text-[10px] uppercase tracking-wide text-themed-dim sm:hidden">
+                    Accounts page
+                  </p>
+                  <div className="p-3 rounded-xl surface-secondary border border-themed flex justify-start sm:justify-end">
+                    {row.expired ? (
+                      <Badge variant="error" className="animate-pulse">
+                        <ShieldAlert className="w-3 h-3 mr-1" />
+                        {reconnectBadgeLabel(row.provider)}
+                      </Badge>
+                    ) : (
+                      <Badge variant="success">Active</Badge>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

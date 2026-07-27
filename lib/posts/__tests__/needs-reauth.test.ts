@@ -26,6 +26,7 @@ import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
   reauthActionMessage,
+  reconnectBadgeLabel,
 } from "@/lib/posts/needs-reauth";
 
 beforeEach(() => {
@@ -75,6 +76,24 @@ describe("stampNeedsReauthIfHardFailure", () => {
       "You have reached the daily maximum posting limit for this creator",
     ],
     ["generic/unknown error", "Unknown error"],
+    // YouTube resumable-upload (videos.insert) 403s — see
+    // lib/posts/session-invalidated.ts's "DELIBERATELY excluded" comment.
+    // These are the exact THREE forbidden(403) reasons Google's own error
+    // table documents for this method; none is a broken credential. Message
+    // shape mirrors worker/index.ts's `${message} ${apiResponse}` (the axios
+    // error message plus the stringified Google API error body).
+    [
+      "YouTube 403 forbiddenLicenseSetting (invalid license value — our request, not the token)",
+      'Request failed with status code 403 {"error":{"errors":[{"domain":"youtube.video","reason":"forbiddenLicenseSetting","message":"The request attempts to set an invalid license for the video."}],"code":403,"message":"The request attempts to set an invalid license for the video."}}',
+    ],
+    [
+      "YouTube 403 forbiddenPrivacySetting (invalid privacy value — our request, not the token)",
+      'Request failed with status code 403 {"error":{"errors":[{"domain":"youtube.video","reason":"forbiddenPrivacySetting","message":"The request attempts to set an invalid privacy setting for the video."}],"code":403,"message":"The request attempts to set an invalid privacy setting for the video."}}',
+    ],
+    [
+      "YouTube 403 bare forbidden (no Google-documented reason — ambiguous, stays non-reauth by design)",
+      'Request failed with status code 403 {"error":{"errors":[{"domain":"youtube.video","reason":"forbidden","message":"Forbidden"}],"code":403,"message":"Forbidden"}}',
+    ],
   ];
 
   it.each(NON_QUALIFYING_SHAPES)(
@@ -124,6 +143,19 @@ describe("clearNeedsReauth", () => {
 
     await expect(clearNeedsReauth("acc-healthy")).resolves.toBeUndefined();
   });
+});
+
+describe("reconnectBadgeLabel", () => {
+  it('reads "Needs Reconnect" for a POST_FOR_ME account', () => {
+    expect(reconnectBadgeLabel("POST_FOR_ME")).toBe("Needs Reconnect");
+  });
+
+  it.each(["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"])(
+    'reads "Token Expired" for a direct-provider account (%s)',
+    (provider) => {
+      expect(reconnectBadgeLabel(provider)).toBe("Token Expired");
+    },
+  );
 });
 
 describe("reauthActionMessage", () => {
