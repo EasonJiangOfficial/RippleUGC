@@ -32,8 +32,14 @@ import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
-import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  ALERT_SOURCES,
+  ALERT_CODES,
+  type AlertCode,
+  type AlertSeverity,
+} from "@/lib/alerts/registry";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
+import { mentionsHttpCode } from "@/lib/scrape/scrape-alert-severity";
 
 
 /** How often the repeatable fan-out job ticks (default hourly). */
@@ -251,6 +257,36 @@ export async function checkPlatformFreshness(): Promise<void> {
   }
 }
 
+/**
+ * Classify a trend-ingest job failure for `withWorkerAlerts` — downgrades an
+ * expected provider rate-limit to WARN (code SCRAPE_RATE_LIMITED); every
+ * other failure falls through to `undefined` (the wrapper's ERROR default).
+ *
+ * Exported (rather than left inline in the Worker constructor below) so it is
+ * directly unit-testable without booting BullMQ, and so its regex can be
+ * reviewed for the SAME bug this codebase already fixed once elsewhere:
+ * `lib/scrape/scrape-alert-severity.ts`'s module doc documents a confirmed
+ * production mis-classification where a bare `/429/` substring match fired on
+ * digits embedded in an unrelated number (an Instagram user id
+ * `id=34296334179` contains "429" at offset 88), filing a real HTTP-402
+ * billing outage as routine 429 throttling. This function's PREVIOUS body —
+ * `/rate.?limit|429|too many requests/i` — carried the identical unguarded
+ * bare-429 alternative, a duplicate of the exact pattern already proven
+ * unsafe, just in a second file. Now delegates the numeric check to
+ * `mentionsHttpCode`, the ONE hardened (digit-boundary-safe) implementation,
+ * instead of maintaining a second copy here that could drift out of sync with
+ * (or repeat the bug already fixed in) the scrape-creator queue's classifier.
+ */
+export function classifyTrendIngestError(
+  err: unknown,
+): { code?: AlertCode; severity?: AlertSeverity } | undefined {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/rate.?limit|too many requests/i.test(msg) || mentionsHttpCode(msg, 429)) {
+    return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
+  }
+  return undefined;
+}
+
 const trendIngestWorker = new Worker<TrendIngestJobData>(
   "trend-ingest",
   withWorkerAlerts<TrendIngestJobData, unknown>(
@@ -260,13 +296,7 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
         fanout: job.data.fanout ?? false,
         nicheId: job.data.nicheId,
       }),
-      mapError: (err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/rate.?limit|429|too many requests/i.test(msg)) {
-          return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
-        }
-        return;
-      },
+      mapError: classifyTrendIngestError,
     },
     async (job: Job<TrendIngestJobData>) => {
     // ─── Fan-out tick: enqueue one job per niche ─────────────────────────

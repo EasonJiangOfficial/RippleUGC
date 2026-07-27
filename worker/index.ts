@@ -207,7 +207,10 @@ import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
-import { runRefreshOrchestratorTick } from "./refresh-orchestrator-tick";
+import {
+  runAutoRefreshViewsTick,
+  runInspirationRotationTick,
+} from "./refresh-orchestrator-tick";
 import { runFacebookMetricsRefresh } from "./facebook-metrics-refresh";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
@@ -3546,22 +3549,36 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 });
 
-// ─── Unified refresh orchestrator (Phase 2) ─────────────────────────────────
-// Single hourly tick replaces separate inspiration + auto-refresh enqueue logic.
+// ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
+//
+// These two used to be ONE tick: a single `withCronLock("refresh-orchestrator")`
+// body that ran the heavy all-user view sync FIRST and the stray-creator
+// rotation second. Measured in production on 2026-07-26 that body took
+// 2,946,427 ms (49 minutes), and all three heartbeats
+// (`refresh-orchestrator`, `auto-refresh-views`, `inspiration-scraper`)
+// carried the identical timestamp and duration because one combined body
+// wrote them all — so a stall was unattributable, and any throw from the view
+// sync skipped the rotation entirely for the rest of the UTC day.
+//
+// Now: two crons, two Redis locks, two heartbeats, two independent day gates.
+// A slow or failing view sync cannot delay, skip, or fail the rotation, and
+// vice versa. See worker/refresh-orchestrator-tick.ts for the full rationale.
+//
+// The legacy cron that wrapped this same body in an outer 5-minute
+// inspiration-refresh cron lock is DELETED: a 5-minute TTL around a 49-minute
+// critical section is a lock an order of magnitude shorter than the section it
+// guards, and it was a third redundant caller of the same tick.
+//
 // Metric refresh and payday refresh stay on their own crons.
 
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  // Lock lives inside runRefreshOrchestratorTick so legacy cron names can
-  // delegate to the same body without double-acquiring refresh-orchestrator.
-  void runRefreshOrchestratorTick();
+  // Lane 1 — enqueue-only, seconds. Lock + heartbeat live inside the tick.
+  void runInspirationRotationTick();
 });
 
-// ─── Inspiration cron (legacy name — delegates to orchestrator) ─────────────
-
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
-    await runRefreshOrchestratorTick();
-  });
+  // Lane 2 — the heavy all-user view sync, deadline-bounded inside the tick.
+  void runAutoRefreshViewsTick();
 });
 
 // ─── Facebook metrics refresh (Apify facebook-posts-scraper) ────────────────
@@ -5377,13 +5394,12 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
   });
 });
 
-// ─── Daily auto-refresh views (legacy name — delegates to orchestrator) ─────
-
-if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
-  void safeWithCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
-    await runRefreshOrchestratorTick();
-  });
-});
+// ─── Daily auto-refresh views ───────────────────────────────────────────────
+// REMOVED — this was a SECOND hourly cron delegating to the same combined
+// tick, taking an outer 50-minute auto-refresh-views cron lock nested inside
+// the tick's own 55-minute refresh-orchestrator lock. The view sync now has
+// its own dedicated cron + lock + deadline registered above; see
+// "Refresh crons — TWO INDEPENDENT LANES".
 
 // ─── Stale session cleanup on startup ───────────────────────────────────────
 // REMOVED (Tier B warmup-strip, owner decision 2026-07-12: VAs do warmups, not
