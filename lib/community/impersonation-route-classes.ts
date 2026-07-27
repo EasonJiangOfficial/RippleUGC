@@ -489,6 +489,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/posts/[id]/reference-video/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/reject/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/retry-link/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/posts/[id]/review-link/route.ts": "mutation-only (middleware-blocked)", // no GET handler (POST re-mints the creator's own expired review link); middleware 403s all non-GET /api/* under a view-as cookie — which is also why GET /api/posts refuses to derive a reviewLink while impersonating
   "app/api/posts/[id]/retry-target/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/posts/[id]/route.ts": "scoped-by-relation", // targets AND engagementSessions both constrained by connectedAccountScopeWhere relation predicate (r4 directive A)
   "app/api/posts/[id]/transcribe/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
