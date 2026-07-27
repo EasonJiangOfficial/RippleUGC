@@ -1,23 +1,38 @@
 /**
- * Backfill the automatic-enrichment queue for videos that already exist.
+ * Backfill / manual catch-up for the automatic-enrichment queue.
  *
- * Auto-enqueue (lib/inspiration/auto-enrich.ts) only fires for rows written
- * from now on. This script covers the rows that were created BEFORE it landed
- * — above all the ones no background poll can reach.
+ * FINDING 1 correction (post-#1103 repair): this script is NO LONGER the only
+ * thing standing between a stray row and permanent un-reachability. That gap
+ * is now closed by a low-frequency REPEATABLE tick —
+ * `lib/inspiration/auto-enrich-sweep.ts`, registered as
+ * `STRAY_SWEEP_JOB_NAME` from `worker/popular-creator-enrich.ts` — which runs
+ * this exact same selection (`pendingEnrichmentWhere(straysOnly=true, ...)`,
+ * shared with this script below) and enqueues automatically, without a
+ * human. Before that fix, this script's own doc claimed the opposite: that a
+ * stray row was "unreachable — nothing in the system would ever pick it up".
+ * That was true THEN (this script is registered in no worker, cron, or
+ * queue — nothing runs it unless a human does), which made it a broken
+ * safety net for exactly the population it exists to serve.
+ *
+ * This script remains useful for what a periodic tick can't give you on
+ * demand: an IMMEDIATE, bounded, dry-run-first catch-up (e.g. right after a
+ * large historical import, or to inspect `--strays-only` counts before the
+ * next sweep tick would naturally get to them) — but it is no longer
+ * load-bearing for correctness.
  *
  * ## Why this is not just "re-run the existing backfill"
  *
  * `scripts/backfill-public-creator-enrichment.ts` filters
  * `creator: { isPopular: true }`, which is the same scope the recurring
  * 15-minute poll already covers — so it can only ever shorten a wait that was
- * going to end anyway. The rows that genuinely need help are the STRAYS:
- * creators that are neither `isPopular` nor linked into an active campaign.
- * `worker/popular-creator-enrich.ts`'s default poll explicitly excludes them,
- * so a stray's un-enriched video is not "slow", it is *unreachable* — nothing
- * in the system would ever pick it up. Those rows exist mostly because
- * `lib/posts/reference-from-url.ts` (a pasted reference link) creates a
- * PublicCreatorVideo under a deliberately non-popular creator and, until now,
- * enqueued nothing.
+ * going to end anyway. The rows this script (and the automatic sweep) target
+ * are the STRAYS: creators that are neither `isPopular` nor linked into an
+ * active campaign. `worker/popular-creator-enrich.ts`'s default poll
+ * explicitly excludes them from ITS scope — that poll alone would never pick
+ * them up — which is exactly why a separate producer (this script,
+ * historically; the automatic sweep, now) exists for them. Those rows exist
+ * mostly because `lib/posts/reference-from-url.ts` (a pasted reference link)
+ * creates a PublicCreatorVideo under a deliberately non-popular creator.
  *
  * ## Safety
  *

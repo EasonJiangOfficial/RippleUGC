@@ -45,12 +45,36 @@ import {
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { recordAlert } from "@/lib/alerts/record";
 import { classifyEnrichError } from "@/lib/inspiration/enrich-error-classifier";
+import { sweepStrayEnrichment } from "@/lib/inspiration/auto-enrich-sweep";
 
 /** How often the repeatable enrichment job ticks (default every 15 min). */
 const ENRICH_INTERVAL_MS =
   Number(process.env.POPULAR_CREATOR_ENRICH_INTERVAL_MS) || 15 * 60 * 1000;
 /** Default videos enriched per tick — small batches keep API spend bounded. */
 const DEFAULT_BATCH_SIZE = 20;
+/**
+ * FINDING 1 fix (post-#1103 repair) — job name for the low-frequency stray
+ * sweep tick, registered as a SECOND repeatable job alongside "enrich-batch"
+ * on this SAME queue (see the registration IIFE at the bottom of this file).
+ * Handled by branching at the top of the job processor below rather than a
+ * separate Worker/Queue — see lib/inspiration/auto-enrich-sweep.ts for why:
+ * it needs no dedicated guards of its own, it only decides which already-owed
+ * rows to hand to the exact same `videoIds` branch a paste or the manual
+ * backfill script already used.
+ */
+const STRAY_SWEEP_JOB_NAME = "auto-enrich-stray-sweep";
+/**
+ * How often the stray sweep ticks. Deliberately LOW-FREQUENCY relative to
+ * ENRICH_INTERVAL_MS's 15 minutes — strays (pasted references,
+ * rotation-discovered stray creators) are not time-critical the same way the
+ * popular/campaign-linked poll's rows are, and the population is a
+ * slow-growing backlog, not a stream, so there is no reachability benefit to
+ * ticking as often. What matters is that it ticks AT ALL without a human —
+ * see lib/inspiration/auto-enrich-sweep.ts's module doc for the gap this
+ * closes. Env-overridable for ops tuning.
+ */
+const STRAY_SWEEP_INTERVAL_MS =
+  Number(process.env.AUTO_ENRICH_STRAY_SWEEP_INTERVAL_MS) || 60 * 60 * 1000;
 /**
  * BullMQ's `stalledInterval` for this worker (see the `Worker(...)` options
  * below) — how long BullMQ waits before considering an in-flight job
@@ -402,6 +426,19 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
       },
     },
     async (job: Job<PopularCreatorEnrichJobData>) => {
+    // FINDING 1 fix — the low-frequency stray sweep tick (see
+    // STRAY_SWEEP_JOB_NAME above + lib/inspiration/auto-enrich-sweep.ts).
+    // Branches out before any of the popular/campaign-linked batch logic
+    // below, which this tick has nothing to do with.
+    if (job.name === STRAY_SWEEP_JOB_NAME) {
+      const result = await sweepStrayEnrichment(new Date());
+      console.log(
+        `[popular-creator-enrich] Stray sweep: scanned=${result.scanned} ` +
+          `enqueued=${result.enqueued} notEnqueued=${result.notEnqueued}`,
+      );
+      return result;
+    }
+
     const batchSize = Math.min(
       Math.max(job.data.batchSize ?? DEFAULT_BATCH_SIZE, 1),
       100,
@@ -501,11 +538,20 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
             -- once-per-video regardless of how wide the creator scope is.
             -- Deliberately NOT widened to stray creators (neither popular
             -- nor campaign-linked) — no consumer reads a stray's transcript
-            -- via this default poll. (A rotation-discovered stray video can
-            -- still get enriched exactly once via the explicit videoIds
-            -- branch above — see PR-A item 6 — which bypasses this scope
-            -- filter entirely; that is a distinct, bounded, per-batch
-            -- enqueue, not this recurring background poll.)
+            -- via this default 15-minute poll's scope. Strays are NOT
+            -- stranded, though: a pasted reference enqueues itself once at
+            -- paste time (lib/posts/reference-from-url.ts), a
+            -- rotation-discovered stray can get enqueued once per batch
+            -- (PR-A item 6), and — the FINDING 1 fix that makes both of
+            -- those genuinely self-healing rather than one-shot — the
+            -- STRAY_SWEEP_JOB_NAME repeatable tick (registered below,
+            -- lib/inspiration/auto-enrich-sweep.ts) periodically re-finds
+            -- any stray still enrichedAt IS NULL and re-enqueues it. All
+            -- three go through the explicit videoIds branch above, which
+            -- bypasses this scope filter entirely; that is a distinct,
+            -- bounded, per-batch enqueue, not this recurring background
+            -- poll — this default poll's own scope stays exactly as narrow
+            -- as before.
             AND (
               pc."isPopular" = true
               OR EXISTS (
@@ -701,6 +747,25 @@ popularCreatorEnrichWorker.on("failed", (job, err) => {
         ENRICH_INTERVAL_MS / 60_000,
       )} min)`,
     );
+    // FINDING 1 fix — the low-frequency stray sweep, registered on the SAME
+    // queue as a second repeatable job (distinct name + jobId) so it shares
+    // this worker's single Redis connection and concurrency:1 serialization
+    // rather than standing up a whole new queue/worker for what is, at
+    // bottom, a periodic "find owed rows, hand them to the existing
+    // videoIds branch" tick. See STRAY_SWEEP_JOB_NAME's doc above.
+    await popularCreatorEnrichQueue.add(
+      STRAY_SWEEP_JOB_NAME,
+      {},
+      {
+        repeat: { every: STRAY_SWEEP_INTERVAL_MS },
+        jobId: STRAY_SWEEP_JOB_NAME,
+      },
+    );
+    console.log(
+      `[popular-creator-enrich] Repeatable stray sweep registered (every ${Math.round(
+        STRAY_SWEEP_INTERVAL_MS / 60_000,
+      )} min)`,
+    );
   } catch (err) {
     console.error(
       "[popular-creator-enrich] Failed to register repeatable job:",
@@ -718,5 +783,7 @@ export {
   CLAIM_STALE_MS,
   ENRICH_INTERVAL_MS,
   STALLED_INTERVAL_MS,
+  STRAY_SWEEP_JOB_NAME,
+  STRAY_SWEEP_INTERVAL_MS,
 };
 export type { ClaimedRow };

@@ -34,6 +34,20 @@
  *                                        atomic flip (caller should enqueue
  *                                        the format-discover job)
  *
+ * Non-expected completions are NOT this batch's concern (FINDING 2)
+ * ───────────────────────────────────────────────────────────────
+ * The enrich worker's `videoIds` job branch (`worker/popular-creator-enrich.ts`)
+ * — the mechanism strays, pasted references, and backfill/sweep rows are
+ * enriched through — calls `markVideoCompleted` / `markVideoTerminal`
+ * unconditionally for every claimed row, whether or not that row was ever
+ * registered in TODAY's `expectedVideoIds`. Both `appendToBatchField` (write
+ * side) and `tryTriggerFormatDiscovery` (read side) therefore only ever count
+ * an id that is a member of `expectedVideoIds` — a non-expected completion is
+ * silently ignored, never recorded, and never inflates `resolved`. Without
+ * this, enough non-expected completions (e.g. draining a large stray backfill)
+ * could cross `expected.length` and trip the once-per-day atomic flip while
+ * the real batch had barely started.
+ *
  * All helpers are pure I/O against Prisma + safe to call from any worker
  * replica concurrently.
  */
@@ -124,8 +138,9 @@ export async function upsertEnrichmentBatch(
 
 /**
  * Append a successfully-enriched video ID to today's batch's
- * `completedVideoIds`. Idempotent — re-adding the same ID is a no-op
- * thanks to the set dedup.
+ * `completedVideoIds` — but ONLY when that id is actually a member of
+ * today's `expectedVideoIds` (see {@link appendToBatchField}). Idempotent —
+ * re-adding the same ID is a no-op thanks to the set dedup.
  */
 export async function markVideoCompleted(
   videoId: string,
@@ -137,7 +152,8 @@ export async function markVideoCompleted(
 /**
  * Append a terminally-failed video ID (un-enrichable, OpenAI quota
  * exhausted, persistent ASR failure, etc.) to today's batch's
- * `terminalVideoIds`. Counted as "resolved" for the trigger purpose.
+ * `terminalVideoIds` — subject to the same expected-membership guard as
+ * {@link markVideoCompleted}. Counted as "resolved" for the trigger purpose.
  */
 export async function markVideoTerminal(
   videoId: string,
@@ -146,6 +162,30 @@ export async function markVideoTerminal(
   await appendToBatchField(videoId, "terminalVideoIds", now);
 }
 
+/**
+ * FINDING 2 fix (write side): `enrichClaimedVideo` calls `markVideoCompleted`
+ * / `markVideoTerminal` unconditionally for EVERY claimed row, including rows
+ * claimed through the explicit-`videoIds` branch — which is exactly how
+ * stray/paste/backfill/sweep rows get enriched (see auto-enrich-sweep.ts and
+ * reference-from-url.ts). Those rows are almost never part of TODAY's
+ * `EnrichmentBatchRun` (they were not registered by `upsertEnrichmentBatch`),
+ * so recording them here would let enough stray completions accumulate to
+ * cross `expectedVideoIds.length` and trip `tryTriggerFormatDiscovery`'s
+ * atomic flip while the real batch had barely started — corrupting
+ * format-discovery's input corpus and burning the once-per-day trigger so the
+ * legitimate completion can never re-fire it. It would also let
+ * `completedVideoIds`/`terminalVideoIds` grow unboundedly across a large
+ * stray backfill, even though only the videos in `expectedVideoIds` are ever
+ * relevant to this row.
+ *
+ * Fix: only ever record an id that is ALREADY a member of `expectedVideoIds`.
+ * A completion/terminal event for a video that today's batch never expected
+ * (or hasn't been registered yet — ordering doesn't matter, membership is
+ * what's checked) is silently ignored here, mirroring the existing
+ * "no row yet" no-op below — the ledger only ever tracks the videos IT
+ * registered. See `tryTriggerFormatDiscovery` for the read-side half of this
+ * fix (defense in depth against any legacy/out-of-band data).
+ */
 async function appendToBatchField(
   videoId: string,
   field: "completedVideoIds" | "terminalVideoIds",
@@ -158,9 +198,19 @@ async function appendToBatchField(
   await prisma.$transaction(async (tx) => {
     const row = await tx.enrichmentBatchRun.findUnique({
       where: { date },
-      select: { [field]: true } as { completedVideoIds?: true; terminalVideoIds?: true },
+      select: {
+        expectedVideoIds: true,
+        [field]: true,
+      } as { expectedVideoIds: true } & {
+        completedVideoIds?: true;
+        terminalVideoIds?: true;
+      },
     });
     if (!row) return;
+    // Membership guard (FINDING 2) — a video this batch never expected
+    // (a stray/paste/backfill/sweep completion) is not this batch's concern.
+    const expected = asStringArray(row.expectedVideoIds);
+    if (!expected.includes(videoId)) return;
     const existing = asStringArray((row as { [k: string]: Prisma.JsonValue })[field]);
     if (existing.includes(videoId)) return;
     const next = [...existing, videoId];
@@ -182,10 +232,26 @@ async function appendToBatchField(
  * whose `where: { formatDiscoveryTriggered: false }` matches succeeds.
  *
  * Resolution criteria:
- *   `completed.length + terminal.length >= expected.length`
+ *   `resolved >= expected.length`, where `resolved` is the count of
+ *   `expectedVideoIds` members that appear in EITHER `completedVideoIds` OR
+ *   `terminalVideoIds`
  * (≥, not ==, because the daily-sync worker could call upsert again later
  * with a SMALLER expected set on a malformed retry — we don't want that to
  * un-trigger the chain.)
+ *
+ * FINDING 2 fix (read side): `resolved` is intersected against `expected`
+ * rather than being the raw `completed.length + terminal.length`. A
+ * stray/paste/backfill/sweep row that completes through the explicit-
+ * `videoIds` enrich branch is claimed and enriched same as any other row, but
+ * it is not necessarily part of TODAY's registered batch — counting it here
+ * would let non-expected completions trip the atomic flip while the real
+ * batch is still in flight (reproduced: expected = [e1,e2,e3] all unresolved,
+ * completed = [stray-a, stray-b, stray-c] used to report `triggered: true`).
+ * `appendToBatchField` (the write side) now refuses to record a non-expected
+ * id in the first place, so this intersection is normally a no-op — it is
+ * kept as a second, independent guard directly at the computation the
+ * verifier named, so this function is correct even against stale/legacy rows
+ * written before that write-side fix existed.
  */
 export async function tryTriggerFormatDiscovery(
   now: Date = new Date(),
@@ -214,7 +280,13 @@ export async function tryTriggerFormatDiscovery(
   const expected = asStringArray(row.expectedVideoIds);
   const completed = asStringArray(row.completedVideoIds);
   const terminal = asStringArray(row.terminalVideoIds);
-  const resolved = completed.length + terminal.length;
+  // Intersect against `expected` — see the FINDING 2 doc note above. A
+  // completed/terminal id that is NOT in expected (a stray/paste/backfill/
+  // sweep row) must not count toward this batch's resolution.
+  const expectedSet = new Set(expected);
+  const resolvedCompleted = completed.filter((id) => expectedSet.has(id));
+  const resolvedTerminal = terminal.filter((id) => expectedSet.has(id));
+  const resolved = resolvedCompleted.length + resolvedTerminal.length;
   if (expected.length === 0 || resolved < expected.length) {
     return {
       triggered: false,
