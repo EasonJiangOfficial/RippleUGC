@@ -30,6 +30,7 @@ import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
+import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
 
 interface RefreshResult {
   creatorId: string;
@@ -411,6 +412,16 @@ export async function refreshPublicCreator(
         scrapeError: null,
         maxVideoViews,
         isPopular,
+        // FEED-sourced name first, PROFILE-sourced name second — the spread
+        // order IS the precedence rule (lib/inspiration/creator-display-name.ts):
+        // the profile endpoint is the better source and must win whenever it
+        // actually ran. It usually does NOT run (cadence-gated to once every
+        // PROFILE_SYNC_INTERVAL_DAYS per creator), and that gap is exactly
+        // what this fills: 92 production rows currently sit displayName-NULL
+        // with `profileSyncedAt` already stamped, so the profile path will not
+        // revisit them for days while the feed scrape runs every rotation turn.
+        // Both are fill-if-null, so neither can clobber an existing name.
+        ...feedDisplayNameFill(creator.displayName, videosToUpsert),
         ...(profileFields ?? {}),
       },
     });

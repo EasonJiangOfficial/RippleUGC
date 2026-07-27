@@ -103,6 +103,82 @@ export function creatorIdentityKey(
   return `${platform}:${canonicalCreatorUsername(username)}`;
 }
 
+/**
+ * Platforms whose `ConnectedAccount.username` is CATEGORICALLY not a handle,
+ * so no shape test on it can ever be trusted and no creator row may be minted
+ * from it.
+ *
+ * YOUTUBE is the whole list, and it is not a heuristic — it is what the OAuth
+ * callback literally stores:
+ *
+ *     app/api/oauth/youtube/callback/route.ts
+ *       const username = channel.snippet?.title ?? "YouTube Channel";
+ *
+ * `snippet.title` is the channel TITLE. The real handle, `snippet.customUrl`,
+ * is declared in that route's own response type and then discarded. So for
+ * YouTube the "username" column holds 100% display strings, 0% handles.
+ *
+ * ─── Why shape alone is not enough (2026-07-26 production measurement) ─────
+ *
+ * {@link isHandleShapedUsername} already rejects the OBVIOUS titles — "Eason
+ * Jiang", "Nick Dominguez" — because they contain a space. Its own doc admits
+ * the residue: a one-word channel title ("Lokiemployed", "Maria") is
+ * indistinguishable from a handle by shape. Production says that residue is
+ * the MAJORITY of the damage, and says it in the one way that admits no
+ * argument — by counting distinct real accounts per fold:
+ *
+ *     YOUTUBE "maria"     -> 5 distinct channels (platformUserId)  shape-passes
+ *     YOUTUBE "jake"      -> 4 distinct channels                   shape-passes
+ *     YOUTUBE "alex"      -> 3 distinct channels                   shape-passes
+ *     YOUTUBE "jordy" / "naomi" / "daniel" / "shehriyar" / "savanaah"
+ *                         -> 2 distinct channels each              shape-passes
+ *
+ * 96 active YouTube accounts; 68 pass the shape guard; those 68 collapse onto
+ * just 54 distinct (platform, username) keys — **14 accounts silently
+ * conflated onto a shared row**. That is not a duplicate-row problem that a
+ * dedupe pass can fix; it is one row asserting it is five different people.
+ * `scripts/dedupe-public-creators.ts` correctly refuses to merge all 9 such
+ * YouTube fold pairs for exactly this reason, and will keep refusing forever
+ * while the producer keeps minting them.
+ *
+ * ─── Why skipping costs nothing ────────────────────────────────────────────
+ *
+ * A YOUTUBE `PublicCreator` row has no downstream capability whatsoever:
+ *   - YOUTUBE is in `UNSYNCABLE_PLATFORMS` (lib/popular-creator-sync.ts), so
+ *     the daily sync never selects it;
+ *   - `syncPublicCreatorProfile` returns null for any non-IG/TikTok platform,
+ *     so it can never gain a name, follower count, or avatar;
+ *   - measured: **0 PublicCreatorVideo rows** exist for any of the 99 YouTube
+ *     creator rows in production, and all 33 `source: PLATFORM` ones have 0
+ *     videos, 0 refreshTargets, and `isPopular: false`.
+ * So the row was never going to do anything except collide. FACEBOOK is
+ * absent from this list only because it is already excluded one level up, by
+ * `RECONCILABLE_PLATFORMS` in the reconciler.
+ *
+ * ─── Where this guard is NOT applied, on purpose ───────────────────────────
+ *
+ * The reconciler's CHURN pass keys on every active account's canonical fold
+ * regardless of whether that account would be creatable today. This guard
+ * lives in identity RESOLUTION, which only the CREATE/UPDATE path consults —
+ * so YouTube accounts still contribute churn keys and the 32 already-live
+ * autoActive YouTube rows are NOT mass-deactivated on the first tick after
+ * deploy. That asymmetry is the reconciler's documented invariant; putting
+ * the guard here preserves it by construction, whereas dropping YOUTUBE from
+ * `RECONCILABLE_PLATFORMS` would have broken it.
+ */
+const TITLE_ONLY_ACCOUNT_USERNAME_PLATFORMS: readonly Platform[] = ["YOUTUBE"];
+
+/**
+ * True when `platform`'s `ConnectedAccount.username` is known to hold a
+ * display string rather than a public handle — see
+ * {@link TITLE_ONLY_ACCOUNT_USERNAME_PLATFORMS}.
+ */
+export function isTitleOnlyAccountUsernamePlatform(
+  platform: Platform | string,
+): boolean {
+  return TITLE_ONLY_ACCOUNT_USERNAME_PLATFORMS.includes(platform as Platform);
+}
+
 /** A ConnectedAccount, reduced to just what identity resolution needs. */
 export interface ConnectedAccountIdentityInput {
   platform: Platform;
@@ -144,10 +220,23 @@ export interface ResolvedCreatorIdentity {
  * string there is no display name to record and this stays null, leaving the
  * field for `lib/scrape/public-creator-profile-sync.ts` to fill from the
  * provider's profile endpoint.
+ *
+ * TWO independent reasons to return null, checked in this order:
+ *   1. PLATFORM — the account's `username` column is known to hold a display
+ *      string on this platform, so no shape test on it means anything. See
+ *      {@link TITLE_ONLY_ACCOUNT_USERNAME_PLATFORMS} for the production
+ *      measurement that forced this rung (one YouTube "username" worn by up
+ *      to 5 distinct real channels, 7 of the 9 unmergeable fold pairs
+ *      passing the shape guard).
+ *   2. SHAPE — the canonical string doesn't look like a handle at all.
+ * The platform check is FIRST because it is categorical: on YouTube a
+ * shape-passing string is still a title, so letting shape decide would leak
+ * exactly the one-word titles that do the damage.
  */
 export function resolveCreatorIdentityFromConnectedAccount(
   account: ConnectedAccountIdentityInput,
 ): ResolvedCreatorIdentity | null {
+  if (isTitleOnlyAccountUsernamePlatform(account.platform)) return null;
   const username = canonicalCreatorUsername(account.username);
   if (!username) return null;
   if (!isHandleShapedUsername(username)) return null;
