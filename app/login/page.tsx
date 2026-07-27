@@ -15,15 +15,9 @@ import { Input } from "@/components/ui/Input";
 import { AlertCircle, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
-import {
-  resolveHomeWorkspace,
-  workspaceDashboard,
-} from "@/lib/team/workspace";
-import { sessionIsVa } from "@/lib/va/session";
-import { sessionIsEditor } from "@/lib/editor/session";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import {
-  resolveAccountHomePath,
+  resolveLoginRedirect,
   type AccountHomeUser,
 } from "@/lib/account-home";
 
@@ -116,58 +110,21 @@ export default function LoginPage() {
       return;
     }
 
-    // VA (virtual-assistant) staff accounts are org team staff confined to the
-    // /va workspace. Their VA-ness lives in a team-membership claim (role
-    // "VA"), NOT the global role — so land them on /va regardless of any
-    // callbackUrl deep link into a creator/brand page (middleware would bounce
-    // them there anyway; this skips the extra hop). See lib/va/session.ts.
-    if (sessionIsVa(session?.user)) {
-      router.push("/va");
-      router.refresh();
-      return;
-    }
-
-    // EDITOR staff accounts are org team staff confined to the /editor
-    // workspace. Like VAs, their editor-ness lives in a team-membership claim
-    // (role "EDITOR"), NOT the global role — so land them on /editor regardless
-    // of any callbackUrl deep link (middleware would bounce them there anyway;
-    // this skips the extra hop). See lib/editor/session.ts.
-    if (sessionIsEditor(session?.user)) {
-      router.push("/editor");
-      router.refresh();
-      return;
-    }
-
-    // Coaching accounts (auto-provisioned by a brand/community TEAM invite,
-    // no creator life of their own) home in their org workspace — never the
-    // creator dashboard/onboarding. Only the DEFAULT landing is overridden;
-    // an explicit callbackUrl deep link is honored. Existing creators who
-    // ALSO coach keep the normal creator landing (isCoachingAccount=false).
+    // VA / editor / coaching-account / default-creator landing: ONE shared
+    // rule (lib/account-home.ts resolveLoginRedirect) also used by the
+    // already-signed-in guard in middleware.ts, so the two can never drift.
+    // VA and editor land unconditionally on their bare workspace root
+    // (deep-link callbackUrls into a creator/brand page would just be
+    // bounced back there by the role-confinement middleware anyway); a
+    // coaching account homes in its org workspace unless an explicit
+    // callbackUrl deep link overrides it; everyone else gets the
+    // account-home default (Auto Poster for creators).
     //
-    // The workspace pick follows the ONE deterministic home rule
-    // (lib/team/workspace.ts): brand wins over community for multi-org
-    // coaches, and memberships with a missing orgType claim pick nothing
-    // (never `teamMemberships[0]` — Bugbot: row order is arbitrary). The
-    // claims are fresh: this very sign-in just re-read them from the DB.
-    const sessionUser = session?.user as AccountHomeUser | undefined;
-    const homeKind = resolveHomeWorkspace(sessionUser?.teamMemberships ?? []);
-    const coachHome =
-      sessionUser?.isCoachingAccount && homeKind
-        ? workspaceDashboard(homeKind)
-        : null;
-
     // Keep the button disabled (isLoading stays true) through the redirect so a
     // fast double-tap can't fire a SECOND login before navigation completes
     // (Codex). The component unmounts on navigation, so the spinner never sticks.
-    //
-    // Default landing (no explicit callbackUrl): THE account-home rule
-    // (lib/account-home.ts) — creators land on Auto Poster (/posts/create),
-    // coaches on their workspace dashboard. An explicit deep link still wins.
-    router.push(
-      rawCallback
-        ? callbackUrl
-        : (coachHome ?? resolveAccountHomePath(sessionUser ?? {})),
-    );
+    const sessionUser = session?.user as AccountHomeUser | undefined;
+    router.push(resolveLoginRedirect(sessionUser, rawCallback));
     router.refresh();
   };
 

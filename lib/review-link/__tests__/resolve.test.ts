@@ -31,11 +31,10 @@ function dbRow(overrides: Record<string, unknown> = {}) {
     reviewLinkExpiresAt: FUTURE,
     reviewLinkRevokedAt: null,
     autoFeedbackOverride: null,
-    user: { name: "Ava", autoFeedbackEnabled: true },
+    user: { name: "Ava", reviewLinksDisabled: false },
     campaign: {
       name: "Camp",
       brandId: "brand-1",
-      brand: { autoFeedbackEnabled: true },
     },
     video: { storagePath: "v.webm", thumbnailPath: null },
     ...overrides,
@@ -146,11 +145,18 @@ describe("resolveReviewLink — expiry", () => {
 });
 
 describe("resolveReviewLink — the gate is re-evaluated on EVERY request", () => {
-  it("kills an already-minted link when the CREATOR turns the toggle off", async () => {
-    // This is what makes the toggle a real off-switch: the creator does not
-    // have to hunt down and revoke each link they ever shared.
+  // REWRITTEN 2026-07-26. The two cases below used to assert that flipping
+  // either party's `autoFeedbackEnabled` off killed every minted link. That
+  // two-party toggle is gone; the PROPERTY it protected — "the gate runs on
+  // every request, so an off-switch is retroactive and does not require
+  // hunting down each shared URL" — is the reason this describe block exists
+  // and is preserved verbatim against the switches that replaced it.
+  it("kills an already-minted link when the OWNER switches links off account-wide", async () => {
+    // The replacement for the bulk off-switch. Without this, per-post
+    // revocation would be the only response to a leak — unworkable at ~41 new
+    // links a day.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValue(
-      dbRow({ user: { name: "Ava", autoFeedbackEnabled: false } }),
+      dbRow({ user: { name: "Ava", reviewLinksDisabled: true } }),
     );
     expect(await resolveReviewLink(VALID, NOW)).toEqual({
       kind: "UNAVAILABLE",
@@ -158,15 +164,14 @@ describe("resolveReviewLink — the gate is re-evaluated on EVERY request", () =
     });
   });
 
-  it("kills an already-minted link when the BRAND turns the toggle off", async () => {
+  it("kills an already-minted link once the VIDEO is detached", async () => {
+    // WAS the brand-toggle case. This is the more important property now: a
+    // row's videoId genuinely goes back to null after a link is minted (a VA
+    // revision detach, a slot-fill rollback), and re-checking here is the only
+    // thing stopping a live public URL resolving to a row with nothing to
+    // watch.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValue(
-      dbRow({
-        campaign: {
-          name: "Camp",
-          brandId: "brand-1",
-          brand: { autoFeedbackEnabled: false },
-        },
-      }),
+      dbRow({ videoId: null }),
     );
     expect(await resolveReviewLink(VALID, NOW)).toEqual({
       kind: "UNAVAILABLE",

@@ -138,6 +138,79 @@ describe("withJsonErrorBoundary", () => {
     );
   });
 
+  // ── CREDENTIAL-BEARING ROUTE PARAMS ──────────────────────────────────────
+  // On `/api/public/review/[token]/*` (and every invite route) the dynamic
+  // segment IS the bearer credential. The params label above is genuinely
+  // useful for `[id]` routes, so the fix is a per-KEY redaction, not dropping
+  // the label: a transient Prisma failure must not write a live approve-capable
+  // token into Vercel runtime logs and every log-shipping integration behind
+  // them. See the "NEVER LOGS THE TOKEN" docblocks on the three public review
+  // POST routes — this boundary was the one place contradicting them.
+  it("REDACTS a `token` route param — the segment IS the credential on /api/public/review/[token]", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = vi.fn(async () => {
+      throw new Error("connection reset by peer");
+    });
+    const wrapped = withJsonErrorBoundary("public/review/[token]/approve POST", handler);
+    const LIVE_TOKEN = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+    const res = await wrapped(makeReq(), {
+      params: Promise.resolve({ token: LIVE_TOKEN }),
+    });
+
+    expect(res.status).toBe(500);
+    // Not a substring check on the first arg alone: assert the token is absent
+    // from EVERY argument of EVERY console.error call this boundary made.
+    for (const call of consoleErrorSpy.mock.calls) {
+      expect(JSON.stringify(call)).not.toContain(LIVE_TOKEN);
+    }
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      expect.stringContaining("[redacted]"),
+      expect.any(Error),
+    );
+  });
+
+  it("redacts ONLY the credential keys — a sibling `id` still logs, so the label keeps its debugging value", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const wrapped = withJsonErrorBoundary("test ROUTE", handler);
+    const LIVE_TOKEN = "deadbeefdeadbeefdeadbeefdeadbeef";
+
+    await wrapped(makeReq(), {
+      params: Promise.resolve({ id: "thing-42", token: LIVE_TOKEN }),
+    });
+
+    const logged = String(consoleErrorSpy.mock.calls[0]?.[0] ?? "");
+    expect(logged).toContain("thing-42");
+    expect(logged).not.toContain(LIVE_TOKEN);
+  });
+
+  it("redacts every credential-shaped param key, case-insensitively", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const wrapped = withJsonErrorBoundary("test ROUTE", handler);
+
+    // `[code]` is the campaign join code (app/api/invite/[code]); `[token]` is
+    // used by five separate invite/calendar routes as well as public review.
+    await wrapped(makeReq(), {
+      params: Promise.resolve({
+        code: "JOIN-SECRET-1",
+        Token: "UPPER-CASE-TOKEN",
+        secret: "s3cret",
+        apiKey: "ak_live_1",
+      }),
+    });
+
+    const logged = String(consoleErrorSpy.mock.calls[0]?.[0] ?? "");
+    for (const leak of ["JOIN-SECRET-1", "UPPER-CASE-TOKEN", "s3cret", "ak_live_1"]) {
+      expect(logged).not.toContain(leak);
+    }
+  });
+
   it("still returns a 500 (not a crash) when awaiting ctx.params itself rejects", async () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const handler = vi.fn(async () => {

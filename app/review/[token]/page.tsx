@@ -26,6 +26,7 @@ import {
   Loader2,
   MessageSquare,
   Ban,
+  Send,
   VideoOff,
 } from "lucide-react";
 import type {
@@ -131,7 +132,7 @@ export default function PublicReviewPage({
 
   /** POST an action, then re-render from the SERVER's view of the status. */
   const act = useCallback(
-    async (action: "approve" | "feedback") => {
+    async (action: "approve" | "deny" | "feedback") => {
       setSubmitting(true);
       setActionError(null);
       try {
@@ -321,6 +322,31 @@ export default function PublicReviewPage({
             />
           )}
 
+          {/* ── ALREADY LIVE — the honest status, and it MATTERS ────────────
+              Links are now created the moment a video is attached, and the
+              overwhelming majority of rows that have a video are already
+              published. Saying "Approved" here would claim a sign-off nobody
+              gave and invite the reviewer to close the tab believing they gave
+              it. This screen says what actually happened and asks for nothing,
+              because there is nothing left to decide. */}
+          {review.status === "ALREADY_PUBLISHED" && (
+            <MessageCard
+              tone="neutral"
+              icon={<Send className="h-7 w-7" />}
+              title="Already published"
+              body="This video is already live on the creator's account, so there's no decision left to make. You're seeing it here for reference."
+            />
+          )}
+
+          {review.status === "DENIED" && (
+            <MessageCard
+              tone="danger"
+              icon={<Ban className="h-7 w-7" />}
+              title="Denied"
+              body="This video was denied and will not be published. The creator has been told. Nothing else is needed from you."
+            />
+          )}
+
           {review.status === "CHANGES_REQUESTED" && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-start gap-3">
@@ -365,20 +391,39 @@ export default function PublicReviewPage({
               )}
 
               {!showFeedback ? (
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={() => void act("approve")}
-                    disabled={submitting}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {submitting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="h-4 w-4" />
-                    )}
-                    Approve
-                  </button>
+                /* ── APPROVE / DENY, the owner's two verbs ────────────────
+                   Approve is the affirmative and gets the solid colour; Deny
+                   is equally reachable but styled as the destructive
+                   secondary, because it is the one that stops a creator's
+                   video going out. "Request changes" sits underneath as the
+                   softer third option — a denial WITH a reason — so a reviewer
+                   who has something specific to say is not forced to choose
+                   between a bare "no" and saying nothing. */
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-3 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={() => void act("approve")}
+                      disabled={submitting}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {submitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" />
+                      )}
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void act("deny")}
+                      disabled={submitting}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-rose-300 bg-white px-5 py-3 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-500/10"
+                    >
+                      <Ban className="h-4 w-4" />
+                      Deny
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -386,10 +431,10 @@ export default function PublicReviewPage({
                       setActionError(null);
                     }}
                     disabled={submitting}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     <MessageSquare className="h-4 w-4" />
-                    Request changes
+                    Deny with feedback
                   </button>
                 </div>
               ) : (
@@ -437,8 +482,16 @@ export default function PublicReviewPage({
         </div>
         </div>
 
+        {/* The footer must not promise an action the page is not offering.
+            Since links are minted on video attach, MOST visitors land on a post
+            that is not awaiting a decision — telling them "anyone with this
+            link can respond" while showing no buttons reads as a broken page
+            rather than a finished review. */}
         <p className="mt-6 text-center text-xs text-slate-400 dark:text-slate-500">
-          Anyone with this link can respond. It expires{" "}
+          {isPending
+            ? "Anyone with this link can respond."
+            : "Anyone with this link can view this video."}{" "}
+          It expires{" "}
           {new Date(review.expiresAt).toLocaleDateString(undefined, {
             month: "short",
             day: "numeric",
