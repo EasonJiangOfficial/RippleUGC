@@ -74,8 +74,13 @@ function httpStatusOf(err: unknown): number | undefined {
  * billing failures was therefore filed as SCRAPE_RATE_LIMITED. Requiring the
  * digits not to be flanked by other digits makes `id=34296334179` a non-match
  * while `status=429`, `(429)`, `HTTP 429` and `429:` all still match.
+ *
+ * Exported (verifier finding, scrape-402 follow-up) so other classifiers of
+ * scrape/ingest errors can reuse this ONE hardened check instead of each
+ * growing their own bare `/429/`-style substring test — worker/trend-ingest.ts
+ * previously carried exactly that duplicated, unguarded pattern.
  */
-function mentionsHttpCode(msg: string, code: number): boolean {
+export function mentionsHttpCode(msg: string, code: number): boolean {
   return new RegExp(`(?<![0-9])${code}(?![0-9])`).test(msg);
 }
 
