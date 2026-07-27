@@ -28,6 +28,12 @@
  *     scrolling the planner into a token factory and would make the audit
  *     column `reviewLinkCreatedAt` answer "when was this last viewed?" instead
  *     of "when was this exposed?".
+ *
+ *     THE ONE OTHER MINT PATH IS A CLICK, NOT A RENDER: the creator's
+ *     `POST /api/posts/[id]/review-link` re-mints a link whose 7 days lapsed,
+ *     driven by the copy button in `components/posts/ReviewLinkShare`. That is
+ *     what keeps EXPIRED from being a dead end (the TTL bounds each URL; the
+ *     affordance is permanent) without giving a page load the power to write.
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { publicReviewLinkAllowed } from "./gate";
@@ -96,9 +102,10 @@ export function resolveReviewLinkState(
  * have one, or hide the affordance on posts that should offer it.
  *
  * `"NONE"` is now the UNUSUAL state rather than the resting one: a row with a
- * video attached is minted a token at attach time, so a videoed row showing
- * NONE means the attach predates auto-minting (no backfill was run) or the
- * mint lost a race. It is still not an error, and the copy says so.
+ * video attached is minted a token at attach time, and the rows attached
+ * before that shipped are swept by `lib/review-link/backfill.ts`. So a videoed
+ * row showing NONE means the backfill has not been run yet on this deployment,
+ * or the mint lost a race. It is still not an error, and the copy says so.
  */
 export function buildReviewLinkSurface(
   post: ReviewLinkSurfaceInput,

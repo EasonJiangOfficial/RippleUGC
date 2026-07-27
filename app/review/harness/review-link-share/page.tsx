@@ -22,7 +22,11 @@ export default function ReviewLinkShareHarness() {
             The real <code>ReviewLinkShare</code>, in PlannerSlideout&apos;s and
             PostCard&apos;s wrappers. The URL is a clickable link; the copy
             button reveals on hover and on keyboard focus, and is permanently
-            visible on touch pointers and below 640px.
+            visible on touch pointers and below 640px. The slide-out passes a
+            post id, so EXPIRED and NONE offer &ldquo;Get a new link&rdquo; —
+            each URL lasts 7 days, the affordance does not expire. REVOKED
+            deliberately offers nothing: only the brand can revive a link it
+            switched off.
           </p>
         </div>
         <ReviewLinkShareStates cases={HARNESS_SHARE_STATES} />

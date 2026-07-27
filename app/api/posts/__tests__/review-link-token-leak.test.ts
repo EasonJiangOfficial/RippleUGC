@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
     campaign: { findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
+    // The account-wide kill switch, read once per list to derive `reviewLink`.
+    user: { findUnique: vi.fn() },
   },
 }));
 
@@ -108,6 +110,7 @@ beforeEach(() => {
     { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null },
   ]);
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([rowWithLiveLink()]);
+  mocks.prisma.user.findUnique.mockResolvedValue({ reviewLinksDisabled: false });
 });
 
 describe("GET /api/posts — raw review-link columns never reach the wire", () => {

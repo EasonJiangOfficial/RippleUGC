@@ -10,9 +10,34 @@
  * campaign must belong to THIS brand, and a mismatch 404s rather than 403s so
  * post ids under other brands are not enumerable.
  *
- * Minting is LAZY — this endpoint is the "first share" that brings a token
- * into existence. See `lib/review-link/token.ts` for why no post gets a token
- * until someone deliberately shares it.
+ * ────────────────────────────────────────────────────────────────────────────
+ * THIS ENDPOINT IS NO LONGER "THE FIRST SHARE". It used to say minting was LAZY
+ * and that no post got a token until someone deliberately shared it. That was
+ * reversed by the owner on 2026-07-26 ("the link itself should be just on all
+ * posts, on all Ripple rows if a Creator has a video attached to the row"):
+ * tokens are now minted EAGERLY on video attach (`lib/review-link/auto-mint.ts`)
+ * and for the rows that already had a video (`lib/review-link/backfill.ts`), so
+ * by the time a brand gets here a live token almost always already exists.
+ *
+ * WHAT IT IS NOW: the BRAND's explicit control over an existing link, and the
+ * only path that can ROTATE one.
+ *   - `POST`             → idempotent. A healthy link comes back unchanged, so
+ *                          clicking share twice does not invalidate the URL the
+ *                          brand just pasted into an email.
+ *   - `POST ?rotate=1`   → a NEW token; the previous URL stops resolving. This
+ *                          is the leak response, and it is also the ONLY way to
+ *                          revive a REVOKED link — every other mint path
+ *                          (auto-mint, backfill, and the creator's refresh in
+ *                          `app/api/posts/[id]/review-link/route.ts`) refuses a
+ *                          revoked row on purpose, so that the off-switch stays
+ *                          an off-switch.
+ *   - `DELETE`           → revoke.
+ *
+ * The CREATOR's counterpart lives at `POST /api/posts/[id]/review-link`. It is
+ * a separate route rather than a widened session check here because the two
+ * differ in both authorization (campaign-brand vs `userId` ownership) and in
+ * capability (this one may rotate a live link; that one may not).
+ * ────────────────────────────────────────────────────────────────────────────
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
