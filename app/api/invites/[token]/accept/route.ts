@@ -12,6 +12,7 @@ import { isCreatorCapable } from "@/lib/creator/capability";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { createNotification } from "@/lib/notification-service";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 async function postHandler(
   _req: NextRequest,
@@ -27,7 +28,7 @@ async function postHandler(
     include: {
       campaign: true,
       brand: {
-        select: { id: true, brandName: true, name: true },
+        select: { id: true, brandName: true, name: true, orgType: true },
       },
     },
   });
@@ -84,6 +85,13 @@ async function postHandler(
 
   const brandId = invite.brandId;
   const creatorId = userId!;
+  // A COMMUNITY-org invite lands the creator on the community's own
+  // CREATOR-FACING member view (leaderboard/courses/roadmap — no
+  // money/posting) instead of a generic campaign detail — that's the surface
+  // the invite link actually pointed them at. A regular UGC-program brand
+  // invite keeps the existing /campaigns/{id} destination (resolved below
+  // once creatorCampaignId is known).
+  const isCommunityInvite = invite.brand?.orgType === COMMUNITY_ORG_TYPE;
 
   const campaign = invite.campaign;
   if (!campaign) {
@@ -207,13 +215,17 @@ async function postHandler(
     },
   });
 
+  const redirectTo = isCommunityInvite
+    ? `/community-view/${brandId}`
+    : `/campaigns/${creatorCampaignId}`;
+
   if (claim.count === 0) {
     // Another concurrent request already accepted this invite. The
     // BrandMembership upsert above is idempotent so the user is correctly
     // a member; they just don't get a duplicate brand-side notification.
     return NextResponse.json({
       success: true,
-      redirectTo: `/campaigns/${creatorCampaignId}`,
+      redirectTo,
       campaign: { id: creatorCampaignId },
     });
   }
@@ -237,7 +249,7 @@ async function postHandler(
 
   return NextResponse.json({
     success: true,
-    redirectTo: `/campaigns/${creatorCampaignId}`,
+    redirectTo,
     campaign: {
       id: creatorCampaignId,
       name: campaign.name,

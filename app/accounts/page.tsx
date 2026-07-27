@@ -17,6 +17,7 @@ import { safeJson } from "@/lib/safe-json";
 // import { Toggle } from "@/components/ui/Toggle";
 
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
+import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
@@ -989,9 +990,7 @@ export function AccountsContent() {
                             instead. Direct-provider accounts still show the
                             literal, accurate "Token Expired" for a real
                             tokenExpiresAt-based expiry. */}
-                        {account.provider === "POST_FOR_ME"
-                          ? "Needs Reconnect"
-                          : "Token Expired"}
+                        {reconnectBadgeLabel(account.provider)}
                       </Badge>
                     )}
                     {!account.tokenExpired &&
