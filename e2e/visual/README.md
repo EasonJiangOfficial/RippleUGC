@@ -58,7 +58,8 @@ production credentials.
 ## Running it
 
 ```bash
-npx tsx e2e/visual/capture.ts
+npx tsx e2e/visual/capture.ts             # every surface
+npx tsx e2e/visual/capture.ts alert-groups  # just one (or several) by slug
 ```
 
 This starts its own `next dev` on port 4173 (won't collide with a dev server
@@ -74,7 +75,8 @@ images) for every `(surface, viewport, theme)` combination:
   review page in six states (`review-pending`, `review-already-published`,
   `review-approved`, `review-changes-requested`, `review-revoked`,
   `review-expired`, plus `review-after-deny` which drives the REAL Deny button),
-  and the share affordance (`review-link-share`, `-hover`, `-copied`).
+  the share affordance (`review-link-share`, `-hover`, `-copied`), and
+  `alert-groups` (grouped admin alert feed: collapsed, drilled-in, empty).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).

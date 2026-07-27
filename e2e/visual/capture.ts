@@ -55,6 +55,10 @@ interface Surface {
 }
 
 const SURFACES: Surface[] = [
+  {
+    slug: "creator-identity-cards",
+    path: "/review/harness/creator-identity-cards",
+  },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
   {
@@ -149,7 +153,25 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(250);
     },
   },
+  {
+    // AlertGroupCard fetches its member rows only when a group is expanded,
+    // through a client-side stub that never hits the network — so
+    // `networkidle` resolves before the expanded body has rendered.
+    slug: "alert-groups",
+    path: "/review/harness/alert-groups",
+    settleMs: 500,
+  },
 ];
+
+/**
+ * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures
+ * just that surface. No arguments captures everything (the original behaviour).
+ */
+const SLUG_FILTER = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+const SELECTED_SURFACES =
+  SLUG_FILTER.length > 0
+    ? SURFACES.filter((s) => SLUG_FILTER.includes(s.slug))
+    : SURFACES;
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
@@ -231,7 +253,7 @@ async function main() {
       window.localStorage.setItem("theme", "light");
     });
 
-    for (const surface of SURFACES) {
+    for (const surface of SELECTED_SURFACES) {
       for (const viewport of VIEWPORTS) {
         if (surface.viewports && !surface.viewports.includes(viewport.name)) {
           continue;
