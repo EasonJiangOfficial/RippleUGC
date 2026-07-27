@@ -26,6 +26,8 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import { nudgeTrendEnrich } from "@/lib/inspiration/auto-enrich-trend";
 
 /** Per-niche, per-refresh cap on how many videos we ingest — controls cost. */
 export const DEFAULT_MAX_VIDEOS_PER_NICHE = 40;
@@ -134,6 +136,19 @@ export async function ingestNiche(
     }
   }
 
+  // Automatic phase-2 enrichment ("from any source"). Correctness here was
+  // never in doubt — worker/trend-enrich.ts's claim selector is UNSCOPED, so
+  // every TrendVideo is already reachable — but a freshly-ingested row would
+  // otherwise sit un-enriched for up to a full 15-minute tick. One empty-
+  // payload nudge, bucket-deduped per niche, removes that wait; it is the same
+  // move the admin "Seed Trend index" route already makes after seeding.
+  //
+  // Deliberately AFTER the loop, not per video: the trend queue's payload has
+  // no `videoIds` branch (nothing needs one), so a per-video nudge would be N
+  // identical no-op enqueues. Never throws — a Redis outage just means the
+  // tick handles it on schedule.
+  await nudgeTrendEnrich({ nicheId, createdCount: result.created });
+
   return result;
 }
 
@@ -208,6 +223,13 @@ async function upsertTrendVideo(
       creatorHandle: video.creatorHandle || "unknown",
       caption: video.caption,
       ...thumbnailMirrorFields(thumbnail),
+      // Phase-1 (fast path) enrichment scalars — pure, zero-I/O, zero-cost
+      // functions of the caption, so the row carries a hook + format label the
+      // instant it exists instead of waiting for the enrich tick. Create-only:
+      // the background pass recomputes both from the transcript, and the
+      // re-discovery `update` branch above must never overwrite that. Does NOT
+      // set `enrichedAt` — the row still owes a transcript + embedding.
+      ...fastFields({ caption: video.caption }),
       mediaUrl: video.mediaUrl ?? null,
       postUrl: video.postUrl,
       viewCount: video.viewCount,
