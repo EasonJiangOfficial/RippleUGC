@@ -13,6 +13,16 @@
  *   - a Post-for-Me `spc_…` placeholder id, the ugliest thing in the corpus
  *   - an Instagram row that legitimately still has NO display name, so the
  *     `@handle` fallback stays covered after the change
+ *
+ * KNOWN, PRE-EXISTING, NOT INTRODUCED HERE: the YOUTUBE row below renders with
+ * INSTAGRAM branding (Instagram glyph in the avatar placeholder, Instagram mark
+ * top-right, an instagram.com profile link). `PopularCreatorCard` branches only
+ * on `platform === "TIKTOK"` and treats everything else as Instagram, so it has
+ * no YouTube case at all. Unreachable in production today — the card renders
+ * only popular creators and zero of the 97 YouTube rows are popular (none has
+ * ever been scraped; there is no YouTube scraper) — so it is a latent bug, not
+ * a live one. Left alone deliberately: components/ is outside this change's
+ * owned paths. Fix it when a YouTube scraper lands and those rows can qualify.
  */
 import type { PopularCreatorCardData } from "@/components/inspiration/PopularCreatorCard";
 

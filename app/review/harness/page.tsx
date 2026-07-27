@@ -31,6 +31,10 @@ export default function HarnessIndex() {
       href: "/review/harness/inline-video-player",
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
+    {
+      href: "/review/harness/creator-identity-cards",
+      label: "Creator card identity — displayName null vs populated",
+    },
   ];
 
   return (
