@@ -24,6 +24,7 @@ import { postNeedsApproval } from "@/lib/approval/gate";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
 import { assertCreatorScopedCampaign } from "@/lib/campaigns/creator-scope";
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -562,6 +563,15 @@ export async function POST(req: NextRequest) {
       // a failure must NOT delete the uploaded media (E1) — the catch below checks
       // this flag before cleaning up storage.
       persisted = true;
+
+      // ATTACH PATH 3 of 7 — Google Drive BATCH import. This is a Drive path
+      // that runs on VERCEL, not the worker: hooking only the worker's Drive
+      // poller would silently miss every video imported through the app's own
+      // "import from Drive" screen. Placed immediately after `persisted = true`
+      // so it runs on the same committed row every downstream step assumes, and
+      // before the per-file `results.push` so a mint failure cannot change what
+      // the caller is told about the import itself.
+      await syncReviewLinkForPostSafe(post.id);
 
       await incrementPostUsage(userId!);
 

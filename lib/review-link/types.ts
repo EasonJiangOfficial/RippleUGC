@@ -7,21 +7,35 @@
  */
 import type { ReviewLinkState } from "./constants";
 
-/** Inputs to the two-party auto-feedback resolution. */
-export interface TwoPartyToggleInput {
-  /** `User.autoFeedbackEnabled` of the post's CREATOR. */
-  readonly creatorEnabled: boolean;
-  /** `User.autoFeedbackEnabled` of the campaign's BRAND. */
-  readonly brandEnabled: boolean;
-  /** `ScheduledPost.autoFeedbackOverride` — null/undefined = inherit. */
-  readonly postOverride: boolean | null | undefined;
+/**
+ * Everything `publicReviewLinkAllowed` needs. Structural (not a Prisma
+ * payload) so a route can satisfy it from any shape of `select` and the unit
+ * tests need no database.
+ *
+ * NOTE what is absent: the two-party `autoFeedbackEnabled` flags and the
+ * campaign's `brandId`. Both were removed from the gate on 2026-07-26 — see
+ * the header of `lib/review-link/gate.ts` for the ruling and the consequences.
+ */
+export interface ReviewLinkEligibilityInput {
+  /** A link needs a video to point at. Null = no link, at mint AND at resolve. */
+  readonly videoId: string | null;
+  /** PER-POST kill switch. `false` = never link this one. null/true = allowed. */
+  readonly autoFeedbackOverride: boolean | null;
+  /** ACCOUNT-WIDE kill switch (`User.reviewLinksDisabled` on the post owner). */
+  readonly ownerLinksDisabled: boolean;
 }
 
 /**
- * What a reviewer may currently DO with this link. Derived from post status,
- * never sent by the client.
+ * What a reviewer may currently DO with this link. Derived from post status
+ * server-side, never sent by the client.
+ *
+ * APPROVE and DENY are the owner's two words for the surface. FEEDBACK is DENY
+ * *with a written reason* — the same REJECTED outcome, distinguished only by
+ * whether the reviewer typed anything. Both are offered because a reviewer who
+ * must compose a paragraph to say "no" often says nothing at all, and a denial
+ * with no explanation is still more useful to the creator than silence.
  */
-export type ReviewAction = "APPROVE" | "FEEDBACK";
+export type ReviewAction = "APPROVE" | "DENY" | "FEEDBACK";
 
 /**
  * The review status the page renders. Intentionally COARSER than
@@ -34,7 +48,20 @@ export type ReviewAction = "APPROVE" | "FEEDBACK";
 export type PublicReviewStatus =
   | "PENDING"
   | "APPROVED"
+  /**
+   * The video is ALREADY LIVE on the creator's account.
+   *
+   * Split out from APPROVED on 2026-07-26 and it is not cosmetic. Links are now
+   * minted on video attach, and 94% of rows that have a video are already
+   * PUBLISHED or PARTIALLY_PUBLISHED. Collapsing those into "APPROVED" told a
+   * reviewer their approval had been recorded for a decision NOBODY made —
+   * worse than saying nothing, because it invites them to close the tab
+   * believing they signed off on a video that shipped without them.
+   */
+  | "ALREADY_PUBLISHED"
   | "CHANGES_REQUESTED"
+  /** Denied with no written reason — the reasonless "Deny". */
+  | "DENIED"
   | "CLOSED";
 
 /**

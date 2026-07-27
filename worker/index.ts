@@ -36,6 +36,10 @@ import {
   recoverStuckPublishingTarget,
   recoverStuckPublishingTargetsWithoutProviderId,
 } from "@/lib/posting/publish-recovery";
+// Review-link auto-mint. A PURE lib module (prisma + sibling review-link files
+// only) — the same shape as `lib/drive/slot-fill.ts`, which this worker already
+// imports. The worker imports lib; lib never imports worker.
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 
 /**
  * Batched cross-post (PR2). ON by default: a batch-eligible post (all
@@ -4775,6 +4779,11 @@ async function processDriveWatchFolder(
         label,
       });
 
+      // ATTACH PATH 6 of 7 — Drive poller creates a NEW row already holding the
+      // video (Railway). Past the empty-targets cleanup above, so the row and
+      // its Video are both durable by the time a token is minted for them.
+      await syncReviewLinkForPostSafe(post.id);
+
       // Track for the next file in this batch.
       ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
         isUltra,
@@ -5092,6 +5101,16 @@ async function fillPlannedSlot(args: {
       scheduleTime: scheduledAt,
       label,
     });
+
+    // ATTACH PATH 5 of 7 — Drive slot-fill onto an EXISTING videoless planner
+    // row (Railway). Deliberately placed INSIDE the try, AFTER the dispatch and
+    // immediately before the success return: everything from the atomic claim
+    // to here is compensated by `rollbackDriveSlotFill`, and minting from here
+    // means a fill that fails later has its videoId released before any
+    // subsequent attach re-reads the row. (Even in the worst interleaving the
+    // link is inert: `resolveReviewLink` re-checks `videoId != null` on every
+    // public request, so a token on a rolled-back row resolves to nothing.)
+    await syncReviewLinkForPostSafe(claimed.id);
 
     return {
       postId: claimed.id,

@@ -248,6 +248,7 @@ const h = vi.hoisted(() => {
     prisma,
     recordAlert: vi.fn(async (..._a: unknown[]) => {}),
     createNotification: vi.fn(async (..._a: unknown[]) => {}),
+    syncReviewLinkForPostSafe: vi.fn(async (..._a: unknown[]) => {}),
     postQueueAdd: vi.fn((..._a: unknown[]) => undefined),
     enqueuePostReminder: vi.fn((..._a: unknown[]) => undefined),
     reset() {
@@ -273,6 +274,13 @@ vi.mock("@/lib/alerts/record", () => ({
 }));
 vi.mock("@/lib/notification-service", () => ({
   createNotification: (...a: unknown[]) => h.createNotification(...a),
+}));
+// Auto-mint is exercised on its own against a stateful mock in
+// lib/review-link/__tests__/auto-mint.test.ts. Here we only assert the WIRING:
+// that a Drive attach reaches it, and that a HOLD does not.
+vi.mock("@/lib/review-link/auto-mint", () => ({
+  syncReviewLinkForPostSafe: (...a: unknown[]) =>
+    h.syncReviewLinkForPostSafe(...a),
 }));
 
 import {
@@ -752,5 +760,69 @@ describe("idempotent re-run", () => {
     expect(h.recordAlert).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "WARN", entityId: "vid-dupe" }),
     );
+  });
+});
+
+/**
+ * THE ATTACH PATH MOST LIKELY TO BE MISSED.
+ *
+ * The owner's rule is "either they upload it OR it automatically uploads to the
+ * Drive" — and the Drive half runs on the Railway worker, not Vercel. A hook
+ * wired only into the upload routes would satisfy every hand-test a developer
+ * is likely to run and silently mint nothing for the automated path.
+ */
+describe("review-link auto-mint — the Drive attach is wired", () => {
+  it("mints for the row a READY file attaches to", async () => {
+    seedRow();
+    seedTask("CLAIMED");
+
+    const result = await importUltraReadyFile(baseInput());
+
+    expect(result).toEqual({ outcome: "attached", postId: ROW_ID });
+    expect(h.syncReviewLinkForPostSafe).toHaveBeenCalledTimes(1);
+    expect(h.syncReviewLinkForPostSafe).toHaveBeenCalledWith(ROW_ID);
+  });
+
+  it("mints AFTER the transaction commits, never inside it", async () => {
+    // A mint inside the attach transaction would be silently un-written by the
+    // AttachAbort rollback, leaving a token nobody can account for. The
+    // transaction counter proves ordering: by the time the hook fires, the tx
+    // has already closed.
+    seedRow();
+    seedTask("CLAIMED");
+    let txCountAtMint = -1;
+    h.syncReviewLinkForPostSafe.mockImplementationOnce(async () => {
+      txCountAtMint = h.calls.txCount;
+    });
+
+    await importUltraReadyFile(baseInput());
+
+    expect(txCountAtMint).toBe(1);
+    expect(h.state.posts[0].videoId).toBe("vid-new");
+  });
+
+  it("does NOT mint when the attach is HELD (no video landed on the row)", async () => {
+    // A hold writes nothing, so there is no video to review and must be no
+    // link. This is the same property `publicReviewLinkAllowed` enforces,
+    // asserted at the call site so a future refactor cannot mint optimistically
+    // before knowing the attach succeeded.
+    seedRow({ videoId: "vid-already-there" });
+    seedTask("CLAIMED");
+
+    const result = await importUltraReadyFile(baseInput());
+
+    expect(result.outcome).toBe("held");
+    expect(h.syncReviewLinkForPostSafe).not.toHaveBeenCalled();
+  });
+
+  it("does NOT mint when the CAS rolls the attach back (no-targets abort)", async () => {
+    seedRow();
+    seedTask("CLAIMED");
+
+    const result = await importUltraReadyFile(baseInput({ targetSeeds: [] }));
+
+    expect(result).toEqual({ outcome: "held", reason: "no-targets" });
+    expect(h.state.posts[0].videoId).toBeNull();
+    expect(h.syncReviewLinkForPostSafe).not.toHaveBeenCalled();
   });
 });

@@ -29,6 +29,7 @@ import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
+import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
@@ -664,10 +665,10 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     where: { id, userId: userId! },
     include: {
       video: true,
-      // CREATOR half of the two-party auto-feedback gate
+      // The post owner's account-wide review-link kill switch
       // (lib/review-link/gate.ts), for deriving `reviewLink` below. Stripped
-      // from the response — it is a consent flag, not page data.
-      user: { select: { autoFeedbackEnabled: true } },
+      // from the response — it is an account setting, not page data.
+      user: { select: { reviewLinksDisabled: true } },
       campaign: {
         select: {
           id: true,
@@ -690,10 +691,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           // creator's rejection-feedback card knows whether a brand reviewed it
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
           brandId: true,
-          // autoFeedbackEnabled: the BRAND half of the review-link gate. The
-          // whole `brand` relation is already dropped from the response below,
-          // so this never reaches the client.
-          brand: { select: { orgType: true, autoFeedbackEnabled: true } },
+          brand: { select: { orgType: true } },
         },
       },
       targets: {
@@ -912,16 +910,15 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({
     ...post,
     trendingFormat,
-    // Share view for the anonymous brand-reviewer link. Derived from columns
-    // already loaded on this row — no extra query, and no mint: a token comes
-    // into existence only through an explicit POST to
-    // /api/brand/posts/[id]/review-link, never as a side effect of a GET.
+    // Share view for the brand-reviewer link. Derived from columns already
+    // loaded on this row — no extra query, and no mint: a token comes into
+    // existence on the video-ATTACH event (lib/review-link/auto-mint.ts) or
+    // through an explicit POST to /api/brand/posts/[id]/review-link, never as
+    // a side effect of a GET.
     reviewLink: buildReviewLinkSurface({
       videoId: post.videoId,
-      campaign: post.campaign,
       autoFeedbackOverride: post.autoFeedbackOverride,
-      creatorAutoFeedbackEnabled: post.user?.autoFeedbackEnabled ?? false,
-      brandAutoFeedbackEnabled: post.campaign?.brand?.autoFeedbackEnabled ?? false,
+      ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
       reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -2858,7 +2855,29 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  return NextResponse.json(updated);
+  // ATTACH PATH 2 of 7 — creator uploads a video onto an EXISTING videoless
+  // planner row. This is the owner's "when a creator has a video on the row,
+  // either they upload it..." case, and the only Vercel path that ATTACHES
+  // rather than creates.
+  //
+  // Gated on `videoId !== undefined` (the request actually carried one), not on
+  // the row now having a video: a PATCH that only moves the schedule must not
+  // touch a link the brand already holds. The sync itself is idempotent, so the
+  // gate is an optimisation, not a correctness requirement — but re-running it
+  // on every unrelated PATCH would put a pointless read on the hot planner path.
+  //
+  // Placed AFTER every write path has committed and read the row fresh, so a
+  // retarget/release transaction that rolled back cannot leave us minting for a
+  // video the row no longer has.
+  if (videoId !== undefined) {
+    await syncReviewLinkForPostSafe(id);
+  }
+
+  // Strip the raw link columns from the PATCH response for the same reason the
+  // GET does: the client gets the derived `reviewLink` URL, never the bearer
+  // token itself. Before auto-minting this was theoretical (no row had a
+  // token); now a row that just gained a video has one.
+  return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
 }
 
 export const PATCH = withJsonErrorBoundary("posts/[id] PATCH", patchHandler);

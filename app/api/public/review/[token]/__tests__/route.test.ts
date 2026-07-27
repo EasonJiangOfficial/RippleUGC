@@ -1,5 +1,5 @@
 /**
- * The three ANONYMOUS endpoints end-to-end: GET, approve, feedback.
+ * The four ANONYMOUS endpoints end-to-end: GET, approve, DENY, feedback.
  *
  * Focus is the public contract and its guards:
  *  - a valid token returns exactly the intended fields (exact equality again,
@@ -37,6 +37,7 @@ vi.mock("@/lib/storage", () => ({
 import { GET } from "@/app/api/public/review/[token]/route";
 import { POST as APPROVE } from "@/app/api/public/review/[token]/approve/route";
 import { POST as FEEDBACK } from "@/app/api/public/review/[token]/feedback/route";
+import { POST as DENY } from "@/app/api/public/review/[token]/deny/route";
 import { NextRequest } from "next/server";
 
 const TOKEN = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6";
@@ -52,11 +53,10 @@ function okRow(overrides: Record<string, unknown> = {}) {
     reviewLinkExpiresAt: new Date("2026-08-01T00:00:00.000Z"),
     reviewLinkRevokedAt: null,
     autoFeedbackOverride: null,
-    user: { name: "Ava Chen", autoFeedbackEnabled: true },
+    user: { name: "Ava Chen", reviewLinksDisabled: false },
     campaign: {
       name: "Summer Glow",
       brandId: "brand-1",
-      brand: { autoFeedbackEnabled: true },
     },
     video: { storagePath: "v.webm", thumbnailPath: null },
     ...overrides,
@@ -101,7 +101,7 @@ describe("GET — the public payload", () => {
       state: "OK",
       review: {
         status: "PENDING",
-        availableActions: ["APPROVE", "FEEDBACK"],
+        availableActions: ["APPROVE", "DENY", "FEEDBACK"],
         campaignName: "Summer Glow",
         caption: "A caption",
         creatorName: "Ava Chen",
@@ -181,6 +181,34 @@ describe("rate limiting — the anonymous surface is bounded", () => {
     expect(res.status).toBe(429);
     expect(mocks.resolveReviewLink).not.toHaveBeenCalled();
     expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("429s DENY before touching any state", async () => {
+    mocks.checkRateLimit.mockResolvedValue({
+      allowed: false,
+      remaining: 0,
+      retryAfterSec: 30,
+    });
+
+    const res = await DENY(postReq(), params());
+
+    expect(res.status).toBe(429);
+    expect(mocks.resolveReviewLink).not.toHaveBeenCalled();
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("gives DENY its own bucket so it cannot lock a reviewer out of APPROVE", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: true, status: "DENIED",
+    });
+
+    await DENY(postReq(), params());
+
+    expect(mocks.checkRateLimit).toHaveBeenCalledWith(
+      "review:deny:203.0.113.9",
+      { maxRequests: 10, windowSec: 60 },
+    );
   });
 
   it("429s FEEDBACK before touching any state", async () => {
@@ -299,6 +327,102 @@ describe("APPROVE", () => {
   });
 });
 
+/**
+ * DENY — the owner's second verb. Same outcome as FEEDBACK
+ * (`handleApprovalDecision(REJECTED)`), reached without forcing the reviewer to
+ * compose a paragraph first.
+ */
+describe("DENY", () => {
+  beforeEach(() => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: true, status: "DENIED",
+    });
+  });
+
+  it("denies with NO reason and reports DENIED", async () => {
+    const res = await DENY(postReq(), params());
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true, status: "DENIED", applied: true,
+    });
+    // REJECTED through the SAME shared decision path as every other surface —
+    // never a fork of the rules — with a null reason, and with the post id
+    // resolved from the TOKEN rather than from client input.
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1", "brand-1", "REJECTED", null,
+    );
+  });
+
+  it("accepts an empty body entirely (the page sends none)", async () => {
+    const bodyless = new NextRequest(
+      `http://localhost/api/public/review/${TOKEN}/deny`,
+      { method: "POST" },
+    );
+    const res = await DENY(bodyless, params());
+    expect(res.status).toBe(200);
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1", "brand-1", "REJECTED", null,
+    );
+  });
+
+  it("normalizes a whitespace-only reason to null, not to blank notes", async () => {
+    await DENY(postReq(TOKEN, { reason: "   \n " }), params());
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1", "brand-1", "REJECTED", null,
+    );
+  });
+
+  it("carries an optional reason when one IS sent", async () => {
+    await DENY(postReq(TOKEN, { reason: "off-brief" }), params());
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1", "brand-1", "REJECTED", "off-brief",
+    );
+  });
+
+  it("400s a reason beyond the shared max length — payloads stay bounded", async () => {
+    const res = await DENY(postReq(TOKEN, { reason: "x".repeat(1001) }), params());
+    expect(res.status).toBe(400);
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+
+  it("reports an idempotent replay as success — no double-decision", async () => {
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true, applied: false, status: "DENIED",
+    });
+    const res = await DENY(postReq(), params());
+    expect(res.status).toBe(200);
+    expect((await res.json()).applied).toBe(false);
+  });
+
+  it("passes through a clean 409 for a post no longer awaiting review", async () => {
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: false, status: 409, error: "This video is no longer awaiting review.",
+    });
+    const res = await DENY(postReq(), params());
+    expect(res.status).toBe(409);
+  });
+
+  it.each(["REVOKED", "EXPIRED", "NOT_ENABLED"])(
+    "403s a %s link — the write path enforces every read-path guard",
+    async (state) => {
+      mocks.resolveReviewLink.mockResolvedValue({ kind: "UNAVAILABLE", state });
+      const res = await DENY(postReq(), params());
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ state });
+      expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+    },
+  );
+
+  it("404s an unknown token", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "NOT_FOUND" });
+    const res = await DENY(postReq(), params());
+    expect(res.status).toBe(404);
+    expect(mocks.applyReviewLinkDecision).not.toHaveBeenCalled();
+  });
+});
+
 describe("FEEDBACK", () => {
   beforeEach(() => {
     mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
@@ -379,4 +503,37 @@ describe("the token is never logged", () => {
       spy.mockRestore();
     }
   });
+
+  // ── THE 500 PATH ─────────────────────────────────────────────────────────
+  // The happy/refusal paths above never throw, so they never reach the shared
+  // JSON error boundary. A transient Prisma failure DOES: the boundary logs a
+  // `(params {...})` label built from the dynamic route params, and on these
+  // three routes that param IS the bearer credential. Every write route here
+  // is wrapped, so this is the one code path that could put ~290 steady-state
+  // live approve-capable tokens into runtime logs.
+  it.each([
+    ["approve", APPROVE],
+    ["deny", DENY],
+    ["feedback", FEEDBACK],
+  ])(
+    "keeps the token out of the 500 error log when %s throws mid-handler",
+    async (_name, route) => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.resolveReviewLink.mockRejectedValue(
+        new Error("Prisma: connection reset by peer"),
+      );
+
+      const res = await route(postReq(TOKEN, { feedback: "hi" }), params());
+
+      // The boundary still does its job — a JSON 500, never a bodyless one.
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "Internal server error" });
+      // ...and it does it without writing the credential to the log.
+      expect(errorSpy).toHaveBeenCalled();
+      for (const call of errorSpy.mock.calls) {
+        expect(JSON.stringify(call)).not.toContain(TOKEN);
+      }
+      errorSpy.mockRestore();
+    },
+  );
 });
