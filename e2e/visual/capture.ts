@@ -79,6 +79,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inline-video-player",
     settleMs: 500,
   },
+  { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
 
   // ── The anonymous review page (app/review/[token]/page.tsx) ──────────────
   // The page loads from a stubbed fetch on mount; `networkidle` cannot see a

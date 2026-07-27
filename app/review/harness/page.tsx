@@ -32,6 +32,10 @@ export default function HarnessIndex() {
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
     },
     {
+      href: "/review/harness/lesson-finish-footer",
+      label: "Lesson Finish footer — gate, unlock, and write-failure states",
+    },
+    {
       href: "/review/harness/public-review?state=pending",
       label: "Public review page — awaiting a decision (Approve / Deny)",
     },

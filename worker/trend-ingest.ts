@@ -45,6 +45,17 @@ const STALL_WARN_HOURS =
 const STALL_ERROR_HOURS =
   Number(process.env.TREND_INGEST_STALL_ERROR_HOURS) || 24 * 7;
 
+/**
+ * The platforms the trend corpus is supposed to be fed from.
+ *
+ * Used ONLY by the per-platform arm of the watchdog below. Listing a platform
+ * here does not wire any discovery for it — it decides which platforms are
+ * WATCHED, and the watch itself is conditional on the platform having produced
+ * samples before (see checkPlatformFreshness), so naming one that has never
+ * ingested costs nothing and alerts nobody.
+ */
+const INGEST_PLATFORMS = ["TIKTOK", "INSTAGRAM"] as const;
+
 /** Per-niche video cap — overridable via env to control API spend. */
 function maxVideosPerNiche(): number {
   const v = Number(process.env.TREND_INGEST_MAX_VIDEOS_PER_NICHE);
@@ -70,6 +81,12 @@ function maxVideosPerNiche(): number {
  * NEVER throws and never blocks the fan-out — a watchdog that can break the
  * job it watches is worse than no watchdog.
  *
+ * WHAT IT CANNOT SEE: this reads ONE number for the whole corpus, so the
+ * freshest platform speaks for every platform. Since #1096 restored TikTok, an
+ * Instagram leg producing zero forever is invisible here. {@link
+ * checkPlatformFreshness} covers that, and is called from the fresh branch below
+ * — precisely the state in which a dead platform hides.
+ *
  * Exported so its decision table (no samples / recovered / WARN / ERROR) can
  * be driven directly by tests without standing up a queue.
  */
@@ -93,6 +110,11 @@ export async function checkIngestFreshness(niches: number): Promise<void> {
         source: ALERT_SOURCES.TREND_INGEST,
         code: ALERT_CODES.TREND_INGEST_STALLED,
       });
+      // A FRESH corpus is exactly the state in which one dead platform is
+      // invisible — see checkPlatformFreshness. Only reached here, because an
+      // all-platform stall is already covered by the alert below and does not
+      // need N per-platform duplicates of itself.
+      await checkPlatformFreshness();
       return;
     }
 
@@ -120,6 +142,88 @@ export async function checkIngestFreshness(niches: number): Promise<void> {
       "[trend-ingest] freshness check failed:",
       err instanceof Error ? err.message : String(err),
     );
+  }
+}
+
+/**
+ * PER-PLATFORM silent-zero watchdog — the masking case the corpus-wide probe
+ * above cannot see.
+ *
+ * `checkIngestFreshness` reads ONE number: the newest sample anywhere in
+ * TrendVideoMetric. That made sense when discovery ran on a single platform. It
+ * does not now: any one healthy platform keeps that number fresh, so a second
+ * platform can return zero on every tick, forever, and the pipeline reads green.
+ * Production, 2026-07-26 — TIKTOK last sample 0.7h old (restored by #1096),
+ * INSTAGRAM 1,924 TrendVideo rows and not one metric sample EVER — with the
+ * global watchdog reporting healthy the whole time.
+ *
+ * Two deliberate silences, both to keep this actionable rather than chatty:
+ *
+ *   1. It only runs when the corpus is FRESH overall. An everything-is-dead
+ *      stall is TREND_INGEST_STALLED's job; firing one alert per platform on top
+ *      of it would just be the same incident three times.
+ *   2. A platform with NO samples at all is silent. That is not a regression, it
+ *      is a documented absence — Instagram discovery is unwired, and the reason
+ *      (every IG surface this repo pays for returns zero video posts) is written
+ *      out with its probe evidence at the bottom of
+ *      lib/scrape/hashtag-discovery.ts. An alert nobody can action, once an hour
+ *      forever, trains people to ignore the feed. The moment IG discovery IS
+ *      wired and starts writing samples, this arms itself with no code change —
+ *      and if it then silently drops back to zero, THAT is the regression this
+ *      exists to catch.
+ *
+ * Entity-scoped per platform so each one opens and closes its own incident.
+ * NEVER throws — same contract as its caller.
+ */
+export async function checkPlatformFreshness(): Promise<void> {
+  for (const platform of INGEST_PLATFORMS) {
+    try {
+      const agg = await prisma.trendVideoMetric.aggregate({
+        _max: { capturedAt: true },
+        where: { trendVideo: { platform } },
+      });
+      const lastIngestAt = agg._max.capturedAt;
+      // Never ingested — see silence (2) above.
+      if (!lastIngestAt) continue;
+
+      const ageHours = (Date.now() - lastIngestAt.getTime()) / 3_600_000;
+      if (ageHours < STALL_WARN_HOURS) {
+        await resolveAlert({
+          source: ALERT_SOURCES.TREND_INGEST,
+          code: ALERT_CODES.TREND_INGEST_PLATFORM_STALLED,
+          entityType: "platform",
+          entityId: platform,
+        });
+        continue;
+      }
+
+      await recordAlert({
+        severity: ageHours >= STALL_ERROR_HOURS ? "ERROR" : "WARN",
+        source: ALERT_SOURCES.TREND_INGEST,
+        code: ALERT_CODES.TREND_INGEST_PLATFORM_STALLED,
+        entityType: "platform",
+        entityId: platform,
+        message:
+          `${platform} trend ingestion has written no rows for ${Math.floor(ageHours)}h ` +
+          `(last sample ${lastIngestAt.toISOString()}, threshold ${STALL_WARN_HOURS}h) ` +
+          `while the corpus as a whole is fresh — so the pipeline-wide watchdog is ` +
+          `green and this leg is dead. Check that platform's discovery leg in ` +
+          `lib/scrape/hashtag-discovery.ts.`,
+        context: {
+          platform,
+          lastIngestAt: lastIngestAt.toISOString(),
+          ageHours: Math.floor(ageHours),
+          thresholdHours: STALL_WARN_HOURS,
+        },
+      });
+    } catch (err) {
+      // One platform's probe failing must not skip the others, and must never
+      // reach the fan-out.
+      console.error(
+        `[trend-ingest] per-platform freshness check failed for ${platform}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
   }
 }
 
