@@ -86,6 +86,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/admin/inspiration/backfill-mediaurls/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/inspiration/bulk-enrich-creators/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/inspiration/discover-formats/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/admin/inspiration/popular-review/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> lists PublicCreator corpus rows, never any user's own data
   "app/api/admin/inspiration/popular/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/inspiration/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/inspiration/seed-trend-from-creators/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

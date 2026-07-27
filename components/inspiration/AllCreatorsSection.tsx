@@ -7,6 +7,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Star,
   Trash2,
   Users,
 } from "lucide-react";
@@ -25,9 +26,11 @@ import {
   type CreatorHubGroup,
   type CreatorHubRow,
   type CreatorSortKey,
+  canPromoteCreator,
   canRefreshCreator,
   creatorGroup,
   creatorTags,
+  promotionEmptyCardWarning,
   refreshableIds,
   sortCreators,
 } from "@/lib/inspiration/creator-hub";
@@ -176,6 +179,68 @@ export function AllCreatorsSection() {
     setBatchBusy(false);
   }, [refreshCreators, sorted]);
 
+  /**
+   * Promote one creator to Popular, straight from this list.
+   *
+   * Owner ask 2026-07-26: "for all creators section in admin add but in the
+   * row of each creator to promote them to popular creator manually if I
+   * want". Routes to the SAME override endpoint the Popular Creators tab and
+   * the review queue use, so the promotion writes the durable
+   * `promotedByAdmin` column and survives the daily reconcile — a promotion
+   * that only flipped `isPopular` would be undone within 24 hours.
+   *
+   * Guarded against dead cards: a creator on a platform with no scraper AND
+   * zero videos can never fill a Creator Card, so the click is confirmed with
+   * the specific reason rather than silently accepted.
+   */
+  const handlePromote = useCallback(async (creator: CreatorHubRow) => {
+    const warning = promotionEmptyCardWarning(creator);
+    if (
+      warning &&
+      !confirm(
+        `Promote @${creator.username} anyway?\n\n${warning}\n\nYou can demote them again at any time from Popular Creators.`,
+      )
+    ) {
+      return;
+    }
+    setBusyId(creator.id);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/inspiration/popular", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorId: creator.id, override: "PROMOTE" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? "Promote failed");
+      // Mirror the SERVER's answer: promoting a disconnected connected-account
+      // row keeps the stamp but does not put it on the page, and only the
+      // server knows that.
+      const promoted = Boolean(data?.creator?.isPopular);
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === creator.id
+            ? {
+                ...r,
+                isPopular: promoted,
+                promotedByAdmin: true,
+                excludedByAdmin: false,
+              }
+            : r,
+        ),
+      );
+      setNotice(
+        promoted
+          ? `@${creator.username} is now a Popular Creator.`
+          : `@${creator.username} is marked popular, but its connected account is disconnected, so it stays off the page until it reconnects.`,
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Promote failed");
+    } finally {
+      setBusyId(null);
+    }
+  }, []);
+
   const handleDelete = useCallback(
     async (creator: CreatorHubRow) => {
       if (
@@ -319,6 +384,7 @@ export function AllCreatorsSection() {
               rows={groups.connected}
               busyId={busyId}
               onRefresh={handleRefreshOne}
+              onPromote={handlePromote}
               onDelete={handleDelete}
             />
             <CreatorGroup
@@ -326,6 +392,7 @@ export function AllCreatorsSection() {
               rows={groups.external}
               busyId={busyId}
               onRefresh={handleRefreshOne}
+              onPromote={handlePromote}
               onDelete={handleDelete}
             />
           </div>
@@ -340,6 +407,7 @@ interface CreatorGroupProps {
   rows: CreatorHubRow[];
   busyId: string | null;
   onRefresh: (creatorId: string) => void;
+  onPromote: (creator: CreatorHubRow) => void;
   onDelete: (creator: CreatorHubRow) => void;
 }
 
@@ -349,6 +417,7 @@ function CreatorGroup({
   rows,
   busyId,
   onRefresh,
+  onPromote,
   onDelete,
 }: CreatorGroupProps) {
   const [page, setPage] = useState(1);
@@ -392,6 +461,7 @@ function CreatorGroup({
                 creator={creator}
                 busy={busyId === creator.id}
                 onRefresh={onRefresh}
+                onPromote={onPromote}
                 onDelete={onDelete}
               />
             ))}
@@ -432,12 +502,24 @@ interface CreatorRowProps {
   creator: CreatorHubRow;
   busy: boolean;
   onRefresh: (creatorId: string) => void;
+  onPromote: (creator: CreatorHubRow) => void;
   onDelete: (creator: CreatorHubRow) => void;
 }
 
-function CreatorRow({ creator, busy, onRefresh, onDelete }: CreatorRowProps) {
+function CreatorRow({
+  creator,
+  busy,
+  onRefresh,
+  onPromote,
+  onDelete,
+}: CreatorRowProps) {
   const tags = creatorTags(creator);
   const refreshable = canRefreshCreator(creator);
+  const promotable = canPromoteCreator(creator);
+  // Non-null only when promoting this creator would create a permanently
+  // empty Creator Card — surfaced on the button itself (amber) as well as in
+  // the confirm, so the owner sees the risk BEFORE clicking, not after.
+  const emptyCardWarning = promotionEmptyCardWarning(creator);
 
   return (
     <div className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
@@ -482,6 +564,36 @@ function CreatorRow({ creator, busy, onRefresh, onDelete }: CreatorRowProps) {
             : "never scraped"}
         </span>
       </div>
+
+      {/* Promote — the owner's per-row control. A LABELLED button, not another
+          bare icon: the two icon buttons beside it are destructive-adjacent
+          (refresh, delete) and a third silhouette would be unreadable. Hidden
+          entirely once the creator is popular (see canPromoteCreator) so the
+          list doesn't fill with inert controls. */}
+      {promotable && (
+        <button
+          type="button"
+          onClick={() => onPromote(creator)}
+          disabled={busy}
+          className={`shrink-0 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+            emptyCardWarning
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+          }`}
+          title={
+            emptyCardWarning
+              ? `${emptyCardWarning} You'll be asked to confirm.`
+              : `Show @${creator.username} on the Inspiration page's Popular Creators section.`
+          }
+        >
+          {busy ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Star className="h-3 w-3" />
+          )}
+          Promote
+        </button>
+      )}
 
       <button
         type="button"
