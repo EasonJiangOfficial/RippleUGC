@@ -38,6 +38,7 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { warmMirrorPastedReference } from "@/lib/inspiration/warm-mirror";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -248,8 +249,32 @@ export async function resolvePublicCreatorVideoFromUrl(
       likeCount: metadata.likeCount,
       commentCount: metadata.commentCount,
     },
-    select: { id: true },
+    select: {
+      id: true,
+      postUrl: true,
+      mediaUrl: true,
+      mirroredVideoKey: true,
+      videoMirrorAttemptedAt: true,
+      videoMirrorWarmAttemptedAt: true,
+    },
   });
+
+  // Start the mirror at PASTE time rather than at PLAY time. This is the
+  // highest-intent surface in the product — someone pasting a reference link
+  // is usually watching it within seconds — so it buys most or all of the
+  // ~10 s first-play resolve as head start.
+  //
+  // Deliberately on the LIVE queue at the INTERACTIVE tier, NOT the warm one:
+  // pacing a video a user is actively waiting for behind the warm limiter, and
+  // billing it to a tier that cuts off at 45% of the day, would be exactly
+  // backwards. See warmMirrorPastedReference's doc.
+  //
+  // Never throws (enqueueVideoMirror races a 1s timeout and swallows errors),
+  // and nothing below depends on it.
+  await warmMirrorPastedReference(
+    { ...video, platform: prismaPlatform },
+    "PUBLIC_CREATOR_VIDEO",
+  );
 
   return {
     type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
