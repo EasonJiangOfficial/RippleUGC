@@ -152,6 +152,11 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     // video-mirror.ts — lazy play-triggered S3 mirror, gated on `scrape`
     // because it is a platform-CDN byte fetch (same class of outbound work).
     "inspiration-video-mirror",
+    // …and its speculative sibling pool, registered by the SAME module. Two
+    // queues rather than one priority level because priority orders the fetch
+    // but cannot evict a job already holding a slot — a live play must never
+    // wait on warm work draining. See lib/queue.ts#VIDEO_MIRROR_WARM_QUEUE_NAME.
+    "inspiration-video-mirror-warm",
     // single-worker side-effect modules
     "trend-ingest",
     "trend-enrich",
@@ -170,8 +175,10 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   const flatRoleQueues = EVERY_ROLE.flatMap((r) => ROLE_QUEUES[r]);
   const owned = [...flatRoleQueues, ...SEPARATE_ENTRYPOINT_QUEUES];
 
-  it("index.ts registers exactly 20 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(20);
+  // 20 → 21: worker/video-mirror.ts now registers a SECOND Worker for the
+  // speculative warm-at-ingest pool (`inspiration-video-mirror-warm`).
+  it("index.ts registers exactly 21 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(21);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

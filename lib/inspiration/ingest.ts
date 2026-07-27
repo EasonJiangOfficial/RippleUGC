@@ -76,6 +76,7 @@ import {
 } from "@/lib/inspiration/trending-creator-filter";
 import { fastFields } from "@/lib/inspiration/fast-fields";
 import { nudgeTrendEnrich } from "@/lib/inspiration/auto-enrich-trend";
+import { warmMirrorTrendingHead } from "@/lib/inspiration/warm-mirror";
 
 /** Per-niche, per-refresh cap on how many videos we ingest — controls cost. */
 export const DEFAULT_MAX_VIDEOS_PER_NICHE = 40;
@@ -331,6 +332,43 @@ export async function ingestNiche(
   // identical no-op enqueues. Never throws — a Redis outage just means the
   // tick handles it on schedule.
   await nudgeTrendEnrich({ nicheId, createdCount: result.created });
+
+  // ─── Warm-at-ingest: mirror the visible head of the trending feed ────────
+  // 100% of the TikTok plays ever observed in production came from this
+  // corpus, so this is the hook that matters. It runs on EVERY call, including
+  // ones that created nothing, because the selector's question is "what is in
+  // the visible head right now" — a row ingested three ticks ago that has
+  // since accelerated into the top 60 is worth exactly as much as a new one,
+  // and re-running is free (three de-dup layers, see lib/inspiration/warm-mirror.ts).
+  //
+  // Bounded by SELECTION, not by scrape volume: top-60-by-trendScore inside the
+  // feed's own 14-day window costs ~190 metered calls/day no matter how many
+  // rows the scraper produced. Warming everything created instead would cost
+  // ~1,455 calls/day (30% of the bulk ceiling) and would grow with ingestion.
+  //
+  // KNOWN AND ACCEPTED REDUNDANCY: worker/trend-ingest.ts fans out one job per
+  // niche (15 today), so this global head pass runs ~15x per hourly tick. Every
+  // pass after the first is a no-op in the only sense that costs money — the
+  // deterministic, cooldown-bucketed jobId means the repeated enqueues collapse
+  // onto the same ≤60 jobs, so metered RapidAPI spend is unchanged. What the
+  // repeats do cost is ~15 extra indexed `findMany(take: 300)` queries and
+  // ~900 pipelined Redis `add`s per hour, which is genuinely negligible at this
+  // scale. It buys real robustness in exchange: the pass is self-healing across
+  // niches, so a row that failed to enqueue on one niche's job (Redis blip,
+  // 1s enqueue timeout) is simply picked up by the next, with no retry
+  // bookkeeping anywhere. Hoisting this to the fan-out branch would remove the
+  // redundancy and the self-healing together, and would move the hook away from
+  // the call site the concurrent auto-enrichment work also hooks.
+  //
+  // Never throws (the callee swallows its own errors and returns an empty
+  // summary) — ingestion must not fail because a Redis add did.
+  const warmed = await warmMirrorTrendingHead();
+  if (warmed.enqueued > 0) {
+    console.log(
+      `[Ingest] ${niche.slug}: warmed ${warmed.enqueued} trending-head mirror(s) ` +
+        `(~${warmed.projectedTikTokCalls} projected tiktok-api23 calls)`,
+    );
+  }
 
   return result;
 }

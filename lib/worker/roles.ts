@@ -130,13 +130,18 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
   warmup: [],
   // drive-watch worker (index.ts :3411) + scrape.ts (scrape-creator,
   // transcribe-video) loaded via the role-gated `require("./scrape")`, plus
-  // video-mirror.ts (inspiration-video-mirror) — a platform-CDN byte fetch,
-  // the same class of outbound work as scrape, so it shares the role.
+  // video-mirror.ts — a platform-CDN byte fetch, the same class of outbound
+  // work as scrape, so it shares the role. That module registers TWO workers:
+  // the live play-triggered pool (`inspiration-video-mirror`) and the
+  // speculative warm-at-ingest pool (`inspiration-video-mirror-warm`). They
+  // are separate queues precisely so a backfill can never occupy a slot a real
+  // user's play needs — see lib/queue.ts#VIDEO_MIRROR_WARM_QUEUE_NAME.
   scrape: [
     "drive-watch",
     "scrape-creator",
     "transcribe-video",
     "inspiration-video-mirror",
+    "inspiration-video-mirror-warm",
   ],
   // Eight side-effect modules required under the enrich role.
   enrich: [
