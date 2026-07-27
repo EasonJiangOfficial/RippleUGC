@@ -224,19 +224,31 @@ describe("ping cadence — the anchor ping", () => {
 });
 
 describe("a normal student reaches Finish", () => {
-  it("shows the gate, then reveals Finish when the server says canFinish", async () => {
+  it("shows the gate with a disabled Finish button, then enables it when the server says canFinish", async () => {
     const h = mount(lesson({ durationSec: 120 }), (pos) => pos >= 118);
     const video = await findEl<HTMLVideoElement>("video");
 
     expect(await screen.findByText(GATE_COPY)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+    // ALWAYS rendered (owner 2026-07-26) — grayed out via aria-disabled, never
+    // simply absent.
+    expect(screen.getByRole("button", { name: /finish/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     playTo(video, 2);
     await waitFor(() => expect(h.pings).toEqual([2]));
-    expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /finish/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     endAt(video, 120);
-    const btn = await screen.findByRole("button", { name: /finish/i });
+    const btn = await waitFor(() => {
+      const b = screen.getByRole("button", { name: /finish/i });
+      expect(b).not.toHaveAttribute("aria-disabled");
+      return b;
+    });
     expect((btn as HTMLButtonElement).disabled).toBe(false);
     expect(h.pings).toEqual([2, 120]);
   });
@@ -248,9 +260,19 @@ describe("a normal student reaches Finish", () => {
     const video = await findEl<HTMLVideoElement>("video");
 
     await screen.findByText(GATE_COPY);
+    // Present but disabled before any ping has landed.
+    expect(screen.getByRole("button", { name: /finish/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+
     playTo(video, 3);
 
-    expect(await screen.findByRole("button", { name: /finish/i })).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /finish/i })).not.toHaveAttribute(
+        "aria-disabled",
+      ),
+    );
   });
 });
 
