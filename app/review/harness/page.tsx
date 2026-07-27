@@ -45,7 +45,8 @@ export default function HarnessIndex() {
     },
     {
       href: "/review/harness/lesson-finish-footer",
-      label: "Lesson Finish footer — gate, unlock, and write-failure states",
+      label:
+        "Lesson Finish — beside the title, disabled+tooltip, gate, unlock, and write-failure states",
     },
     {
       href: "/review/harness/public-review?state=pending",

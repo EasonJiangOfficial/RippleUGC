@@ -97,6 +97,23 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
+  {
+    // PROVES the disabled Finish button's tooltip actually renders on hover —
+    // asserting it exists in the DOM (opacity-0 by default) is not evidence;
+    // this drives a real hover on the real button and screenshots the result.
+    // Desktop only: there is no hover on a touch viewport, which is exactly
+    // why LessonFinishStatus carries the same reason as always-visible text.
+    slug: "lesson-finish-footer-hover",
+    path: "/review/harness/lesson-finish-footer",
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page
+        .getByTestId("lesson-finish-locked")
+        .getByRole("button", { name: /finish/i })
+        .hover();
+      await page.waitForTimeout(200);
+    },
+  },
 
   // ── The anonymous review page (app/review/[token]/page.tsx) ──────────────
   // The page loads from a stubbed fetch on mount; `networkidle` cannot see a
