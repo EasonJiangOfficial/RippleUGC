@@ -69,6 +69,17 @@
  * therefore reaches a real dead end (poster + no infinite spinner) instead of
  * polling forever.
  *
+ * ...WITH ONE ESCAPE HATCH: `retry=1`. A dead end that lasts 24h is honest
+ * only if the failure really was permanent, and measurement says it usually is
+ * not — the dominant cause is a TRANSIENT tiktok-api23 204 (2026-07-26: 5 of 6
+ * posts whose resolve failed resolved fine within the next minute). So an
+ * explicit human "Retry" (InlineVideoPlayer's button) overrides the cooldown
+ * once per force-bucket, enqueuing a fresh mirror under a separate jobId
+ * namespace (`lib/queue.ts#videoMirrorJobId`'s `force` option — the
+ * cooldown-bucketed id would otherwise be a silent no-op) and answering
+ * `preparing` again. Bounded by its own 10/min rate-limit bucket so it can
+ * never become a RapidAPI budget hole.
+ *
  * PROBE MODE (`?probe=1`) — added for the inline `<video>` player
  * (components/inspiration/InlineVideoPlayer.tsx), which now needs to poll
  * "is it ready yet" for a `preparing` TikTok row without repeatedly demanding
@@ -207,6 +218,26 @@ async function persistMediaUrl(source: VideoSource, id: string, mediaUrl: string
 interface ProbeBody {
   readonly state: PlaybackResolution["status"];
   readonly reason: string;
+  /**
+   * The resolved playable URL — present ONLY when `state === "playable"`.
+   *
+   * Added 2026-07-26 to delete a whole round trip from every play. The probe
+   * had already resolved a real playable URL (a presigned S3 GET, or a live CDN
+   * link) and then threw it away; the client reacted by pointing
+   * `<video src>` at THIS SAME ROUTE minus `probe=1`, which re-ran
+   * requireSession + a second rate-limit EVAL + a second Prisma findUnique + a
+   * fresh presign purely to 302 to a URL the previous request already held.
+   *
+   * This is NOT a new disclosure: the 302 hands that exact URL to that exact
+   * browser one request later, so the client's capability is unchanged — only
+   * the number of hops is. It also fixes SCRUBBING: the redirect is
+   * `private, no-store`, so the browser could not cache it and re-entered this
+   * route (session + rate limit + DB read + presign) on every media Range
+   * request during a seek, which is what made the 60/min play bucket reachable
+   * at all. Pointing `<video>` straight at the origin sends Range where it
+   * belongs.
+   */
+  readonly url?: string;
 }
 
 export async function GET(req: NextRequest, { params }: Params) {
@@ -219,8 +250,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   // both paths run the identical `resolvePlayableVideoUrl`, so probing cannot
   // trigger a paid Instagram RapidAPI re-scrape any more often than clicking
   // play directly would. What differs is call VOLUME, not call cost — the
-  // inline player (InlineVideoPlayer.tsx) polls `?probe=1` every 3s up to 20
-  // times while a TikTok row is `preparing`, which a 60/min budget shared with
+  // inline player (InlineVideoPlayer.tsx) polls `?probe=1` on a ramp (600ms
+  // rising to 3s, 23 polls across ~58s — see its POLL_SCHEDULE_MS) while a
+  // TikTok row is `preparing`, which a 60/min budget shared with
   // the redirect path would exhaust well before the mirror finishes. That
   // polling loop only continues while the state stays `preparing`, and
   // `preparing` is TikTok-only and NEVER hits RapidAPI (no Instagram row can
@@ -279,7 +311,11 @@ export async function GET(req: NextRequest, { params }: Params) {
 
     if (probe) {
       return NextResponse.json(
-        { state: "playable", reason: resolution.origin } satisfies ProbeBody,
+        {
+          state: "playable",
+          reason: resolution.origin,
+          url: resolution.url,
+        } satisfies ProbeBody,
       );
     }
     return NextResponse.redirect(resolution.url, {
@@ -327,6 +363,46 @@ export async function GET(req: NextRequest, { params }: Params) {
             { error: "Playback temporarily unavailable", reason: body.reason },
             { status: 503 },
           );
+    }
+
+    // `retry=1` — the user pressed Retry on a `tiktok-mirror-failed` panel.
+    //
+    // Without this the button was a LIE. `shouldEnqueueVideoMirror` stays false
+    // for the whole 24h `MIRROR_FAILURE_COOLDOWN_MS`, so Retry re-probed, got
+    // the same `unavailable` / `tiktok-mirror-failed` answer, and rendered the
+    // identical panel — for a full day, on a failure whose dominant cause is a
+    // TRANSIENT tiktok-api23 204 (measured 2026-07-26: 5 of 6 posts that failed
+    // a resolve resolved successfully within the next minute). An explicit
+    // human "try this again" is exactly the signal the cooldown cannot see, so
+    // it overrides it.
+    //
+    // Bounded three ways so it can never become a budget hole: it costs its own
+    // narrow rate-limit bucket (below), repeated clicks inside
+    // VIDEO_MIRROR_FORCE_BUCKET_MS collapse onto one deterministic jobId, and
+    // the resolve itself still runs under `ensureTikTokApi23Budget`.
+    const forceRetry = req.nextUrl.searchParams.get("retry") === "1";
+    if (forceRetry && !shouldEnqueueVideoMirror(row)) {
+      const forceRl = await checkRateLimit(`inspiration-video-mirror-force:${userId}`, {
+        maxRequests: 10,
+        windowSec: 60,
+      });
+      if (forceRl.allowed) {
+        await enqueueVideoMirror(
+          {
+            videoId: row.id,
+            source,
+            pageUrl: row.postUrl,
+            strategy: "yt-dlp",
+          },
+          { force: true },
+        );
+        const body = { state: "preparing", reason: "tiktok-mirror-pending" } as const;
+        return probe
+          ? NextResponse.json(body satisfies ProbeBody)
+          : NextResponse.json(body, { status: 202 });
+      }
+      // Over the force budget: fall through to the honest terminal answer
+      // below rather than inventing a `preparing` state nothing is working on.
     }
 
     if (shouldEnqueueVideoMirror(row)) {
