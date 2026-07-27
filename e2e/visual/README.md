@@ -58,7 +58,8 @@ production credentials.
 ## Running it
 
 ```bash
-npx tsx e2e/visual/capture.ts
+npx tsx e2e/visual/capture.ts             # every surface
+npx tsx e2e/visual/capture.ts alert-groups  # just one (or several) by slug
 ```
 
 This starts its own `next dev` on port 4173 (won't collide with a dev server
@@ -70,7 +71,8 @@ images) for every `(surface, viewport, theme)` combination:
 
 - Surfaces: `popular-creator-panel`, `pay-flat-rate`, `inspiration-picker-tabs`
   (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case),
-  `inline-video-player` (preparing / failed / unsupported shells).
+  `inline-video-player` (preparing / failed / unsupported shells),
+  `alert-groups` (grouped admin alert feed: collapsed, drilled-in, empty).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).

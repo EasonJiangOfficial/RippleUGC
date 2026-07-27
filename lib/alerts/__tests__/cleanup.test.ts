@@ -18,6 +18,9 @@ const { prismaMock } = vi.hoisted(() => ({
       deleteMany: vi.fn(),
       count: vi.fn(),
       findMany: vi.fn(),
+      // runAlertCleanup now runs the staleness auto-resolve sweep first
+      // (lib/alerts/auto-resolve.ts), which issues updateMany calls.
+      updateMany: vi.fn(),
     },
   },
 }));
@@ -60,6 +63,7 @@ describe("runAlertCleanup", () => {
     prismaMock.systemAlert.deleteMany.mockResolvedValue({ count: 0 });
     prismaMock.systemAlert.count.mockResolvedValue(0);
     prismaMock.systemAlert.findMany.mockResolvedValue([]);
+    prismaMock.systemAlert.updateMany.mockResolvedValue({ count: 0 });
   });
 
   it("runs four per-severity TTL prune deleteMany calls (INFO, WARN, ERROR, CRITICAL)", async () => {
