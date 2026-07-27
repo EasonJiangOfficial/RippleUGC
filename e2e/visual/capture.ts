@@ -168,6 +168,44 @@ const SURFACES: Surface[] = [
     },
   },
 
+  // ── The review link on the planner's Ripple rows (owner ruling 2026-07-26) ─
+  // The real PostPlannerTable behind a stubbed fetch. It renders from a mount
+  // effect and animates its phase sections in, so it needs a settle.
+  {
+    slug: "planner-review-link",
+    path: "/review/harness/planner-review-link",
+    settleMs: 700,
+  },
+  {
+    // THE HOVER-REVEALED COPY BUTTON, ON A REAL ROW. Desktop only: below 640px
+    // (and on any coarse pointer) it is permanently visible by design, which is
+    // what `planner-review-link--mobile-*` above is the evidence for.
+    //
+    // The row is hovered, NOT the affordance — the reveal is bound to the row's
+    // `group`, and hovering the chip itself would prove the wrong thing.
+    slug: "planner-review-link-hover",
+    path: "/review/harness/planner-review-link",
+    viewports: ["desktop"],
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByTestId("planner-row").first().hover();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    // The "Copied" confirmation, driven by a real click on the real button.
+    slug: "planner-review-link-copied",
+    path: "/review/harness/planner-review-link",
+    viewports: ["desktop"],
+    settleMs: 700,
+    action: async (page) => {
+      const row = page.getByTestId("planner-row").first();
+      await row.hover();
+      await row.getByTestId("review-link-copy").click();
+      await page.waitForTimeout(250);
+    },
+  },
+
   // Admin creator-curation (owner ruling 2026-07-26). These render the REAL
   // AdminInspirationTab with a stubbed `fetch`, and the harness clicks into a
   // sub-view from an effect after mount — so `networkidle` is not enough on

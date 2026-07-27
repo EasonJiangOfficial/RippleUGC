@@ -14,12 +14,18 @@
  *    Creator has a video attached to the row"
  *
  * Links are now minted automatically the moment a video is attached — see
- * `lib/review-link/auto-mint.ts`, which is the primary caller. The blast radius
- * is bounded not by laziness any more but by three other things: minting fires
- * on ATTACH EVENTS so nothing is backfilled (the 2,125 rows that already have a
- * video get no token), the token stays a 128-bit CSPRNG value scoped to exactly
- * one post, and the 7-day expiry now starts at the attach rather than at a
- * share.
+ * `lib/review-link/auto-mint.ts`, which is the primary caller — AND for the
+ * rows that already had a video when that shipped, via
+ * `lib/review-link/backfill.ts`. The ruling is about rows, not about attach
+ * events: a creator whose video landed last week gets a link too, which is the
+ * ~2,125 live URLs the owner was shown and accepted.
+ *
+ * So laziness bounds nothing here any more, and neither does "attach events
+ * only". What bounds the blast radius is what it always should have been: the
+ * token is a 128-bit CSPRNG value scoped to exactly one post, the 7-day expiry
+ * starts at the mint rather than at a share, revocation is checked before
+ * expiry, and two kill switches are re-evaluated on EVERY public request so a
+ * minted token can be killed in bulk without hunting it down.
  *
  * The functions below are unchanged in contract and remain the ONLY writers of
  * `reviewPublicId` besides the CAS in `auto-mint.ts`. `mintReviewLink` is still

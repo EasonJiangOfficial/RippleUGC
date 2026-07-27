@@ -3,11 +3,12 @@
 /**
  * ReviewLinkShare — the ONE place the brand-reviewer share link is rendered.
  *
- * Mounted by both `PostCard` (compact, `variant="card"`) and `PlannerSlideout`
- * (`variant="detail"`). Deliberately a single shared component rather than one
- * copy per surface: this affordance decides whether a bearer credential is put
- * on screen and whether a dead URL is copyable, and two divergent copies of
- * that decision is exactly how one of them ends up wrong.
+ * Mounted by `PostCard` (compact, `variant="card"`), `PlannerSlideout`
+ * (`variant="detail"`) and every planner row (`variant="row"`). Deliberately a
+ * single shared component rather than one copy per surface: this affordance
+ * decides whether a bearer credential is put on screen and whether a dead URL
+ * is copyable, and two divergent copies of that decision is exactly how one of
+ * them ends up wrong.
  *
  * PURELY PRESENTATIONAL. It performs no fetch, holds no post id, and cannot
  * mint. Everything it renders comes from `link`, which the server derived in
@@ -120,11 +121,60 @@ function expiryLabel(expiresAt: string, now: number): string {
 export interface ReviewLinkShareProps {
   /** Server-derived view. `null` = post ineligible; render nothing. */
   link: ReviewLinkSurface | null;
-  /** `card` = one dense row inside a post card; `detail` = slide-out panel. */
-  variant?: "card" | "detail";
+  /**
+   * `card`   = one dense row inside a post card;
+   * `detail` = slide-out panel (the full field + expiry copy);
+   * `row`    = a planner table row — see the ROW VARIANT note below.
+   */
+  variant?: "card" | "detail" | "row";
   className?: string;
 }
 
+/**
+ * ── ROW VARIANT — the owner's "on all Ripple rows, with a hover copy button" ──
+ *
+ * A planner row is a 6-column grid at `text-xs` with a 44px thumbnail; there is
+ * no room for a 60-character URL, so the row renders a LABEL ("Review link")
+ * that is itself the anchor, plus an icon-only copy button. It sits in the same
+ * marker stack as "Filled from Drive" and the script-drop chip, which is where
+ * a creator already looks for per-row provenance.
+ *
+ * IT IS ALSO THE CREATOR-VISIBLE INDICATOR, and that is why the LABEL is never
+ * hover-gated. Dropping the two-party consent gate (see `lib/review-link/gate.ts`)
+ * took away the creator's veto over a public URL pointing at a video on their
+ * own connected account. The compensating control is that they can always SEE
+ * the link exists on their own row without hovering, clicking, or opening
+ * anything. Only the COPY button is revealed on hover — hiding the fact of the
+ * link would defeat the point.
+ *
+ * The reveal binds to the ROW's `group`, not to this component's own box: the
+ * owner asked for the button to appear when you hover the row, and a reveal
+ * scoped to a 90px chip would make the user hunt for the thing that reveals the
+ * thing. `group-focus-within` + `focus-visible` keep it reachable by keyboard,
+ * and `useHoverRevealCapable` keeps it permanently visible on touch.
+ *
+ * STATES: `NONE` renders nothing here (a row is not the place to explain why a
+ * pre-auto-mint attach has no token — the slide-out's `detail` variant does
+ * that). `EXPIRED` / `REVOKED` render a muted marker with NO url, so a dead
+ * link is legible but never copyable.
+ */
+
+/**
+ * `flex w-fit`, deliberately NOT `inline-flex`.
+ *
+ * The row's marker stack ("Filled from Drive", the script-drop chip, the
+ * format-context chip) is a column of `inline-flex` spans with no separator
+ * between them — JSX strips the newline whitespace, so any two that fit on one
+ * line render EDGE TO EDGE with no gap. Adding a fourth marker made that
+ * collision reachable in the ordinary case (a Drive-filled row with a link
+ * read "Filled from DriveReview link"), which the first screenshot caught.
+ *
+ * A block-level flex box always starts its own line, so the marker cannot
+ * collide with whatever precedes it no matter which combination a row has.
+ * `w-fit` keeps the box the width of its contents rather than the whole cell,
+ * so the button's hover/focus target stays over the control itself.
+ */
+const ROW_SHELL = "flex w-fit max-w-full items-center gap-1";
 export function ReviewLinkShare({
   link,
   variant = "card",
@@ -186,6 +236,104 @@ export function ReviewLinkShare({
   // Ineligible → the affordance does not exist for this post.
   if (!link) return null;
 
+  if (variant === "row") {
+    // A planner row is a click target (opens the slide-out) AND carries
+    // dnd-kit's drag listeners on its container. Every interactive element in
+    // here therefore stops both the click and an Enter/Space keydown from
+    // reaching it — the same guard the row's delete button already uses.
+    const stopKeys = (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+    };
+
+    if (link.state === "NONE") return null;
+
+    if (link.state === "EXPIRED" || link.state === "REVOKED") {
+      const revoked = link.state === "REVOKED";
+      return (
+        <span
+          data-testid="review-link-share"
+          data-review-link-state={link.state}
+          className={`${ROW_SHELL} text-[10px] text-themed-dim ${className ?? ""}`}
+        >
+          {revoked ? (
+            <Ban className="w-3 h-3 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+          )}
+          <span className="whitespace-nowrap">
+            {revoked ? "Review link revoked" : "Review link expired"}
+          </span>
+        </span>
+      );
+    }
+
+    return (
+      <span
+        data-testid="review-link-share"
+        data-review-link-state="ACTIVE"
+        className={`${ROW_SHELL} ${className ?? ""}`}
+      >
+        {/* ALWAYS VISIBLE — this is the creator's indicator that a live public
+            URL exists for their video, not a hover-revealed extra. */}
+        <a
+          ref={urlRef as React.RefObject<HTMLAnchorElement>}
+          href={url ?? undefined}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={stopKeys}
+          data-testid="review-link-url"
+          className="inline-flex items-center gap-1 rounded text-[10px] font-medium text-blue-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+        >
+          <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span className="whitespace-nowrap">Review link</span>
+        </a>
+        <button
+          type="button"
+          onClick={handleCopy}
+          onKeyDown={stopKeys}
+          aria-label="Copy brand review link"
+          data-testid="review-link-copy"
+          // `p-1` + a 14px glyph, matching the row's delete button — the icon is
+          // 10px-scale like everything else in the marker stack, but the HIT
+          // AREA must not be, especially on touch where this button is
+          // permanently visible and there is no hover to aim with.
+          //
+          // Never removed from the DOM and never `pointer-events: none`, so it
+          // keeps its place in the tab order whichever branch applies.
+          className={`inline-flex shrink-0 items-center gap-1 rounded p-1 text-[10px] font-medium text-themed-dim transition-opacity duration-150 hover:bg-black/5 hover:text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:bg-white/10 ${
+            hoverReveal
+              ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+              : ""
+          }`}
+        >
+          {copied ? (
+            <>
+              <Check
+                className="w-3.5 h-3.5 text-emerald-500"
+                aria-hidden="true"
+              />
+              <span className="whitespace-nowrap">Copied</span>
+            </>
+          ) : failed ? (
+            <>
+              <AlertTriangle
+                className="w-3.5 h-3.5 text-amber-500"
+                aria-hidden="true"
+              />
+              <span className="whitespace-nowrap">Press ⌘C</span>
+            </>
+          ) : (
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+        </button>
+        <span className="sr-only" role="status" aria-live="polite">
+          {copied ? "Review link copied" : failed ? "Copy failed" : ""}
+        </span>
+      </span>
+    );
+  }
+
   const compact = variant === "card";
   const shell = compact
     ? "flex items-center gap-2 min-w-0 w-full"
@@ -236,9 +384,9 @@ export function ReviewLinkShare({
         </span>
         {!compact && (
           <p className="text-xs text-themed-dim">
-            A reviewer link is created automatically when a video is attached to
-            this row. This one was attached before that was switched on —
-            re-attach the video to generate a link.
+            A reviewer link is created automatically when a video is attached
+            to this row. This one hasn&apos;t been given one yet — re-attach the
+            video to generate a link.
           </p>
         )}
       </div>

@@ -96,9 +96,10 @@ export function resolveReviewLinkState(
  * have one, or hide the affordance on posts that should offer it.
  *
  * `"NONE"` is now the UNUSUAL state rather than the resting one: a row with a
- * video attached is minted a token at attach time, so a videoed row showing
- * NONE means the attach predates auto-minting (no backfill was run) or the
- * mint lost a race. It is still not an error, and the copy says so.
+ * video attached is minted a token at attach time, and the rows attached
+ * before that shipped are swept by `lib/review-link/backfill.ts`. So a videoed
+ * row showing NONE means the backfill has not been run yet on this deployment,
+ * or the mint lost a race. It is still not an error, and the copy says so.
  */
 export function buildReviewLinkSurface(
   post: ReviewLinkSurfaceInput,

@@ -15,16 +15,23 @@
  * `lib/review-link/token.ts` shipped with a written argument AGAINST eager
  * minting: "a token that exists is a token that can leak... eager minting would
  * arm a live capability URL for every post in the table". That argument was
- * correct and is now overruled by the owner, knowingly. What makes the new
- * posture defensible is that eagerness is bounded to ATTACH EVENTS rather than
- * to the table:
+ * correct and is now overruled by the owner, knowingly.
  *
- *   - NO BACKFILL. This runs on an attach, so the 2,125 rows that already have
- *     a video get no token from shipping this. Forward rate is ~41/day.
- *   - The rest of the security story is untouched and is what now carries the
- *     weight: a 128-bit CSPRNG token scoped to exactly one post, 7-day expiry,
- *     revocation checked before expiry, rate-limited actions, and an atomic
- *     single-winner claim on the decision itself.
+ * THE SECOND HALF OF THAT REVERSAL LANDED AFTERWARDS, so do not read the
+ * bound this file used to claim. This header originally said "NO BACKFILL —
+ * this runs on an attach, so the 2,125 rows that already have a video get no
+ * token", and offered that as the thing keeping eagerness bounded. It is no
+ * longer true: `lib/review-link/backfill.ts` mints for exactly those rows,
+ * because the owner's ruling is about ROWS ("on all Ripple rows if a Creator
+ * has a video attached to the row"), not about future attach events, and a
+ * creator whose video was attached last week could otherwise never get a link
+ * at all. The owner was shown that number and took it.
+ *
+ * What carries the weight now is everything the original argument leaned on
+ * second, all of it untouched: a 128-bit CSPRNG token scoped to exactly one
+ * post, a 7-day expiry, revocation checked before expiry, two kill switches
+ * re-evaluated on every public request, rate-limited actions, and an atomic
+ * single-winner claim on the decision itself. Forward rate is ~41/day.
  * ────────────────────────────────────────────────────────────────────────────
  *
  * VERCEL / RAILWAY BOUNDARY. Four of the seven attach paths run in the Next.js
