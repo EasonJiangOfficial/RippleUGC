@@ -87,10 +87,34 @@ describe("runInspirationRefreshJob — rotation where-shape (PR-A item 1)", () =
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: STRAY_ROTATION_WHERE,
-        orderBy: { lastScrapedAt: "asc" },
+        orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
         take: 50,
       }),
     );
+  });
+});
+
+describe("runInspirationRefreshJob — rotation FAIRNESS (never-scraped starvation)", () => {
+  it("orders NULLS FIRST so never-scraped creators are reachable at all", async () => {
+    // Postgres puts NULLs LAST for `ORDER BY col ASC`. With the plain
+    // `{ lastScrapedAt: "asc" }` shape, a creator that had never been scraped
+    // sorted behind every creator that HAD been — including ones scraped
+    // seconds earlier. Once the already-scraped stray pool reached the cap,
+    // never-scraped rows became permanently unreachable: not "slow", but
+    // structurally excluded, which no cap increase fixes.
+    //
+    // Measured on production 2026-07-26: 180 strays, 43 of them never
+    // scraped, cap 150 → after one tick the 150 covered rows all carry
+    // timestamps and the remaining 30 NULLs can never enter the window again.
+    await runInspirationRefreshJob(settings(150));
+    const arg = prismaMock.publicCreator.findMany.mock.calls[0][0] as {
+      orderBy: unknown;
+    };
+    expect(arg.orderBy).toEqual({
+      lastScrapedAt: { sort: "asc", nulls: "first" },
+    });
+    // The reverted shape (Postgres default = NULLS LAST) must fail this.
+    expect(arg.orderBy).not.toEqual({ lastScrapedAt: "asc" });
   });
 
   it("MUTATION SMOKE: if the NOT(OR) exclusion is dropped, this test goes red", () => {

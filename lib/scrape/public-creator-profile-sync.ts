@@ -1,7 +1,30 @@
 /**
- * Populates `PublicCreator.followerCount` / `profilePicUrl` from the
- * provider's PROFILE endpoint — Looter2 `GET /profile?username=…` for
- * Instagram, tiktok-api23 `GET /api/user/info?uniqueId=…` for TikTok.
+ * Populates `PublicCreator.displayName` / `followerCount` / `profilePicUrl`
+ * from the provider's PROFILE endpoint — Looter2 `GET /profile?username=…`
+ * for Instagram, tiktok-api23 `GET /api/user/info?uniqueId=…` for TikTok.
+ *
+ * ─── 2026-07-26: displayName joined the same fix ───────────────────────────
+ *
+ * `PublicCreator.displayName` measured **NULL on 630 of 630 rows** — not
+ * "set then cleared", simply never written by ANY code path since the column
+ * was added. That is the identical producer gap this module was built for on
+ * 2026-07-24 (followerCount/profilePicUrl were 628/628 NULL for the same
+ * reason: they are PROFILE-level fields and only the FEED endpoints were ever
+ * called), so it is fixed in the SAME place rather than in a third one.
+ *
+ * Both providers already return the name inside a payload these extractors
+ * ALREADY parse — Instagram's `full_name`, TikTok's `userInfo.user.nickname`
+ * — sitting immediately beside the follower count and avatar we do read. We
+ * were discarding it. Capturing it therefore costs **zero extra API calls**:
+ * same billed request, same cadence gate, same budget gate.
+ *
+ * NOT COVERED — YouTube. `syncPublicCreatorProfile` returns null for any
+ * platform that is not INSTAGRAM/TIKTOK (there is no YouTube profile source
+ * here, mirroring lib/sync/follower-sync.ts's coverage), so all 127 YouTube
+ * rows stay null through this path. They are instead filled from
+ * `ConnectedAccount.username` (which for YouTube holds the channel TITLE) by
+ * lib/inspiration/connected-account-popular-sync.ts, and by
+ * scripts/dedupe-public-creators.ts for the legacy corpus.
  *
  * ROOT CAUSE this fixes: `lib/scrape/refresh-public-creator.ts`'s per-creator
  * refresh only ever calls the FEED/POST endpoints
@@ -88,10 +111,17 @@ export interface ProfileSnapshot {
   followerCount: number | null;
   /** RAW (signed, expiring) avatar URL — never persist this directly. */
   avatarUrl: string | null;
+  /**
+   * The creator's human-readable name — Instagram `full_name`, TikTok
+   * `nickname`. `null` when the provider returned none, or returned only
+   * whitespace/the handle itself (see extractDisplayName).
+   */
+  displayName: string | null;
 }
 
 /** Fields to merge into a PublicCreator create/update payload. */
 export interface PublicCreatorProfileFields {
+  displayName?: string;
   followerCount?: number;
   profilePicUrl?: string;
   profileSyncedAt: Date;
@@ -100,6 +130,30 @@ export interface PublicCreatorProfileFields {
 /** Normalize a handle for comparison: trim, strip a leading "@", lower-case. */
 function cleanHandle(username: string): string {
   return username.trim().replace(/^@/, "").trim().toLowerCase();
+}
+
+/**
+ * Pull a usable display name out of a provider field.
+ *
+ * Returns `null` for a non-string, an empty/whitespace-only value, and — the
+ * case actually worth guarding — a value that is just the handle again. Both
+ * providers commonly echo the username back when the account has set no real
+ * name (`full_name: "maria_lifts"` for `@maria_lifts`). Storing that would
+ * make `displayName` look populated while carrying no information the
+ * `username` column does not already have, which then defeats every
+ * "displayName is still null, try to fill it" backfill query. Comparison is
+ * on the same fold {@link cleanHandle} applies, so "Maria_Lifts" vs
+ * "maria_lifts" is correctly treated as an echo rather than a real name.
+ */
+export function extractDisplayName(
+  raw: unknown,
+  expectedHandle: string,
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (cleanHandle(trimmed) === cleanHandle(expectedHandle)) return null;
+  return trimmed;
 }
 
 /**
@@ -118,10 +172,11 @@ export function isProfileSyncDue(
 }
 
 /**
- * Extract follower count + avatar from a Looter2 `/profile` payload (see
- * `lib/scrape/looter2.ts:fetchLooter2Profile` for the verified-live wire
- * shape: `{ status, username, edge_followed_by: { count }, profile_pic_url,
- * … }`, FLAT GraphQL "web profile" user).
+ * Extract display name + follower count + avatar from a Looter2 `/profile`
+ * payload (see `lib/scrape/looter2.ts:fetchLooter2Profile` for the
+ * verified-live wire shape: `{ status, username, full_name,
+ * edge_followed_by: { count }, profile_pic_url, … }`, FLAT GraphQL "web
+ * profile" user).
  *
  * Returns `null` (not a snapshot with two nulls) when the payload's echoed
  * `username` doesn't match the requested handle — a mismatched echo means the
@@ -157,7 +212,11 @@ export function extractInstagramProfileSnapshot(
       ? payload.profile_pic_url
       : null;
 
-  return { followerCount, avatarUrl };
+  // `full_name` is Instagram's display name and sits right beside the two
+  // fields above in the very same payload — reading it costs nothing.
+  const displayName = extractDisplayName(payload.full_name, expectedHandle);
+
+  return { followerCount, avatarUrl, displayName };
 }
 
 /**
@@ -201,7 +260,12 @@ export function extractTikTokProfileSnapshot(
   const avatarUrl =
     typeof avatarRaw === "string" && avatarRaw.trim() !== "" ? avatarRaw : null;
 
-  return { followerCount, avatarUrl };
+  // `nickname` is TikTok's display name — the same string Post for Me ships
+  // as `display_name` and which this codebase has (wrongly) been storing in
+  // ConnectedAccount.username. Here it lands in the column that means it.
+  const displayName = extractDisplayName(user?.nickname, expectedHandle);
+
+  return { followerCount, avatarUrl, displayName };
 }
 
 /**
@@ -350,6 +414,13 @@ export async function syncPublicCreatorProfile(
     }
 
     return {
+      // Every field is OMITTED rather than written as null when the provider
+      // had nothing for it — the established contract here (see the
+      // followerCount doc on ProfileSnapshot): a successful call that simply
+      // carries no name must not blank a name we already hold.
+      ...(snapshot.displayName !== null
+        ? { displayName: snapshot.displayName }
+        : {}),
       ...(snapshot.followerCount !== null
         ? { followerCount: snapshot.followerCount }
         : {}),

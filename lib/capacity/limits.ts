@@ -125,13 +125,24 @@ const GiB = 1024 * 1024 * 1024;
 const SPECS: readonly LimitSpec[] = [
   {
     id: "resend",
-    label: "Resend (email sends / month)",
+    label: "Resend (email sends / billing period)",
     unit: "emails",
     period: "month",
     limitEnv: "RESEND_MONTHLY_LIMIT",
-    // Resend free tier = 3,000/month. Matches the costs route default.
-    // CONFIRM real contracted value (paid plan raises this to 50k+).
-    limitDefault: 3000,
+    // CONFIRMED (owner, 2026-07-26): the account is on Resend **Pro**, whose
+    // included volume is 50,000 emails per billing period — NOT the 3,000
+    // free-tier figure this default used to carry.
+    //
+    // That stale default was the entire content of the CAPACITY_NEAR_LIMIT
+    // ×12 alert: the collector's (also wrong — see collectors.ts) count was
+    // being divided by 3,000, so a perfectly healthy account read "120%" and
+    // fired an ERROR every morning at 07:00 UTC. Both halves had to change;
+    // fixing only the limit would have moved the alarm to the wrong TIME
+    // instead of the wrong THRESHOLD.
+    //
+    // Still env-overridable via RESEND_MONTHLY_LIMIT so a plan change is a
+    // Railway variable, not a redeploy.
+    limitDefault: 50_000,
     hasUsageApi: false,
   },
   {

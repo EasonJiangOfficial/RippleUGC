@@ -1791,7 +1791,26 @@ enum PublicCreatorSource {
 model PublicCreator {
   id                  String    @id @default(cuid())
   platform            Platform // INSTAGRAM | TIKTOK | YOUTUBE
-  username            String // public account username
+  // The creator's public account HANDLE, stored in CANONICAL form:
+  // `lower(btrim(strip-leading-@(raw)))`. Every producer must write it
+  // through lib/inspiration/creator-identity.ts::canonicalCreatorUsername —
+  // never a bare `.toLowerCase()`, which is what allowed `"Lokiemployed "`
+  // and `"lokiemployed"` to become two rows.
+  //
+  // NOT a display name. See displayName below; storing display strings here
+  // is the 2026-07-26 bug this contract exists to prevent.
+  username            String
+  // The creator's human-readable name — a YouTube channel title, a TikTok
+  // nickname, an Instagram full_name. Written by
+  // lib/scrape/public-creator-profile-sync.ts (IG + TikTok, from the same
+  // billed profile call that fetches followerCount/profilePicUrl) and by
+  // lib/inspiration/connected-account-popular-sync.ts (from the backing
+  // ConnectedAccount, which is where YouTube's channel title lives).
+  //
+  // Measured NULL on 630/630 rows on 2026-07-26 — never written by anything
+  // since the column was added, which is why creator cards fell back to
+  // rendering raw usernames (and, for the `ref:instagram:<id>` synthetic
+  // stubs, rendered the placeholder twice).
   displayName         String?
   profilePicUrl       String?   @db.Text
   followerCount       Int?
@@ -1921,6 +1940,25 @@ model PublicCreator {
   popularCampaign               Campaign?            @relation("PopularCreatorCampaign", fields: [popularCampaignId], references: [id], onDelete: SetNull)
   sourcedFromConnectedAccount ConnectedAccount?    @relation("PublicCreatorSourceAccount", fields: [sourcedFromConnectedAccountId], references: [id], onDelete: SetNull)
 
+  // NOTE — this is NOT the only uniqueness guarantee on (platform, username).
+  //
+  // Postgres unique indexes are CASE-SENSITIVE, so this constraint happily
+  // admits ("YOUTUBE","Eason Jiang") alongside ("YOUTUBE","eason jiang"). A
+  // 2026-07-26 production probe found 76 such two-row collision groups.
+  // Migration 20260726140000_public_creator_ci_unique_username therefore adds
+  // a SECOND, case-insensitive index that this schema file CANNOT express:
+  //
+  //   CREATE UNIQUE INDEX "PublicCreator_platform_username_ci_key"
+  //     ON "PublicCreator" (platform, lower(btrim(username)))
+  //     WHERE username = lower(btrim(username));
+  //
+  // Prisma has no syntax for a functional OR partial index, so that index is
+  // raw SQL in the migration and is INVISIBLE to `prisma migrate diff` /
+  // `prisma db pull` — it will not round-trip into this file, and a future
+  // `migrate dev` will not report its absence as drift. Read that migration
+  // before touching creator identity; it explains why the index is partial
+  // (nine legacy YouTube pairs are genuinely ambiguous and must not be
+  // merged) and what has to happen before it can be made unconditional.
   @@unique([platform, username])
   @@index([isPopular, popularNicheId])
   @@index([popularCampaignId])

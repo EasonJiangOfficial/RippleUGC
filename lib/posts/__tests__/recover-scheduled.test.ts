@@ -442,6 +442,10 @@ describe("recoverOverdueScheduledPosts", () => {
         { ultraScriptDroppedAt: { not: null } },
         { script: { not: null } },
         { referenceVideoId: { not: null } },
+        // A creator who dragged the row into FILMING/EDITING/FEEDBACK has given
+        // the clearest possible sign of active production. Only the worker
+        // writes POSTED/ERROR; every other phase value is human-set.
+        { creativePhase: { not: "NOT_STARTED" } },
       ],
     });
 
@@ -456,6 +460,44 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(abandoned.ultraScriptDroppedAt).toBeNull();
     expect(abandoned.script).toBeNull();
     expect(abandoned.referenceVideoId).toBeNull();
+  });
+
+  it("the abandoned bucket requires creativePhase NOT_STARTED — a row a creator moved to FILMING/EDITING/FEEDBACK is never called abandoned", async () => {
+    // PRODUCTION EVIDENCE (2026-07-26): SCHEDULED_SHELLS_ABANDONED was firing on
+    // 7 rows; 5 of them sat in creativePhase FILMING (3) or FEEDBACK (2). That
+    // column is written ONLY by a human (the planner's phase dropdown/drag, or an
+    // explicit creativePhase on POST /api/posts/draft) — the worker writes just
+    // POSTED on full publish and ERROR on partial. So the alert's own claim,
+    // "no sign of active production", was false for 5 of its 7 members.
+    //
+    // Without `creativePhase: "NOT_STARTED"` in this predicate the bucket claims
+    // every one of those rows — and scripts/cleanup-abandoned-shells.ts reuses
+    // the same predicate as the CAS guard on a write that flips them to
+    // CANCELLED, so the false positive is not merely noisy, it is destructive.
+    //
+    // A non-zero abandoned count is required for the alert's SAMPLE reads to be
+    // issued at all — with zero the second half of this test would pass
+    // vacuously.
+    installCount({ abandoned: 1, awaiting: 0 });
+    installFindMany({ abandonedSample: sampleIds(1) });
+    await recoverOverdueScheduledPosts(NOW);
+
+    const abandonedCall = mocks.prisma.scheduledPost.count.mock.calls.find(
+      (c) => c[0].where.campaignId === null,
+    );
+    expect(abandonedCall).toBeDefined();
+    expect(abandonedCall![0].where.creativePhase).toBe("NOT_STARTED");
+
+    // And the SAMPLE reads that build the alert's id list must be scoped
+    // identically — a sample wider than the count would name rows the count
+    // never included.
+    const abandonedSampleReads = mocks.prisma.scheduledPost.findMany.mock.calls.filter(
+      (c) => c[0].where.campaignId === null,
+    );
+    expect(abandonedSampleReads.length).toBeGreaterThan(0);
+    for (const [c] of abandonedSampleReads) {
+      expect(c.where.creativePhase).toBe("NOT_STARTED");
+    }
   });
 
   it("an Ultra script-drop-shaped row (videoless/targetless, ultraScriptDroppedAt+script set, overdue in-window) is NOT re-enqueued and is counted as AWAITING PRODUCTION, not abandoned", async () => {
@@ -849,6 +891,7 @@ describe("recoverOverdueScheduledPosts", () => {
           { ultraScriptDroppedAt: { not: null } },
           { script: { not: null } },
           { referenceVideoId: { not: null } },
+          { creativePhase: { not: "NOT_STARTED" } },
         ],
       },
     ]);

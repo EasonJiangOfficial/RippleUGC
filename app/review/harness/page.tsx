@@ -35,6 +35,10 @@ export default function HarnessIndex() {
       href: "/review/harness/lesson-finish-footer",
       label: "Lesson Finish footer — gate, unlock, and write-failure states",
     },
+    {
+      href: "/review/harness/creator-identity-cards",
+      label: "Creator card identity — displayName null vs populated",
+    },
   ];
 
   return (

@@ -38,6 +38,8 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -230,6 +232,14 @@ export async function resolvePublicCreatorVideoFromUrl(
       platformVideoId,
       caption: metadata.caption,
       ...thumbnailMirrorFields(thumbnail),
+      // Phase-1 (fast path) enrichment scalars — `hook` + `format` are PURE
+      // functions of the caption (no I/O, no provider, no cost), so there is
+      // no reason to make this card wait up to 15 min for them. Create-branch
+      // only: the background pass recomputes both from the TRANSCRIPT later,
+      // and a re-paste must never clobber that better value with a
+      // caption-derived guess. Does NOT set `enrichedAt` — the row still owes
+      // a transcript + embedding and must stay claimable.
+      ...fastFields({ caption: metadata.caption }),
       // No direct CDN URL from the single-video fetch — leave null. The
       // viewer falls back to the post-URL embed via the snapshot.
       mediaUrl: null,
@@ -248,7 +258,47 @@ export async function resolvePublicCreatorVideoFromUrl(
       likeCount: metadata.likeCount,
       commentCount: metadata.commentCount,
     },
-    select: { id: true },
+    select: { id: true, enrichedAt: true, unEnrichable: true },
+  });
+
+  // ── Phase 2: automatic background enrichment ("from any source") ──────────
+  //
+  // THIS WAS THE ONE REAL PRODUCER GAP. A pasted reference link creates a
+  // PublicCreatorVideo under a find-or-created creator that deliberately never
+  // sets `isPopular` (see the module doc), and it is not campaign-linked
+  // either — so it matches NEITHER arm of the recurring enrich poll's creator
+  // scope in worker/popular-creator-enrich.ts. With nothing enqueueing it, a
+  // pasted video could never be transcribed, embedded, or vector-indexed, ever
+  // (1,231 such rows in production at the time of writing, 686 of which
+  // already have a usable mediaUrl). The `videoIds` job branch bypasses that
+  // scope filter, which makes this enqueue ONE path to enrichment for this row
+  // — but, on its own, a ONE-SHOT path: nothing before FINDING 1's fix below
+  // could ever re-reach this row a second time (a re-paste short-circuits on
+  // findExistingReference above, before this code even runs again).
+  //
+  // Best-effort and non-blocking by construction: `enqueueAutoEnrich` never
+  // throws and never waits longer than AUTO_ENRICH_ENQUEUE_TIMEOUT_MS, because
+  // a Redis hiccup must not fail — or stall — a user's paste. Losing THIS
+  // enqueue costs latency only, not correctness: the row stays
+  // `enrichedAt = null`, and — FINDING 1 fix, post-#1103 repair — is
+  // re-discovered and re-enqueued by the low-frequency repeatable stray sweep
+  // (`lib/inspiration/auto-enrich-sweep.ts`, registered as
+  // `STRAY_SWEEP_JOB_NAME` in worker/popular-creator-enrich.ts), which is the
+  // thing that actually makes this safety net real. (The recurring 15-minute
+  // poll and `scripts/backfill-auto-enrich.ts` do NOT cover this population —
+  // the former by design, per its creator-scope comment; the latter because
+  // it is a human-run CLI script wired into no worker, cron, or queue.)
+  await enqueueAutoEnrich({
+    jobName: "reference-enrich",
+    logPrefix: "[reference-from-url]",
+    jobIdPrefix: `reference-enrich-${prismaPlatform}-${platformVideoId}`,
+    platform: prismaPlatform,
+    videoIds: [video.id],
+    // Re-paste of an already-finished (or terminally dead) row: nothing to do.
+    // `undefined` (a partial select in a test double) reads as NOT resolved,
+    // which is the safe direction — the worker's claim query re-checks
+    // `enrichedAt IS NULL AND unEnrichable = false` and no-ops authoritatively.
+    alreadyResolved: Boolean(video.enrichedAt) || Boolean(video.unEnrichable),
   });
 
   return {
