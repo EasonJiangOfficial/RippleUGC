@@ -251,6 +251,43 @@ describe("recomputeAutoPopularity", () => {
       _max: { viewCount: true },
     });
   });
+
+  // ─── Finding 1 (2026-07-26): a creator-identity merge survivor's popular
+  // status must SURVIVE the next recompute, not just the merge's own write.
+  // `applyMerge` never writes `isPopular` directly — it moves the loser's
+  // videos onto the survivor FIRST (so the aggregate below is over the
+  // UNION), then calls exactly this function. This test proves the
+  // "survivor keeps popular status" requirement holds against the REAL
+  // derivation, not merely against the merge script's one-time write: the
+  // survivor's OWN pre-merge views never crossed the bar, but once the
+  // popular loser's videos are aggregated in (simulating post-repoint
+  // state), recompute still promotes it.
+  it("a merge survivor whose OWN pre-merge views never crossed the bar is still promoted once the (now-repointed) popular loser's videos are aggregated in", async () => {
+    // production pair: nickdpredicts (survivor, quiet) <- talkswitnick
+    // (loser, viral) — talkswitnick's videos have already been moved onto
+    // nickdpredicts's creatorId by the time this runs (applyMerge steps 1-2
+    // precede step 6), so the aggregate now reflects the union.
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_500_000 }, // talkswitnick's viral video, now creatorId=survivor
+    });
+    const result = await recomputeAutoPopularity(
+      "survivor",
+      flags({ source: "PLATFORM", autoActive: true }),
+    );
+    expect(result.maxVideoViews).toBe(4_500_000);
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("...but excludedByAdmin still wins even after a merge brings in enough views to qualify", () => {
+    // Requirement: "excludedByAdmin must never decrease" — an admin's
+    // removal survives regardless of which side of the merge carried it or
+    // how many views the union crosses.
+    expect(
+      deriveAutoIsPopular(
+        inputs({ excludedByAdmin: true, maxVideoViews: 4_500_000 }),
+      ),
+    ).toBe(false);
+  });
 });
 
 // ─── syncCreator end-to-end — promotion happens AT sync time ───────────────
