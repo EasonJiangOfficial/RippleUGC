@@ -40,10 +40,6 @@ describe("stampNeedsReauthIfHardFailure", () => {
     ],
     ["Meta permission revoked", "(#200) Permission was revoked for this page"],
     [
-      "Meta confirm-your-identity",
-      "Please confirm your identity to continue",
-    ],
-    [
       "Meta never-granted page permission (verbatim production string, 2026-07-21)",
       "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
     ],
@@ -74,6 +70,20 @@ describe("stampNeedsReauthIfHardFailure", () => {
       "You have reached the daily maximum posting limit for this creator",
     ],
     ["generic/unknown error", "Unknown error"],
+    // Meta's identity checkpoint is a TERMINAL owner action, not a dead
+    // credential. Stamping needsReauthAt here would flip tokenExpired and
+    // enrol the account in the reconnect-nag cron, pushing the creator to
+    // re-run OAuth — which mints a fresh, identically-blocked token and can
+    // never clear the checkpoint. Classified as reconnect-worthy until
+    // 2026-07-26; it is not.
+    [
+      "Meta identity checkpoint (verbatim production string)",
+      "Failed to post to Facebook Confirm your identity before you can publish as this Page",
+    ],
+    [
+      "Meta identity checkpoint (recon paraphrase)",
+      "Please confirm your identity to continue",
+    ],
   ];
 
   it.each(NON_QUALIFYING_SHAPES)(

@@ -53,6 +53,53 @@ describe("AccountReconnectBanner", () => {
     expect(screen.getByRole("link", { name: /Go to Accounts/i })).toHaveAttribute("href", "/accounts");
   });
 
+  describe("Meta identity checkpoint (terminal owner action, NOT a reconnect)", () => {
+    const VERBATIM_IDENTITY_ERROR =
+      "Failed to post to Facebook Confirm your identity before you can publish as this Page";
+
+    it("names the identity confirmation and never tells the creator to reconnect", () => {
+      render(
+        <AccountReconnectBanner
+          logs={[{ level: "ERROR", message: VERBATIM_IDENTITY_ERROR }]}
+        />,
+      );
+      expect(
+        screen.getByText(/Confirm your identity with Meta to publish/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/reconnecting the account will NOT clear this/i),
+      ).toBeInTheDocument();
+      // The corrective action is Meta's, not ours.
+      expect(
+        screen.getByRole("link", { name: /Open Meta Account Quality/i }),
+      ).toHaveAttribute("href", "https://business.facebook.com/accountquality");
+      expect(screen.queryByRole("link", { name: /Go to Accounts/i })).toBeNull();
+      expect(screen.queryByText(/Reconnect your social to publish/i)).toBeNull();
+      expect(
+        screen.queryByText(/login session expired or was invalidated by Meta/i),
+      ).toBeNull();
+    });
+
+    it("still shows a reconnect notice alongside it when the post ALSO has a real credential failure", () => {
+      render(
+        <AccountReconnectBanner
+          logs={[
+            { level: "ERROR", message: VERBATIM_IDENTITY_ERROR },
+            {
+              level: "ERROR",
+              message:
+                "Recovered stuck INSTAGRAM @daniel — PFM reports failure: Error validating access token: session has been invalidated",
+            },
+          ]}
+        />,
+      );
+      expect(
+        screen.getByText(/Confirm your identity with Meta to publish/i),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/Reconnect Instagram/i)).toBeInTheDocument();
+    });
+  });
+
   it("keeps the generic session-expired copy for a permission-revoked message (a different Meta shape)", () => {
     render(
       <AccountReconnectBanner
