@@ -238,6 +238,20 @@ export const ALERT_CODES = {
   // Scrape
   SCRAPE_FAILED: "SCRAPE_FAILED",
   SCRAPE_RATE_LIMITED: "SCRAPE_RATE_LIMITED",
+  // HTTP 402 Payment Required from a metered scrape provider (RapidAPI): the
+  // plan is exhausted or the subscription is unpaid.
+  //
+  // Why this is not SCRAPE_RATE_LIMITED: 402 is a BILLING condition. It never
+  // clears on its own, no backoff helps, and every retry spends another
+  // metered call that cannot succeed — the only fix is the account owner
+  // topping up or upgrading the plan. Filed under "rate limited" it read as
+  // routine throttling and was ignored for 422 occurrences while Instagram
+  // scraping was, in fact, dead.
+  //
+  // Distinct from ASR_BUDGET_EXHAUSTED (our OWN self-imposed daily ceiling,
+  // which resets tomorrow) — this one is the PROVIDER refusing to serve us.
+  // Also distinct from SCRAPE_FAILED: nothing is wrong with the creator.
+  SCRAPE_PROVIDER_PAYMENT_REQUIRED: "SCRAPE_PROVIDER_PAYMENT_REQUIRED",
   // yt-dlp pin staleness (worker/scrape.ts): the deliberately-pinned yt-dlp
   // release is older than the review threshold (release tags are dates, so
   // this is pure offline date math — no network call in the boot path).
