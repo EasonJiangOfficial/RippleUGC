@@ -146,10 +146,11 @@ const UNSYNCABLE_PLATFORMS = ["YOUTUBE", "FACEBOOK"] as const;
  * A PublicCreator auto-sourced from a creator's own connected account
  * (lib/inspiration/connected-account-popular-sync.ts) whose backing account
  * is still live. MUST be in the daily-sync target set even while
- * `isPopular` is still false (0 videos, or under the view threshold) —
- * otherwise a freshly-reconciled row could NEVER accumulate the views
- * needed to auto-promote (see `recomputeAutoPopularity` below): the scrape
- * IS the mechanism that recomputes the qualification check. Once a creator
+ * `isPopular` is still false (0 videos, or under the review bar) —
+ * otherwise a freshly-reconciled row could NEVER accumulate the views that
+ * put it in front of an admin in the review queue
+ * (lib/inspiration/popular-review-queue.ts): the scrape IS what moves
+ * `maxVideoViews`, and that column is the queue's predicate. Once a creator
  * disconnects (or is deleted), the reconciler's churn pass flips
  * `autoActive` false, which drops the row out of this arm on the very next
  * tick — no separate "excluded from future sync" bookkeeping needed.
@@ -429,16 +430,20 @@ export { deriveAutoIsPopular, type AutoPopularityInputs };
 /**
  * Recompute the two things a video sync can change about a creator's
  * popular-corpus standing: the denormalized `maxVideoViews` (drives the
- * "most viral" sort — see listPopularCreators) and the `isPopular`
- * derivation. Aggregates across ALL of the creator's PublicCreatorVideo rows
- * (including soft-retired ones) — a creator's all-time best video is what
- * "gotten a video over 10,000 views" means, not just its currently-active
- * refresh-window rows.
+ * "most viral" sort on listPopularCreators AND the admin review-queue
+ * predicate) and the `isPopular` derivation. Aggregates across ALL of the
+ * creator's PublicCreatorVideo rows (including soft-retired ones) — a
+ * creator's all-time best video is what "gotten a video over 10,000 views"
+ * means, not just its currently-active refresh-window rows.
+ *
+ * NOTE since 2026-07-26: `maxVideoViews` no longer feeds the `isPopular`
+ * answer at all (views do not promote — see deriveAutoIsPopular). The two
+ * outputs are computed together purely because one aggregate serves both the
+ * column write and the flag write in a single round trip.
  *
  * Called from BOTH syncCreator success paths and from refreshPublicCreator's
- * stray-rotation path. `isPopular` is now always defined (see
- * deriveAutoIsPopular) — as of 2026-07-26 it is derived for ADMIN rows too,
- * so callers write it unconditionally.
+ * stray-rotation path; `isPopular` is always defined, so callers write it
+ * unconditionally.
  */
 export async function recomputeAutoPopularity(
   creatorId: string,
@@ -805,9 +810,11 @@ export async function syncCreator(
   }
 
   // Recompute AFTER the video upserts above so a video that just crossed
-  // POPULAR_VIEW_THRESHOLD this exact sync is reflected immediately — this
-  // IS the "promoted automatically on next sync" mechanism (owner ruling
-  // 2026-07-23, widened to ADMIN-sourced rows 2026-07-26).
+  // POPULAR_VIEW_THRESHOLD this exact sync shows up in the admin review queue
+  // immediately rather than a tick later. (Before 2026-07-26 this was the
+  // "promoted automatically on next sync" mechanism; the owner replaced
+  // auto-promotion with the approve/reject queue, so what lands instantly now
+  // is the SUGGESTION, not the promotion.)
   const { maxVideoViews, isPopular } = await recomputeAutoPopularity(
     creator.id,
     creator,
