@@ -275,10 +275,17 @@ export async function joinBrandCampaign({
       // unique-constraint miss, re-run the same existing-replica lookup the
       // alreadyLinked branch above uses and hand back its row with alreadyLinked
       // semantics; the winner's own call already ran the membership/inspiration/
-      // niche side effects, so this loser does NOT re-run them (would race the
-      // winner's still-in-flight side effects and duplicate work). Any other
-      // error (including the pathological case where the race lookup finds
-      // nothing) propagates untouched.
+      // niche side effects, so this loser does NOT re-run the best-effort ones
+      // (would race the winner's still-in-flight inspiration/niche work and
+      // duplicate it). The BrandMembership upsert is the one exception: it is
+      // idempotent BY DESIGN (unique on brandId+creatorId, `update: {}` on a
+      // hit) specifically so both the winner and a racing loser can safely call
+      // it — and callers (e.g. the invite-code connect route) hand this loser's
+      // response a brand-scoped redirect, so it must be a member before this
+      // returns (verifier finding, PR #1120: a brand-linked master with no
+      // upsert here left the loser 404-ing on /community-view/{brandId}). Any
+      // other error (including the pathological case where the race lookup
+      // finds nothing) propagates untouched.
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === "P2002"
@@ -287,6 +294,15 @@ export async function joinBrandCampaign({
           where: { userId: creatorId, name: master.name, archivedAt: null },
         });
         if (racedExisting) {
+          if (master.brandId) {
+            await prisma.brandMembership.upsert({
+              where: {
+                brandId_creatorId: { brandId: master.brandId, creatorId },
+              },
+              create: { brandId: master.brandId, creatorId },
+              update: {},
+            });
+          }
           return { ok: true, status: "linked", campaign: racedExisting };
         }
       }
