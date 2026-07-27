@@ -24,8 +24,32 @@
  *   3. LOUDNESS — a misconfiguration produces a `console.error` naming the
  *      variable. Silence is what turned a one-day bug into a one-week one.
  *
- * Plus a STRUCTURAL guard (bottom): no code may read
- * `process.env.MEDIA_CDN_URL` and concatenate it without validation.
+ * Plus TWO structural guards (bottom):
+ *   A. no code may read `process.env.MEDIA_CDN_URL` and concatenate it without
+ *      validation;
+ *   B. no code may CONSTRUCT a bare-bucket URL outside a reviewed allowlist.
+ *
+ * ── WHY GUARD B WAS ADDED (2026-07-26) ────────────────────────────────────
+ * `scripts/s3-cdn-rewrite-plan.ts` told readers that this file "catches that
+ * pattern repo-wide", where "that pattern" is a truthiness fallback such as
+ * `process.env.MEDIA_CDN_URL?.trim() || "https://…"`. That claim was WIDER
+ * than guard A actually is. Guard A catches a new FILE that reads the env var;
+ * it does not catch a truthiness fallback reintroduced INSIDE one of the four
+ * files already on the allowlist, and it says nothing at all about code that
+ * assembles `https://${bucket}.s3.${region}.amazonaws.com/…` by hand without
+ * ever touching `MEDIA_CDN_URL`.
+ *
+ * That second shape is the one that matters for the pending S3 lockdown (#56).
+ * Once the bucket's anonymous-read grant is removed, EVERY bare-bucket URL
+ * 403s. `getPublicUrl`'s documented fallback branch is the ONE place allowed to
+ * emit that host, because `normalizeStoredMediaUrl` and the read-side proxies
+ * are built around exactly that one producer. A second, unreviewed producer
+ * would be invisible to all of them.
+ *
+ * Guard B therefore pins the producer set: every source line that interpolates
+ * a value into an `amazonaws.com` host must live in a file on
+ * `ALLOWED_BARE_BUCKET_BUILDERS`, each with a note on why it is safe. Adding an
+ * entry is a review checkpoint, exactly like guard A's allowlist.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -238,6 +262,10 @@ const ALLOWED_ENV_READERS: ReadonlyArray<{ file: string; why: string }> = [
     file: "scripts/lock-down-s3-public-read.ts",
     why: "same validated resolver as the audit. This one matters most: the origin decides which rows count as already-migrated, and that count is the precondition gating removal of the bucket's public-read grant — a bad origin here would report a clean backlog for rows that are about to start 403ing.",
   },
+  {
+    file: "scripts/probe-bare-s3-freshness.ts",
+    why: "read-only bleed probe. Same resolveCdnOriginOrDefault() as the audit and the lockdown precondition, so \"[SENSITIVE]\" throws instead of silently becoming the origin every row is classified against — which here would classify EVERY row as foreign-host and report a clean, non-bleeding backlog.",
+  },
 ];
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -394,5 +422,189 @@ describe("MEDIA_CDN_URL is never concatenated without validation", () => {
     const actual = new Set(findEnvReaders());
     const stale = ALLOWED_ENV_READERS.filter((a) => !actual.has(a.file)).map((a) => a.file);
     expect(stale).toEqual([]);
+  });
+});
+
+// ─── Guard B: the bare-bucket fallback has exactly one reviewed producer ────
+
+/**
+ * A line that ASSEMBLES an `amazonaws.com` bucket host from parts — i.e. builds
+ * a bucket URL rather than merely testing one.
+ *
+ * Two conditions, and the second is what separates a PRODUCER from a
+ * PREDICATE. The repo is full of predicates and selectors —
+ * `BARE_BUCKET_HOST_RE`, `h.endsWith(".amazonaws.com")`, the SQL
+ * `ILIKE '%amazonaws.com%'` used by the audit scripts — and none of them can
+ * emit a URL. Requiring an interpolation ADJACENT TO THE `s3` LABEL
+ * (`${bucket}.s3…`, `…s3.${region}…`, `…s3-${region}…`) matches only lines
+ * that splice a bucket or a region into the hostname, which is the one thing
+ * a predicate never does.
+ *
+ * KNOWN LIMIT, stated rather than hidden: a producer that builds the host in
+ * one statement and the URL in another (`const h = bucketHost(); …`${h}/${k}``)
+ * is invisible to any line-wise scan. This guard pins the shape that has
+ * actually occurred in this repo; it is not a proof of absence.
+ *
+ * Kept in this file and exercised by fixtures below so the matcher itself is
+ * provably non-vacuous: a guard nobody has ever seen go red is
+ * indistinguishable from a guard that cannot.
+ */
+function buildsBareBucketUrl(line: string): boolean {
+  if (!/amazonaws\.com/.test(line)) return false;
+  return /\$\{[^}]*\}\s*\.s3|\bs3[.-]\$\{|\.s3\s*\+|\+\s*"\.s3/.test(line);
+}
+
+/**
+ * A truthiness fallback on the CDN origin — the literal shape that put
+ * `[SENSITIVE]/inspiration/…` into 1,018 production rows. `||` treats the
+ * placeholder as usable and wins over the fallback; `??` does not.
+ */
+function usesTruthinessCdnFallback(line: string): boolean {
+  return (
+    /\|\|/.test(line) &&
+    /(MEDIA_CDN_URL|getMediaCdnOrigin\s*\(\s*\))/.test(line)
+  );
+}
+
+/**
+ * Files permitted to CONSTRUCT a bare-bucket URL, each with the reason it is
+ * safe under the pending lockdown. This list is the producer set; if it grows,
+ * `normalizeStoredMediaUrl` and every read-side proxy need to be re-checked
+ * against the new producer.
+ */
+const ALLOWED_BARE_BUCKET_BUILDERS: ReadonlyArray<{ file: string; why: string }> = [
+  {
+    file: "lib/storage-url.ts",
+    why: "getPublicUrl's documented fallback branch — the ONE producer. Reached only when getMediaCdnOrigin() returns null (MEDIA_CDN_URL unset or invalid), which is a supported local-dev/Portfolio-builder config. normalizeStoredMediaUrl heals its output on the read side.",
+  },
+  {
+    file: "lib/posting/youtube.ts",
+    why: "an SSRF ALLOWLIST comparison (`host === `${bucket}.s3.${region}.amazonaws.com``), not a URL that gets emitted or persisted. It pins the guard to OUR bucket instead of any *.amazonaws.com; deleting it would widen the SSRF surface, not narrow the lockdown risk.",
+  },
+  {
+    file: "scripts/lock-down-s3-public-read.ts",
+    why: "builds a bare-bucket probe URL on purpose, to FETCH it and prove the anonymous-read grant is gone. The whole point of that request is that it must 403 after the lockdown; it is never persisted anywhere.",
+  },
+];
+
+describe("bare-bucket URLs have exactly one reviewed producer", () => {
+  /** Every non-test file with a line that builds a bare-bucket URL. */
+  function findBareBucketBuilders(): string[] {
+    const hits: string[] = [];
+    for (const dir of SEARCH_DIRS) {
+      for (const abs of walk(join(ROOT, dir))) {
+        const src = stripCommentLines(readFileSync(abs, "utf8"));
+        if (src.split("\n").some(buildsBareBucketUrl)) {
+          hits.push(relative(ROOT, abs).split(sep).join("/"));
+        }
+      }
+    }
+    return hits;
+  }
+
+  it("the matcher recognises a real construction (anti-vacuity, positive)", () => {
+    // The exact line from lib/storage-url.ts, plus the shapes a regression
+    // would most plausibly take.
+    expect(
+      buildsBareBucketUrl(
+        "  return `https://${bucket}.s3.${region}.amazonaws.com/${encodedPath}`;",
+      ),
+    ).toBe(true);
+    expect(buildsBareBucketUrl("const u = `https://${b}.s3.amazonaws.com/${k}`;")).toBe(true);
+    expect(
+      buildsBareBucketUrl("const u = `https://${b}.s3-${r}.amazonaws.com/${k}`;"),
+    ).toBe(true);
+    // Path-style, and old-fashioned concatenation.
+    expect(
+      buildsBareBucketUrl("const u = `https://s3.${region}.amazonaws.com/${bucket}/${k}`;"),
+    ).toBe(true);
+    expect(
+      buildsBareBucketUrl('const u = "https://" + bucket + ".s3." + region + ".amazonaws.com/";'),
+    ).toBe(true);
+  });
+
+  it("the matcher ignores predicates and selectors (anti-vacuity, negative)", () => {
+    // If these tripped the guard, the allowlist would fill up with files that
+    // cannot emit anything and the signal would be worthless.
+    expect(
+      buildsBareBucketUrl(
+        "const BARE_BUCKET_HOST_RE = /^[a-z0-9.\\-]+\\.s3(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com$/i;",
+      ),
+    ).toBe(false);
+    expect(buildsBareBucketUrl('return h.endsWith(".amazonaws.com");')).toBe(false);
+    expect(buildsBareBucketUrl('export const BARE_CANDIDATE_LIKE = "%amazonaws.com/%";')).toBe(
+      false,
+    );
+    expect(buildsBareBucketUrl("const x = `${a}/${b}`;")).toBe(false);
+  });
+
+  it("the scan still finds the known producer (anti-vacuity floor)", () => {
+    // Without this a broken walker/matcher would make the assertion below pass
+    // vacuously — the exact failure mode this whole guard exists to prevent.
+    const builders = findBareBucketBuilders();
+    expect(builders).toContain("lib/storage-url.ts");
+    expect(builders.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("no file outside the reviewed allowlist constructs a bare-bucket URL", () => {
+    const allowed = new Set(ALLOWED_BARE_BUCKET_BUILDERS.map((a) => a.file));
+    const unexpected = findBareBucketBuilders().filter((f) => !allowed.has(f));
+    expect(
+      unexpected,
+      unexpected.length === 0
+        ? ""
+        : `New bare-bucket URL producer(s):\n${unexpected.map((u) => `  - ${u}`).join("\n")}\n\n` +
+            `Every bare-bucket URL 403s once the S3 public-read grant is removed (#56).\n` +
+            `getPublicUrl() (lib/storage-url.ts) is the ONE producer the read-side heal\n` +
+            `(normalizeStoredMediaUrl + the thumbnail proxies) is built around. Use it —\n` +
+            `or, if this line genuinely cannot emit a persisted URL, add the file to\n` +
+            `ALLOWED_BARE_BUCKET_BUILDERS with a note explaining why.`,
+    ).toEqual([]);
+  });
+
+  it("the producer allowlist has no stale entries", () => {
+    const actual = new Set(findBareBucketBuilders());
+    const stale = ALLOWED_BARE_BUCKET_BUILDERS.filter((a) => !actual.has(a.file)).map(
+      (a) => a.file,
+    );
+    expect(stale).toEqual([]);
+  });
+
+  it("the truthiness matcher recognises the incident's exact line", () => {
+    expect(
+      usesTruthinessCdnFallback(
+        '  const cdn = process.env.MEDIA_CDN_URL?.trim().replace(/\\/+$/, "") || "https://media.rippleugc.com";',
+      ),
+    ).toBe(true);
+    expect(usesTruthinessCdnFallback("const o = getMediaCdnOrigin() || bucketUrl;")).toBe(true);
+    // `??` is the correct operator — an explicitly-blank value must NOT be
+    // silently swapped for a default.
+    expect(usesTruthinessCdnFallback("resolveCdnOriginOrDefault(raw ?? fallback)")).toBe(false);
+    expect(usesTruthinessCdnFallback("if (a || b) return;")).toBe(false);
+  });
+
+  it("NO file falls back on the CDN origin with `||` (the 1,018-row line)", () => {
+    // This is the claim scripts/s3-cdn-rewrite-plan.ts already makes on this
+    // file's behalf. Until now it was not true of any assertion here.
+    const offenders: string[] = [];
+    for (const dir of SEARCH_DIRS) {
+      for (const abs of walk(join(ROOT, dir))) {
+        const src = stripCommentLines(readFileSync(abs, "utf8"));
+        for (const line of src.split("\n")) {
+          if (usesTruthinessCdnFallback(line)) {
+            offenders.push(`${relative(ROOT, abs).split(sep).join("/")}: ${line.trim()}`);
+          }
+        }
+      }
+    }
+    expect(
+      offenders,
+      offenders.length === 0
+        ? ""
+        : `Truthiness fallback on the CDN origin:\n${offenders.map((o) => `  - ${o}`).join("\n")}\n\n` +
+            `\`||\` accepts the literal string "[SENSITIVE]" as a usable origin — that is\n` +
+            `how 1,018 production rows were corrupted. Use isValidMediaCdnOrigin()/\n` +
+            `getMediaCdnOrigin(), or \`??\` if you only mean "when absent".`,
+    ).toEqual([]);
   });
 });
