@@ -1,9 +1,17 @@
 /**
- * Detect Meta/session-invalidated and TikTok dead-refresh-token publish
- * failures — both in post activity logs (the post-detail reconnect banner)
- * and in raw provider error text (the needsReauthAt stamping logic in
- * lib/posts/needs-reauth.ts). Kept single-source here so every caller agrees
- * on what counts as a HARD provider-credential failure worth surfacing.
+ * Classify account-level publish failures — both in post activity logs (the
+ * post-detail banner) and in raw provider error text (the needsReauthAt
+ * stamping logic in lib/posts/needs-reauth.ts). Kept single-source here so
+ * every caller agrees on what counts as a HARD provider-credential failure
+ * worth surfacing.
+ *
+ * TWO DISJOINT FAMILIES, and the split is the point:
+ *  - CREDENTIAL failures (Meta session invalidated / permission revoked /
+ *    Page permissions never granted, TikTok dead refresh token) — re-running
+ *    OAuth fixes them, so they imply "reconnect" and stamp needsReauthAt.
+ *  - Meta's IDENTITY CHECKPOINT — reconnecting cannot fix it; a human must
+ *    confirm their identity inside Meta. Never implies reconnect, never
+ *    stamps needsReauthAt. See META_IDENTITY_CONFIRMATION below.
  */
 export interface PostLogLike {
   level: string;
