@@ -8,7 +8,6 @@
  *
  * Writes scraped videos to PublicCreatorVideo (shared across all users).
  */
-import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { fetchInstagramCreatorPostsViaRapidApiWithCutoff } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
@@ -21,9 +20,9 @@ import {
   mirrorThumbnails,
   thumbnailMirrorFields,
 } from "@/lib/inspiration/thumbnail-mirror";
-import { popularCreatorEnrichQueue } from "@/lib/queue";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
-import { utcDateKey } from "@/lib/date-utc";
+import { fastFields } from "@/lib/inspiration/fast-fields";
+import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
@@ -287,6 +286,13 @@ export async function refreshPublicCreator(
           platformVideoId: video.platformVideoId,
           caption: video.caption,
           ...thumbnailMirrorFields(thumbnail),
+          // Phase-1 (fast path) enrichment scalars — pure, zero-cost functions
+          // of the caption, written in the same statement as the row instead
+          // of waiting on the background pass. Create-branch ONLY: the
+          // `update` branch below must never overwrite a transcript-derived
+          // hook with a caption-derived one on re-scrape. Does NOT set
+          // `enrichedAt` — the row still owes a transcript + embedding.
+          ...fastFields({ caption: video.caption }),
           mediaUrl: video.mediaUrl ?? null,
           postUrl: video.postUrl,
           viewCount: video.viewCount,
@@ -412,37 +418,35 @@ export async function refreshPublicCreator(
           err instanceof Error ? err.message : String(err),
         );
       }
-      try {
-        const dateKey = utcDateKey(new Date());
-        // verifier round 1, item 2 — the previous jobId
-        // `rotation-enrich-<id>-<dateKey>` deduped-to-noop against a
-        // RETAINED COMPLETED job (BullMQ treats `add()` with an existing
-        // jobId as a silent no-op — see lib/queue.ts:86-102 for the same
-        // failure pattern's original writeup). A stray creator (never
-        // covered by the enrich worker's default poll — PR-A item 3) that
-        // gets scraped TWICE the same day, finding NEW videos the second
-        // time, would collide on that jobId and silently drop the second
-        // batch from enrichment forever — a stray has no poll safety-net to
-        // pick it up later. Folding a short deterministic content hash of
-        // the sorted videoIds into the jobId means two same-day calls with
-        // DIFFERENT videoIds get DIFFERENT jobIds (both enqueue), while two
-        // calls with the SAME videoIds still collapse to the same jobId
-        // (a genuine duplicate/retry with identical content still dedupes).
-        const videoIdsHash = createHash("sha256")
-          .update([...newVideoIds].sort().join(","))
-          .digest("hex")
-          .slice(0, 12);
-        await popularCreatorEnrichQueue.add(
-          "rotation-enrich",
-          { videoIds: newVideoIds },
-          { jobId: `rotation-enrich-${creator.id}-${dateKey}-${videoIdsHash}` },
-        );
-      } catch (err) {
-        console.warn(
-          `[PublicCreator Refresh] Failed to enqueue enrichment for ${newVideoIds.length} new videos (@${creator.username}):`,
-          err instanceof Error ? err.message : String(err),
-        );
-      }
+      // verifier round 1, item 2 — the jobId is `rotation-enrich-<id>-
+      // <dateKey>-<contentHash>`. An earlier `rotation-enrich-<id>-<dateKey>`
+      // deduped-to-noop against a RETAINED COMPLETED job (BullMQ treats
+      // `add()` with an existing jobId as a silent no-op — see
+      // lib/inspiration/auto-enrich-policy.ts "Rule 3" and `videoMirrorJobId`
+      // in lib/queue.ts for the bullmq lua that does it). A stray creator
+      // (never covered by the enrich worker's default poll — PR-A item 3)
+      // that gets scraped TWICE the same day, finding NEW videos the second
+      // time, would collide on that jobId and silently drop the second batch
+      // from enrichment forever — a stray has no poll safety-net to pick it
+      // up later. Folding a short deterministic content hash of the sorted
+      // videoIds into the jobId means two same-day calls with DIFFERENT
+      // videoIds get DIFFERENT jobIds (both enqueue), while two calls with the
+      // SAME videoIds still collapse (a genuine duplicate/retry still dedupes).
+      //
+      // Now routed through the shared `enqueueAutoEnrich` helper so this path,
+      // the pasted-reference path, and the backfill script share ONE copy of
+      // the jobId rule and ONE copy of the no-scraper platform gate. The
+      // helper also bounds the wait: the producer Redis connection leaves
+      // ioredis's offline queue enabled, so a bare `add()` HANGS rather than
+      // rejecting during an outage — which in this loop would stall the whole
+      // rotation, not just this creator. The jobId SHAPE is unchanged.
+      await enqueueAutoEnrich({
+        jobName: "rotation-enrich",
+        logPrefix: `[PublicCreator Refresh] @${creator.username}:`,
+        jobIdPrefix: `rotation-enrich-${creator.id}`,
+        platform: creator.platform,
+        videoIds: newVideoIds,
+      });
     }
 
     return {
