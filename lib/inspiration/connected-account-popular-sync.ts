@@ -6,10 +6,48 @@
  * social account a platform creator connects (IG/TikTok/YouTube — see
  * RECONCILABLE_PLATFORMS) now upserts a PublicCreator row, keyed by the
  * SAME (platform, username) identity the admin-curated corpus already uses
- * (PublicCreator.@@unique([platform, username])) and lower-cased exactly
- * like publicCreatorDedupKeyFor (lib/brand-inspiration.ts) so an auto row
- * and an admin-curated row for the same handle always collide onto ONE row
- * rather than silently duplicating.
+ * (PublicCreator.@@unique([platform, username])) and CANONICALIZED exactly
+ * like every other producer (lib/inspiration/creator-identity.ts) so an auto
+ * row and an admin-curated row for the same handle always collide onto ONE
+ * row rather than silently duplicating.
+ *
+ * ─── 2026-07-26: this module WAS the duplicate producer ────────────────────
+ *
+ * The original `upsertOne` looked its row up with
+ * `findUnique({ platform_username: { platform, username: raw.toLowerCase() } })`
+ * — an EXACT-CASE lookup against a CASE-SENSITIVE Postgres unique index. Its
+ * two sibling identity resolvers (`lib/refresh/targets.ts::resolvePublicCreator
+ * Identity` and `lib/brand-inspiration.ts::resolvePublicCreators`) both do a
+ * case-INSENSITIVE `findFirst` for precisely this reason; this one did not, so
+ * it could not see the pre-existing Title-Case row a legacy producer had left
+ * behind and minted a parallel lowercase row beside it. Its first full
+ * production backfill tick forked **74 duplicate creators in a 22-second
+ * window** (2026-07-25T00:00:00.935Z → 00:00:15.170Z).
+ *
+ * Three changes close it, all of them here:
+ *
+ *   1. LOOKUP folds on `lower(btrim(username))` — the same expression the
+ *      database's case-insensitive unique index folds on, so a lookup can
+ *      never disagree with the constraint (a weaker fold would just turn
+ *      silent duplication into a P2002 at write time). Raw SQL because Prisma
+ *      cannot express `btrim` in a `where`, and `mode: "insensitive"` alone
+ *      would still miss the trailing-space collisions that actually exist in
+ *      production (`"Lokiemployed "`, `"Jiro "`).
+ *   2. WRITES are canonical (`lower(btrim(strip-@))`), never `toLowerCase()`
+ *      of an untrimmed string.
+ *   3. NON-HANDLES ARE SKIPPED rather than fabricated. `ConnectedAccount
+ *      .username` is not a handle — it holds the YouTube channel TITLE and
+ *      the Post-for-Me TikTok `display_name` (or a bare `spc_…` provider id).
+ *      Writing those as usernames is what created 62 `spc_*` "handles" and
+ *      dozens of channel-title "handles" that can never be scraped and can
+ *      never render a working profile link. The human-readable string is now
+ *      preserved in `displayName` instead of being laundered into `username`.
+ *      See lib/inspiration/creator-identity.ts for the full rationale.
+ *
+ * The CHURN pass deliberately did NOT get the shape guard: it keys on every
+ * active account's canonical fold regardless of whether that account would be
+ * creatable today, so tightening the create path can never mass-deactivate
+ * rows a previous, looser tick had legitimately created.
  *
  * Two call sites, one function:
  *   - Scoped (`connectedAccountId` passed) — the "immediate hook" fired
@@ -38,8 +76,13 @@
  * (excludedByAdmin) is likewise never overridden — see upsertOne.
  */
 import { prisma } from "@/lib/prisma";
-import type { Platform } from "@prisma/client";
+import { Prisma, type Platform } from "@prisma/client";
 import { resolveCampaignNicheId } from "@/lib/campaign/niche-stamp";
+import {
+  creatorIdentityKey,
+  resolveCreatorIdentityFromConnectedAccount,
+  type ResolvedCreatorIdentity,
+} from "@/lib/inspiration/creator-identity";
 
 /**
  * Platforms this reconciler will ever create a PublicCreator row for.
@@ -73,6 +116,16 @@ export interface ReconcileConnectedAccountsResult {
   churned: number;
   /** Rows touched this run (created or updated) that still have no niche. */
   nicheless: number;
+  /**
+   * Active accounts whose `username` is not a usable public handle (a YouTube
+   * channel title, a TikTok display name, a `spc_…`/`sa_…` Post-for-Me
+   * placeholder id) and so minted NO creator row this run. Reported rather
+   * than silently dropped: a persistently high number here is the signal that
+   * a provider's real handle needs capturing at the OAuth callback (YouTube's
+   * `snippet.customUrl` is fetched today and discarded — see
+   * app/api/oauth/youtube/callback/route.ts).
+   */
+  skippedUnresolvableHandle: number;
 }
 
 interface ActiveAccountRow {
@@ -80,6 +133,7 @@ interface ActiveAccountRow {
   userId: string;
   platform: Platform;
   username: string;
+  displayName: string | null;
   campaignId: string | null;
   createdAt: Date;
 }
@@ -91,12 +145,19 @@ const EMPTY_RESULT: ReconcileConnectedAccountsResult = {
   skippedAdminOwned: 0,
   churned: 0,
   nicheless: 0,
+  skippedUnresolvableHandle: 0,
 };
 
-/** Same dedup identity as PublicCreator's own unique key, case-folded. */
-function dedupKey(platform: Platform, username: string): string {
-  return `${platform}:${username.toLowerCase()}`;
-}
+/** Columns every ActiveAccountRow needs — shared by both query shapes. */
+const ACTIVE_ACCOUNT_SELECT = {
+  id: true,
+  userId: true,
+  platform: true,
+  username: true,
+  displayName: true,
+  campaignId: true,
+  createdAt: true,
+} as const;
 
 /**
  * Resolve the niche to stamp on a freshly-reconciled row for `account`.
@@ -140,6 +201,50 @@ async function resolveNicheForAccount(
   return null;
 }
 
+/** The subset of a PublicCreator row the reconciler reads before writing. */
+interface ExistingCreatorRow {
+  id: string;
+  source: string;
+  popularNicheId: string | null;
+  displayName: string | null;
+}
+
+/**
+ * Find the creator row that already represents `username` on `platform`,
+ * folding on `lower(btrim(username))`.
+ *
+ * THIS IS THE FIX for the 74-duplicate fork. The fold is expression-identical
+ * to the database's `PublicCreator_platform_username_ci_key` index, so this
+ * lookup and that constraint can never disagree — anything this returns null
+ * for is genuinely insertable, and anything insertable is genuinely absent.
+ *
+ * Raw SQL, deliberately: Prisma's `where` cannot express `btrim`, and
+ * `{ equals, mode: "insensitive" }` — what the two sibling resolvers use —
+ * folds case but NOT whitespace, which would still miss the trailing-space
+ * rows that actually exist in production (`"Lokiemployed "`, `"Jiro "`,
+ * `"Autonomotion Joshua "`). Parameterized via `Prisma.sql`, matching the
+ * repo's existing raw-SQL idiom (lib/creator-lifecycle-lock.ts).
+ *
+ * `ORDER BY "createdAt" ASC LIMIT 1` mirrors `resolvePublicCreatorIdentity`'s
+ * #SEC-7 rule: while legacy case-duplicates still exist, always adopt the
+ * OLDEST row so repeated calls can never bounce between two rows.
+ */
+async function findCreatorByCanonicalUsername(
+  platform: Platform,
+  username: string,
+): Promise<ExistingCreatorRow | null> {
+  const rows = await prisma.$queryRaw<ExistingCreatorRow[]>(
+    Prisma.sql`
+      SELECT id, source::text AS source, "popularNicheId", "displayName"
+        FROM "PublicCreator"
+       WHERE platform = CAST(${platform} AS "Platform")
+         AND lower(btrim(username)) = ${username}
+       ORDER BY "createdAt" ASC
+       LIMIT 1`,
+  );
+  return rows[0] ?? null;
+}
+
 /**
  * Upsert the PublicCreator row backing `account`. Never touches an
  * ADMIN-sourced row on a (platform, username) collision — admin curation
@@ -147,27 +252,46 @@ async function resolveNicheForAccount(
  * exclusively derived at video-sync time — see the module doc comment);
  * only a brand-new row gets an explicit `isPopular: false` (0 videos, can't
  * qualify yet).
+ *
+ * Returns `skippedUnresolvableHandle` when the account carries no usable
+ * public handle — see resolveCreatorIdentityFromConnectedAccount. We would
+ * rather have no creator row than one keyed by a display name.
  */
 async function upsertOne(
   account: ActiveAccountRow,
   nicheId: string | null,
 ): Promise<{
-  status: "created" | "updated" | "skippedAdminOwned";
+  status:
+    | "created"
+    | "updated"
+    | "skippedAdminOwned"
+    | "skippedUnresolvableHandle";
   nicheless: boolean;
 }> {
-  const username = account.username.toLowerCase();
-  const existing = await prisma.publicCreator.findUnique({
-    where: {
-      platform_username: { platform: account.platform, username },
-    },
-    select: { id: true, source: true, popularNicheId: true },
-  });
+  const identity: ResolvedCreatorIdentity | null =
+    resolveCreatorIdentityFromConnectedAccount(account);
+  if (!identity) {
+    return { status: "skippedUnresolvableHandle", nicheless: false };
+  }
+  const { username, displayName } = identity;
+
+  const existing = await findCreatorByCanonicalUsername(
+    account.platform,
+    username,
+  );
 
   if (!existing) {
     await prisma.publicCreator.create({
       data: {
         platform: account.platform,
         username,
+        // The human-readable name the raw ConnectedAccount.username was
+        // carrying — recorded here instead of being written into `username`,
+        // which is what made display names look like handles in the first
+        // place. Null when the account gave us nothing beyond the handle;
+        // lib/scrape/public-creator-profile-sync.ts fills those from the
+        // provider's profile endpoint on the next scrape.
+        ...(displayName ? { displayName } : {}),
         source: "PLATFORM",
         sourcedFromConnectedAccountId: account.id,
         autoActive: true,
@@ -187,12 +311,18 @@ async function upsertOne(
   // by a previous reconcile tick or, defensively, by an admin edit).
   const fillNiche =
     existing.popularNicheId === null && nicheId ? nicheId : undefined;
+  // Same fill-if-null contract for displayName: a name already on the row
+  // (admin-entered, or fetched from the provider's own profile endpoint,
+  // which is a better source than a ConnectedAccount username) always wins.
+  const fillDisplayName =
+    existing.displayName === null && displayName ? displayName : undefined;
   await prisma.publicCreator.update({
     where: { id: existing.id },
     data: {
       sourcedFromConnectedAccountId: account.id,
       autoActive: true,
       ...(fillNiche ? { popularNicheId: fillNiche } : {}),
+      ...(fillDisplayName ? { displayName: fillDisplayName } : {}),
     },
   });
   const finalNiche = existing.popularNicheId ?? fillNiche ?? null;
@@ -214,15 +344,7 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
   if (options.connectedAccountId) {
     const account = await prisma.connectedAccount.findUnique({
       where: { id: options.connectedAccountId },
-      select: {
-        id: true,
-        userId: true,
-        platform: true,
-        username: true,
-        campaignId: true,
-        createdAt: true,
-        disconnectedAt: true,
-      },
+      select: { ...ACTIVE_ACCOUNT_SELECT, disconnectedAt: true },
     });
     if (
       !account ||
@@ -239,14 +361,7 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
         id: { not: account.id },
         campaignId: { not: null },
       },
-      select: {
-        id: true,
-        userId: true,
-        platform: true,
-        username: true,
-        campaignId: true,
-        createdAt: true,
-      },
+      select: ACTIVE_ACCOUNT_SELECT,
     });
     const siblingsByUser = new Map<string, ActiveAccountRow[]>([
       [account.userId, siblings],
@@ -266,6 +381,8 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
       skippedAdminOwned: outcome.status === "skippedAdminOwned" ? 1 : 0,
       churned: 0,
       nicheless: outcome.nicheless ? 1 : 0,
+      skippedUnresolvableHandle:
+        outcome.status === "skippedUnresolvableHandle" ? 1 : 0,
     };
   }
 
@@ -275,14 +392,7 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
       disconnectedAt: null,
       platform: { in: [...RECONCILABLE_PLATFORMS] },
     },
-    select: {
-      id: true,
-      userId: true,
-      platform: true,
-      username: true,
-      campaignId: true,
-      createdAt: true,
-    },
+    select: ACTIVE_ACCOUNT_SELECT,
     orderBy: { createdAt: "asc" },
   });
 
@@ -293,12 +403,12 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
     else siblingsByUser.set(a.userId, [a]);
   }
 
-  // Dedup by (platform, username) — the earliest-connected active account
-  // for a shared handle is the canonical backing account (rare: two
+  // Dedup by (platform, canonical username) — the earliest-connected active
+  // account for a shared handle is the canonical backing account (rare: two
   // different RippleUGC users both connecting the same public handle).
   const canonical = new Map<string, ActiveAccountRow>();
   for (const a of activeAccounts) {
-    const key = dedupKey(a.platform, a.username);
+    const key = creatorIdentityKey(a.platform, a.username);
     if (!canonical.has(key)) canonical.set(key, a);
   }
 
@@ -317,18 +427,30 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
     const outcome = await upsertOne(account, nicheId);
     if (outcome.status === "created") result.created++;
     else if (outcome.status === "updated") result.updated++;
+    else if (outcome.status === "skippedUnresolvableHandle")
+      result.skippedUnresolvableHandle++;
     else result.skippedAdminOwned++;
     if (outcome.nicheless) result.nicheless++;
   }
 
   // Churn pass — see ReconcileConnectedAccountsResult.churned doc comment.
+  //
+  // The active-key set is built from EVERY active account's canonical fold,
+  // including accounts whose username is not a usable handle and which
+  // therefore minted no row above. That asymmetry is deliberate: churn asks
+  // "is the backing account still live?", never "would we create this row
+  // today?". Folding the create path's new shape guard into churn would
+  // instead read as "every `spc_*` and channel-title row a previous, looser
+  // tick created is now unbacked" and deactivate all of them (and force
+  // `isPopular: false`) on the very first tick after deploy — a silent mass
+  // demotion that has nothing to do with anyone disconnecting anything.
   const autoActiveRows = await prisma.publicCreator.findMany({
     where: { source: "PLATFORM", autoActive: true },
     select: { id: true, platform: true, username: true },
   });
   const activeKeys = new Set(canonical.keys());
   const toChurn = autoActiveRows.filter(
-    (r) => !activeKeys.has(dedupKey(r.platform, r.username)),
+    (r) => !activeKeys.has(creatorIdentityKey(r.platform, r.username)),
   );
   if (toChurn.length > 0) {
     await prisma.publicCreator.updateMany({

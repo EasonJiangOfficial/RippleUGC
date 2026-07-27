@@ -36,6 +36,10 @@ export default function HarnessIndex() {
       label:
         "AccountReconnectBanner — identity checkpoint vs. reconnect classes",
     },
+    {
+      href: "/review/harness/creator-identity-cards",
+      label: "Creator card identity — displayName null vs populated",
+    },
   ];
 
   return (
