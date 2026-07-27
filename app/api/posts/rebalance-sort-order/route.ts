@@ -22,6 +22,7 @@
  * Response: `{ success: true, count }` on 200.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -154,19 +155,51 @@ export async function POST(req: NextRequest) {
           { _httpStatus: 409 },
         );
       }
-      // Per-row UPDATE — can't use updateMany because each id needs
-      // a unique sortOrder.
-      for (const s of sortOrders) {
-        await tx.scheduledPost.update({
-          where: { id: s.id },
-          data: { sortOrder: s.sortOrder },
-        });
-      }
-    });
+      // Codex pass-3 P1.C: a plain per-row `update` loop of up to 500 rows
+      // (one round-trip each) while holding the section under `FOR UPDATE`
+      // was the actual timeout risk, not the lock itself. Collapse it into
+      // ONE statement — an `UPDATE … FROM (VALUES …)` matching each row to
+      // its own new sortOrder — so the batch is a single round-trip
+      // regardless of size. `tx.$executeRaw` runs inside the same
+      // transaction, so it reuses the row locks already taken by the
+      // `SELECT … FOR UPDATE` above; nothing about the lock ordering changes.
+      const updateValues = Prisma.join(
+        sortOrders.map(
+          (s) => Prisma.sql`(${s.id}::text, ${s.sortOrder}::int)`,
+        ),
+      );
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE "ScheduledPost" AS sp
+        SET "sortOrder" = v.sort_order
+        FROM (VALUES ${updateValues}) AS v(id, sort_order)
+        WHERE sp.id = v.id
+      `);
+    },
+      // Codex pass-3 P1.11: an explicit tx budget sized for the max 500-row
+      // batch, instead of inheriting Prisma's 5s interactive-transaction
+      // default. The section lock (FOR UPDATE) is held for the duration, so
+      // this also bounds how long a rebalance can hold up a concurrent
+      // rebalance/insert into the same section.
+      { timeout: 15_000, maxWait: 5_000 },
+    );
   } catch (err) {
     if (err && typeof err === "object" && "_httpStatus" in err) {
       const e = err as { _httpStatus: number; message: string };
       return NextResponse.json({ error: e.message }, { status: e._httpStatus });
+    }
+    // Prisma surfaces an interactive-transaction timeout as P2028 (the tx
+    // budget above was exhausted — most likely waiting on the section's
+    // FOR UPDATE lock behind a concurrent rebalance). Map it to a retryable
+    // 409, matching the reassign/approve routes' P2028→409 idiom, rather
+    // than falling through to a bare 500.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2028"
+    ) {
+      return NextResponse.json(
+        { error: "Rebalance timed out, please try again" },
+        { status: 409 },
+      );
     }
     // eslint-disable-next-line no-console
     console.error("[rebalance] tx failed:", err);

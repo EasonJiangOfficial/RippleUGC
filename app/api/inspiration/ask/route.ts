@@ -69,10 +69,27 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const before = searchParams.get("before");
 
+  // `before` must be a well-formed date if present — an unparseable value
+  // (e.g. `?before=garbage`) must NOT be silently ignored (that would widen
+  // the page to the caller's full history) and must NOT reach Prisma as an
+  // Invalid Date (that throws PrismaClientValidationError → an unhandled
+  // 500). Reject it with a clear 400 instead.
+  let beforeDate: Date | undefined;
+  if (before !== null) {
+    const beforeMs = Date.parse(before);
+    if (!Number.isFinite(beforeMs)) {
+      return NextResponse.json(
+        { error: "Invalid `before` cursor" },
+        { status: 400 },
+      );
+    }
+    beforeDate = new Date(beforeMs);
+  }
+
   const rows = await prisma.trendAskQuery.findMany({
     where: {
       userId: userId!,
-      ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+      ...(beforeDate ? { createdAt: { lt: beforeDate } } : {}),
     },
     orderBy: { createdAt: "desc" },
     select: {

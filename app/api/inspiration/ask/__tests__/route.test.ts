@@ -167,6 +167,18 @@ describe("GET /api/inspiration/ask", () => {
     expect(res.status).toBe(403);
     expect(trendAskQueryFindManyMock).not.toHaveBeenCalled();
   });
+
+  // Fix #30: an unparseable `before` used to become an Invalid Date, which
+  // Prisma rejects with an unhandled 500 — and a silently-ignored bad cursor
+  // would widen the page instead. Reject it with a clear 400.
+  it("returns 400 for an unparseable `before` cursor instead of 500ing", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+
+    const res = await GET(makeGetReq({ before: "garbage" }));
+
+    expect(res.status).toBe(400);
+    expect(trendAskQueryFindManyMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/inspiration/ask", () => {

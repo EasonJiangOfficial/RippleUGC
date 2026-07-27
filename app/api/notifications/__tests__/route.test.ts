@@ -103,6 +103,43 @@ describe("GET /api/notifications", () => {
 
     expect(res.status).toBe(401);
   });
+
+  // Fix #36: a non-numeric limit/offset used to feed NaN straight into
+  // Prisma's take/skip and 500. Reject it with a clear 400 instead.
+  it("returns 400 for a non-numeric limit instead of 500ing on NaN", async () => {
+    const req = new NextRequest("http://localhost/api/notifications?limit=abc");
+    const res = await getNotifications(req);
+
+    expect(res.status).toBe(400);
+    expect(mockPrisma.notification.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a non-numeric offset instead of 500ing on NaN", async () => {
+    const req = new NextRequest("http://localhost/api/notifications?offset=xyz");
+    const res = await getNotifications(req);
+
+    expect(res.status).toBe(400);
+    expect(mockPrisma.notification.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a negative limit or offset", async () => {
+    const negLimit = await getNotifications(
+      new NextRequest("http://localhost/api/notifications?limit=-5"),
+    );
+    expect(negLimit.status).toBe(400);
+
+    const negOffset = await getNotifications(
+      new NextRequest("http://localhost/api/notifications?offset=-1"),
+    );
+    expect(negOffset.status).toBe(400);
+  });
+
+  it("returns 400 for a non-integer (fractional) limit or offset", async () => {
+    const res = await getNotifications(
+      new NextRequest("http://localhost/api/notifications?limit=10.5"),
+    );
+    expect(res.status).toBe(400);
+  });
 });
 
 describe("GET /api/notifications/count", () => {

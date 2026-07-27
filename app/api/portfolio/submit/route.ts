@@ -33,6 +33,35 @@ import { getPortfolioSettings } from "@/lib/portfolio/settings";
 /** Aggregate cap on declared upload bytes for a single submission (250 MB). */
 const MAX_TOTAL_UPLOAD_BYTES = 250 * 1024 * 1024;
 
+/**
+ * True iff a P2002 unique-constraint violation was on `Portfolio.slug` (or
+ * its derived `subdomain` — `subdomainFor(slug)` is a pure function of slug,
+ * so the two always collide together) rather than some OTHER unique column.
+ *
+ * This is the ONLY collision the retry loop below can fix by looping again
+ * (`allocateSlug` picks a fresh candidate each attempt) — most importantly it
+ * must NOT match `PortfolioAsset.storagePath`, which is deterministic (the
+ * same asset re-submitted) and would otherwise burn the whole 5-attempt
+ * budget retrying a collision that re-allocating the slug can never resolve.
+ *
+ * Prisma's `meta.target` shape varies by connector/version — matched as
+ * either the column-name array (`["slug"]`) or the index-name string
+ * (`"Portfolio_slug_key"` / `"Portfolio_subdomain_key"`). An absent/unknown
+ * target fails closed (returns false), so an unrecognized P2002 never burns a
+ * retry it can't fix either.
+ */
+function isSlugUniqueViolation(err: unknown): boolean {
+  const target = (err as { meta?: { target?: unknown } } | null)?.meta
+    ?.target;
+  if (Array.isArray(target)) {
+    return target.includes("slug") || target.includes("subdomain");
+  }
+  if (typeof target === "string") {
+    return target.includes("slug") || target.includes("subdomain");
+  }
+  return false;
+}
+
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
 
@@ -238,7 +267,24 @@ export async function POST(req: NextRequest) {
         break;
       } catch (err) {
         const code = (err as { code?: string } | null)?.code;
-        if (code === "P2002" && attempt < 4) continue; // slug race — retry
+        if (code === "P2002") {
+          if (isSlugUniqueViolation(err)) {
+            if (attempt < 4) continue; // slug race — retry with a fresh slug
+          } else {
+            // A different unique column collided (most importantly
+            // PortfolioAsset.storagePath). Retrying can never fix this — the
+            // same asset would collide again on every attempt — so burning
+            // the slug-retry budget on it only delays a deterministic
+            // failure. Short-circuit immediately with an actionable 409.
+            return NextResponse.json(
+              {
+                error:
+                  "One of your uploaded assets was already submitted elsewhere. Please re-upload it and try again.",
+              },
+              { status: 409 },
+            );
+          }
+        }
         throw err;
       }
     }
