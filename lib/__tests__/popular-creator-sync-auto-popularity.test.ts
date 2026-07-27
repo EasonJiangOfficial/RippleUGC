@@ -305,13 +305,17 @@ describe("recomputeAutoPopularity", () => {
   // status must SURVIVE the next recompute, not just the merge's own write.
   // `applyMerge` never writes `isPopular` directly — it moves the loser's
   // videos onto the survivor FIRST (so the aggregate below is over the
-  // UNION), then calls exactly this function. This test proves the
-  // "survivor keeps popular status" requirement holds against the REAL
-  // derivation, not merely against the merge script's one-time write: the
-  // survivor's OWN pre-merge views never crossed the bar, but once the
-  // popular loser's videos are aggregated in (simulating post-repoint
-  // state), recompute still promotes it.
-  it("a merge survivor whose OWN pre-merge views never crossed the bar is still promoted once the (now-repointed) popular loser's videos are aggregated in", async () => {
+  // UNION), then calls exactly this function.
+  //
+  // REWRITTEN 2026-07-26 (second ruling of the day, landed after this test
+  // was originally written): views no longer auto-promote AT ALL — see the
+  // "decision matrix" describe block above. A merge that repoints a viral
+  // loser's videos onto a quiet survivor is therefore NOT, by itself,
+  // promotion: `maxVideoViews` still reflects the honest post-merge union
+  // (it still feeds the "most viral" sort and the admin review queue), but
+  // `isPopular` tracks only the survivor's own promotedByAdmin/excludedByAdmin
+  // flags, same as any other recompute.
+  it("a merge survivor's maxVideoViews reflects the (now-repointed) popular loser's aggregated views, but the merge alone does NOT auto-promote it", async () => {
     // production pair: nickdpredicts (survivor, quiet) <- talkswitnick
     // (loser, viral) — talkswitnick's videos have already been moved onto
     // nickdpredicts's creatorId by the time this runs (applyMerge steps 1-2
@@ -322,6 +326,18 @@ describe("recomputeAutoPopularity", () => {
     const result = await recomputeAutoPopularity(
       "survivor",
       flags({ source: "PLATFORM", autoActive: true }),
+    );
+    expect(result.maxVideoViews).toBe(4_500_000);
+    expect(result.isPopular).toBe(false);
+  });
+
+  it("...but a merge survivor that WAS already promotedByAdmin stays popular through the recompute, merged-in views or not", async () => {
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
+      _max: { viewCount: 4_500_000 },
+    });
+    const result = await recomputeAutoPopularity(
+      "survivor",
+      flags({ source: "PLATFORM", autoActive: true, promotedByAdmin: true }),
     );
     expect(result.maxVideoViews).toBe(4_500_000);
     expect(result.isPopular).toBe(true);
