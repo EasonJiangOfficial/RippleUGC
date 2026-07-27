@@ -385,11 +385,25 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    // Both the Prisma pool and the shared ioredis client hold the event loop
-    // open; a CLI that needs Ctrl-C to exit is a CLI nobody trusts to run in a
-    // cron. Closed explicitly rather than with `process.exit()` so buffered
-    // stdout is fully flushed before the process goes away — a piped run
-    // (`| tee`) can otherwise lose the final lines of the report.
+    // A CLI that needs Ctrl-C to exit is a CLI nobody trusts to run in a cron,
+    // and this one does not exit on its own without help.
+    //
+    // WHY AN EXPLICIT EXIT RATHER THAN CLOSING THINGS. Importing `@/lib/queue`
+    // — which this script does transitively, via warm-mirror.ts — constructs
+    // TWENTY-THREE BullMQ Queues at module load, and each opens its own
+    // ioredis connection from `getRedisConnection()`. They are therefore all
+    // open here even on a `--dry-run` that enqueued nothing and named none of
+    // them, and every one holds the event loop open. Closing the two this
+    // feature added is worse than useless: it does not stop the hang (verified
+    // empirically — the script printed its entire report and then sat there)
+    // while implying a completeness it does not have, and enumerating all 23
+    // would silently rot the moment someone adds a 24th.
+    //
+    // So: release what this script genuinely owns, then exit — but only AFTER
+    // stdout has actually drained. `process.exit()` truncates pending async
+    // writes, and stdout is a pipe (not a tty) under `| tee` or a cron's log
+    // capture, which is exactly when losing the final lines of the report
+    // matters most. The write-callback fires once the data has reached the OS.
     await prisma.$disconnect().catch(() => {});
     try {
       const { getPublisher } = await import("@/lib/redis-pubsub");
@@ -397,4 +411,6 @@ main()
     } catch {
       /* already closed, or never opened */
     }
+    await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+    process.exit(process.exitCode ?? 0);
   });
