@@ -10,7 +10,10 @@
  *
  *   2. Re-registration consistency — re-registering over an UNVERIFIED account
  *      fully re-applies role/plan/trial/brand fields (no role/plan desync),
- *      instead of only rewriting passwordHash/name/verificationCode.
+ *      and — separately (#18) — the update NEVER rewrites passwordHash/name:
+ *      an unverified row proves nothing about who is POSTing, so the stored
+ *      hash must be left untouched (a mistyped password goes through
+ *      forgot-password, which proves inbox control).
  *
  * The session is N/A (register is public). Rate-limit, Prisma, the
  * verification-email send, bcrypt and the Stripe trial constant are mocked so
@@ -162,8 +165,15 @@ describe("POST /api/auth/register — re-registration consistency", () => {
     expect(data.brandRole).toBeNull();
     expect(data.brandCompanySize).toBeNull();
     expect(data.brandSeats).toBe(1);
-    // Credentials still rotated.
-    expect(data.passwordHash).toBe("hashed-pw");
+    // SECURITY (#18): credentials must NOT be touched by re-registering over
+    // an unverified row — an unverified email proves nothing about who is
+    // POSTing. The stored hash stays whatever it already was; only the
+    // account owner (proven via forgot-password) may rotate it. This
+    // previously asserted the OPPOSITE — `expect(data.passwordHash).toBe(
+    // "hashed-pw")` — which pinned the credential-overwrite vulnerability as
+    // expected behaviour.
+    expect(data).not.toHaveProperty("passwordHash");
+    expect(data).not.toHaveProperty("name");
   });
 
   // Public registration is creator-only: brand accounts are provisioned by the

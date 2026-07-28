@@ -10,6 +10,8 @@
  *   - unknown event type → 200, no DB writes (Resend may add new events)
  *   - User not found → 200 (no crash; updateMany returns 0 rows silently)
  *   - codex revision: lowercased email lookup
+ *   - #35: stale svix-timestamp (outside the 5 min Svix tolerance window) →
+ *     401 replay-protection rejection; a fresh one is still accepted
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createHmac } from "crypto";
@@ -185,6 +187,36 @@ describe("Resend webhook route", () => {
       data: expect.objectContaining({
         emailDeliveryStatus: "bounced",
       }),
+    });
+  });
+
+  it("stale svix-timestamp (10 min old) → 401, no DB writes (replay protection, #35)", async () => {
+    const staleTimestamp = (Math.floor(Date.now() / 1000) - 10 * 60).toString();
+    const req = buildSignedRequest(
+      { type: "email.bounced", data: { email_id: "x", to: "u@example.com" } },
+      { timestamp: staleTimestamp },
+    );
+
+    const res = await postWebhook(req);
+
+    expect(res.status).toBe(401);
+    expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.emailOutbox.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("fresh svix-timestamp (well within the 5 min window) → 200, processes normally", async () => {
+    const freshTimestamp = (Math.floor(Date.now() / 1000) - 60).toString();
+    const req = buildSignedRequest(
+      { type: "email.bounced", data: { email_id: "x", to: "u@example.com" } },
+      { timestamp: freshTimestamp },
+    );
+
+    const res = await postWebhook(req);
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.user.updateMany).toHaveBeenCalledWith({
+      where: { email: "u@example.com" },
+      data: expect.objectContaining({ emailDeliveryStatus: "bounced" }),
     });
   });
 

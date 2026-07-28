@@ -118,11 +118,19 @@ export async function POST(req: NextRequest) {
 
     let userId: string;
     if (existing && !existing.emailVerified) {
+      // SECURITY: do NOT touch passwordHash/name here. An unverified row
+      // proves nothing about who is POSTing this request — anyone who knows
+      // (or guesses) an unverified address could otherwise overwrite its
+      // credentials and hijack the account before the real owner ever
+      // verifies it. The only thing this branch is allowed to do is
+      // re-issue a fresh verification code to the SAME (already-looked-up)
+      // address — a mistyped password is fixed via forgot-password instead,
+      // which requires proving control of the inbox. role/plan/trial/brand
+      // fields are still reset (registrationDefaults) since those aren't
+      // credentials and the account is unusable until verified anyway.
       const updated = await prisma.user.update({
         where: { email },
         data: {
-          passwordHash,
-          name,
           verificationCode,
           verificationExpiry,
           ...registrationDefaults,

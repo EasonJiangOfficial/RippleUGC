@@ -15,6 +15,13 @@
  * We HMAC-verify with the shared secret from `RESEND_WEBHOOK_SECRET`. A
  * mismatched or missing signature returns 401 — no DB writes happen.
  *
+ * Replay protection (#35): the HMAC folds `svix-timestamp` into the signed
+ * payload, but that only proves the timestamp wasn't tampered with — nothing
+ * previously checked it was RECENT, so a captured (id, timestamp, signature,
+ * body) tuple stayed replayable forever. We now enforce Svix's documented
+ * tolerance window (5 minutes either side of "now") and reject outside it,
+ * fail-closed, before any DB write.
+ *
  * Codex revision of #13: ALWAYS lowercase the recipient email before the
  * User.email lookup. Postgres `=` is case-sensitive — a mixed-case
  * webhook payload (`User.email = "Foo@Bar.com"`) silently misses the
@@ -45,6 +52,25 @@ interface ResendWebhookPayload {
     /** Some payloads include `from` for symmetry. */
     from?: string;
   };
+}
+
+/** Svix's documented replay-protection tolerance: 5 minutes either side. */
+const SVIX_TIMESTAMP_TOLERANCE_SEC = 5 * 60;
+
+/**
+ * Validate that a `svix-timestamp` header is within the tolerance window of
+ * "now" (fails closed — a missing/non-numeric header is never fresh). This
+ * is the freshness half of replay protection; `verifySvixSignature` below
+ * only proves the timestamp wasn't tampered with, not that it's recent.
+ */
+function isSvixTimestampFresh(
+  timestampHeader: string,
+  toleranceSec = SVIX_TIMESTAMP_TOLERANCE_SEC,
+): boolean {
+  const ts = Number(timestampHeader);
+  if (!Number.isFinite(ts)) return false;
+  const nowSec = Date.now() / 1000;
+  return Math.abs(nowSec - ts) <= toleranceSec;
 }
 
 /**
@@ -130,6 +156,16 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!svixId || !svixTimestamp || !svixSignature) {
     return NextResponse.json(
       { error: "Missing signature headers" },
+      { status: 401 },
+    );
+  }
+
+  // Fail closed on a stale (or future, clock-skew-abused) timestamp BEFORE
+  // spending an HMAC computation on it — a valid signature over an old
+  // payload is exactly what a replayed request looks like.
+  if (!isSvixTimestampFresh(svixTimestamp)) {
+    return NextResponse.json(
+      { error: "Timestamp outside tolerance window" },
       { status: 401 },
     );
   }
