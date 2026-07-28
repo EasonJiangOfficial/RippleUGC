@@ -168,14 +168,22 @@ export function groupPosts(
         // scheduledAt DESC for legacy rows that haven't been touched
         // since the backfill (sortOrder === undefined / null) so the
         // existing newest-first feel survives.
+        //
+        // Hardening #9 — sortOrder AND scheduledAt can both legitimately
+        // tie (duplicate sortOrders are a known accepted transient; equal
+        // scheduledAt slots are normal). Array.sort is stable, but that
+        // only preserves whatever order the rows ARRIVED in — it can't
+        // manufacture determinism the server didn't already provide. Add
+        // an `id` tiebreak so a full tie still sorts the same way every
+        // time, matching the server's `orderBy` in app/api/posts/route.ts.
         posts: [...g.posts].sort((a, b) => {
           const sa = a.sortOrder ?? -Infinity;
           const sb = b.sortOrder ?? -Infinity;
           if (sa !== sb) return sb - sa;
-          return (
-            new Date(b.scheduledAt).getTime() -
-            new Date(a.scheduledAt).getTime()
-          );
+          const ta = new Date(a.scheduledAt).getTime();
+          const tb = new Date(b.scheduledAt).getTime();
+          if (ta !== tb) return tb - ta;
+          return a.id.localeCompare(b.id);
         }),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
@@ -195,14 +203,18 @@ export function groupPosts(
         // scheduledAt DESC for legacy rows that haven't been touched
         // since the backfill (sortOrder === undefined / null) so the
         // existing newest-first feel survives.
+        //
+        // Hardening #9 — see the identical comment on the block above:
+        // add an `id` tiebreak so a full sortOrder+scheduledAt tie is
+        // still deterministic.
         posts: [...g.posts].sort((a, b) => {
           const sa = a.sortOrder ?? -Infinity;
           const sb = b.sortOrder ?? -Infinity;
           if (sa !== sb) return sb - sa;
-          return (
-            new Date(b.scheduledAt).getTime() -
-            new Date(a.scheduledAt).getTime()
-          );
+          const ta = new Date(a.scheduledAt).getTime();
+          const tb = new Date(b.scheduledAt).getTime();
+          if (ta !== tb) return tb - ta;
+          return a.id.localeCompare(b.id);
         }),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));

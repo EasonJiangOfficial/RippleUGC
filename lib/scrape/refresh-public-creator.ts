@@ -8,7 +8,9 @@
  *
  * Writes scraped videos to PublicCreatorVideo (shared across all users).
  */
+import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
+import { getPublisher } from "@/lib/redis-pubsub";
 import { fetchInstagramCreatorPostsViaRapidApiWithCutoff } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
 import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget";
@@ -32,6 +34,98 @@ import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
 import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
 
+// ─── Per-creator scrape lock (hardening #31) ────────────────────────────────
+//
+// Same PublicCreator can be enqueued for a scrape from multiple, mutually
+// unaware sources: campaign-add (`scrape-${creator.id}-${Date.now()}`), the
+// daily cron (`daily-${creator.id}-${dateKey}` — same-day dedupes fine), and
+// admin bulk refresh. Because campaign-add and admin bulk mint a timestamped
+// jobId, BullMQ's per-jobId dedupe can never collapse a cross-source
+// collision, and worker/scrape.ts runs concurrency: 3 — so two calls into
+// this function for the SAME creator can genuinely race, each independently
+// paying for a RapidAPI/tiktok-api23 fetch.
+//
+// This is a short-lived Redis SETNX lock scoped to `refreshPublicCreator`
+// only, built on the SAME `getPublisher()` shared client + SET NX idiom
+// already used for other Redis dedupe/locks in this exact package —
+// lib/scrape/looter2-budget.ts's alert dedupe, lib/inspiration/heal-thumbnail.ts's
+// scraper-miss cache, and (for the acquire/release-with-token-checked-CAS
+// shape specifically) lib/drive/access-token.ts's `tryWithFolderLock`, which
+// this mirrors closely. Deliberately NOT `lib/cron-lock.ts`'s `withCronLock`:
+// that helper's acquisition failure mode is fail-CLOSED (skip the tick —
+// correct for a cron replica, since tomorrow's tick retries), and it also
+// opens its OWN dedicated ioredis connection rather than reusing the shared
+// one. Fail-closed is wrong here: a Redis hiccup must never cost a user
+// their scrape, so a Redis error during acquisition intentionally FAILS OPEN
+// (proceeds unlocked) rather than skipping. Only a genuine "another call
+// already holds this creator's lock" causes an early, clean return — the
+// race LOSER never reaches the provider fetch and never throws.
+const SCRAPE_LOCK_PREFIX = "lock:scrape-creator:";
+/** Short-lived — long enough to cover one scrape's provider round-trip(s)
+ * plus thumbnail mirroring, short enough that a crashed/hung holder frees
+ * the creator up quickly rather than starving every other caller. */
+const SCRAPE_LOCK_TTL_MS = 2 * 60 * 1000;
+
+/** Token-checked delete — mirrors lib/cron-lock.ts's RELEASE_SCRIPT (and
+ * lib/drive/access-token.ts's identical copy) so we never delete a lock a
+ * different call legitimately re-acquired after this one's TTL expired. */
+const SCRAPE_LOCK_RELEASE_SCRIPT = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+else
+  return 0
+end
+`.trim();
+
+type ScrapeLockAcquireResult =
+  | { held: false; token: string }
+  | { held: true };
+
+/**
+ * Try to acquire the per-creator scrape lock. Never throws:
+ *  - Lock acquired            → `{ held: false, token }` (caller proceeds and
+ *    must release with `token` when done).
+ *  - Another call holds it    → `{ held: true }` (caller should skip — this
+ *    is the concurrent-duplicate case this lock exists to prevent).
+ *  - Redis errored            → `{ held: false, token }` as well — FAIL OPEN.
+ *    A lock hiccup must never block a real scrape, so an acquisition error
+ *    is treated exactly like "acquired" (proceed unlocked); `release` below
+ *    is likewise a no-op-safe best-effort call in that case.
+ */
+async function acquireScrapeLock(
+  creatorId: string,
+): Promise<ScrapeLockAcquireResult> {
+  const key = `${SCRAPE_LOCK_PREFIX}${creatorId}`;
+  const token = randomUUID();
+  try {
+    const redis = getPublisher();
+    const res = await redis.set(key, token, "PX", SCRAPE_LOCK_TTL_MS, "NX");
+    if (res === "OK") return { held: false, token };
+    return { held: true };
+  } catch (err) {
+    console.warn(
+      `[PublicCreator Refresh] scrape lock acquire error for creator ${creatorId} — ` +
+        `failing OPEN (scraping proceeds unlocked): ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return { held: false, token };
+  }
+}
+
+/** Best-effort, token-checked release. Never throws — a release failure just
+ * means the lock lives out its short TTL instead of being freed early. */
+async function releaseScrapeLock(creatorId: string, token: string): Promise<void> {
+  const key = `${SCRAPE_LOCK_PREFIX}${creatorId}`;
+  try {
+    const redis = getPublisher();
+    await redis.eval(SCRAPE_LOCK_RELEASE_SCRIPT, 1, key, token);
+  } catch (err) {
+    console.warn(
+      `[PublicCreator Refresh] scrape lock release error for creator ${creatorId} ` +
+        `(non-fatal — TTL will expire it): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 interface RefreshResult {
   creatorId: string;
   username: string;
@@ -51,6 +145,14 @@ interface RefreshResult {
    * applies when it catches the budget gate.
    */
   deferred?: boolean;
+  /**
+   * Hardening #31 — another call was already scraping this SAME creator when
+   * this one arrived (concurrent campaign-add / cron / admin bulk race). This
+   * call did NOT touch the provider — it returned early to avoid a duplicate
+   * paid RapidAPI/tiktok-api23 fetch. Not an error: nothing here needs a red
+   * "Couldn't fetch" chip or a retry, the OTHER call is doing the real work.
+   */
+  skippedConcurrent?: boolean;
 }
 
 /**
@@ -116,6 +218,27 @@ export async function refreshPublicCreator(
       platform: "UNKNOWN",
       videosFound: 0,
       error: "Creator not found",
+    };
+  }
+
+  // Hardening #31 — see the module-doc comment above `acquireScrapeLock`.
+  // `held: true` means another in-flight call already owns this creator's
+  // lock: return early, cleanly, WITHOUT touching the provider. `held: false`
+  // covers both "we acquired it" and "Redis errored" (fail-open) — either
+  // way this call proceeds and (best-effort) releases via `token` in the
+  // `finally` below.
+  const scrapeLock = await acquireScrapeLock(creator.id);
+  if (scrapeLock.held) {
+    console.log(
+      `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+        `another scrape is already in flight for this creator — skipping (no provider call)`,
+    );
+    return {
+      creatorId: creator.id,
+      username: creator.username,
+      platform: creator.platform,
+      videosFound: 0,
+      skippedConcurrent: true,
     };
   }
 
@@ -650,6 +773,11 @@ export async function refreshPublicCreator(
       videosFound: 0,
       error: errMsg,
     };
+  } finally {
+    // Always release — regardless of success, a returned error, or a
+    // re-thrown Looter2RateLimitError. Best-effort (see releaseScrapeLock);
+    // the TTL is the real safety net if this somehow doesn't run.
+    await releaseScrapeLock(creator.id, scrapeLock.token);
   }
 }
 
