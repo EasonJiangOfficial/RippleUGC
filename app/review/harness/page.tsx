@@ -86,6 +86,18 @@ export default function HarnessIndex() {
       label:
         "Campaign vs accounts page — expired-account label agreement",
     },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=stored-script",
+      label: "AddToPlannerSlideout — script under post details (stored script)",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=no-script",
+      label: "AddToPlannerSlideout — no stored script (transcribe button)",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=long-script",
+      label: "AddToPlannerSlideout — long (~20-line) script",
+    },
   ];
 
   return (
