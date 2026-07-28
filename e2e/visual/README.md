@@ -70,7 +70,7 @@ to `e2e/visual/screenshots/*.png` (gitignored — regenerate, don't commit
 images) for every `(surface, viewport, theme)` combination:
 
 - Surfaces: `popular-creator-panel`, `pay-flat-rate`, `inspiration-picker-tabs`
-  (4-tab, campaign case), `inspiration-picker-tabs-no-campaign` (3-tab case),
+  (3-tab, campaign case), `inspiration-picker-tabs-no-campaign` (2-tab case),
   `inline-video-player` (preparing / failed / unsupported shells), the anonymous
   review page in six states (`review-pending`, `review-already-published`,
   `review-approved`, `review-changes-requested`, `review-revoked`,

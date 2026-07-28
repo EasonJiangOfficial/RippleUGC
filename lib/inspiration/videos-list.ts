@@ -77,7 +77,7 @@ import {
   diversifyByCreator,
   MAX_VIDEOS_PER_CREATOR,
 } from "@/lib/inspiration/diversify";
-
+import { selectPopularCreatorTrendVideoIds } from "@/lib/inspiration/trending-creator-filter";
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type InspirationVideoType = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
@@ -565,19 +565,21 @@ async function listRecent(
 // ─── Trending mode (tab: trend) ──────────────────────────────────────────────
 
 /**
- * The picker's "Trending" tab. Same corpus and same ranking as the Inspiration
- * page's "Trending Now" (`getTrendingFeed`): recent TrendVideos scored by
- * trendScore = engagement velocity × recency decay, padded with videos from
- * admin-marked popular creators (the TrendVideo corpus is thin — 6 rows inside
- * the 14-day window on production 2026-07-26 — so without the pad this tab
- * would show six videos).
+ * The picker's "Trending" tab. Same SELECTION as the Inspiration page's
+ * "Trending Now" (`getTrendingFeed`): both pools are restricted to creators
+ * who are CURRENTLY popular —
+ *   - TrendVideo via `selectPopularCreatorTrendVideoIds` (handle→PublicCreator
+ *     semi-join on `lower(btrim(...))`, platform-scoped);
+ *   - PublicCreatorVideo via `creator.isPopular: true`.
  *
- * ONE deliberate divergence from `getTrendingFeed`: that function concatenates
- * the popular-creator pad AFTER the primary rows, so a 102-view TrendVideo can
- * outrank a 2.2M-view popular-creator video. Here the two pools are merged and
- * sorted by trendScore TOGETHER, which is what "ranked by views per hour"
- * actually means and is the fix for the owner's "a lot of videos under trend
- * seem low quality" report.
+ * Ranking stays independent of `getTrendingFeed`'s return shape: every
+ * surviving row is scored with `trendScore`, the UNION is sorted by score
+ * (then id), then the per-creator cap is applied. Keyset pagination walks
+ * that ranked sequence with PAGE_SIZE=24 — it does NOT inherit a single
+ * concatenated page from `getTrendingFeed`.
+ *
+ * Alive-thumbnail exclusions (`thumbnailDeadAt` + non-null `thumbnailUrl`)
+ * stay picker-specific so blank tiles never render in the grid.
  */
 async function listTrending(
   limit: number,
@@ -593,13 +595,37 @@ async function listTrending(
   const offset = cursor?.offset ?? 0;
   const since = new Date(now.getTime() - TRENDING_RECENCY_DAYS * 24 * 60 * 60 * 1000);
 
-  const [trendRows, pcvRows] = await Promise.all([
+  // Popular-creator gate for the primary pool — same helper getTrendingFeed
+  // uses. Resolved to ids first so the CANDIDATE_POOL cap applies AFTER the
+  // gate (capping first and filtering in JS would throw most rows away).
+  const popularTrendVideoIds = await selectPopularCreatorTrendVideoIds({
+    since,
+    limit: TRENDING_CANDIDATE_POOL,
+  });
+
+  const fetchTrendRows = () =>
     prisma.trendVideo.findMany({
-      where: { postedAt: { gte: since }, ...ALIVE_THUMBNAIL_WHERE },
+      where: {
+        id: { in: popularTrendVideoIds },
+        postedAt: { gte: since },
+        ...ALIVE_THUMBNAIL_WHERE,
+      },
       orderBy: { postedAt: "desc" },
       take: TRENDING_CANDIDATE_POOL,
       select: TREND_SELECT,
-    }),
+    });
+
+  // Skip the round-trip when the gate admitted nothing — same short-circuit
+  // getTrendingFeed uses (an `id IN ()` query is wasteful, and an empty gate
+  // is the common case today while hashtag discovery still fills TrendVideo
+  // with non-popular creators).
+  const trendRowsPromise =
+    popularTrendVideoIds.length === 0
+      ? Promise.resolve([])
+      : fetchTrendRows();
+
+  const [trendRows, pcvRows] = await Promise.all([
+    trendRowsPromise,
     prisma.publicCreatorVideo.findMany({
       where: {
         postedAt: { gte: since },

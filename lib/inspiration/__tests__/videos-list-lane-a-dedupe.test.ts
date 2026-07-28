@@ -28,6 +28,7 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     trendVideo: { findMany: vi.fn() },
     publicCreatorVideo: { findMany: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -38,6 +39,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.trendVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  prismaMock.$queryRaw.mockResolvedValue([{ id: "__gate-open__" }]);
 });
 
 const iso = (s: string) => new Date(s);

@@ -23,6 +23,8 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     trendVideo: { findMany: vi.fn() },
     publicCreatorVideo: { findMany: vi.fn() },
+    // selectPopularCreatorTrendVideoIds (popular-creator gate) hits this.
+    $queryRaw: vi.fn(),
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -39,6 +41,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.trendVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  // Open the popular-creator gate by default so findMany is reached;
+  // tests that care about an empty gate override this.
+  prismaMock.$queryRaw.mockResolvedValue([{ id: "__gate-open__" }]);
 });
 
 // ─── helpers ──────────────────────────────────────────────────────────────
@@ -246,19 +251,28 @@ describe("filter routing — which source tables get queried", () => {
     expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it("'trend' queries TrendVideo plus the POPULAR-CREATOR pad only", async () => {
-    // Changed 2026-07-26: the Trending tab mirrors the Inspiration page's
-    // "Trending Now", which pads a thin TrendVideo corpus with videos from
-    // admin-marked popular creators. Production had SIX TrendVideo rows inside
-    // the 14-day window, so without the pad the tab showed six videos.
-    // The pad must stay scoped to `creator.isPopular` — it is NOT the whole
-    // public-creator library (that is what the "Creator accounts" tab is for).
+  it("'trend' queries popular-gated TrendVideo plus the POPULAR-CREATOR pad", async () => {
+    // Changed 2026-07-27: TrendVideo selection matches getTrendingFeed —
+    // only creators who are CURRENTLY popular (via
+    // selectPopularCreatorTrendVideoIds). The pad stays scoped to
+    // `creator.isPopular` — it is NOT the whole public-creator library.
     await listInspirationVideos({ type: "trend" });
+    expect(prismaMock.$queryRaw).toHaveBeenCalled();
     expect(prismaMock.trendVideo.findMany).toHaveBeenCalledTimes(1);
     expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
     expect(
+      prismaMock.trendVideo.findMany.mock.calls[0][0].where,
+    ).toMatchObject({ id: { in: ["__gate-open__"] } });
+    expect(
       prismaMock.publicCreatorVideo.findMany.mock.calls[0][0].where,
     ).toMatchObject({ creator: { isPopular: true } });
+  });
+
+  it("'trend' skips TrendVideo findMany when the popular gate admits nothing", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([]);
+    await listInspirationVideos({ type: "trend" });
+    expect(prismaMock.trendVideo.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.publicCreatorVideo.findMany).toHaveBeenCalledTimes(1);
   });
 
   it("'trend' scores a recency-bounded pool, not the whole corpus", async () => {
