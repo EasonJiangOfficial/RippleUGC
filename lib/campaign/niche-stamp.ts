@@ -220,13 +220,37 @@ export async function deriveInspirationNichesForCreators(
 export interface DerivedInspirationCampaign {
   campaignId: string;
   campaignName: string;
+  /**
+   * True when this came from the connected account owner's OPEN (joinable,
+   * non-community) campaign membership — not merely a CampaignRefreshLink.
+   * Admin auto-assign persists only these (owner 2026-07-27: if the account
+   * is connected to an open campaign it should auto-assign, even when the
+   * same handle also sits on a community program).
+   */
+  fromOpenMembership: boolean;
+}
+
+interface OpenMasterCandidate {
+  id: string;
+  name: string;
+  nicheId: string | null;
+  /** Newest replica/membership timestamp for this user→master link. */
+  joinedAt: number;
 }
 
 /**
- * Read-side helper: derive the master campaign a PublicCreator inspires for
- * admin display. Uses the same newest-first tiebreak as
- * deriveInspirationNichesForCreators, but resolves to the master row when the
- * source link is on a replica (masterCampaignId set).
+ * Read-side helper: derive the master campaign a PublicCreator is associated
+ * with for admin display + auto-assign.
+ *
+ * Preference (owner 2026-07-27):
+ *   1. OPEN joinable non-community masters the ConnectedAccount owner has
+ *      joined (same Ripple user as the handle) — niche match wins, else most
+ *      recently joined.
+ *   2. Else newest CampaignRefreshLink, resolved to its master when the link
+ *      is on a replica (prior behavior).
+ *
+ * Communities are still returned when they are the only association (chip
+ * display), but `fromOpenMembership` stays false so auto-assign skips them.
  */
 export async function deriveInspirationCampaignsForCreators(
   publicCreatorIds: readonly string[],
@@ -236,9 +260,37 @@ export async function deriveInspirationCampaignsForCreators(
   if (ids.length === 0) return result;
 
   try {
+    const creators = await prisma.publicCreator.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        platform: true,
+        username: true,
+        popularNicheId: true,
+      },
+    });
+    if (creators.length === 0) return result;
+
+    // ── Open memberships via ConnectedAccount owners ──────────────────────
+    const openByCreator = await resolveOpenMembershipsForCreators(creators);
+    for (const c of creators) {
+      const pick = pickOpenMaster(openByCreator.get(c.id) ?? [], c.popularNicheId);
+      if (pick) {
+        result.set(c.id, {
+          campaignId: pick.id,
+          campaignName: pick.name,
+          fromOpenMembership: true,
+        });
+      }
+    }
+
+    // ── Refresh-link fallback for anyone still unset ──────────────────────
+    const needLink = creators.filter((c) => !result.has(c.id)).map((c) => c.id);
+    if (needLink.length === 0) return result;
+
     const sources = await prisma.campaignRefreshLink.findMany({
       where: {
-        target: { publicCreatorId: { in: ids } },
+        target: { publicCreatorId: { in: needLink } },
       },
       orderBy: { createdAt: "desc" },
       select: {
@@ -281,6 +333,7 @@ export async function deriveInspirationCampaignsForCreators(
         result.set(pcId, {
           campaignId: resolved.id,
           campaignName: resolved.name,
+          fromOpenMembership: false,
         });
       }
     }
@@ -292,5 +345,155 @@ export async function deriveInspirationCampaignsForCreators(
   }
 
   return result;
+}
+
+/**
+ * For each PublicCreator, collect open (joinable, non-community) masters the
+ * ConnectedAccount owner has joined — including via OTHER handles on the same
+ * Ripple user. That is the association the owner means by "the account is
+ * connected to an open campaign".
+ */
+async function resolveOpenMembershipsForCreators(
+  creators: readonly {
+    id: string;
+    platform: string;
+    username: string;
+  }[],
+): Promise<Map<string, OpenMasterCandidate[]>> {
+  const out = new Map<string, OpenMasterCandidate[]>();
+  if (creators.length === 0) return out;
+
+  // Match ConnectedAccounts by (platform, username) case-insensitively. A
+  // creator may have zero accounts (ADMIN-curated only) — those stay on the
+  // refresh-link path.
+  const accounts = await prisma.connectedAccount.findMany({
+    where: {
+      disconnectedAt: null,
+      OR: creators.map((c) => ({
+        platform: c.platform as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+        username: { equals: c.username, mode: "insensitive" as const },
+      })),
+    },
+    select: {
+      userId: true,
+      platform: true,
+      username: true,
+    },
+  });
+  if (accounts.length === 0) return out;
+
+  const userIds = [...new Set(accounts.map((a) => a.userId))];
+  const userCampaigns = await prisma.campaign.findMany({
+    where: {
+      userId: { in: userIds },
+      archivedAt: null,
+      OR: [{ masterCampaignId: { not: null } }, { isMaster: true }],
+    },
+    select: {
+      userId: true,
+      createdAt: true,
+      isMaster: true,
+      masterCampaignId: true,
+      id: true,
+      name: true,
+      nicheId: true,
+      isJoinable: true,
+      brand: { select: { orgType: true } },
+    },
+  });
+
+  // Resolve replicas → master ids, then load joinable non-community masters.
+  const masterIdByUserCampaign = new Map<string, string>(); // campaignRow.id → masterId
+  const masterIds = new Set<string>();
+  for (const row of userCampaigns) {
+    const masterId = row.masterCampaignId ?? (row.isMaster ? row.id : null);
+    if (!masterId) continue;
+    masterIdByUserCampaign.set(row.id, masterId);
+    masterIds.add(masterId);
+  }
+
+  const masters = masterIds.size
+    ? await prisma.campaign.findMany({
+        where: {
+          id: { in: [...masterIds] },
+          archivedAt: null,
+          isJoinable: true,
+          OR: [
+            { brandId: null },
+            { brand: { is: { orgType: { not: "COMMUNITY" } } } },
+          ],
+        },
+        select: { id: true, name: true, nicheId: true },
+      })
+    : [];
+  const masterById = new Map(masters.map((m) => [m.id, m]));
+
+  // userId → open masters (deduped, keeping newest join time)
+  const openByUser = new Map<string, Map<string, OpenMasterCandidate>>();
+  for (const row of userCampaigns) {
+    const masterId = masterIdByUserCampaign.get(row.id);
+    if (!masterId) continue;
+    const master = masterById.get(masterId);
+    if (!master) continue;
+    let byMaster = openByUser.get(row.userId);
+    if (!byMaster) {
+      byMaster = new Map();
+      openByUser.set(row.userId, byMaster);
+    }
+    const joinedAt = row.createdAt.getTime();
+    const prev = byMaster.get(master.id);
+    if (!prev || joinedAt > prev.joinedAt) {
+      byMaster.set(master.id, {
+        id: master.id,
+        name: master.name,
+        nicheId: master.nicheId,
+        joinedAt,
+      });
+    }
+  }
+
+  // Map creator → accounts (platform+username) → users → open masters
+  const norm = (p: string, u: string) => `${p}::${u.toLowerCase()}`;
+  const usersByKey = new Map<string, Set<string>>();
+  for (const a of accounts) {
+    const key = norm(a.platform, a.username);
+    let set = usersByKey.get(key);
+    if (!set) {
+      set = new Set();
+      usersByKey.set(key, set);
+    }
+    set.add(a.userId);
+  }
+
+  for (const c of creators) {
+    const userSet = usersByKey.get(norm(c.platform, c.username));
+    if (!userSet) continue;
+    const merged = new Map<string, OpenMasterCandidate>();
+    for (const userId of userSet) {
+      const byMaster = openByUser.get(userId);
+      if (!byMaster) continue;
+      for (const cand of byMaster.values()) {
+        const prev = merged.get(cand.id);
+        if (!prev || cand.joinedAt > prev.joinedAt) merged.set(cand.id, cand);
+      }
+    }
+    if (merged.size > 0) out.set(c.id, [...merged.values()]);
+  }
+
+  return out;
+}
+
+function pickOpenMaster(
+  candidates: readonly OpenMasterCandidate[],
+  popularNicheId: string | null,
+): OpenMasterCandidate | null {
+  if (candidates.length === 0) return null;
+  if (popularNicheId) {
+    const nicheMatches = candidates.filter((c) => c.nicheId === popularNicheId);
+    if (nicheMatches.length > 0) {
+      return nicheMatches.reduce((a, b) => (a.joinedAt >= b.joinedAt ? a : b));
+    }
+  }
+  return candidates.reduce((a, b) => (a.joinedAt >= b.joinedAt ? a : b));
 }
 

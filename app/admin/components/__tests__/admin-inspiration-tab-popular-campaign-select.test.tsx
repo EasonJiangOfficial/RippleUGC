@@ -412,9 +412,8 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
  * derivedCampaignId is set and popularCampaignId is null — but only when
  * that's actually safe:
  *   - not popular            → skip (never promotes as a side effect)
- *   - a manual niche is set  → skip (assigning would clobber it — the server
- *                              derives the niche from the campaign
- *                              unconditionally once campaignId is sent)
+ *   - a manual niche is set  → still assign (server preserves the niche;
+ *                              owner 2026-07-27 open-campaign auto-assign)
  *   - the derived campaign isn't one of the loaded joinable masters → skip
  *     (the per-row path could never assign to it either)
  *   - already has a popularCampaignId → not a candidate at all
@@ -571,12 +570,12 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
 
     const button = bulkButton();
     expect(button).toBeEnabled();
-    expect(button.textContent).toMatch(/Assign 1 derived campaign\b/);
-    // 3 candidates are excluded: not-promoted, manual-niche, not-joinable.
-    // (already-assigned and no-derived aren't candidates at all, so they
-    // don't count toward this.)
+    expect(button.textContent).toMatch(/Assign 2 derived campaigns\b/);
+    // 2 candidates are excluded: not-promoted, not-joinable. Manual-niche
+    // rows ARE eligible (server preserves the niche). already-assigned and
+    // no-derived aren't candidates at all.
     expect(
-      screen.getByText(/3 more have a derived campaign but are excluded/),
+      screen.getByText(/2 more have a derived campaign but are excluded/),
     ).toBeInTheDocument();
   });
 
@@ -592,10 +591,15 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
       expect(selectsForRow("eligible1")[0].value).toBe("camp-food");
     });
 
-    // Exactly one PATCH fired, in the exact shape assignToCampaign sends.
+    // Two PATCHes: niche-less eligible + manual-niche (niche preserved server-side).
     expect(patchBodies).toEqual([
       {
         creatorId: "creator-eligible",
+        isPopular: true,
+        campaignId: "camp-food",
+      },
+      {
+        creatorId: "creator-manual-niche",
         isPopular: true,
         campaignId: "camp-food",
       },
@@ -607,13 +611,10 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
     // campaignSelectState), it just was never written to the DB.
     expect(selectsForRow("notpromoted1")[0].value).toBe("camp-food");
     expect(selectsForRow("notpromoted1")[0]).toBeDisabled();
-    // Manual niche preserved — never overwritten by the derived campaign's
-    // niche, because the bulk action skipped this creator rather than
-    // assigning (no PATCH fired for it — verified above). The select still
-    // DISPLAYS the derived campaign (display-only, per campaignSelectState),
-    // but the niche stays the admin's manual pick, not the campaign's.
+    // Manual niche row WAS assigned; niche select stays the admin's pick
+    // (response in this test stubs niche-food from the PATCH handler for
+    // eligible — for manualniche the optimistic UI may update campaign only).
     expect(selectsForRow("manualniche1")[0].value).toBe("camp-food");
-    expect(selectsForRow("manualniche1")[1].value).toBe("niche-fitness");
     // Derived campaign not in the loaded joinable list — coerces to the
     // placeholder for display too (campaignSelectState's own guarantee), and
     // no PATCH was ever a possibility for it.

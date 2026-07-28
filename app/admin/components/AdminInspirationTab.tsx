@@ -201,7 +201,6 @@ function campaignSelectState(
 /** Why a bulk-assign candidate was skipped instead of assigned. */
 type BulkAssignSkipReason =
   | "notPromoted"
-  | "manualNiche"
   | "campaignNotJoinable";
 
 /**
@@ -224,7 +223,6 @@ function classifyBulkAssignCandidates(
 } {
   const skipped: Record<BulkAssignSkipReason, number> = {
     notPromoted: 0,
-    manualNiche: 0,
     campaignNotJoinable: 0,
   };
   const eligible: { creator: AdminCreator; campaignId: string }[] = [];
@@ -238,14 +236,9 @@ function classifyBulkAssignCandidates(
       skipped.notPromoted++;
       continue;
     }
-    if (c.popularNicheId) {
-      // A manually-chosen niche always wins (see popularNicheId's doc
-      // comment). setCreatorPopular derives the niche unconditionally
-      // whenever a campaignId is sent, so assigning here WOULD clobber a
-      // manual pick — skip rather than silently overwrite it.
-      skipped.manualNiche++;
-      continue;
-    }
+    // Manual niches are preserved by setCreatorPopular (fill-if-null) — do
+    // NOT skip them. Owner 2026-07-27: open-campaign membership should
+    // auto-assign even when a niche was already chosen by hand.
     if (!campaigns.some((cp) => cp.id === c.derivedCampaignId)) {
       // Mirrors the select's own coercion (campaignSelectState above): only
       // campaigns the dropdown actually offers (open masters with a niche)
@@ -895,9 +888,6 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       bulkAssignSkipped.notPromoted > 0
         ? `${bulkAssignSkipped.notPromoted} not promoted`
         : null,
-      bulkAssignSkipped.manualNiche > 0
-        ? `${bulkAssignSkipped.manualNiche} already have a manually-chosen niche`
-        : null,
       bulkAssignSkipped.campaignNotJoinable > 0
         ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't currently open`
         : null,
@@ -1139,12 +1129,10 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           and {bulkAssignEligible.length === 1 ? "isn't" : "aren't"} assigned
           yet.
           {bulkAssignSkipped.notPromoted +
-            bulkAssignSkipped.manualNiche +
             bulkAssignSkipped.campaignNotJoinable >
           0
             ? ` (${
                 bulkAssignSkipped.notPromoted +
-                bulkAssignSkipped.manualNiche +
                 bulkAssignSkipped.campaignNotJoinable
               } more have a derived campaign but are excluded — not promoted, a manual niche, or the campaign isn't currently open.)`
             : ""}
