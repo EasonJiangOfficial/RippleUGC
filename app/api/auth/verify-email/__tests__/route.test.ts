@@ -111,4 +111,18 @@ describe("POST /api/auth/verify-email", () => {
     expect(res.status).toBe(400);
     expect(mockEstablish).not.toHaveBeenCalled();
   });
+
+  it("canonicalizes a mixed-case/padded email before the lookup (#17)", async () => {
+    const res = await POST(req({ email: "  User@Example.COM ", code: "123456" }));
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
+      where: { email: "user@example.com" },
+    });
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ email: "user@example.com" }),
+      }),
+    );
+  });
 });

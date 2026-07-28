@@ -7,7 +7,10 @@ import { establishTrustedDeviceForUser } from "@/lib/auth/establish-device";
 import crypto from "crypto";
 
 const schema = z.object({
-  email: z.string().email(),
+  // Trim + lowercase BEFORE `.email()` — same canonicalization as register
+  // and forgot-password, so a mixed-case address still finds its (lowercased)
+  // row here instead of falling into "No pending reset request".
+  email: z.string().trim().toLowerCase().email(),
   code: z.string().length(6),
   newPassword: z.string().min(8, "Password must be at least 8 characters"),
 });

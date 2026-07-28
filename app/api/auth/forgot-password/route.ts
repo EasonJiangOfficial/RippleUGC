@@ -5,7 +5,11 @@ import { sendPasswordResetEmail } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { randomInt } from "crypto";
 
-const schema = z.object({ email: z.string().email() });
+// Trim + lowercase BEFORE `.email()`, same as register's write boundary —
+// otherwise a mixed-case address (register now stores `foo@bar.com`) misses
+// its own row here and gets the generic "if that email exists" 200,
+// silently locking the user out of password reset entirely.
+const schema = z.object({ email: z.string().trim().toLowerCase().email() });
 
 export async function POST(req: NextRequest) {
   const rl = await checkRateLimit(`forgot-password:${getClientIp(req)}`, { maxRequests: 3, windowSec: 60, failClosed: true });

@@ -6,6 +6,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
 import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
+import { normaliseEmail } from "@/lib/email/outbox";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -178,8 +179,14 @@ export const authOptions: NextAuthOptions = {
       // an alert for observability.
       if (account?.provider === "google" && profile?.email) {
        try {
+        // Canonicalize BEFORE the lookup/create — register + credentials
+        // login already store/match the lowercased form (plain `String
+        // @unique`, not citext), so a mixed-case Google profile email
+        // (`Foo@Bar.COM`) would otherwise miss an existing row entirely and
+        // spin up a second, disconnected User for the same real address.
+        const googleEmail = normaliseEmail(profile.email);
         const existingUser = await prisma.user.findUnique({
-          where: { email: profile.email },
+          where: { email: googleEmail },
           include: { accounts: true },
         });
 
@@ -229,7 +236,7 @@ export const authOptions: NextAuthOptions = {
         // No existing user — create new one with MAX trial
         const newUser = await prisma.user.create({
           data: {
-            email: profile.email,
+            email: googleEmail,
             name: profile.name ?? null,
             image: (profile as { picture?: string }).picture ?? null,
             emailVerified: true,
