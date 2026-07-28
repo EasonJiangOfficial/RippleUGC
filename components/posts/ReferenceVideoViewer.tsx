@@ -19,9 +19,12 @@
  * Transcript:
  *   * A STORED script from GET /api/inspiration/video/[id]/insights renders
  *     immediately via VideoInsightsPanel → onTranscript (no click, no ASR).
- *   * "Transcribe → Script" is offered ONLY when there is no stored/generated
+ *   * "Transcribe → Script" is offered when there is no stored/generated
  *     script — pressing it spends ASR budget via useReferenceTranscript and
  *     then PATCHes the post's Script field (same auto-fill as before).
+ *   * "Use as Script" is offered when a stored/generated script is already
+ *     on screen — late enrichment used to hide the generate button with no
+ *     apply path; this restores the planner-script fill without re-spending ASR.
  *
  * Unlink:
  *   * Delegated to a parent callback (onUnlink) that returns a Promise<bool>.
@@ -41,6 +44,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { ExternalLink, FileText, Play, Trash2, Video } from "lucide-react";
 import {
+  deriveEmbed,
   safeExternalHref,
   type EmbedKind,
   type ReferenceVideoSnapshot,
@@ -176,6 +180,7 @@ function ReferenceVideoBody({
   const toast = useToast();
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
+  const [fillingScript, setFillingScript] = useState(false);
 
   const platform = toPlayerPlatform(snapshot.platform);
   const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
@@ -184,6 +189,16 @@ function ReferenceVideoBody({
     referenceVideoId,
     referenceType,
     snapshot.thumbnailUrl,
+  );
+  // YouTube has no playable media path in InlineVideoPlayer (permanently
+  // unsupported). Keep the privacy-enhanced iframe via EmbedFrame so YT refs
+  // still play in-panel — same deriveEmbed path the pre-slideout viewer used.
+  const youtubeEmbed = useMemo(
+    () =>
+      platform === "YOUTUBE"
+        ? deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl })
+        : null,
+    [platform, snapshot.platform, effectiveUrl],
   );
 
   const {
@@ -200,19 +215,24 @@ function ReferenceVideoBody({
   const [storedTranscript, setStoredTranscript] = useState<string | null>(null);
   const effectiveTranscript = transcript ?? storedTranscript;
 
-  // ─── "Transcribe → Script" → auto-fill the post's Script ──────────────────
+  // ─── Fill the post's Script from transcript text ──────────────────────────
   //
-  // Only fill after an EXPLICIT generate click that actually STARTS a
-  // transcription (the ref flag arms only when no transcript exists yet).
   // SCRIPT_MAX mirrors the PATCH route's zod cap (`script.max(5000)`).
+  // Shared by (1) auto-fill after an explicit Transcribe → Script generate and
+  // (2) the "Use as Script" button when a stored/generated transcript is already
+  // on screen (late enrichment used to hide the generate affordance with no
+  // apply path — see code-review follow-up on #1157).
   const SCRIPT_MAX = 5000;
-  const pendingScriptFill = useRef(false);
-  useEffect(() => {
-    if (!transcript || !pendingScriptFill.current) return;
-    pendingScriptFill.current = false;
-    const wasClamped = transcript.length > SCRIPT_MAX;
-    const text = transcript.slice(0, SCRIPT_MAX);
-    void (async () => {
+  // Ref is the real lock — state only drives the busy label (same pattern as
+  // AddToPlannerSlideout's submittingRef).
+  const fillingScriptRef = useRef(false);
+  const fillScriptFromText = useCallback(
+    async (raw: string) => {
+      if (fillingScriptRef.current) return;
+      fillingScriptRef.current = true;
+      setFillingScript(true);
+      const wasClamped = raw.length > SCRIPT_MAX;
+      const text = raw.slice(0, SCRIPT_MAX);
       try {
         const res = await fetch(`/api/posts/${postId}`, {
           method: "PATCH",
@@ -243,15 +263,33 @@ function ReferenceVideoBody({
         toast.error(
           "Network error adding the transcript to your script — copy it below instead.",
         );
+      } finally {
+        fillingScriptRef.current = false;
+        setFillingScript(false);
       }
-    })();
-  }, [transcript, postId, toast, onScriptFilled]);
+    },
+    [postId, onScriptFilled, toast],
+  );
+
+  // Auto-fill only after an EXPLICIT generate click that actually STARTS a
+  // transcription (the ref flag arms only when no transcript exists yet).
+  const pendingScriptFill = useRef(false);
+  useEffect(() => {
+    if (!transcript || !pendingScriptFill.current) return;
+    pendingScriptFill.current = false;
+    void fillScriptFromText(transcript);
+  }, [transcript, fillScriptFromText]);
 
   const handleGenerateTranscript = useCallback(() => {
     // Arm the auto-fill ONLY when this click starts a real transcription.
     if (!transcript) pendingScriptFill.current = true;
     void requestTranscript();
   }, [requestTranscript, transcript]);
+
+  const handleUseAsScript = useCallback(() => {
+    if (!effectiveTranscript) return;
+    void fillScriptFromText(effectiveTranscript);
+  }, [effectiveTranscript, fillScriptFromText]);
 
   useEffect(() => {
     setConfirmUnlink(false);
@@ -277,13 +315,21 @@ function ReferenceVideoBody({
         {/* LEFT — portrait video + title + reference actions */}
         <div className="space-y-4 lg:w-[280px] lg:shrink-0">
           <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
-            <InlineVideoPlayer
-              id={referenceVideoId}
-              source={referenceType}
-              posterUrl={posterUrl}
-              platform={platform}
-              postUrl={postUrl}
-            />
+            {youtubeEmbed ? (
+              <EmbedFrame
+                embed={youtubeEmbed}
+                snapshot={snapshot}
+                externalUrl={effectiveUrl}
+              />
+            ) : (
+              <InlineVideoPlayer
+                id={referenceVideoId}
+                source={referenceType}
+                posterUrl={posterUrl}
+                platform={platform}
+                postUrl={postUrl}
+              />
+            )}
           </div>
 
           <div className="space-y-1">
@@ -360,7 +406,26 @@ function ReferenceVideoBody({
           <VideoTranscriptSection
             transcript={effectiveTranscript}
             actions={
-              effectiveTranscript ? null : (
+              effectiveTranscript ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleUseAsScript}
+                  disabled={fillingScript}
+                >
+                  {fillingScript ? (
+                    <span className="inline-flex items-center gap-2">
+                      <Spinner size="sm" />
+                      Adding…
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-2">
+                      <FileText className="w-4 h-4" />
+                      Use as Script
+                    </span>
+                  )}
+                </Button>
+              ) : (
                 <Button
                   type="button"
                   variant="secondary"

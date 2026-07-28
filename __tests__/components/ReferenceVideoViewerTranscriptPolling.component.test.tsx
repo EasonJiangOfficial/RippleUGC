@@ -243,7 +243,8 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     });
 
     // Loop terminated: spinner gone, helper line cleared. With a transcript
-    // on screen the generate button is hidden (same as AddToPlannerSlideout).
+    // on screen the generate button flips to "Use as Script" (apply without
+    // re-spending ASR — late-enrichment follow-up on #1157).
     expect(
       screen.queryByRole('button', { name: /transcribing…/i }),
     ).not.toBeInTheDocument();
@@ -251,6 +252,60 @@ describe('<ReferenceVideoViewer /> — async transcript polling', () => {
     expect(
       screen.queryByRole('button', { name: /transcribe.*script/i }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /use as script/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers Use as Script for a stored insights transcript and PATCHes the post script', async () => {
+    // Override insights to return a stored transcript — the generate button
+    // must NOT be the only apply path (review finding on #1157).
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/inspiration/video/') && url.includes('probe=1')) {
+        return jsonResponse(200, { state: 'playable', reason: 'mirror' });
+      }
+      if (url.includes('/insights')) {
+        return jsonResponse(200, {
+          ...DEFAULT_INSIGHTS,
+          transcript: 'stored from enrichment',
+        });
+      }
+      const queued = (fetchSpy as unknown as { __queue?: Array<() => Response> }).__queue;
+      if (queued && queued.length > 0) return queued.shift()!();
+      if (init?.method === 'POST' || init?.method === 'PATCH') {
+        return jsonResponse(200, {});
+      }
+      return jsonResponse(200, {});
+    });
+
+    renderViewer('creator-stored-1');
+
+    // Insights resolve asynchronously — wait for the stored script + apply CTA.
+    for (let i = 0; i < 20; i++) {
+      if (screen.queryByText('stored from enrichment')) break;
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    expect(screen.getByText('stored from enrichment')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /transcribe.*script/i }),
+    ).not.toBeInTheDocument();
+    const useBtn = screen.getByRole('button', { name: /use as script/i });
+
+    await act(async () => {
+      fireEvent.click(useBtn);
+    });
+
+    const patchCall = fetchSpy.mock.calls.find(
+      (c) => c[0] === '/api/posts/post_test',
+    );
+    expect(patchCall?.[1]?.method).toBe('PATCH');
+    expect(JSON.parse(patchCall?.[1]?.body as string)).toEqual({
+      script: 'stored from enrichment',
+    });
   });
 
   it('renders a multi-sentence transcript one sentence per line (display-only reflow)', async () => {
