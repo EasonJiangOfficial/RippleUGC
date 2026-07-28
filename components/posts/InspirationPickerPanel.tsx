@@ -13,10 +13,10 @@
  *   * PATCH /api/posts/[id]/reference-video — Pro-gated, links / unlinks.
  *
  * UX:
- *   * Tabs: All | Trending | Creator accounts (+ "This campaign" when the post
- *     belongs to a campaign). Switching a tab resets the accumulated list and
- *     the cursor (start fresh). A one-line hint under the tab row says what
- *     the ACTIVE tab is showing — see TAB_HINTS.
+ *   * Tabs: All | Trending (+ "This campaign" when the post belongs to a
+ *     campaign). Switching a tab resets the accumulated list and the cursor
+ *     (start fresh). A one-line hint under the tab row says what the ACTIVE
+ *     tab is showing — see TAB_HINTS.
  *   * "All" is newest-first but round-robined across creators server-side, so
  *     one prolific creator can't own the first page; "Trending" is ranked by
  *     engagement velocity, not recency. Both live in
@@ -141,38 +141,31 @@ export interface InspirationPickerPanelProps {
   readonly onUseTranscript?: (transcript: string, videoId: string) => void;
 }
 
+/**
+ * Visible catalogue tabs. `public_creator` remains a valid
+ * `ReferenceVideoTabFilter` / API `?type=` value (listRecent still serves it)
+ * but is no longer exposed in the picker UI — owner ruling 2026-07-27:
+ * "remove creator accounts tab it's not intuitive".
+ */
+type CatalogueTab = "all" | "trend";
 /** Catalogue tabs PLUS the campaign-only "campaign" tab. */
-type PickerTab = ReferenceVideoTabFilter | "campaign";
+type PickerTab = CatalogueTab | "campaign";
 
-const TABS: ReadonlyArray<{ id: ReferenceVideoTabFilter; label: string }> = [
+const TABS: ReadonlyArray<{ id: CatalogueTab; label: string }> = [
   { id: "all", label: "All" },
-  // "Trend" → "Trending": the tab is now ranked by engagement velocity (the
-  // same trendScore the Inspiration page's "Trending Now" uses), not by how
-  // recently we scraped the row.
+  // Ranked by engagement velocity (the same trendScore the Inspiration page's
+  // "Trending Now" uses), not by how recently we scraped the row.
   { id: "trend", label: "Trending" },
-  // "Creators" meant nothing on its own — it is backed by PublicCreatorVideo,
-  // i.e. the recent posts of specific creator ACCOUNTS in the shared
-  // inspiration library (admin-curated popular creators, accounts added as
-  // campaign inspiration sources, and anything attached by pasting a link).
-  { id: "public_creator", label: "Creator accounts" },
 ];
 
 /**
  * One short line under the tab row saying what the ACTIVE tab is showing.
- * The owner's report was "there's a tab called 'creators', what does that even
- * mean" — a self-explanatory label fixes that one tab, this fixes the class.
- *
- * Wording is deliberately literal about scope: the creator library is GLOBAL
- * (PublicCreator has no user relation — `@@unique([platform, username])`), so
- * it is "the inspiration library", never "creators you track".
  */
 const TAB_HINTS: Record<PickerTab, string> = {
   campaign: "Videos scraped from the inspiration accounts added to this campaign.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
     "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
-  public_creator:
-    "Recent posts from individual creator accounts in the inspiration library.",
 };
 
 const PAGE_SIZE = 24;
@@ -794,9 +787,9 @@ export function InspirationPickerPanel({
           <div
             role="tablist"
             aria-label="Source filter"
-            // flex-wrap: four tabs ("This campaign" / All / Trending /
-            // Creator accounts) can exceed the slideout width on narrow
-            // viewports — wrapping beats horizontal overflow.
+            // flex-wrap: three tabs ("This campaign" / All / Trending) can
+            // still exceed the slideout width on narrow viewports —
+            // wrapping beats horizontal overflow.
             className="inline-flex flex-wrap items-center gap-1 p-1 surface-secondary rounded-lg w-fit max-w-full"
           >
             {tabs.map((t) => {
