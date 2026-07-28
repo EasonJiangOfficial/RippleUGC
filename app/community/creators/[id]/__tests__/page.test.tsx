@@ -9,7 +9,7 @@
  * (app/brand/creators/[id]/__tests__/page.test.tsx): recharts, framer-motion,
  * next/navigation, toast, impersonation and the heavy leader-only child cards
  * (roadmap/todos/info/progress-log) are stubbed; the page logic + the SHARED
- * LatestPostsSection/CreatorTopVideosGrid render for real.
+ * BrandTopVideos/LatestPostsSection are mocked; page wiring is real.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Suspense } from "react";
@@ -104,14 +104,49 @@ vi.mock("@/components/marketplace/ViewProfileButton", () => ({
   ViewProfileButton: () => null,
 }));
 
+const topVideosProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => {
+  const React = require("react");
+  return {
+    BrandTopVideos: (props: Record<string, unknown>) => {
+      topVideosProps.current = props;
+      return React.createElement("div", { "data-testid": "top-videos" }, "Top videos");
+    },
+  };
+});
+
+const latestPostsProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/LatestPostsSection", () => {
+  const React = require("react");
+  return {
+    LatestPostsSection: (props: Record<string, unknown>) => {
+      latestPostsProps.current = props;
+      return React.createElement(
+        "div",
+        { "data-testid": "latest-posts" },
+        "Latest Posts",
+        props.subtitle
+          ? React.createElement("span", null, String(props.subtitle))
+          : null,
+      );
+    },
+  };
+});
+
 import CommunityCreatorDetailPage from "@/app/community/creators/[id]/page";
 
 const CREATOR_ID = "member-1";
 const DETAIL_URL = `/api/community/creators/${CREATOR_ID}`;
 const LATEST_POSTS_URL = `/api/community/creators/${CREATOR_ID}/latest-posts`;
+const TOP_VIDEOS_URL = `/api/community/creators/${CREATOR_ID}/top-videos`;
 
 interface DetailOver {
   topVideos?: unknown[];
+  campaignOptions?: { id: string; name: string }[];
 }
 
 function detailPayload(over: DetailOver = {}) {
@@ -136,6 +171,9 @@ function detailPayload(over: DetailOver = {}) {
     viewsPerPlatform: { instagram: 8000, tiktok: 0 },
     postFrequency: [],
     topVideos: over.topVideos ?? [],
+    campaignOptions: over.campaignOptions ?? [
+      { id: "camp-c", name: "Community Program" },
+    ],
   };
 }
 
@@ -154,6 +192,9 @@ function installFetch(over: DetailOver = {}) {
       }
       if (method === "GET" && url.startsWith(LATEST_POSTS_URL)) {
         return ok({ posts: [], nextOffset: null, total: 0 });
+      }
+      if (method === "GET" && url.startsWith(TOP_VIDEOS_URL)) {
+        return ok({ videos: [], nextOffset: null, total: 0, range: "all" });
       }
       return ok({ error: "unexpected" }, 500);
     },
@@ -180,19 +221,32 @@ function renderPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  topVideosProps.current = null;
+  latestPostsProps.current = null;
 });
 
-describe("CommunityCreatorDetailPage — Latest posts block (owner: recent posts alongside top posts)", () => {
-  it("renders the SHARED LatestPostsSection, scoped to THIS member's per-creator endpoint", async () => {
+describe("CommunityCreatorDetailPage — Top Videos + Latest Posts parity", () => {
+  it("mounts SHARED BrandTopVideos + LatestPostsSection side by side with campaign options", async () => {
     const { calls } = installFetch();
     renderPage();
 
-    expect(await screen.findByText("Top Videos")).toBeInTheDocument();
-    expect(await screen.findByText("Latest Posts")).toBeInTheDocument();
+    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
+    expect(screen.getByTestId("latest-posts")).toBeInTheDocument();
     expect(
       screen.getByText(/Newest posts from Riley Member/),
     ).toBeInTheDocument();
+    expect(topVideosProps.current?.campaignOptions).toEqual([
+      { id: "camp-c", name: "Community Program" },
+    ]);
+    expect(latestPostsProps.current?.campaignOptions).toEqual([
+      { id: "camp-c", name: "Community Program" },
+    ]);
 
+    const fetchLp = latestPostsProps.current?.fetchLatestPosts as (args: {
+      offset: number;
+      limit: number;
+    }) => Promise<unknown>;
+    await fetchLp({ offset: 0, limit: 5 });
     await waitFor(() => {
       expect(
         calls.some(
@@ -200,8 +254,6 @@ describe("CommunityCreatorDetailPage — Latest posts block (owner: recent posts
         ),
       ).toBe(true);
     });
-    // Never the community-wide dashboard endpoint (that would leak every
-    // member's posts onto a single-member page) and never the brand endpoint.
     expect(calls.some((c) => c.url === "/api/community/latest-posts")).toBe(
       false,
     );
@@ -211,36 +263,20 @@ describe("CommunityCreatorDetailPage — Latest posts block (owner: recent posts
   });
 
   it("passes a thumbnailHealUrl to BOTH Top Videos and Latest Posts (heal-rung mutation check)", async () => {
-    installFetch({
-      topVideos: [
-        {
-          postId: "db-heal-1",
-          platformPostId: "ig-heal-1",
-          platform: "INSTAGRAM",
-          thumbnail: "https://cdn.example/thumb.jpg",
-          views: 4000,
-          publishedAt: "2026-01-01T00:00:00.000Z",
-          permalinkUrl: null,
-          username: "riley",
-        },
-      ],
-    });
+    installFetch();
     renderPage();
-    expect(await screen.findByText("Top Videos")).toBeInTheDocument();
-
-    // Onerror swaps to the community-safe self-heal route — the SAME rung
-    // the community dashboard's Top Videos/Latest Posts rows already use
-    // (no dedicated lens route needed; /api/thumbnail's org-scope guard
-    // already admits a leader for any of their members' posts).
-    const img = document.querySelector(
-      "img[src='https://cdn.example/thumb.jpg']",
-    ) as HTMLImageElement;
-    expect(img).not.toBeNull();
-    fireEvent.error(img);
-    expect(
-      document.querySelector(
-        "img[src='/api/thumbnail?id=db-heal-1&type=PLATFORM_POST']",
-      ),
-    ).not.toBeNull();
+    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
+    const tvHeal = topVideosProps.current?.thumbnailHealUrl as (
+      id: string,
+    ) => string;
+    const lpHeal = latestPostsProps.current?.thumbnailHealUrl as (
+      id: string,
+    ) => string;
+    expect(tvHeal("db-heal-1")).toBe(
+      "/api/thumbnail?id=db-heal-1&type=PLATFORM_POST",
+    );
+    expect(lpHeal("db-heal-1")).toBe(
+      "/api/thumbnail?id=db-heal-1&type=PLATFORM_POST",
+    );
   });
 });

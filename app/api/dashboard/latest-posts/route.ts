@@ -29,6 +29,10 @@ import {
   LATEST_POSTS_DEFAULT_LIMIT,
   LATEST_POSTS_MAX_LIMIT,
 } from "@/lib/community/dashboard/latest-posts";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 
 /** The serialized paginated latest-posts response. */
@@ -47,6 +51,7 @@ export async function GET(req: NextRequest) {
   // A MISSING/empty `limit` must coerce to NaN (→ the default page size), not
   // through `Number(null) === 0` (→ clamped to 1).
   const params = req.nextUrl.searchParams;
+  const campaignId = readCampaignIdParam(params);
   const rawOffset = Number(params.get("offset"));
   const offset =
     Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
@@ -58,9 +63,12 @@ export async function GET(req: NextRequest) {
   // View-as tenant scope (F3-r4): accounts admitted only when their CURRENT
   // campaign is owned by the bound org. `undefined` for a normal self-session
   // → the aggregate query is byte-identical to a plain creator read.
-  const accountWhere = impersonating
-    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
-    : undefined;
+  const accountWhere = withOptionalCampaignId(
+    impersonating
+      ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+      : undefined,
+    campaignId,
+  );
 
   // CREATOR scope: the acting user's own accounts; no scopeBrandId (no brand
   // pin, marked-irrelevant posts keep showing — creator lens).

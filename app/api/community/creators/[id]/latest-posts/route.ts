@@ -29,6 +29,10 @@ import {
   LATEST_POSTS_DEFAULT_LIMIT,
   LATEST_POSTS_MAX_LIMIT,
 } from "@/lib/community/dashboard/latest-posts";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 
 type Params = { params: Promise<{ id: string }> };
@@ -52,6 +56,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // Parse + clamp pagination — identical convention to /api/community/latest-posts.
   const searchParams = req.nextUrl.searchParams;
+  const campaignId = readCampaignIdParam(searchParams);
   const rawOffset = Number(searchParams.get("offset"));
   const offset =
     Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
@@ -67,7 +72,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     [creatorId],
     { offset, limit },
     undefined,
-    { campaignId: { not: null } },
+    withOptionalCampaignId({ campaignId: { not: null } }, campaignId),
   );
 
   return NextResponse.json(page);

@@ -31,6 +31,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Film, ImageOff, Loader2 } from "lucide-react";
 import {
+  CampaignFilterSelect,
   CustomRangePicker,
   SegmentedTabs,
 } from "@/components/dashboard/RangeControls";
@@ -40,6 +41,7 @@ import {
 } from "@/lib/platform-display";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import type {
+  DashboardCampaignOption,
   TopVideo,
   TopVideosPage,
   TopVideosRange,
@@ -73,6 +75,8 @@ export type FetchTopVideos = (args: {
   offset: number;
   /** Order of the de-duped list — "views" (default ranking) or "recent". */
   sort: TopVideosSort;
+  /** Optional single-campaign filter (`?campaignId=`). Omit / undefined = all. */
+  campaignId?: string;
 }) => Promise<TopVideosPage>;
 
 /** Range-tab presets, in display order. `custom` reveals the date-range picker. */
@@ -172,6 +176,11 @@ export interface BrandTopVideosProps {
    * straight to the placeholder instead of looping.
    */
   thumbnailHealUrl?: (postId: string) => string;
+  /**
+   * Campaigns available for the campaign filter dropdown. Empty / omitted →
+   * the control is hidden (dashboards with a single unnamed campaign, etc.).
+   */
+  campaignOptions?: readonly DashboardCampaignOption[];
 }
 
 /**
@@ -197,9 +206,12 @@ export function BrandTopVideos({
   controlledRange,
   scopeLabel = "on your campaign",
   thumbnailHealUrl,
+  campaignOptions = [],
 }: BrandTopVideosProps) {
   const [internalRange, setInternalRange] = useState<TopVideosRange>("all");
   const [sort, setSort] = useState<TopVideosSort>("views");
+  // "" = all campaigns. Card-owned so each instance filters independently.
+  const [campaignId, setCampaignId] = useState("");
   const [internalStart, setInternalStart] = useState("");
   const [internalEnd, setInternalEnd] = useState("");
   // Controlled mode: the PARENT owns the range window (page-level selector);
@@ -272,6 +284,7 @@ export function BrandTopVideos({
           end: range === "custom" ? customEnd : undefined,
           offset: opts.offset,
           sort,
+          campaignId: campaignId || undefined,
         });
         if (reqId !== requestIdRef.current) return; // superseded by a newer load
         setVideos(page.videos);
@@ -290,7 +303,7 @@ export function BrandTopVideos({
         if (reqId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [range, sort, customReady, customStart, customEnd, fetchTopVideos],
+    [range, sort, campaignId, customReady, customStart, customEnd, fetchTopVideos],
   );
 
   // Refetch page 0 whenever the range (own tabs OR controlled prop), the
@@ -300,9 +313,15 @@ export function BrandTopVideos({
   // PARENT contracts that the seed is page 0 of the window it passed at
   // mount, whatever that window is (e.g. a URL-restored 1w).
   useEffect(() => {
+    // Skip the redundant first fetch when the parent baked page 0 of the
+    // default all+views+all-campaigns window. An EMPTY seed (creator-detail
+    // pages don't bake a TopVideo-shaped payload) still needs a first fetch.
+    // A non-empty campaign filter also forces a fetch (seed is unfiltered).
     if (
       (isRangeControlled || range === "all") &&
       sort === "views" &&
+      !campaignId &&
+      initialVideos.length > 0 &&
       isInitialAll.current
     ) {
       isInitialAll.current = false;
@@ -311,10 +330,10 @@ export function BrandTopVideos({
     isInitialAll.current = false;
     if (range === "custom" && !customReady) return;
     void load({ offset: 0 });
-    // `load` is intentionally omitted — we refetch on range/sort/custom-bounds
-    // change, not on every cursor mutation (which `load` closes over).
+    // `load` is intentionally omitted — we refetch on range/sort/campaign/
+    // custom-bounds change, not on every cursor mutation (which `load` closes over).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, sort, customStart, customEnd]);
+  }, [range, sort, campaignId, customStart, customEnd]);
 
   // Reconcile when the PARENT hands down a NEW seed. The dashboard bakes page 0
   // of the mount-time range window into `content.topVideos`; on a refresh or a
@@ -351,6 +370,7 @@ export function BrandTopVideos({
       setInternalEnd("");
     }
     setSort("views");
+    setCampaignId("");
     // Identity-keyed on `initialVideos` only — the setters are stable and
     // `isRangeControlled` is fixed for a mounted card.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -401,6 +421,13 @@ export function BrandTopVideos({
             value={sort}
             onChange={setSort}
             disabled={isLoading || (range === "custom" && !customReady)}
+          />
+          <CampaignFilterSelect
+            options={campaignOptions}
+            value={campaignId}
+            onChange={setCampaignId}
+            disabled={isLoading || (range === "custom" && !customReady)}
+            ariaLabel="Top videos campaign filter"
           />
         </div>
       }

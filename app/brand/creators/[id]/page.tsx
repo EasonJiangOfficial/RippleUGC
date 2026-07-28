@@ -12,7 +12,6 @@ import {
   BarChart3,
   TrendingUp,
   Instagram,
-  Trophy,
 } from "lucide-react";
 import {
   TikTokIcon,
@@ -34,11 +33,15 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
-import { CreatorTopVideosGrid } from "@/components/creator/CreatorTopVideosGrid";
-import type { CreatorDetailTopVideo } from "@/components/creator/CreatorTopVideosGrid";
+import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
-import type { LatestPostsPage } from "@/lib/community/dashboard-types";
+import type {
+  DashboardCampaignOption,
+  LatestPostsPage,
+  TopVideosPage,
+} from "@/lib/community/dashboard-types";
 import { BrandMatchingLibrary } from "@/components/brand/BrandVideoMatchingSection";
 import { CreatorPayoutInfoCard } from "@/components/brand/CreatorPayoutInfoCard";
 import { CreatorPaymentCustomizeCard } from "@/components/brand/CreatorPaymentCustomizeCard";
@@ -77,8 +80,6 @@ interface PostFrequencyEntry {
   date: string;
   posts: number;
 }
-interface TopVideo extends CreatorDetailTopVideo {}
-
 interface CreatorResponse {
   creator: CreatorDetail;
   viewsOverTime: ViewsOverTimeEntry[];
@@ -90,7 +91,9 @@ interface CreatorResponse {
   };
   earningsPerMonth: EarningsEntry[];
   postFrequency: PostFrequencyEntry[];
-  topVideos: TopVideo[];
+  /** Baked all-time top videos (legacy seed; interactive card refetches). */
+  topVideos: unknown[];
+  campaignOptions?: DashboardCampaignOption[];
 }
 
 function formatNumber(n: number): string {
@@ -229,16 +232,36 @@ export default function BrandCreatorDetailPage({
     [creatorId, toast],
   );
 
-  // Latest-Posts page fetcher — the SHARED LatestPostsSection (dashboard
-  // unification #963) pointed at this ONE creator's per-creator endpoint.
-  // Same component the brand/community/creator dashboards mount; only the
-  // data scope differs (the owner's standing parity rule).
+  // Top Videos + Latest Posts fetchers — SHARED BrandTopVideos /
+  // LatestPostsSection (dashboard unification) pointed at this ONE creator.
+  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+    const searchParams = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+      sort: args.sort,
+    });
+    if (args.range === "custom") {
+      if (args.start) searchParams.set("start", args.start);
+      if (args.end) searchParams.set("end", args.end);
+    }
+    if (args.campaignId) searchParams.set("campaignId", args.campaignId);
+    const res = await fetch(
+      `/api/brand/creators/${creatorId}/top-videos?${searchParams.toString()}`,
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopVideosPage;
+  }, [creatorId]);
+
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const searchParams = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) searchParams.set("campaignId", campaignId);
       const res = await fetch(
         `/api/brand/creators/${creatorId}/latest-posts?${searchParams.toString()}`,
       );
@@ -572,30 +595,26 @@ export default function BrandCreatorDetailPage({
         </ResponsiveContainer>
       </GlassCard>
 
-      {/* Top videos (all-time, by views) */}
-      <GlassCard>
-        <SectionHeader
-          icon={Trophy}
-          title="Top Videos"
-          iconColor="text-amber-500 dark:text-amber-400"
-        />
-        <CreatorTopVideosGrid
-          videos={data.topVideos}
+      {/* Top Videos + Latest Posts — side by side >=lg (owner 2026-07-28:
+          same SHARED BrandTopVideos + LatestPostsSection the creator /
+          community dashboards use, with campaign filter). */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <BrandTopVideos
+          key={`tv-${creatorId}-${matchVersion}`}
+          initialVideos={[]}
+          fetchTopVideos={fetchTopVideos}
+          scopeLabel={`from ${creator.name ?? "this creator"}`}
           thumbnailHealUrl={thumbnailHealUrl}
+          campaignOptions={data.campaignOptions ?? []}
         />
-      </GlassCard>
-
-      {/* Latest posts — this creator's newest posts (postedAt desc), NOT
-          de-duped: IG + TikTok copies are separate rows by design (owner:
-          "I should be able to see their most recent posts as well as their
-          top posts — right now it's just the library of their top posts").
-          The SHARED LatestPostsSection, scoped to just this creator. */}
-      <LatestPostsSection
-        key={`latest-${creatorId}`}
-        fetchLatestPosts={fetchLatestPosts}
-        subtitle={`Newest posts from ${creator.name ?? "this creator"} · cross-platform copies listed separately`}
-        thumbnailHealUrl={thumbnailHealUrl}
-      />
+        <LatestPostsSection
+          key={`lp-${creatorId}-${matchVersion}`}
+          fetchLatestPosts={fetchLatestPosts}
+          subtitle={`Newest posts from ${creator.name ?? "this creator"} · cross-platform copies listed separately`}
+          thumbnailHealUrl={thumbnailHealUrl}
+          campaignOptions={data.campaignOptions ?? []}
+        />
+      </div>
 
       {/* Posting cadence — calendar heatmap ↔ bars toggle, week/month rollups,
           and a date-filtered video list. Self-contained (fetches its own
