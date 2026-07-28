@@ -36,9 +36,13 @@ const store = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {
-      findUnique: vi.fn(async ({ where }: any) =>
-        store.creators.has(where.id) ? { id: where.id } : null,
-      ),
+      findUnique: vi.fn(async ({ where }: any) => {
+        const row = store.creators.get(where.id);
+        if (!row) return null;
+        // popularNicheId is load-bearing for the campaign-assign fill-if-null
+        // guard in setCreatorPopular — a manual niche must survive.
+        return { id: row.id, popularNicheId: row.popularNicheId };
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const row = store.creators.get(where.id)!;
         // Mirror real Prisma semantics: a key present with value `undefined`
@@ -173,6 +177,97 @@ describe("setCreatorPopular — popularCampaignId persistence", () => {
     // even though its niche was resolved via the master.
     expect(result.popularCampaignId).toBe("replica-1");
     expect(result.popularNicheId).toBe("niche-fitness");
+  });
+});
+
+describe("setCreatorPopular — manual niche preserved on campaign assign", () => {
+  // Bug fixed here: setCreatorPopular used to derive popularNicheId from the
+  // campaign UNCONDITIONALLY whenever campaignId was sent. The bulk path
+  // (#1136) skipped rows with a manual niche client-side; the per-row
+  // "Assign to campaign…" select did not. Contract (AdminInspirationTab):
+  // "a manual niche always wins".
+
+  it("campaign-assign on a creator with a manual niche keeps that niche and still persists popularCampaignId", async () => {
+    store.niches.set("niche-beauty", { id: "niche-beauty" });
+    store.campaigns.set("camp-food", {
+      id: "camp-food",
+      nicheId: "niche-fitness", // different from the manual pick
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-beauty", // manual pick
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-food",
+    });
+
+    expect(result.popularNicheId).toBe("niche-beauty");
+    expect(result.popularCampaignId).toBe("camp-food");
+    expect(result.isPopular).toBe(true);
+  });
+
+  it("campaign-assign still derives niche when popularNicheId is null (fill-if-null)", async () => {
+    store.campaigns.set("camp-food", {
+      id: "camp-food",
+      nicheId: "niche-fitness",
+      masterCampaignId: null,
+    });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: null,
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-food",
+    });
+
+    expect(result.popularNicheId).toBe("niche-fitness");
+    expect(result.popularCampaignId).toBe("camp-food");
+  });
+
+  it("campaign-assign with a manual niche does not require the campaign to have a niche", async () => {
+    // resolveCampaignNiche would throw if called — preserving the manual
+    // niche must skip derivation entirely so provenance can still be saved.
+    store.campaigns.set("camp-nicheless", {
+      id: "camp-nicheless",
+      nicheId: null,
+      masterCampaignId: null,
+    });
+    store.niches.set("niche-beauty", { id: "niche-beauty" });
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-beauty",
+      popularCampaignId: null,
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: "camp-nicheless",
+    });
+
+    expect(result.popularNicheId).toBe("niche-beauty");
+    expect(result.popularCampaignId).toBe("camp-nicheless");
   });
 });
 
