@@ -283,6 +283,21 @@ const SURFACES: Surface[] = [
     path: "/review/harness/alert-groups",
     settleMs: 500,
   },
+
+  // ── Ask console contextual suggestion chips (feat/ask-contextual-suggestions) ──
+  // AskPanel fetches GET /api/campaigns + GET /api/inspiration/niches on
+  // mount (client-side stub, see AskPanelHarness.tsx) — `networkidle` can't
+  // see that, hence the settle.
+  {
+    slug: "ask-panel-contextual",
+    path: "/review/harness/ask-panel-contextual",
+    settleMs: 500,
+  },
+  {
+    slug: "ask-panel-general-fallback",
+    path: "/review/harness/ask-panel-general-fallback",
+    settleMs: 500,
+  },
 ];
 
 /**
