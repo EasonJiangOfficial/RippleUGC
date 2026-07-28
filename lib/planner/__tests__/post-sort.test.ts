@@ -64,6 +64,33 @@ describe("sortPostsForMode", () => {
     const noOrder = { id: "n", scheduledAt: "2026-06-10T00:00:00Z" };
     expect(ids(sortPostsForMode([noOrder, a], "custom"))).toEqual(["a", "n"]);
   });
+
+  // Hardening #9 — duplicate sortOrders are an accepted transient
+  // (computeSortOrder can hand out the same value to two neighbours, and
+  // the draft route's Date.now()-based seed can collide outright), and
+  // scheduledAt can tie too. Without an id tiebreak, custom mode's order
+  // on a full tie depends on whatever order the rows ARRIVE in — which
+  // is exactly the bug: the server's own order wasn't deterministic
+  // either, so it varied between polls. Prove the id tiebreak makes it
+  // stable regardless of input order or how many times it's re-sorted.
+  it("full sortOrder+scheduledAt tie → stable id-ascending order, across repeats and input orders", () => {
+    const p1 = { id: "post-1", scheduledAt: "2026-06-05T00:00:00Z", sortOrder: 5 };
+    const p2 = { id: "post-2", scheduledAt: "2026-06-05T00:00:00Z", sortOrder: 5 };
+    const p3 = { id: "post-3", scheduledAt: "2026-06-05T00:00:00Z", sortOrder: 5 };
+
+    const expected = ["post-1", "post-2", "post-3"];
+
+    // Shuffled input orders — the fix must not depend on incoming order.
+    expect(ids(sortPostsForMode([p1, p2, p3], "custom"))).toEqual(expected);
+    expect(ids(sortPostsForMode([p3, p2, p1], "custom"))).toEqual(expected);
+    expect(ids(sortPostsForMode([p2, p3, p1], "custom"))).toEqual(expected);
+
+    // Repeated sorts of the SAME array must keep landing on the same order
+    // (this is the "varies between polls" symptom from the bug report).
+    for (let i = 0; i < 5; i++) {
+      expect(ids(sortPostsForMode([p3, p1, p2], "custom"))).toEqual(expected);
+    }
+  });
 });
 
 describe("isPlannerSortMode + labels", () => {

@@ -672,7 +672,18 @@ export async function GET(req: NextRequest) {
     // power user does breach it they should switch to the per-status
     // filter (e.g. ?status=SCHEDULED) which slices the same 500 cap
     // against a smaller universe.
-    orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
+    //
+    // Hardening #9: sortOrder can legitimately collide (computeSortOrder
+    // concedes a duplicate when the gap is tight, and the draft route's
+    // Date.now()-based initial value can collide outright), and
+    // scheduledAt can too (multiple posts scheduled for the same slot).
+    // Without a final tiebreak a full tie's row order is whatever
+    // Postgres happens to return, which is NOT guaranteed stable between
+    // otherwise-identical polls. `id` is unique, so it makes the order
+    // deterministic; client-side comparators (grouping.ts, post-sort.ts)
+    // mirror this same id tiebreak since Array.sort's stability alone
+    // can't fix a server order that isn't already deterministic.
+    orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }, { id: "asc" }],
     take: 500,
     include: {
       video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
