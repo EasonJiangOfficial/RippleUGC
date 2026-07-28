@@ -1,17 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { neutralizeCsvFormula } from "@/lib/finances/earnings-report";
 
-function escapeCSV(value: string | number | null | undefined): string {
+export function escapeCSV(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const str = String(value);
+  // Only string cells can carry attacker/user text (names, emails) — the
+  // formula-injection guard only applies to those; numeric cells (view
+  // counts, money amounts) are computed and a leading "-" there is just a
+  // legitimate value, not an injection vector. See neutralizeCsvFormula.
+  const str =
+    typeof value === "string" ? neutralizeCsvFormula(value) : String(value);
   if (str.includes(",") || str.includes('"') || str.includes("\n")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
 }
 
-function buildCSV(headers: string[], rows: (string | number)[][]): string {
+export function buildCSV(headers: string[], rows: (string | number)[][]): string {
   const lines = [headers.map(escapeCSV).join(",")];
   for (const row of rows) {
     lines.push(row.map(escapeCSV).join(","));
