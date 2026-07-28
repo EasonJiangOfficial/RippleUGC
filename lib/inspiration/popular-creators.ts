@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
 import {
   deriveInspirationCampaignsForCreators,
+  resolveCampaignNicheId,
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
 import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
@@ -476,6 +477,21 @@ export async function listCreatorsForAdmin(search?: string) {
     }
   }
 
+  // Auto-assign open campaigns (owner 2026-07-27): when a popular creator has
+  // no popularCampaignId yet but derive found an OPEN membership on the
+  // ConnectedAccount owner, persist it. Fill-if-null on niche — a manual niche
+  // is never overwritten. Communities never auto-assign (fromOpenMembership
+  // is false for refresh-link-only community programs).
+  const assignedById = await persistOpenCampaignAssignments(
+    creators.map((c) => ({
+      id: c.id,
+      isPopular: c.isPopular,
+      popularCampaignId: c.popularCampaignId,
+      popularNicheId: c.popularNicheId,
+      derived: derivedCampaigns.get(c.id) ?? null,
+    })),
+  );
+
   return creators.map((c) => ({
     id: c.id,
     platform: c.platform,
@@ -483,11 +499,12 @@ export async function listCreatorsForAdmin(search?: string) {
     displayName: c.displayName,
     followerCount: c.followerCount,
     isPopular: c.isPopular,
-    popularNicheId: c.popularNicheId,
+    popularNicheId: assignedById.get(c.id)?.popularNicheId ?? c.popularNicheId,
     // Persisted campaign provenance from the "Assign to campaign…" shortcut
     // (setCreatorPopular) — the admin UI binds the campaign <select> to this
     // so a successful assignment survives the next render/reload.
-    popularCampaignId: c.popularCampaignId,
+    popularCampaignId:
+      assignedById.get(c.id)?.popularCampaignId ?? c.popularCampaignId,
     // Suggested (auto) niche — only meaningful when no manual niche is set.
     derivedNicheId: c.popularNicheId ? null : derived.get(c.id) ?? null,
     derivedCampaignId: derivedCampaigns.get(c.id)?.campaignId ?? null,
@@ -653,6 +670,70 @@ export async function setCreatorPopularOverride(
  * this whole area exists to prevent. Same for `excludedByAdmin` on the false
  * branch, which is what keeps a removed creator out of the review queue.
  */
+
+/**
+ * Persist `popularCampaignId` for popular creators whose derived campaign
+ * came from an open ConnectedAccount-owner membership. Idempotent fill-if-null
+ * — never overwrites an existing assignment or a manual niche.
+ */
+async function persistOpenCampaignAssignments(
+  rows: readonly {
+    id: string;
+    isPopular: boolean;
+    popularCampaignId: string | null;
+    popularNicheId: string | null;
+    derived: {
+      campaignId: string;
+      campaignName: string;
+      fromOpenMembership: boolean;
+    } | null;
+  }[],
+): Promise<
+  Map<string, { popularCampaignId: string; popularNicheId: string | null }>
+> {
+  const applied = new Map<
+    string,
+    { popularCampaignId: string; popularNicheId: string | null }
+  >();
+  const pending = rows.filter(
+    (r) =>
+      r.isPopular &&
+      !r.popularCampaignId &&
+      r.derived?.fromOpenMembership &&
+      r.derived.campaignId,
+  );
+  if (pending.length === 0) return applied;
+
+  // Resolve niches once per campaign (fill-if-null only).
+  const nicheByCampaign = new Map<string, string | null>();
+  for (const r of pending) {
+    const campId = r.derived!.campaignId;
+    if (!nicheByCampaign.has(campId)) {
+      nicheByCampaign.set(campId, await resolveCampaignNicheId(campId));
+    }
+  }
+
+  for (const r of pending) {
+    const campId = r.derived!.campaignId;
+    const nicheFromCamp = nicheByCampaign.get(campId) ?? null;
+    const nextNiche = r.popularNicheId ?? nicheFromCamp;
+    await prisma.publicCreator.update({
+      where: { id: r.id },
+      data: {
+        popularCampaignId: campId,
+        ...(r.popularNicheId || !nicheFromCamp
+          ? {}
+          : { popularNicheId: nicheFromCamp }),
+      },
+    });
+    applied.set(r.id, {
+      popularCampaignId: campId,
+      popularNicheId: nextNiche,
+    });
+  }
+  return applied;
+}
+
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: input.creatorId },
