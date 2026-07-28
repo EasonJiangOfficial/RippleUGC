@@ -107,6 +107,7 @@ import {
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
+import { recoverDriveStrandedImports } from "@/lib/drive/recover-stranded-imports";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
@@ -1806,6 +1807,15 @@ if (publishActive) {
       await recoverDriveTargetlessShells().catch((e) =>
         console.error(
           "[drive-targetless-recovery] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
+      // Heal Videos that got a driveFileId marker but never a ScheduledPost
+      // (null scheduleTime continue-without-cleanup). Clears marker so the
+      // next Drive poll re-imports. Skips Ultra plan users (READY holds).
+      await recoverDriveStrandedImports().catch((e) =>
+        console.error(
+          "[drive-stranded-recovery] sweep failed:",
           e instanceof Error ? e.message : e,
         ),
       );
@@ -4754,7 +4764,22 @@ async function processDriveWatchFolder(
       });
 
       if (!scheduleTime) {
-        console.warn(`${label} Could not determine schedule time for "${file.name}" — skipping post creation`);
+        // Same cleanup as the empty-targets branch below: the Video +
+        // driveFileId marker were already written, so leaving them would
+        // permanently skip this Drive file on every future poll. Free
+        // storage, delete the row, and let the next poll retry once a slot
+        // is available (recoverDriveStrandedImports heals any that already
+        // stranded before this fix).
+        await deleteStorageObject(storagePath).catch((e) =>
+          console.warn(
+            `${label} Failed to delete orphaned storage object ${storagePath}:`,
+            e,
+          ),
+        );
+        await prisma.video.delete({ where: { id: video.id } });
+        console.warn(
+          `${label} Could not determine schedule time for "${file.name}" — cleared the import marker so it will be retried once a free slot is available`,
+        );
         continue;
       }
 
