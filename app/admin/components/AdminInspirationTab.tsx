@@ -238,9 +238,9 @@ function classifyBulkAssignCandidates(
       skipped.notPromoted++;
       continue;
     }
-    // Manual niches are preserved by setCreatorPopular (fill-if-null) — do
-    // NOT skip them. Owner 2026-07-27: open-campaign membership should
-    // auto-assign even when a niche was already chosen by hand.
+    // Campaign assign syncs the niche from the campaign (owner 2026-07-28),
+    // so a prior manual niche is not a reason to skip — assigning here is
+    // intentional and will update the niche to match.
     if (!campaigns.some((cp) => cp.id === c.derivedCampaignId)) {
       // Mirrors the select's own coercion (campaignSelectState above): only
       // campaigns the dropdown actually offers (open masters with a niche)
@@ -777,14 +777,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     }
   };
 
-  // ── Assign a creator to an OPEN campaign (derives + sets the niche) ──
+  // ── Assign a creator to a brand campaign (always syncs the niche) ──
   //
-  // A shortcut for the niche dropdown: pick the campaign and the server sets
-  // popularNicheId from it. The campaign's members inherit that niche when they
-  // connect, so they surface this creator automatically. The campaign itself
-  // is persisted too (popularCampaignId, provenance only) so the dropdown
-  // reflects the assignment on the next render instead of resetting to the
-  // placeholder right after the success toast.
+  // Pick the campaign and the server sets popularNicheId from it — overwriting
+  // any prior niche so the assignment and the niche stay in sync. The campaign
+  // itself is persisted too (popularCampaignId) so the dropdown reflects the
+  // assignment on the next render.
   // Shared PATCH — the ONE server path both the per-row select and the bulk
   // action (below) use to assign a campaign: setCreatorPopular's `campaignId`
   // input. Returns the resolved niche/campaign so callers can update local

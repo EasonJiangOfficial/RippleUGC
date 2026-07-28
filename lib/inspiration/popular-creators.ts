@@ -747,33 +747,19 @@ export async function setCreatorPopular(input: SetPopularInput) {
   });
   if (!creator) throw new Error("Creator not found");
 
-  // Assigning to a campaign DERIVES the niche from that campaign (server-side
-  // and authoritative, even if the client is stale) — BUT only when the
-  // creator has no niche yet. A manually-chosen niche always wins
-  // (AdminInspirationTab.tsx popularNicheId contract; same fill-if-null as
-  // stampInspirationCreatorNicheFromCampaign / the bulk-assign skip). Without
-  // this guard, the per-row "Assign to campaign…" select clobbered any prior
-  // manual pick whenever campaignId was sent (#1136's bulk path skipped
-  // those rows client-side; the server path did not).
+  // Assigning to a campaign ALWAYS syncs popularNicheId from that campaign
+  // (owner 2026-07-28: changing the campaign assignment on Popular Creators
+  // must update the niche too). A direct/manual niche pick (popularNicheId
+  // without campaignId) still clears popularCampaignId — it has no campaign
+  // backing. Turning isPopular off clears both.
   //
-  // popularCampaignId is provenance ONLY — it records which campaign the
-  // admin used the "Assign to campaign…" shortcut for, so the UI can bind the
-  // dropdown to it (previously nothing was persisted, so the select reset to
-  // the placeholder right after a successful assign — the reported bug). It
-  // is NOT what drives visibility; popularNicheId (derived below) still is.
-  // A direct/manual niche pick has no campaign backing it, so it always
-  // clears this field, and turning isPopular off clears it along with the
-  // rest of the popular-flag state.
+  // popularCampaignId is provenance for the "Assign to campaign…" dropdown;
+  // popularNicheId (derived below) is what drives member visibility.
   let nicheId = input.popularNicheId ?? null;
   let campaignId: string | null = null;
   if (input.isPopular && input.campaignId) {
     campaignId = input.campaignId;
-    if (creator.popularNicheId) {
-      // Keep the manual pick; still persist campaign provenance below.
-      nicheId = creator.popularNicheId;
-    } else {
-      nicheId = await resolveCampaignNiche(input.campaignId);
-    }
+    nicheId = await resolveCampaignNiche(input.campaignId);
   }
 
   // Validate the niche exists before writing — an unknown id would otherwise
