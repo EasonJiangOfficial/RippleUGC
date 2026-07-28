@@ -12,6 +12,10 @@
  */
 import { describe, it, expect, vi } from "vitest";
 
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncInspirationForAssignedCampaign: vi.fn(async () => undefined),
+}));
+
 const findManyMock = vi.hoisted(() => vi.fn());
 // The recency-fallback path (lib/inspiration/popular-creators.ts's
 // `fetchAllTimeTopVideos`) queries `$queryRaw` + `publicCreatorVideo.groupBy`

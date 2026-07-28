@@ -27,6 +27,10 @@
  * below fail if the production code stops asking for a bounded result.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncInspirationForAssignedCampaign: vi.fn(async () => undefined),
+}));
 import type { Prisma } from "@prisma/client";
 
 const { prismaMock } = vi.hoisted(() => ({
