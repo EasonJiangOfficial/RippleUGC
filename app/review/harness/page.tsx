@@ -96,6 +96,18 @@ export default function HarnessIndex() {
       label: "Segment error boundaries (#57) — chunk-load / new-version variant",
     },
     {
+      href: "/review/harness/add-to-planner-slideout?case=stored-script",
+      label: "AddToPlannerSlideout — script under post details (stored script)",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=no-script",
+      label: "AddToPlannerSlideout — no stored script (transcribe button)",
+    },
+    {
+      href: "/review/harness/add-to-planner-slideout?case=long-script",
+      label: "AddToPlannerSlideout — long (~20-line) script",
+    },
+    {
       href: "/review/harness/ask-panel-contextual",
       label:
         "Ask console — contextual suggestion chips (campaign + niche mix, long name)",

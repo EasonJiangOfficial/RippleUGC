@@ -158,6 +158,26 @@ export async function POST(req: NextRequest) {
             { status: 409 },
           );
         }
+
+        // Already on the requested price — a duplicate submit (or one that
+        // raced a prior request to completion) landing here must be a no-op,
+        // never a second `create_prorations` update against the same item.
+        if (existingItem.price.id === priceId) {
+          return NextResponse.json({
+            url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+          });
+        }
+
+        // Idempotency: collapse a double-submit / network-retry of THIS SAME
+        // upgrade intent (same subscription, same item, same target price)
+        // into a single Stripe call so it can't double-prorate — without
+        // permanently blocking a later, genuine re-upgrade to that price.
+        // Same coarse-bucket trick as matchJobId (lib/queue.ts): a 60s window
+        // collapses a burst of retries while guaranteeing a trigger that
+        // arrives after the window still goes through. Stripe itself also
+        // expires an idempotency key after 24h.
+        const idempotencyKey = `stripe-checkout-upgrade:${user.stripeSubscriptionId}:${existingItem.id}:${priceId}:${Math.floor(Date.now() / 60_000)}`;
+
         const updatedSubscription = await stripe.subscriptions.update(
           user.stripeSubscriptionId,
           {
@@ -165,6 +185,7 @@ export async function POST(req: NextRequest) {
             proration_behavior: "create_prorations",
             metadata: { userId: user.id },
           },
+          { idempotencyKey },
         );
         const updatedPriceId =
           updatedSubscription.items.data[0]?.price.id ?? priceId;

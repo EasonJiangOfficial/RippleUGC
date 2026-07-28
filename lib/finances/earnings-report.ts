@@ -61,6 +61,27 @@ function toCents(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * CSV formula-injection guard, shared by both CSV exporters in this repo
+ * (this module and app/api/brand/export/route.ts — the only two places a
+ * CSV is built). Spreadsheet apps (Excel/Google Sheets) execute a cell as a
+ * formula whenever its value STARTS with `=`, `+`, `-`, `@`, or a leading
+ * tab/CR — regardless of RFC4180 quoting. A correctly-quoted
+ * `"=cmd|' /C calc'!A1"` still opens as a formula in Excel, because quoting
+ * only protects the CSV grammar (delimiters/newlines), not the spreadsheet
+ * app's own cell-content sniffing. Prefixing with a single quote is the
+ * standard mitigation (OWASP CSV Injection): Excel/Sheets render a cell
+ * starting `'=SUM(...)` as literal text, never evaluating it.
+ *
+ * Only ever apply this to free-text fields that can carry attacker/user
+ * content (campaign name, video description/caption, creator name/email) —
+ * never to computed numeric cells, where a leading "-" is a legitimate
+ * negative amount, not an injection vector.
+ */
+export function neutralizeCsvFormula(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
 /** Validate at the boundary: API payloads could be stale/partial. */
 function safeAmount(n: unknown): number {
   return typeof n === "number" && Number.isFinite(n) ? n : 0;
@@ -263,7 +284,8 @@ export function buildEarningsCsv(
     "Total Earned",
     "Tier",
   ];
-  const quote = (s: string) => `"${s.replace(/"/g, '""')}"`;
+  const quote = (s: string) =>
+    `"${neutralizeCsvFormula(s).replace(/"/g, '""')}"`;
   const csvRows = rows.map((e) => [
     format(new Date(e.postedAt), "yyyy-MM-dd"),
     quote(e.campaignName),

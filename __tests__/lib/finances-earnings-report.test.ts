@@ -208,6 +208,52 @@ describe("buildEarningsCsv", () => {
       "Date,Campaign,Description,Views,Base Pay,Bonus,Total Earned,Tier",
     );
   });
+
+  // ── CSV formula-injection guard ───────────────────────────────────────────
+  it("a normal campaign name/description round-trips unchanged", () => {
+    const csv = buildEarningsCsv(
+      [makeRow({ campaignName: "Summer Launch", description: "a video" })],
+      [],
+    );
+    const body = csvBody(csv);
+    expect(body[0][1]).toBe('"Summer Launch"');
+    expect(body[0][2]).toBe('"a video"');
+  });
+
+  it.each(["=cmd|' /C calc'!A1", "+1+1", "-2+3", "@SUM(1+1)", "\tSUM(1)"])(
+    "neutralises a formula-leading description %j so Excel/Sheets treat it as text",
+    (payload) => {
+      const csv = buildEarningsCsv([makeRow({ description: payload })], []);
+      const body = csvBody(csv);
+      // Prefixed with a leading single quote inside the (still-quoted) cell —
+      // the dangerous leading char is no longer the first character Excel sees.
+      expect(body[0][2]).toBe(`"'${payload}"`);
+      expect(body[0][2].startsWith('"=')).toBe(false);
+      expect(body[0][2].startsWith('"+')).toBe(false);
+      expect(body[0][2].startsWith('"-')).toBe(false);
+      expect(body[0][2].startsWith('"@')).toBe(false);
+    },
+  );
+
+  it("neutralises a formula-leading campaign name the same way", () => {
+    const csv = buildEarningsCsv(
+      [makeRow({ campaignName: "=HYPERLINK(\"http://evil\")" })],
+      [],
+    );
+    expect(csv).toContain('"\'=HYPERLINK(""http://evil"")"');
+  });
+
+  it("a value needing BOTH the formula guard and comma/quote escaping gets both", () => {
+    const csv = buildEarningsCsv(
+      [makeRow({ description: '=cmd,"gotcha"' })],
+      [],
+    );
+    const body = csvBody(csv);
+    // Guarded first (leading ' ) then quote-escaped (comma stays inside the
+    // quoted cell, embedded quotes doubled) — still exactly one CSV cell.
+    expect(body).toHaveLength(1);
+    expect(csv).toContain('"\'=cmd,""gotcha"""');
+  });
 });
 
 // ── Unified Current + Projected chart data ─────────────────────────────────
