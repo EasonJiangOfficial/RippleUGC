@@ -24,6 +24,12 @@ interface Row {
   viewCount: number;
   handle: string;
   isPopular?: boolean;
+  /**
+   * TrendVideo popular-creator gate (`selectPopularCreatorTrendVideoIds`).
+   * Defaults to true so existing ranking fixtures stay eligible; set false to
+   * assert a non-popular TrendVideo is excluded from the Trending tab.
+   */
+  popular?: boolean;
 }
 
 const store = vi.hoisted(() => ({
@@ -62,6 +68,10 @@ vi.mock("@/lib/prisma", () => {
     if (where.creator?.isPopular === true) {
       out = out.filter((r) => r.isPopular === true);
     }
+    if (where.id?.in) {
+      const allowed = new Set(where.id.in as string[]);
+      out = out.filter((r) => allowed.has(r.id));
+    }
     return out;
   }
 
@@ -90,6 +100,12 @@ vi.mock("@/lib/prisma", () => {
   }
 
   const prisma = {
+    // Popular-creator gate for TrendVideo — same helper getTrendingFeed uses.
+    // Fixture rows are popular by default (`popular !== false`).
+    $queryRaw: async () =>
+      store.trend
+        .filter((r) => r.popular !== false)
+        .map((r) => ({ id: r.id })),
     trendVideo: {
       findMany: async ({ where, orderBy, take }: any) =>
         order(applyWhere(store.trend, where), orderBy)
@@ -469,6 +485,31 @@ describe("'Trending' tab — ranked by engagement velocity, not recency", () => 
       "PUBLIC_CREATOR_VIDEO",
       "TREND_VIDEO",
     ]);
+  });
+
+  it("excludes TrendVideos from creators who are not currently popular", async () => {
+    // Owner ruling (same as getTrendingFeed): F1 / Sky News / media brands
+    // that win hashtag discovery must not appear on Trending just because they
+    // have enormous view counts.
+    store.trend = [
+      {
+        id: "brand",
+        createdAt: hoursAgo(1),
+        postedAt: hoursAgo(2),
+        viewCount: 50_000_000,
+        handle: "f1",
+        popular: false,
+      },
+      {
+        id: "creator",
+        createdAt: hoursAgo(1),
+        postedAt: hoursAgo(3),
+        viewCount: 80_000,
+        handle: "ugc-creator",
+      },
+    ];
+    const page = await listInspirationVideos({ type: "trend", limit: 10, now });
+    expect(page.items.map((i) => i.id)).toEqual(["creator"]);
   });
 
   it("paginates the ranked feed without dups or skips, then ends", async () => {

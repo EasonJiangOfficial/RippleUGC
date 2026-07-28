@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 /**
- * InspirationPickerPanel — tab labels + the per-tab explainer line
- * (owner report 2026-07-26: "there's a tab called 'creators'. What does that
- * even mean? I don't even understand that one").
+ * InspirationPickerPanel — tab labels + the per-tab explainer line.
  *
  * Verifies:
- *   - the catalogue tabs read All / Trending / Creator accounts — "Trend" is
- *     gone, and so is the bare "Creators";
+ *   - the catalogue tabs read All / Trending — "Creator accounts" is gone
+ *     (owner ruling 2026-07-27);
  *   - a one-line hint under the tab row describes the ACTIVE tab and swaps
  *     when the tab does;
- *   - the hint copy does NOT claim the creator library is per-user (it is a
- *     global table — PublicCreator has no user relation);
- *   - switching tabs still drives the listing request's `type` param, i.e. the
- *     relabel did not change the wire values.
+ *   - switching tabs still drives the listing request's `type` param.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -91,17 +86,17 @@ function renderPanel() {
 }
 
 describe("InspirationPickerPanel — tab labels", () => {
-  it("labels the catalogue tabs All / Trending / Creator accounts", async () => {
+  it("labels the catalogue tabs All / Trending (no Creator accounts)", async () => {
     renderPanel();
     await waitFor(() => expect(listingTypes().length).toBeGreaterThan(0));
 
     expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Trending" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("tab", { name: "Creator accounts" }),
-    ).toBeInTheDocument();
 
-    // The two labels the owner called out are gone.
+    // Removed / renamed labels the owner called out.
+    expect(
+      screen.queryByRole("tab", { name: "Creator accounts" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Trend" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Creators" })).not.toBeInTheDocument();
   });
@@ -114,8 +109,8 @@ describe("InspirationPickerPanel — tab labels", () => {
     await user.click(screen.getByRole("tab", { name: "Trending" }));
     await waitFor(() => expect(listingTypes()).toContain("trend"));
 
-    await user.click(screen.getByRole("tab", { name: "Creator accounts" }));
-    await waitFor(() => expect(listingTypes()).toContain("public_creator"));
+    // The removed tab must never appear on the wire from the UI.
+    expect(listingTypes()).not.toContain("public_creator");
   });
 });
 
@@ -130,27 +125,6 @@ describe("InspirationPickerPanel — active-tab explainer", () => {
 
     await user.click(screen.getByRole("tab", { name: "Trending" }));
     await waitFor(() => expect(hint()).toMatch(/views per hour/i));
-
-    await user.click(screen.getByRole("tab", { name: "Creator accounts" }));
-    await waitFor(() => expect(hint()).toMatch(/creator accounts/i));
-  });
-
-  it("does not claim the creator library is scoped to the current user", async () => {
-    // PublicCreator is a GLOBAL table (@@unique([platform, username]), no user
-    // relation), so "creators you track" / "your creators" would be a lie.
-    const user = userEvent.setup();
-    renderPanel();
-    await waitFor(() => expect(listingTypes().length).toBeGreaterThan(0));
-
-    await user.click(screen.getByRole("tab", { name: "Creator accounts" }));
-    await waitFor(() =>
-      expect(screen.getByTestId("picker-tab-hint").textContent ?? "").toMatch(
-        /individual creator accounts/i,
-      ),
-    );
-    expect(screen.getByTestId("picker-tab-hint").textContent ?? "").not.toMatch(
-      /you track|your creators/i,
-    );
   });
 
   it("explains the campaign tab too when a campaignId is present", async () => {
