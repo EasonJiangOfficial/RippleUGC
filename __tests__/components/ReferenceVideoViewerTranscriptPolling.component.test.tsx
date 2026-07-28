@@ -65,6 +65,28 @@ function jsonResponse(status: number, body: unknown): Response {
   } as Response;
 }
 
+describe('<ReferenceVideoViewer /> — stacking above PlannerSlideout', () => {
+  it('renders the modal at MODAL_LAYER_ELEVATED (z-[120]) so it sits above the posting slideout', () => {
+    render(
+      withToast(
+        <ReferenceVideoViewer
+          open
+          onClose={() => {}}
+          postId="post_stack"
+          snapshot={snapshot}
+          referenceType="PUBLIC_CREATOR_VIDEO"
+          referenceVideoId="stacking-z"
+          onUnlink={async () => true}
+        />,
+      ),
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const root = dialog.closest('.fixed.inset-0');
+    expect(root?.className).toMatch(/z-\[120\]/);
+  });
+});
+
 describe('<ReferenceVideoViewer /> — async transcript polling', () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
 

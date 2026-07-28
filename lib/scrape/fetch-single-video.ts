@@ -4,9 +4,11 @@
  * Given a pasted TikTok / Instagram / YouTube post URL, parse the platform +
  * video id, then fetch lightweight metadata (caption, thumbnail, counts):
  *
- *   - **Instagram**: RapidAPI (same provider as the v2 trend-ingest) FIRST,
- *     then oEmbed → yt-dlp fallback. IG's oEmbed is auth-gated and yt-dlp is
- *     fragile against Meta's bot detection, so RapidAPI is the reliable path.
+ *   - **Instagram**: RapidAPI (same provider as the v2 trend-ingest) FIRST.
+ *     IG's oEmbed is auth-gated. yt-dlp is a last resort ONLY on the Railway
+ *     worker / local (never on Vercel — no binary → `spawn yt-dlp ENOENT`).
+ *     The paste-link attach route runs on Vercel, so RapidAPI is the only
+ *     path that can succeed there.
  *   - **TikTok**: RapidAPI tiktok-api23's `/api/post/detail` FIRST (via
  *     `lib/scrape/tiktok-inspiration.ts#fetchTikTokPostDetailViaRapidApi`),
  *     then oEmbed as a last resort for short links it can't resolve (no
@@ -28,8 +30,23 @@
 import { execFile } from "child_process";
 import { fetchInstagramPostViaRapidApi } from "./instagram-inspiration";
 import { fetchTikTokPostDetailViaRapidApi } from "./tiktok-inspiration";
-import type { Looter2Tier } from "./looter2-budget";
+import {
+  Looter2BudgetExhaustedError,
+  type Looter2Tier,
+} from "./looter2-budget";
 import { extractTikTokHandle } from "@/lib/platform-display";
+
+/**
+ * True when this process can reasonably spawn `yt-dlp`.
+ *
+ * Vercel serverless never ships the binary (`spawn yt-dlp ENOENT`). The
+ * Railway scrape worker installs it at boot (worker/scrape.ts). Local
+ * and worker environments leave `VERCEL` unset, so yt-dlp remains a
+ * last-resort fallback there.
+ */
+function canSpawnYtDlp(): boolean {
+  return !process.env.VERCEL;
+}
 
 export type VideoPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -307,7 +324,9 @@ function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
  *
  * - **Instagram**: tries the RapidAPI provider first (the same one the v2
  *   trend-ingest pipeline uses). If `RAPIDAPI_KEY` is missing or the call
- *   returns nothing usable, falls back to oEmbed → yt-dlp.
+ *   returns nothing usable, falls back to oEmbed → yt-dlp ONLY when the
+ *   binary can exist (worker/local). On Vercel (`process.env.VERCEL`),
+ *   yt-dlp is skipped and the failure is reported without an ENOENT spawn.
  * - **TikTok**: tries tiktok-api23's `/api/post/detail` RapidAPI endpoint
  *   first (see `fetchTikTokSingleVideo` below); falls back to oEmbed ONLY
  *   (never yt-dlp) for short links it can't resolve by numeric id, or when
@@ -480,11 +499,14 @@ async function fetchTikTokSingleVideo(
  * Instagram-specific fetch chain.
  *
  *   1. RapidAPI single-post endpoint (preferred — reliable, same provider
- *      the trend-ingest pipeline already uses).
+ *      the trend-ingest pipeline already uses). This is the ONLY path that
+ *      works on Vercel serverless (the paste-link attach route runs there).
  *   2. oEmbed (skipped internally — IG oEmbed is auth-gated — but kept for
  *      consistency with the helper signature).
- *   3. yt-dlp as last resort (fragile against Meta's bot detection but worth
- *      a shot when RapidAPI is unavailable or returns nothing).
+ *   3. yt-dlp as last resort — ONLY when the binary can exist (Railway
+ *      worker / local). Never spawn it on Vercel: that always fails with
+ *      `spawn yt-dlp ENOENT` and used to surface as the user-facing error
+ *      after RapidAPI returned nothing.
  *
  * Phase logs include "instagram via rapidapi" / "instagram via yt-dlp" so
  * admin can see which path succeeded or failed from the row's fetchError.
@@ -494,6 +516,7 @@ async function fetchInstagramSingleVideo(
   options: { tier?: Looter2Tier } = {},
 ): Promise<SingleVideoMetadata> {
   const hasKey = Boolean(process.env.RAPIDAPI_KEY);
+  const ytdlpAllowed = canSpawnYtDlp();
   if (hasKey) {
     console.log(
       `[fetch-single-video] instagram via rapidapi: ${parsed.normalizedUrl}`,
@@ -527,9 +550,20 @@ async function fetchInstagramSingleVideo(
         };
       }
       console.warn(
-        `[fetch-single-video] instagram via rapidapi: empty result — falling back to oembed/yt-dlp`,
+        `[fetch-single-video] instagram via rapidapi: empty result — ` +
+          (ytdlpAllowed
+            ? "falling back to oembed/yt-dlp"
+            : "no yt-dlp on this runtime; failing closed"),
       );
     } catch (err) {
+      // Budget exhaustion is a typed soft failure — surface it honestly
+      // instead of falling through to a doomed yt-dlp spawn on Vercel and
+      // reporting "rapidapi returned no data".
+      if (err instanceof Looter2BudgetExhaustedError) {
+        throw new Error(
+          "Could not fetch Instagram video metadata (scrape budget exhausted — try again later)",
+        );
+      }
       // fetchInstagramPostViaRapidApi already swallows axios errors and returns
       // null; this catches any unexpected throw.
       const msg = err instanceof Error ? err.message : String(err);
@@ -539,27 +573,40 @@ async function fetchInstagramSingleVideo(
     }
   } else {
     console.warn(
-      `[fetch-single-video] instagram: RAPIDAPI_KEY not configured — using oembed/yt-dlp fallback`,
+      `[fetch-single-video] instagram: RAPIDAPI_KEY not configured — ` +
+        (ytdlpAllowed
+          ? "using oembed/yt-dlp fallback"
+          : "no yt-dlp on this runtime; failing closed"),
     );
   }
 
-  // Fallback path — same chain TikTok/YouTube use.
+  // Fallback path — IG oEmbed is a no-op (auth-gated). yt-dlp only runs
+  // where the binary can exist (worker/local); never on Vercel.
   const oembed = await fetchViaOEmbed(parsed);
   let ytdlp: YtDlpResult | null = null;
   let ytdlpError: string | null = null;
-  try {
-    console.log(
-      `[fetch-single-video] instagram via yt-dlp: ${parsed.normalizedUrl}`,
-    );
-    ytdlp = await fetchViaYtDlp(parsed.normalizedUrl);
-  } catch (err) {
-    ytdlpError = err instanceof Error ? err.message : String(err);
-    console.warn(
-      `[fetch-single-video] instagram via yt-dlp failed: ${ytdlpError}`,
-    );
+  if (ytdlpAllowed) {
+    try {
+      console.log(
+        `[fetch-single-video] instagram via yt-dlp: ${parsed.normalizedUrl}`,
+      );
+      ytdlp = await fetchViaYtDlp(parsed.normalizedUrl);
+    } catch (err) {
+      ytdlpError = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[fetch-single-video] instagram via yt-dlp failed: ${ytdlpError}`,
+      );
+    }
   }
 
   if (!ytdlp && !oembed) {
+    if (!ytdlpAllowed) {
+      throw new Error(
+        hasKey
+          ? "Could not fetch Instagram video metadata (RapidAPI returned no usable data). Try again in a moment, or paste a different Instagram link."
+          : "Could not fetch Instagram video metadata (RAPIDAPI_KEY is not configured)",
+      );
+    }
     const reason = hasKey
       ? "rapidapi returned no data and yt-dlp/oembed failed"
       : "no RAPIDAPI_KEY configured and yt-dlp/oembed failed";
