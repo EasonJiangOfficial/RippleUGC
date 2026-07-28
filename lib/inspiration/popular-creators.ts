@@ -477,12 +477,11 @@ export async function listCreatorsForAdmin(search?: string) {
     }
   }
 
-  // Auto-assign open campaigns (owner 2026-07-27): when a popular creator has
-  // no popularCampaignId yet but derive found an OPEN membership on the
-  // ConnectedAccount owner, persist it. Fill-if-null on niche — a manual niche
-  // is never overwritten. Communities never auto-assign (fromOpenMembership
-  // is false for refresh-link-only community programs).
-  const assignedById = await persistOpenCampaignAssignments(
+  // Auto-assign brand campaigns (owner 2026-07-28): when a popular creator
+  // has no popularCampaignId yet but derive found a non-community brand
+  // campaign with a niche, persist it — open/joinable does NOT matter for
+  // inspiration. Fill-if-null on niche. Communities never auto-assign.
+  const assignedById = await persistDerivedBrandCampaignAssignments(
     creators.map((c) => ({
       id: c.id,
       isPopular: c.isPopular,
@@ -490,6 +489,7 @@ export async function listCreatorsForAdmin(search?: string) {
       popularNicheId: c.popularNicheId,
       derived: derivedCampaigns.get(c.id) ?? null,
     })),
+    communityCampaignIds,
   );
 
   return creators.map((c) => ({
@@ -672,11 +672,12 @@ export async function setCreatorPopularOverride(
  */
 
 /**
- * Persist `popularCampaignId` for popular creators whose derived campaign
- * came from an open ConnectedAccount-owner membership. Idempotent fill-if-null
- * — never overwrites an existing assignment or a manual niche.
+ * Persist `popularCampaignId` for popular creators whose derived campaign is
+ * a brand (non-community) master with a resolvable niche. Inspiration does
+ * not require `isJoinable` — closed brand campaigns are fair game. Idempotent
+ * fill-if-null — never overwrites an existing assignment or a manual niche.
  */
-async function persistOpenCampaignAssignments(
+async function persistDerivedBrandCampaignAssignments(
   rows: readonly {
     id: string;
     isPopular: boolean;
@@ -688,6 +689,7 @@ async function persistOpenCampaignAssignments(
       fromOpenMembership: boolean;
     } | null;
   }[],
+  communityCampaignIds: ReadonlySet<string>,
 ): Promise<
   Map<string, { popularCampaignId: string; popularNicheId: string | null }>
 > {
@@ -699,12 +701,13 @@ async function persistOpenCampaignAssignments(
     (r) =>
       r.isPopular &&
       !r.popularCampaignId &&
-      r.derived?.fromOpenMembership &&
-      r.derived.campaignId,
+      r.derived?.campaignId &&
+      !communityCampaignIds.has(r.derived.campaignId),
   );
   if (pending.length === 0) return applied;
 
-  // Resolve niches once per campaign (fill-if-null only).
+  // Resolve niches once per campaign; skip niche-less targets (same rule as
+  // the assign dropdown — setCreatorPopular needs a niche to drive visibility).
   const nicheByCampaign = new Map<string, string | null>();
   for (const r of pending) {
     const campId = r.derived!.campaignId;
@@ -716,14 +719,17 @@ async function persistOpenCampaignAssignments(
   for (const r of pending) {
     const campId = r.derived!.campaignId;
     const nicheFromCamp = nicheByCampaign.get(campId) ?? null;
+    if (!nicheFromCamp && !r.popularNicheId) continue;
+    // Campaign must itself resolve a niche to be assignable via inspiration
+    // (matches the dropdown's `m.niche` filter). A manual niche alone is not
+    // enough to attach a niche-less campaign.
+    if (!nicheFromCamp) continue;
     const nextNiche = r.popularNicheId ?? nicheFromCamp;
     await prisma.publicCreator.update({
       where: { id: r.id },
       data: {
         popularCampaignId: campId,
-        ...(r.popularNicheId || !nicheFromCamp
-          ? {}
-          : { popularNicheId: nicheFromCamp }),
+        ...(r.popularNicheId ? {} : { popularNicheId: nicheFromCamp }),
       },
     });
     applied.set(r.id, {
