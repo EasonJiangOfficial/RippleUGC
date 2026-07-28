@@ -15,6 +15,7 @@
  *   - `offset` : 0-based cursor into the ranked, de-duped list (default 0)
  *   - `limit`  : page size, clamped to [1, TOP_VIDEOS_MAX_LIMIT] (default 12)
  *   - `sort`   : "views" | "recent" (default "views")
+ *   - `campaignId` : optional — narrow to accounts on this campaign
  *
  * Creator scope: memberIds = [the acting user] — their OWN accounts only.
  * Under a leader "View as" session the read is TENANT-BOUND exactly like the
@@ -44,6 +45,10 @@ import {
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 
 /** Range preset; unknown values fall back to the all-time default. */
 const rangeSchema = z
@@ -70,6 +75,7 @@ export async function GET(req: NextRequest) {
   const sort = sortSchema.parse(params.get("sort") ?? "views");
   const start = params.get("start");
   const end = params.get("end");
+  const campaignId = readCampaignIdParam(params);
 
   // Custom range MUST carry a well-formed, non-inverted window (same guard as
   // the brand/community routes): reject with 400 BEFORE aggregating. A
@@ -104,9 +110,12 @@ export async function GET(req: NextRequest) {
   // campaign is owned by the bound org — atomic relation predicate, no
   // materialized snapshot. `undefined` for a normal self-session → the
   // aggregate query is byte-identical to a plain creator read.
-  const accountWhere = impersonating
-    ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
-    : undefined;
+  const accountWhere = withOptionalCampaignId(
+    impersonating
+      ? await connectedAccountScopeWhere(scopeOrgId!, userId!)
+      : undefined,
+    campaignId,
+  );
 
   // Identity for the row serializer — the creator's own display name. Email
   // is DELIBERATELY omitted (creator-facing surface).

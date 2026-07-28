@@ -130,16 +130,51 @@ vi.mock("@/components/brand/BrandVideoMatchingSection", () => {
   };
 });
 
+const topVideosProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => {
+  const React = require("react");
+  return {
+    BrandTopVideos: (props: Record<string, unknown>) => {
+      topVideosProps.current = props;
+      return React.createElement("div", { "data-testid": "top-videos" }, "Top videos");
+    },
+  };
+});
+
+const latestPostsProps = vi.hoisted(
+  () => ({ current: null as Record<string, unknown> | null }),
+);
+vi.mock("@/app/brand/dashboard/LatestPostsSection", () => {
+  const React = require("react");
+  return {
+    LatestPostsSection: (props: Record<string, unknown>) => {
+      latestPostsProps.current = props;
+      return React.createElement(
+        "div",
+        { "data-testid": "latest-posts" },
+        "Latest Posts",
+        props.subtitle
+          ? React.createElement("span", null, String(props.subtitle))
+          : null,
+      );
+    },
+  };
+});
+
 import BrandCreatorDetailPage from "@/app/brand/creators/[id]/page";
 
 const CREATOR_ID = "creator-1";
 const DETAIL_URL = `/api/brand/creators/${CREATOR_ID}`;
 const LATEST_POSTS_URL = `/api/brand/creators/${CREATOR_ID}/latest-posts`;
+const TOP_VIDEOS_URL = `/api/brand/creators/${CREATOR_ID}/top-videos`;
 
 /** Per-test payload overrides (connected platforms, top videos). */
 interface DetailOver {
   platforms?: string[];
   topVideos?: unknown[];
+  campaignOptions?: { id: string; name: string }[];
 }
 
 /** The page payload — first load reports 12K views, refetches report 7K. */
@@ -163,6 +198,9 @@ function detailPayload(totalViews: number, over: DetailOver = {}) {
     earningsPerMonth: [],
     postFrequency: [],
     topVideos: over.topVideos ?? [],
+    campaignOptions: over.campaignOptions ?? [
+      { id: "camp-1", name: "Main Program" },
+    ],
   };
 }
 
@@ -189,6 +227,9 @@ function installFetch(over: DetailOver = {}) {
       }
       if (method === "GET" && url.startsWith(LATEST_POSTS_URL)) {
         return ok({ posts: [], nextOffset: null, total: 0 });
+      }
+      if (method === "GET" && url.startsWith(TOP_VIDEOS_URL)) {
+        return ok({ videos: [], nextOffset: null, total: 0, range: "all" });
       }
       return ok({ error: "unexpected" }, 500);
     },
@@ -221,6 +262,8 @@ function detailGetCount(calls: { url: string; method: string }[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   state.cadenceMounts.count = 0;
+  topVideosProps.current = null;
+  latestPostsProps.current = null;
 });
 
 describe("BrandCreatorDetailPage — connected accounts block", () => {
@@ -238,32 +281,20 @@ describe("BrandCreatorDetailPage — connected accounts block", () => {
     expect(screen.getAllByLabelText("TikTok")).toHaveLength(1);
   });
 
-  it("renders tappable Top Videos when the API returns topVideos", async () => {
-    installFetch({
-      platforms: ["INSTAGRAM"],
-      topVideos: [
-        {
-          postId: "db-1",
-          platformPostId: "ig-post-1",
-          platform: "INSTAGRAM",
-          thumbnail: "https://cdn.example/thumb.jpg",
-          views: 5000,
-          publishedAt: "2026-01-01T00:00:00.000Z",
-          permalinkUrl: null,
-          username: "casey",
-        },
-      ],
-    });
+  it("mounts SHARED BrandTopVideos + LatestPostsSection side by side with campaign options", async () => {
+    installFetch({ platforms: ["INSTAGRAM"] });
     renderPage();
-    expect(await screen.findByText("Top Videos")).toBeInTheDocument();
-    const link = screen.getByRole("link", {
-      name: "Open this Instagram post (5.0K views)",
-    });
-    expect(link).toHaveAttribute(
-      "href",
-      "https://www.instagram.com/reel/ig-post-1/",
-    );
-    expect(link).toHaveAttribute("target", "_blank");
+    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
+    expect(screen.getByTestId("latest-posts")).toBeInTheDocument();
+    expect(topVideosProps.current?.campaignOptions).toEqual([
+      { id: "camp-1", name: "Main Program" },
+    ]);
+    expect(latestPostsProps.current?.campaignOptions).toEqual([
+      { id: "camp-1", name: "Main Program" },
+    ]);
+    expect(typeof topVideosProps.current?.fetchTopVideos).toBe("function");
+    expect(typeof latestPostsProps.current?.fetchLatestPosts).toBe("function");
+    expect(typeof topVideosProps.current?.thumbnailHealUrl).toBe("function");
   });
 
   it("renders a Facebook glyph when a Facebook account is connected", async () => {
@@ -281,14 +312,16 @@ describe("BrandCreatorDetailPage — Latest posts block (owner: recent posts alo
     const { calls } = installFetch();
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
-
-    // The section's own heading/subtitle prove it mounted (not the dashboard
-    // component's default brand-wide copy).
-    expect(await screen.findByText("Latest Posts")).toBeInTheDocument();
+    expect(await screen.findByTestId("latest-posts")).toBeInTheDocument();
     expect(
       screen.getByText(/Newest posts from Casey Creator/),
     ).toBeInTheDocument();
 
+    const fetchLp = latestPostsProps.current?.fetchLatestPosts as (args: {
+      offset: number;
+      limit: number;
+    }) => Promise<unknown>;
+    await fetchLp({ offset: 0, limit: 5 });
     await waitFor(() => {
       expect(
         calls.some(
@@ -296,45 +329,23 @@ describe("BrandCreatorDetailPage — Latest posts block (owner: recent posts alo
         ),
       ).toBe(true);
     });
-    // Never the brand-wide dashboard endpoint (that would leak every
-    // creator's posts onto a single-creator page).
     expect(
       calls.some((c) => c.url === "/api/brand/latest-posts"),
     ).toBe(false);
   });
 
   it("passes a thumbnailHealUrl to BOTH Top Videos and Latest Posts (heal-rung mutation check)", async () => {
-    installFetch({
-      topVideos: [
-        {
-          postId: "db-heal-1",
-          platformPostId: "ig-heal-1",
-          platform: "INSTAGRAM",
-          thumbnail: "https://cdn.example/thumb.jpg",
-          views: 5000,
-          publishedAt: "2026-01-01T00:00:00.000Z",
-          permalinkUrl: null,
-          username: "casey",
-        },
-      ],
-    });
+    installFetch();
     renderPage();
-    expect(await screen.findByText("Top Videos")).toBeInTheDocument();
-
-    // Top Videos tile: an onError swaps to the brand-lens heal endpoint,
-    // keyed by the PlatformPost ROW id (db-heal-1) — a mutation to drop
-    // `thumbnailHealUrl` from CreatorTopVideosGrid would leave the tile at
-    // the stored src forever and fail this assertion.
-    const img = document.querySelector(
-      "img[src='https://cdn.example/thumb.jpg']",
-    ) as HTMLImageElement;
-    expect(img).not.toBeNull();
-    fireEvent.error(img);
-    expect(
-      document.querySelector(
-        "img[src='/api/brand/posts/db-heal-1/thumbnail']",
-      ),
-    ).not.toBeNull();
+    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
+    const tvHeal = topVideosProps.current?.thumbnailHealUrl as (
+      id: string,
+    ) => string;
+    const lpHeal = latestPostsProps.current?.thumbnailHealUrl as (
+      id: string,
+    ) => string;
+    expect(tvHeal("db-heal-1")).toBe("/api/brand/posts/db-heal-1/thumbnail");
+    expect(lpHeal("db-heal-1")).toBe("/api/brand/posts/db-heal-1/thumbnail");
   });
 });
 

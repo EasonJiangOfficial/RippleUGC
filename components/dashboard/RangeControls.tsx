@@ -119,3 +119,52 @@ export function CustomRangePicker({
     </div>
   );
 }
+
+export interface CampaignFilterOption {
+  id: string;
+  name: string;
+}
+
+export interface CampaignFilterSelectProps {
+  /** Campaign list; empty → the control renders nothing. */
+  options: ReadonlyArray<CampaignFilterOption>;
+  /** Selected campaign id, or "" for "All campaigns". */
+  value: string;
+  onChange: (campaignId: string) => void;
+  disabled?: boolean;
+  /** Accessible name for the select. */
+  ariaLabel?: string;
+}
+
+/**
+ * Compact "All campaigns / &lt;name&gt;" select shared by Top Videos and
+ * Latest Posts (owner 2026-07-28: sorting by campaign on every instance).
+ */
+export function CampaignFilterSelect({
+  options,
+  value,
+  onChange,
+  disabled,
+  ariaLabel = "Filter by campaign",
+}: CampaignFilterSelectProps) {
+  if (options.length === 0) return null;
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+      <span className="sr-only">{ariaLabel}</span>
+      <select
+        aria-label={ariaLabel}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className="max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
+      >
+        <option value="">All campaigns</option>
+        {options.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}

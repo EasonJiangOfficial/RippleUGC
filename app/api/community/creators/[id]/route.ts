@@ -138,6 +138,8 @@ export async function GET(
         platform: true,
         username: true,
         platformUserId: true,
+        campaignId: true,
+        campaign: { select: { id: true, name: true } },
       },
     }),
     // EVERY synced PlatformPost across the member's live, campaign-attached
@@ -270,6 +272,16 @@ export async function GET(
   // handle) — the stored username 404s for YT/TikTok on its own.
   const accountProfileUrls = await buildProfileUrlMap(connectedAccounts);
 
+  // Distinct campaigns this member's live accounts are attached to — feeds
+  // the Top Videos / Latest Posts campaign filter on the detail page.
+  const campaignOptions = Array.from(
+    new Map(
+      connectedAccounts
+        .filter((a) => a.campaign)
+        .map((a) => [a.campaign!.id, { id: a.campaign!.id, name: a.campaign!.name }]),
+    ).values(),
+  ).sort((a, b) => a.name.localeCompare(b.name));
+
   return NextResponse.json({
     creator: {
       id: row.creatorId,
@@ -312,6 +324,7 @@ export async function GET(
     viewsPerPlatform,
     postFrequency,
     topVideos,
+    campaignOptions,
   });
 }
 

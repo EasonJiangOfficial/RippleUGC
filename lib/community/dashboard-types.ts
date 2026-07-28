@@ -415,6 +415,17 @@ export type TopVideosRange = "day" | "week" | "month" | "all" | "custom";
 export type TopVideosSort = "views" | "recent";
 
 /**
+ * One campaign option for the Top Videos / Latest Posts campaign filter
+ * (owner 2026-07-28: "sorting by campaign" on every shared instance of those
+ * cards). `id` is the Campaign PK passed as `?campaignId=`; `name` is the
+ * human label in the dropdown.
+ */
+export interface DashboardCampaignOption {
+  id: string;
+  name: string;
+}
+
+/**
  * A paginated, range-filtered slice of the brand's top videos (by views, de-duped
  * per UnifiedVideo). Returned by `GET /api/brand/top-videos`. `nextOffset` is the
  * cursor for the next "Show more" batch (null when the range is exhausted); `total`
