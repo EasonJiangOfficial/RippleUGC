@@ -656,14 +656,18 @@ export async function setCreatorPopularOverride(
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: input.creatorId },
-    select: { id: true, source: true },
+    select: { id: true, source: true, popularNicheId: true },
   });
   if (!creator) throw new Error("Creator not found");
 
   // Assigning to a campaign DERIVES the niche from that campaign (server-side
-  // and authoritative, even if the client is stale). Everything downstream is
-  // the ordinary niche path — so a campaign's members automatically surface
-  // this creator, no per-campaign link required.
+  // and authoritative, even if the client is stale) — BUT only when the
+  // creator has no niche yet. A manually-chosen niche always wins
+  // (AdminInspirationTab.tsx popularNicheId contract; same fill-if-null as
+  // stampInspirationCreatorNicheFromCampaign / the bulk-assign skip). Without
+  // this guard, the per-row "Assign to campaign…" select clobbered any prior
+  // manual pick whenever campaignId was sent (#1136's bulk path skipped
+  // those rows client-side; the server path did not).
   //
   // popularCampaignId is provenance ONLY — it records which campaign the
   // admin used the "Assign to campaign…" shortcut for, so the UI can bind the
@@ -676,8 +680,13 @@ export async function setCreatorPopular(input: SetPopularInput) {
   let nicheId = input.popularNicheId ?? null;
   let campaignId: string | null = null;
   if (input.isPopular && input.campaignId) {
-    nicheId = await resolveCampaignNiche(input.campaignId);
     campaignId = input.campaignId;
+    if (creator.popularNicheId) {
+      // Keep the manual pick; still persist campaign provenance below.
+      nicheId = creator.popularNicheId;
+    } else {
+      nicheId = await resolveCampaignNiche(input.campaignId);
+    }
   }
 
   // Validate the niche exists before writing — an unknown id would otherwise

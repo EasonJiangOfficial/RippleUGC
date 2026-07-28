@@ -6,10 +6,9 @@
  * branch `fix/inspiration-picker-tabs` (PR #1091), SHA 6f82dc80 — read
  * READ-ONLY out of `.claude/worktrees/picker-tabs`.
  *
- * Faithful copy of the tab-row + hint markup (source lines ~791-828 at the
- * read SHA above), rewired to take the tab set + active tab as props instead
- * of the panel's internal fetch/pagination state. NOT the live component —
- * re-sync or delete once #1091 merges.
+ * Faithful copy of the tab-row + hint markup, rewired to take the tab set +
+ * active tab as props instead of the panel's internal fetch/pagination state.
+ * NOT the live component — keep in sync with InspirationPickerPanel's tab row.
  *
  * Rendered inside the REAL `SlideoutPanel` (already on `main`, imported
  * directly — not copied) so the width/padding context matches production:
