@@ -283,6 +283,17 @@ const SURFACES: Surface[] = [
     path: "/review/harness/alert-groups",
     settleMs: 500,
   },
+
+  // Segment-level error boundaries (hardening #57): /finances,
+  // /campaigns/[id], /posts/create, /brand/payments.
+  {
+    slug: "error-boundaries-normal",
+    path: "/review/harness/error-boundaries?variant=normal",
+  },
+  {
+    slug: "error-boundaries-chunk",
+    path: "/review/harness/error-boundaries?variant=chunk",
+  },
 ];
 
 /**
