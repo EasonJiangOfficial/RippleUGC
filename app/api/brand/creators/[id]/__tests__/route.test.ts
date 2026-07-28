@@ -346,18 +346,16 @@ describe("GET /api/brand/creators/[id]", () => {
 
     await GET(req(), params("creator-A"));
 
-    // The SAME lens as the Videos ledger: posts on THIS brand's campaign
-    // accounts PLUS the member's personal-campaign (brandId null) /
-    // no-campaign accounts. An account on ANOTHER brand's campaign
-    // (campaign.brandId set, campaignId != camp-1) can never match any
-    // clause — structural cross-brand exclusion (#244). Marked-irrelevant
-    // posts drop out of every stat; disconnected accounts stop counting.
+    // Campaign-attached member lens: THIS brand's campaign accounts PLUS
+    // the member's personal-campaign (brandId null) accounts. Orphan
+    // campaignId-null rows are excluded (owner 2026-07-28). Another brand's
+    // campaign accounts can never match — structural exclusion (#244).
+    // Marked-irrelevant posts drop out; disconnected accounts stop counting.
     const visibleWhere = {
       userId: "creator-A",
       disconnectedAt: null,
       OR: [
         { campaign: { brandId: "brand-1" } },
-        { campaignId: null },
         { campaign: { brandId: null } },
       ],
     };

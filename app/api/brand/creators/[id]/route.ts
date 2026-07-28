@@ -105,10 +105,10 @@ export async function GET(
   const twelveMonthsAgo = new Date(now);
   twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
 
-  // The MEMBER-VISIBILITY lens (shared where-builder; same scope as the
-  // Videos ledger): this brand's campaign accounts + the member's personal/
-  // no-campaign accounts, another brand's campaign accounts structurally
-  // excluded, disconnected accounts dropped.
+  // The MEMBER-VISIBILITY lens (shared where-builder): this brand's campaign
+  // accounts + the member's personal-campaign accounts. Orphan campaignId-
+  // null accounts and another brand's campaign accounts are excluded;
+  // disconnected accounts dropped.
   const visibleAccountWhere = memberVisibleAccountWhere(creatorId, brandId);
 
   const [

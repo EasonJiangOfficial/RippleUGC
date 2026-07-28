@@ -124,10 +124,15 @@ export async function GET(
       select: { joinedAt: true },
     }),
     // Connected accounts across ALL the member's campaigns (community lens — no
-    // brandId pin). Only live accounts (disconnectedAt: null). Used for the
-    // platform glyphs + clickable handle links. NO token/secret columns.
+    // brandId pin). Only live, campaign-attached accounts (disconnectedAt:
+    // null AND campaignId set). Orphan PFM rows with no campaign are past /
+    // unattached and must not feed Top Videos / glyphs. NO token/secret columns.
     prisma.connectedAccount.findMany({
-      where: { userId: creatorId, disconnectedAt: null },
+      where: {
+        userId: creatorId,
+        disconnectedAt: null,
+        campaignId: { not: null },
+      },
       select: {
         id: true,
         platform: true,
@@ -135,12 +140,17 @@ export async function GET(
         platformUserId: true,
       },
     }),
-    // EVERY synced PlatformPost across the member's live accounts (community
-    // lens — no campaign pin, marked-irrelevant kept). Feeds per-platform
-    // views, views-over-time, post-frequency and top videos. NO money columns.
+    // EVERY synced PlatformPost across the member's live, campaign-attached
+    // accounts (community lens — no brandId pin, marked-irrelevant kept).
+    // Orphan campaignId-null accounts are excluded so Top Videos / charts
+    // do not surface past unattached socials. NO money columns.
     prisma.platformPost.findMany({
       where: {
-        connectedAccount: { userId: creatorId, disconnectedAt: null },
+        connectedAccount: {
+          userId: creatorId,
+          disconnectedAt: null,
+          campaignId: { not: null },
+        },
       },
       select: {
         id: true,

@@ -283,26 +283,29 @@ describe("GET /api/community/creators/[id] · happy path (money-free)", () => {
     expect(body.earningsPerMonth).toBeUndefined();
   });
 
-  it("scopes the per-member content query by userId with NO campaignId pin (cross-brand)", async () => {
+  it("scopes the per-member content query by userId with campaign-attached live accounts only", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET(req(), params("creator-a"));
 
-    // The route's content query reads PlatformPost by the member's connected
-    // accounts (userId), never a single campaignId — the "layer above brands".
+    // Cross-brand community lens: every campaign the member is on, but never
+    // orphan campaignId-null rows (past / unattached socials).
     const contentCall = mockPrisma.platformPost.findMany.mock.calls.find(
       (c) => c[0]?.where?.connectedAccount?.userId === "creator-a",
     );
     expect(contentCall).toBeTruthy();
     expect(contentCall![0].where.connectedAccount.disconnectedAt).toBeNull();
-    expect(JSON.stringify(contentCall![0].where)).not.toContain("campaign");
+    expect(contentCall![0].where.connectedAccount.campaignId).toEqual({
+      not: null,
+    });
   });
 
-  it("only reads live connected accounts (disconnectedAt: null)", async () => {
+  it("only reads live, campaign-attached connected accounts", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET(req(), params("creator-a"));
     const where = mockPrisma.connectedAccount.findMany.mock.calls[0][0].where;
     expect(where.userId).toBe("creator-a");
     expect(where.disconnectedAt).toBeNull();
+    expect(where.campaignId).toEqual({ not: null });
     // Lean select — never tokens/secrets.
     const select = mockPrisma.connectedAccount.findMany.mock.calls[0][0].select;
     expect(select.accessToken).toBeUndefined();

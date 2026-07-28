@@ -116,7 +116,7 @@ describe("GET /api/brand/creators/[id]/latest-posts · scope", () => {
     expect(memberIds).toEqual([CREATOR_ID]);
   });
 
-  it("passes NO scopeBrandId (that would strip the member's personal/no-campaign accounts) and a member-visible accountWhere instead", async () => {
+  it("passes NO scopeBrandId (that would strip personal-campaign accounts) and a member-visible accountWhere instead", async () => {
     await GET(req(), params());
     const [, , scopeBrandId, accountWhere] = mockAggregateLatestPosts.mock.calls[0];
     expect(scopeBrandId).toBeUndefined();
@@ -125,7 +125,6 @@ describe("GET /api/brand/creators/[id]/latest-posts · scope", () => {
       disconnectedAt: null,
       OR: [
         { campaign: { brandId: BRAND_ID } },
-        { campaignId: null },
         { campaign: { brandId: null } },
       ],
     });
