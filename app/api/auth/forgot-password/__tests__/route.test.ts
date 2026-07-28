@@ -1,11 +1,12 @@
 /**
  * Integration tests for POST /api/auth/forgot-password.
  *
- * Focus (#17): the email is canonicalized (trim + lowercase) at the SAME
- * boundary as register, BEFORE the Prisma lookup. Register already stores
- * the lowercased form, so a mixed-case forgot-password request must still
- * find that row — otherwise the user is silently told "if that email
- * exists, a code was sent" and can never reset their password.
+ * Focus:
+ *  - Email is canonicalized (trim + lowercase) at the SAME boundary as
+ *    register, BEFORE the Prisma lookup (#17).
+ *  - Reset codes land in passwordResetCode/passwordResetExpiry — NEVER in
+ *    verificationCode/verificationExpiry — so email-verify and password-reset
+ *    cannot silently invalidate or cross-accept each other (#15).
  *
  * Mocks prisma, rate-limit, and the password-reset email sender.
  */
@@ -69,5 +70,28 @@ describe("POST /api/auth/forgot-password — email canonicalization (#17)", () =
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ message: "If that email exists, a code was sent" });
     expect(mockSendPasswordResetEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/auth/forgot-password — dedicated passwordReset columns (#15)", () => {
+  it("writes passwordResetCode/Expiry and never touches verificationCode/Expiry", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      email: "foo@bar.com",
+      emailVerified: true,
+      // Simulate an unrelated in-flight verify code — must not be overwritten.
+      verificationCode: "111111",
+      verificationExpiry: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    const res = await POST(req({ email: "foo@bar.com" }));
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    const updateArg = mockPrisma.user.update.mock.calls[0][0];
+    expect(updateArg.data.passwordResetCode).toMatch(/^\d{6}$/);
+    expect(updateArg.data.passwordResetExpiry).toBeInstanceOf(Date);
+    expect(updateArg.data).not.toHaveProperty("verificationCode");
+    expect(updateArg.data).not.toHaveProperty("verificationExpiry");
   });
 });
