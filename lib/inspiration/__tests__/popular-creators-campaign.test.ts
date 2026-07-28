@@ -13,6 +13,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncInspirationForAssignedCampaign: vi.fn(async () => undefined),
+}));
+
 const store = vi.hoisted(() => ({
   creators: new Map<
     string,

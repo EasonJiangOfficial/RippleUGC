@@ -11,6 +11,7 @@ import {
   resolveCampaignNicheId,
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
+import { syncInspirationForAssignedCampaign } from "@/lib/brand-inspiration";
 import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
 import { PLACEHOLDER_HANDLE_PREFIX } from "@/lib/inspiration/placeholder-handle";
 
@@ -736,6 +737,7 @@ async function persistDerivedBrandCampaignAssignments(
       popularCampaignId: campId,
       popularNicheId: nextNiche,
     });
+    void syncInspirationForAssignedCampaign(campId);
   }
   return applied;
 }
@@ -743,9 +745,15 @@ async function persistDerivedBrandCampaignAssignments(
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: input.creatorId },
-    select: { id: true, source: true, popularNicheId: true },
+    select: {
+      id: true,
+      source: true,
+      popularNicheId: true,
+      popularCampaignId: true,
+    },
   });
   if (!creator) throw new Error("Creator not found");
+  const previousCampaignId = creator.popularCampaignId;
 
   // Assigning to a campaign ALWAYS syncs popularNicheId from that campaign
   // (owner 2026-07-28: changing the campaign assignment on Popular Creators
@@ -772,7 +780,7 @@ export async function setCreatorPopular(input: SetPopularInput) {
     if (!niche) throw new Error("Niche not found");
   }
 
-  return prisma.publicCreator.update({
+  const updated = await prisma.publicCreator.update({
     where: { id: input.creatorId },
     data: input.isPopular
       ? {
@@ -805,6 +813,18 @@ export async function setCreatorPopular(input: SetPopularInput) {
           excludedByAdmin: true,
         },
   });
+
+  // Keep Same-Campaign Creators in sync with admin assignment (union of live
+  // membership + popularCampaignId). Fire-and-forget — never block the write.
+  const nextCampaignId = updated.popularCampaignId;
+  const toSync = new Set<string>();
+  if (previousCampaignId) toSync.add(previousCampaignId);
+  if (nextCampaignId) toSync.add(nextCampaignId);
+  for (const id of toSync) {
+    void syncInspirationForAssignedCampaign(id);
+  }
+
+  return updated;
 }
 
 /**
