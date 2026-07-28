@@ -27,7 +27,7 @@
  *     "fire and toast" pattern showed a green toast on a 4xx).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Modal } from "@/components/ui/Modal";
+import { Modal, MODAL_LAYER_ELEVATED } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
@@ -197,7 +197,17 @@ export function ReferenceVideoViewer({
   }, [onUnlink, toast, unlinking]);
 
   return (
-    <Modal isOpen={open} onClose={onClose} title="Reference video" size="3xl">
+    // Elevated layer: this viewer opens from inside PlannerSlideout (base
+    // z-[101]) and must render above it — same nesting reason InspirationPicker
+    // uses SLIDEOUT_LAYER_ELEVATED. Without it the modal's default z-50 sits
+    // under the posting slideout and the attached-ref click looks like a no-op.
+    <Modal
+      isOpen={open}
+      onClose={onClose}
+      title="Reference video"
+      size="3xl"
+      layer={MODAL_LAYER_ELEVATED}
+    >
       <div className="flex flex-col gap-5 md:flex-row md:items-start">
         {/* LEFT — portrait video + title (fixed width on desktop) */}
         <div className="w-full space-y-3 md:w-[300px] md:shrink-0">

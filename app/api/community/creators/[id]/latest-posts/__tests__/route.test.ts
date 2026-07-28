@@ -114,11 +114,13 @@ describe("GET /api/community/creators/[id]/latest-posts · scope", () => {
     expect(memberIds).toEqual([CREATOR_ID]);
   });
 
-  it("passes NO scopeBrandId and NO accountWhere (community lens — every account across all campaigns)", async () => {
+  it("passes NO scopeBrandId and requires campaign-attached accounts (orphan campaignId-null excluded)", async () => {
     await GET(req(), params());
     const call = mockAggregateLatestPosts.mock.calls[0];
     expect(call[2]).toBeUndefined();
-    expect(call[3]).toBeUndefined();
+    // Community lens still spans every campaign, but live orphan PFM rows
+    // (campaignId null) are excluded — matches GET /api/community/creators/[id].
+    expect(call[3]).toEqual({ campaignId: { not: null } });
   });
 
   it("returns the aggregate's page verbatim", async () => {

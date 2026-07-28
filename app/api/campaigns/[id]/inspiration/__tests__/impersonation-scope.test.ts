@@ -31,6 +31,10 @@ vi.mock("@/lib/refresh/inspiration-read", () => ({
   listCampaignInspirationSources: (id: string) => mocks.listCampaignInspirationSources(id),
   getCampaignInspirationSourceByLinkId: vi.fn(),
 }));
+vi.mock("@/lib/campaign/niche-stamp", () => ({
+  resolveCampaignNicheId: vi.fn(async () => null),
+  stampInspirationCreatorNicheFromCampaign: vi.fn(),
+}));
 
 import { GET } from "@/app/api/campaigns/[id]/inspiration/route";
 

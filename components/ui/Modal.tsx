@@ -10,7 +10,35 @@ interface ModalProps {
   children: React.ReactNode;
   /** Max width. Defaults to "lg" (unchanged for existing callers). */
   size?: "lg" | "xl" | "2xl" | "3xl" | "4xl";
+  /**
+   * Stacking layer for the portalled root. Defaults to {@link MODAL_LAYER_BASE}
+   * (`z-50`). A modal that opens ON TOP of a slideout (e.g. ReferenceVideoViewer
+   * from inside PlannerSlideout) must pass {@link MODAL_LAYER_ELEVATED} —
+   * otherwise the modal's base `z-50` sits under the slideout's `z-[101]` /
+   * `z-[111]` and the user sees nothing. Same nesting pattern as
+   * `SLIDEOUT_LAYER_ELEVATED` on InspirationPickerPanel.
+   */
+  layer?: ModalLayer;
 }
+
+/** Root z-index class for one modal stacking layer. */
+export interface ModalLayer {
+  readonly root: string;
+}
+
+/** Base layer — standalone modals (no parent slideout). */
+export const MODAL_LAYER_BASE: ModalLayer = {
+  root: "z-50",
+};
+
+/**
+ * Elevated layer for a modal opened on top of a slideout. Sits strictly above
+ * `SLIDEOUT_LAYER_ELEVATED`'s panel (`z-[111]`) so the modal dims and covers
+ * both the planner slideout and any nested inspiration picker.
+ */
+export const MODAL_LAYER_ELEVATED: ModalLayer = {
+  root: "z-[120]",
+};
 
 const SIZE_CLASS: Record<NonNullable<ModalProps["size"]>, string> = {
   lg: "max-w-lg",
@@ -20,7 +48,14 @@ const SIZE_CLASS: Record<NonNullable<ModalProps["size"]>, string> = {
   "4xl": "max-w-4xl",
 };
 
-export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalProps) => {
+export const Modal = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+  size = "lg",
+  layer = MODAL_LAYER_BASE,
+}: ModalProps) => {
   // Portal to <body>: layout wrappers (e.g. AppLayout's `main` with
   // `relative z-10`) create stacking contexts that trap the modal's z-50
   // below the sidebar (z-20 sibling) — a fixed overlay must escape them.
@@ -52,7 +87,9 @@ export const Modal = ({ isOpen, onClose, title, children, size = "lg" }: ModalPr
   const modalTree = (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+        <div
+          className={`fixed inset-0 ${layer.root} flex items-center justify-center p-4 sm:p-6`}
+        >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}

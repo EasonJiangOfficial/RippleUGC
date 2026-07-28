@@ -77,6 +77,7 @@ afterEach(() => {
   mockExecFile.mockReset();
   mockFetch.mockReset();
   delete process.env.RAPIDAPI_KEY;
+  delete process.env.VERCEL;
 });
 
 // Lazy import — the module reads process.env at call time, but we want a
@@ -385,6 +386,83 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     expect(sawNoKeyLog).toBe(true);
 
     warnSpy.mockRestore();
+  });
+});
+
+// ─── Vercel serverless: never spawn yt-dlp for Instagram ─────────────────────
+// Owner-facing failure was:
+//   "Could not fetch Instagram video metadata (rapidapi returned no data
+//    and yt-dlp/oembed failed: yt-dlp error: spawn yt-dlp ENOENT)"
+// because the paste-link attach route runs on Vercel (no yt-dlp binary) and
+// fell through to execFile("yt-dlp") after RapidAPI returned empty.
+describe("fetchSingleVideo — Instagram on Vercel (no yt-dlp binary)", () => {
+  const IG_URL = "https://www.instagram.com/reel/ABC123/";
+
+  it("does not spawn yt-dlp when RapidAPI returns empty, and throws a clear error (no ENOENT)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    process.env.VERCEL = "1";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { status: true, body: null },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    let thrown: Error | null = null;
+    try {
+      await fetchSingleVideo(IG_URL);
+    } catch (err) {
+      thrown = err instanceof Error ? err : new Error(String(err));
+    }
+
+    expect(thrown).not.toBeNull();
+    expect(thrown!.message).toMatch(/RapidAPI returned no usable data/);
+    expect(thrown!.message).not.toMatch(/ENOENT|yt-dlp/);
+    expect(mockExecFile).not.toHaveBeenCalled();
+
+    warnSpy.mockRestore();
+  });
+
+  it("does not spawn yt-dlp when RAPIDAPI_KEY is missing on Vercel", async () => {
+    process.env.VERCEL = "1";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    await expect(fetchSingleVideo(IG_URL)).rejects.toThrow(
+      /RAPIDAPI_KEY is not configured/,
+    );
+    expect(mockExecFile).not.toHaveBeenCalled();
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+
+    warnSpy.mockRestore();
+  });
+
+  it("still succeeds via RapidAPI on Vercel when looter2 returns usable fields", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    process.env.VERCEL = "1";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        body: {
+          pk: "999",
+          display_url: "https://cdn/ok.jpg",
+          edge_media_to_caption: {
+            edges: [{ node: { text: "works on vercel" } }],
+          },
+        },
+      },
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+
+    expect(meta.platform).toBe("INSTAGRAM");
+    expect(meta.platformVideoId).toBe("999");
+    expect(meta.caption).toBe("works on vercel");
+    expect(mockExecFile).not.toHaveBeenCalled();
   });
 });
 
