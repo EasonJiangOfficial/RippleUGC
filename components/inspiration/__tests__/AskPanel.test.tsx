@@ -66,6 +66,21 @@ function jsonResponse(body: unknown, status = 200) {
   };
 }
 
+/**
+ * AskPanel now ALSO fetches GET /api/campaigns and GET /api/inspiration/niches
+ * on mount (contextual suggestion chips — see ask-shared.tsx's
+ * buildAskSuggestions). Every fetchMock implementation in this file must
+ * handle those two or the mock's catch-all throw fires for them. Returns the
+ * matching empty-list response, or null if `url` isn't one of these two —
+ * empty lists are enough here since these tests aren't about the chips
+ * themselves, just about not choking on the extra mount-time fetches.
+ */
+function contextFetchResponse(url: string): ReturnType<typeof jsonResponse> | null {
+  if (url.endsWith("/api/campaigns")) return jsonResponse([]);
+  if (url.endsWith("/api/inspiration/niches")) return jsonResponse({ niches: [] });
+  return null;
+}
+
 // Deliberately NOT one of AskPanel's SUGGESTIONS strings — those render as
 // suggestion-chip buttons before any conversation starts, and would collide
 // with text queries against the history drawer's item.
@@ -102,6 +117,8 @@ async function openHistoryAndClick(
 ) {
   fetchMock.mockImplementation(async (input: unknown) => {
     const url = String(input);
+    const context = contextFetchResponse(url);
+    if (context) return context;
     if (url.endsWith("/api/inspiration/ask")) {
       return jsonResponse({ items: [listItem], nextCursor: null });
     }
@@ -181,6 +198,8 @@ describe("AskPanel — history entry citations", () => {
     });
     fetchMock.mockImplementation(async (input: unknown) => {
       const url = String(input);
+      const context = contextFetchResponse(url);
+      if (context) return context;
       if (url.endsWith("/api/inspiration/ask")) {
         return jsonResponse({ items: [item], nextCursor: null });
       }
@@ -192,8 +211,16 @@ describe("AskPanel — history entry citations", () => {
     await waitFor(() => screen.getByText(item.question));
     await user.click(screen.getByText(item.question));
 
-    // Only the list fetch happened — no [id] fetch was ever made.
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // No [id] citations fetch was ever made for a pending/failed entry —
+    // only the mount-time context fetches (campaigns/niches) and the
+    // history list fetch happened.
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some((call: unknown[]) =>
+          String(call[0]).includes(`/api/inspiration/ask/${item.id}`),
+        ),
+      ).toBe(false),
+    );
     expect(fetchMock).not.toHaveBeenCalledWith(`/api/inspiration/ask/${item.id}`);
   });
 

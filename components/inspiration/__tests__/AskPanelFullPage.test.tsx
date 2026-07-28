@@ -62,6 +62,21 @@ function jsonResponse(body: unknown, status = 200) {
   };
 }
 
+/**
+ * AskPanel now ALSO fetches GET /api/campaigns and GET /api/inspiration/niches
+ * on mount (contextual suggestion chips — see ask-shared.tsx's
+ * buildAskSuggestions). Every fetchMock implementation in this file must
+ * handle those two or the mock's catch-all throw fires for them. Empty lists
+ * are enough here — these tests aren't about the chips' content except the
+ * dedicated "suggestion chips" test below, which asserts on the general
+ * fallback (empty campaigns/niches is exactly that state).
+ */
+function contextFetchResponse(url: string): ReturnType<typeof jsonResponse> | null {
+  if (url.endsWith("/api/campaigns")) return jsonResponse([]);
+  if (url.endsWith("/api/inspiration/niches")) return jsonResponse({ niches: [] });
+  return null;
+}
+
 // jsdom doesn't implement Element.scrollTo — both the inline console and the
 // full-page thread call it on every turns/loading change.
 Element.prototype.scrollTo = vi.fn();
@@ -74,6 +89,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   fetchMock = vi.fn(async (input: unknown) => {
     const url = String(input);
+    const context = contextFetchResponse(url);
+    if (context) return context;
     if (url.endsWith("/api/inspiration/ask")) {
       return jsonResponse({ items: [], nextCursor: null });
     }
@@ -168,6 +185,8 @@ describe("AskPanel — full-page chat mode", () => {
 
     fetchMock.mockImplementation(async (input: unknown) => {
       const url = String(input);
+      const context = contextFetchResponse(url);
+      if (context) return context;
       if (url.endsWith("/api/inspiration/ask")) {
         return jsonResponse({ items: [itemA, itemB], nextCursor: null });
       }
@@ -223,6 +242,8 @@ describe("AskPanel — full-page chat mode", () => {
     };
     fetchMock.mockImplementation(async (input: unknown) => {
       const url = String(input);
+      const context = contextFetchResponse(url);
+      if (context) return context;
       if (url.endsWith("/api/inspiration/ask")) {
         return jsonResponse({ items: [item], nextCursor: null });
       }
@@ -259,6 +280,8 @@ describe("AskPanel — full-page chat mode", () => {
   it("composer: Enter sends, Shift+Enter inserts a newline instead", async () => {
     fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
+      const context = contextFetchResponse(url);
+      if (context) return context;
       if (url.endsWith("/api/inspiration/ask") && (!init || init.method === undefined)) {
         return jsonResponse({ items: [], nextCursor: null });
       }
@@ -319,8 +342,13 @@ describe("AskPanel — full-page chat mode", () => {
   });
 
   it("suggestion chips in the empty full-page state submit their question, same as the inline console", async () => {
+    // No campaigns/niches in this test (contextFetchResponse returns empty
+    // lists for both) — buildAskSuggestions falls back to exactly the two
+    // general chips, so this asserts the general-fallback text.
     fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
+      const context = contextFetchResponse(url);
+      if (context) return context;
       if (url.endsWith("/api/inspiration/ask") && init?.method === "POST") {
         return jsonResponse({ id: "sugg-1", status: "done", citations: [] });
       }
@@ -345,7 +373,7 @@ describe("AskPanel — full-page chat mode", () => {
 
     await user.click(
       within(dialog).getByRole("button", {
-        name: "What hooks are working best right now?",
+        name: "What are the trending hooks right now?",
       }),
     );
 
