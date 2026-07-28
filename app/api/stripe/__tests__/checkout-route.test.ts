@@ -116,11 +116,22 @@ describe("POST /api/stripe/checkout", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(mockSubscriptionUpdate).toHaveBeenCalledWith("sub_1", {
-      items: [{ id: "si_1", price: "price_max_month" }],
-      proration_behavior: "create_prorations",
-      metadata: { userId: "u1" },
-    });
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      {
+        items: [{ id: "si_1", price: "price_max_month" }],
+        proration_behavior: "create_prorations",
+        metadata: { userId: "u1" },
+      },
+      // Idempotency key is derived from the subscription/item/target-price
+      // "upgrade intent" plus a coarse time bucket (see route comment) —
+      // assert its shape rather than the exact bucket value (time-dependent).
+      {
+        idempotencyKey: expect.stringMatching(
+          /^stripe-checkout-upgrade:sub_1:si_1:price_max_month:\d+$/,
+        ),
+      },
+    );
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: "u1" },
@@ -130,6 +141,68 @@ describe("POST /api/stripe/checkout", () => {
         stripePriceId: "price_max_month",
       }),
     });
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("passes the SAME idempotencyKey for two calls within the same time bucket (double-submit protection)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+
+    await POST(req({ tier: "MAX", interval: "monthly" }));
+    await POST(req({ tier: "MAX", interval: "monthly" }));
+
+    expect(mockSubscriptionUpdate).toHaveBeenCalledTimes(2);
+    const firstKey = mockSubscriptionUpdate.mock.calls[0][2].idempotencyKey;
+    const secondKey = mockSubscriptionUpdate.mock.calls[1][2].idempotencyKey;
+    // Same subscription/item/target-price within the same (sub-minute) test
+    // run collapses to the same key — a double-submit/retry against Stripe
+    // with this key is a no-op replay, not a second proration.
+    expect(secondKey).toBe(firstKey);
+  });
+
+  it("short-circuits as a no-op when the live subscription is ALREADY on the requested price", async () => {
+    // Simulates a duplicate submit that raced a prior identical request to
+    // completion on Stripe's side (or any other drift) — the retrieved item
+    // is already on the target price. Must not call subscriptions.update
+    // (no second proration) and must not touch the DB write either.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO", // stale/lagging DB plan — NOT equal to requested tier,
+      // so this doesn't hit the earlier "Already subscribed" 409 guard.
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
     expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
   });
 

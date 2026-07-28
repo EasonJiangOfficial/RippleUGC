@@ -106,6 +106,35 @@ describe("GET /api/brand/export", () => {
       expect(dataLine).toContain('"O""Brien, Jane"');
     });
 
+    it("neutralises a formula-leading creator name (CSV formula injection guard)", async () => {
+      mockPrisma.payCycle.findUnique.mockResolvedValue({
+        id: "pc-1",
+        brandId: "brand-1",
+        periodStart: new Date("2026-01-01"),
+        campaign: { name: "TestCamp" },
+        entries: [
+          {
+            creator: { name: '=HYPERLINK("http://evil.example")', email: "jane@test.com" },
+            videoCount: 1,
+            totalViews: 100,
+            basePay: 25,
+            bonusPay: 0,
+            totalPay: 25,
+          },
+        ],
+      });
+
+      const res = await GET(makeRequest({ type: "pay-cycle", id: "pc-1" }));
+      const text = await res.text();
+      const dataLine = text.split("\n")[1];
+
+      // Guarded with a leading single quote so Excel/Sheets render it as
+      // literal text instead of executing it as a formula — the leading
+      // '=' is no longer the first character in the quoted cell.
+      expect(dataLine).toContain("'=HYPERLINK");
+      expect(dataLine.startsWith("=")).toBe(false);
+    });
+
     it("handles null creator name gracefully", async () => {
       mockPrisma.payCycle.findUnique.mockResolvedValue({
         id: "pc-1",
