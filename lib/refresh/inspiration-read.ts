@@ -9,6 +9,8 @@ export interface CampaignInspirationSourceDto {
   readonly origin: InspirationOrigin;
   readonly platform: string;
   readonly username: string;
+  /** PublicCreator.popularNicheId — drives the Same niche video filter. */
+  readonly popularNicheId: string | null;
   readonly lastScrapedAt: Date | null;
   readonly scrapeError: string | null;
   readonly publicCreatorId: string;
@@ -97,6 +99,7 @@ export async function listCampaignInspirationSourcesFromTargets(
         origin: l.origin,
         platform: pc.platform,
         username: pc.username,
+        popularNicheId: pc.popularNicheId,
         lastScrapedAt: pc.lastScrapedAt,
         scrapeError: pc.scrapeError,
         publicCreatorId: pc.id,
@@ -151,6 +154,7 @@ export async function getCampaignInspirationSourceByLinkId(
     origin: link.origin,
     platform: pc.platform,
     username: pc.username,
+    popularNicheId: pc.popularNicheId,
     lastScrapedAt: pc.lastScrapedAt,
     scrapeError: pc.scrapeError,
     publicCreatorId: pc.id,

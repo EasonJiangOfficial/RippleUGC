@@ -12,7 +12,10 @@ import {
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { stampInspirationCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
+import {
+  resolveCampaignNicheId,
+  stampInspirationCreatorNicheFromCampaign,
+} from "@/lib/campaign/niche-stamp";
 import {
   findCampaignLinkByPublicCreator,
   linkPublicCreatorToCampaign,
@@ -110,6 +113,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 
   const mapped = await listCampaignInspirationSources(id);
+  // Niche id for the Same niche video-grid filter (own niche, else master's).
+  const campaignNicheId = await resolveCampaignNicheId(id);
 
   // Read-only "View as" signal for the InspirationSection UI (its add / delete
   // / retry controls all fire mutations the middleware 403s while a session is
@@ -121,10 +126,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // expired/ended-but-present cookie must still read as read-only. Self
   // sessions omit the flag entirely — the response stays byte-identical.
   if (impersonating || (await impersonationCookiePresent())) {
-    return NextResponse.json({ sources: mapped, readOnly: true });
+    return NextResponse.json({
+      sources: mapped,
+      campaignNicheId,
+      readOnly: true,
+    });
   }
 
-  return NextResponse.json({ sources: mapped });
+  return NextResponse.json({ sources: mapped, campaignNicheId });
 }
 
 async function postHandler(req: NextRequest, { params }: Params) {

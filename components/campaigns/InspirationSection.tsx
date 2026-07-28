@@ -27,6 +27,10 @@ import {
   type InspirationOrigin,
 } from "@/lib/inspiration/partition-by-origin";
 import { isCampaignSourceScraping } from "@/lib/inspiration/campaign-videos";
+import {
+  parseInspirationCreatorFilter,
+  inspirationSourceMatchesFilter,
+} from "@/lib/inspiration/video-creator-filter";
 
 interface InspirationVideo {
   id: string;
@@ -48,6 +52,8 @@ interface InspirationSourceData {
   platform: "INSTAGRAM" | "TIKTOK";
   username: string;
   publicCreatorId?: string;
+  /** Drives the Same niche filter — matches campaignNicheId when set. */
+  popularNicheId?: string | null;
   lastScrapedAt: string | null;
   scrapeError: string | null;
   videos: InspirationVideo[];
@@ -187,6 +193,8 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   // user-side tag UI (its previous carrier) is gone.
   const [editState, setEditState] = useState<EditState>("unknown");
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
+  /** Campaign niche (own or master) — null when the campaign has none. */
+  const [campaignNicheId, setCampaignNicheId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -226,6 +234,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       const data = await res.json();
       const fresh: InspirationSourceData[] = data.sources;
       setSources(fresh);
+      setCampaignNicheId(
+        typeof data.campaignNicheId === "string" ? data.campaignNicheId : null,
+      );
       // Only an explicit 200 resolves the edit permission (fail closed): a
       // View-as session sends { readOnly: true }; any other genuine 200 is
       // editable. A non-OK / thrown request never reaches here, so the state
@@ -261,6 +272,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
         const data = await res.json();
         const freshSources: InspirationSourceData[] = data.sources;
         setSources(freshSources);
+        setCampaignNicheId(
+          typeof data.campaignNicheId === "string" ? data.campaignNicheId : null,
+        );
         // Keep the edit permission in sync while polling (a View-as session
         // started mid-poll must drop the mutation controls, and vice versa).
         setEditState(data.readOnly === true ? "readonly" : "editable");
@@ -412,11 +426,16 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     s.videos.map((v) => ({ ...v, platform: s.platform, username: s.username }))
   );
 
-  // Filter by creator
-  const filteredVideos =
-    filterCreator === "all"
-      ? allVideos
-      : allVideos.filter((v) => v.username === filterCreator);
+  // Filter by creator scope (all / same-campaign / same-niche / single handle)
+  const creatorFilter = parseInspirationCreatorFilter(filterCreator);
+  const matchingUsernames = new Set(
+    sources
+      .filter((s) =>
+        inspirationSourceMatchesFilter(s, creatorFilter, campaignNicheId),
+      )
+      .map((s) => s.username),
+  );
+  const filteredVideos = allVideos.filter((v) => matchingUsernames.has(v.username));
 
   // Sort
   if (sortBy === "views") {
@@ -617,7 +636,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
                     className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                   >
-                    <option value="all">All Creators</option>
+                    <option value="all">All tracked creators</option>
+                    <option value="campaign">Same campaign</option>
+                    {campaignNicheId ? (
+                      <option value="niche">Same niche</option>
+                    ) : null}
                     {sources.map((s) => (
                       <option key={s.id} value={s.username}>
                         @{s.username} ({s.videos.length})
