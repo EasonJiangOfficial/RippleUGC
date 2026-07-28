@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
@@ -20,7 +20,7 @@ import type { AskCitation } from "@/lib/inspiration/ask";
 import {
   AnswerWithCitations,
   relativeTime,
-  SUGGESTIONS,
+  buildAskSuggestions,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
@@ -29,12 +29,28 @@ export type { ChatTurn, HistoryItem } from "./ask-shared";
 // "@/lib/prisma") so this client component doesn't ship Prisma to the
 // browser. See lib/inspiration/ask-citations.ts.
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
+// Client-safe constant only (no Prisma/server imports) — see its own doc.
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 
 
 interface HistoryListResponse {
   items: HistoryItem[];
   nextCursor: string | null;
+}
+
+/** The subset of GET /api/campaigns rows the contextual suggestion chips
+ *  need — same shape/filter as AddToPlannerSlideout's CampaignWire. */
+interface AskCampaignWire {
+  readonly id: string;
+  readonly name: string;
+  readonly brand?: { readonly orgType?: string | null } | null;
+}
+
+/** The subset of GET /api/inspiration/niches rows the chips need. */
+interface AskNicheWire {
+  readonly id: string;
+  readonly name: string;
 }
 
 
@@ -110,6 +126,67 @@ export function AskPanel() {
   // so collapsing back to inline restores everything exactly as it was.
   const [expanded, setExpanded] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
+  // Contextual suggestion chips — the creator's own campaigns + niches, fed
+  // into the pure `buildAskSuggestions` builder (see ./ask-shared.tsx for the
+  // cap/ordering rule). Fetched ONCE here and passed down to
+  // AskPanelFullPage so both surfaces render the identical chip set instead
+  // of each fetching (and each risking a different fallback moment).
+  const [suggestionCampaigns, setSuggestionCampaigns] = useState<
+    { name: string }[]
+  >([]);
+  const [suggestionNiches, setSuggestionNiches] = useState<{ name: string }[]>(
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    // Independent try/catch per source: one endpoint failing (or still being
+    // in flight) must not blank out data the other endpoint already
+    // returned — buildAskSuggestions degrades gracefully either way, down to
+    // the general chips alone if BOTH stay empty.
+    (async () => {
+      try {
+        const res = await fetch("/api/campaigns");
+        if (cancelled || !res.ok) return;
+        const data = (await res.json()) as readonly AskCampaignWire[];
+        // Same COMMUNITY-org filter as AddToPlannerSlideout — a metrics-only
+        // community campaign isn't something to "ask about" here either.
+        setSuggestionCampaigns(
+          data
+            .filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
+            .map((c) => ({ name: c.name })),
+        );
+      } catch {
+        // Leave suggestionCampaigns empty — general chips still show.
+      }
+    })();
+
+    (async () => {
+      try {
+        const res = await fetch("/api/inspiration/niches");
+        if (cancelled || !res.ok) return;
+        const data = (await res.json()) as { niches: readonly AskNicheWire[] };
+        setSuggestionNiches(data.niches.map((n) => ({ name: n.name })));
+      } catch {
+        // Leave suggestionNiches empty — general chips still show.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const suggestions = useMemo(
+    () =>
+      buildAskSuggestions({
+        campaigns: suggestionCampaigns,
+        niches: suggestionNiches,
+      }),
+    [suggestionCampaigns, suggestionNiches],
+  );
 
   useEffect(() => {
     scrollRef.current?.scrollTo({
@@ -605,7 +682,7 @@ export function AskPanel() {
             {/* Suggestion starters — shown until the first question. */}
             {!hasConversation && (
               <div className="mt-3 flex flex-wrap gap-2">
-                {SUGGESTIONS.map((s) => (
+                {suggestions.map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -631,6 +708,7 @@ export function AskPanel() {
         loading={loading}
         error={error}
         input={input}
+        suggestions={suggestions}
         onInputChange={setInput}
         onSubmit={submit}
         onNewChat={startNewChat}
