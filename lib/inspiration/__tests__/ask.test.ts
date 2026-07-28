@@ -266,8 +266,7 @@ describe("buildAskSystemPrompt", () => {
 
     it("generative prompt permits the web and requires URL citations for web facts", () => {
       const prompt = buildAskSystemPrompt("generative");
-      expect(prompt).toMatch(/WebSearch/);
-      expect(prompt).toMatch(/WebFetch/);
+      expect(prompt).toMatch(/web search/i);
       expect(prompt).toMatch(/cited inline with the source URL/i);
       expect(prompt).toMatch(/never invent a URL/i);
       // Corpus [N] citations must survive alongside web URLs, un-renumbered.
@@ -344,8 +343,9 @@ describe("buildAskSystemPrompt", () => {
         expect(creative).not.toMatch(/no markdown headings/i);
       });
 
-      it("does NOT mention WebSearch/WebFetch or any web-tool-usage rule", () => {
+      it("does NOT mention web search or any web-tool-usage rule", () => {
         const creative = buildAskSystemPrompt("creative");
+        expect(creative).not.toMatch(/web\s*search/i);
         expect(creative).not.toMatch(/websearch/i);
         expect(creative).not.toMatch(/webfetch/i);
         expect(creative).not.toMatch(/cited inline with the source url/i);

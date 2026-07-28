@@ -156,11 +156,10 @@ export const REFERRAL_PROGRAM_ENABLED: boolean =
   process.env.REFERRAL_PROGRAM_ENABLED === "true";
 
 /**
- * Inspiration Ask agent (Claude CLI RAG chat) master kill-switch — owner
- * decision 2026-07-11. The Claude CLI's weekly subscription quota is
- * exhausted in prod (`worker/inspiration-ask: Claude CLI failed (1): You've
- * hit your weekly limit`, recurring ×10 in logs) and will keep failing on
- * every job until billing/quota is sorted.
+ * Inspiration Ask agent (OpenAI Responses RAG chat) master kill-switch —
+ * owner decision 2026-07-11 (originally for Claude CLI subscription quota;
+ * 2026-07-27 Ask moved to metered OpenAI `gpt-4o-mini` + optional
+ * `web_search` — this flag still kills the feature at both seams).
  *
  * Lives here (not in worker/) so `app/api/inspiration/ask/route.ts` can
  * import it directly — the repo rule is "never import worker code into the
@@ -173,15 +172,11 @@ export const REFERRAL_PROGRAM_ENABLED: boolean =
  *     TrendAskQuery row or enqueueing a job — no orphaned "pending" rows
  *     that spin forever waiting for a worker that will never answer them.
  *   - worker: `worker/inspiration-ask.ts`'s job processor short-circuits
- *     (logs once, returns) without touching Prisma or spawning the Claude
- *     CLI — a second guard in case a job was already queued before this
- *     flag flipped on, or enqueued by a client racing the 503.
+ *     (logs once, returns) without touching Prisma or calling OpenAI — a
+ *     second guard in case a job was already queued before this flag
+ *     flipped on, or enqueued by a client racing the 503.
  *
- * Flip to `false` once the Claude CLI quota/billing story is resolved.
- *
- * 2026-07-12: re-enabled (owner directive — quota story resolved on the
- * owner's side). Both guard seams stay wired; flip back to `true` to kill
- * the feature again.
+ * Flip to `true` to kill the feature; leave `false` for normal operation.
  */
 export const INSPIRATION_ASK_DISABLED: boolean = false;
 

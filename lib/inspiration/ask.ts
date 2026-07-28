@@ -102,7 +102,7 @@ Other rules:
  * path) so a plain creative-writing ask can get this exact framing on the
  * CREATIVE tier (better model, zero network round-trips) without also
  * getting a web-tool grant it doesn't need — see worker/inspiration-ask.ts's
- * tier → tools mapping.
+ * tier → web_search mapping.
  */
 const ASK_REASONING_AND_DELIVERABLES = `Signals — weigh ALL of these, not just the corpus:
 - The retrieved items are ONE signal among several, not the boundary of your knowledge — combine them with the user-provided video transcripts and your own reasoning.
@@ -119,15 +119,15 @@ Formatting:
 /**
  * System prompt for the CREATIVE model tier (2026-07-24 ask-latency fix) —
  * the shared reasoning/deliverables block above, but NO web tools:
- * worker/inspiration-ask.ts grants this tier zero built-in tools, identical
- * to LOOKUP — only the model id and this prompt differ. Exists for exactly
- * the ask shape that drove the latency regression: "write me hooks",
- * "adapt this script for my niche", "how do I turn this into a video" — real
- * creative-writing asks the retrieved corpus context can already ground,
- * which never needed a WebSearch/WebFetch round-trip. `classifyAskModelTier`
- * routes here instead of GENERATIVE unless the question also carries an
- * explicit freshness/current-events/research signal (see that function's
- * docs for the exact priority order).
+ * worker/inspiration-ask.ts grants this tier no web_search, identical to
+ * LOOKUP — only this prompt differs (all tiers share gpt-4o-mini). Exists
+ * for exactly the ask shape that drove the latency regression: "write me
+ * hooks", "adapt this script for my niche", "how do I turn this into a
+ * video" — real creative-writing asks the retrieved corpus context can
+ * already ground, which never needed a web round-trip.
+ * `classifyAskModelTier` routes here instead of GENERATIVE unless the
+ * question also carries an explicit freshness/current-events/research
+ * signal (see that function's docs for the exact priority order).
  */
 export const ASK_SYSTEM_PROMPT_CREATIVE = `${ASK_PROMPT_CORE}
 
@@ -137,15 +137,15 @@ ${ASK_REASONING_AND_DELIVERABLES}`;
  * System prompt for the GENERATIVE model tier — CREATIVE's prompt (shared
  * reasoning + deliverables) plus:
  *
- * - Web access rules: the worker grants WebSearch/WebFetch to this tier only
- *   (worker/inspiration-ask.ts#ASK_WEB_ALLOWED_TOOLS); reserved for when the
- *   corpus/trained knowledge genuinely can't answer or the question needs
- *   current information (2026-07-24 ask-latency fix — softened from "use
- *   them PROACTIVELY ... BEFORE concluding": that wording, combined with the
- *   classifier's old defaults, is what made the CLI run real web searches on
- *   routine creative asks; see ASK_REASONING_AND_DELIVERABLES's docstring for
- *   the production numbers). Web facts must be cited inline by URL while
- *   corpus items keep their [N] citations.
+ * - Web access rules: the worker grants OpenAI `web_search` to this tier
+ *   only; reserved for when the corpus/trained knowledge genuinely can't
+ *   answer or the question needs current information (2026-07-24 ask-latency
+ *   fix — softened from "use them PROACTIVELY ... BEFORE concluding": that
+ *   wording, combined with the classifier's old defaults, is what made real
+ *   web searches run on routine creative asks; see
+ *   ASK_REASONING_AND_DELIVERABLES's docstring for the production numbers).
+ *   Web facts must be cited inline by URL while corpus items keep their [N]
+ *   citations.
  *
  * `classifyAskModelTier` now routes here only on an explicit freshness/
  * current-events/research signal, or when retrieval came back empty (no
@@ -156,24 +156,23 @@ export const ASK_SYSTEM_PROMPT_GENERATIVE = `${ASK_PROMPT_CORE}
 ${ASK_REASONING_AND_DELIVERABLES}
 
 Web access:
-- You have web tools (WebSearch, WebFetch) available — use them only when the corpus lacks the answer or the question needs current information, not as a first resort on every question. Prefer the corpus and provided videos for UGC performance facts; reach for the web when the question turns on something current (a recent platform change, a fast-moving campaign) or specific enough that neither the corpus nor your trained knowledge can answer confidently.
+- You have web search available — use it only when the corpus lacks the answer or the question needs current information, not as a first resort on every question. Prefer the corpus and provided videos for UGC performance facts; reach for the web when the question turns on something current (a recent platform change, a fast-moving campaign) or specific enough that neither the corpus nor your trained knowledge can answer confidently.
 - Web-sourced facts MUST be cited inline with the source URL in parentheses. Only cite pages you actually fetched or search results you actually saw — never invent a URL. Corpus items keep their [1]/[2] citations exactly as above; never renumber them and never use [N] numbers for web sources.`;
 
 // ─── Model routing (2026-07-23, revised 2026-07-24 — ask-latency fix) ──────
 
 /**
- * Which model tier an Ask question routes to — see worker/inspiration-ask.ts
- * (`resolveAskModel`) for the actual model ids each tag maps to (kept out of
- * this module so the classifier stays a pure text function with zero
- * knowledge of billing/model-id specifics).
+ * Which model tier an Ask question routes to. All tiers share the same
+ * OpenAI model (`gpt-4o-mini` in worker/inspiration-ask.ts); only
+ * "generative" gets the `web_search` tool grant. Kept out of this module so
+ * the classifier stays a pure text function with zero knowledge of
+ * billing/model-id specifics.
  *
- * Three tiers, not two (2026-07-24 ask-latency fix): "generative" and
- * "creative" both get Sonnet-quality reasoning/writing; only "generative"
- * gets the web-tool grant (WebSearch/WebFetch), which is the actual cost —
- * a headless CLI run that goes out to the web takes ~20-50s in prod vs ~2s
- * for a tool-less run. Splitting "creative reasoning" from "needs the web"
- * lets routine hook/script/adaptation asks keep the better model without
- * paying the web round-trip they never needed.
+ * Three tiers (2026-07-24 ask-latency fix): "generative" and "creative"
+ * share the same reasoning/writing prompt quality; only "generative" gets
+ * web search, which is the actual latency/cost adder. Splitting "creative
+ * reasoning" from "needs the web" lets routine hook/script/adaptation asks
+ * skip the web round-trip they never needed.
  */
 export type AskModelTier = "generative" | "creative" | "lookup";
 
