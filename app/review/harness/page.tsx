@@ -86,6 +86,15 @@ export default function HarnessIndex() {
       label:
         "Campaign vs accounts page — expired-account label agreement",
     },
+    {
+      href: "/review/harness/ask-panel-contextual",
+      label:
+        "Ask console — contextual suggestion chips (campaign + niche mix, long name)",
+    },
+    {
+      href: "/review/harness/ask-panel-general-fallback",
+      label: "Ask console — general-only suggestion chips (no campaigns/niches)",
+    },
   ];
 
   return (
