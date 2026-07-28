@@ -118,6 +118,7 @@ describe("selectErroredCreatorIds", () => {
     expect(baseCreatorWhere()).toEqual({
       isPopular: true,
       platform: { not: Platform.YOUTUBE },
+      handleDeadAt: null,
     });
   });
 

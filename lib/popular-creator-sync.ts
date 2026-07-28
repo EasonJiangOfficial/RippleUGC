@@ -61,6 +61,12 @@
  * scrapeQueue worker already lacks a YouTube branch). Marked TODO inline.
  */
 import { prisma } from "@/lib/prisma";
+import {
+  HANDLE_ALIVE_WHERE,
+  classifyHandleScrapeSignal,
+  handleDeadUpdateFields,
+  type HandleDeadStateSnapshot,
+} from "@/lib/inspiration/handle-dead-state";
 import type { Prisma } from "@prisma/client";
 import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
@@ -169,8 +175,23 @@ const AUTO_SOURCED_ACTIVE_WHERE: Prisma.PublicCreatorWhereInput = {
  * re-typing it (lib → worker is the only allowed import direction between
  * these two modules).
  */
+
+/** Pull the handle-dead snapshot columns off a PublicCreator row select. */
+function handleDeadSnapshot(row: Partial<HandleDeadStateSnapshot>): HandleDeadStateSnapshot {
+  return {
+    handleDeadAt: row.handleDeadAt ?? null,
+    handleDeadReason: row.handleDeadReason ?? null,
+    handleDeadConfirmedCount: row.handleDeadConfirmedCount ?? 0,
+    handleDeadLastAttemptAt: row.handleDeadLastAttemptAt ?? null,
+  };
+}
+
 export const POPULAR_OR_LINKED_SELECTION_WHERE: Prisma.PublicCreatorWhereInput = {
   platform: { notIn: [...UNSYNCABLE_PLATFORMS] },
+  // Dead handles stay out of every scrape selection — see
+  // lib/inspiration/handle-dead-state.ts. Reuses HANDLE_ALIVE_WHERE by
+  // reference so this filter cannot drift from other selection sites.
+  ...HANDLE_ALIVE_WHERE,
   OR: [
     { isPopular: true },
     CAMPAIGN_LINKED_INSPIRATION_WHERE,
@@ -501,6 +522,12 @@ export async function syncCreator(
       excludedByAdmin: true,
       promotedByAdmin: true,
       autoActive: true,
+      // Handle-dead confirmation streak — merged into the same update that
+      // stamps scrapeError / lastScrapedAt (see handleDeadUpdateFields).
+      handleDeadAt: true,
+      handleDeadReason: true,
+      handleDeadConfirmedCount: true,
+      handleDeadLastAttemptAt: true,
       // Needed only to evaluate the "campaign-linked" branch of the guard
       // below — do we count as an inspiration source for at least one
       // ACTIVE campaign (see ELIGIBLE_CAMPAIGN_LINK_WHERE)? The `where` on
@@ -656,10 +683,19 @@ export async function syncCreator(
     console.error(
       `[popular-creator-sync] Scrape failed for @${creator.username} (${creator.platform}): ${errMsg}`,
     );
+    const handleDead = handleDeadUpdateFields(
+      handleDeadSnapshot(creator),
+      classifyHandleScrapeSignal(errMsg),
+      now,
+    );
     await prisma.publicCreator
       .update({
         where: { id: creator.id },
-        data: { lastScrapedAt: now, scrapeError: errMsg },
+        data: {
+          lastScrapedAt: now,
+          scrapeError: errMsg,
+          ...(handleDead ?? {}),
+        },
       })
       .catch(() => {
         // Surface only the original error — a secondary DB hiccup is logged
@@ -694,6 +730,11 @@ export async function syncCreator(
       creator.id,
       creator,
     );
+    const handleDeadEmpty = handleDeadUpdateFields(
+      handleDeadSnapshot(creator),
+      { kind: "alive" },
+      now,
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
       data: {
@@ -708,6 +749,7 @@ export async function syncCreator(
         // path where a creator with no NEW content would otherwise never
         // pick one up.
         ...feedDisplayNameFill(creator.displayName, scraped),
+        ...(handleDeadEmpty ?? {}),
       },
     });
     // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
@@ -830,6 +872,11 @@ export async function syncCreator(
     creator.id,
     creator,
   );
+  const handleDeadOk = handleDeadUpdateFields(
+    handleDeadSnapshot(creator),
+    { kind: "alive" },
+    now,
+  );
   await prisma.publicCreator.update({
     where: { id: creator.id },
     data: {
@@ -842,6 +889,7 @@ export async function syncCreator(
       // never overwritten by a feed scrape. See
       // lib/inspiration/creator-display-name.ts for the precedence order.
       ...feedDisplayNameFill(creator.displayName, scraped),
+      ...(handleDeadOk ?? {}),
     },
   });
 

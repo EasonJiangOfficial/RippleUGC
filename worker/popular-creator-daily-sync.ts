@@ -53,6 +53,7 @@ import {
   popularCreatorEnrichQueue,
   type PopularCreatorDailySyncJobData,
 } from "@/lib/queue";
+import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 import {
   syncCreator,
   POPULAR_OR_LINKED_SELECTION_WHERE,
@@ -253,7 +254,7 @@ async function runDailySync(
   // selection query.
   const creators = scopedCreatorId
     ? await prisma.publicCreator.findMany({
-        where: { id: scopedCreatorId, isPopular: true },
+        where: { id: scopedCreatorId, isPopular: true, ...HANDLE_ALIVE_WHERE },
         select: { id: true, username: true, platform: true },
       })
     : await prisma.publicCreator.findMany({
