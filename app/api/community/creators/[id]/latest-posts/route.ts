@@ -10,10 +10,10 @@
  *   - `offset` : 0-based cursor into the newest-first list (default 0)
  *   - `limit`  : page size, clamped to [1, LATEST_POSTS_MAX_LIMIT] (default 10)
  *
- * SCOPE: this ONE member's posts across ALL their connected accounts (no
- * `campaign.brandId` pin — the community lens, exactly like GET
- * /api/community/creators/[id]). Money-free by type (LatestPostsPage never
- * carries earnings).
+ * SCOPE: this ONE member's posts across their live, campaign-attached
+ * accounts (no `campaign.brandId` pin — the community lens, exactly like
+ * GET /api/community/creators/[id]). Orphan campaignId-null rows are
+ * excluded. Money-free by type (LatestPostsPage never carries earnings).
  *
  * TENANCY: requireCommunityLeader (community org owner or team manager) +
  * the creator must be a CURRENT member of THIS leader's community
@@ -60,13 +60,14 @@ export async function GET(req: NextRequest, { params }: Params) {
     ? Math.min(LATEST_POSTS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
     : LATEST_POSTS_DEFAULT_LIMIT;
 
-  // ONE member (never the whole roster) — no scopeBrandId, no accountWhere:
-  // `memberIds = [creatorId]` already scopes to exactly this member's
-  // accounts, matching GET /api/community/creators/[id]'s own
-  // `connectedAccount: { userId: creatorId, disconnectedAt: null }` lens.
+  // ONE member (never the whole roster) — no scopeBrandId. Extra accountWhere
+  // requires campaign attachment, matching GET /api/community/creators/[id]
+  // (live + campaignId set — orphan PFM rows excluded).
   const page: LatestPostsPage = await aggregateLatestPosts(
     [creatorId],
     { offset, limit },
+    undefined,
+    { campaignId: { not: null } },
   );
 
   return NextResponse.json(page);

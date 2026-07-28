@@ -14,10 +14,10 @@
  *
  * SCOPE: the SAME member-visibility lens the rest of this creator's detail
  * page uses (memberVisibleAccountWhere — this brand's campaign accounts PLUS
- * the member's personal/no-campaign accounts; another brand's campaign
- * accounts structurally excluded, #244). `memberIds` is pinned to the ONE
- * requested creator (never the whole roster) — this is a per-creator feed,
- * not the dashboard's brand-wide one.
+ * the member's personal-campaign accounts; orphan campaignId-null accounts
+ * and another brand's campaign accounts excluded, #244). `memberIds` is
+ * pinned to the ONE requested creator (never the whole roster) — this is a
+ * per-creator feed, not the dashboard's brand-wide one.
  *
  * TENANCY: requireBrandSession (owner or team manager) + the creator must be
  * a CURRENT BrandMembership member of the caller's brand — 403 otherwise
@@ -68,9 +68,8 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // ONE creator (never the whole roster) + the SAME member-visibility account
   // scope the rest of this detail page uses. No scopeBrandId (that pins to
-  // `campaign.brandId` ONLY, dropping the member's personal/no-campaign
-  // accounts) — accountWhere carries the full member-visible OR clause
-  // instead.
+  // `campaign.brandId` ONLY, dropping personal-campaign accounts) —
+  // accountWhere carries the member-visible OR clause instead.
   const page: LatestPostsPage = await aggregateLatestPosts(
     [creatorId],
     { offset, limit },
