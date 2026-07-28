@@ -37,15 +37,17 @@ export async function POST(req: NextRequest) {
     const { email, code, newPassword } = parsed.data;
     const user = await prisma.user.findUnique({ where: { email } });
 
-    if (!user || !user.verificationCode || !user.verificationExpiry) {
+    // passwordReset* only — an email-verification code in verificationCode
+    // must NEVER satisfy a password reset (#15).
+    if (!user || !user.passwordResetCode || !user.passwordResetExpiry) {
       return NextResponse.json({ error: "No pending reset request" }, { status: 400 });
     }
 
-    if (new Date() > user.verificationExpiry) {
+    if (new Date() > user.passwordResetExpiry) {
       return NextResponse.json({ error: "Code expired. Please request a new one." }, { status: 400 });
     }
 
-    const storedCode = user.verificationCode || "";
+    const storedCode = user.passwordResetCode || "";
     const submittedCode = code || "";
     if (storedCode.length !== submittedCode.length ||
         !crypto.timingSafeEqual(Buffer.from(storedCode), Buffer.from(submittedCode))) {
@@ -61,10 +63,10 @@ export async function POST(req: NextRequest) {
     const consumed = await prisma.user.updateMany({
       where: {
         email,
-        verificationCode: storedCode,
-        verificationExpiry: { gt: new Date() },
+        passwordResetCode: storedCode,
+        passwordResetExpiry: { gt: new Date() },
       },
-      data: { passwordHash, verificationCode: null, verificationExpiry: null },
+      data: { passwordHash, passwordResetCode: null, passwordResetExpiry: null },
     });
     if (consumed.count !== 1) {
       return NextResponse.json({ error: "Incorrect code" }, { status: 400 });

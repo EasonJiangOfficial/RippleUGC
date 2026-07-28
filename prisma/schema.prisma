@@ -75,8 +75,13 @@ model User {
   creatorTrialGrantedAt DateTime?
   emailVerified        Boolean   @default(false)
   onboardingCompleted  Boolean   @default(false)
+  // Email-verification ONLY. Password reset uses the dedicated
+  // passwordResetCode/passwordResetExpiry pair below so the two flows can
+  // never silently invalidate or cross-accept each other's codes (#15).
   verificationCode     String?
   verificationExpiry   DateTime?
+  passwordResetCode    String?
+  passwordResetExpiry  DateTime?
 
   /// Coaching-account provenance. True ONLY when this User row was
   /// auto-provisioned by a brand/community TEAM invite (no account existed for

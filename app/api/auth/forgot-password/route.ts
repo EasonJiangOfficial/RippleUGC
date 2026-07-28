@@ -38,9 +38,13 @@ export async function POST(req: NextRequest) {
     const resetCode = randomInt(100000, 1000000).toString();
     const resetExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 min
 
+    // Dedicated passwordReset* columns — never touch verificationCode /
+    // verificationExpiry. Sharing those with email-verify let a re-register
+    // silently invalidate an in-flight reset (and vice-versa), and either
+    // flow's code structurally satisfied the other's check (#15).
     await prisma.user.update({
       where: { email },
-      data: { verificationCode: resetCode, verificationExpiry: resetExpiry },
+      data: { passwordResetCode: resetCode, passwordResetExpiry: resetExpiry },
     });
 
     try {
