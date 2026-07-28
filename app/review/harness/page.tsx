@@ -87,6 +87,15 @@ export default function HarnessIndex() {
         "Campaign vs accounts page — expired-account label agreement",
     },
     {
+      href: "/review/harness/error-boundaries?variant=normal",
+      label:
+        "Segment error boundaries (#57) — /finances, /campaigns/[id], /posts/create, /brand/payments",
+    },
+    {
+      href: "/review/harness/error-boundaries?variant=chunk",
+      label: "Segment error boundaries (#57) — chunk-load / new-version variant",
+    },
+    {
       href: "/review/harness/add-to-planner-slideout?case=stored-script",
       label: "AddToPlannerSlideout — script under post details (stored script)",
     },

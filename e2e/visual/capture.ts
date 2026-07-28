@@ -284,6 +284,17 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
 
+  // Segment-level error boundaries (hardening #57): /finances,
+  // /campaigns/[id], /posts/create, /brand/payments.
+  {
+    slug: "error-boundaries-normal",
+    path: "/review/harness/error-boundaries?variant=normal",
+  },
+  {
+    slug: "error-boundaries-chunk",
+    path: "/review/harness/error-boundaries?variant=chunk",
+  },
+
   // ── AddToPlannerSlideout — script moved into the insights column ─────────
   // The real component behind SlideoutPanel (a framer-motion spring
   // transition on open), so each case needs a settle beat before capture.
