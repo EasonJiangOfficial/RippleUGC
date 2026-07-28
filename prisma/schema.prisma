@@ -1867,6 +1867,29 @@ model PublicCreator {
   profileSyncedAt     DateTime?
   lastScrapedAt       DateTime?
   scrapeError         String?   @db.Text // last scrape error message, null if OK
+  // ─── Dead-handle terminal state (RapidAPI cost control) ───────────────────
+  // Soft-failures like Looter2 `status=false … This account does not exist`
+  // used to stay scrape candidates forever and re-bill on every rotation /
+  // daily-sync turn. Restricted profiles (`This account is a restricted
+  // profile`) prove the account EXISTS+PRIVATE and must NEVER count as dead;
+  // timeouts / network errors prove nothing. Mirrors the thumbnail-dead
+  // confirmation pattern in lib/inspiration/handle-dead-state.ts:
+  // N consecutive confirmations spaced in time; any non-confirm resets;
+  // never deletes content; reversible the moment a later attempt proves
+  // the handle alive. EVERY scrape-selection query filters
+  // `handleDeadAt: null` — a flag nothing reads saves no money.
+  handleDeadAt               DateTime?
+  /// Why the handle was marked dead (latest confirmed-gone reason) —
+  /// admin-audit only. NULL until handleDeadAt is first set.
+  handleDeadReason           String?
+  /// Consecutive independent confirmed-gone scrape signals since the last
+  /// non-confirming signal. Only once this reaches
+  /// HANDLE_DEAD_CONFIRMATIONS_REQUIRED does handleDeadAt get stamped.
+  handleDeadConfirmedCount   Int       @default(0)
+  /// Timestamp of the last COUNTED confirmed-gone signal in the current
+  /// streak. Enforces HANDLE_DEAD_MIN_ATTEMPT_SPACING_MS separation in
+  /// real time (not mere separate invocations).
+  handleDeadLastAttemptAt    DateTime?
   // Set to true after a Graph API business_discovery call fails with the
   // "nonexisting field" error — meaning the IG account is Personal, not
   // Business/Creator. Skipping Graph API on these saves a request per refresh.

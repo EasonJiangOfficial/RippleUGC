@@ -37,6 +37,7 @@
  */
 import { Platform } from "@prisma/client";
 import { isValidTikTokUsername } from "@/lib/scrape/tiktok-username";
+import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 
 /** Default window for "recent" videos — a creator with zero in this window is stale. */
 export const DEFAULT_STALE_WINDOW_DAYS = 30;
@@ -99,6 +100,7 @@ export function baseCreatorWhere() {
   return {
     isPopular: true,
     platform: { not: Platform.YOUTUBE },
+    ...HANDLE_ALIVE_WHERE,
   } as const;
 }
 

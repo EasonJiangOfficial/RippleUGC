@@ -60,6 +60,7 @@
 import "dotenv/config";
 import { prisma } from "@/lib/prisma";
 import { syncPublicCreatorProfile } from "@/lib/scrape/public-creator-profile-sync";
+import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 
 function argValue(name: string): string | null {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
     where: {
       profileSyncedAt: null,
       platform: { in: ["INSTAGRAM", "TIKTOK"] },
+      ...HANDLE_ALIVE_WHERE,
     },
     // Never-scraped first, then oldest-scraped — mirrors refreshAllPublicCreators'
     // own rotation priority, so a --limit'd first batch covers the most stale

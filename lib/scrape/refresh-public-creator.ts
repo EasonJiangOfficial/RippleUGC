@@ -33,6 +33,22 @@ import { tryPfmPreferredRefresh } from "./pfm-preferred";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
 import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
+import {
+  HANDLE_ALIVE_WHERE,
+  classifyHandleScrapeSignal,
+  handleDeadUpdateFields,
+  type HandleDeadStateSnapshot,
+} from "@/lib/inspiration/handle-dead-state";
+
+
+function handleDeadSnapshot(row: Partial<HandleDeadStateSnapshot>): HandleDeadStateSnapshot {
+  return {
+    handleDeadAt: row.handleDeadAt ?? null,
+    handleDeadReason: row.handleDeadReason ?? null,
+    handleDeadConfirmedCount: row.handleDeadConfirmedCount ?? 0,
+    handleDeadLastAttemptAt: row.handleDeadLastAttemptAt ?? null,
+  };
+}
 
 // ─── Per-creator scrape lock (hardening #31) ────────────────────────────────
 //
@@ -528,6 +544,10 @@ export async function refreshPublicCreator(
       );
     }
 
+    const handleDeadOk = handleDeadUpdateFields(
+      handleDeadSnapshot(creator),
+      { kind: "alive" },
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
       data: {
@@ -546,6 +566,7 @@ export async function refreshPublicCreator(
         // Both are fill-if-null, so neither can clobber an existing name.
         ...feedDisplayNameFill(creator.displayName, videosToUpsert),
         ...(profileFields ?? {}),
+        ...(handleDeadOk ?? {}),
       },
     });
 
@@ -757,9 +778,17 @@ export async function refreshPublicCreator(
       errMsg,
     );
 
+    const handleDeadErr = handleDeadUpdateFields(
+      handleDeadSnapshot(creator),
+      classifyHandleScrapeSignal(errMsg),
+    );
     await prisma.publicCreator.update({
       where: { id: creator.id },
-      data: { lastScrapedAt: new Date(), scrapeError: errMsg },
+      data: {
+        lastScrapedAt: new Date(),
+        scrapeError: errMsg,
+        ...(handleDeadErr ?? {}),
+      },
     });
 
     if (err instanceof Looter2RateLimitError) {
@@ -794,6 +823,7 @@ export async function refreshAllPublicCreators(
   maxCreators = 100
 ): Promise<RefreshResult[]> {
   const creators = await prisma.publicCreator.findMany({
+    where: HANDLE_ALIVE_WHERE,
     // never-scraped first, then oldest-scraped. Postgres orders NULLs LAST for
     // ASC, which starved never-scraped creators out of every capped window —
     // see the long note in worker/refresh-orchestrator-tick.ts.
