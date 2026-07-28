@@ -792,19 +792,38 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const patchCampaignAssignment = useCallback(
     async (
       creator: AdminCreator,
-      campaignId: string,
+      campaignId: string | null,
     ): Promise<{
       popularNicheId: string | null;
       popularCampaignId: string | null;
     }> => {
+      // Clear path: campaignId null keeps them popular under their existing
+      // niche (refine requires popularNicheId or campaignId when isPopular).
+      // Assign path: campaignId alone — server stamps niche from the campaign.
+      const body: {
+        creatorId: string;
+        isPopular: true;
+        campaignId: string | null;
+        popularNicheId?: string;
+      } = {
+        creatorId: creator.id,
+        isPopular: true,
+        campaignId,
+      };
+      if (!campaignId) {
+        const nicheToKeep =
+          creator.popularNicheId ?? creator.derivedNicheId ?? null;
+        if (!nicheToKeep) {
+          throw new Error(
+            "Pick a niche first — clearing the campaign still needs one so they stay on Inspiration.",
+          );
+        }
+        body.popularNicheId = nicheToKeep;
+      }
       const res = await fetch("/api/admin/inspiration/popular", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          creatorId: creator.id,
-          isPopular: true,
-          campaignId,
-        }),
+        body: JSON.stringify(body),
       });
       const data = await readAdminApiResponse<{
         creator?: {
@@ -819,18 +838,23 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         // doesn't echo it back) — this is the actual fix for the reported
         // bug: previously nothing updated popularCampaignId, so the <select>
         // reset to the placeholder right after the success toast.
-        popularCampaignId: data?.creator?.popularCampaignId ?? campaignId,
+        popularCampaignId:
+          data?.creator?.popularCampaignId !== undefined
+            ? data.creator.popularCampaignId
+            : campaignId,
       };
     },
     [],
   );
 
   const assignToCampaign = async (creator: AdminCreator, campaignId: string) => {
-    if (!campaignId) return;
+    // Empty select value = clear popularCampaignId ("No campaign"). Previously
+    // this early-returned, so the placeholder option was a no-op.
+    const nextCampaignId = campaignId || null;
     setBusyId(creator.id);
     try {
       const { popularNicheId, popularCampaignId } =
-        await patchCampaignAssignment(creator, campaignId);
+        await patchCampaignAssignment(creator, nextCampaignId);
       setCreators((prev) =>
         prev.map((c) =>
           c.id === creator.id
@@ -838,7 +862,13 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             : c,
         ),
       );
-      const camp = campaigns.find((x) => x.id === campaignId);
+      if (!nextCampaignId) {
+        toast.success(
+          `@${creator.username} unassigned from campaign — still popular under their niche.`,
+        );
+        return;
+      }
+      const camp = campaigns.find((x) => x.id === nextCampaignId);
       toast.success(
         `@${creator.username} now inspires ${camp?.name ?? "the campaign"}${
           camp?.nicheName ? ` (niche: ${camp.nicheName})` : ""
@@ -846,7 +876,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       );
     } catch (err) {
       toast.error(
-        `Couldn't assign @${creator.username}: ${describeAdminApiError(err)}`,
+        `Couldn't ${nextCampaignId ? "assign" : "unassign"} @${creator.username}: ${describeAdminApiError(err)}`,
       );
     } finally {
       setBusyId(null);
@@ -1302,13 +1332,13 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                             ? "Promote this creator first, then assign a campaign."
                             : derived
                               ? "Campaign auto-derived from this creator's inspiration link — not yet persisted. Pick it (or another) to save the assignment."
-                              : "Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
+                              : "Assign a campaign (sets niche from it) or No campaign to clear — they stay popular under their niche"
                         }
                         className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
                           derived ? "border-blue-500/40" : "border-themed"
                         }`}
                       >
-                        <option value="">Assign to campaign…</option>
+                        <option value="">No campaign</option>
                         {campaigns.map((cp) => (
                           <option key={cp.id} value={cp.id}>
                             {cp.name}

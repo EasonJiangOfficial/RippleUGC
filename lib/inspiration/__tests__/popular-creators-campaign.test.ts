@@ -115,6 +115,29 @@ describe("setCreatorPopular — popularCampaignId persistence", () => {
     expect(result.isPopular).toBe(true);
   });
 
+  it("clears popularCampaignId when isPopular:true + campaignId:null keeps the niche (admin unassign)", async () => {
+    store.creators.set("creator-1", {
+      id: "creator-1",
+      username: "testcreator",
+      platform: "INSTAGRAM",
+      isPopular: true,
+      popularNicheId: "niche-fitness",
+      popularCampaignId: "camp-old",
+      popularRank: 0,
+    });
+
+    const result = await setCreatorPopular({
+      creatorId: "creator-1",
+      isPopular: true,
+      campaignId: null,
+      popularNicheId: "niche-fitness",
+    });
+
+    expect(result.popularCampaignId).toBeNull();
+    expect(result.popularNicheId).toBe("niche-fitness");
+    expect(result.isPopular).toBe(true);
+  });
+
   it("clears popularCampaignId when isPopular:true is set via a direct popularNicheId (manual niche pick, no campaignId)", async () => {
     // Seed a prior campaign assignment — the manual niche pick must clear it,
     // since a hand-picked niche is no longer backed by any campaign.

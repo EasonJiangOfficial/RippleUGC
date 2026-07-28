@@ -221,6 +221,72 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     });
   });
 
+  it("selecting No campaign clears popularCampaignId and keeps the niche", async () => {
+    creatorsPayload = [
+      baseCreator({
+        popularCampaignId: "camp-fit",
+        popularNicheId: "niche-fitness",
+      }),
+    ];
+    const patchBodies: unknown[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/admin/niches") {
+        return jsonResponse({
+          niches: [
+            { id: "niche-fitness", name: "Fitness" },
+            { id: "niche-food", name: "Food" },
+          ],
+        });
+      }
+      if (url.startsWith("/api/admin/inspiration/popular-review")) {
+        return jsonResponse({ count: 0, truncated: false, candidates: [] });
+      }
+      if (url === "/api/admin/campaigns") {
+        return jsonResponse(CAMPAIGNS);
+      }
+      if (url === "/api/admin/inspiration/popular" && init?.method === "PATCH") {
+        const body = JSON.parse(init.body as string);
+        patchBodies.push(body);
+        expect(body).toMatchObject({
+          creatorId: "creator-1",
+          isPopular: true,
+          campaignId: null,
+          popularNicheId: "niche-fitness",
+        });
+        return jsonResponse({
+          creator: {
+            id: "creator-1",
+            isPopular: true,
+            popularNicheId: "niche-fitness",
+            popularCampaignId: null,
+            popularRank: 0,
+          },
+        });
+      }
+      if (url === "/api/admin/inspiration/popular") {
+        return jsonResponse({ creators: creatorsPayload });
+      }
+      throw new Error(`unexpected fetch: ${url} ${init?.method}`);
+    });
+
+    renderTab();
+    await openPopularCreatorsTab();
+
+    const [campaignSelect] = rowSelects();
+    expect(campaignSelect.value).toBe("camp-fit");
+    expect(
+      within(campaignSelect).getByRole("option", { name: "No campaign" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(campaignSelect, { target: { value: "" } });
+
+    await waitFor(() => {
+      expect(rowSelects()[0].value).toBe("");
+    });
+    expect(patchBodies).toHaveLength(1);
+  });
+
   // REWRITTEN 2026-07-26. This used to assert the niche pick made NO API call
   // ("local-only per the existing 'pick niche before checking the box'
   // flow"). That flow is gone with the checkbox: a niche pick on a popular row
