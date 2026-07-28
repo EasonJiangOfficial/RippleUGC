@@ -114,9 +114,9 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireMaxUser();
   if (error) return error;
 
-  // Owner kill switch (2026-07-11): Claude CLI weekly quota exhausted — fail
-  // fast, BEFORE creating any TrendAskQuery row or touching the rate limit,
-  // instead of leaving the client polling a row that will never resolve.
+  // Owner kill switch (2026-07-11): fail fast BEFORE creating any
+  // TrendAskQuery row or touching the rate limit, instead of leaving the
+  // client polling a row that will never resolve.
   if (INSPIRATION_ASK_DISABLED) {
     return NextResponse.json(
       {

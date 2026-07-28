@@ -594,11 +594,12 @@ export interface FormatDiscoveryJobData {
 }
 
 // ─── Inspiration Ask queue (Inspiration Creators v2) ────────────────────────
-// The Claude Code CLI cannot run in a Vercel serverless function, so the Ask
-// RAG chat is async. POST /api/inspiration/ask does the pgvector retrieval,
-// creates a pending TrendAskQuery row, and enqueues a job here. The Railway
-// worker (worker/inspiration-ask.ts) shells out to `claude -p` headlessly
-// (subscription auth — no metered API spend) and writes the answer back.
+// Pasted-link transcription needs yt-dlp, which cannot run in a Vercel
+// serverless function, so the Ask RAG chat is async. POST /api/inspiration/ask
+// does the pgvector retrieval, creates a pending TrendAskQuery row, and
+// enqueues a job here. The Railway worker (worker/inspiration-ask.ts) calls
+// OpenAI Responses (`gpt-4o-mini`, optional `web_search` on the generative
+// tier) and writes the answer back.
 
 export const inspirationAskQueue = new Queue("inspiration-ask", {
   connection: getRedisConnection(),

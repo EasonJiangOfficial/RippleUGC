@@ -113,8 +113,8 @@ hard requirements — each step degrades gracefully when its key is absent:
 | Env var | Powers | If missing |
 |---------|--------|-----------|
 | `GROQ_API_KEY` | Trend-video transcription (Groq `whisper-large-v3-turbo`, URL mode) | Enrichment skips transcription — caption-only enrichment |
-| `OPENAI_API_KEY` | `text-embedding-3-small` embeddings ONLY (semantic search + RAG retrieval) | Enrichment skips embeddings; `/api/inspiration/search` + `/ask` return 503 |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Ask RAG chat — `worker/inspiration-ask.ts` shells out to the `claude` CLI headlessly (subscription auth, no metered spend) | Ask jobs fail; the `TrendAskQuery` row flips to `failed` and the UI shows an error |
+| `OPENAI_API_KEY` | Embeddings (`text-embedding-3-small`) + Ask RAG chat (`gpt-4o-mini` Responses API, optional `web_search` on generative tier) | Enrichment skips embeddings; `/api/inspiration/search` + `/ask` return 503 / Ask jobs fail |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Portfolio generation (`worker/portfolio.ts` Claude CLI) — **not** used by Inspiration Ask after 2026-07-27 | Portfolio jobs fail; Ask is unaffected |
 
 Format classification is a pure keyword heuristic (`lib/inspiration/classify.ts`)
 — no API key, no cost. `ANTHROPIC_API_KEY` is no longer used by Inspiration.
