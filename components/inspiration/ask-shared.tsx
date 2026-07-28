@@ -6,14 +6,17 @@
  *
  * WHY THIS FILE EXISTS — it breaks a value-level import cycle, not a style
  * preference. `AskPanel` renders `AskPanelFullPage` (the expanded takeover),
- * and `AskPanelFullPage` imported `AnswerWithCitations` / `SUGGESTIONS` /
- * `relativeTime` — VALUES, not just types — back from `AskPanel`. That mutual
- * `import` makes the two modules a strongly-connected component in the bundle
- * graph, so whichever the bundler evaluates second reads a `const` binding
- * from a partner that has not finished evaluating: a temporal dead zone,
- * observed in production as `ReferenceError: Cannot access '<minified>' before
- * initialization` (client/runtime CLIENT_UNHANDLED_REJECTION). Both partners
- * now import this leaf, which imports neither of them.
+ * and `AskPanelFullPage` imported `AnswerWithCitations` / `SUGGESTIONS`
+ * (the old fixed suggestion list, since replaced by `buildAskSuggestions`
+ * below) / `relativeTime` — VALUES, not just types — back from `AskPanel`.
+ * That mutual `import` makes the two modules a strongly-connected component
+ * in the bundle graph, so whichever the bundler evaluates second reads a
+ * `const` binding from a partner that has not finished evaluating: a
+ * temporal dead zone, observed in production as `ReferenceError: Cannot
+ * access '<minified>' before initialization` (client/runtime
+ * CLIENT_UNHANDLED_REJECTION). Both partners now import this leaf, which
+ * imports neither of them — `buildAskSuggestions` stays a PURE function here
+ * for the same reason; the fetching that feeds it lives only in `AskPanel`.
  *
  * `components/inspiration/__tests__/no-import-cycles.test.ts` fails the build
  * if a cycle is reintroduced.
@@ -55,11 +58,113 @@ export interface HistoryItem {
   createdAt: string;
 }
 
-export const SUGGESTIONS = [
-  "What hooks are working best right now?",
-  "Show me trending product unboxing videos",
-  "What formats are rising this week?",
+/**
+ * Contextual Ask suggestion chips — campaign-level, niche-level, and
+ * general, mixed together so a creator sees personalized starters alongside
+ * the always-on general ones (owner: "replace these options it should
+ * reflect the creator's campaigns they're in ... along with general ones").
+ *
+ * `buildAskSuggestions` is a PURE function (no React, no fetching) so it can
+ * be unit-tested directly and so `AskPanel` (the only fetcher — see its
+ * module doc) can compute the same list once and hand it to both the inline
+ * console and `AskPanelFullPage` as a prop, per this file's whole reason for
+ * existing (no cross-panel imports).
+ *
+ * Cap and ordering rule (pinned in
+ * `components/inspiration/__tests__/ask-shared.test.ts` — change both
+ * together):
+ *  - `ASK_SUGGESTIONS_CAP` = 5 total chips.
+ *  - The two `GENERAL_ASK_SUGGESTIONS` are always the last two slots,
+ *    reserved up front, so the row never loses its general fallback to a
+ *    creator with many campaigns/niches.
+ *  - The remaining (cap - general.length) = 3 slots are filled by a
+ *    round-robin interleave of campaign chips and niche chips (campaign
+ *    first each round: campaign[0], niche[0], campaign[1], niche[1], ...),
+ *    so a creator with several campaigns AND niches sees a MIX, not one
+ *    tier crowding the other out.
+ *  - Each campaign/niche contributes exactly ONE chip (never two) — the
+ *    phrasing alternates by that entity's own index within its tier
+ *    ("most popular vids" for even indexes, "best hooks" for odd), which is
+ *    what keeps a creator with e.g. 12 campaigns from seeing 5 chips all
+ *    naming the same campaign.
+ *  - A campaign/niche whose name is blank or whitespace-only is dropped
+ *    before indexing (so it never shifts another entity's phrasing or
+ *    produces "...for  right now?").
+ *  - A name longer than `MAX_ENTITY_NAME_LENGTH` is clamped (with a trailing
+ *    "…") BEFORE it's dropped into the sentence — the chip row still just
+ *    wraps via the existing `flex flex-wrap` behavior (no per-chip CSS
+ *    truncation added), the same as the plain general chips always have; an
+ *    extreme name is what's shortened, not the layout that's forced to cope.
+ *  - Zero campaigns AND zero niches (including: still loading, or the fetch
+ *    failed) → the interleave is empty, so the function returns exactly
+ *    `GENERAL_ASK_SUGGESTIONS` — never an empty row, never a spinner.
+ */
+export interface AskSuggestionEntity {
+  name: string;
+}
+
+/** Always-available chips — shown whenever there's room, last two slots. */
+export const GENERAL_ASK_SUGGESTIONS = [
+  "What are the trending formats this week?",
+  "What are the trending hooks right now?",
 ];
+
+export const ASK_SUGGESTIONS_CAP = 5;
+
+/** Longest an entity name is allowed to appear in a chip's sentence before
+ *  being clamped — long enough that real campaign/niche names never trip
+ *  it, short enough that no name alone can blow out the chip row. */
+const MAX_ENTITY_NAME_LENGTH = 40;
+
+function clampName(name: string): string {
+  if (name.length <= MAX_ENTITY_NAME_LENGTH) return name;
+  return `${name.slice(0, MAX_ENTITY_NAME_LENGTH - 1).trimEnd()}…`;
+}
+
+function trimmedNames(entities: readonly AskSuggestionEntity[]): string[] {
+  return entities
+    .map((e) => e.name.trim())
+    .filter((name) => name.length > 0)
+    .map(clampName);
+}
+
+/** One chip per name, alternating phrasing by index within this tier. */
+function tierChips(names: readonly string[]): string[] {
+  return names.map((name, i) =>
+    i % 2 === 0
+      ? `What are the most popular vids for ${name} right now?`
+      : `What are the best hooks for ${name} right now?`,
+  );
+}
+
+export function buildAskSuggestions({
+  campaigns = [],
+  niches = [],
+}: {
+  campaigns?: readonly AskSuggestionEntity[];
+  niches?: readonly AskSuggestionEntity[];
+}): string[] {
+  const campaignChips = tierChips(trimmedNames(campaigns));
+  const nicheChips = tierChips(trimmedNames(niches));
+
+  // Round-robin interleave: campaign[0], niche[0], campaign[1], niche[1], ...
+  const interleaved: string[] = [];
+  const rounds = Math.max(campaignChips.length, nicheChips.length);
+  for (let i = 0; i < rounds; i++) {
+    if (campaignChips[i]) interleaved.push(campaignChips[i]);
+    if (nicheChips[i]) interleaved.push(nicheChips[i]);
+  }
+
+  if (interleaved.length === 0) {
+    return GENERAL_ASK_SUGGESTIONS;
+  }
+
+  const personalSlots = ASK_SUGGESTIONS_CAP - GENERAL_ASK_SUGGESTIONS.length;
+  return [
+    ...interleaved.slice(0, Math.max(personalSlots, 0)),
+    ...GENERAL_ASK_SUGGESTIONS,
+  ].slice(0, ASK_SUGGESTIONS_CAP);
+}
 
 /** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
 export function relativeTime(iso: string): string {

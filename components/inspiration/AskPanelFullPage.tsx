@@ -18,7 +18,6 @@ import {
 import {
   AnswerWithCitations,
   relativeTime,
-  SUGGESTIONS,
   type ChatTurn,
   type HistoryItem,
 } from "./ask-shared";
@@ -30,6 +29,11 @@ export interface AskPanelFullPageProps {
   loading: boolean;
   error: string | null;
   input: string;
+  /** Contextual chips (campaign/niche/general mix) computed once by AskPanel
+   *  via `buildAskSuggestions` and handed down here — see ./ask-shared.tsx.
+   *  Both surfaces render the identical list, not independently-fetched
+   *  copies. */
+  suggestions: string[];
   onInputChange: (value: string) => void;
   onSubmit: (question: string) => void;
   onNewChat: () => void;
@@ -67,6 +71,7 @@ export function AskPanelFullPage({
   loading,
   error,
   input,
+  suggestions,
   onInputChange,
   onSubmit,
   onNewChat,
@@ -351,7 +356,7 @@ export function AskPanelFullPage({
               <div className="mx-auto w-full max-w-3xl">
                 {!hasConversation && (
                   <div className="mb-3 flex flex-wrap justify-center gap-2">
-                    {SUGGESTIONS.map((s) => (
+                    {suggestions.map((s) => (
                       <button
                         key={s}
                         type="button"

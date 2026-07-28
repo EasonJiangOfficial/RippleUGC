@@ -55,7 +55,10 @@ export const campaignsResponse = {
  * Deliberately mixes the states whose CONTROLS must be visually distinct:
  * a promoted brand-campaign row, a promoted COMMUNITY-tagged row (the tag the
  * owner misread), a promoted row whose PLATFORM account disconnected, and a
- * removed row.
+ * removed row. Also covers the campaign-<select> bug this PR fixes: a row
+ * whose campaign is only DERIVED (not yet persisted — pc-derived-unassigned)
+ * next to one whose campaign IS persisted (pc-krish), so the two states are
+ * visually comparable in the same screenshot.
  */
 export const popularCreatorsResponse = {
   creators: [
@@ -81,6 +84,35 @@ export const popularCreatorsResponse = {
       excludedByAdmin: false,
       promotedByAdmin: true,
       maxVideoViews: 73068,
+    },
+    {
+      id: "pc-derived-unassigned",
+      platform: "TIKTOK",
+      username: "studytipsdaily",
+      displayName: "Study Tips Daily",
+      followerCount: 31500,
+      isPopular: true,
+      // No manual niche and no persisted campaign — both the niche AND
+      // campaign selects fall back to their server-derived value here, so
+      // this row shows the "auto, not yet persisted" styling on both
+      // controls at once (the exact bug: this used to render the blue
+      // `Campaign: Phrasly` chip while the select still read "Assign to
+      // campaign…").
+      popularNicheId: null,
+      popularCampaignId: null,
+      derivedNicheId: "niche-study",
+      derivedCampaignId: "camp-phrasly",
+      derivedCampaignName: "Phrasly",
+      derivedCampaignKind: "CAMPAIGN" as const,
+      popularRank: 0,
+      videoCount: 17,
+      lastScrapedAt: "2026-07-26T18:40:00.000Z",
+      scrapeError: null,
+      source: "ADMIN" as const,
+      autoActive: true,
+      excludedByAdmin: false,
+      promotedByAdmin: true,
+      maxVideoViews: 52300,
     },
     {
       id: "pc-beschy",
