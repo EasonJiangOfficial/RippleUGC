@@ -284,6 +284,70 @@ const SURFACES: Surface[] = [
     settleMs: 500,
   },
 
+  // ── AddToPlannerSlideout — script moved into the insights column ─────────
+  // The real component behind SlideoutPanel (a framer-motion spring
+  // transition on open), so each case needs a settle beat before capture.
+  {
+    slug: "add-to-planner-slideout-stored-script",
+    path: "/review/harness/add-to-planner-slideout?case=stored-script",
+    settleMs: 500,
+  },
+  {
+    slug: "add-to-planner-slideout-no-script",
+    path: "/review/harness/add-to-planner-slideout?case=no-script",
+    settleMs: 500,
+  },
+  {
+    slug: "add-to-planner-slideout-long-script",
+    path: "/review/harness/add-to-planner-slideout?case=long-script",
+    settleMs: 500,
+  },
+  // SCROLLED variants: the panel's content lives in its own internal
+  // `overflow-y-auto` div inside a `position: fixed` panel, so the outer
+  // document never grows and a plain `fullPage` screenshot only ever shows
+  // what's visible at scroll-top 0 — never enough, at any viewport, to see
+  // POST DETAILS transition into SCRIPT (the entire point of this harness).
+  // These scroll the real SCRIPT section into view (centered, so some of
+  // POST DETAILS stays visible above it) before capturing.
+  {
+    slug: "add-to-planner-slideout-stored-script-scrolled",
+    path: "/review/harness/add-to-planner-slideout?case=stored-script",
+    settleMs: 500,
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "add-to-planner-slideout-no-script-scrolled",
+    path: "/review/harness/add-to-planner-slideout?case=no-script",
+    settleMs: 500,
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "add-to-planner-slideout-long-script-scrolled",
+    path: "/review/harness/add-to-planner-slideout?case=long-script",
+    settleMs: 500,
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelector('[data-testid="video-transcript-section"]')
+          ?.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(150);
+    },
+  },
   // ── Ask console contextual suggestion chips (feat/ask-contextual-suggestions) ──
   // AskPanel fetches GET /api/campaigns + GET /api/inspiration/niches on
   // mount (client-side stub, see AskPanelHarness.tsx) — `networkidle` can't
