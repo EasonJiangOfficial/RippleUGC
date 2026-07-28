@@ -147,11 +147,17 @@ export function AddToPlannerSlideout({
       open={open}
       onClose={onClose}
       title="Add to Auto Poster"
-      // Widened from max-w-3xl alongside VideoPreviewSlideout: the SCRIPT now
-      // spans the full panel below both columns instead of being wedged into
-      // the 280px control column. The owner's words: "hella cramped, maybe
-      // make it span the entire thing". `width` only caps `w-full`, so mobile
-      // is unchanged.
+      // Widened from max-w-3xl alongside VideoPreviewSlideout, originally so
+      // the SCRIPT could span the full panel below both columns instead of
+      // being wedged into the 280px control column — the owner's words:
+      // "hella cramped, maybe make it span the entire thing". The script has
+      // since moved again (see the module doc): it now lives INSIDE the
+      // insights column rather than spanning both, but this width is still
+      // load-bearing for it — the insights column is what gives the script
+      // its line length now, so narrowing `max-w-5xl` back down would
+      // reintroduce the original "hella cramped" complaint one level down.
+      // Do not narrow it without a visual re-check. `width` only caps
+      // `w-full`, so mobile is unchanged.
       width="max-w-5xl"
     >
       {renderedItem && (
