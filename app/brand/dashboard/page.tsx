@@ -43,6 +43,7 @@ import type {
   DashboardWindow,
   TopVideosPage,
   TopCreatorsPage,
+  DashboardCampaignOption,
 } from "@/lib/community/dashboard-types";
 import {
   DEFAULT_OVERVIEW_PERIOD,
@@ -214,7 +215,34 @@ export default function BrandDashboardPage() {
   // more" pagination off the focused `/api/brand/top-videos` endpoint (NOT a full
   // dashboard refetch). Brand-scoped server-side; throws on a non-2xx so the
   // ContentSection control surfaces a retry.
-  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+  const [campaignOptions, setCampaignOptions] = useState<
+    DashboardCampaignOption[]
+  >([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/brand/campaigns");
+        if (!res.ok) return;
+        const rows = (await res.json()) as { id: string; name: string }[];
+        if (cancelled || !Array.isArray(rows)) return;
+        setCampaignOptions(
+          rows
+            .filter((r) => r?.id && r?.name)
+            .map((r) => ({ id: r.id, name: r.name }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        );
+      } catch {
+        // Filter stays hidden if the list fails — cards still work unfiltered.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+    const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
     const params = new URLSearchParams({
       range: args.range,
       offset: String(args.offset),
@@ -224,6 +252,7 @@ export default function BrandDashboardPage() {
       if (args.start) params.set("start", args.start);
       if (args.end) params.set("end", args.end);
     }
+    if (args.campaignId) params.set("campaignId", args.campaignId);
     const res = await fetch(`/api/brand/top-videos?${params.toString()}`);
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: "Request failed" }));
@@ -406,6 +435,7 @@ export default function BrandDashboardPage() {
           thumbnailHealUrl={(postId) =>
             `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`
           }
+          campaignOptions={campaignOptions}
         />
         <BrandTopCreators
           key={`topcreators-${refreshNonce}`}
@@ -425,6 +455,7 @@ export default function BrandDashboardPage() {
         thumbnailHealUrl={(postId) =>
           `/api/brand/posts/${encodeURIComponent(postId)}/thumbnail`
         }
+        campaignOptions={campaignOptions}
       />
     </div>
   );

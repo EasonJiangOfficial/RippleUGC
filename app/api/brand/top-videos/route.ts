@@ -19,6 +19,8 @@
  *                representative postedAt desc; the best-views representative
  *                still wins each UnifiedVideo group under either sort. Unknown
  *                values fall back to "views" (same resilience as `range`).
+ *   - `campaignId` : optional — narrow to accounts currently attached to this
+ *                campaign (ANDed onto the brand scope; foreign ids → empty).
  *
  * Brand scope (#244 leak guard): identical to the dashboard route — every post is
  * sourced ONLY from accounts on THIS brand's campaigns
@@ -40,6 +42,10 @@ import {
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 
 /** Range preset; unknown values fall back to the all-time default. */
 const rangeSchema = z
@@ -74,6 +80,7 @@ export async function GET(req: NextRequest) {
   const sort = sortSchema.parse(params.get("sort") ?? "views");
   const start = params.get("start");
   const end = params.get("end");
+  const campaignId = readCampaignIdParam(params);
 
   // Custom range MUST carry a well-formed, non-inverted window. Without this
   // guard a missing/non-ISO/NaN bound silently degrades to a one-sided or no-op
@@ -137,6 +144,7 @@ export async function GET(req: NextRequest) {
     { range, start, end, offset, limit, sort },
     // BRAND scope: pin every post to THIS brand's campaign accounts (#244).
     brand.brandId,
+    withOptionalCampaignId(undefined, campaignId),
   );
 
   return NextResponse.json(page);

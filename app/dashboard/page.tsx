@@ -97,7 +97,11 @@ import type {
 } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
-import type { TopVideo, TopVideosPage } from "@/lib/community/dashboard-types";
+import type {
+  TopVideo,
+  TopVideosPage,
+  DashboardCampaignOption,
+} from "@/lib/community/dashboard-types";
 // Direct module import (NOT the @/lib/community barrel) — this hook is
 // client-safe by construction and the barrel would drag Prisma/ioredis into
 // the browser bundle. Same import the Sidebar uses.
@@ -484,6 +488,7 @@ export default function DashboardPage() {
       if (args.start) params.set("start", args.start);
       if (args.end) params.set("end", args.end);
     }
+    if (args.campaignId) params.set("campaignId", args.campaignId);
     const res = await fetch(`/api/dashboard/top-videos?${params.toString()}`);
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: "Request failed" }));
@@ -495,11 +500,12 @@ export default function DashboardPage() {
   // Latest-Posts page fetcher — the shared LatestPostsSection pointed at the
   // creator endpoint (the component's default fetcher is brand-scoped).
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const params = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) params.set("campaignId", campaignId);
       const res = await fetch(
         `/api/dashboard/latest-posts?${params.toString()}`,
       );
@@ -532,7 +538,15 @@ export default function DashboardPage() {
 
   // Monotonic guard: a slow older payload refetch (rapid range flipping) must
   // not overwrite a newer one — same request-id discipline the shared cards use.
-  const payloadReqRef = useRef(0);
+  const campaignOptions = useMemo<DashboardCampaignOption[]>(() => {
+    const rows = (data?.campaigns ?? []) as { id?: string; name?: string }[];
+    return rows
+      .filter((r): r is { id: string; name: string } => Boolean(r?.id && r?.name))
+      .map((r) => ({ id: r.id, name: r.name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [data?.campaigns]);
+
+    const payloadReqRef = useRef(0);
 
   /** Refetch the main /api/dashboard payload for the ACTIVE window. */
   const refetchPayload = useCallback(async () => {
@@ -1055,6 +1069,7 @@ export default function DashboardPage() {
             thumbnailHealUrl={(postId) =>
               `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
             }
+            campaignOptions={campaignOptions}
           />
 
           {/* Latest Posts — the creator's newest posts (postedAt desc), NOT
@@ -1068,6 +1083,7 @@ export default function DashboardPage() {
             thumbnailHealUrl={(postId) =>
               `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
             }
+            campaignOptions={campaignOptions}
           />
         </div>
       </motion.div>

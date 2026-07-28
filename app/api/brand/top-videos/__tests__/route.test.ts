@@ -330,3 +330,21 @@ describe("GET /api/brand/top-videos · pagination param", () => {
     expect(body.nextOffset).toBe(5);
   });
 });
+
+describe("GET /api/brand/top-videos · campaignId filter", () => {
+  it("narrows connectedAccount by campaignId when provided", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { creatorId: "c1" },
+    ]);
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: "c1", name: "Casey", email: "c@example.com" },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+
+    const res = await GET(req("?campaignId=camp-xyz"));
+    expect(res.status).toBe(200);
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.campaign).toEqual({ brandId: BRAND });
+    expect(where.connectedAccount.campaignId).toBe("camp-xyz");
+  });
+});

@@ -121,7 +121,14 @@ export async function GET(
     // reveal its existence here).
     prisma.connectedAccount.findMany({
       where: visibleAccountWhere,
-      select: { id: true, platform: true, username: true, platformUserId: true },
+      select: {
+        id: true,
+        platform: true,
+        username: true,
+        platformUserId: true,
+        campaignId: true,
+        campaign: { select: { id: true, name: true } },
+      },
     }),
     // EVERY synced PlatformPost visible under the member rule, minus
     // marked-irrelevant posts. ALL-TIME, not 90-day-windowed.
@@ -306,6 +313,16 @@ export async function GET(
   // handle) — the stored username 404s for YT/TikTok on its own.
   const accountProfileUrls = await buildProfileUrlMap(connectedAccounts);
 
+  // Distinct campaigns this creator's visible accounts are attached to —
+  // feeds the Top Videos / Latest Posts campaign filter on the detail page.
+  const campaignOptions = Array.from(
+    new Map(
+      connectedAccounts
+        .filter((a) => a.campaign)
+        .map((a) => [a.campaign!.id, { id: a.campaign!.id, name: a.campaign!.name }]),
+    ).values(),
+  ).sort((a, b) => a.name.localeCompare(b.name));
+
   return NextResponse.json({
     creator: {
       id: membership.creator.id,
@@ -344,6 +361,7 @@ export async function GET(
     earningsPerMonth,
     postFrequency,
     topVideos,
+    campaignOptions,
   });
 }
 

@@ -15,6 +15,7 @@
  *   - `offset` : 0-based cursor into the ranked, de-duped list (default 0)
  *   - `limit`  : page size, clamped to [1, TOP_VIDEOS_MAX_LIMIT] (default 12)
  *   - `sort`   : "views" | "recent" (default "views")
+ *   - `campaignId` : optional — narrow to accounts on this campaign
  *
  * Community scope: every member account counts across ALL their campaigns (NO
  * `campaign.brandId` pin). De-duped per UnifiedVideo. Money-free by type.
@@ -36,6 +37,10 @@ import {
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
+import {
+  readCampaignIdParam,
+  withOptionalCampaignId,
+} from "@/lib/community/dashboard/campaign-filter";
 
 /** Range preset; unknown values fall back to the all-time default. */
 const rangeSchema = z
@@ -57,6 +62,7 @@ export async function GET(req: NextRequest) {
   const sort = sortSchema.parse(params.get("sort") ?? "views");
   const start = params.get("start");
   const end = params.get("end");
+  const campaignId = readCampaignIdParam(params);
 
   // Custom range MUST carry a well-formed, non-inverted window (same guard as
   // the brand route): reject with 400 BEFORE aggregating. A same-day pick
@@ -111,14 +117,20 @@ export async function GET(req: NextRequest) {
   }));
 
   // COMMUNITY scope: no scopeBrandId — all the members' posts count.
-  const page = await aggregateTopVideos(memberIds, members, {
-    range,
-    start,
-    end,
-    offset,
-    limit,
-    sort,
-  });
+  const page = await aggregateTopVideos(
+    memberIds,
+    members,
+    {
+      range,
+      start,
+      end,
+      offset,
+      limit,
+      sort,
+    },
+    undefined,
+    withOptionalCampaignId(undefined, campaignId),
+  );
 
   return NextResponse.json(page);
 }

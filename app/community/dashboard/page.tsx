@@ -54,6 +54,7 @@ import type {
   ContentData,
   DashboardWindow,
   TopVideosPage,
+  DashboardCampaignOption,
 } from "@/lib/community/dashboard-types";
 import {
   DEFAULT_OVERVIEW_PERIOD,
@@ -235,7 +236,29 @@ export default function CommunityDashboardPage() {
   // more" pagination off the focused `/api/community/top-videos` endpoint (NOT
   // a full dashboard refetch). Community-scoped server-side; throws on a
   // non-2xx so the Top-Videos control surfaces a retry.
-  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+  const [campaignOptions, setCampaignOptions] = useState<
+    DashboardCampaignOption[]
+  >([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/community/campaign-options");
+        if (!res.ok) return;
+        const rows = (await res.json()) as DashboardCampaignOption[];
+        if (cancelled || !Array.isArray(rows)) return;
+        setCampaignOptions(rows);
+      } catch {
+        // Filter stays hidden if the list fails.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+    const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
     const params = new URLSearchParams({
       range: args.range,
       offset: String(args.offset),
@@ -245,6 +268,7 @@ export default function CommunityDashboardPage() {
       if (args.start) params.set("start", args.start);
       if (args.end) params.set("end", args.end);
     }
+    if (args.campaignId) params.set("campaignId", args.campaignId);
     const res = await fetch(`/api/community/top-videos?${params.toString()}`);
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: "Request failed" }));
@@ -256,11 +280,12 @@ export default function CommunityDashboardPage() {
   // Latest-Posts page fetcher — the shared LatestPostsSection pointed at the
   // community endpoint (the component's default fetcher is brand-scoped).
   const fetchLatestPosts = useCallback<FetchLatestPosts>(
-    async ({ offset, limit }) => {
+    async ({ offset, limit, campaignId }) => {
       const params = new URLSearchParams({
         offset: String(offset),
         limit: String(limit),
       });
+      if (campaignId) params.set("campaignId", campaignId);
       const res = await fetch(
         `/api/community/latest-posts?${params.toString()}`,
       );
@@ -429,6 +454,7 @@ export default function CommunityDashboardPage() {
           thumbnailHealUrl={(postId) =>
             `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
           }
+          campaignOptions={campaignOptions}
         />
 
         {/* Latest Posts — the members' newest posts (postedAt desc), NOT
@@ -442,6 +468,7 @@ export default function CommunityDashboardPage() {
           thumbnailHealUrl={(postId) =>
             `/api/thumbnail?id=${encodeURIComponent(postId)}&type=PLATFORM_POST`
           }
+          campaignOptions={campaignOptions}
         />
       </div>
     </div>
