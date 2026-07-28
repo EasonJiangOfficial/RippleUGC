@@ -6,7 +6,10 @@ import { establishTrustedDeviceForUser } from "@/lib/auth/establish-device";
 import crypto from "crypto";
 
 const verifySchema = z.object({
-  email: z.string().email(),
+  // Trim + lowercase BEFORE `.email()` — same canonicalization as register,
+  // forgot-password and reset-password, so a mixed-case address still finds
+  // its (lowercased) row instead of falling into "No pending verification".
+  email: z.string().trim().toLowerCase().email(),
   code: z.string().length(6),
 });
 

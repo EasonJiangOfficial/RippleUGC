@@ -121,4 +121,18 @@ describe("POST /api/auth/reset-password", () => {
     expect(res.status).toBe(400);
     expect(mockEstablish).not.toHaveBeenCalled();
   });
+
+  it("canonicalizes a mixed-case/padded email before the lookup (#17)", async () => {
+    const res = await POST(req({ ...GOOD, email: "  User@Example.COM " }));
+    expect(res.status).toBe(200);
+
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
+      where: { email: "user@example.com" },
+    });
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ email: "user@example.com" }),
+      }),
+    );
+  });
 });
