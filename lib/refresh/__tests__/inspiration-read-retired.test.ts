@@ -65,6 +65,7 @@ describe("listCampaignInspirationSourcesFromTargets — retiredAt hygiene (PR-A 
             id: "pc-1",
             platform: "INSTAGRAM",
             username: "creator1",
+            popularNicheId: null,
             lastScrapedAt: now,
             scrapeError: null,
             videos: [

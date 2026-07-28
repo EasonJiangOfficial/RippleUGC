@@ -35,9 +35,11 @@ vi.mock("@/lib/refresh/targets", () => ({
 }));
 
 const stampInspirationCreatorNicheFromCampaign = vi.hoisted(() => vi.fn());
+const resolveCampaignNicheId = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/campaign/niche-stamp", () => ({
   stampInspirationCreatorNicheFromCampaign: (...a: unknown[]) =>
     stampInspirationCreatorNicheFromCampaign(...a),
+  resolveCampaignNicheId: (...a: unknown[]) => resolveCampaignNicheId(...a),
 }));
 
 const getCampaignInspirationSourceByLinkId = vi.hoisted(() => vi.fn());
