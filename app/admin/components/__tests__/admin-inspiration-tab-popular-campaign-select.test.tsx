@@ -45,6 +45,13 @@ const CAMPAIGNS = {
       isJoinable: true,
       niche: { id: "niche-food", name: "Food" },
     },
+    // Closed brand master — still assignable for inspiration (owner 2026-07-28).
+    {
+      id: "camp-axle",
+      name: "Axle Platform",
+      isJoinable: false,
+      niche: { id: "niche-cars", name: "Cars" },
+    },
   ],
 };
 
@@ -418,6 +425,57 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
  *     (the per-row path could never assign to it either)
  *   - already has a popularCampaignId → not a candidate at all
  */
+describe("AdminInspirationTab — closed brand campaigns are assignable", () => {
+  it("lists a non-joinable brand master with a niche in the campaign select", async () => {
+    creatorsPayload = [
+      baseCreator({
+        popularNicheId: null,
+        popularCampaignId: null,
+        derivedCampaignId: "camp-axle",
+        derivedCampaignName: "Axle Platform",
+        derivedCampaignKind: "CAMPAIGN",
+        derivedNicheId: "niche-cars",
+      }),
+    ];
+    fetchMock.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/admin/niches") {
+          return jsonResponse({
+            niches: [
+              { id: "niche-fitness", name: "Fitness" },
+              { id: "niche-food", name: "Food" },
+              { id: "niche-cars", name: "Cars" },
+            ],
+          });
+        }
+        if (url.startsWith("/api/admin/inspiration/popular-review")) {
+          return jsonResponse({ count: 0, truncated: false, candidates: [] });
+        }
+        if (url === "/api/admin/campaigns") {
+          return jsonResponse(CAMPAIGNS);
+        }
+        if (url.startsWith("/api/admin/inspiration/popular")) {
+          return jsonResponse({ creators: creatorsPayload });
+        }
+        throw new Error(`unexpected fetch: ${url} ${init?.method}`);
+      },
+    );
+    renderTab();
+    fireEvent.click(screen.getByRole("button", { name: /Popular Creators/i }));
+    await waitFor(() => {
+      expect(screen.getByText("@testcreator")).toBeInTheDocument();
+    });
+
+    const campaignSelect = within(
+      screen.getByText("@testcreator").closest(".surface-card") as HTMLElement,
+    ).getAllByRole("combobox")[0] as HTMLSelectElement;
+    const optionValues = Array.from(campaignSelect.options).map((o) => o.value);
+    expect(optionValues).toContain("camp-axle");
+    expect(campaignSelect.value).toBe("camp-axle");
+  });
+});
+
 describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
   function creatorRow(username: string): HTMLElement {
     const row = screen.getByText(`@${username}`).closest(".surface-card");

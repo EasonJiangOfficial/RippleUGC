@@ -169,6 +169,8 @@ type SubView = "niches" | "popular" | "review" | "formats" | "all-creators";
 
 /** The subset of the loaded `campaigns` list the campaign <select> needs. */
 type JoinableCampaign = { id: string; name: string; nicheName: string | null };
+// Name is historical — these are assignable brand masters (niche required),
+// not necessarily isJoinable/open.
 
 /**
  * What the campaign <select> should show for one row — persisted wins
@@ -551,8 +553,11 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
-  // Open campaigns (masters with a niche) for the "assign to campaign"
-  // shortcut. Loaded once; an empty list simply hides the dropdown.
+  // Brand master campaigns with a niche for the "assign to campaign"
+  // shortcut. Inspiration assignment is NOT limited to open/joinable
+  // campaigns (owner 2026-07-28) — any brand master with a niche qualifies.
+  // Communities are already filtered out by GET /api/admin/campaigns.
+  // Loaded once; an empty list simply hides the dropdown.
   const [campaigns, setCampaigns] = useState<
     { id: string; name: string; nicheName: string | null }[]
   >([]);
@@ -589,9 +594,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     load("");
   }, [load]);
 
-  // Load open campaigns once for the assign-to-campaign shortcut. Only OPEN
-  // masters that HAVE a niche qualify — the shortcut derives the niche from the
-  // campaign, so a niche-less one can't be used.
+  // Load brand masters once for the assign-to-campaign shortcut. Niche is
+  // still required (setCreatorPopular derives visibility from it); isJoinable
+  // is NOT — inspiration can target closed brand campaigns too.
   useEffect(() => {
     void (async () => {
       try {
@@ -607,7 +612,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         };
         setCampaigns(
           (data.masters ?? [])
-            .filter((m) => m.isJoinable && m.niche)
+            .filter((m) => m.niche)
             .map((m) => ({
               id: m.id,
               name: m.name,
@@ -889,7 +894,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         ? `${bulkAssignSkipped.notPromoted} not promoted`
         : null,
       bulkAssignSkipped.campaignNotJoinable > 0
-        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't currently open`
+        ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't assignable here`
         : null,
     ].filter((s): s is string => s !== null);
     const skipSummary =
