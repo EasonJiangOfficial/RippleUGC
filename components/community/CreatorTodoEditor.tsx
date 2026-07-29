@@ -40,7 +40,14 @@ function StatusIcon({ status, completed }: { status: Status; completed: boolean 
 const inputCls =
   "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
 
-export function CreatorTodoEditor({ memberId }: { memberId: string }) {
+export function CreatorTodoEditor({
+  memberId,
+  /** When true (tab pane): skip GlassCard shell + title header. */
+  embedded = false,
+}: {
+  memberId: string;
+  embedded?: boolean;
+}) {
   const [todos, setTodos] = useState<Todo[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -112,17 +119,26 @@ export function CreatorTodoEditor({ memberId }: { memberId: string }) {
     }
   }
 
-  return (
-    <GlassCard>
-      <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
-        <ListChecks className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Personal to-dos</h2>
-        {todos && todos.length > 0 && (
-          <span className="ml-auto text-xs text-themed-muted tabular-nums">
+  const body = (
+    <>
+      {!embedded && (
+        <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+          <ListChecks className="h-5 w-5 text-[var(--color-primary)]" />
+          <h2 className="text-base font-semibold text-themed">Personal to-dos</h2>
+          {todos && todos.length > 0 && (
+            <span className="ml-auto text-xs text-themed-muted tabular-nums">
+              {todos.filter((t) => t.completedAt).length}/{todos.length} done
+            </span>
+          )}
+        </div>
+      )}
+      {embedded && todos && todos.length > 0 && (
+        <div className="mb-4 flex justify-end">
+          <span className="text-xs text-themed-muted tabular-nums">
             {todos.filter((t) => t.completedAt).length}/{todos.length} done
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {todos && todos.length > 0 ? (
         <ul className="mb-5 space-y-2">
@@ -232,8 +248,10 @@ export function CreatorTodoEditor({ memberId }: { memberId: string }) {
           <Plus className="h-4 w-4" /> Add to-do
         </button>
       </div>
-    </GlassCard>
+    </>
   );
+
+  return embedded ? <div>{body}</div> : <GlassCard>{body}</GlassCard>;
 }
 
 function TodoEditRow({

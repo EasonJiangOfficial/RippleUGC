@@ -37,10 +37,13 @@ export function CreatorWeeklyGoalEditor({
   memberId,
   apiPrefix,
   orgLabel = "team",
+  /** When true (tab pane): skip GlassCard shell + title header. */
+  embedded = false,
 }: {
   memberId: string;
   apiPrefix: "/api/community/creators" | "/api/brand/creators";
   orgLabel?: string;
+  embedded?: boolean;
 }) {
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,17 +110,26 @@ export function CreatorWeeklyGoalEditor({
     }
   }
 
-  return (
-    <GlassCard>
-      <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
-        <Target className="h-5 w-5 text-[var(--color-primary)]" />
-        <h2 className="text-base font-semibold text-themed">Weekly goals</h2>
-        {goals && goals.length > 0 && (
-          <span className="ml-auto text-xs text-themed-muted tabular-nums">
+  const body = (
+    <>
+      {!embedded && (
+        <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+          <Target className="h-5 w-5 text-[var(--color-primary)]" />
+          <h2 className="text-base font-semibold text-themed">Weekly goals</h2>
+          {goals && goals.length > 0 && (
+            <span className="ml-auto text-xs text-themed-muted tabular-nums">
+              {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
+            </span>
+          )}
+        </div>
+      )}
+      {embedded && goals && goals.length > 0 && (
+        <div className="mb-4 flex justify-end">
+          <span className="text-xs text-themed-muted tabular-nums">
             {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {goals && goals.length > 0 ? (
         <ul className="mb-5 space-y-2">
@@ -181,8 +193,10 @@ export function CreatorWeeklyGoalEditor({
           <Plus className="h-4 w-4" /> Add weekly goal
         </button>
       </div>
-    </GlassCard>
+    </>
   );
+
+  return embedded ? <div>{body}</div> : <GlassCard>{body}</GlassCard>;
 }
 
 function GoalEditRow({
