@@ -2869,14 +2869,41 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // Placed AFTER every write path has committed and read the row fresh, so a
   // retarget/release transaction that rolled back cannot leave us minting for a
   // video the row no longer has.
-  if (videoId !== undefined) {
-    await syncReviewLinkForPostSafe(id);
-  }
-
   // Strip the raw link columns from the PATCH response for the same reason the
   // GET does: the client gets the derived `reviewLink` URL, never the bearer
-  // token itself. Before auto-minting this was theoretical (no row had a
-  // token); now a row that just gained a video has one.
+  // token itself. On a video attach, re-read AFTER mint — `updated` was
+  // snapshotted before syncReviewLinkForPostSafe wrote the token, so deriving
+  // from it would omit the URL the blank-draft early-attach UI needs under
+  // the upload. Non-attach PATCHes keep the prior shape (no derived field).
+  if (videoId !== undefined) {
+    await syncReviewLinkForPostSafe(id);
+    const linkRow = await prisma.scheduledPost.findUnique({
+      where: { id },
+      select: {
+        videoId: true,
+        autoFeedbackOverride: true,
+        reviewPublicId: true,
+        reviewLinkExpiresAt: true,
+        reviewLinkRevokedAt: true,
+        user: { select: { reviewLinksDisabled: true } },
+      },
+    });
+    return NextResponse.json({
+      ...updated,
+      ...REVIEW_LINK_RAW_COLUMNS,
+      reviewLink: linkRow
+        ? buildReviewLinkSurface({
+            videoId: linkRow.videoId,
+            autoFeedbackOverride: linkRow.autoFeedbackOverride,
+            ownerLinksDisabled: linkRow.user?.reviewLinksDisabled ?? false,
+            reviewPublicId: linkRow.reviewPublicId,
+            reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
+            reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,
+          })
+        : null,
+    });
+  }
+
   return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
 }
 
