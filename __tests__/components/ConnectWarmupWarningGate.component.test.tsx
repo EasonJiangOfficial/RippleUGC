@@ -168,7 +168,9 @@ describe("connect warmup warning gate", () => {
 
     await user.click(screen.getByRole("button", { name: "Connect Instagram" }));
     const igDialog = screen.getByRole("dialog");
-    expect(within(igDialog).getByText(/Creator or Business/i)).toBeInTheDocument();
+    expect(
+      within(igDialog).getByText(/Instagram will tell you to/i),
+    ).toBeInTheDocument();
     expect(within(igDialog).getByText(/3 dots/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -179,7 +181,9 @@ describe("connect warmup warning gate", () => {
 
     await user.click(screen.getByRole("button", { name: "Connect TikTok" }));
     const ttDialog = screen.getByRole("dialog");
-    expect(within(ttDialog).queryByText(/Creator or Business/i)).not.toBeInTheDocument();
+    expect(
+      within(ttDialog).queryByText(/Instagram will tell you to/i),
+    ).not.toBeInTheDocument();
     expect(within(ttDialog).queryByText(/3 dots/i)).not.toBeInTheDocument();
   });
 });
