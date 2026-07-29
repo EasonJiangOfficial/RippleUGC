@@ -4145,6 +4145,60 @@ model CampaignDocument {
   @@index([uploadedBy])
 }
 
+// ─── Org Resources (brand + community leader libraries) ─────────────────────
+// Org-scoped folder tree + files/links. Keyed by brandId = org User.id (same
+// convention as Course). Shared by BRAND and COMMUNITY leaders via
+// requireOrgLeader(). Storage paths live in S3 under org-resources/{orgId}/…
+
+enum OrgResourceKind {
+  IMAGE
+  PDF
+  VIDEO
+  LINK
+}
+
+model OrgResourceFolder {
+  id        String   @id @default(cuid())
+  /// Org owner User.id (role=BRAND — brand or community).
+  brandId   String
+  parentId  String?
+  name      String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  parent    OrgResourceFolder?  @relation("OrgResourceFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  OrgResourceFolder[] @relation("OrgResourceFolderTree")
+  resources OrgResource[]
+
+  @@index([brandId])
+  @@index([brandId, parentId])
+}
+
+model OrgResource {
+  id          String          @id @default(cuid())
+  brandId     String
+  folderId    String?
+  kind        OrgResourceKind
+  title       String
+  /// External URL for LINK resources.
+  url         String?
+  /// S3 object key for IMAGE/PDF/VIDEO.
+  storagePath String?
+  mimeType    String?
+  sizeBytes   BigInt?
+  filename    String?
+  sortOrder   Int             @default(0)
+  createdById String
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  folder OrgResourceFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([brandId])
+  @@index([brandId, folderId])
+}
+
 // ─── Post Comments (brand pre-publish review feedback) ──────────────────────
 
 model PostComment {
