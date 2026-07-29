@@ -43,7 +43,10 @@ import type {
   LatestPostsPage,
   TopVideosPage,
 } from "@/lib/community/dashboard-types";
-import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
+import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
+import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
+import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
+import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
@@ -394,7 +397,17 @@ export default function CommunityCreatorDetailPage({
       </div>
 
       {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. */}
-      <CreatorMemberOpsCard memberId={creatorId} />
+      {/* Roadmap progress — renders only when this community has a published
+          roadmap and this member has steps (the component self-hides otherwise). */}
+      <MemberRoadmapProgressCard memberId={creatorId} />
+
+      {/* Personal to-dos the leader assigns to THIS member (always shown). */}
+      <CreatorTodoEditor memberId={creatorId} />
+
+      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/community/creators" orgLabel="community" />
+
+      {/* Leader-entered personal info (phone, weekly meeting, portfolio link). */}
+      <CreatorInfoCard memberId={creatorId} />
 
       {/* Daily progress log — the member's own dated check-ins, plus any
           leader notes added alongside them. */}
