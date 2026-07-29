@@ -478,10 +478,10 @@ export async function listCreatorsForAdmin(search?: string) {
     }
   }
 
-  // Auto-assign brand campaigns (owner 2026-07-28): when a popular creator
-  // has no popularCampaignId yet but derive found a non-community brand
-  // campaign with a niche, persist it — open/joinable does NOT matter for
-  // inspiration. Fill-if-null on niche. Communities never auto-assign.
+  // Auto-assign ONLY when the handle's ConnectedAccount is attached to an
+  // open brand campaign (fromOpenMembership). Never from refresh links or
+  // sibling-handle joins (owner 2026-07-29). Also corrects mismatches where
+  // popularCampaignId was previously set from the wrong open campaign.
   const assignedById = await persistDerivedBrandCampaignAssignments(
     creators.map((c) => ({
       id: c.id,
@@ -673,10 +673,12 @@ export async function setCreatorPopularOverride(
  */
 
 /**
- * Persist `popularCampaignId` for popular creators whose derived campaign is
- * a brand (non-community) master with a resolvable niche. Inspiration does
- * not require `isJoinable` — closed brand campaigns are fair game. Idempotent
- * fill-if-null — never overwrites an existing assignment or a manual niche.
+ * Persist `popularCampaignId` when THIS handle's ConnectedAccount is attached
+ * to an open joinable non-community master (`fromOpenMembership`). Never from
+ * refresh links or sibling-handle joins (owner 2026-07-29).
+ *
+ * Also corrects mismatches: if popularCampaignId points at a different
+ * campaign than the account attachment, overwrite to the attached master.
  */
 async function persistDerivedBrandCampaignAssignments(
   rows: readonly {
@@ -701,9 +703,10 @@ async function persistDerivedBrandCampaignAssignments(
   const pending = rows.filter(
     (r) =>
       r.isPopular &&
-      !r.popularCampaignId &&
-      r.derived?.campaignId &&
-      !communityCampaignIds.has(r.derived.campaignId),
+      r.derived?.fromOpenMembership === true &&
+      r.derived.campaignId &&
+      !communityCampaignIds.has(r.derived.campaignId) &&
+      r.popularCampaignId !== r.derived.campaignId,
   );
   if (pending.length === 0) return applied;
 

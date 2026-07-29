@@ -1299,7 +1299,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       title={
                         c.derivedCampaignKind === "COMMUNITY"
                           ? `Already tracked by the community programme "${c.derivedCampaignName}". A community is not a campaign — this does NOT assign the creator to anything. Use the campaign dropdown for that.`
-                          : `Already tracked by the campaign "${c.derivedCampaignName}". Informational only — it does NOT assign the creator. Use the campaign dropdown for that.`
+                          : `This handle's connected account is attached to open campaign "${c.derivedCampaignName}". Auto-assign uses only that attachment — not other campaigns the same Ripple user joined.`
                       }
                     >
                       {c.derivedCampaignKind === "COMMUNITY"

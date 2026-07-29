@@ -1,6 +1,6 @@
 /**
- * deriveInspirationCampaignsForCreators — prefer open (joinable) memberships
- * on the ConnectedAccount owner over community CampaignRefreshLinks.
+ * deriveInspirationCampaignsForCreators — only the ConnectedAccount.campaignId
+ * open master counts as fromOpenMembership; brand refresh links never do.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -34,82 +34,96 @@ beforeEach(() => {
   h.campaignRefreshLinkFindMany.mockResolvedValue([]);
 });
 
-describe("deriveInspirationCampaignsForCreators — open membership preference", () => {
-  it("prefers an open joinable master on the ConnectedAccount owner over a community refresh link", async () => {
+describe("deriveInspirationCampaignsForCreators — account attachment", () => {
+  it("uses ConnectedAccount.campaignId's open master, not sibling-handle joins", async () => {
     h.publicCreatorFindMany.mockResolvedValue([
       {
-        id: "pc-1",
-        platform: "INSTAGRAM",
-        username: "aahir_hacks",
-        popularNicheId: "niche-ai",
+        id: "pc-maria",
+        platform: "TIKTOK",
+        username: "maria",
+        popularNicheId: null,
       },
     ]);
+    // Account is attached to Nook — even if the same user also joined Composio
+    // on another handle, we only look at campaignId.
     h.connectedAccountFindMany.mockResolvedValue([
       {
-        userId: "user-1",
-        platform: "INSTAGRAM",
-        username: "aahir_hacks",
+        platform: "TIKTOK",
+        username: "maria",
+        campaignId: "replica-nook",
       },
     ]);
-
-    // First campaign.findMany: user replicas; second: open masters.
+    // First campaign.findMany: the account's campaign row; second: open masters.
     h.campaignFindMany
       .mockResolvedValueOnce([
         {
-          userId: "user-1",
-          createdAt: new Date("2026-07-20T00:00:00Z"),
+          id: "replica-nook",
+          name: "Nook",
           isMaster: false,
-          masterCampaignId: "master-lovable",
-          id: "replica-lovable",
-          name: "Lovable",
+          masterCampaignId: "master-nook",
           nicheId: null,
           isJoinable: false,
           brand: null,
         },
-        {
-          userId: "user-1",
-          createdAt: new Date("2026-07-01T00:00:00Z"),
-          isMaster: false,
-          masterCampaignId: null,
-          id: "replica-ugm",
-          name: "User Generated Motion UGC Program",
-          nicheId: null,
-          isJoinable: false,
-          brand: { orgType: "COMMUNITY" },
-        },
       ])
       .mockResolvedValueOnce([
-        {
-          id: "master-lovable",
-          name: "Lovable",
-          nicheId: "niche-ai",
-        },
+        { id: "master-nook", name: "Nook", nicheId: "niche-ai" },
       ]);
 
-    // Must NOT fall through to refresh links when open membership exists.
+    // Refresh link to Composio must NOT win over account attachment.
     h.campaignRefreshLinkFindMany.mockResolvedValue([
       {
-        target: { publicCreatorId: "pc-1" },
+        target: { publicCreatorId: "pc-maria" },
         campaign: {
-          id: "ugm-replica",
-          name: "User Generated Motion UGC Program",
+          id: "composio",
+          name: "Composio",
           masterCampaignId: null,
-          isMaster: false,
+          isMaster: true,
+          brand: null,
         },
       },
     ]);
 
-    const result = await deriveInspirationCampaignsForCreators(["pc-1"]);
+    const result = await deriveInspirationCampaignsForCreators(["pc-maria"]);
 
-    expect(result.get("pc-1")).toEqual({
-      campaignId: "master-lovable",
-      campaignName: "Lovable",
+    expect(result.get("pc-maria")).toEqual({
+      campaignId: "master-nook",
+      campaignName: "Nook",
       fromOpenMembership: true,
     });
+    // Open attachment resolved — no need for refresh-link fallback.
     expect(h.campaignRefreshLinkFindMany).not.toHaveBeenCalled();
   });
 
-  it("falls back to the newest refresh link when the owner has no open membership", async () => {
+  it("does NOT treat a brand CampaignRefreshLink as membership", async () => {
+    h.publicCreatorFindMany.mockResolvedValue([
+      {
+        id: "pc-media",
+        platform: "INSTAGRAM",
+        username: "mediamaxxr",
+        popularNicheId: null,
+      },
+    ]);
+    h.connectedAccountFindMany.mockResolvedValue([]);
+    h.campaignRefreshLinkFindMany.mockResolvedValue([
+      {
+        target: { publicCreatorId: "pc-media" },
+        campaign: {
+          id: "ripple",
+          name: "Ripple",
+          masterCampaignId: null,
+          isMaster: true,
+          brand: null,
+        },
+      },
+    ]);
+
+    const result = await deriveInspirationCampaignsForCreators(["pc-media"]);
+
+    expect(result.has("pc-media")).toBe(false);
+  });
+
+  it("still surfaces COMMUNITY refresh links as display-only (fromOpenMembership false)", async () => {
     h.publicCreatorFindMany.mockResolvedValue([
       {
         id: "pc-2",
@@ -123,72 +137,56 @@ describe("deriveInspirationCampaignsForCreators — open membership preference",
       {
         target: { publicCreatorId: "pc-2" },
         campaign: {
-          id: "camp-a",
-          name: "Phrasly",
+          id: "ugm",
+          name: "UGM Program",
           masterCampaignId: null,
           isMaster: true,
+          brand: { orgType: "COMMUNITY" },
         },
       },
     ]);
-    h.campaignFindMany.mockResolvedValue([]);
 
     const result = await deriveInspirationCampaignsForCreators(["pc-2"]);
 
     expect(result.get("pc-2")).toEqual({
-      campaignId: "camp-a",
-      campaignName: "Phrasly",
+      campaignId: "ugm",
+      campaignName: "UGM Program",
       fromOpenMembership: false,
     });
   });
 
-  it("when multiple open masters exist, prefers the one matching popularNicheId", async () => {
+  it("ignores account attachment when the master is not joinable / is community", async () => {
     h.publicCreatorFindMany.mockResolvedValue([
       {
         id: "pc-3",
         platform: "INSTAGRAM",
-        username: "multi",
-        popularNicheId: "niche-ai",
+        username: "closed",
+        popularNicheId: null,
       },
     ]);
     h.connectedAccountFindMany.mockResolvedValue([
-      { userId: "user-3", platform: "INSTAGRAM", username: "multi" },
+      {
+        platform: "INSTAGRAM",
+        username: "closed",
+        campaignId: "replica-closed",
+      },
     ]);
     h.campaignFindMany
       .mockResolvedValueOnce([
         {
-          userId: "user-3",
-          createdAt: new Date("2026-07-25T00:00:00Z"),
+          id: "replica-closed",
+          name: "Closed Brand",
           isMaster: false,
-          masterCampaignId: "master-finance",
-          id: "r-fin",
-          name: "invo",
-          nicheId: null,
-          isJoinable: false,
-          brand: null,
-        },
-        {
-          userId: "user-3",
-          createdAt: new Date("2026-07-10T00:00:00Z"),
-          isMaster: false,
-          masterCampaignId: "master-ai",
-          id: "r-ai",
-          name: "Lovable",
+          masterCampaignId: "master-closed",
           nicheId: null,
           isJoinable: false,
           brand: null,
         },
       ])
-      .mockResolvedValueOnce([
-        { id: "master-finance", name: "invo", nicheId: "niche-finance" },
-        { id: "master-ai", name: "Lovable", nicheId: "niche-ai" },
-      ]);
+      // Master query filters isJoinable:true — empty means not open.
+      .mockResolvedValueOnce([]);
 
     const result = await deriveInspirationCampaignsForCreators(["pc-3"]);
-
-    expect(result.get("pc-3")).toEqual({
-      campaignId: "master-ai",
-      campaignName: "Lovable",
-      fromOpenMembership: true,
-    });
+    expect(result.has("pc-3")).toBe(false);
   });
 });
