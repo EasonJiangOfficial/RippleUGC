@@ -40,7 +40,14 @@ const inputCls =
   "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
 const labelCls = "block text-xs font-medium text-themed-muted mb-1";
 
-export function CreatorInfoCard({ memberId }: { memberId: string }) {
+export function CreatorInfoCard({
+  memberId,
+  /** When true (tab pane): skip GlassCard shell + title header. */
+  embedded = false,
+}: {
+  memberId: string;
+  embedded?: boolean;
+}) {
   const [loaded, setLoaded] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [suggestedUrl, setSuggestedUrl] = useState<string | null>(null);
@@ -107,12 +114,14 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
     }
   };
 
-  return (
-    <GlassCard>
-      <div className="mb-4 flex items-center gap-2">
-        <IdCard className="h-5 w-5 text-[var(--color-primary)]" />
-        <h3 className="text-sm font-semibold text-themed">Personal info</h3>
-      </div>
+  const body = (
+    <>
+      {!embedded && (
+        <div className="mb-4 flex items-center gap-2">
+          <IdCard className="h-5 w-5 text-[var(--color-primary)]" />
+          <h3 className="text-sm font-semibold text-themed">Personal info</h3>
+        </div>
+      )}
 
       {!loaded ? (
         <p className="text-sm text-themed-dim">Loading…</p>
@@ -208,6 +217,8 @@ export function CreatorInfoCard({ memberId }: { memberId: string }) {
           </div>
         </div>
       )}
-    </GlassCard>
+    </>
   );
+
+  return embedded ? <div>{body}</div> : <GlassCard>{body}</GlassCard>;
 }

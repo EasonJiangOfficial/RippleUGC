@@ -62,8 +62,11 @@ vi.mock("recharts", () => {
     ResponsiveContainer: Box,
     AreaChart: Box,
     BarChart: Box,
+    PieChart: Box,
+    Pie: Box,
     Area: Nothing,
     Bar: Nothing,
+    Cell: Nothing,
     XAxis: Nothing,
     YAxis: Nothing,
     CartesianGrid: Nothing,
@@ -85,20 +88,14 @@ vi.mock("@/components/ImpersonationBanner", () => ({
 
 // Heavy leader-only cards — each self-fetches and is covered by its own
 // suite; stub to no-ops so this page's own tree/fetches stay isolated.
-vi.mock("@/components/community/MemberRoadmapProgressCard", () => ({
-  MemberRoadmapProgressCard: () => null,
-}));
-vi.mock("@/components/community/CreatorTodoEditor", () => ({
-  CreatorTodoEditor: () => null,
-}));
-vi.mock("@/components/community/CreatorWeeklyGoalEditor", () => ({
-  CreatorWeeklyGoalEditor: () => null,
-}));
-vi.mock("@/components/community/CreatorInfoCard", () => ({
-  CreatorInfoCard: () => null,
+vi.mock("@/components/community/CreatorMemberOpsCard", () => ({
+  CreatorMemberOpsCard: () => null,
 }));
 vi.mock("@/components/org/ProgressLogTimeline", () => ({
   ProgressLogTimeline: () => null,
+}));
+vi.mock("@/components/charts/CreatorDetailChartBand", () => ({
+  CreatorDetailChartBand: () => null,
 }));
 vi.mock("@/components/marketplace/ViewProfileButton", () => ({
   ViewProfileButton: () => null,
