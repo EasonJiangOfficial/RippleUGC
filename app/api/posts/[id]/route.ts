@@ -2875,9 +2875,35 @@ async function patchHandler(req: NextRequest, { params }: Params) {
 
   // Strip the raw link columns from the PATCH response for the same reason the
   // GET does: the client gets the derived `reviewLink` URL, never the bearer
-  // token itself. Before auto-minting this was theoretical (no row had a
-  // token); now a row that just gained a video has one.
-  return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
+  // token itself. Re-read AFTER mint — `updated` was snapshotted before
+  // syncReviewLinkForPostSafe wrote the token, so deriving from it would omit
+  // the URL the blank-draft early-attach UI needs under the upload.
+  const linkRow = await prisma.scheduledPost.findUnique({
+    where: { id },
+    select: {
+      videoId: true,
+      autoFeedbackOverride: true,
+      reviewPublicId: true,
+      reviewLinkExpiresAt: true,
+      reviewLinkRevokedAt: true,
+      user: { select: { reviewLinksDisabled: true } },
+    },
+  });
+
+  return NextResponse.json({
+    ...updated,
+    ...REVIEW_LINK_RAW_COLUMNS,
+    reviewLink: linkRow
+      ? buildReviewLinkSurface({
+          videoId: linkRow.videoId,
+          autoFeedbackOverride: linkRow.autoFeedbackOverride,
+          ownerLinksDisabled: linkRow.user?.reviewLinksDisabled ?? false,
+          reviewPublicId: linkRow.reviewPublicId,
+          reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
+          reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,
+        })
+      : null,
+  });
 }
 
 export const PATCH = withJsonErrorBoundary("posts/[id] PATCH", patchHandler);

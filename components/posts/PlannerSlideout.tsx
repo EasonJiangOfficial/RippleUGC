@@ -564,15 +564,16 @@ export function PlannerSlideout({
   const [loadingPost, setLoadingPost] = useState(false);
 
   // "Blank-draft mode": the slideout opened on a planner-pre-created draft row
-  // (a real ScheduledPost with no video + no targets), so we render the full
-  // create form. NOT keyed on description — so persisting a caption can't flip
-  // the row out of create-form mode. In this mode the create-form fields are
-  // autosaved to the row (see usePlannerServerDraft below) so closing without
-  // "Schedule" doesn't lose the caption / script / hashtags / campaign.
+  // (a real ScheduledPost with no targets yet), so we render the full create
+  // form. NOT keyed on description — so persisting a caption can't flip the
+  // row out of create-form mode. NOT keyed on video either: uploading a video
+  // in this form immediately attaches it to the draft (so the public brand
+  // review URL can mint), and the creator still needs the Schedule / accounts
+  // composer until targets exist. Autosave covers caption / script / hashtags /
+  // campaign (see usePlannerServerDraft below).
   const isBlankDraftMode =
     !!existingPostId &&
     !!existingPost &&
-    !existingPost.video &&
     (existingPost.targets?.length ?? 0) === 0;
 
   const {
@@ -941,13 +942,14 @@ export function PlannerSlideout({
         })
         .then((data: ExistingPost) => {
           setExistingPost(data);
-          // Blank-draft hydration: a video-less, target-less draft renders the
-          // create form. Rehydrate any previously-autosaved fields so reopening
-          // shows them, and SEED the server-draft baseline (synchronously, in
-          // this same load batch) so the hydration can't trigger a redundant
-          // PATCH or accidentally detach the campaign on the first render.
-          const blankDraft =
-            !data.video && (data.targets?.length ?? 0) === 0;
+          // Blank-draft hydration: a target-less draft renders the create form
+          // (video may already be attached — early-attach mints the review
+          // link before Schedule). Rehydrate any previously-autosaved fields
+          // so reopening shows them, and SEED the server-draft baseline
+          // (synchronously, in this same load batch) so the hydration can't
+          // trigger a redundant PATCH or accidentally detach the campaign on
+          // the first render.
+          const blankDraft = (data.targets?.length ?? 0) === 0;
           if (blankDraft) {
             // Functional updates: only fill a field the user hasn't started
             // editing in this session (don't clobber active typing).
@@ -960,6 +962,12 @@ export function PlannerSlideout({
               setSelectedCampaignId((cur) =>
                 cur ? cur : data.campaign?.id ?? "",
               );
+            // Video already on the draft (early-attach, or reopen after one):
+            // schedule submit must reuse it instead of re-uploading.
+            if (data.video) {
+              setPersistedVideoId(data.video.id);
+              setPersistedVideoFilename(data.video.filename);
+            }
             seedServerDraftBaseline({
               description: data.description ?? "",
               script: data.script ?? null,
@@ -1394,6 +1402,142 @@ export function PlannerSlideout({
     }
   };
 
+  // ─── Blank-draft early attach (mint review link under the upload) ─────────
+  // Create-form file pick used to keep the File local until Schedule submit,
+  // so syncReviewLinkForPost never ran and ReviewLinkShare had nothing to show.
+  // Mirror the replace path: upload + PATCH videoId immediately, then refetch
+  // so existingPost.reviewLink lands under the video (owner: "right underneath
+  // the video upload"). Stay in create form (isBlankDraftMode keys on targets,
+  // not video) so Schedule / accounts remain available.
+  const patchBlankDraftVideoId = async (videoId: string, filename: string | null) => {
+    if (!existingPostId) throw new Error("Missing draft post");
+    const patchRes = await fetch(`/api/posts/${existingPostId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ videoId }),
+    });
+    if (!patchRes.ok) {
+      const err = await patchRes.json().catch(() => ({}));
+      throw new Error(
+        typeof err.error === "string" ? err.error : "Failed to attach video",
+      );
+    }
+    const patchBody = (await patchRes.json().catch(() => ({}))) as {
+      reviewLink?: ExistingPost["reviewLink"];
+    };
+    setPersistedVideoId(videoId);
+    setPersistedVideoFilename(filename);
+    setFile(null);
+    // Show the minted public URL under the upload immediately from the PATCH
+    // payload (GET strips raw columns and returns the same derived surface).
+    // Refetch still runs to hydrate full video metadata; if it fails, this
+    // optimistic state keeps ReviewLinkShare visible.
+    setExistingPost((prev) =>
+      prev
+        ? {
+            ...prev,
+            video: {
+              id: videoId,
+              filename: filename ?? prev.video?.filename ?? "Video",
+              sizeBytes: prev.video?.sizeBytes ?? "0",
+              mimeType: prev.video?.mimeType ?? "video/mp4",
+            },
+            reviewLink: patchBody.reviewLink ?? prev.reviewLink,
+          }
+        : prev,
+    );
+    const updated = await refetchExistingPost(existingPostId);
+    if (updated) setExistingPost(updated);
+    (onPostUpdated ?? onPostCreated)();
+  };
+
+  const handleBlankDraftFileUpload = async (uploadFile: File) => {
+    if (!existingPostId || !existingPost) return;
+    setFile(uploadFile);
+    setPersistedVideoId(null);
+    setPersistedVideoFilename(null);
+    setNeedsReattachVideo(false);
+    setIsUploading(true);
+    setUploadProgress(0);
+    try {
+      const presignRes = await fetch("/api/videos/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: uploadFile.name,
+          contentType: uploadFile.type,
+          sizeBytes: uploadFile.size,
+        }),
+      });
+      if (!presignRes.ok) throw new Error("Failed to get upload URL");
+      const { videoId, uploadUrl } = await presignRes.json();
+
+      const xhr = new XMLHttpRequest();
+      await new Promise<void>((resolve, reject) => {
+        xhr.upload.addEventListener("progress", (e) => {
+          if (e.lengthComputable) {
+            setUploadProgress(Math.round((e.loaded / e.total) * 90));
+          }
+        });
+        xhr.addEventListener("load", () =>
+          xhr.status >= 200 && xhr.status < 300
+            ? resolve()
+            : reject(new Error("Upload failed")),
+        );
+        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
+        xhr.open("PUT", uploadUrl);
+        xhr.setRequestHeader("Content-Type", uploadFile.type);
+        xhr.send(uploadFile);
+      });
+
+      setUploadProgress(95);
+      await patchBlankDraftVideoId(videoId, uploadFile.name);
+      setUploadProgress(100);
+      toast.success("Video attached");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to attach video");
+      setFile(null);
+    } finally {
+      setIsUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
+  const handleBlankDraftDriveAttach = async () => {
+    if (!driveUrl.trim() || !existingPostId || !existingPost) return;
+    setIsUploading(true);
+    setUploadProgress(10);
+    const progressInterval = setInterval(() => {
+      setUploadProgress((prev) => Math.min(prev + 8, 85));
+    }, 500);
+    try {
+      const driveRes = await fetch("/api/videos/from-drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ driveUrl }),
+      });
+      if (!driveRes.ok) {
+        const d = await driveRes.json().catch(() => ({}));
+        throw new Error(d.error || "Failed to download from Google Drive");
+      }
+      const { videoId, filename } = await driveRes.json();
+      setUploadProgress(95);
+      await patchBlankDraftVideoId(
+        videoId,
+        typeof filename === "string" ? filename : "Drive video",
+      );
+      setUploadProgress(100);
+      setDriveUrl("");
+      toast.success("Video attached from Drive");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to attach video");
+    } finally {
+      clearInterval(progressInterval);
+      setIsUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
   // ─── Video preview URL management ──────────────────────────────────────────
 
   useEffect(() => {
@@ -1489,6 +1633,13 @@ export function PlannerSlideout({
     setIsDragging(false);
     const droppedFile = e.dataTransfer.files[0];
     if (droppedFile?.type.startsWith("video/")) {
+      // Blank-draft: attach immediately so the public review URL mints under
+      // the upload. Brand-new composer (no draft id) keeps the File local
+      // until Schedule submit, unchanged.
+      if (isBlankDraftMode) {
+        void handleBlankDraftFileUpload(droppedFile);
+        return;
+      }
       // Re-attaching a file invalidates the previously-uploaded reference —
       // the new file becomes the source of truth on submit.
       setPersistedVideoId(null);
@@ -1503,6 +1654,10 @@ export function PlannerSlideout({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile?.type.startsWith("video/")) {
+      if (isBlankDraftMode) {
+        void handleBlankDraftFileUpload(selectedFile);
+        return;
+      }
       setPersistedVideoId(null);
       setPersistedVideoFilename(null);
       setNeedsReattachVideo(false);
@@ -3355,11 +3510,26 @@ export function PlannerSlideout({
                 value={driveUrl}
                 onChange={(e) => setDriveUrl(e.target.value)}
                 className="w-full"
+                disabled={isUploading}
               />
               <p className="text-xs text-themed-dim">
                 Paste a Google Drive share link. File must be publicly
                 accessible.
               </p>
+              {/* Blank-draft: attach now (same as file pick) so the review
+                  URL mints under the upload before Schedule. Brand-new
+                  composer still waits for Schedule submit. */}
+              {isBlankDraftMode && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleBlankDraftDriveAttach()}
+                  isLoading={isUploading}
+                  disabled={!driveUrl.trim() || isUploading}
+                >
+                  Attach from Drive
+                </Button>
+              )}
             </div>
           )}
 
@@ -3375,6 +3545,19 @@ export function PlannerSlideout({
               <p className="text-xs text-blue-600 dark:text-blue-400 font-medium text-right">
                 {uploadProgress}%
               </p>
+            </div>
+          )}
+
+          {/* Public brand-review URL — directly under the video upload, same
+              placement as renderExistingPost. Renders nothing unless the
+              server minted an eligible link after early-attach. */}
+          {existingPost?.reviewLink && (
+            <div className="mt-3" data-testid="create-form-review-link">
+              <ReviewLinkShare
+                link={existingPost.reviewLink}
+                variant="detail"
+                postId={existingPost.id}
+              />
             </div>
           )}
         </div>
