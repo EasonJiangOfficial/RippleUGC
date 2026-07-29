@@ -8,10 +8,11 @@
  *      otherwise a fresh sign-in strands the invitee on their generic account
  *      home instead of the community they were invited to.
  *   2. An authenticated creator on /community-view/[communityId] must NOT be
- *      bounced into the onboarding wizard just because `onboardingCompleted`
- *      is still false — the invite is useless if it lands them in the
- *      wizard instead of the community. Every OTHER creator page keeps the
- *      existing onboarding bounce (regression control).
+ *      bounced just because `onboardingCompleted` is still false — the invite
+ *      is useless if it lands them away from the community.
+ *   3. Creators with `onboardingCompleted=false` auto-complete that flag and
+ *      land on Auto Poster (`/posts/create`); brands still go to
+ *      `/onboarding/brand`.
  *
  * Every non-essential child (Sidebar, banners, gates, toasts) is mocked to a
  * trivial passthrough so this file isolates AppLayout's own redirect effect.
@@ -195,20 +196,83 @@ describe("AppLayout — onboarding-completion bounce", () => {
 
     expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
     expect(push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/onboarding/));
+    expect(push).not.toHaveBeenCalledWith("/posts/create");
   });
 
-  it("REGRESSION CONTROL: still redirects an authenticated visitor on an ordinary creator page to /onboarding when onboardingCompleted=false", async () => {
+  it("auto-completes onboarding and lands creators on Auto Poster when onboardingCompleted=false", async () => {
     currentPathname.value = "/campaigns";
     useSession.mockReturnValue({
       data: { user: { id: "u1", role: "CREATOR" } },
       status: "authenticated",
     });
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      jsonRes({ onboardingCompleted: false, role: "CREATOR" }),
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/user/profile")) {
+          return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
+        }
+        if (url.includes("/api/user/onboarding-complete")) {
+          return jsonRes({ success: true });
+        }
+        return jsonRes({});
+      },
     );
 
     render(<AppLayout>content</AppLayout>);
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/posts/create"));
+    expect(push).not.toHaveBeenCalledWith("/onboarding");
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/user/onboarding-complete",
+      expect.objectContaining({ method: "PATCH" }),
+    );
+  });
+
+  it("does not re-push Auto Poster when the incomplete creator is already there", async () => {
+    currentPathname.value = "/posts/create";
+    useSession.mockReturnValue({
+      data: { user: { id: "u1", role: "CREATOR" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/user/profile")) {
+          return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
+        }
+        return jsonRes({ success: true });
+      },
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/user/onboarding-complete",
+        expect.objectContaining({ method: "PATCH" }),
+      ),
+    );
+    expect(push).not.toHaveBeenCalledWith("/posts/create");
+    expect(push).not.toHaveBeenCalledWith("/onboarding");
+  });
+
+  it("still redirects brands to /onboarding/brand when onboardingCompleted=false", async () => {
+    currentPathname.value = "/brand/dashboard";
+    useSession.mockReturnValue({
+      data: { user: { id: "b1", role: "BRAND" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "BRAND" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/onboarding/brand"));
+    expect(push).not.toHaveBeenCalledWith("/posts/create");
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      "/api/user/onboarding-complete",
+      expect.anything(),
+    );
   });
 });
