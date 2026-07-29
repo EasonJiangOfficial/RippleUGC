@@ -62,8 +62,11 @@ vi.mock("recharts", () => {
     ResponsiveContainer: Box,
     AreaChart: Box,
     BarChart: Box,
+    PieChart: Box,
+    Pie: Box,
     Area: Nothing,
     Bar: Nothing,
+    Cell: Nothing,
     XAxis: Nothing,
     YAxis: Nothing,
     CartesianGrid: Nothing,
@@ -99,6 +102,9 @@ vi.mock("@/components/community/CreatorInfoCard", () => ({
 }));
 vi.mock("@/components/org/ProgressLogTimeline", () => ({
   ProgressLogTimeline: () => null,
+}));
+vi.mock("@/components/charts/CreatorDetailChartBand", () => ({
+  CreatorDetailChartBand: () => null,
 }));
 vi.mock("@/components/marketplace/ViewProfileButton", () => ({
   ViewProfileButton: () => null,

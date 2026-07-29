@@ -71,8 +71,11 @@ vi.mock("recharts", () => {
     ResponsiveContainer: Box,
     AreaChart: Box,
     BarChart: Box,
+    PieChart: Box,
+    Pie: Box,
     Area: Nothing,
     Bar: Nothing,
+    Cell: Nothing,
     XAxis: Nothing,
     YAxis: Nothing,
     CartesianGrid: Nothing,
@@ -110,6 +113,9 @@ vi.mock("@/components/charts/CreatorCadenceSection", () => {
     },
   };
 });
+vi.mock("@/components/charts/CreatorDetailChartBand", () => ({
+  CreatorDetailChartBand: () => null,
+}));
 vi.mock("@/components/brand/BrandVideoMatchingSection", () => {
   const React = require("react");
   return {
