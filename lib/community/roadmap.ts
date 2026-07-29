@@ -42,6 +42,10 @@
  *     never reach a TODO/MODULE step; do not widen that scoping.
  */
 import { prisma } from "@/lib/prisma";
+import {
+  orgResourceLinksInclude,
+  projectAttachedOrgResources,
+} from "@/lib/org/resources";
 import { lessonContentFlags, lessonHasContent } from "./courses";
 import { recordRoadmapCompletion, RoadmapFieldValidationError } from "./roadmap-completion";
 import {
@@ -155,6 +159,7 @@ export async function getRoadmapForLeader(brandId: string) {
             sortOrder: true,
           },
         },
+        orgResources: orgResourceLinksInclude,
       },
     }),
     prisma.roadmapWeek.findMany({
@@ -165,15 +170,21 @@ export async function getRoadmapForLeader(brandId: string) {
 
   return {
     roadmap,
-    steps: steps.map((s) => ({
-      ...s,
-      lessons: s.lessons.map((link) => ({
-        id: link.lesson.id,
-        title: link.lesson.title,
-        sortOrder: link.sortOrder,
-        ...lessonContentFlags(link.lesson),
-      })),
-    })),
+    steps: await Promise.all(
+      steps.map(async (s) => {
+        const { orgResources: orgLinks, ...rest } = s;
+        return {
+          ...rest,
+          lessons: s.lessons.map((link) => ({
+            id: link.lesson.id,
+            title: link.lesson.title,
+            sortOrder: link.sortOrder,
+            ...lessonContentFlags(link.lesson),
+          })),
+          orgResources: await projectAttachedOrgResources(orgLinks, { sign: false }),
+        };
+      }),
+    ),
     weeks,
   };
 }
@@ -335,6 +346,7 @@ export async function getMemberRoadmapView(
             responses: { where: { userId: memberId }, select: { value: true } },
           },
         },
+        orgResources: orgResourceLinksInclude,
       },
     }),
     prisma.roadmapWeek.findMany({
@@ -384,7 +396,8 @@ export async function getMemberRoadmapView(
 
   return {
     title: roadmap.title,
-    steps: steps.map((s) => {
+    steps: await Promise.all(
+      steps.map(async (s) => {
       const completedAt = s.progress[0]?.completedAt ?? null;
       // Due date is the member's join + the ABSOLUTE offset derived from the
       // step's week + within-week deadline day. A single-day step has no start.
@@ -466,8 +479,10 @@ export async function getMemberRoadmapView(
           required: f.required,
           value: f.responses[0]?.value ?? null,
         })),
+        orgResources: await projectAttachedOrgResources(s.orgResources, { sign: true }),
       };
     }),
+    ),
   };
 }
 

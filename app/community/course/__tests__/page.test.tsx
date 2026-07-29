@@ -117,6 +117,9 @@ describe("CourseBuilderPage — module (section) rename", () => {
           json: async () => ({ module: { id: "mod-1", title: currentTitle } }),
         } as Response;
       }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -160,6 +163,9 @@ describe("CourseBuilderPage — module (section) rename", () => {
           ok: true,
           json: async () => ({ module: { id: "mod-1", title: body.title } }),
         } as Response;
+      }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
       }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
@@ -296,6 +302,9 @@ describe("CourseBuilderPage — lesson content slots (multi-format, no segmented
           }),
         } as Response;
       }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -324,6 +333,9 @@ describe("CourseBuilderPage — lesson content slots (multi-format, no segmented
         expect(body).toHaveProperty("textContent");
         expect(body.textContent).toBe("new text");
         return { ok: true, json: async () => ({ lesson: { ...l, textContent: "new text" } }) } as Response;
+      }
+      if (String(url).includes("/api/org/resources?all=1")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
       }
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });

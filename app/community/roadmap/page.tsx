@@ -58,6 +58,11 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import {
+  OrgResourcePicker,
+  useOrgResourceCatalog,
+  type OrgResourceOpt,
+} from "@/components/org/OrgResourcePicker";
 
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
 type FieldMapping = "NONE" | "PORTFOLIO_URL" | "PHONE";
@@ -137,6 +142,7 @@ interface Step {
   lessons?: StepLesson[];
   module?: { id: string; title: string } | null;
   fields?: StepField[];
+  orgResources?: { id: string; kind: string; title: string }[];
 }
 interface WeekTitle {
   weekNumber: number;
@@ -313,8 +319,10 @@ export default function RoadmapBuilderPage() {
   const [dayStart, setDayStart] = useState(1);
   const [dayEnd, setDayEnd] = useState(1);
   const [lessonIds, setLessonIds] = useState<string[]>([]);
+  const [orgResourceIds, setOrgResourceIds] = useState<string[]>([]);
   const [moduleId, setModuleId] = useState("");
   const [notifyTeam, setNotifyTeam] = useState(false);
+  const { resources: resourceCatalog } = useOrgResourceCatalog();
 
   const reload = useCallback(async () => {
     try {
@@ -381,11 +389,13 @@ export default function RoadmapBuilderPage() {
       // Lesson links are OPTIONAL on TODO/MODULE (#79) — only send them when
       // the leader actually picked some, so a plain to-do stays lessonIds-free.
       ...(lessonIds.length > 0 ? { lessonIds } : {}),
+      ...(orgResourceIds.length > 0 ? { orgResourceIds } : {}),
       ...(kind === "MODULE" ? { moduleId } : {}),
       notifyTeamOnComplete: notifyTeam,
     });
     setTitle("");
     setLessonIds([]);
+    setOrgResourceIds([]);
     setModuleId("");
     setNotifyTeam(false);
     void reload();
@@ -594,6 +604,14 @@ export default function RoadmapBuilderPage() {
               : "Linked lessons (optional) — must be finished before this step can be checked off"}
           </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
+          <div className="mt-3">
+            <p className="mb-1.5 text-xs font-medium text-themed-muted">Library resources (optional)</p>
+            <OrgResourcePicker
+              resources={resourceCatalog}
+              selectedIds={orgResourceIds}
+              onChange={setOrgResourceIds}
+            />
+          </div>
         </div>
         {kind === "MODULE" && (
           <select
@@ -660,6 +678,7 @@ export default function RoadmapBuilderPage() {
                 title={titleMap.get(wn) ?? null}
                 steps={byWeek.get(wn) ?? []}
                 lessons={lessons}
+                resourceCatalog={resourceCatalog}
                 onRename={renameWeek}
                 onChange={reload}
               />
@@ -783,6 +802,7 @@ function WeekSection({
   title,
   steps,
   lessons,
+  resourceCatalog,
   onRename,
   onChange,
 }: {
@@ -790,6 +810,7 @@ function WeekSection({
   title: string | null;
   steps: Step[];
   lessons: LessonOpt[];
+  resourceCatalog: OrgResourceOpt[];
   onRename: (weekNumber: number, title: string) => void;
   onChange: () => void;
 }) {
@@ -839,7 +860,13 @@ function WeekSection({
       {steps.length > 0 ? (
         <ul className="space-y-2">
           {steps.map((s) => (
-            <SortableStepRow key={s.id} step={s} lessons={lessons} onChange={onChange} />
+            <SortableStepRow
+              key={s.id}
+              step={s}
+              lessons={lessons}
+              resourceCatalog={resourceCatalog}
+              onChange={onChange}
+            />
           ))}
         </ul>
       ) : (
@@ -867,10 +894,12 @@ function WeekSection({
 function SortableStepRow({
   step,
   lessons,
+  resourceCatalog,
   onChange,
 }: {
   step: Step;
   lessons: LessonOpt[];
+  resourceCatalog: OrgResourceOpt[];
   onChange: () => void;
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
@@ -891,6 +920,7 @@ function SortableStepRow({
       <StepRow
         step={step}
         lessons={lessons}
+        resourceCatalog={resourceCatalog}
         onChange={onChange}
         dragHandle={
           <button
@@ -915,11 +945,13 @@ function SortableStepRow({
 function StepRow({
   step,
   lessons,
+  resourceCatalog,
   onChange,
   dragHandle,
 }: {
   step: Step;
   lessons: LessonOpt[];
+  resourceCatalog: OrgResourceOpt[];
   onChange: () => void;
   dragHandle: React.ReactNode;
 }) {
@@ -933,6 +965,9 @@ function StepRow({
     (step.fields ?? []).map((f) => ({ ...f })),
   );
   const [lessonIds, setLessonIds] = useState<string[]>((step.lessons ?? []).map((l) => l.id));
+  const [orgResourceIds, setOrgResourceIds] = useState<string[]>(
+    (step.orgResources ?? []).map((r) => r.id),
+  );
   const isLessonStep = step.kind === "LESSON";
   // H2 (owner 2026-07-24): fields only make sense on a step whose completion
   // is SUBMITTED by the member through a form (TODO/MODULE). A LESSON step's
@@ -1000,6 +1035,7 @@ function StepRow({
       // must still have that reach the server as an explicit `lessonIds: []`
       // full-replace, not a silently-omitted no-op.
       lessonIds,
+      orgResourceIds,
     });
     setEditing(false);
     onChange();
@@ -1013,6 +1049,7 @@ function StepRow({
     setNotifyTeam(step.notifyTeamOnComplete);
     setFieldDrafts((step.fields ?? []).map((f) => ({ ...f })));
     setLessonIds((step.lessons ?? []).map((l) => l.id));
+    setOrgResourceIds((step.orgResources ?? []).map((r) => r.id));
   }
 
   if (editing) {
@@ -1082,6 +1119,16 @@ function StepRow({
               : `Linked lessons (${lessonIds.length}, optional) — must be finished before this step can be checked off`}
           </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
+        </div>
+        <div className="space-y-2 rounded-md border border-themed p-2">
+          <p className="text-xs font-medium text-themed-muted">
+            Library resources ({orgResourceIds.length}, optional)
+          </p>
+          <OrgResourcePicker
+            resources={resourceCatalog}
+            selectedIds={orgResourceIds}
+            onChange={setOrgResourceIds}
+          />
         </div>
         {supportsFields && (
           <div className="space-y-2 rounded-md border border-themed p-2">

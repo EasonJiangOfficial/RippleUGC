@@ -4194,6 +4194,8 @@ model OrgResource {
   updatedAt   DateTime        @updatedAt
 
   folder OrgResourceFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  lessonLinks LessonOrgResource[]
+  stepLinks   RoadmapStepOrgResource[]
 
   @@index([brandId])
   @@index([brandId, folderId])
@@ -5420,6 +5422,7 @@ model Lesson {
   // Roadmap steps that require this lesson, through the join table. Deleting a
   // lesson cascades the JOIN ROW away and leaves the step itself intact.
   roadmapStepLinks RoadmapStepLesson[]
+  orgResources     LessonOrgResource[]
 
   @@index([moduleId])
 }
@@ -5541,6 +5544,9 @@ model RoadmapStep {
   //     recomputeStepsForAllMembers / recomputeLessonStepsForMember stay
   //     scoped to kind=LESSON on purpose (see their own comments).
   lessons      RoadmapStepLesson[]
+  // Org Resources library items attached to this step (informational — not a
+  // completion gate). Full-replace via orgResourceIds on create/PATCH.
+  orgResources RoadmapStepOrgResource[]
   // Typed input fields the leader attaches to a TODO/MODULE step (e.g. "enter
   // your portfolio URL"). FORBIDDEN on LESSON steps.
   //
@@ -5593,6 +5599,37 @@ model RoadmapStepLesson {
   @@unique([stepId, lessonId])
   @@index([stepId])
   @@index([lessonId])
+}
+
+/// Join: OrgResource attached to a course Lesson (full-replace via orgResourceIds).
+/// Deleting the lesson or the resource cascades only the join row.
+model LessonOrgResource {
+  id         String      @id @default(cuid())
+  lessonId   String
+  resourceId String
+  sortOrder  Int         @default(0)
+  createdAt  DateTime    @default(now())
+  lesson     Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  resource   OrgResource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, resourceId])
+  @@index([lessonId])
+  @@index([resourceId])
+}
+
+/// Join: OrgResource attached to a RoadmapStep (informational; not a completion gate).
+model RoadmapStepOrgResource {
+  id         String      @id @default(cuid())
+  stepId     String
+  resourceId String
+  sortOrder  Int         @default(0)
+  createdAt  DateTime    @default(now())
+  step       RoadmapStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  resource   OrgResource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([stepId, resourceId])
+  @@index([stepId])
+  @@index([resourceId])
 }
 
 enum RoadmapStepFieldType {

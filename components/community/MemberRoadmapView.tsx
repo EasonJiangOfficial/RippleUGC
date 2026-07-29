@@ -117,6 +117,13 @@ interface Step {
   lessonsFinished: number;
   module: StepModule | null; // set for MODULE steps whose module's course is published
   fields: StepField[]; // TODO/MODULE steps only — always [] for LESSON
+  orgResources?: {
+    id: string;
+    kind: "IMAGE" | "PDF" | "VIDEO" | "LINK";
+    title: string;
+    url: string | null;
+    downloadUrl: string | null;
+  }[];
 }
 
 /** Left tile for a linkable LESSON row: the video first-frame with a play
@@ -409,6 +416,32 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                       </p>
                       {s.description && (
                         <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
+                      )}
+                      {(s.orgResources ?? []).length > 0 && (
+                        <ul
+                          className="mt-1.5 space-y-0.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {(s.orgResources ?? []).map((r) => {
+                            const href = r.kind === "LINK" ? r.url : r.downloadUrl;
+                            return (
+                              <li key={r.id}>
+                                {href ? (
+                                  <a
+                                    href={href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs text-[var(--color-primary)] hover:underline"
+                                  >
+                                    {r.title}
+                                  </a>
+                                ) : (
+                                  <span className="text-xs text-themed-muted">{r.title}</span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
                       )}
                       {/* Not LESSON-gated any more (#79) — TODO/MODULE steps
                           show the same "N of M lessons" progress + checklist
