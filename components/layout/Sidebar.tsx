@@ -30,6 +30,7 @@ import {
   Trophy,
   Brain,
   GraduationCap,
+  FolderOpen,
   Map,
   Globe,
   PanelLeftClose,
@@ -127,6 +128,7 @@ const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard, key: "dashboard" },
   { name: "Creators", href: "/brand/creators", icon: Users, key: "creators" },
   { name: "Course", href: "/brand/course", icon: GraduationCap, key: "course" },
+  { name: "Resources", href: "/brand/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/brand/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/brand/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign, key: "payments" },
@@ -148,6 +150,7 @@ const communityNavigation = [
   // The Creators entry above is ALWAYS shown (Creator List is not flag-gated).
   { name: "Opportunities", href: "/community/opportunities", icon: Handshake, key: "opportunities" },
   { name: "Course", href: "/community/course", icon: GraduationCap, key: "course" },
+  { name: "Resources", href: "/community/resources", icon: FolderOpen, key: "resources" },
   { name: "Roadmap", href: "/community/roadmap", icon: Map, key: "roadmap" },
   { name: "Alerts", href: "/community/alerts", icon: AlertCircle, key: "alerts" },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy, key: "leaderboard" },
