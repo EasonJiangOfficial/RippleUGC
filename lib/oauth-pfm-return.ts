@@ -197,6 +197,12 @@ export function pfmAccountChoiceInterstitial(
   // would wrongly tell eligible creators they can't connect. Wording
   // mirrors the existing pfmFailureCopy() IG message in
   // components/campaigns/wizard/JoinStepConnect.tsx for consistency.
+  // Personal Instagram logins hit Meta's "switch account" dead-end even when
+  // that login IS the UGC account. We cannot bypass Meta/PFM; document the
+  // two workarounds next to the Business/Creator requirement.
+  const instagramPersonalSwitchNote = `
+        <p><strong>If Instagram tells you to switch:</strong> a Personal account already logged in in this browser cannot continue, even if it is the UGC account you want. Either convert that logged-in account to <strong>Creator</strong>, then use the <strong>3 dots</strong> menu to switch accounts and continue; or log into your UGC Instagram account in this browser first, then switch it to Creator or Business when Instagram prompts you.</p>`;
+
   const instagramRequirements =
     platform === "INSTAGRAM"
       ? resolvePfmInstagramConnectionType() === "facebook"
@@ -209,6 +215,7 @@ export function pfmAccountChoiceInterstitial(
           <li>Linked to a Facebook Page</li>
           <li>Approve <strong>every</strong> permission on Meta's login screens</li>
         </ul>
+        ${instagramPersonalSwitchNote}
       </div>`
         : `
       <div class="callout">
@@ -219,6 +226,7 @@ export function pfmAccountChoiceInterstitial(
           <li>Log in with your Instagram <strong>username and password</strong> — no Facebook account needed</li>
           <li>Approve <strong>every</strong> permission on Meta's login screens</li>
         </ul>
+        ${instagramPersonalSwitchNote}
       </div>`
       : "";
 

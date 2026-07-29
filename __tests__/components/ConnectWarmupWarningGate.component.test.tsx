@@ -161,6 +161,27 @@ describe("connect warmup warning gate", () => {
     // Copy references the specific platform, not a generic fallback.
     expect(within(dialog).getByText(/YouTube account/i)).toBeInTheDocument();
   });
+
+  it("shows Instagram personal-account switch workarounds only when connecting Instagram", async () => {
+    const user = userEvent.setup();
+    render(<Harness runConnect={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Connect Instagram" }));
+    const igDialog = screen.getByRole("dialog");
+    expect(within(igDialog).getByText(/Creator or Business/i)).toBeInTheDocument();
+    expect(within(igDialog).getByText(/3 dots/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(
+      () => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      { timeout: 5000 },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Connect TikTok" }));
+    const ttDialog = screen.getByRole("dialog");
+    expect(within(ttDialog).queryByText(/Creator or Business/i)).not.toBeInTheDocument();
+    expect(within(ttDialog).queryByText(/3 dots/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("connectWarningLabel", () => {
