@@ -9,8 +9,6 @@ import {
   Video,
   DollarSign,
   Share2,
-  BarChart3,
-  TrendingUp,
   Instagram,
 } from "lucide-react";
 import {
@@ -18,21 +16,11 @@ import {
   YouTubeIcon,
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
+import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
 import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
@@ -121,23 +109,6 @@ function initials(name: string | null, email: string): string {
     .slice(0, 2);
 }
 
-function SectionHeader({
-  icon: Icon,
-  title,
-  iconColor = "text-blue-500 dark:text-blue-400",
-}: {
-  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  title: string;
-  iconColor?: string;
-}) {
-  return (
-    <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-      <Icon className={`h-5 w-5 ${iconColor}`} />
-      <h2 className="text-base font-semibold text-themed">{title}</h2>
-    </div>
-  );
-}
-
 /**
  * Exhaustive platform glyph — every Platform enum value renders its brand
  * icon. The old inline IG/TikTok-only checks left a creator's connected
@@ -182,14 +153,6 @@ function PlatformGlyph({
   }
   return null;
 }
-
-const tooltipStyle = {
-  background: "var(--surface)",
-  border: "1px solid var(--glass-border)",
-  borderRadius: "0.5rem",
-  color: "var(--glass-text)",
-  fontSize: "12px",
-};
 
 export default function BrandCreatorDetailPage({
   params,
@@ -305,27 +268,6 @@ export default function BrandCreatorDetailPage({
   }
 
   const { creator } = data;
-  // IG / TikTok / YouTube always chart; Facebook only when it has views
-  // (mirrors the dashboard overview chips, so FB-less brands see no change).
-  const facebookViews = data.viewsPerPlatform.facebook ?? 0;
-  const platformData = [
-    { name: "Instagram", views: data.viewsPerPlatform.instagram, fill: "#E1306C" },
-    { name: "TikTok", views: data.viewsPerPlatform.tiktok, fill: "#6366f1" },
-    {
-      name: "YouTube",
-      views: data.viewsPerPlatform.youtube ?? 0,
-      fill: "var(--chart-youtube)",
-    },
-    ...(facebookViews > 0
-      ? [
-          {
-            name: "Facebook",
-            views: facebookViews,
-            fill: "var(--chart-facebook)",
-          },
-        ]
-      : []),
-  ];
 
   const stats = [
     { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
@@ -498,102 +440,14 @@ export default function BrandCreatorDetailPage({
         </div>
       </div>
 
-      {/* Chart 1: Views Over Time — this creator's individual views trend */}
-      <GlassCard>
-        <SectionHeader
-          icon={BarChart3}
-          title="Views Over Time: this creator (last 90 days)"
-          iconColor="text-blue-500 dark:text-blue-400"
-        />
-        <ResponsiveContainer width="100%" height={280}>
-          <AreaChart data={data.viewsOverTime}>
-            <defs>
-              <linearGradient id="creatorViewsGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Area
-              type="monotone"
-              dataKey="views"
-              stroke="#3b82f6"
-              fill="url(#creatorViewsGradient)"
-              strokeWidth={2}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 2: Views Per Platform */}
-      <GlassCard>
-        <SectionHeader
-          icon={Share2}
-          title="Views Per Platform"
-          iconColor="text-pink-500 dark:text-pink-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={platformData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="name"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 12 }}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Bar dataKey="views" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 3: Earnings per month */}
-      <GlassCard>
-        <SectionHeader
-          icon={TrendingUp}
-          title="Earnings Per Month (last 12 months)"
-          iconColor="text-amber-500 dark:text-amber-400"
-        />
-        <ResponsiveContainer width="100%" height={280}>
-          <BarChart data={data.earningsPerMonth}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="month"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => `$${formatNumber(v)}`}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [
-                formatMoney(Number(value ?? 0)),
-                "Earnings",
-              ]}
-            />
-            <Bar dataKey="earnings" fill="#f59e0b" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
+      {/* Compact chart band — shared ChartCard/Donut primitives (dashboard kit)
+          instead of three stacked full-width GlassCard charts. */}
+      <CreatorDetailChartBand
+        variant="brand"
+        viewsOverTime={data.viewsOverTime}
+        viewsPerPlatform={data.viewsPerPlatform}
+        earningsPerMonth={data.earningsPerMonth}
+      />
 
       {/* Top Videos + Latest Posts — side by side >=lg (owner 2026-07-28:
           same SHARED BrandTopVideos + LatestPostsSection the creator /
