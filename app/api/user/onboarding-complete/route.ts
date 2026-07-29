@@ -2,9 +2,10 @@
  * PATCH /api/user/onboarding-complete — set the user's onboarding flag.
  *
  * THE single endpoint that ends onboarding, used by every path out of a flow:
- *   - finishing the creator first-campaign wizard (app/onboarding/page.tsx)
+ *   - AppLayout auto-completing new creators onto Auto Poster (no campaign wizard)
+ *   - finishing/skipping the optional creator first-campaign wizard (Settings replay)
  *   - finishing the brand/community tour (lib/brand-tutorial-state.ts)
- *   - the "Skip" controls on both flows (same paths as finishing)
+ *   - the "Skip" controls on brand/community (and optional creator replay)
  *   - the Settings "Replay Setup Guide" action (PATCH { completed: false })
  *
  * Auth: requires a session (401 otherwise). Idempotent: it writes a single
