@@ -73,6 +73,25 @@ describe("ConnectWarmupWarningModal", () => {
     );
   });
 
+  it("shows Instagram personal-account switch workarounds only for Instagram", () => {
+    setup({ platformLabel: "Instagram" });
+    expect(normalized()).toContain("Creator or Business");
+    expect(normalized()).toContain("tell you to switch");
+    expect(normalized()).toContain("3 dots");
+    expect(normalized()).toContain("UGC Instagram account");
+  });
+
+  it("does NOT show Instagram personal-account copy for TikTok or YouTube", () => {
+    const { unmount } = setup({ platformLabel: "TikTok" });
+    expect(normalized()).not.toContain("tell you to switch");
+    expect(normalized()).not.toContain("3 dots");
+    unmount();
+
+    setup({ platformLabel: "YouTube" });
+    expect(normalized()).not.toContain("tell you to switch");
+    expect(normalized()).not.toContain("Creator or Business");
+  });
+
   it("falls back to a generic account label", () => {
     setup();
     expect(normalized()).toContain(

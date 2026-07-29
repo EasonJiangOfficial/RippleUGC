@@ -125,6 +125,8 @@ describe("pfmAccountChoiceInterstitial", () => {
       expect(body).not.toContain("Facebook Page");
       expect(body).toContain("username and password");
       expect(body).toContain("Approve");
+      expect(body).toContain("If Instagram tells you to switch");
+      expect(body).toContain("3 dots");
     });
   });
 
@@ -140,6 +142,8 @@ describe("pfmAccountChoiceInterstitial", () => {
       expect(body).toContain("Creator");
       expect(body).toContain("Facebook Page");
       expect(body).toContain("Approve");
+      expect(body).toContain("If Instagram tells you to switch");
+      expect(body).toContain("3 dots");
     });
   });
 
@@ -153,6 +157,7 @@ describe("pfmAccountChoiceInterstitial", () => {
       return res.text().then((body) => {
         expect(body).not.toContain("Before you continue");
         expect(body).not.toContain("Facebook Page");
+        expect(body).not.toContain("If Instagram tells you to switch");
       });
     },
   );
