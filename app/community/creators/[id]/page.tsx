@@ -24,7 +24,6 @@ import {
   Video,
   Share2,
   Building2,
-  BarChart3,
   Instagram,
 } from "lucide-react";
 import {
@@ -32,19 +31,9 @@ import {
   YouTubeIcon,
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
 import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
@@ -54,10 +43,7 @@ import type {
   LatestPostsPage,
   TopVideosPage,
 } from "@/lib/community/dashboard-types";
-import { MemberRoadmapProgressCard } from "@/components/community/MemberRoadmapProgressCard";
-import { CreatorTodoEditor } from "@/components/community/CreatorTodoEditor";
-import { CreatorWeeklyGoalEditor } from "@/components/community/CreatorWeeklyGoalEditor";
-import { CreatorInfoCard } from "@/components/community/CreatorInfoCard";
+import { CreatorMemberOpsCard } from "@/components/community/CreatorMemberOpsCard";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { useToast } from "@/lib/toast-context";
@@ -189,14 +175,6 @@ function PlatformGlyph({
   return null;
 }
 
-const tooltipStyle = {
-  background: "var(--surface)",
-  border: "1px solid var(--glass-border)",
-  borderRadius: "0.5rem",
-  color: "var(--glass-text)",
-  fontSize: "12px",
-};
-
 export default function CommunityCreatorDetailPage({
   params,
 }: {
@@ -291,25 +269,6 @@ export default function CommunityCreatorDetailPage({
   }
 
   const { creator } = data;
-  const facebookViews = data.viewsPerPlatform.facebook ?? 0;
-  const platformData = [
-    { name: "Instagram", views: data.viewsPerPlatform.instagram, fill: "#E1306C" },
-    { name: "TikTok", views: data.viewsPerPlatform.tiktok, fill: "#6366f1" },
-    {
-      name: "YouTube",
-      views: data.viewsPerPlatform.youtube ?? 0,
-      fill: "var(--chart-youtube)",
-    },
-    ...(facebookViews > 0
-      ? [
-          {
-            name: "Facebook",
-            views: facebookViews,
-            fill: "var(--chart-facebook)",
-          },
-        ]
-      : []),
-  ];
 
   // Money-free stat strip: views, videos, platforms, brands (NO earnings).
   const stats = [
@@ -434,17 +393,8 @@ export default function CommunityCreatorDetailPage({
         </div>
       </div>
 
-      {/* Roadmap progress — renders only when this community has a published
-          roadmap and this member has steps (the component self-hides otherwise). */}
-      <MemberRoadmapProgressCard memberId={creatorId} />
-
-      {/* Personal to-dos the leader assigns to THIS member (always shown). */}
-      <CreatorTodoEditor memberId={creatorId} />
-
-      <CreatorWeeklyGoalEditor memberId={creatorId} apiPrefix="/api/community/creators" orgLabel="community" />
-
-      {/* Leader-entered personal info (phone, weekly meeting, portfolio link). */}
-      <CreatorInfoCard memberId={creatorId} />
+      {/* Roadmap / to-dos / weekly goals / notes — one tabbed card. */}
+      <CreatorMemberOpsCard memberId={creatorId} />
 
       {/* Daily progress log — the member's own dated check-ins, plus any
           leader notes added alongside them. */}
@@ -502,101 +452,13 @@ export default function CommunityCreatorDetailPage({
         </GlassCard>
       )}
 
-      {/* Chart 1: Views Over Time — this creator's individual views trend */}
-      <GlassCard>
-        <SectionHeader
-          icon={BarChart3}
-          title="Views Over Time: this creator (last 90 days)"
-          iconColor="text-blue-500 dark:text-blue-400"
-        />
-        <ResponsiveContainer width="100%" height={280}>
-          <AreaChart data={data.viewsOverTime}>
-            <defs>
-              <linearGradient id="communityCreatorViewsGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Area
-              type="monotone"
-              dataKey="views"
-              stroke="#3b82f6"
-              fill="url(#communityCreatorViewsGradient)"
-              strokeWidth={2}
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 2: Views Per Platform */}
-      <GlassCard>
-        <SectionHeader
-          icon={Share2}
-          title="Views Per Platform"
-          iconColor="text-blue-500 dark:text-blue-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={platformData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="name"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 12 }}
-            />
-            <YAxis
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: number) => formatNumber(v)}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
-            />
-            <Bar dataKey="views" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
-
-      {/* Chart 3: Post Frequency (last 90 days) — money-free replacement for the
-          brand page's Earnings chart. One count per de-duped video by post date. */}
-      <GlassCard>
-        <SectionHeader
-          icon={BarChart3}
-          title="Posting Cadence (last 90 days)"
-          iconColor="text-emerald-500 dark:text-emerald-400"
-        />
-        <ResponsiveContainer width="100%" height={240}>
-          <BarChart data={data.postFrequency}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis
-              dataKey="date"
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-              tickFormatter={(v: string) => v.slice(5)}
-            />
-            <YAxis
-              allowDecimals={false}
-              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-            />
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value) => [String(value ?? 0), "Videos"]}
-            />
-            <Bar dataKey="posts" fill="#10b981" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </GlassCard>
+      {/* Compact chart band — shared ChartCard/Donut primitives (dashboard kit). */}
+      <CreatorDetailChartBand
+        variant="community"
+        viewsOverTime={data.viewsOverTime}
+        viewsPerPlatform={data.viewsPerPlatform}
+        postFrequency={data.postFrequency}
+      />
 
       {/* Top Videos + Latest Posts — side by side >=lg (owner 2026-07-28:
           same SHARED BrandTopVideos + LatestPostsSection the dashboards use,
