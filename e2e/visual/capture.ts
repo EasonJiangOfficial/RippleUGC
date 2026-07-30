@@ -246,6 +246,43 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-review-link",
     settleMs: 700,
   },
+  // Task #129 — targetless-row planner display (real PostPlannerTable).
+  {
+    slug: "planner-targetless-status",
+    path: "/review/harness/planner-targetless-status",
+    settleMs: 700,
+  },
+  // Task #129 — targetless-row PostCard display (campaign page / dashboard).
+  {
+    slug: "post-card-targetless-status",
+    path: "/review/harness/post-card-targetless-status",
+  },
+  // Task #129 — targetless-row post-detail page display.
+  {
+    slug: "post-detail-targetless-status",
+    path: `/review/harness/post-detail-targetless-status/harness-post-129`,
+  },
+  // Task #129 — targetless-row PostCalendar display (month view's "selected
+  // day" panel — the one surface in this component that renders the raw
+  // status badge). Opens the panel by clicking today's day-number cell.
+  {
+    slug: "post-calendar-targetless-status",
+    path: "/review/harness/post-calendar-targetless-status",
+    action: async (page) => {
+      const today = new Date().getDate();
+      // Click the day-NUMBER span itself, not the day cell's full bounding
+      // box — the cell is large enough that its box center can land on top
+      // of one of the stacked post mini-blocks inside it, which stops
+      // propagation and navigates to /posts/[id] instead of opening the
+      // panel. The number span sits alone above the post blocks, so a click
+      // there can only bubble to the cell's own onClick.
+      const daySpan = page
+        .locator("span", { hasText: new RegExp(`^${today}$`) })
+        .first();
+      await daySpan.click();
+      await page.waitForTimeout(300);
+    },
+  },
   {
     // THE HOVER-REVEALED COPY BUTTON, ON A REAL ROW. Desktop only: below 640px
     // (and on any coarse pointer) it is permanently visible by design, which is
@@ -528,6 +565,36 @@ const SURFACES: Surface[] = [
       await removeButton.scrollIntoViewIfNeeded();
       await removeButton.click();
       await page.waitForTimeout(400);
+    },
+  },
+
+  // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
+  // Both load via a client-side stubbed fetch on mount.
+  {
+    slug: "onboarding-plan-step-card",
+    path: "/review/harness/onboarding-plan-step-card",
+    settleMs: 400,
+  },
+  {
+    slug: "onboarding-plan-step-locked-nav",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+  },
+  {
+    // The locked reason ("Locked — Open your planner to unlock") only paints
+    // on screen via the toast Sidebar fires on click of a locked item — the
+    // title-attribute tooltip and sr-only span are both invisible in a
+    // screenshot. Driven through a real click on the real "Analytics" link.
+    slug: "onboarding-plan-step-locked-nav-reason",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+    action: async (page) => {
+      // `force: true` — the link is `aria-disabled` (not a real DOM
+      // disabled state; it stays a clickable <a> with an onClick that
+      // preventDefault()s and fires the toast), which Playwright's
+      // actionability check otherwise refuses to click.
+      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.waitForTimeout(300);
     },
   },
 ];
