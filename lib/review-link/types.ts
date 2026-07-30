@@ -59,6 +59,27 @@ export type PublicReviewStatus =
    * believing they signed off on a video that shipped without them.
    */
   | "ALREADY_PUBLISHED"
+  /**
+   * Scheduled to publish, but NOT because anyone approved it — the sibling of
+   * `ALREADY_PUBLISHED`'s honesty fix, for the pre-publish states.
+   *
+   * Added 2026-07-29. `toPublicStatus` used to map every SCHEDULED/PUBLISHING
+   * post to `APPROVED` unconditionally. In production every campaign has
+   * `approvalMode: "NONE"` and `requireApproval: false`
+   * (`lib/approval/gate.ts` — `postNeedsApproval`), so NO post ever enters
+   * `PENDING_APPROVAL`: every one of them goes straight to SCHEDULED with no
+   * decision made by anyone. Reporting that as "Approved" told the video's own
+   * creator, on his own upload, that a review had happened when it had not —
+   * the exact lie `ALREADY_PUBLISHED` was introduced to stop, just left
+   * standing one status earlier in the pipeline.
+   *
+   * `APPROVED` stays reserved for a post that can be shown to have gone
+   * through a genuine reviewer decision — see `toPublicStatus` for exactly
+   * what "shown" means, and why the ambiguous case resolves to THIS status
+   * rather than `APPROVED` (under-claiming a decision is the safe direction;
+   * over-claiming one is the bug this status exists to fix).
+   */
+  | "SCHEDULED_NO_APPROVAL_NEEDED"
   | "CHANGES_REQUESTED"
   /** Denied with no written reason — the reasonless "Deny". */
   | "DENIED"
