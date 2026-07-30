@@ -717,6 +717,19 @@ export const ALERT_CODES = {
   // rows. (Rows that DO carry those signals are awaiting footage, not junk, and
   // are INFO-logged, not alerted.)
   SCHEDULED_SHELLS_ABANDONED: "SCHEDULED_SHELLS_ABANDONED",
+  // TARGETLESS: SCHEDULED rows holding a FINISHED video but ZERO PostTarget rows
+  // — a video the creator scheduled (and often shared for review) that has no
+  // destination account, so nothing can ever publish it. Distinct from both
+  // neighbours ON PURPOSE: it is NOT "awaiting footage" (the footage landed) and
+  // NOT an abandoned empty shell (there is real content). Neither sweeper heals
+  // it — `recoverOverdueScheduledPosts` requires `targets: { some: {} }` (the
+  // worker throws on a targetless post) and `recoverDriveTargetlessShells` is
+  // gated on `video.driveFileId != null`, i.e. Drive imports only, so a direct
+  // upload is invisible to it. Age-unbounded window: the row is just as broken
+  // at 30 days as at 15 hours, so this must not self-resolve as the row ages.
+  // Found in production 2026-07-30 (4 rows, one the owner's own) while the
+  // videoless buckets were reporting them as having "no video/targets".
+  SCHEDULED_POSTS_TARGETLESS: "SCHEDULED_POSTS_TARGETLESS",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
