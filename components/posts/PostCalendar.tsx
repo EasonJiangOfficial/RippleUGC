@@ -8,6 +8,12 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import {
+  isTargetlessIncomplete,
+  targetlessIncompleteReason,
+  targetlessIncompletePillClasses,
+  TARGETLESS_INCOMPLETE_LABEL,
+} from "@/lib/posts/targetless-status";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -22,6 +28,7 @@ import {
   Calendar as CalendarIcon,
   LayoutGrid,
   List,
+  AlertTriangle,
 } from "lucide-react";
 import {
   addDays,
@@ -48,6 +55,18 @@ interface CalendarPost {
     readonly id: string;
     readonly connectedAccount: { readonly platform: string; readonly username: string };
   }[];
+  /**
+   * Task #129 — fields lib/posts/targetless-status.ts's mid-pipeline
+   * exception needs (a live campaign, an Ultra script-drop, a written
+   * script, a linked reference video, or a creativePhase moved off
+   * NOT_STARTED). GET /api/posts already ships these as raw ScheduledPost
+   * columns; optional here since older cached payloads still typecheck.
+   */
+  readonly campaignId?: string | null;
+  readonly creativePhase?: string;
+  readonly ultraScriptDroppedAt?: string | null;
+  readonly referenceVideoId?: string | null;
+  readonly script?: string | null;
 }
 
 type ViewMode = "month" | "week" | "day";
@@ -111,6 +130,50 @@ function getStatusBadgeVariant(status: string) {
     case "SCHEDULED": return "default" as const;
     default: return "glass" as const;
   }
+}
+
+/**
+ * Task #129 — ONE place both calendar list views render a post's status
+ * badge, so a targetless SCHEDULED row (which can never publish — the
+ * worker's `targets.length > 0` precondition) reads as an actionable
+ * "Incomplete" pill instead of a false "SCHEDULED" promise, everywhere in
+ * this component. Unless it's genuinely mid-pipeline (videoless + an
+ * active-production marker) per lib/posts/targetless-status.ts's shared
+ * predicate — the same one lib/posts/recover-scheduled.ts's alert sweep
+ * uses.
+ */
+function StatusBadge({ post }: { post: CalendarPost }) {
+  const incomplete = isTargetlessIncomplete({
+    status: post.status,
+    videoId: post.video?.id ?? null,
+    targetCount: post.targets.length,
+    campaignId: post.campaignId ?? null,
+    creativePhase: post.creativePhase ?? "NOT_STARTED",
+    ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
+    referenceVideoId: post.referenceVideoId ?? null,
+    script: post.script ?? null,
+  });
+  if (incomplete) {
+    return (
+      <span
+        className={targetlessIncompletePillClasses("md")}
+        title={targetlessIncompleteReason({
+          status: post.status,
+          videoId: post.video?.id ?? null,
+          targetCount: post.targets.length,
+          campaignId: post.campaignId ?? null,
+          creativePhase: post.creativePhase ?? "NOT_STARTED",
+          ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
+          referenceVideoId: post.referenceVideoId ?? null,
+          script: post.script ?? null,
+        })}
+      >
+        <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+        {TARGETLESS_INCOMPLETE_LABEL}
+      </span>
+    );
+  }
+  return <Badge variant={getStatusBadgeVariant(post.status)}>{post.status}</Badge>;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -720,9 +783,7 @@ export function PostCalendar() {
                                 </div>
                               </div>
                             </div>
-                            <Badge variant={getStatusBadgeVariant(post.status)}>
-                              {post.status}
-                            </Badge>
+                            <StatusBadge post={post} />
                           </Link>
                         ))}
                     </div>
@@ -929,9 +990,7 @@ export function PostCalendar() {
                                 </div>
                               </div>
                             </div>
-                            <Badge variant={getStatusBadgeVariant(post.status)}>
-                              {post.status}
-                            </Badge>
+                            <StatusBadge post={post} />
                           </div>
                         </Link>
                       ))

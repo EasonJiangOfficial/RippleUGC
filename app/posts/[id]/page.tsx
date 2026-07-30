@@ -20,6 +20,12 @@ import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { getPlatformPostUrl } from "@/lib/platform-display";
 import {
+  isTargetlessIncomplete,
+  targetlessIncompleteReason,
+  targetlessIncompletePillClasses,
+  TARGETLESS_INCOMPLETE_LABEL,
+} from "@/lib/posts/targetless-status";
+import {
   ArrowLeft,
   Eye,
   Heart,
@@ -165,6 +171,17 @@ interface PostData {
   // ScheduledPost columns) still typecheck.
   readonly transcript?: string | null;
   readonly transcribedAt?: string | null;
+  /**
+   * Task #129 — fields lib/posts/targetless-status.ts's mid-pipeline
+   * exception needs (a live campaign, an Ultra script-drop, a written
+   * script, a linked reference video, or a creativePhase moved off
+   * NOT_STARTED). GET /api/posts/[id] already ships these as raw
+   * ScheduledPost columns; optional so older cached payloads still typecheck.
+   */
+  readonly campaignId?: string | null;
+  readonly creativePhase?: string;
+  readonly ultraScriptDroppedAt?: string | null;
+  readonly referenceVideoId?: string | null;
 }
 
 // ─── Icons ──────────────────────────────────────────────────────────────────
@@ -758,6 +775,23 @@ export default function PostDetailPage() {
 
   const totalLikes = post.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
   const totalComments = post.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
+  // Task #129 — a targetless SCHEDULED post can never publish (worker's
+  // `targets.length > 0` precondition), so this page must not claim
+  // SCHEDULED. Reuses the SAME mid-pipeline predicate
+  // lib/posts/recover-scheduled.ts's alert sweep uses, so a genuinely
+  // in-flight row (videoless + an active-production marker) is never
+  // mislabeled.
+  const targetlessStatusArgs = {
+    status: post.status,
+    videoId: post.video?.id ?? null,
+    targetCount: post.targets.length,
+    campaignId: post.campaignId ?? (post.campaign ? post.campaign.id : null),
+    creativePhase: post.creativePhase ?? "NOT_STARTED",
+    ultraScriptDroppedAt: post.ultraScriptDroppedAt ?? null,
+    referenceVideoId: post.referenceVideoId ?? null,
+    script: post.script,
+  };
+  const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -771,9 +805,20 @@ export default function PostDetailPage() {
           <span className="text-sm">Back</span>
         </button>
         <div className="flex items-center gap-2">
-          <Badge variant={getStatusBadgeVariant(post.status)}>
-            {post.status}
-          </Badge>
+          {targetlessIncomplete ? (
+            // Task #129 — actionable "why" + "fix", visible without a hover.
+            <span
+              className={targetlessIncompletePillClasses("md")}
+              title={targetlessIncompleteReason(targetlessStatusArgs)}
+            >
+              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+              {TARGETLESS_INCOMPLETE_LABEL}
+            </span>
+          ) : (
+            <Badge variant={getStatusBadgeVariant(post.status)}>
+              {post.status}
+            </Badge>
+          )}
           <button
             disabled={isDeleting}
             onClick={async () => {
