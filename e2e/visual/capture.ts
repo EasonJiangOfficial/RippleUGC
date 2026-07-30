@@ -568,6 +568,39 @@ const SURFACES: Surface[] = [
     },
   },
 
+  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
+  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
+  // `off` capture drives the REAL toggle rather than feeding a different
+  // fixture, so it proves the interaction produces the state (Post now becomes
+  // usable again, the schedule label reverts) rather than proving a prop.
+  {
+    slug: "planner-creator-approval-on",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=on",
+    settleMs: 500,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-held",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+  },
+
   // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
   // Both load via a client-side stubbed fetch on mount.
   {

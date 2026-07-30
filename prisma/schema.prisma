@@ -1265,6 +1265,25 @@ model ScheduledPost {
   // read on every mint and every public request.
   autoFeedbackOverride Boolean?
 
+  // Per-post CREATOR self-hold (owner 2026-07-29, "Auto Poster slideout").
+  // `true` = the creator asked for this post to wait at PENDING_APPROVAL until
+  // it is released — either by them in-app (POST /api/posts/[id]/self-approve)
+  // or by their campaign manager through the public review link.
+  //
+  // NULLABLE, no DB default, and NEVER @default(true). A non-null default would
+  // have Postgres stamp every existing ScheduledPost row and retro-arm approval
+  // on posts nobody opted in. "On by default" lives in the composer's React
+  // state, not here. NULL and false both mean "no hold".
+  //
+  // Read ONLY by lib/approval/gate.ts's creator branch, which additionally
+  // requires `campaign == null || campaign.brandId == null`, so it can never
+  // affect a brand-sponsored post — the brand's own requireApproval wins there
+  // and a creator can neither add nor remove a brand's gate.
+  //
+  // Do NOT confuse with `autoFeedbackOverride` above: that is the review-LINK
+  // kill switch (may this post have a URL at all), this is the publish hold.
+  creatorRequireApproval Boolean?
+
   // ─── Link-decision provenance ─────────────────────────────────────────────
   // Set when a decision arrived through the PUBLIC LINK rather than from a
   // logged-in brand member. Follows the `PlatformPost.markedIrrelevantBy`

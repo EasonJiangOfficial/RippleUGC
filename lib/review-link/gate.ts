@@ -33,12 +33,46 @@
  *   3. `campaign.brandId != null`. Dropped because the owner said "all Ripple
  *      rows", and because the slide-out affordance is explicitly for the
  *      CREATOR ("so a creator can just click on it and view it themself") —
- *      which only makes sense on their own rows. The safety consequence is
- *      bounded by construction rather than by this gate: ACTING on a link
- *      still requires the post to be PENDING_APPROVAL, and only a
- *      brand-sponsored campaign with approval configured ever puts a post
- *      there (see `lib/approval/gate.ts`). A creator-own row's link is
- *      therefore view-only — it can never approve or deny anything.
+ *      which only makes sense on their own rows.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHAT CHANGED AGAIN ON 2026-07-30 — THE BOUND ON (3) IS GONE. READ THIS.
+ *
+ * Until now this file argued that dropping the brand condition was safe
+ * "by construction": ACTING on a link required the post to be
+ * PENDING_APPROVAL, and only a brand-sponsored campaign with approval
+ * configured ever put a post there, so a creator-own row's link was VIEW-ONLY
+ * and could never approve or deny anything.
+ *
+ * THAT IS NO LONGER TRUE, and it is not an oversight. `lib/approval/gate.ts`
+ * now has a CREATOR branch: a post whose composer set
+ * `ScheduledPost.creatorRequireApproval = true` on a campaign with no brand is
+ * held at PENDING_APPROVAL. Owner directive (2026-07-29), verbatim: a creator
+ * on an open campaign "still ha[s] a campaign manager that's approving their
+ * videos", that manager is NOT a Ripple user, and the review link is how they
+ * approve. So an anonymous holder of such a link CAN now schedule a publish to
+ * the creator's OWN connected social accounts. That is the requested feature,
+ * not a hole — but the old compensating control is spent, so it was replaced:
+ *
+ *   - the hold is OPT-IN PER POST and requires an explicit `true` written by
+ *     the composer. No campaign, folder, or account setting can arm it, and the
+ *     column has no database default, so no already-existing row was armed;
+ *   - an approve through the link on an own campaign now raises a CREATOR
+ *     notification immediately (`lib/review-link/actions.ts`) — the own-campaign
+ *     analogue of the brand's loud alert, which never fired for these rows;
+ *   - the 30-minute publish floor (`LINK_APPROVAL_PUBLISH_BUFFER_MS`) now has a
+ *     creator-usable undo behind it: `POST /api/posts/[id]/review-link/cancel`.
+ *     The brand-scoped cancel 404s on `brandId == null`, so without that route
+ *     the notification would have pointed at an undo nobody could perform;
+ *   - the creator never DEPENDS on the link: `POST /api/posts/[id]/self-approve`
+ *     releases their own held post in-app, so a lost or dead link cannot strand
+ *     a post.
+ *
+ * Both kill switches below still apply to these rows unchanged, and they are
+ * now the creator's pre-emptive control: `autoFeedbackOverride === false` kills
+ * one post's link, `User.reviewLinksDisabled` kills all of them, and both are
+ * re-evaluated on EVERY public request — including the approve.
+ * ────────────────────────────────────────────────────────────────────────────
  *
  * WHAT SURVIVED, because removing an opt-in is not the same as removing safety:
  *   - a video must be attached (below) — checked at MINT time AND re-checked on

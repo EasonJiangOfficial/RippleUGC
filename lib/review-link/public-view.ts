@@ -289,18 +289,30 @@ export function toPublicStatus(
 /**
  * Actions offered right now. Only a genuinely PENDING post is actionable.
  *
- * This is the answer to "what about the posts that aren't awaiting a decision?"
- * — which, in production today, is all of them: every campaign has
- * `approvalMode = "NONE"` and `requireApproval = false`, so `postNeedsApproval`
- * is false everywhere and nothing is in PENDING_APPROVAL.
+ * This function is UNCHANGED by the 2026-07-30 creator-approval work, and that
+ * is the deliberate part: the buttons were always defined to light up on
+ * PENDING and nothing else, so extending WHICH posts reach PENDING extends the
+ * actionable set with no edit here.
  *
- * Those rows get a link that SHOWS the video with an honest status and NO
- * buttons. The alternative — newly routing posts into PENDING_APPROVAL so the
- * buttons have something to act on — would change WHEN posts publish and for
- * whom (115 SCHEDULED rows would become blocked on a stranger's click), which
- * the owner did not ask for. Turning approval on per campaign stays an explicit
- * brand decision in campaign settings; when it is on, these buttons light up
- * with no further change here.
+ * HISTORY, because the old note here is now half false. It used to read: "what
+ * about the posts that aren't awaiting a decision? — which, in production
+ * today, is all of them", since every campaign had `approvalMode = "NONE"` and
+ * `requireApproval = false`. Two things changed on 2026-07-30:
+ *   - `lib/approval/gate.ts` gained a per-post CREATOR branch, so a creator on
+ *     a campaign with NO brand can hold their own post at PENDING_APPROVAL and
+ *     have their (non-Ripple-user) campaign manager decide through this link.
+ *     Owner directive; the review link is the intended approval surface for
+ *     those rows, so these buttons SHOULD appear for them;
+ *   - new brand campaigns are created with approval already on (an app-level
+ *     default, not a schema default).
+ * The caution the old note expressed — that routing posts into
+ * PENDING_APPROVAL changes WHEN they publish and for whom — is still exactly
+ * right, which is why the creator hold is opt-in per post with no database
+ * default and NO backfill of existing rows: not one already-SCHEDULED post was
+ * moved into PENDING_APPROVAL by that change.
+ *
+ * Rows that are not pending still get a link that SHOWS the video with an
+ * honest status and NO buttons.
  */
 export function availableActionsFor(
   status: PublicReviewStatus,

@@ -195,7 +195,10 @@ describe("PlannerSlideout — blank-draft review link under upload", () => {
 
     // Review link sits inside the Video block, before Schedule.
     const videoLabel = screen.getByText("Video", { selector: "label" });
-    const scheduleLabel = screen.getByText("Schedule", { selector: "label" });
+    // By testid, not text: the schedule field's LABEL now reads "Publish no
+    // earlier than" while the creator approval hold is on (it defaults on).
+    // This assertion is about ordering, not copy.
+    const scheduleLabel = screen.getByTestId("schedule-label");
     const pos = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(pos(videoLabel, underUpload)).toBe(true);

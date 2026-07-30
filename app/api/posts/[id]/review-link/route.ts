@@ -94,10 +94,16 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
     error:
       "Review links are switched off for this post. Turn them back on to share it.",
   },
+  // Copy note: this route serves the CREATOR, and most of its callers are on
+  // their OWN campaigns, where there is no brand to ask — the old "Ask the
+  // brand to generate a new one" was a dead end for them. Only a rotate
+  // (POST /api/brand/posts/[id]/review-link?rotate=1, brand-only) revives a
+  // revoked token, so say what is true for everyone: this link is dead, and on
+  // a brand campaign the brand is who can mint another.
   SKIPPED_REVOKED: {
     status: 409,
     error:
-      "This review link was switched off. Ask the brand to generate a new one.",
+      "This review link was switched off and can't be reused. On a brand campaign the brand can generate a new one.",
   },
   // Another attach hook wrote the row between our read and our write. Nothing
   // is broken and nothing was lost — the next click reads the winner's token
