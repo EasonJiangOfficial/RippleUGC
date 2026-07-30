@@ -621,3 +621,86 @@ describe("approvalWasGenuine — per-post provenance ONLY, never campaign config
     ).toBe(true);
   });
 });
+
+/**
+ * The owner-reported end of the creator-approval bug (2026-07-30).
+ *
+ * The complaint was about the REVIEW PAGE: "I switch approval on and the review
+ * link still says No approval needed." The root cause was upstream — the post
+ * never reached PENDING_APPROVAL, because the PATCH route had no
+ * creator-flag hold trigger — but the claim that fixing the route is SUFFICIENT
+ * is a claim about THIS module, so it is asserted here rather than assumed.
+ *
+ * The fixture is the owner's actual campaign shape: `brandId: null`,
+ * `requireApproval: false`, `approvalMode: "NONE"` — a self-owned "Personal
+ * Brand" campaign with no brand gate anywhere. That is precisely the row a
+ * config-based inference would call "no approval needed", and precisely the row
+ * that must now render as actionable.
+ *
+ * Note what is NOT changed: `approvalWasGenuine` still refuses to read
+ * `creatorRequireApproval` (#1173 — "under-claiming a decision is safe,
+ * over-claiming one is the bug"), so a RELEASED creator-held post reports
+ * SCHEDULED_NO_APPROVAL_NEEDED rather than falsely claiming someone signed off.
+ */
+describe("a CREATOR-held post renders as actionable on the public review page", () => {
+  /** The owner's campaign: no brand, no brand-side approval config at all. */
+  const OWN_CAMPAIGN = {
+    name: "Personal Brand",
+    brandId: null,
+    approvalMode: "NONE",
+    requireApproval: false,
+  };
+
+  it("PENDING_APPROVAL ⇒ PENDING, with APPROVE/DENY/FEEDBACK offered", () => {
+    const held = row({
+      status: "PENDING_APPROVAL",
+      publishJobId: null, // a held post has no publish job
+      campaign: OWN_CAMPAIGN,
+    });
+
+    const view = toPublicReviewView(held, NOW);
+
+    expect(view.status).toBe("PENDING");
+    // The exact regression: this used to be "NO_APPROVAL_NEEDED" with an empty
+    // action list, because the post never got out of SCHEDULED.
+    expect(view.availableActions).toEqual(["APPROVE", "DENY", "FEEDBACK"]);
+  });
+
+  it("the coarse status mapper does not consult campaign config to get there", () => {
+    // Same status, no genuine approval, no brand config — still PENDING.
+    expect(toPublicStatus("PENDING_APPROVAL", null, false, false)).toBe("PENDING");
+    expect(availableActionsFor("PENDING")).toEqual([
+      "APPROVE",
+      "DENY",
+      "FEEDBACK",
+    ]);
+  });
+
+  it("a SCHEDULED post on the same campaign is still NOT actionable", () => {
+    // The contrast case — this is what the owner was seeing, and it stays
+    // correct for a post that genuinely is not held.
+    const notHeld = row({
+      status: "SCHEDULED",
+      reviewDecidedVia: null,
+      campaign: OWN_CAMPAIGN,
+    });
+
+    const view = toPublicReviewView(notHeld, NOW);
+
+    expect(view.status).toBe("SCHEDULED_NO_APPROVAL_NEEDED");
+    expect(view.availableActions).toEqual([]);
+  });
+
+  it("releasing a creator-held post does NOT retroactively claim an approval", () => {
+    // #1173 doctrine: `creatorRequireApproval` must never feed
+    // `approvalWasGenuine`. A self-released post has no reviewer decision, so
+    // it must not read "Approved".
+    const released = row({
+      status: "SCHEDULED",
+      reviewDecidedVia: null,
+      campaign: OWN_CAMPAIGN,
+    });
+    expect(approvalWasGenuine(released)).toBe(false);
+    expect(toPublicReviewView(released, NOW).status).not.toBe("APPROVED");
+  });
+});

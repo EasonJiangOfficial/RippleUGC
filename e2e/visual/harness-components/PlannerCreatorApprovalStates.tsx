@@ -33,6 +33,23 @@ import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 
 const POST_ID = "harness-post-held";
 
+/**
+ * States added 2026-07-30 for the EXISTING-POST toggle (the owner bug: #1198
+ * rendered the control only in the compose form, so a post that already existed
+ * could not have its approval changed at all):
+ *
+ *   ?state=existing-off   a live SCHEDULED post, approval OFF — the exact state
+ *                         the owner was stuck in. The toggle must be PRESENT
+ *                         here; before this change there was nothing to click.
+ *   ?state=existing-on    the same post with the flag persisted ON.
+ *   ?state=held           now ALSO carries the toggle, so a held post shows both
+ *                         ways out: "Approve & schedule" (release it now) and
+ *                         the toggle (drop the requirement entirely).
+ *
+ * All three mount the existing-post view, so they need `existingPostId`.
+ */
+const EXISTING_STATES = new Set(["existing-off", "existing-on", "held"]);
+
 function jsonResponse(body: unknown, status = 200): Response {
   return { ok: status < 400, status, json: async () => body } as unknown as Response;
 }
@@ -57,14 +74,20 @@ const OWN_CAMPAIGN = {
 };
 
 /** A post HELD by the creator's own toggle, with a real target. */
-function heldPost() {
+function heldPost(state: string) {
+  // A SCHEDULED post is the "existing-*" shape: not held, its targets live, and
+  // (for existing-on) the flag persisted true. `brandId: null` on the campaign
+  // is what lets the toggle render — a brand-owned campaign hides it, because
+  // there the brand's setting decides and the flag is never read.
+  const scheduled = state === "existing-off" || state === "existing-on";
+  const status = scheduled ? "SCHEDULED" : "PENDING_APPROVAL";
   return {
     id: POST_ID,
     description:
       "Three things I wish I knew before switching to the new serum ☀️",
     script: null,
     hashtags: "#skincare #routine",
-    status: "PENDING_APPROVAL",
+    status,
     rejectionReason: null,
     scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
     createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
@@ -76,12 +99,17 @@ function heldPost() {
       mimeType: "video/mp4",
     },
     videoUrl: null,
-    campaign: { id: "camp-1", name: "Personal Brand", color: "#6366f1" },
-    creatorRequireApproval: true,
+    campaign: {
+      id: "camp-1",
+      name: "Personal Brand",
+      color: "#6366f1",
+      brandId: null,
+    },
+    creatorRequireApproval: state !== "existing-off",
     targets: [
       {
         id: "target-1",
-        status: "PENDING_APPROVAL",
+        status,
         publishedAt: null,
         viewCount: null,
         platformPostId: null,
@@ -100,8 +128,8 @@ function heldPost() {
   };
 }
 
-function installStubFetch() {
-  const post = heldPost();
+function installStubFetch(state: string) {
+  const post = heldPost(state);
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(
       typeof input === "string" ? input : (input as Request).url ?? input,
@@ -112,7 +140,25 @@ function installStubFetch() {
     // Stubbed release: a capture must never move a real post.
     if (url.includes("/self-approve")) return jsonResponse({ ok: true });
     if (url.includes(`/api/posts/${POST_ID}`)) {
-      if (method === "GET") return jsonResponse(post);
+      // A PATCH carrying the approval flag is applied to the in-memory fixture
+      // and echoed back, so CLICKING the toggle in a capture produces the real
+      // post-save render (the component re-reads the row after saving). Nothing
+      // leaves the browser — this stub is the only "server" in play.
+      if (method === "PATCH") {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (typeof body.creatorRequireApproval === "boolean") {
+          const next = body.creatorRequireApproval
+            ? "PENDING_APPROVAL"
+            : "SCHEDULED";
+          post.creatorRequireApproval = body.creatorRequireApproval;
+          post.status = next;
+          // The route demotes/promotes the post's TARGETS under the same lock,
+          // so the fixture must too — otherwise the capture would show a held
+          // post whose accounts still read "SCHEDULED", i.e. exactly the
+          // inconsistent shape this feature exists to prevent.
+          for (const t of post.targets) t.status = next;
+        }
+      }
       return jsonResponse(post);
     }
     return jsonResponse({});
@@ -121,7 +167,7 @@ function installStubFetch() {
 
 export function PlannerCreatorApprovalStates({ state }: { state: string }) {
   useState(() => {
-    if (typeof window !== "undefined") installStubFetch();
+    if (typeof window !== "undefined") installStubFetch(state);
     return null;
   });
 
@@ -134,7 +180,7 @@ export function PlannerCreatorApprovalStates({ state }: { state: string }) {
     expires: "2099-01-01T00:00:00.000Z",
   };
 
-  const held = state === "held";
+  const mountsExistingPost = EXISTING_STATES.has(state);
 
   return (
     <SessionProvider session={session as never}>
@@ -151,7 +197,7 @@ export function PlannerCreatorApprovalStates({ state }: { state: string }) {
             prefillDate={new Date(
               Date.now() + 2 * 24 * 60 * 60 * 1000,
             ).toISOString()}
-            {...(held ? { existingPostId: POST_ID } : {})}
+            {...(mountsExistingPost ? { existingPostId: POST_ID } : {})}
             onPostCreated={() => {}}
             onPostUpdated={() => {}}
           />

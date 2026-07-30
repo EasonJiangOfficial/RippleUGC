@@ -601,6 +601,83 @@ const SURFACES: Surface[] = [
     settleMs: 600,
   },
 
+  // ── The EXISTING-post toggle (owner bug 2026-07-30) ──────────────────────
+  // #1198 rendered the control only in the COMPOSE form, so a post that already
+  // existed could not have its approval changed — the owner turned it on and
+  // the review page still said "No approval needed". These three prove the
+  // control now exists on a live post, reads the PERSISTED value rather than
+  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the release control on a held post.
+  {
+    slug: "planner-existing-approval-off",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // Drives the REAL toggle rather than feeding the `existing-on` fixture, so
+    // the capture proves the interaction produces the state (the post flips to
+    // Pending approval and the release control appears) instead of proving a
+    // prop was passed.
+    slug: "planner-existing-approval-on",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForTimeout(400);
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The held post at the toggle. Its companion `-banner` capture below shows
+    // the release control on the SAME post — the two together are the "both
+    // ways out" evidence; the slide-out scrolls internally, so no single
+    // viewport can hold both.
+    slug: "planner-existing-approval-held-toggle",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("existing-creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-existing-approval-held-banner",
+    path: "/review/harness/planner-creator-approval?state=held",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof: click the toggle on a live SCHEDULED post and the
+    // post becomes genuinely held — status badge flips to PENDING APPROVAL and
+    // the "Waiting for approval" release banner appears. Before this change
+    // there was no control to click at all.
+    slug: "planner-existing-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=existing-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("existing-creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.getByTestId("self-held-banner").waitFor({ timeout: 5000 });
+      await page.getByTestId("self-held-banner").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+    },
+  },
+
   // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
   // Both load via a client-side stubbed fetch on mount.
   {
