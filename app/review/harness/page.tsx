@@ -168,6 +168,19 @@ export default function HarnessIndex() {
       label: "Sidebar `resources` entry — hidden via hiddenNavItems",
     },
     {
+      href: "/review/harness/connect-warmup-warning-modal?case=instagram-connect",
+      label:
+        "ConnectWarmupWarningModal — Instagram connect (blocker fix: scrollable Modal + collapsed Personal-account disclosure)",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=close-cycle",
+      label: "Modal regression check — CloseCycleConfirmModal",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=remove-creator",
+      label: "Modal regression check — RemoveCreatorDialog",
+    },
+    {
       href: "/review/harness/top-videos-defect1",
       label:
         "BrandTopVideos — defect-1 fix: grid survives an unrelated parent re-render",

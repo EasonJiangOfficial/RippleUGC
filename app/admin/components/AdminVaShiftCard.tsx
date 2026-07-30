@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock, Loader2, Plus, Trash2 } from "lucide-react";
+import { Clock, Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
@@ -333,7 +334,7 @@ export function AdminVaShiftCard({ vaUserId, vaLabel }: AdminVaShiftCardProps) {
             onClick={() => void save()}
             className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
           >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+            {saving ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : <Clock className="h-4 w-4" />}
             Save shift
           </button>
         </div>

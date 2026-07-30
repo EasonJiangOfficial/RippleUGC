@@ -16,7 +16,7 @@ import {
   TrendingUp,
   Percent,
   Wallet,
-  Loader2,
+
   RefreshCw,
   Ban,
   Users,
@@ -430,7 +430,7 @@ function AdminReferralsAnalyticsSection() {
                           className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-1 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-40"
                         >
                           {invalidatingId === row.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
                           ) : (
                             <Ban className="h-3 w-3" />
                           )}

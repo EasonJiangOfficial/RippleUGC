@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { AlertTriangle, Captions, Copy, RefreshCw } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
@@ -119,9 +120,11 @@ export function PostTranscriptCard({
                 disabled={isTranscribing}
                 className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-500 hover:text-blue-400 bg-blue-500/10 border border-blue-500/20 rounded-lg transition-colors disabled:opacity-50"
               >
-                <RefreshCw
-                  className={`w-3 h-3 ${isTranscribing ? "animate-spin" : ""}`}
-                />
+                {isTranscribing ? (
+                  <RippleLoader variant="inline" hideLabel color="current" label="Transcribing" size={12} />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
                 {isTranscribing ? "Transcribing..." : "Re-transcribe"}
               </button>
             )}

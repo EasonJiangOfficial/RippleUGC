@@ -12,9 +12,11 @@
  *
  * Instagram-only add-on: Meta/Post for Me reject Personal accounts, and the
  * OAuth UI tells users to "switch" even when the Personal login is the UGC
- * account they want. We cannot fix Meta's requirement, so we show the two
- * workarounds (convert then 3-dot switch, or log into the UGC account first)
- * in this modal before redirecting.
+ * account they want. We cannot fix Meta's requirement, and we have no way to
+ * DETECT Personal vs. Business from here, so the workaround is a collapsed
+ * "What if it's a Personal account?" disclosure — irrelevant to most users
+ * (whose account is already Business), so it stays out of the way unless
+ * opened.
  *
  * Intentionally has NO "don't show again" suppression — the product decision
  * is to show it on every connect-initiation, from every entry point.
@@ -24,7 +26,8 @@
  * through this — only the three social creator platforms.
  */
 
-import { AlertTriangle, Flame, Film, Ban, Instagram } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, Flame, Film, Ban, Instagram, ChevronDown } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 
@@ -60,8 +63,12 @@ export function ConnectWarmupWarningModal({
   // Meta Graph / Post for Me only accept Instagram Business or Creator
   // accounts. Personal accounts hit a "switch account" dead-end even when
   // that personal login IS the UGC account the user wants. We cannot bypass
-  // Meta's requirement; surface the workarounds before leaving Ripple.
+  // Meta's requirement; surface the workaround before leaving Ripple — but
+  // collapsed by default (see the disclosure below), since we have no way to
+  // detect Personal vs. Business here and this is irrelevant to most users.
   const showInstagramPersonalAccountWarning = platformLabel === "Instagram";
+  const [personalAccountInfoExpanded, setPersonalAccountInfoExpanded] =
+    useState(false);
 
   return (
     <Modal isOpen={isOpen} onClose={onCancel} title="Connect a warmed-up account">
@@ -108,35 +115,52 @@ export function ConnectWarmupWarningModal({
 
         {showInstagramPersonalAccountWarning ? (
           <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3">
-            <div className="flex items-start gap-3">
-              <Instagram className="mt-0.5 h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" />
-              <div className="space-y-2 text-sm text-themed">
-                <p>
+            <button
+              type="button"
+              onClick={() => setPersonalAccountInfoExpanded((v) => !v)}
+              className="flex w-full items-center gap-3 text-left"
+              aria-expanded={personalAccountInfoExpanded}
+            >
+              <Instagram className="h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" />
+              <span className="flex-1 text-sm font-medium text-themed">
+                What if it&apos;s a Personal account?
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300 transition-transform ${
+                  personalAccountInfoExpanded ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+            {personalAccountInfoExpanded && (
+              <div className="mt-2 space-y-2 pl-8 text-sm text-themed">
+                <p className="text-themed-muted">
                   Instagram only connects{" "}
                   <span className="font-bold text-sky-800 dark:text-sky-200">
                     Creator or Business
                   </span>{" "}
-                  accounts. If the account already logged in in your browser is
-                  still Personal, Instagram will tell you to{" "}
-                  <span className="font-medium">switch</span> even when that is
-                  the UGC account you want.
+                  accounts, and will tell you to{" "}
+                  <span className="font-medium">switch</span> even if your
+                  Personal login is the UGC account you want.
                 </p>
-                <ul className="list-disc space-y-1.5 pl-4 text-themed-muted">
+                <ol className="list-decimal space-y-1.5 pl-4 text-themed-muted">
                   <li>
-                    Convert the account already logged in to{" "}
-                    <span className="font-medium text-themed">Creator</span>,
-                    then use the{" "}
-                    <span className="font-medium text-themed">3 dots</span> menu
-                    to switch accounts and continue, or
+                    In Instagram, make sure you&apos;re logged into your{" "}
+                    <span className="font-medium text-themed">
+                      UGC Instagram account
+                    </span>{" "}
+                    (use the{" "}
+                    <span className="font-medium text-themed">3 dots</span>{" "}
+                    menu to switch if you&apos;re not).
                   </li>
                   <li>
-                    Log into your UGC Instagram account in this browser first,
-                    then switch that account to Creator or Business when
-                    Instagram prompts you.
+                    If it&apos;s still Personal, convert{" "}
+                    <span className="font-medium text-themed">that</span>{" "}
+                    account to Creator or Business when Instagram prompts you,
+                    then continue.
                   </li>
-                </ul>
+                </ol>
               </div>
-            </div>
+            )}
           </div>
         ) : null}
 

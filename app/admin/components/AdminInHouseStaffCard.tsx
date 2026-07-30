@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { UserPlus, Loader2, Link2, Trash2 } from "lucide-react";
+import { UserPlus, Link2, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import {
@@ -351,7 +352,7 @@ export function AdminInHouseStaffCard({
         className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
       >
         {submitting ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
         ) : (
           <Link2 className="h-4 w-4" />
         )}
@@ -389,7 +390,7 @@ export function AdminInHouseStaffCard({
                 className="inline-flex items-center gap-1 text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
               >
                 {revokingId === s.userId ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                 ) : (
                   <Trash2 className="h-3.5 w-3.5" />
                 )}

@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Creator-facing "connect your bank to get paid" prompt for a sponsored brand
@@ -12,7 +13,7 @@
  * the returned Stripe Express link.
  */
 import { useEffect, useState } from "react";
-import { Landmark, Loader2 } from "lucide-react";
+import { Landmark } from "lucide-react";
 import {
   DEFAULT_PAYOUT_COUNTRY,
   SUPPORTED_PAYOUT_COUNTRY_OPTIONS,
@@ -128,7 +129,7 @@ export function CreatorPayoutPrompt() {
           disabled={connecting}
           className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
         >
-          {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
+          {connecting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
           {started ? "Continue setup" : "Connect bank"}
         </button>
       </div>

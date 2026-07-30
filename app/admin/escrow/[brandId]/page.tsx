@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * /admin/escrow/[brandId] — per-brand drill-in ledger view + the audited
@@ -7,7 +8,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd, formatDateTime, EntryTypeBadge, StatusBadge } from "../components/format";
 import { AdjustmentPanel } from "../components/AdjustmentPanel";
@@ -93,7 +94,7 @@ export default function AdminEscrowBrandDetailPage() {
   if (loading && !data) {
     return (
       <div className="flex justify-center py-24">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }

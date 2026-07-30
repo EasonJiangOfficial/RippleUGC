@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useState } from "react";
-import { Link2Off, Loader2 } from "lucide-react";
+import { Link2Off } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 
 interface UnlinkButtonProps {
@@ -55,7 +56,7 @@ export function UnlinkButton({
       className="inline-flex items-center justify-center w-6 h-6 rounded-md text-themed/40 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-150"
     >
       {loading ? (
-        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
       ) : (
         <Link2Off className="w-3.5 h-3.5" />
       )}

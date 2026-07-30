@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Community leader Roadmap builder. WEEKS are the primary organizer (nameable);
@@ -36,7 +37,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Map as MapIcon, Plus, Trash2, Loader2, Eye, EyeOff, Pencil, GripVertical, X } from "lucide-react";
+import { Map as MapIcon, Plus, Trash2, Eye, EyeOff, Pencil, GripVertical, X } from "lucide-react";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
 import {
   DndContext,
@@ -429,7 +430,7 @@ export default function RoadmapBuilderPage() {
   if (loading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }

@@ -2644,7 +2644,11 @@ export function PlannerSlideout({
                         className="ml-1 p-1 rounded-md text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50 shrink-0"
                         title="Retry publishing"
                       >
-                        <RotateCcw className={`w-3.5 h-3.5 ${retryingTargetId === t.id ? "animate-spin" : ""}`} />
+                        {retryingTargetId === t.id ? (
+                          <RippleLoader variant="inline" hideLabel color="current" label="Retrying" size={14} />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
                       </button>
                     )}
                   </div>

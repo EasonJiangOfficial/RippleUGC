@@ -760,9 +760,13 @@ export default function DashboardPage() {
                     title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
                     data-tutorial="refresh-views"
                   >
-                    <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
-                      <RefreshCw className="h-4 w-4" />
-                    </motion.span>
+                    {/* isLoading already renders the ripple spinner (Button.tsx) — a
+                        second rotating RefreshCw here was a double-spinner bug. */}
+                    {!isRefreshing && (
+                      <span className="mr-2 inline-flex">
+                        <RefreshCw className="h-4 w-4" />
+                      </span>
+                    )}
                     Refresh Views
                   </Button>
                   {showRefreshPulse && (
