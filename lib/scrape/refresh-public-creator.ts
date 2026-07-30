@@ -281,7 +281,39 @@ export async function refreshPublicCreator(
   // than duplicated at every call site. Checked BEFORE the scrape lock is
   // even acquired — a confirmed-dead skip should cost nothing, not even a
   // Redis round-trip.
-  if (creator.handleDeadAt && !options.allowDeadHandleRetry) {
+  // Codex finding — the explicit-opt-in flag above is wired ONLY into the
+  // single-creator "scrape this source" route
+  // (app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts). The
+  // DEDICATED Retry endpoint for an already-errored source
+  // (app/api/campaigns/[id]/inspiration/[sourceId]/retry/route.ts) is a
+  // DIFFERENT route: it clears `scrapeError` AND `lastScrapedAt` to null and
+  // re-enqueues onto the SAME scrapeQueue the cron/rotation path uses, so
+  // worker/scrape.ts calls this function with `tier: "bulk"` and no
+  // `allowDeadHandleRetry` at all. For an already handle-dead creator that
+  // hit the hard block above WITHOUT this carve-out, the retry job returned
+  // `handleDeadSkipped: true` without writing anything — `lastScrapedAt`
+  // stayed null forever, and the UI (which reads `lastScrapedAt: null` + no
+  // error as "still mid-scrape") sat on an infinite "Fetching videos…"
+  // spinner with no way to clear it through that button.
+  //
+  // Detected structurally instead of threading a new option through the
+  // BullMQ job payload: `handleDeadAt` set AND `lastScrapedAt` null cannot
+  // occur through the normal confirmation ladder — every scrape attempt
+  // (success, failure, confirmed-gone) always stamps a fresh
+  // `lastScrapedAt` in this same function, and the automated rotation
+  // selection queries (HANDLE_ALIVE_WHERE et al.) never even select a
+  // handle-dead row in the first place. The ONLY writer in the codebase
+  // that nulls `lastScrapedAt` on an existing row is the Retry endpoint
+  // above, so this combination reliably means "a human just asked for this
+  // row specifically" — exactly the signal `allowDeadHandleRetry` exists to
+  // express. Treated as an implicit opt-in: the call proceeds to a real
+  // scrape attempt, which either clears the dead state (success) or stamps
+  // a fresh `scrapeError` (failure) — either way the spinner resolves
+  // instead of hanging forever.
+  const explicitRetrySignal =
+    creator.handleDeadAt !== null && creator.lastScrapedAt === null;
+
+  if (creator.handleDeadAt && !options.allowDeadHandleRetry && !explicitRetrySignal) {
     console.log(
       `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
         `handle confirmed dead (${creator.handleDeadReason ?? "no reason recorded"}) — ` +
