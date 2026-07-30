@@ -1,0 +1,226 @@
+/**
+ * Hyper Credits — `refundCredits`, the PERMANENT-FAILURE give-back.
+ *
+ * Owner spec Q3: "Debit at schedule, refund on failure". This is the refund half,
+ * and the spec doc names it "the hard part" for good reason: a refund MINTS
+ * credits, so every weakness here is a way for a user to get free work.
+ *
+ * ─── TWO INDEPENDENT GUARDS, because either alone is defeatable ────────────
+ *   1. IDEMPOTENCY KEY (@unique). Stops a redelivered event / retried job that
+ *      re-derives the SAME key.
+ *   2. THE PER-REFERENCE BOUND. Σ REFUND for a (refType, refId) can never exceed
+ *      Σ |DEBIT| for that SAME reference.
+ *
+ * Guard 2 is not redundant. The realistic failure is a worker that regenerates
+ * its key — a new attempt id, a restarted job, a redeployed queue — which slips
+ * past key-based dedupe entirely while looking completely correct. The bound is
+ * what makes double-refunding impossible rather than merely unlikely, and it is
+ * computed from the LEDGER ITSELF (an aggregate over the reference) rather than
+ * from a mutable "refunded" flag that could drift.
+ *
+ * ─── WHO decides a failure is PERMANENT ───────────────────────────────────
+ * NOT this module. It refunds what it is told to refund, bounded by the charge.
+ * "Permanently failed" (as distinct from a transient failure that will
+ * auto-retry) is the publish pipeline's judgement, and the spec doc flags it as
+ * still needing a precise definition:
+ *
+ *   ⚠️ OPEN QUESTION for the owner (docs/plans/ripple-v2-spec-decisions.md, Q3):
+ *   are USER-CAUSED permanent failures refundable? A revoked OAuth token, a
+ *   deleted connected account, or a video the platform rejects for content are
+ *   all permanent, but they are the user's doing, and we did the work. This
+ *   module deliberately takes NO position — the caller decides whether to call
+ *   it — so that answering the question later needs no change here.
+ *
+ * ─── WORKER BOUNDARY ─────────────────────────────────────────────────────
+ * The WORKER is what observes a permanent failure, so this file (like all of
+ * lib/credits) must stay importable from a plain Node process: Prisma only, no
+ * next/*, no next-auth, no lib/alerts. Enforced by __tests__/boundary.test.ts.
+ */
+import { prisma } from "@/lib/prisma";
+import { InvalidCreditEntryError, RefundExceedsChargeError } from "./errors";
+import { postCreditEntryInTx } from "./ledger";
+import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+
+export interface RefundCreditsInput {
+  userId: string;
+  /** The reference the original DEBIT was posted against. The refund bound is
+   *  computed over this exact pair, so BOTH must match the debit. */
+  refType: string;
+  refId: string;
+  idempotencyKey: string;
+  /** Omit to refund the ENTIRE still-refundable remainder for the reference
+   *  (the normal permanent-failure case). Supply for a partial refund. */
+  credits?: number;
+  cycleKey?: string | null;
+  memo?: string | null;
+}
+
+export type RefundCreditsResult =
+  | {
+      ok: true;
+      duplicate: boolean;
+      refundedCredits: number;
+      balanceCredits: number;
+      entryId: string;
+    }
+  | {
+      ok: false;
+      /** Nothing remains refundable for this reference: it was never charged, or
+       *  it has already been fully refunded. Deliberately NOT an exception — a
+       *  worker seeing repeated permanent failures for the same reference must
+       *  not crash. */
+      reason: "NOTHING_TO_REFUND";
+      chargedCredits: number;
+      alreadyRefundedCredits: number;
+      balanceCredits: number;
+      message: string;
+    };
+
+/**
+ * How many credits remain refundable for one reference, derived from the ledger.
+ *
+ * Exported because the scheduling/worker layer legitimately needs to ask "is
+ * there anything to give back" without attempting a write.
+ */
+export async function refundableCredits(
+  tx: PrismaTx,
+  creditAccountId: string,
+  refType: string,
+  refId: string,
+): Promise<{ chargedCredits: number; alreadyRefundedCredits: number; refundableCredits: number }> {
+  const [debitAgg, refundAgg] = await Promise.all([
+    tx.creditLedgerEntry.aggregate({
+      where: { creditAccountId, refType, refId, type: "DEBIT" },
+      _sum: { amountCredits: true },
+    }),
+    tx.creditLedgerEntry.aggregate({
+      where: { creditAccountId, refType, refId, type: "REFUND" },
+      _sum: { amountCredits: true },
+    }),
+  ]);
+
+  // DEBIT amounts are negative; REFUND amounts positive.
+  const chargedCredits = -(debitAgg._sum.amountCredits ?? 0);
+  const alreadyRefundedCredits = refundAgg._sum.amountCredits ?? 0;
+  return {
+    chargedCredits,
+    alreadyRefundedCredits,
+    // Never negative, even if history is somehow inconsistent.
+    refundableCredits: Math.max(0, chargedCredits - alreadyRefundedCredits),
+  };
+}
+
+/** Refund inside a caller-owned transaction. */
+export async function refundCreditsInTx(
+  tx: PrismaTx,
+  input: RefundCreditsInput,
+): Promise<RefundCreditsResult> {
+  if (
+    input.credits != null &&
+    (!Number.isInteger(input.credits) || input.credits <= 0)
+  ) {
+    throw new InvalidCreditEntryError(
+      `refund credits must be a positive integer when supplied, got ${input.credits}`,
+    );
+  }
+
+  const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  /**
+   * NO ACCOUNT ⇒ NOTHING TO REFUND, returned as a typed result rather than
+   * thrown.
+   *
+   * This is deliberately plan-AGNOSTIC and is what keeps refunds safe for a
+   * LITE user (owner spec Q8): the WORKER observes a permanent publish failure
+   * and calls this without necessarily knowing the user's tier, and a LITE user
+   * legitimately has no CreditAccount at all. Throwing here would crash the
+   * worker's failure handler on every LITE failure. The LEDGER is the authority:
+   * no debit ⇒ no refund, whatever the plan. That makes a plan argument
+   * unnecessary here, and one fewer thing a caller can get wrong.
+   */
+  if (!account) {
+    return {
+      ok: false,
+      reason: "NOTHING_TO_REFUND",
+      chargedCredits: 0,
+      alreadyRefundedCredits: 0,
+      balanceCredits: 0,
+      message:
+        `no credit account for userId ${input.userId} — nothing was ever charged, so there is ` +
+        `nothing to refund (this is the normal, expected result for a user on a plan that is ` +
+        `not credit-metered)`,
+    };
+  }
+
+  // Guard 1: an exact replay is acked before anything else, so a redelivered
+  // event can never refund twice.
+  const existing = await tx.creditLedgerEntry.findUnique({
+    where: { idempotencyKey: input.idempotencyKey },
+  });
+  if (existing && existing.creditAccountId === account.id) {
+    return {
+      ok: true,
+      duplicate: true,
+      refundedCredits: existing.amountCredits,
+      balanceCredits: account.balanceCredits,
+      entryId: existing.id,
+    };
+  }
+
+  // Guard 2: the per-reference bound, derived from the ledger.
+  const bound = await refundableCredits(tx, account.id, input.refType, input.refId);
+
+  if (bound.refundableCredits === 0) {
+    return {
+      ok: false,
+      reason: "NOTHING_TO_REFUND",
+      chargedCredits: bound.chargedCredits,
+      alreadyRefundedCredits: bound.alreadyRefundedCredits,
+      balanceCredits: account.balanceCredits,
+      message:
+        bound.chargedCredits === 0
+          ? `nothing was ever charged for ${input.refType}/${input.refId}`
+          : `${input.refType}/${input.refId} is already fully refunded ` +
+            `(${bound.alreadyRefundedCredits} of ${bound.chargedCredits})`,
+    };
+  }
+
+  const requested = input.credits ?? bound.refundableCredits;
+  if (requested > bound.refundableCredits) {
+    throw new RefundExceedsChargeError(
+      input.refType,
+      input.refId,
+      bound.refundableCredits,
+      requested,
+    );
+  }
+
+  const posted = await postCreditEntryInTx(tx, {
+    creditAccountId: account.id,
+    type: "REFUND",
+    amountCredits: requested,
+    cycleKey: input.cycleKey ?? account.currentCycleKey,
+    refType: input.refType,
+    refId: input.refId,
+    idempotencyKey: input.idempotencyKey,
+    memo: input.memo ?? null,
+  });
+
+  return {
+    ok: true,
+    duplicate: posted.duplicate,
+    refundedCredits: requested,
+    balanceCredits: posted.account.balanceCredits,
+    entryId: posted.entry.id,
+  };
+}
+
+/**
+ * Stand-alone entrypoint: opens its own interactive transaction.
+ *
+ * NOTE: the kill switch is deliberately NOT consulted. A refund moves value BACK
+ * to the user; blocking it during our own billing incident would only punish the
+ * user for our problem. See lib/credits/kill-switch.ts.
+ */
+export async function refundCredits(input: RefundCreditsInput): Promise<RefundCreditsResult> {
+  return prisma.$transaction(async (tx) => refundCreditsInTx(tx, input), CREDIT_TX_OPTIONS);
+}

@@ -18,6 +18,21 @@ enum UserRole {
 
 enum Plan {
   FREE
+  // LITE = Ripple V2's entry paid tier (Hyper Credits epic). ADDED AHEAD OF ITS
+  // CONSUMERS ON PURPOSE: the LITE/PRO/MAX tier restructure (and folding ULTRA
+  // into MAX) is a LATER unit, but a Postgres enum value must physically exist
+  // in the database before any code path can reference it, and `ALTER TYPE ...
+  // ADD VALUE` cannot be followed by a USE of that value in the same
+  // transaction.
+  //
+  // LITE is NOT credit-metered (owner spec Q8) — it keeps posting via
+  // Post-for-Me under the existing plan-quota path. See lib/credits/plans.ts;
+  // do NOT model LITE as "a metered plan whose allotment is 0".
+  //
+  // NOTE: `lib/plan.ts` and `lib/plan-features.ts` each declare their OWN
+  // hand-written `Plan` union that must be kept in sync with this enum, or
+  // Prisma's generated type stops being assignable to them.
+  LITE
   PRO
   MAX
   // ULTRA = managed / done-for-you tier above MAX (apply-approved, not on public
@@ -476,6 +491,14 @@ model User {
   payCycleFundings       PayCycleFunding[]        @relation("BrandPayCycleFundings")
   payoutTransfers        PayoutTransfer[]         @relation("CreatorPayoutTransfers")
   escrowAccount          EscrowAccount?
+
+  // Hyper Credits (Ripple V2). Back-relation only — no DB column on User.
+  // Deliberately mirrors the escrowAccount relation above: the ONLY FK to User
+  // in the credit stack is CreditAccount.userId (onDelete: Restrict). Ledger
+  // entries and cycle events carry a DENORMALIZED userId column with NO
+  // relation of their own, so this epic adds exactly ONE new obstacle to
+  // deleting a User (the same one escrow already adds) rather than three.
+  creditAccount          CreditAccount?
 
   creatorReferralCode    CreatorReferralCode?
   referralsGiven         ReferralAttribution[]    @relation("ReferralsGiven")
@@ -7235,6 +7258,313 @@ model EscrowKillSwitch {
   /// WHEN it was last ENGAGED (not cleared on disengage — it is the "last
   /// engaged at" marker, and doubles as the identity of one engagement
   /// episode for per-process alert de-duplication).
+  engagedAt DateTime?
+
+  updatedAt DateTime @updatedAt
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// HYPER CREDITS (Ripple V2) — the credit ledger.
+//
+// Deliberately a STRUCTURAL COPY of the escrow ledger above (EscrowAccount /
+// EscrowLedgerEntry, prisma/schema.prisma + lib/escrow/*), because that shape
+// is the only metering in this repo that is actually trustworthy:
+//   - append-only immutable entries with SIGNED integer amounts (a balance is
+//     never changed by mutating a row);
+//   - a @unique idempotencyKey on every entry, so a retried caller is a no-op
+//     ack rather than a double-charge;
+//   - a CACHED balance that stays derivable from the entries, plus an
+//     assertion that proves cache == replay (lib/credits/ledger.ts
+//     `assertCreditInvariant`);
+//   - a `version` column driving a `WHERE id = ? AND version = ?` CAS, so two
+//     concurrent writers can never both commit (no read-then-write race);
+//   - onDelete: Restrict everywhere, so financial history can never be
+//     cascaded away by a parent delete;
+//   - a kill switch (CreditKillSwitch);
+//   - it fails CLOSED.
+//
+// Explicitly NOT modeled on the repo's OTHER metering, which must not be
+// reused for this: the Redis budget guards and `meterUsage` fail OPEN and are
+// documented lossy, and `incrementPostUsage` is an outright NO-OP with two
+// live call sites that look like real quota debits — anything wired into it
+// debits nothing at all.
+//
+// ─── What differs from escrow, and why ────────────────────────────────────
+//  1. NO reservation table. The owner's spec debits at SCHEDULE time and
+//     refunds on permanent failure, so there is never a hold that resolves
+//     over time. This removes escrow's entire reservation/consumption layer.
+//  2. NO dated buckets and NO oldest-first consumption. Unused credits EXPIRE
+//     at cycle end (no rollover), so a single per-account balance is
+//     sufficient. NOTE FOR THE OWNER: this is the cheap, correct-for-today
+//     choice, and it does lock out rollover without a later schema change.
+//  3. Credits are a WHOLE-UNIT internal unit of account, not money. Int
+//     (not cents, not Decimal) — 1 credit = 1 post incl. warmup, 4 = editing.
+//  4. Its kill switch fails CLOSED (escrow's payout brake deliberately fails
+//     OPEN). See lib/credits/kill-switch.ts for the full argument: refusing to
+//     schedule is a visible, recoverable outcome, whereas delivering unpaid
+//     work is silent and unrecoverable.
+// ════════════════════════════════════════════════════════════════════════════
+
+enum CreditAccountStatus {
+  ACTIVE
+  /// Frozen: every DEBIT is refused. Credits can still be granted/refunded IN
+  /// (an operator un-wedging an account must be able to make the user whole),
+  /// mirroring EscrowAccountStatus.FROZEN's ADJUSTMENT carve-out.
+  FROZEN
+}
+
+/// What caused a CreditLedgerEntry. SIGN IS FIXED PER TYPE and enforced in
+/// lib/credits/ledger.ts's `validateEntryShape` — a positive DEBIT or a
+/// negative GRANT is rejected before any read or write.
+enum CreditEntryType {
+  /// + The monthly plan allotment. Exactly one per (account, cycle), enforced
+  ///   BOTH by the deterministic idempotencyKey AND structurally by
+  ///   CreditCycleEvent's @@unique([creditAccountId, cycleKey, kind]).
+  GRANT
+  /// + A purchased top-up. UNLIMITED per cycle (unlike GRANT) — this is why
+  ///   the per-cycle uniqueness lives on CreditCycleEvent and NOT on a
+  ///   (account, type, cycle) constraint over this table.
+  TOPUP
+  /// − A billable action was scheduled. Priced by the versioned rate table
+  ///   (lib/credits/rates.ts); `rateVersion` on the entry records WHICH
+  ///   version priced it, so a historical charge stays explainable after a
+  ///   price change.
+  DEBIT
+  /// + Give back a DEBIT because the work PERMANENTLY failed. Bounded: the
+  ///   total refunded for a (refType, refId) can never exceed what was
+  ///   debited for that same reference (RefundExceedsChargeError).
+  REFUND
+  /// − End-of-cycle sweep of the unused balance to zero. No rollover.
+  EXPIRY
+  /// ± Audited manual correction. Requires createdById. The ONLY type
+  ///   permitted against a FROZEN account.
+  ADJUSTMENT
+}
+
+/// One per user — the per-cycle Hyper Credit balance.
+///
+/// `balanceCredits` is a CACHE. It is always re-derivable as the plain signed
+/// SUM of every CreditLedgerEntry for the account (lib/credits/ledger.ts
+/// `deriveCreditBalance`) — and it stays that way ACROSS cycle boundaries
+/// precisely because expiry is posted as a real negative EXPIRY entry rather
+/// than by resetting this column. That is what keeps reconciliation a single
+/// aggregate with no cycle-scoping, and it is why expiry MUST never be
+/// implemented as a direct write to this field.
+///
+/// `version` is an optimistic-concurrency guard bumped on every
+/// balance-mutating write via a `WHERE id = ? AND version = ?` CAS
+/// `updateMany`; the loser of a race matches 0 rows and throws
+/// StaleCreditVersionError. Combined with the per-account Postgres advisory
+/// lock taken as the first statement in every credit transaction
+/// (lib/credits/tx.ts), concurrent debits cannot oversell the balance.
+model CreditAccount {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  /// CACHED current balance, in whole credits. Never negative — every writer
+  /// in lib/credits/ledger.ts refuses a write that would take it below zero
+  /// (there is NO overdraft and NO auto-purchase: an insufficient balance
+  /// BLOCKS the schedule and surfaces a top-up upsell instead).
+  balanceCredits Int @default(0)
+
+  /// The billing cycle the current balance belongs to, e.g. "2026-07".
+  /// INFORMATIONAL/observability only — no logic branches on it, and it is
+  /// NOT what makes grant/expiry idempotent (CreditCycleEvent is). Kept so an
+  /// operator can see at a glance which cycle a stale balance is from.
+  currentCycleKey String?
+
+  /// Lifetime rollups (cache; derivable) for the balance page + reconciliation.
+  /// BigInt, not Int, for the same reason escrow's are: unbounded accumulators
+  /// over the account's whole lifetime. Cheap now, painful to migrate later.
+  lifetimeGrantedCredits BigInt @default(0)
+  lifetimeSpentCredits   BigInt @default(0)
+
+  status  CreditAccountStatus @default(ACTIVE)
+  version Int                 @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// RESTRICT, not CASCADE — deleting a User must NEVER silently delete their
+  /// credit history. Mirrors EscrowAccount.brand exactly, and is the ONLY new
+  /// FK to User this epic adds.
+  user        User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  entries     CreditLedgerEntry[]
+  cycleEvents CreditCycleEvent[]
+
+  @@index([status])
+}
+
+/// Immutable, append-only credit ledger line. NEVER updated or deleted after
+/// insert — a correction is always a NEW compensating entry (ADJUSTMENT).
+/// `idempotencyKey` is the sole re-post guard: a retried scheduler/cron/worker
+/// re-derives the SAME key and the duplicate is a no-op ack that returns the
+/// pre-existing row and mutates no balance.
+///
+/// FAN-OUT NOTE (spec Q1): one post to five connected accounts is ONE credit,
+/// not five. That is enforced by the CALLER deriving ONE idempotencyKey per
+/// scheduled post GROUP (not per PostTarget) — so even a scheduling layer that
+/// mistakenly calls debit once per target charges exactly once. There is no
+/// per-target column here on purpose; adding one would invite the wrong shape.
+model CreditLedgerEntry {
+  id              String @id @default(cuid())
+  creditAccountId String
+
+  /// Denormalized for fast per-user queries + audit survival independent of
+  /// the account row (mirrors EscrowLedgerEntry.brandId, including having NO
+  /// relation field/FK of its own). ALWAYS server-derived from
+  /// account.userId at write time — lib/credits/ledger.ts never trusts a
+  /// caller-supplied userId.
+  userId String
+
+  type CreditEntryType
+
+  /// SIGNED whole credits: credits > 0 (GRANT, TOPUP, REFUND, positive
+  /// ADJUSTMENT), debits < 0 (DEBIT, EXPIRY, negative ADJUSTMENT). Never 0 —
+  /// a no-op entry is never appended.
+  amountCredits Int
+
+  /// Running cache: the account's balanceCredits immediately after this entry
+  /// committed. Unlike escrow's balanceAfterCents this IS a single monotonic
+  /// sequence — there is only ONE bucket here, so consecutive rows in
+  /// createdAt order genuinely chain, and a row-by-row replay is a valid
+  /// spot-check.
+  balanceAfterCredits Int
+
+  /// Which version of the rate table (lib/credits/rates.ts) priced this entry.
+  /// Stamped on EVERY type, not just DEBIT, so the pricing regime in force is
+  /// recoverable for any row. This is what keeps a historical charge
+  /// explainable after a price change — without it, "why was this 4 credits?"
+  /// becomes unanswerable the moment the table is edited.
+  rateVersion Int
+
+  /// The billable action key from the rate table ("POST", "EDIT", ...) for a
+  /// DEBIT; null for GRANT/TOPUP/EXPIRY/ADJUSTMENT. A plain String, not an
+  /// enum, ON PURPOSE: a new billable action must be priceable by editing the
+  /// rate table alone, with NO migration (spec Q1's open sub-questions leave
+  /// the action set genuinely unsettled).
+  action String?
+
+  /// How many UNITS of `action` this entry priced — units of the billable
+  /// OPERATION, never per-platform targets (see the fan-out note above).
+  unitCount Int?
+
+  /// The billing cycle this entry belongs to, e.g. "2026-07". Set on every
+  /// entry for reporting; NOT an idempotency mechanism.
+  cycleKey String?
+
+  /// Polymorphic provenance — what caused this line.
+  /// e.g. ("SCHEDULED_POST_GROUP", <groupId>) | ("EDIT_JOB", <jobId>)
+  /// | ("STRIPE_TOPUP", <paymentIntentId>) | ("CYCLE", <cycleKey>).
+  /// A REFUND's bound is computed over (refType, refId) — see
+  /// lib/credits/refund.ts — so a refundable DEBIT MUST carry both.
+  refType String?
+  refId   String?
+
+  idempotencyKey String   @unique
+  memo           String?  @db.Text
+  /// Admin User.id for ADJUSTMENT (audited); null for every system-posted entry.
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  /// RESTRICT — the ledger must survive a CreditAccount delete.
+  account CreditAccount @relation(fields: [creditAccountId], references: [id], onDelete: Restrict)
+
+  // NO updatedAt, NO update/delete paths anywhere in lib/credits — enforced by
+  // convention (the ledger writer only ever calls .create), not a DB trigger.
+  @@index([creditAccountId, createdAt])
+  @@index([userId, createdAt])
+  /// Backs the refund bound: SUM of DEBIT/REFUND for one reference.
+  @@index([creditAccountId, refType, refId])
+  @@index([type])
+  @@index([creditAccountId, cycleKey])
+}
+
+enum CreditCycleEventKind {
+  GRANT
+  EXPIRY
+}
+
+/// The durable FACT that a per-cycle credit event has already been applied to
+/// an account — the structural guard that makes `grantCycleCredits` and
+/// `expireCycleCredits` idempotent per (user, cycle) at the DATABASE level,
+/// not merely by convention on a well-chosen idempotency key.
+///
+/// WHY THIS TABLE EXISTS AT ALL (it is not redundant with idempotencyKey):
+/// expiry of an ALREADY-ZERO balance posts NO ledger entry, because a
+/// zero-amount entry is never appended. Without a separate record, a retried
+/// `expireCycleCredits("2026-07")` would find no evidence it had run — and if
+/// the NEXT cycle had meanwhile been granted, the retry would happily expire
+/// 2026-08's fresh balance under 2026-07's name. This table closes that hole,
+/// and it is the same reason EscrowReservationReleaseEvent exists (a release
+/// writes no ledger row to dedupe against either).
+model CreditCycleEvent {
+  id              String @id @default(cuid())
+  creditAccountId String
+  /// Denormalized, server-derived (no relation field/FK — see
+  /// CreditLedgerEntry.userId).
+  userId          String
+
+  /// e.g. "2026-07". Opaque to this module — the CALLER owns cycle naming, and
+  /// must derive it from the billing period rather than from wall-clock "now"
+  /// (a cron that fires late must still name the cycle it is closing).
+  cycleKey String
+  kind     CreditCycleEventKind
+
+  /// Credits actually granted (+) or expired (+, as a magnitude) by this
+  /// event. MAY BE 0 — a zero-balance expiry records the event and posts no
+  /// ledger entry. That 0 is the whole point of this table.
+  creditsApplied Int
+
+  /// The CreditLedgerEntry this event posted, or null when creditsApplied = 0
+  /// and no entry was appended. Not a relation — a plain id, so the ledger
+  /// stays a leaf with no inbound FK from here.
+  ledgerEntryId String?
+
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+
+  /// RESTRICT — see CreditLedgerEntry.account.
+  account CreditAccount @relation(fields: [creditAccountId], references: [id], onDelete: Restrict)
+
+  /// THE structural per-cycle guard. A second GRANT (or EXPIRY) for the same
+  /// account+cycle is a unique-constraint violation even if the caller
+  /// invented a fresh idempotencyKey — which is exactly the retried-cron
+  /// double-grant this must make impossible.
+  @@unique([creditAccountId, cycleKey, kind])
+  @@index([creditAccountId, createdAt])
+  @@index([userId, cycleKey])
+}
+
+/// Hyper Credit EMERGENCY STOP — the kill switch. Singleton row, id "default".
+///
+/// Engaged ⇒ every DEBIT is refused, which BLOCKS scheduling platform-wide.
+/// That is a deliberate, operator-visible posting outage; read
+/// lib/credits/kill-switch.ts before flipping it.
+///
+/// This switch FAILS CLOSED, which is the OPPOSITE of
+/// EscrowKillSwitch/lib/escrow/kill-switch.ts (that one deliberately fails
+/// OPEN so a transient Postgres blip cannot freeze all creator payouts). The
+/// asymmetry is intentional and is argued in full in lib/credits/kill-switch.ts:
+/// a refused schedule is visible and retryable, whereas work delivered without
+/// a debit is silent, unbilled, and unrecoverable.
+model CreditKillSwitch {
+  /// Always "default". There is only ever one row.
+  id String @id @default("default")
+
+  /// true = REFUSE every credit DEBIT (and therefore every schedule). Default
+  /// false so a freshly-migrated database bills normally.
+  engaged Boolean @default(false)
+
+  /// Free-text incident note, surfaced verbatim in the refusal reason.
+  reason String? @db.Text
+
+  /// WHO engaged it — an admin User.id, or a non-human actor label such as
+  /// "cli:credit-kill-switch". Unconstrained string (no FK) so a break-glass
+  /// shell is still recorded.
+  engagedBy String?
+
+  /// WHEN it was last ENGAGED (not cleared on disengage).
   engagedAt DateTime?
 
   updatedAt DateTime @updatedAt
