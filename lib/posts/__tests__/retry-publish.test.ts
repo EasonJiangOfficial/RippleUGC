@@ -760,4 +760,78 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
     expect(r).toMatchObject({ ok: false, status: 400 });
     expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
+
+  it("does NOT refuse the PRODUCTION-shaped stale latch: the batch summary line sits at index [0] (newest) and the real provider error is at [1] — the hatch must look past the summary line, not just recentErrors[0] (2026-07-29 fix, PR #1168 follow-up)", async () => {
+    // This is the EXACT shape worker/index.ts always writes: the per-target
+    // failure log first, then summarizePublishOutcome's ERROR-level batch
+    // summary a few dozen ms later — so `desc` ordering puts the summary at
+    // [0] and the real provider error at [1]. Before this fix,
+    // recentErrors[0] was tested directly, which is the summary line — it
+    // contains no provider text, so isNeverGrantedPagePermissionMessage(it)
+    // is always false and the hatch never opens. Reproduced against
+    // production: the hatch opened on 0 of 89 currently-blocked targets.
+    store.account = {
+      id: "acc_fb_1",
+      platform: "FACEBOOK",
+      username: "tradingwifniki",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-21T13:02:46.451Z"),
+    };
+    store.priorErrorLogs = [
+      { message: "3/4 target(s) published — 1 failed" },
+      {
+        message:
+          "[4/4] Failed FACEBOOK @tradingwifniki: Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "fb_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // Actually retried — NOT the 400 stale-latch refusal.
+    expect(r).toEqual({ ok: true, platformPostId: "fb_new" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    expect(store.account.needsReauthAt).toBeNull();
+  });
+
+  it("keeps the hatch CLOSED when the newest REAL (non-summary) error is a genuinely terminal hard-credential failure, even though an OLDER transient never-granted-Page-permission error is further back in the same 10 rows — a naive .some() over all rows would wrongly open this", async () => {
+    store.account = {
+      id: "acc_fb_3",
+      platform: "FACEBOOK",
+      username: "latched",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      // Newest: batch summary line (skip past it).
+      { message: "0/1 target(s) published — 1 failed" },
+      // Newest REAL error: a genuinely terminal, hard-credential failure —
+      // the account has since latched for real. The hatch must stay CLOSED.
+      {
+        message: "Error validating access token: The session has been invalidated",
+      },
+      // Older: the transient never-granted-Page-permission shape from a
+      // prior attempt. A `.some()` scan over all 10 rows would incorrectly
+      // match this and re-open the hatch on a now-dead credential, wasting a
+      // real provider call.
+      {
+        message:
+          "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    // Still latched — no fall-through retry happened.
+    expect(store.account.needsReauthAt).not.toBeNull();
+  });
 });

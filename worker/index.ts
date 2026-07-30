@@ -503,9 +503,30 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         targetId,
       });
       if (!result.ok) {
+        // Both retry routes (retry-target, retry-link) only enqueue and
+        // return 202 immediately — this IS the only place a failed retry's
+        // reason gets recorded anywhere the creator (or we) can see it.
+        // Without this, a refusal here (e.g. the needsReauthAt terminal
+        // precheck) was ONLY a Railway stdout line: a creator clicked Retry,
+        // got a 202, and nothing observable happened. Best-effort — a
+        // logging hiccup must not turn this into a retried/thrown job.
         console.log(
           `[worker] retry-target ${targetId} on post ${scheduledPostId} did not publish: ${result.error} (status ${result.status})`,
         );
+        await prisma.postLog
+          .create({
+            data: {
+              scheduledPostId,
+              level: "ERROR",
+              message: `Retry failed for target ${targetId}: ${result.error} (status ${result.status})`,
+            },
+          })
+          .catch((e) => {
+            console.error(
+              `[worker] failed to write retry-failure PostLog for ${scheduledPostId}/${targetId}:`,
+              e instanceof Error ? e.message : e,
+            );
+          });
       }
       return;
     }

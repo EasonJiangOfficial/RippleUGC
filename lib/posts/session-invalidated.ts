@@ -132,9 +132,12 @@ export function isSessionInvalidatedMessage(message: string): boolean {
   return SESSION_INVALIDATED.test(message);
 }
 
-/** True for the never-granted-Page-permission Meta shape specifically (a
- * subset of isSessionInvalidatedMessage) — the account's token is valid but
- * the creator never granted the Page permissions PFM needs to post. */
+/** True for the never-granted-Page-permission Meta shape specifically — the
+ * account's token is valid but the creator never granted the Page
+ * permissions PFM needs to post. NOT a subset of isSessionInvalidatedMessage:
+ * this shape was pulled OUT of SESSION_INVALIDATED on 2026-07-29 (see the
+ * NEVER_GRANTED_PAGE_PERMISSION comment above) precisely because it is its
+ * own disjoint, transient class, not a hard credential failure. */
 export function isNeverGrantedPagePermissionMessage(message: string): boolean {
   return NEVER_GRANTED_PAGE_PERMISSION.test(message);
 }
