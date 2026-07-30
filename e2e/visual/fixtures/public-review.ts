@@ -78,6 +78,18 @@ export const HARNESS_REVIEW_STATES: Record<
     label: "Approved (decision recorded, not yet live)",
     response: { state: "OK", review: view("APPROVED") },
   },
+  // FIX 1 (2026-07-29): the owner-reported bug. Every campaign in production
+  // has `approvalMode: "NONE"`, so a post never enters PENDING_APPROVAL and
+  // goes straight to SCHEDULED — this is what that looks like now that it no
+  // longer claims "Approved". Distinct from `approved` above on purpose: same
+  // underlying post status (SCHEDULED), different, honest copy.
+  "scheduled-no-approval": {
+    label: "Scheduled — no approval was ever required (the owner's bug)",
+    response: {
+      state: "OK",
+      review: view("SCHEDULED_NO_APPROVAL_NEEDED"),
+    },
+  },
   denied: {
     label: "Denied with no reason given",
     response: { state: "OK", review: view("DENIED") },

@@ -134,6 +134,13 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   },
   {
+    // FIX 1 (2026-07-29): the owner-reported bug — a SCHEDULED post on a
+    // campaign that never required approval must NOT read as "Approved".
+    slug: "review-scheduled-no-approval",
+    path: "/review/harness/public-review?state=scheduled-no-approval",
+    settleMs: 400,
+  },
+  {
     slug: "review-approved",
     path: "/review/harness/public-review?state=approved",
     settleMs: 400,
