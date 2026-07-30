@@ -373,6 +373,64 @@ const SURFACES: Surface[] = [
     path: "/review/harness/ask-panel-general-fallback",
     settleMs: 500,
   },
+
+  // ── Org Resources library + picker (#1165/#1166) ─────────────────────────
+  // Every one of these loads via a client-side stubbed `fetch` on mount, so
+  // `networkidle` alone can't see the resulting render — each needs a settle.
+  {
+    slug: "org-resources-library-populated",
+    path: "/review/harness/org-resources-library?case=populated",
+    settleMs: 500,
+  },
+  {
+    slug: "org-resources-library-empty",
+    path: "/review/harness/org-resources-library?case=empty",
+    settleMs: 500,
+  },
+  {
+    slug: "org-resources-library-error",
+    path: "/review/harness/org-resources-library?case=error",
+    settleMs: 500,
+  },
+  {
+    slug: "org-resource-picker",
+    path: "/review/harness/org-resource-picker",
+  },
+  {
+    slug: "member-org-resources-course",
+    path: "/review/harness/member-org-resources?surface=course",
+    settleMs: 500,
+  },
+  {
+    slug: "member-org-resources-roadmap",
+    path: "/review/harness/member-org-resources?surface=roadmap",
+    settleMs: 500,
+  },
+  {
+    slug: "leader-attach-resources-course",
+    path: "/review/harness/leader-attach-resources?surface=course",
+    settleMs: 500,
+  },
+  {
+    slug: "leader-attach-resources-roadmap",
+    path: "/review/harness/leader-attach-resources?surface=roadmap",
+    settleMs: 500,
+  },
+  {
+    slug: "sidebar-resources-nav-community-visible",
+    path: "/review/harness/sidebar-resources-nav?org=community&hidden=0",
+    settleMs: 500,
+  },
+  {
+    slug: "sidebar-resources-nav-brand-visible",
+    path: "/review/harness/sidebar-resources-nav?org=brand&hidden=0",
+    settleMs: 500,
+  },
+  {
+    slug: "sidebar-resources-nav-hidden",
+    path: "/review/harness/sidebar-resources-nav?org=community&hidden=1",
+    settleMs: 500,
+  },
 ];
 
 /**
