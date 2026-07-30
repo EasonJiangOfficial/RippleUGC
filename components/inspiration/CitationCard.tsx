@@ -245,11 +245,29 @@ function CreatorCitationCard({
           <span className="tabular-nums">{citation.videoCount}</span> videos
         </span>
       </div>
-      {citation.nicheName && (
-        <div>
-          <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
-            {citation.nicheName}
-          </Badge>
+      {/* Niche + campaign attachment. Both are rendered because the owner's
+          2026-07-29 report turned on exactly this: a creator card showed a
+          "Gambling" niche chip inside the answer to a Phrasly question, and
+          nothing on the card said which campaign (if any) the creator was
+          actually attached to. `campaignName` is optional on the wire — a
+          citation persisted before it shipped simply renders the niche chip
+          alone, as before. */}
+      {(citation.nicheName || citation.campaignName) && (
+        <div className="flex flex-wrap items-center gap-1">
+          {citation.nicheName && (
+            <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
+              {citation.nicheName}
+            </Badge>
+          )}
+          {citation.campaignName && (
+            <Badge
+              variant="default"
+              className="!px-2 !py-0 !text-[10px] max-w-[10rem] truncate"
+              title={`Attached to the ${citation.campaignName} campaign`}
+            >
+              {citation.campaignName}
+            </Badge>
+          )}
         </div>
       )}
     </a>
