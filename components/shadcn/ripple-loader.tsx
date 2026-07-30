@@ -162,36 +162,45 @@ const keyframes = `
  * repeat the whole calm-fall-impact-ripple sequence cleanly (a plain
  * delay+infinite loop only offers a constant phase shift, it can't express a
  * "pause, then act, then pause again" cycle on its own).
+ *
+ * Percentages are tuned so the FADE-OUT tail of the last crest (crest2, ~99%)
+ * overlaps almost exactly with the next cycle's droplet fading back IN
+ * (~2%) — caught via visual verification: an earlier cut (droplet visible
+ * only 9%-27%, crest2 fading out by 92%) left a ~270ms fully-invisible gap
+ * every 1600ms cycle, which reads as a stutter/freeze on a continuous
+ * loading indicator, not a deliberate pause. The remaining gap here is ~50ms
+ * (3% of the cycle) and lands while crest2 is still fading toward zero, not
+ * a hard cut to nothing.
  */
 @keyframes rl-inline-drop {
   0%   { opacity: 0; transform: translateY(-6px) scale(0.85, 1.3); }
-  8%   { opacity: 0; }
-  9%   { opacity: 1; transform: translateY(-6px) scale(0.85, 1.3); }
-  22%  { transform: translateY(-0.6px) scale(0.92, 1.15); }
-  25%  { opacity: 1; transform: translateY(0) scale(1, 1); }
-  27%  { opacity: 0; }
+  1%   { opacity: 0; }
+  2%   { opacity: 1; transform: translateY(-6px) scale(0.85, 1.3); }
+  13%  { transform: translateY(-0.6px) scale(0.92, 1.15); }
+  16%  { opacity: 1; transform: translateY(0) scale(1, 1); }
+  18%  { opacity: 0; }
   100% { opacity: 0; }
 }
 @keyframes rl-inline-splash {
-  0%, 24% { opacity: 0; transform: scale(0.3); }
-  25%     { opacity: 0.85; transform: scale(0.5); }
-  40%     { opacity: 0; transform: scale(1.5); }
+  0%, 15% { opacity: 0; transform: scale(0.3); }
+  16%     { opacity: 0.85; transform: scale(0.5); }
+  30%     { opacity: 0; transform: scale(1.5); }
   100%    { opacity: 0; }
 }
 @keyframes rl-inline-crest1 {
-  0%, 24% { transform: scale(0.05); opacity: 0; }
-  26%     { opacity: var(--rl-peak); transform: scale(0.1); }
-  45%     { opacity: calc(var(--rl-peak) * 0.55); }
-  70%     { opacity: calc(var(--rl-peak) * 0.22); }
-  76%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
+  0%, 15% { transform: scale(0.05); opacity: 0; }
+  17%     { opacity: var(--rl-peak); transform: scale(0.1); }
+  40%     { opacity: calc(var(--rl-peak) * 0.55); }
+  65%     { opacity: calc(var(--rl-peak) * 0.22); }
+  72%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
   100%    { opacity: 0; }
 }
 @keyframes rl-inline-crest2 {
-  0%, 30% { transform: scale(0.05); opacity: 0; }
-  33%     { opacity: var(--rl-peak); transform: scale(0.12); }
-  55%     { opacity: calc(var(--rl-peak) * 0.5); }
-  85%     { opacity: calc(var(--rl-peak) * 0.18); }
-  92%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
+  0%, 20% { transform: scale(0.05); opacity: 0; }
+  23%     { opacity: var(--rl-peak); transform: scale(0.12); }
+  50%     { opacity: calc(var(--rl-peak) * 0.5); }
+  90%     { opacity: calc(var(--rl-peak) * 0.18); }
+  99%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
   100%    { opacity: 0; }
 }
 /*
