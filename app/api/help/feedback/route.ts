@@ -6,6 +6,8 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { deleteStorageObject, headObject } from "@/lib/storage";
+import { MAX_SCREENSHOT_BYTES } from "@/app/api/help/screenshot/route";
 
 const bodySchema = z.object({
   category: z.enum(["BUG", "FEATURE_REQUEST", "USABILITY", "OTHER"]),
@@ -50,6 +52,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
+  // Task #131 — `screenshotPath` is a client-supplied string with no prior
+  // verification: nothing stopped it from naming another user's
+  // `feedback/{otherUserId}/...` key (an IDOR read via the admin-facing
+  // feedback list) or an object that was never actually uploaded, oversized,
+  // or the wrong type. OWNERSHIP FIRST, before any I/O or delete — a path
+  // outside this user's own prefix is refused outright and never touched.
+  // A path that passes ownership but fails the `headObject` re-verify is
+  // dropped (and, since we've just proven we own it, deleted) rather than
+  // failing the whole submission — the feedback text matters more than the
+  // screenshot, and a failed/abandoned upload is a benign, expected case.
+  let screenshotPath = body.screenshotPath;
+  if (screenshotPath !== undefined) {
+    const ownPrefix = `feedback/${userId}/`;
+    if (!screenshotPath.startsWith(ownPrefix) || screenshotPath.includes("..")) {
+      return NextResponse.json({ error: "Invalid screenshot path" }, { status: 400 });
+    }
+    const head = await headObject(screenshotPath);
+    if (!head || (head.contentLength ?? 0) <= 0) {
+      screenshotPath = undefined;
+    } else if (
+      (head.contentLength ?? 0) > MAX_SCREENSHOT_BYTES ||
+      !head.contentType ||
+      !["image/jpeg", "image/png", "image/webp"].includes(head.contentType)
+    ) {
+      await deleteStorageObject(screenshotPath).catch(() => {});
+      screenshotPath = undefined;
+    }
+  }
+
   const feedback = await prisma.feedback.create({
     data: {
       userId: userId!,
@@ -59,7 +90,7 @@ export async function POST(req: NextRequest) {
       message: body.message,
       pageUrl: body.pageUrl,
       userAgent: body.userAgent,
-      screenshotPath: body.screenshotPath,
+      screenshotPath,
     },
   });
 

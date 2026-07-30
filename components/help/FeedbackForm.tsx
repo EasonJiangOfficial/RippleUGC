@@ -64,7 +64,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
       const presignRes = await fetch("/api/help/screenshot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentType: imageFile.type }),
+        body: JSON.stringify({ contentType: imageFile.type, sizeBytes: imageFile.size }),
       });
 
       if (!presignRes.ok) {

@@ -4,6 +4,24 @@
  * Step 1 of the upload flow.
  * Client sends { filename, contentType, sizeBytes } and receives a
  * signed Supabase Storage upload URL + the videoId to reference after upload.
+ *
+ * Task #131: the presigned PUT now binds `contentType`/`sizeBytes` INTO the
+ * signature (see `createSignedUploadUrl`), so a request that PUTs a body
+ * bigger (or smaller) than the declared size gets `SignatureDoesNotMatch`
+ * from S3 itself, before a byte is stored — closing the "declare 1 byte, PUT
+ * 500 MB" cost/abuse vector this route previously left open.
+ *
+ * KNOWN GAP, DELIBERATELY OUT OF SCOPE HERE: there is still no post-upload
+ * `headObject` re-verification for this route. The `Video` row is created
+ * (above, with the client's claimed `sizeBytes`/`mimeType`) BEFORE the PUT
+ * even happens, and there is no confirm/callback step afterwards — the
+ * client just PUTs and moves on. Adding one is a real architectural change
+ * (new confirm endpoint + frontend wiring in `VideoUploadSection.tsx` /
+ * `PlannerSlideout.tsx`), not a caller-level tweak, so it is left as a
+ * follow-up rather than rushed into this ticket. The signature binding above
+ * is what actually closes the size-based abuse vector for this route; the
+ * head-check is defense-in-depth the other callers get and this one doesn't
+ * yet.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -71,7 +89,15 @@ async function postHandler(req: NextRequest) {
     },
   });
 
-  const uploadUrl = await createSignedUploadUrl(storagePath);
+  // Task #131: bind the validated size (and type) INTO the signature, not just
+  // into this row. Without this, `sizeBytes`/`contentType` above constrained
+  // only a client that chose to be honest — a request declaring `sizeBytes: 1`
+  // could still PUT up to 500 MB (or more) through this same URL and S3 would
+  // accept it, because nothing about the actual byte count was in
+  // `X-Amz-SignedHeaders`. `createSignedUploadUrl`'s optional third argument
+  // closes that: S3 recomputes the signature from the request's real
+  // `Content-Length` and rejects any mismatch before storing a byte.
+  const uploadUrl = await createSignedUploadUrl(storagePath, contentType, sizeBytes);
 
   // Track the upload against the daily limit
   await incrementUploadCount(userId!);

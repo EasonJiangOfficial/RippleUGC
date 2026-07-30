@@ -428,7 +428,7 @@ function LessonRow({
       const { uploadUrl, path } = await api(
         `/api/community/courses/lessons/${lesson.id}/upload-url`,
         "POST",
-        { contentType: file.type || fallbackType, ext },
+        { contentType: file.type || fallbackType, ext, sizeBytes: file.size },
       );
       const put = await fetch(uploadUrl, {
         method: "PUT",
