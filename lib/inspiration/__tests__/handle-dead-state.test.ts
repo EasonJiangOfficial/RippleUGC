@@ -106,6 +106,41 @@ describe("classifyHandleScrapeSignal", () => {
       classifyHandleScrapeSignal("Looter2 reports this post does not exist"),
     ).toEqual({ kind: "indeterminate" });
   });
+
+  it("maps TikTok's 'Could not resolve secUid' (the api23 user-lookup-came-back-empty signal) to confirmed-gone", () => {
+    expect(
+      classifyHandleScrapeSignal(
+        "Could not scrape @spc_zn5iuhjmvd6u. All strategies failed: api23: Could not resolve secUid for @spc_zn5iuhjmvd6u",
+      ),
+    ).toEqual({
+      kind: "confirmed-gone",
+      reason: expect.stringContaining("Could not resolve secUid"),
+    });
+  });
+
+  it("a transient TikTok 'all strategies failed' summary (rate limited) stays indeterminate", () => {
+    expect(
+      classifyHandleScrapeSignal(
+        "Could not scrape @realcreator. All strategies failed: api23: rate limited (429)",
+      ),
+    ).toEqual({ kind: "indeterminate" });
+  });
+
+  it("a TikTok 'all strategies failed' summary caused by 0 videos (account may just have no posts) stays indeterminate", () => {
+    expect(
+      classifyHandleScrapeSignal(
+        "Could not scrape @realcreator. All strategies failed: api23: 0 videos",
+      ),
+    ).toEqual({ kind: "indeterminate" });
+  });
+
+  it("a TikTok 'all strategies failed' summary caused by our own budget exhaustion is skipped, not confirmed-gone (pre-existing budget/billing guard)", () => {
+    expect(
+      classifyHandleScrapeSignal(
+        "Could not scrape @realcreator. All strategies failed: api23: budget exhausted",
+      ),
+    ).toEqual({ kind: "skipped" });
+  });
 });
 
 describe("decideHandleDeadStateUpdate — pure decision logic", () => {

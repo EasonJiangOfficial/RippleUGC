@@ -24,11 +24,16 @@
  *
  * Three signal classes (do NOT conflate them — measured against production
  * soft-failure logs, 2026-07-27):
- *   1. "This account does not exist" → terminal-eligible (confirmed-gone)
+ *   1. "This account does not exist" (Instagram/Looter2), or TikTok
+ *      tiktok-api23's "Could not resolve secUid for @X" (its own
+ *      user-lookup-came-back-empty signal — 2026-07-29) → terminal-eligible
+ *      (confirmed-gone)
  *   2. "This account is a restricted profile" → EXISTS+PRIVATE — NEVER
  *      count as dead (maps to "alive"; clears an already-set marker)
- *   3. timeout / network / budget → proves nothing — never count
- *      (indeterminate resets a streak; budget/billing is skipped entirely)
+ *   3. timeout / network / budget / rate-limit / "0 videos" → proves
+ *      nothing — never count (indeterminate resets a streak;
+ *      budget/billing is skipped entirely). "0 videos" in particular is a
+ *      real account that simply hasn't posted — never terminal.
  *
  * Separation IN TIME, not just separate invocations: requiring 3 CONSECUTIVE
  * confirmed-gone signals only guards against a single bad attempt if those
@@ -149,7 +154,18 @@ export function classifyHandleScrapeSignal(
     m.includes("user does not exist") ||
     m.includes("user_id does not exist") ||
     m.includes("user not found") ||
-    m.includes("not a valid user")
+    m.includes("not a valid user") ||
+    // TikTok (tiktok-api23): scrapeFromRapidApi's /api/user/info step
+    // throws exactly `Could not resolve secUid for @<username>` ONLY when
+    // that request came back 2xx with no `userInfo.user.secUid` in the
+    // body — i.e. tiktok-api23's own username lookup came back empty, the
+    // TikTok-side equivalent of Looter2's "this account does not exist".
+    // Deliberately NOT matching the outer "Could not scrape @X. All
+    // strategies failed: ..." wrapper text itself (lib/scrape/tiktok-
+    // inspiration.ts) — that wrapper also fires for rate-limits, 402/407,
+    // budget exhaustion, and "0 videos" (a real account that simply hasn't
+    // posted), none of which say anything about the handle existing.
+    m.includes("could not resolve secuid")
   ) {
     return {
       kind: "confirmed-gone",

@@ -59,7 +59,15 @@ async function postHandler(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ source: cached, cached: true });
   }
 
-  const result = await refreshPublicCreator(publicCreator.id);
+  // F8 fix (cost-control): this is the single-creator, human-initiated
+  // "scrape this source" affordance — the one place explicitly allowed to
+  // retry a handle already confirmed dead (lib/inspiration/handle-dead-
+  // state.ts). Every bulk path (scrape-all, admin bulk, the scrapeQueue
+  // worker) leaves refreshPublicCreator's default (blocked) alone. See
+  // RefreshPublicCreatorOptions's doc comment for the full rationale.
+  const result = await refreshPublicCreator(publicCreator.id, "interactive", {
+    allowDeadHandleRetry: true,
+  });
 
   if (result.error) {
     return NextResponse.json(

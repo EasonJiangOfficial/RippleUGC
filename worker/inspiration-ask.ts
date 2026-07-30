@@ -25,6 +25,20 @@
  *      failure, status `failed` with a user-friendly message.
  *
  * Runs on the Railway worker via a side-effect import from worker/index.ts.
+ *
+ * F6 fix (cost-control, 2026-07-29): step 1 (link resolution) runs BEFORE
+ * step 3 (the metered LLM call) with no wall-clock budget of its own, and
+ * the BullMQ `lockDuration` below used to be bit-for-bit equal to the
+ * GENERATIVE LLM timeout — zero slack for step 1's time. A slow/stuck link
+ * resolution could therefore push total job time past lockDuration, get the
+ * job marked stalled, and have BullMQ redeliver it — paying for a SECOND
+ * OpenAI call for the same ask (a third on redelivery, at
+ * `attempts: 2` — lib/queue.ts's inspirationAskQueue). Fixed two ways at
+ * once: step 1 is now bounded by {@link LINK_RESOLUTION_BUDGET_MS} via
+ * {@link resolveUserVideoLinksWithBudget}, and lockDuration is a value
+ * DERIVED from that budget plus the LLM timeout plus explicit slack (see
+ * {@link INSPIRATION_ASK_LOCK_DURATION_MS}) rather than a hand-copied
+ * literal that can silently drift back to equality.
  */
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
@@ -40,6 +54,7 @@ import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
   buildLinkNote,
+  type UserVideoResolution,
 } from "@/lib/inspiration/ask-links";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
@@ -61,6 +76,49 @@ const LLM_TIMEOUT_MS = 3 * 60 * 1000;
  * but still hard-bounded so a wedged call can never hold the queue.
  */
 const LLM_TIMEOUT_WEB_MS = 5 * 60 * 1000;
+
+/**
+ * F6 fix (cost-control) — hard wall-clock ceiling on the user-video-link
+ * resolution phase (lib/inspiration/ask-links.ts#resolveUserVideoLinks),
+ * which runs BEFORE runAskLlm below and previously had NO timeout budget of
+ * its own. Some of what it calls carries no fixed timeout at all — Groq
+ * transcription and the raw CDN fetch in lib/transcription.ts's
+ * downloadMediaBytes — so deriving this number by summing every nested
+ * per-strategy timeout would either be unbounded or falsely precise. This is
+ * a backstop instead: {@link resolveUserVideoLinksWithBudget} races
+ * resolveUserVideoLinks against this deadline; if it hasn't finished in
+ * time, the ask proceeds WITHOUT the pasted links (same shape as if every
+ * link had failed — see buildLinkNote) instead of letting one slow/stuck
+ * download hold the BullMQ job open indefinitely. Chosen generously above
+ * the yt-dlp download path's own worst case (two sequential 120s
+ * execFile attempts in lib/transcription.ts's downloadViaYtDlp = 240s) so a
+ * healthy-but-slow resolution is not routinely cut off.
+ */
+const LINK_RESOLUTION_BUDGET_MS = 4 * 60 * 1000;
+
+/**
+ * Slack held in reserve, on top of the worst-case total job time below,
+ * before BullMQ would consider the job stalled and redeliver it — paying for
+ * a second OpenAI call (and, at `attempts: 2` on inspirationAskQueue —
+ * lib/queue.ts — potentially a THIRD if the redelivered attempt also
+ * stalls). This is the exact number that was silently zero before this fix:
+ * lockDuration was bit-for-bit equal to LLM_TIMEOUT_WEB_MS, leaving no room
+ * at all for the link-resolution phase that runs first.
+ */
+const LOCK_SLACK_MS = 2 * 60 * 1000;
+
+/**
+ * DERIVED, not a hand-copied literal: lockDuration must exceed the
+ * worst-case total job time — the bounded link-resolution phase PLUS the
+ * longest LLM timeout (GENERATIVE's web_search budget covers every tier,
+ * since the tier is only known after resolution completes) — by at least
+ * LOCK_SLACK_MS. Keeping it as a sum of named constants means the
+ * lockDuration/timeout relationship can't silently drift back to equality
+ * the way it did before this fix; see the "timeout budgets" test suite for
+ * the assertion that guards this invariant going forward.
+ */
+const INSPIRATION_ASK_LOCK_DURATION_MS =
+  LINK_RESOLUTION_BUDGET_MS + LLM_TIMEOUT_WEB_MS + LOCK_SLACK_MS;
 
 /** Friendly message persisted when the answer cannot be produced. */
 const FAILED_ANSWER =
@@ -241,6 +299,52 @@ async function runAskLlm(
     });
   }
 
+  // F7 fix (cost-control): OpenAI's Responses API bills each `web_search`
+  // hosted-tool invocation SEPARATELY from token usage. Only the generative
+  // tier is ever granted the tool (see `tools` above), and on a `corpusEmpty`
+  // ask it's forced — that invocation typically dominates the request's
+  // real cost, yet nothing above meters it. Prefer a REAL per-call count
+  // straight from the response's own tool-call info: `json.output[]` items
+  // of type "web_search_call" sit alongside the "message" item(s)
+  // extractOutputText already walks — this repo's own test fixtures shape
+  // both. When `output` isn't present/usable (some responses only ever
+  // surface the `output_text` convenience field, with no `output[]` array
+  // at all), a real count can't be recovered — meter the GRANT itself (one
+  // search-enabled ask) as an explicit, flagged estimate rather than
+  // silently metering nothing.
+  if (tier === "generative") {
+    if (Array.isArray(json.output)) {
+      const webSearchCalls = json.output.filter(
+        (item) => item.type === "web_search_call",
+      ).length;
+      await meterUsage({
+        attributionKey,
+        userId: userId ?? null,
+        occurredAt,
+        provider: "openai",
+        operation: "chat",
+        model: ASK_MODEL,
+        unit: "web_search_call",
+        quantity: webSearchCalls,
+        estimatedQty: false,
+      });
+    } else {
+      // No output[] to count real invocations from — meter the grant
+      // (quantity 1 = "a search-enabled ask happened"), not a guessed count.
+      await meterUsage({
+        attributionKey,
+        userId: userId ?? null,
+        occurredAt,
+        provider: "openai",
+        operation: "chat",
+        model: ASK_MODEL,
+        unit: "web_search_call",
+        quantity: 1,
+        estimatedQty: true,
+      });
+    }
+  }
+
   let answer = extractOutputText(json);
   if (!answer) {
     throw new Error("OpenAI Ask returned an empty answer");
@@ -249,6 +353,64 @@ async function runAskLlm(
     answer = answer.slice(0, MAX_ANSWER_CHARS);
   }
   return answer;
+}
+
+/**
+ * F6 fix (cost-control) — races {@link resolveUserVideoLinks} against
+ * {@link LINK_RESOLUTION_BUDGET_MS}. On a timeout, every requested URL is
+ * reported as a failure (the same shape `buildLinkNote` already renders for
+ * an ordinary per-link failure) so the ask still answers — grounded in the
+ * corpus alone — instead of blocking the job indefinitely. The abandoned
+ * resolveUserVideoLinks call is left to run to completion in the background
+ * (its underlying yt-dlp/Groq work isn't cancellable) but nothing in this
+ * job awaits it any further, so it can no longer hold the BullMQ lock.
+ */
+function resolveUserVideoLinksWithBudget(
+  urls: readonly string[],
+  askQueryId: string,
+): Promise<UserVideoResolution> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      console.warn(
+        `[inspiration-ask] query ${askQueryId}: video-link resolution exceeded ` +
+          `the ${LINK_RESOLUTION_BUDGET_MS}ms budget — answering without pasted-link context`,
+      );
+      resolve({
+        items: [],
+        failures: urls.map((url) => ({
+          url,
+          reason: "timed out resolving/transcribing this link",
+        })),
+      });
+    }, LINK_RESOLUTION_BUDGET_MS);
+
+    resolveUserVideoLinks(urls).then(
+      (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      },
+      // resolveUserVideoLinks is documented never to throw (per-link
+      // failures are caught internally — lib/inspiration/ask-links.ts), but
+      // guard anyway so an unexpected rejection can never surface as an
+      // unhandled promise rejection once this phase has already timed out
+      // and moved on.
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const reason = err instanceof Error ? err.message : String(err);
+        resolve({
+          items: [],
+          failures: urls.map((url) => ({ url, reason })),
+        });
+      },
+    );
+  });
 }
 
 const inspirationAskWorker = new Worker<InspirationAskJobData>(
@@ -309,7 +471,10 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
             console.log(
               `[inspiration-ask] transcribing ${linkUrls.length} user-provided video link(s) for query ${askQueryId}`,
             );
-            return resolveUserVideoLinks(linkUrls);
+            // F6 fix: bounded by LINK_RESOLUTION_BUDGET_MS so this phase can
+            // never silently run past the BullMQ lock — see
+            // resolveUserVideoLinksWithBudget's doc comment.
+            return resolveUserVideoLinksWithBudget(linkUrls, askQueryId);
           })()
         : { items: [], failures: [] };
 
@@ -363,7 +528,11 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
   {
     connection: getRedisConnection(),
     concurrency: 1, // serial — one Ask at a time keeps quota pressure low
-    lockDuration: 5 * 60 * 1000, // covers the generative timeout with slack
+    // F6 fix (cost-control): was a bare `5 * 60 * 1000` — bit-for-bit equal
+    // to LLM_TIMEOUT_WEB_MS, i.e. zero slack for the link-resolution phase
+    // that runs BEFORE the LLM call. See INSPIRATION_ASK_LOCK_DURATION_MS's
+    // doc comment for the derivation.
+    lockDuration: INSPIRATION_ASK_LOCK_DURATION_MS,
   },
 );
 
