@@ -449,8 +449,8 @@ function InlineMini({
     // REDUCE MOTION MEANS NO MOTION, NOT NO INDICATOR.
     //
     // This branch used to render the caption and nothing else, so with
-    // `hideLabel` — which every migrated <Spinner/> and every
-    // `<Button isLoading>` passes — it produced a literally EMPTY span. The
+    // `hideLabel` — which every migrated Spinner and every Button in its
+    // isLoading state passes — it produced a literally EMPTY span. The
     // media query only resolves after mount, so a reduced-motion user watched
     // the page's sole loading indicator appear and then VANISH, leaving a blank
     // area with no signal that anything was still happening (reproduced on the
