@@ -5,7 +5,7 @@
  * invariant, BigInt > 2^53 as strings (safety assertion), rate-version
  * pinning, and the allocation invariant across 1/2/3/7 users.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   rational,
   addRational,
@@ -16,6 +16,7 @@ import {
   costUsageRows,
   sumRational,
   roundCategoryCents,
+  __resetUnratedWarnings,
   storageCostCentsExact,
   allocatePfmFlatFee,
   PFM_MONTHLY_FLAT_CENTS,
@@ -270,5 +271,88 @@ describe("allocatePfmFlatFee — largest-remainder method, exact-5000¢ invarian
 
   it("PFM_MONTHLY_FLAT_CENTS constant is exactly 5000 ($50.00) — the invariant every test above assumes", () => {
     expect(PFM_MONTHLY_FLAT_CENTS).toBe(5000);
+  });
+});
+
+// ─── web_search_call pricing + loud unrated units (2026-07-29) ──────────────
+// Cross-review finding: worker/inspiration-ask.ts meters
+// `unit: "web_search_call"` but the unit had no RATE_TABLE entry, and
+// costUsageRows prices an unrated row at exactly ZERO — so a billed OpenAI web
+// search contributed $0.00 to the admin cost dashboard. Production exposure was
+// measured at NIL (zero rows with that unit), so this guards the forward path.
+describe("OpenAI web_search_call is priced, not silently free", () => {
+  beforeEach(() => {
+    __resetUnratedWarnings();
+  });
+
+  it("has a rate entry, so a metered web search is not free", () => {
+    const rate = findRate(
+      "openai",
+      "chat",
+      "gpt-4o-mini",
+      "web_search_call",
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    expect(rate).not.toBeNull();
+    expect(rate!.centsPerUnit).not.toBeUndefined();
+  });
+
+  it("prices one web search at 1 cent ($10 per 1,000 calls)", () => {
+    const [row] = costUsageRows(
+      [
+        {
+          provider: "openai",
+          operation: "chat",
+          model: "gpt-4o-mini",
+          unit: "web_search_call",
+          quantity: BigInt(1),
+        },
+      ],
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    expect(row!.rated).toBe(true);
+    expect(roundCategoryCents(row!.costCents)).toBe(1);
+  });
+
+  it("prices the unit for ANY chat model — a model swap must not silently unrate it", () => {
+    const [row] = costUsageRows(
+      [
+        {
+          provider: "openai",
+          operation: "chat",
+          // A model with no rate entry of its own.
+          model: "some-future-model",
+          unit: "web_search_call",
+          quantity: BigInt(250),
+        },
+      ],
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    expect(row!.rated).toBe(true);
+    expect(roundCategoryCents(row!.costCents)).toBe(250);
+  });
+
+  it("warns ONCE per distinct unrated unit and still costs it at zero without throwing", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const mk = (unit: string) => ({
+      provider: "someprovider",
+      operation: "op",
+      model: "m",
+      unit,
+      quantity: BigInt(5),
+    });
+    // Same unknown unit three times, plus a second distinct unknown unit.
+    const costed = costUsageRows(
+      [mk("mystery_unit"), mk("mystery_unit"), mk("mystery_unit"), mk("other_unit")],
+      new Date("2026-07-29T00:00:00Z"),
+    );
+    // Never throws; still reports zero, still flags rated: false.
+    expect(costed.every((r) => r.rated === false)).toBe(true);
+    expect(costed.every((r) => roundCategoryCents(r.costCents) === 0)).toBe(true);
+    // Deduped: 2 distinct units -> exactly 2 warnings, not 4.
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]![0]).toContain("UNRATED usage unit");
+    expect(warn.mock.calls[0]![0]).toContain("mystery_unit");
+    warn.mockRestore();
   });
 });

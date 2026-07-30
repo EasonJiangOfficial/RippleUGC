@@ -19,6 +19,7 @@ import {
   trendDirection,
 } from "./trends";
 import { diversifyByCreator, MAX_VIDEOS_PER_CREATOR } from "./diversify";
+import { popularCreatorExistsSql } from "./trending-creator-filter";
 
 // Re-exported from their new home (lib/inspiration/diversify.ts) so existing
 // importers — and the planner picker, which must NOT pull search.ts's OpenAI /
@@ -49,6 +50,43 @@ export interface SearchFilters {
   /** Only videos posted within the last N days. */
   recencyDays?: number;
   limit?: number;
+  /**
+   * Restrict results to videos whose `creatorHandle` resolves to a CURRENTLY
+   * popular creator (owner ruling 2026-07-29 — the Ask agent was citing
+   * @arrockba and @dailymochibreakdown, hashtag-discovered `TrendVideo` rows
+   * belonging to nobody in the popular corpus, as "inspiration" for a Phrasly
+   * question).
+   *
+   * This is a WHERE clause, not a post-filter, precisely so the excluded rows
+   * are never returned, never rendered as a citation, and never enter the RAG
+   * prompt — the model must not be handed an off-corpus row in the first
+   * place. It reuses the exact predicate the Trending Now feed uses
+   * (./trending-creator-filter.ts#popularCreatorExistsSql) rather than a
+   * second copy that could drift.
+   *
+   * Off by default: `searchTrendVideos` also backs admin/debug surfaces that
+   * legitimately search the whole corpus.
+   */
+  popularCreatorsOnly?: boolean;
+  /**
+   * Additionally require the matching popular creator to be attached to one of
+   * these campaigns (`PublicCreator.popularCampaignId`). Only meaningful
+   * together with `popularCreatorsOnly` — ignored without it, since the
+   * campaign link lives on the creator row the popularity predicate joins to.
+   * A SET rather than one id: see
+   * ./ask-intent.ts#AskCampaignScope for why the attachment sits on the master
+   * campaign and not the replica the asking creator owns.
+   */
+  popularCampaignIds?: readonly string[];
+  /**
+   * Rank by raw view count instead of cosine similarity. For a "what are the
+   * most popular videos" ask, semantic closeness to the QUESTION TEXT is the
+   * wrong ordering — our own `viewCount` column is the answer, and ordering by
+   * it is what stops the agent from claiming popularity data "isn't readily
+   * accessible" (owner report 2026-07-29). Retrieval still requires an
+   * embedding so the corpus stays the enriched one.
+   */
+  orderBy?: "similarity" | "viewCount";
 }
 
 export class MissingOpenAIKeyError extends Error {
@@ -107,7 +145,21 @@ export async function searchTrendVideos(
     );
     conditions.push(Prisma.sql`"postedAt" >= ${since}`);
   }
+  // Popular-creator gate — see SearchFilters#popularCreatorsOnly. Must be a
+  // WHERE condition (not a post-filter) so an off-corpus row never reaches the
+  // caller, and therefore never reaches the RAG prompt.
+  if (filters.popularCreatorsOnly) {
+    conditions.push(
+      popularCreatorExistsSql(`"TrendVideo"`, {
+        campaignIds: filters.popularCampaignIds,
+      }),
+    );
+  }
   const whereSql = Prisma.join(conditions, " AND ");
+  const orderSql =
+    filters.orderBy === "viewCount"
+      ? Prisma.sql`"viewCount" DESC, "postedAt" DESC`
+      : Prisma.sql`"distance" ASC`;
 
   // Cosine distance operator `<=>`; similarity = 1 - distance.
   const rows = await prisma.$queryRaw<
@@ -135,7 +187,7 @@ export async function searchTrendVideos(
       ("embedding" <=> ${vectorLiteral}::vector) AS "distance"
     FROM "TrendVideo"
     WHERE ${whereSql}
-    ORDER BY "distance" ASC
+    ORDER BY ${orderSql}
     LIMIT ${limit}
   `);
 
