@@ -169,6 +169,42 @@ interface RefreshResult {
    * "Couldn't fetch" chip or a retry, the OTHER call is doing the real work.
    */
   skippedConcurrent?: boolean;
+  /**
+   * F8 fix (cost-control) — this creator's handle is already confirmed
+   * handle-dead (`handleDeadAt` set — see lib/inspiration/handle-dead-
+   * state.ts) and the caller did NOT opt in via `{ allowDeadHandleRetry:
+   * true }`, so this call returned WITHOUT acquiring the scrape lock,
+   * touching the provider, or writing anything. Not an error — the
+   * automated selection queries (HANDLE_ALIVE_WHERE et al.) already exclude
+   * this creator; this guard covers the direct-by-id entry point those
+   * queries can't reach (campaign-add, admin bulk actions, a re-delivered
+   * scrapeQueue job).
+   */
+  handleDeadSkipped?: boolean;
+}
+
+/**
+ * Options for {@link refreshPublicCreator}.
+ */
+export interface RefreshPublicCreatorOptions {
+  /**
+   * F8 fix (cost-control) design decision: `refreshPublicCreator` HARD
+   * BLOCKS a confirmed handle-dead creator by default (see
+   * `handleDeadSkipped` above) — every caller EXCEPT the single-creator,
+   * human-initiated "scrape this source" route
+   * (app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts) leaves
+   * this false/omitted and stays blocked. That route sets it `true`: a
+   * human explicitly clicking "retry" on ONE specific, already-visible
+   * creator is a legitimate "un-stick this" affordance (they may know the
+   * handle changed, or that our classifier mis-fired) and is inherently
+   * rate-limited by that route's own per-campaign daily cap — unlike bulk
+   * paths (scrape-all, admin bulk, the scrapeQueue worker's cron/rotation
+   * jobs), which have no such per-creator human judgment in the loop and
+   * would otherwise silently re-bill every dead handle they touch, every
+   * time. Defaults to `false` (blocked) so every existing caller that does
+   * NOT explicitly opt in stays safe.
+   */
+  allowDeadHandleRetry?: boolean;
 }
 
 /**
@@ -223,6 +259,7 @@ function isBudgetExhaustedError(err: unknown): boolean {
 export async function refreshPublicCreator(
   creatorId: string,
   tier: Looter2Tier = "interactive",
+  options: RefreshPublicCreatorOptions = {},
 ): Promise<RefreshResult> {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: creatorId },
@@ -234,6 +271,28 @@ export async function refreshPublicCreator(
       platform: "UNKNOWN",
       videosFound: 0,
       error: "Creator not found",
+    };
+  }
+
+  // F8 fix (cost-control) — see RefreshPublicCreatorOptions/handleDeadSkipped
+  // doc comments above for the full design-decision writeup. This is the
+  // entry point HANDLE_ALIVE_WHERE-style selection filters can't reach
+  // (this function takes a bare creatorId), so the guard lives HERE rather
+  // than duplicated at every call site. Checked BEFORE the scrape lock is
+  // even acquired — a confirmed-dead skip should cost nothing, not even a
+  // Redis round-trip.
+  if (creator.handleDeadAt && !options.allowDeadHandleRetry) {
+    console.log(
+      `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+        `handle confirmed dead (${creator.handleDeadReason ?? "no reason recorded"}) — ` +
+        `skipping scrape (no provider call) to avoid re-billing a confirmed-gone handle`,
+    );
+    return {
+      creatorId: creator.id,
+      username: creator.username,
+      platform: creator.platform,
+      videosFound: 0,
+      handleDeadSkipped: true,
     };
   }
 

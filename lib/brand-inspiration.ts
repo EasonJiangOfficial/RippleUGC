@@ -65,11 +65,38 @@ function accountKey(platform: Platform, username: string): string {
 }
 
 /**
- * Synthetic owner id for admin Popular Creators assignments. Real campaign
- * members never have this userId, so own-account / brand-owner exclusion in
- * collectExpectedAccounts never drops an admin-assigned handle.
+ * Synthetic owner id namespace for admin Popular Creators assignments. Real
+ * campaign members never have a userId in this namespace, so own-account /
+ * brand-owner exclusion in collectExpectedAccounts never drops an
+ * admin-assigned handle (the reason the synthetic owner exists at all).
  */
-const ADMIN_ASSIGNED_OWNER = "__admin_popular_assign__";
+const ADMIN_ASSIGNED_OWNER_PREFIX = "__admin_popular_assign__";
+
+/**
+ * A synthetic owner id that is UNIQUE PER HANDLE.
+ *
+ * It must never collide with a real `campaign.userId` (cuid) — that is what
+ * keeps the exclusions above from dropping admin assignments. But it must ALSO
+ * never collide with ANOTHER admin-assigned handle: pickMostViralAccountPerCreator
+ * groups the expected set by `userId` and keeps exactly ONE account per group,
+ * so a single shared synthetic owner collapsed a campaign's entire assigned set
+ * down to one survivor. And because the keep-set (`expectedPcIds` below) is
+ * derived from the POST-narrowing map while syncInspirationForAssignedCampaign
+ * passes `removeStale: true`, the collapsed-away creators were not merely
+ * skipped on add — their existing links were DELETED. (Measured 2026-07-29: 16
+ * of 23 campaigns with an admin assignment had more than one assigned creator.)
+ *
+ * Per-handle owners are the fix rather than excluding admin rows from the
+ * narrowing altogether, because that narrowing's real intent — "one account per
+ * REAL creator", so a member's active IG and dormant TikTok don't both sync — is
+ * unchanged: every genuine member row keeps its real userId and still groups
+ * with that member's other accounts. Admin-assigned rows have no owner to group
+ * by (most are external handles with no ConnectedAccount at all), so each one is
+ * simply its own group: nothing to collapse against, nothing lost.
+ */
+function adminAssignedOwnerId(platform: Platform, username: string): string {
+  return `${ADMIN_ASSIGNED_OWNER_PREFIX}#${accountKey(platform, username)}`;
+}
 
 // ─── Core: campaign-scoped account loading + diff sync ────────────────────
 
@@ -263,18 +290,68 @@ async function loadAdminAssignedPopularCreators(
 }
 
 /**
+ * The handles each of `ownerIds` OWNS, as `accountKey` sets.
+ *
+ * Only needed for the admin-assign leg's own-account exclusion (see
+ * mergeAdminAssignedIntoExpected), so the read is skipped entirely when there
+ * are no admin assignments to filter. Deliberately NOT filtered on
+ * `disconnectedAt`: an account the member disconnected is still THEIRS, and
+ * showing it back to them as "inspiration" is the same defect.
+ */
+async function loadOwnedHandleKeys(
+  ownerIds: readonly string[],
+): Promise<Map<string, Set<string>>> {
+  const byOwner = new Map<string, Set<string>>();
+  const ids = [...new Set(ownerIds)];
+  if (ids.length === 0) return byOwner;
+  const rows = await prisma.connectedAccount.findMany({
+    where: {
+      userId: { in: ids },
+      platform: { in: SYNCABLE_INSPIRATION_PLATFORMS },
+    },
+    select: { userId: true, platform: true, username: true },
+  });
+  for (const row of rows) {
+    if (!isSyncableInspirationUsername(row.username)) continue;
+    const key = accountKey(row.platform, normalizeInspirationUsername(row.username));
+    let set = byOwner.get(row.userId);
+    if (!set) {
+      set = new Set();
+      byOwner.set(row.userId, set);
+    }
+    set.add(key);
+  }
+  return byOwner;
+}
+
+/**
  * Union admin-assigned popular creators into each receiving campaign's
  * expected set when their popularCampaignId is a peer of that campaign.
+ *
+ * `ownHandleKeysByOwner` (owner userId → owned `accountKey`s) applies
+ * collectExpectedAccounts' own-account rule to this leg as well: the synthetic
+ * owner ids are invisible to that function's `acc.userId === campaign.userId`
+ * guard, so without this a member's OWN handle re-entered their OWN campaign as
+ * inspiration whenever it was admin-assigned to the group — which
+ * persistDerivedBrandCampaignAssignments does automatically for a creator's own
+ * PLATFORM-sourced handle. Scoped per receiving campaign exactly like the guard
+ * it mirrors: peers still see the handle, only its owner does not.
+ *
+ * The brand-owner exclusion (`excludeOwnerIds`) is deliberately NOT applied
+ * here — bypassing it is the documented purpose of the synthetic owner, and an
+ * admin assignment is an explicit curation act ("it should be both of them").
  */
 function mergeAdminAssignedIntoExpected(
   receivingCampaigns: readonly CampaignGroupInfo[],
   campaigns: readonly CampaignGroupInfo[],
   expectedByCampaign: Map<string, ScopedAccount[]>,
   adminAssigned: readonly AdminAssignedRow[],
+  ownHandleKeysByOwner: ReadonlyMap<string, ReadonlySet<string>>,
 ): void {
   if (adminAssigned.length === 0) return;
   for (const c of receivingCampaigns) {
     const peerIds = new Set(peerCampaignIdsFor(c, campaigns));
+    const ownHandleKeys = ownHandleKeysByOwner.get(c.userId);
     const list = expectedByCampaign.get(c.id) ?? [];
     const seen = new Set(
       list.map((a) => accountKey(a.platform, a.username)),
@@ -283,9 +360,10 @@ function mergeAdminAssignedIntoExpected(
       if (!peerIds.has(pc.popularCampaignId)) continue;
       const key = accountKey(pc.platform, pc.username);
       if (seen.has(key)) continue;
+      if (ownHandleKeys?.has(key)) continue; // own accounts aren't inspiration
       seen.add(key);
       list.push({
-        userId: ADMIN_ASSIGNED_OWNER,
+        userId: adminAssignedOwnerId(pc.platform, pc.username),
         platform: pc.platform,
         username: pc.username,
       });
@@ -340,11 +418,19 @@ async function syncCampaignSetInspiration(
     );
   }
   const adminAssigned = await loadAdminAssignedPopularCreators(campaignIds);
+  // Handle ownership for the receiving campaigns' owners — the admin-assign
+  // leg's own-account exclusion (see mergeAdminAssignedIntoExpected). One
+  // indexed read, and only when there is an admin-assign leg at all.
+  const ownHandleKeysByOwner =
+    adminAssigned.length > 0
+      ? await loadOwnedHandleKeys(receivingCampaigns.map((c) => c.userId))
+      : new Map<string, Set<string>>();
   mergeAdminAssignedIntoExpected(
     receivingCampaigns,
     campaigns,
     expectedByCampaign,
     adminAssigned,
+    ownHandleKeysByOwner,
   );
   const allExpected: AccountKey[] = [];
   for (const expected of expectedByCampaign.values()) {
@@ -448,6 +534,7 @@ async function syncCampaignSetInspiration(
         campaigns,
         freshExpectedByCampaign,
         adminAssigned,
+        ownHandleKeysByOwner,
       );
       freshExpectedKeys = new Map(
         [...freshExpectedByCampaign.entries()].map(([id, list]) => [

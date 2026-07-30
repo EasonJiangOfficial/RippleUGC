@@ -11,6 +11,13 @@
  *  - EXCLUDED, hard privacy line (#244): accounts attached to ANOTHER brand's
  *    campaign (campaign.brandId set and not this brand) are NEVER visible.
  *
+ * Every account lens below comes from lib/brand/member-visibility.ts — the
+ * payable half, the display-only half, and their union, which is the SAME
+ * `memberVisibleAccountWhere` the KPI/chart routes aggregate. That is load-
+ * bearing, not tidiness: while #1155 narrowed the metrics lens but not this
+ * one, a member's page showed "Total Views 0 / Videos 0" directly above a
+ * ledger listing all 355 of their videos.
+ *
  * PAY stays campaign-scoped. ALL of the math lives in the SHARED builder
  * (lib/video-earnings.ts buildVideoEarningsBreakdown — computeAggregatePay +
  * the canonical alignRevenueWithAggregate attribution), which also feeds the
@@ -60,6 +67,11 @@ import {
   type VideoEarningsCampaign,
 } from "@/lib/video-earnings";
 import { parsePostedWindow } from "@/lib/posted-window";
+import {
+  memberVisibleAccountWhere,
+  memberPayableAccountWhere,
+  memberDisplayOnlyAccountWhere,
+} from "@/lib/brand/member-visibility";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -107,14 +119,16 @@ export async function GET(req: NextRequest, { params }: Params) {
     viewAggregationMode: true,
   } as const;
 
-  // The member's VISIBLE off-campaign accounts: personal campaigns
-  // (campaign.brandId IS NULL) or no campaign at all. Both clauses are
-  // needed — a null campaignId does not match the relation filter. This
-  // scope can NEVER match an account on any brand's campaign (brandId set),
-  // so another brand's content is excluded structurally, not by filtering.
-  const personalAccountScope = {
-    OR: [{ campaignId: null }, { campaign: { brandId: null } }],
-  };
+  // The THREE shared lenses (lib/brand/member-visibility.ts): the payable
+  // half, the display-only half (the member's unattached + personal-campaign
+  // accounts — neither can ever match an account on another brand's campaign),
+  // and their union, which the KPI/chart routes aggregate verbatim.
+  const payableAccountWhere = memberPayableAccountWhere(creatorId, brandId!);
+  const displayOnlyAccountWhere = memberDisplayOnlyAccountWhere(
+    creatorId,
+    brandId!,
+  );
+  const visibleAccountWhere = memberVisibleAccountWhere(creatorId, brandId!);
 
   // Optional cycle window (gte start / lt end) — absent params leave the
   // full-history behavior byte-identical.
@@ -135,11 +149,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       // worker/creator-trend-alerts.ts).
       prisma.platformPost.findMany({
         where: {
-          connectedAccount: {
-            userId: creatorId,
-            campaign: { brandId: brandId! },
-            disconnectedAt: null,
-          },
+          connectedAccount: payableAccountWhere,
           ...postedAtWindow,
         },
         select: {
@@ -178,11 +188,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       // this scope (their campaign.brandId is non-null).
       prisma.platformPost.findMany({
         where: {
-          connectedAccount: {
-            userId: creatorId,
-            disconnectedAt: null,
-            ...personalAccountScope,
-          },
+          connectedAccount: displayOnlyAccountWhere,
           ...postedAtWindow,
         },
         select: {
@@ -203,37 +209,17 @@ export async function GET(req: NextRequest, { params }: Params) {
       // (Bugbot, this PR). Lean select: group ids only, never pay data.
       prisma.platformPost.findMany({
         where: {
-          connectedAccount: {
-            userId: creatorId,
-            campaign: { brandId: brandId! },
-            disconnectedAt: null,
-          },
+          connectedAccount: payableAccountWhere,
           unifiedVideoLink: { isNot: null },
         },
         select: { unifiedVideoLink: { select: { unifiedVideoId: true } } },
       }),
       // Empty-state discriminator: connected accounts on THIS campaign.
-      prisma.connectedAccount.count({
-        where: {
-          userId: creatorId,
-          campaign: { brandId: brandId! },
-          disconnectedAt: null,
-        },
-      }),
+      prisma.connectedAccount.count({ where: payableAccountWhere }),
       // Empty-state discriminator: ALL accounts visible under the member
       // rule (this campaign + personal + no campaign). Other brands'
       // accounts are NOT counted — counting them would leak their existence.
-      prisma.connectedAccount.count({
-        where: {
-          userId: creatorId,
-          disconnectedAt: null,
-          OR: [
-            { campaign: { brandId: brandId! } },
-            { campaignId: null },
-            { campaign: { brandId: null } },
-          ],
-        },
-      }),
+      prisma.connectedAccount.count({ where: visibleAccountWhere }),
     ]);
 
   // Pay math sees ONLY this-brand-campaign posts. Snapshot-less legacy rows

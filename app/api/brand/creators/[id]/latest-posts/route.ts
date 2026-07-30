@@ -14,8 +14,8 @@
  *
  * SCOPE: the SAME member-visibility lens the rest of this creator's detail
  * page uses (memberVisibleAccountWhere — this brand's campaign accounts PLUS
- * the member's personal-campaign accounts; orphan campaignId-null accounts
- * and another brand's campaign accounts excluded, #244). `memberIds` is
+ * the member's unattached accounts PLUS their personal-campaign accounts;
+ * another brand's campaign accounts excluded, #244). `memberIds` is
  * pinned to the ONE requested creator (never the whole roster) — this is a
  * per-creator feed, not the dashboard's brand-wide one.
  *

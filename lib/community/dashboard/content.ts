@@ -22,6 +22,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
 import type {
   ContentData,
   DashboardPlatform,
@@ -243,12 +244,14 @@ export async function aggregateContent(
       : (
           await prisma.platformPost.findMany({
             where: {
+              // SHARED canonical org lens (lib/brand/member-visibility.ts):
+              // brand → this brand's campaign accounts; community → every live
+              // member account, unattached ones included (an account with no
+              // campaign is NOT an orphan). Built by that helper rather than
+              // re-typed here so this donut/histogram/Top-Videos set can never
+              // drift from the per-creator detail routes again.
               connectedAccount: {
-                userId: { in: [...memberIds] },
-                disconnectedAt: null,
-                ...(scopeBrandId
-                  ? { campaign: { brandId: scopeBrandId } }
-                  : {}),
+                ...orgCanonicalAccountWhere(memberIds, scopeBrandId),
                 ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
                 ...(accountWhere ?? {}),
               },
