@@ -1,6 +1,5 @@
 "use client";
 import Link from "next/link";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * /review/[token] — the ANONYMOUS public review page.
@@ -26,7 +25,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-
+  Loader2,
   MessageSquare,
   Ban,
   Send,
@@ -234,7 +233,7 @@ export default function PublicReviewPage({
     return (
       <Centered>
         <div className="flex items-center justify-center py-20">
-          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-slate-400" />
+          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
         </div>
       </Centered>
     );
@@ -485,7 +484,7 @@ export default function PublicReviewPage({
                       className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {submitting ? (
-                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
                         <CheckCircle2 className="h-4 w-4" />
                       )}
@@ -539,7 +538,7 @@ export default function PublicReviewPage({
                       disabled={submitting || feedback.trim().length === 0}
                       className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                     >
-                      {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
+                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                       Send feedback
                     </button>
                     <button
