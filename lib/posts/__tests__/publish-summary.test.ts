@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { summarizePublishOutcome } from "@/lib/posts/publish-summary";
+import {
+  summarizePublishOutcome,
+  isPublishSummaryMessage,
+} from "@/lib/posts/publish-summary";
 
 describe("summarizePublishOutcome", () => {
   it("reports a clean full publish at INFO", () => {
@@ -80,5 +83,68 @@ describe("summarizePublishOutcome", () => {
     expect(s.message).toBe(
       "No targets published — 2/2 target(s) cancelled (disconnected accounts or campaign deleted mid-flight)",
     );
+  });
+});
+
+describe("isPublishSummaryMessage", () => {
+  it("recognizes every shape summarizePublishOutcome can produce", () => {
+    const shapes = [
+      summarizePublishOutcome("PUBLISHED", {
+        total: 2,
+        published: 2,
+        failed: 0,
+        cancelled: 0,
+        stillProcessing: 0,
+      }),
+      summarizePublishOutcome("PARTIALLY_PUBLISHED", {
+        total: 2,
+        published: 1,
+        failed: 0,
+        cancelled: 0,
+        stillProcessing: 1,
+      }),
+      summarizePublishOutcome("PARTIALLY_PUBLISHED", {
+        total: 4,
+        published: 3,
+        failed: 1,
+        cancelled: 0,
+        stillProcessing: 0,
+      }),
+      summarizePublishOutcome("FAILED", {
+        total: 1,
+        published: 0,
+        failed: 1,
+        cancelled: 0,
+        stillProcessing: 0,
+      }),
+      summarizePublishOutcome("CANCELLED", {
+        total: 2,
+        published: 0,
+        failed: 0,
+        cancelled: 2,
+        stillProcessing: 0,
+      }),
+    ];
+    for (const s of shapes) {
+      expect(isPublishSummaryMessage(s.message)).toBe(true);
+    }
+  });
+
+  it("is false for the exact production Facebook never-granted-Page-permission error", () => {
+    const message =
+      "[4/4] Failed FACEBOOK @tradingwifniki: Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)";
+    expect(isPublishSummaryMessage(message)).toBe(false);
+  });
+
+  it("is false for other real PostLog message shapes (retry / session-invalidated)", () => {
+    expect(isPublishSummaryMessage("Retrying FACEBOOK @user...")).toBe(false);
+    expect(
+      isPublishSummaryMessage(
+        "Retry failed for FACEBOOK @user: Error validating access token: The session has been invalidated | HTTP 400",
+      ),
+    ).toBe(false);
+    expect(
+      isPublishSummaryMessage("Refresh token is invalid or expired."),
+    ).toBe(false);
   });
 });
