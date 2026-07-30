@@ -1,4 +1,6 @@
 "use client";
+import Link from "next/link";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * /review/[token] — the ANONYMOUS public review page.
@@ -15,15 +17,16 @@
  * States handled, each visually distinct (a person holding a dead link must be
  * able to tell WHICH kind of dead it is, or they will keep retrying the wrong
  * fix): loading, invalid token, expired, revoked, not-enabled, video
- * unavailable, pending (the default actionable state), approved, and feedback
- * sent.
+ * unavailable, pending (the default actionable state), approved,
+ * scheduled-with-no-approval-needed, and feedback sent.
  */
 import { useCallback, useEffect, useState, use } from "react";
 import {
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
   Clock,
-  Loader2,
+
   MessageSquare,
   Ban,
   Send,
@@ -34,6 +37,54 @@ import type {
   PublicReviewView,
   PublicReviewActionResponse,
 } from "@/lib/review-link/types";
+
+/**
+ * Ripple wordmark, linking to the PUBLIC marketing landing page — never an
+ * authenticated route, since every visitor here is anonymous by definition
+ * (see the module docblock). Rendered on every state of this page: the
+ * loading spinner, all four dead-link screens, and the ready state all
+ * render through this one component, so a visitor never lands on a Ripple
+ * page with no way back to rippleugc.com.
+ *
+ * The LINK carries the accessible name ("Ripple home"); both logo images are
+ * decorative (`alt=""`) so a screen reader announces "Ripple home, link"
+ * once rather than stacking the image's own alt text on top of it — this is
+ * the "real link, not a bare clickable image" requirement.
+ *
+ * `/logo-black.webp` + `/logo-white.webp` swapped on the `.dark` class is the
+ * exact pattern `components/auth/AuthShell.tsx` uses for this same problem
+ * (a public, unauthenticated, light+dark surface) — reused here rather than
+ * reinvented or drawn from `lib/invoice/invoice-svg.ts`'s `rippleLogo`, which
+ * is raw SVG path data built for PDF/invoice export, not a themeable web asset.
+ */
+function BrandHeader() {
+  return (
+    <div className="mb-6 flex justify-center">
+      <Link
+        href="/"
+        aria-label="Ripple home"
+        className="inline-flex rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/logo-black.webp"
+          alt=""
+          className="h-6 w-auto dark:hidden"
+          width={1353}
+          height={341}
+        />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/logo-white.webp"
+          alt=""
+          className="hidden h-6 w-auto dark:block"
+          width={1353}
+          height={341}
+        />
+      </Link>
+    </div>
+  );
+}
 
 type LoadState =
   | { kind: "LOADING" }
@@ -47,7 +98,10 @@ type LoadState =
 function Centered({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md">{children}</div>
+      <div className="w-full max-w-md">
+        <BrandHeader />
+        {children}
+      </div>
     </div>
   );
 }
@@ -180,7 +234,7 @@ export default function PublicReviewPage({
     return (
       <Centered>
         <div className="flex items-center justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-slate-400" />
         </div>
       </Centered>
     );
@@ -244,6 +298,7 @@ export default function PublicReviewPage({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
       <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:py-12">
+        <BrandHeader />
         {/* Minimal header — a wordmark, deliberately NOT app nav. */}
         <header className="mb-6">
           <p className="text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
@@ -319,6 +374,28 @@ export default function PublicReviewPage({
               icon={<CheckCircle2 className="h-7 w-7" />}
               title="Approved"
               body="Thanks — this video has been approved and is scheduled to publish. Nothing else is needed from you."
+            />
+          )}
+
+          {/* ── SCHEDULED, but NOBODY approved it — the honest status for the
+              pre-publish half of the pipeline ──────────────────────────────
+              The sibling of ALREADY_PUBLISHED below, one stage earlier. Every
+              campaign in production has approval turned off
+              (`approvalMode: "NONE"`), so a post never passes through
+              PENDING_APPROVAL at all — it goes straight to SCHEDULED. The old
+              copy told the reviewer "this video has been approved", which is
+              exactly the owner-reported bug: a video he had JUST uploaded,
+              that nobody had reviewed, read as approved the moment he opened
+              this page. Distinct icon/tone from "Approved" on purpose — this
+              is not a lighter shade of the same claim, it is a different,
+              narrower one (nothing was decided) and must not be mistaken for
+              a sign-off at a glance. */}
+          {review.status === "SCHEDULED_NO_APPROVAL_NEEDED" && (
+            <MessageCard
+              tone="neutral"
+              icon={<CalendarClock className="h-7 w-7" />}
+              title="Scheduled — no approval needed"
+              body="This video didn't require review before publishing, so it's on its way as scheduled. Nothing else is needed from you."
             />
           )}
 
@@ -408,7 +485,7 @@ export default function PublicReviewPage({
                       className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {submitting ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                       ) : (
                         <CheckCircle2 className="h-4 w-4" />
                       )}
@@ -462,7 +539,7 @@ export default function PublicReviewPage({
                       disabled={submitting || feedback.trim().length === 0}
                       className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                     >
-                      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
                       Send feedback
                     </button>
                     <button
