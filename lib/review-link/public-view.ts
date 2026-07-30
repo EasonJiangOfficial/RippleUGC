@@ -123,43 +123,47 @@ export interface PublicReviewRow {
 
 /**
  * Did this SCHEDULED/PUBLISHING post reach that state via a genuine reviewer
- * decision, or did it skip approval entirely because none was ever
- * configured? There is no `approvedAt` (or equivalent) column on
- * `ScheduledPost` — see the FIX 1 brief — so this is derived from what IS
- * persisted, in order of confidence:
+ * decision? Answered from PER-POST PROVENANCE ONLY.
  *
- *  1. `reviewDecidedVia === PUBLIC_LINK` is PROOF, not an inference:
- *     `applyReviewLinkDecision` (lib/review-link/actions.ts) stamps it only
- *     inside the atomic compare-and-set that moves a row OUT of
- *     `PENDING_APPROVAL`. Its presence means a real decision happened through
- *     this exact link, full stop — and it stays true even if the campaign's
- *     approval settings are changed afterward, which is why it is checked
- *     FIRST and short-circuits the campaign check below.
- *  2. Otherwise, fall back to whether the campaign's CURRENT settings would
- *     ever route a post through approval at all — `requireApproval === true`
- *     AND `approvalMode` is a real destination, not `"NONE"` (the same
- *     boolean `postNeedsApproval`, lib/approval/gate.ts, computes at
- *     creation time). In production today every campaign is
- *     `approvalMode: "NONE"`, so this covers 100% of existing SCHEDULED rows.
+ * `reviewDecidedVia === PUBLIC_LINK` is PROOF, not an inference:
+ * `applyReviewLinkDecision` (lib/review-link/actions.ts) stamps it only
+ * alongside the atomic compare-and-set that moves a row OUT of
+ * `PENDING_APPROVAL`, and rolls it back if that decision then fails. Its
+ * presence means a real decision happened through this exact link, full stop —
+ * and it stays true even if the campaign's approval settings change afterward,
+ * because a decision that happened cannot be un-happened by a config edit.
  *
- * This fails CLOSED toward "not required": a null/missing campaign or a
- * missing `approvalMode`/`requireApproval` reports `false`, never `true`.
- * That asymmetry is deliberate. The one case this heuristic cannot resolve —
- * a campaign that CURRENTLY requires approval but has no public-link proof,
- * which is either a genuine approval made by an authenticated brand member
- * through the dashboard (not this link), or a post scheduled before approval
- * was turned on — is judged `false` (not genuine) here. Reporting "no
- * approval needed" under-states a real dashboard approval; reporting
- * "Approved" would claim a sign-off nobody can prove. Under-claiming is the
- * safe direction; over-claiming is the bug this function exists to prevent.
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHY THE CAMPAIGN-CONFIG FALLBACK WAS REMOVED (cross-review finding, 2026-07-30)
+ *
+ * This used to fall back to the campaign's CURRENT `requireApproval` +
+ * `approvalMode` when there was no link proof, on the theory that a post could
+ * only have reached SCHEDULED through approval if the campaign demanded it.
+ * That reads LIVE CONFIG as though it were a fact about a SPECIFIC POST, and it
+ * is retroactive:
+ *
+ *   a post goes SCHEDULED while approval is OFF (nobody approves anything) ->
+ *   the brand later turns `requireApproval` ON with a real `approvalMode` ->
+ *   already-scheduled posts are NEVER re-held, but this function starts
+ *   returning true for them, and the page reports "Approved" for a post nobody
+ *   ever approved.
+ *
+ * That is the exact class of lie #1173 was written to kill, reintroduced one
+ * level down. It was latent in production only because every campaign has
+ * approval off today; it would arm itself the first time the owner enabled
+ * approval on any campaign, and would then misreport HISTORICAL posts.
+ *
+ * THE COST, stated plainly: a genuine approval made by an authenticated brand
+ * member through the dashboard has no per-post record on `ScheduledPost` at all
+ * (there is no `approvedAt`, and an `ApprovalRecord` does not exist for posts
+ * with no Discord/Slack integration), so it now under-reports as "no approval
+ * needed". That is the direction this file has always chosen: under-claiming a
+ * decision is safe, over-claiming one is the bug. Fixing it properly needs a
+ * per-post decision column, not a guess from config.
+ * ────────────────────────────────────────────────────────────────────────────
  */
 export function approvalWasGenuine(row: PublicReviewRow): boolean {
-  if (row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK) return true;
-  return (
-    row.campaign?.requireApproval === true &&
-    row.campaign?.approvalMode != null &&
-    row.campaign.approvalMode !== "NONE"
-  );
+  return row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK;
 }
 
 /**

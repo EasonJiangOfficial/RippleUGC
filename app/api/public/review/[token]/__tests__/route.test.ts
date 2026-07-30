@@ -274,6 +274,9 @@ describe("APPROVE", () => {
     // Resolved from the TOKEN — the post id is never client-supplied.
     expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
       "post-1", "brand-1", "APPROVED", null,
+      // 5th arg added 2026-07-30: the token is forwarded so the authoritative
+      // stamp can re-enforce revocation/expiry/rotation in its WHERE clause.
+      TOKEN,
     );
   });
 
@@ -352,6 +355,7 @@ describe("DENY", () => {
     // resolved from the TOKEN rather than from client input.
     expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
       "post-1", "brand-1", "REJECTED", null,
+      TOKEN,
     );
   });
 
@@ -364,6 +368,7 @@ describe("DENY", () => {
     expect(res.status).toBe(200);
     expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
       "post-1", "brand-1", "REJECTED", null,
+      TOKEN,
     );
   });
 
@@ -371,6 +376,7 @@ describe("DENY", () => {
     await DENY(postReq(TOKEN, { reason: "   \n " }), params());
     expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
       "post-1", "brand-1", "REJECTED", null,
+      TOKEN,
     );
   });
 
@@ -378,6 +384,7 @@ describe("DENY", () => {
     await DENY(postReq(TOKEN, { reason: "off-brief" }), params());
     expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
       "post-1", "brand-1", "REJECTED", "off-brief",
+      TOKEN,
     );
   });
 
@@ -443,6 +450,7 @@ describe("FEEDBACK", () => {
     });
     expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
       "post-1", "brand-1", "REJECTED", "Please cut the intro.",
+      TOKEN,
     );
   });
 

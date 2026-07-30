@@ -36,6 +36,7 @@ const {
   postTargetUpdateManyMock,
   postTargetCountMock,
   postNeedsApprovalMock,
+  revokeLinksForVideoMock,
   txQueryRawMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
@@ -48,6 +49,7 @@ const {
   postTargetUpdateManyMock: vi.fn(),
   postTargetCountMock: vi.fn(),
   postNeedsApprovalMock: vi.fn(),
+  revokeLinksForVideoMock: vi.fn(),
   // The FOR UPDATE probe inside the F5/F7 locked transactions. Overriding it lets
   // a test inject a concurrent writer that committed just before the lock was
   // acquired (the locked re-read then sees the moved tuple).
@@ -88,6 +90,10 @@ vi.mock("@/lib/va/warmup-reminder", () => ({
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
+vi.mock("@/lib/review-link/token", () => ({
+  revokeReviewLinksForVideo: revokeLinksForVideoMock,
+  buildReviewLinkUrl: (t: string) => `https://app.test/review/${t}`,
+}));
 vi.mock("@/lib/storage", () => ({
   createSignedDownloadUrl: vi.fn(),
   deleteStorageObject: vi.fn(),
@@ -188,10 +194,18 @@ beforeEach(() => {
     (a: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
       updateManyMock(a);
       const { where, data } = a;
+      // Compare ONLY the predicates the caller actually supplied — a real
+      // `updateMany` filters on the keys in its `where`, not on a fixed tuple.
+      // Every pre-existing test passes status + publishJobId, so their
+      // behaviour is unchanged; this also lets the detach-disarm write (which
+      // guards on publishJobId + videoId, deliberately NOT on status) be
+      // modelled honestly instead of always missing.
       const match =
         where.id === currentRow.id &&
-        where.status === currentRow.status &&
-        where.publishJobId === currentRow.publishJobId;
+        (!("status" in where) || where.status === currentRow.status) &&
+        (!("publishJobId" in where) ||
+          where.publishJobId === currentRow.publishJobId) &&
+        (!("videoId" in where) || where.videoId === currentRow.videoId);
       if (!match) return Promise.resolve({ count: 0 });
       currentRow = { ...currentRow, ...data } as Row;
       return Promise.resolve({ count: 1 });
@@ -656,5 +670,74 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
     expect(parentData).toBeDefined();
     expect(parentData?.status).toBe("SCHEDULED");
     expect(Boolean(parentData && "publishJobId" in parentData)).toBe(false);
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * DETACHING THE VIDEO MUST DISARM THE ROW (cross-review finding, 2026-07-30)
+ *
+ * `videoId: null` became persistable (zod `.nullable()` + the `!== undefined`
+ * write), which fixed the silent-drop bug but left a SCHEDULED row with no
+ * video and its delayed BullMQ job STILL ARMED: `baseUpdateData` never touches
+ * `publishJobId`, and the only code that clears it is gated on
+ * `reHoldForApproval`, which a plain detach does not trigger.
+ *
+ * Left unfixed, at `scheduledAt` the retained job claims the post, flips it to
+ * PUBLISHING, finds no video, and marks it FAILED — a self-inflicted failure on
+ * a row the user deliberately emptied.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("detach (videoId: null) disarms the row", () => {
+  it("revokes the review link, clears publishJobId, and removes the queued job", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      publishJobId: OLD_JOB,
+      videoId: "vid-1",
+      creativePhase: "NOT_STARTED",
+    });
+    staleRead = { ...currentRow };
+    postQueueGetJobMock.mockResolvedValue({ remove: postQueueRemoveMock });
+
+    const res = await PATCH(makeReq({ videoId: null }), { params });
+    expect(res.status).toBe(200);
+
+    // (1) the link for the DETACHED video is revoked — by that videoId, so a
+    // different video's link cannot be collateral damage.
+    expect(revokeLinksForVideoMock).toHaveBeenCalledWith("vid-1");
+
+    // (2) publishJobId cleared, so the worker's own guard aborts even if the
+    // job survives in Redis.
+    expect(currentRow.publishJobId).toBeNull();
+
+    // (3) the queued job is actually gone from BullMQ.
+    expect(postQueueGetJobMock).toHaveBeenCalledWith(OLD_JOB);
+    expect(postQueueRemoveMock).toHaveBeenCalledTimes(1);
+
+    // ...and nothing was re-enqueued: a detached row must not be scheduled.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("does NOT disarm when the PATCH leaves the video alone", async () => {
+    currentRow = makeRow({ status: "SCHEDULED", publishJobId: OLD_JOB, videoId: "vid-1" });
+    staleRead = { ...currentRow };
+
+    await PATCH(makeReq({ description: "just a caption edit" }), { params });
+
+    expect(revokeLinksForVideoMock).not.toHaveBeenCalled();
+    expect(currentRow.publishJobId).toBe(OLD_JOB);
+  });
+
+  it("is a no-op on a row that had no video to begin with", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED", publishJobId: OLD_JOB, videoId: null,
+      creativePhase: "NOT_STARTED",
+    });
+    staleRead = { ...currentRow };
+
+    await PATCH(makeReq({ videoId: null }), { params });
+
+    // Nothing to revoke — there was never an attached video for this token.
+    expect(revokeLinksForVideoMock).not.toHaveBeenCalled();
   });
 });

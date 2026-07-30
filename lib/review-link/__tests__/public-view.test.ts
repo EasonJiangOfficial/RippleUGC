@@ -132,8 +132,30 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
   it("never exposes the raw internal post status", () => {
     // SCHEDULED / PUBLISHING are brand-internal pipeline states — they must
     // collapse to the coarse public status.
+    //
+    // UPDATED 2026-07-30 (cross-review finding 3): these rows have NO
+    // `reviewDecidedVia`, so they are no longer reported as APPROVED just
+    // because the fixture's campaign has `requireApproval: true` — campaign
+    // config is not evidence about a specific post (see `approvalWasGenuine`).
+    // The property THIS test exists for is unchanged and still asserted: the
+    // raw internal enum never reaches the wire.
+    // NOTE the same substring trap the PUBLISHED case below documents applies
+    // here now: "SCHEDULED_NO_APPROVAL_NEEDED" CONTAINS the literal
+    // "SCHEDULED", so `not.toContain` would fail on a correct implementation.
+    // Pin the one allowed value instead — the stronger check.
     for (const internal of ["SCHEDULED", "PUBLISHING"]) {
       const view = toPublicReviewView(row({ status: internal }));
+      expect(view.status).toBe("SCHEDULED_NO_APPROVAL_NEEDED");
+      expect(view.status).not.toBe(internal);
+      expect(view.availableActions).toEqual([]);
+    }
+    // A row WITH genuine link provenance still reports APPROVED — and here the
+    // substring check IS meaningful, because "APPROVED" shares no substring
+    // with the internal enum values.
+    for (const internal of ["SCHEDULED", "PUBLISHING"]) {
+      const view = toPublicReviewView(
+        row({ status: internal, reviewDecidedVia: "PUBLIC_LINK" }),
+      );
       expect(view.status).toBe("APPROVED");
       expect(JSON.stringify(view)).not.toContain(internal);
     }
@@ -493,5 +515,49 @@ describe("toPublicReviewView — the owner's stalled row, end to end", () => {
       NOW,
     );
     expect(view.status).toBe("SCHEDULED_NO_APPROVAL_NEEDED");
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * CROSS-REVIEW FINDING 3 — campaign CONFIG is not evidence about a POST.
+ *
+ * `approvalWasGenuine` used to fall back to the campaign's CURRENT
+ * `requireApproval` + `approvalMode` when there was no public-link proof. That
+ * reads live config as though it were a fact about this specific post, and it
+ * is retroactive: a post that went SCHEDULED while approval was OFF starts
+ * reporting "Approved" the moment the brand later turns approval ON, even
+ * though already-scheduled posts are never re-held and nobody ever approved it.
+ *
+ * Latent in production today only because every campaign has approval off —
+ * it arms itself the first time the owner enables approval on any campaign.
+ *
+ * Provenance must therefore come from the ROW (`reviewDecidedVia`), never from
+ * config. The cost is under-claiming a genuine authenticated dashboard
+ * approval as "no approval needed", which this file's header already rules is
+ * the safe direction; over-claiming is the bug the status exists to prevent.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("approvalWasGenuine — per-post provenance ONLY, never campaign config", () => {
+  it("does NOT claim approval just because the campaign now requires it", () => {
+    const retroactive = row({
+      status: "SCHEDULED",
+      reviewDecidedVia: null, // nobody ever decided through the link
+      campaign: {
+        name: "Summer Glow Launch",
+        brandId: "brand-1",
+        // The brand flipped these ON after the post was already scheduled.
+        approvalMode: "ON_SITE",
+        requireApproval: true,
+      },
+    });
+    expect(approvalWasGenuine(retroactive)).toBe(false);
+    expect(toPublicReviewView(retroactive, NOW).status).not.toBe("APPROVED");
+  });
+
+  it("still honours real PUBLIC_LINK proof", () => {
+    expect(
+      approvalWasGenuine(row({ status: "SCHEDULED", reviewDecidedVia: "PUBLIC_LINK" })),
+    ).toBe(true);
   });
 });

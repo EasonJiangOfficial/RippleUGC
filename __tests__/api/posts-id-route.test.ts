@@ -1338,8 +1338,16 @@ describe("PATCH /api/posts/[id] — videoId: null detach (defect 2)", () => {
     // regression guards against is the truthy check silently omitting it
     // from `data`, leaving the prior videoId (and its live review link)
     // attached.
-    const casCall = scheduledPostUpdateManyMock.mock.calls.at(-1)?.[0];
-    expect(casCall.data).toHaveProperty("videoId", null);
+    // Locate the write by WHAT IT CARRIES, not by call order: a detach now also
+    // issues a follow-up disarm write (`{ publishJobId: null }`, which clears
+    // the retained BullMQ job — see "detach disarms the row" in
+    // app/api/posts/[id]/__tests__/patch-parent-cas.test.ts), so `.at(-1)` is
+    // no longer the CAS and asserting on it tested the wrong call.
+    const casCall = scheduledPostUpdateManyMock.mock.calls
+      .map((c) => c[0])
+      .find((a) => a?.data && "videoId" in a.data);
+    expect(casCall).toBeDefined();
+    expect(casCall!.data).toHaveProperty("videoId", null);
 
     const body = await res.json();
     expect(body.videoId).toBeNull();
