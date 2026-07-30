@@ -19,6 +19,9 @@ const ORIGINS: ScheduleOrigin[] = [
   "DRIVE_WATCH_WORKER",
   "ULTRA_SCRIPT_DROP",
   "PLANNER_DAILY_ROWS",
+  // The 7th creator (owner spec Q12.6 — "Add to Post Planner" on a delivered
+  // edit request). Listed here so this file's "every origin" claim stays true.
+  "EDIT_REQUEST_DELIVERY",
 ];
 
 function intent(over: Partial<ScheduleIntent> = {}): ScheduleIntent {

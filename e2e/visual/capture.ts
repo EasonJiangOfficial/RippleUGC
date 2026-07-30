@@ -493,6 +493,90 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ── Creator edit-request page (owner spec Q12.5) ─────────────────────────
+  // The REAL `EditRequestBoard` on fixtures. It owns no transport, so there is
+  // nothing to stub and nothing that can drift from the shipped component.
+  { slug: "edit-request-empty", path: "/review/harness/edit-request-page?case=empty" },
+  {
+    // Q12.3 is 0.9%-adoption territory, so the reference-video requirement has
+    // to READ as step one rather than as a late error. This is the evidence:
+    // the step is highlighted, the hint is visible, and steps 2 and 3 are
+    // visibly inert BEFORE the creator has done any work.
+    slug: "edit-request-no-reference",
+    path: "/review/harness/edit-request-page?case=no-reference",
+  },
+  {
+    slug: "edit-request-assembling",
+    path: "/review/harness/edit-request-page?case=assembling",
+  },
+  {
+    // Q6 — the block REPLACES the composer instead of appearing after Send.
+    slug: "edit-request-insufficient-credits",
+    path: "/review/harness/edit-request-page?case=insufficient-credits",
+  },
+  {
+    // Q8 — a LITE creator must see NO balance, NO price and NO upsell. This
+    // screenshot is the proof that none of those strings render.
+    slug: "edit-request-lite",
+    path: "/review/harness/edit-request-page?case=lite",
+  },
+  {
+    // Every lifecycle state at once, including Q14's TWO distinct timeout
+    // outcomes and the delivered row's Add-to-Planner control.
+    slug: "edit-request-statuses",
+    path: "/review/harness/edit-request-page?case=statuses",
+  },
+  {
+    // The REAL drop handler driven with a REAL DataTransfer, so the staged tray
+    // is produced by the component's own state machine. Hand-feeding
+    // `initialIngredients` would only prove a fixture renders.
+    slug: "edit-request-dropped-files",
+    path: "/review/harness/edit-request-page?case=no-reference",
+    action: async (page) => {
+      await page
+        .getByTestId("edit-request-reference-input")
+        .fill("https://www.tiktok.com/@nova/video/7412998877");
+      await page.getByTestId("edit-request-file-input").setInputFiles([
+        {
+          name: "gym-bag-wide.mp4",
+          mimeType: "video/mp4",
+          buffer: Buffer.alloc(84_233_216 > 4096 ? 4096 : 4096),
+        },
+        {
+          name: "whoosh-transition.mp3",
+          mimeType: "audio/mpeg",
+          buffer: Buffer.alloc(2048),
+        },
+      ]);
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // The Add button is INERT until a campaign is chosen (Q12.6: "The creator
+    // needs to choose a campaign"), then live. Both halves driven for real.
+    slug: "edit-request-add-campaign-chosen",
+    path: "/review/harness/edit-request-page?case=statuses",
+    action: async (page) => {
+      const panel = page.getByTestId("edit-request-add-to-planner").first();
+      await panel.scrollIntoViewIfNeeded();
+      await panel.getByTestId("edit-request-campaign-select").selectOption("c2");
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    // …and after Add: the control collapses to a confirmation, which is what
+    // stops a second click from ever being offered.
+    slug: "edit-request-added-to-planner",
+    path: "/review/harness/edit-request-page?case=statuses",
+    action: async (page) => {
+      const panel = page.getByTestId("edit-request-add-to-planner").first();
+      await panel.scrollIntoViewIfNeeded();
+      await panel.getByTestId("edit-request-campaign-select").selectOption("c2");
+      await panel.getByTestId("edit-request-add-button").click();
+      await page.waitForTimeout(400);
+    },
+  },
 ];
 
 /**
@@ -511,6 +595,60 @@ const VIEWPORTS = [
 ] as const;
 
 const THEMES = ["light", "dark"] as const;
+
+/**
+ * The theme is CLASS-BASED (`.dark` / `.light` on the root, driven by
+ * ThemeProvider's localStorage read) — NOT `prefers-color-scheme`. So seeding
+ * `localStorage.theme` is necessary but NOT sufficient evidence: if the class
+ * never lands, or a surface hardcodes its own background, every "dark"
+ * screenshot is a light screenshot with a dark filename and the whole
+ * dark-mode review is worthless.
+ *
+ * This asserts the PAINTED pixel colour before each capture, so a mislabelled
+ * screenshot fails the run instead of being filed as evidence. Dark paints
+ * `rgb(9, 9, 11)`.
+ */
+async function assertPaintedTheme(
+  page: Page,
+  theme: "light" | "dark",
+  slug: string,
+  viewport: string,
+): Promise<void> {
+  // ⚠️ NO inner function declarations inside `page.evaluate`: this file runs
+  // under `tsx`, and esbuild's keep-names transform wraps named function
+  // expressions in a `__name(...)` helper that does not exist in the page's
+  // realm ("ReferenceError: __name is not defined").
+  const painted = await page.evaluate(() => {
+    const root = document.documentElement;
+    // The body usually paints; fall back to the root when it is transparent.
+    const bodyBg = document.body
+      ? getComputedStyle(document.body).backgroundColor
+      : "";
+    const rootBg = getComputedStyle(root).backgroundColor;
+    const transparent =
+      bodyBg === "" || bodyBg === "transparent" || bodyBg === "rgba(0, 0, 0, 0)";
+    return {
+      classes: root.className,
+      background: transparent ? rootBg : bodyBg,
+    };
+  });
+
+  const expectedClass = theme === "dark" ? "dark" : "light";
+  const expectedBg = theme === "dark" ? "rgb(9, 9, 11)" : null;
+
+  if (!painted.classes.split(/\s+/).includes(expectedClass)) {
+    throw new Error(
+      `[${slug}--${viewport}--${theme}] root class is "${painted.classes}" — expected to contain "${expectedClass}". ` +
+        `The theme is class-based; without the class this screenshot is mislabelled.`,
+    );
+  }
+  if (expectedBg && painted.background !== expectedBg) {
+    throw new Error(
+      `[${slug}--${viewport}--${theme}] painted background is ${painted.background}, expected ${expectedBg}. ` +
+        `A dark-named screenshot that paints light is not evidence.`,
+    );
+  }
+}
 
 async function waitForServer(url: string, timeoutMs: number): Promise<void> {
   const start = Date.now();
@@ -601,6 +739,7 @@ async function main() {
           });
           if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
           if (surface.action) await surface.action(page);
+          await assertPaintedTheme(page, theme, surface.slug, viewport.name);
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
           const outPath = path.join(SCREENSHOT_DIR, filename);
           await page.screenshot({ path: outPath, fullPage: true });

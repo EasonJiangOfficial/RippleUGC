@@ -1,0 +1,353 @@
+/**
+ * lib/editor/ingredients.ts — INGREDIENT RULES + THE ONE SUBMIT PREDICATE.
+ *
+ * ═══ THIS MODULE IS PURE ON PURPOSE ════════════════════════════════════════
+ * No Prisma, no S3, no `next/*`, no React. It is imported by BOTH the browser
+ * bundle (`components/editing/EditRequestPage.tsx`) and the server routes
+ * (`app/api/creator/edit-requests/**`), and that shared import IS the point:
+ *
+ *   THE PREDICATE THAT ENABLES THE SUBMIT BUTTON AND THE PREDICATE THE SERVER
+ *   ENFORCES MUST BE THE SAME FUNCTION.
+ *
+ * A cross-review of this repo found the opposite shape shipped elsewhere:
+ * `app/api/community/courses/lessons/[id]/finish/route.ts:55` decides
+ * "finishable" with a content check that omits attachments, while the UI
+ * enables Finish for attachment-only lessons — so the button always 404s. Two
+ * implementations of one rule cannot be kept in agreement by review. One
+ * function can. Hence `evaluateEditRequestReadiness` below, and hence the
+ * no-dependency rule that keeps it importable from both sides.
+ *
+ * ═══ EVERY LIMIT IN HERE IS UNCONFIRMED ════════════════════════════════════
+ * Owner spec Q12's "Still unanswered — ASK before building these parts" list
+ * ends with: "6. Ingredient limits: size, count, allowed types, storage
+ * accounting?" — NOT ANSWERED. Every constant below is this unit's proposal,
+ * chosen to match in-repo precedent where one exists, and every one is flagged
+ * ⚠️ UNCONFIRMED at its declaration. They are named module constants precisely
+ * so confirming or changing them is a one-line edit, never a hunt.
+ */
+
+/** Ingredient categories. Mirrors `EditRequestAsset.kind` (a free String in the
+ *  schema, CHECK-constrained to these three in the migration). */
+export const INGREDIENT_KINDS = ["IMAGE", "VIDEO", "AUDIO"] as const;
+
+export type IngredientKind = (typeof INGREDIENT_KINDS)[number];
+
+/**
+ * THE MIME ALLOWLIST — Q12.5's "images, videos, sound effects".
+ *
+ * An allowlist, never a denylist, and never a `startsWith("image/")` prefix
+ * test: `image/svg+xml` is a scriptable document that happens to start with
+ * `image/`, and handing one to an editor's browser is stored XSS. It is
+ * deliberately absent below.
+ *
+ * ⚠️ UNCONFIRMED (Q12 open question 6, "allowed types"). The IMAGE and VIDEO
+ * rows follow existing repo allowlists (`lib/org/resources.ts`,
+ * `app/api/videos/presign/route.ts`). AUDIO is genuinely new — no MIME
+ * allowlist in this repo covered sound effects before this unit, because
+ * nothing accepted them.
+ */
+export const INGREDIENT_MIME_KINDS: Readonly<Record<string, IngredientKind>> =
+  Object.freeze({
+    // ── Images ──
+    "image/jpeg": "IMAGE",
+    "image/png": "IMAGE",
+    "image/webp": "IMAGE",
+    "image/gif": "IMAGE",
+    "image/avif": "IMAGE",
+    "image/heic": "IMAGE",
+    "image/heif": "IMAGE",
+    // ── Video ──
+    "video/mp4": "VIDEO",
+    "video/quicktime": "VIDEO",
+    "video/webm": "VIDEO",
+    "video/x-msvideo": "VIDEO",
+    "video/x-matroska": "VIDEO",
+    // ── Sound effects / music beds ──
+    "audio/mpeg": "AUDIO",
+    "audio/mp4": "AUDIO",
+    "audio/aac": "AUDIO",
+    "audio/wav": "AUDIO",
+    "audio/x-wav": "AUDIO",
+    "audio/ogg": "AUDIO",
+    "audio/webm": "AUDIO",
+    "audio/flac": "AUDIO",
+  });
+
+/** The `accept` attribute for the file input — derived, never hand-listed, so
+ *  the picker and the server allowlist cannot drift. */
+export const INGREDIENT_ACCEPT_ATTRIBUTE =
+  Object.keys(INGREDIENT_MIME_KINDS).join(",");
+
+/**
+ * PER-FILE SIZE CAP, by kind. ⚠️ ALL THREE UNCONFIRMED (Q12 open question 6).
+ *
+ * VIDEO's 500 MB is not invented — it is the figure both existing upload paths
+ * already use (`MAX_VIDEO_BYTES` in lib/org/resources.ts,
+ * `MAX_SIZE` in app/api/videos/presign/route.ts), so an ingredient video and a
+ * post video share one limit rather than two that drift.
+ * IMAGE's 25 MB and AUDIO's 50 MB are this unit's proposals: a phone photo is
+ * ~5 MB and a 3-minute WAV is ~30 MB, so both leave headroom without letting a
+ * single mislabelled file consume the whole request budget.
+ */
+export const MAX_INGREDIENT_BYTES: Readonly<Record<IngredientKind, number>> =
+  Object.freeze({
+    IMAGE: 25 * 1024 * 1024,
+    VIDEO: 500 * 1024 * 1024,
+    AUDIO: 50 * 1024 * 1024,
+  });
+
+/**
+ * PER-REQUEST FILE-COUNT CAP. ⚠️ UNCONFIRMED (Q12 open question 6, "count").
+ *
+ * 10 is a working ceiling, not a measured one: an edit brief is a handful of
+ * clips plus a couple of stills and a sound effect. It exists mainly so a
+ * scripted client cannot attach ten thousand rows to one request and turn a
+ * 4-credit job into unbounded editor and storage cost.
+ */
+export const MAX_INGREDIENTS_PER_REQUEST = 10;
+
+/**
+ * PER-REQUEST TOTAL BYTES. ⚠️ UNCONFIRMED (Q12 open question 6, "storage
+ * accounting").
+ *
+ * Without this, ten files each individually under the 500 MB video cap total
+ * 5 GB for one 4-credit request. 1 GB is the proposal.
+ */
+export const MAX_INGREDIENT_TOTAL_BYTES = 1024 * 1024 * 1024;
+
+/** Longest stored filename (display only — the KEY is server-derived). */
+export const MAX_INGREDIENT_FILENAME_LENGTH = 120;
+
+/** Look up a kind, or `null` if the MIME type is not allowlisted. */
+export function ingredientKindFromMime(
+  contentType: string | null | undefined,
+): IngredientKind | null {
+  if (!contentType) return null;
+  // Strip any `; charset=…` parameter and normalise case before the lookup —
+  // browsers do send `audio/webm;codecs=opus`, and an exact-match allowlist
+  // that ignored that would reject a legitimate recording.
+  const bare = contentType.split(";")[0]!.trim().toLowerCase();
+  return INGREDIENT_MIME_KINDS[bare] ?? null;
+}
+
+/** The per-file cap for a kind. */
+export function maxIngredientBytesForKind(kind: IngredientKind): number {
+  return MAX_INGREDIENT_BYTES[kind];
+}
+
+/**
+ * Make a client filename safe to embed in a storage key AND to store.
+ *
+ * The constraints are not cosmetic — `isOwnedEditRequestAssetPath`
+ * (lib/editor/requests.ts) REFUSES any path containing `..`, `\`, or a SPACE,
+ * so a name that survives this function unsanitised would mint a key the
+ * domain layer then rejects at submit time: an upload that succeeds and a
+ * request that cannot be sent. Every rule below maps to one of those refusals.
+ */
+export function sanitizeIngredientFilename(raw: string): string {
+  const base = (raw ?? "").split(/[\\/]/).pop() ?? "";
+  const cleaned = base
+    .normalize("NFKD")
+    // Anything outside this set — spaces included — becomes a dash.
+    .replace(/[^A-Za-z0-9._-]/g, "-")
+    // `..` is a traversal token to the domain guard even mid-name.
+    .replace(/\.{2,}/g, ".")
+    .replace(/-{2,}/g, "-")
+    // A leading dot would make the object hidden; a leading dash is hostile to
+    // CLIs that later handle these files.
+    .replace(/^[.-]+/, "")
+    .replace(/[.-]+$/, "")
+    .slice(0, MAX_INGREDIENT_FILENAME_LENGTH);
+  return cleaned.length > 0 ? cleaned : "ingredient";
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// UPLOAD ADMISSION
+// ═══════════════════════════════════════════════════════════════════════════
+
+export type IngredientUploadRefusal =
+  | { ok: false; status: 415; reason: "UNSUPPORTED_TYPE"; message: string }
+  | { ok: false; status: 413; reason: "FILE_TOO_LARGE"; message: string }
+  | { ok: false; status: 413; reason: "REQUEST_TOO_LARGE"; message: string }
+  | { ok: false; status: 400; reason: "TOO_MANY_INGREDIENTS"; message: string };
+
+export type IngredientUploadAdmission =
+  | { ok: true; kind: IngredientKind; contentType: string }
+  | IngredientUploadRefusal;
+
+/**
+ * Decide whether one more file may be uploaded into a request being assembled.
+ *
+ * ⚠️ `sizeBytes` here is a CLIENT CLAIM and this function knows it. It is used
+ * for two things and nothing else: refusing an obviously-oversized upload
+ * BEFORE we mint a URL for it, and computing the exact `Content-Length` that
+ * `createIngredientUploadTarget` then BINDS INTO THE SIGNATURE. The stored
+ * object's real size is re-read with `headObject` at submit time and that value
+ * — never this one — is what reaches the database.
+ */
+export function admitIngredientUpload(input: {
+  contentType: string;
+  sizeBytes: number;
+  /** Files already staged for this request. */
+  existingCount: number;
+  /** Bytes already staged for this request. */
+  existingBytes: number;
+}): IngredientUploadAdmission {
+  const kind = ingredientKindFromMime(input.contentType);
+  if (!kind) {
+    return {
+      ok: false,
+      status: 415,
+      reason: "UNSUPPORTED_TYPE",
+      message:
+        "That file type is not supported. Add images, videos, or sound effects.",
+    };
+  }
+
+  if (input.existingCount >= MAX_INGREDIENTS_PER_REQUEST) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "TOO_MANY_INGREDIENTS",
+      message: `A request can hold at most ${MAX_INGREDIENTS_PER_REQUEST} ingredients.`,
+    };
+  }
+
+  if (
+    !Number.isInteger(input.sizeBytes) ||
+    input.sizeBytes <= 0 ||
+    input.sizeBytes > maxIngredientBytesForKind(kind)
+  ) {
+    return {
+      ok: false,
+      status: 413,
+      reason: "FILE_TOO_LARGE",
+      message: `${kind.toLowerCase()} ingredients must be under ${formatBytes(
+        maxIngredientBytesForKind(kind),
+      )}.`,
+    };
+  }
+
+  if (input.existingBytes + input.sizeBytes > MAX_INGREDIENT_TOTAL_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      reason: "REQUEST_TOO_LARGE",
+      message: `All ingredients on one request must total under ${formatBytes(
+        MAX_INGREDIENT_TOTAL_BYTES,
+      )}.`,
+    };
+  }
+
+  const bare = input.contentType.split(";")[0]!.trim().toLowerCase();
+  return { ok: true, kind, contentType: bare };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE SUBMIT PREDICATE — ONE FUNCTION, BOTH SIDES
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Why a request cannot be submitted. ORDERED BY THE ORDER THEY ARE CHECKED,
+ * which is load-bearing — see `evaluateEditRequestReadiness`.
+ */
+export type EditRequestBlocker =
+  | "PLAN_NOT_ELIGIBLE"
+  | "INSUFFICIENT_CREDITS"
+  | "NO_REFERENCE_VIDEO"
+  | "TOO_MANY_INGREDIENTS"
+  | "REQUEST_TOO_LARGE";
+
+export interface EditRequestReadinessInput {
+  /** `isEditRequestEligiblePlan(effectivePlan(user))` — resolved by the caller,
+   *  never re-derived here (this module must stay Prisma-free). */
+  planEligible: boolean;
+  /**
+   * `isCreditMeteredPlan(effectivePlan(user))`.
+   *
+   * ⚠️ Q8: LITE IS NOT CREDIT-METERED AND MUST NEVER SEE A CREDIT CHECK OR AN
+   * UPSELL. That is enforced twice below: LITE fails `planEligible` and returns
+   * before the credit branch is reached at all, and the credit branch is
+   * additionally guarded on this flag. Either guard alone would be sufficient;
+   * both are present because the failure mode (showing a LITE user a "buy
+   * credits" upsell for a product they are not metered on) is silent.
+   */
+  creditMetered: boolean;
+  balanceCredits: number;
+  requiredCredits: number;
+  hasReferenceVideo: boolean;
+  ingredientCount: number;
+  ingredientBytes: number;
+}
+
+export interface EditRequestReadiness {
+  canSubmit: boolean;
+  blockers: EditRequestBlocker[];
+  /** Only ever non-zero for a credit-metered, plan-eligible creator. */
+  shortfallCredits: number;
+}
+
+/**
+ * THE predicate. Called by the page to decide what to render and whether Submit
+ * is live, and by `POST /api/creator/edit-requests` to decide whether to do any
+ * work at all. Same input shape, same answer, one implementation.
+ *
+ * ORDER IS THE CONTRACT:
+ *   1. PLAN — an ineligible plan returns IMMEDIATELY with a single blocker and
+ *      the credit fields untouched. This is what makes "a LITE user never
+ *      reaches a credit check" true of the UI as well as of the server, and it
+ *      mirrors `createEditRequest`'s own check order exactly
+ *      (lib/editor/requests.ts: plan gate, then reference video, then debit).
+ *   2. CREDITS — reported BEFORE the reference-video blocker so the page can put
+ *      the buy-top-ups upsell in front of the creator BEFORE they assemble a
+ *      request (owner spec Q6: "the block must be visible BEFORE the user
+ *      composes a post, not only when they press Schedule").
+ *   3. Then the assembly blockers.
+ *
+ * This function NEVER charges, reads, or writes anything. A `canSubmit: true`
+ * is permission to ATTEMPT — the server still re-runs the real gate inside
+ * `createEditRequest`, which owns the atomic charge and is the only authority.
+ */
+export function evaluateEditRequestReadiness(
+  input: EditRequestReadinessInput,
+): EditRequestReadiness {
+  if (!input.planEligible) {
+    return {
+      canSubmit: false,
+      blockers: ["PLAN_NOT_ELIGIBLE"],
+      shortfallCredits: 0,
+    };
+  }
+
+  const blockers: EditRequestBlocker[] = [];
+
+  // Q8: only a metered plan is ever compared against a balance.
+  const shortfall = input.creditMetered
+    ? Math.max(0, input.requiredCredits - input.balanceCredits)
+    : 0;
+  if (shortfall > 0) blockers.push("INSUFFICIENT_CREDITS");
+
+  if (!input.hasReferenceVideo) blockers.push("NO_REFERENCE_VIDEO");
+  if (input.ingredientCount > MAX_INGREDIENTS_PER_REQUEST) {
+    blockers.push("TOO_MANY_INGREDIENTS");
+  }
+  if (input.ingredientBytes > MAX_INGREDIENT_TOTAL_BYTES) {
+    blockers.push("REQUEST_TOO_LARGE");
+  }
+
+  return {
+    canSubmit: blockers.length === 0,
+    blockers,
+    shortfallCredits: shortfall,
+  };
+}
+
+/** Human-readable byte size for UI copy and refusal messages. */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${Math.round((bytes / (1024 * 1024 * 1024)) * 10) / 10} GB`;
+  }
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
