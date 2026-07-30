@@ -71,6 +71,14 @@ export const ALERT_SOURCES = {
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
   // auto-publish window + genuinely-abandoned videoless shells.
   CRON_SCHEDULED_RECOVERY: "cron/scheduled-recovery",
+  // Target-less Drive-shell recovery sweep (worker/index.ts, every 60s;
+  // lib/drive/recover-targetless-shells.ts) — heals Drive-imported
+  // ScheduledPosts that landed with a Video but zero PostTargets. Hardened
+  // 2026-07-29 after a review found it could auto-publish arbitrarily stale
+  // content and silently delete a user's S3 object + Video on rows the
+  // repo's abandoned-shell policy protects; every non-recoverable branch now
+  // alerts through this source instead of running silently.
+  CRON_DRIVE_TARGETLESS_RECOVERY: "cron/drive-targetless-recovery",
   // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
   // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
   // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
@@ -591,6 +599,50 @@ export const ALERT_CODES = {
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
   DRIVE_READY_FOLDER_MISSING: "DRIVE_READY_FOLDER_MISSING",
+  // Target-less Drive-shell recovery sweep (lib/drive/recover-targetless-shells.ts),
+  // added 2026-07-29 alongside the hardening that closed off its silent-publish
+  // and silent-delete failure modes. All six codes below share
+  // ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY and are entity-scoped to the
+  // ScheduledPost (or Video, for the cleanup-failure code) so repeats
+  // collapse into occurrenceCount instead of spamming.
+  //
+  // A rebuilt-targets post was too far past its scheduledAt (beyond the same
+  // MAX_OVERDUE_MS floor lib/posts/recover-scheduled.ts enforces) to
+  // auto-publish — previously it would have published immediately with no
+  // review. WARN: held for a human, not lost.
+  DRIVE_TARGETLESS_PUBLISH_HELD: "DRIVE_TARGETLESS_PUBLISH_HELD",
+  // A target-less shell has no reliable signal (publishJobId null AND no
+  // active-production marker) to tell a genuine crash-orphan (safe to rebuild
+  // targets for) apart from a row whose original targets were deliberately
+  // removed — so the sweep leaves it untouched rather than guessing. WARN.
+  DRIVE_TARGETLESS_IDENTITY_UNKNOWN: "DRIVE_TARGETLESS_IDENTITY_UNKNOWN",
+  // The row carries an ACTIVE_PRODUCTION_MARKERS signal (campaign, script,
+  // reference video, Ultra provenance, or a creativePhase past NOT_STARTED)
+  // and therefore must NOT be deleted, but it also isn't a rebuildable
+  // crash-orphan — surfaced for manual triage instead of being silently
+  // destroyed (the original codex-711 F2 finding: this branch had ZERO
+  // logging). WARN.
+  DRIVE_TARGETLESS_UNRECOVERABLE_PROTECTED:
+    "DRIVE_TARGETLESS_UNRECOVERABLE_PROTECTED",
+  // A genuinely-abandoned, unprotected target-less shell's Video + S3 object
+  // were deleted by the sweep. WARN, not silent — every deletion this sweep
+  // performs now has a corresponding alert row for audit.
+  DRIVE_TARGETLESS_UNRECOVERABLE_DELETED: "DRIVE_TARGETLESS_UNRECOVERABLE_DELETED",
+  // The sweep decided to delete a shell's Video/S3 object but the S3 delete
+  // and/or the Prisma delete THREW — the previous code swallowed both
+  // failures while still counting the row as cleared. ERROR: the result the
+  // sweep returns can no longer be trusted for this row without a human
+  // checking storage/DB state directly.
+  DRIVE_TARGETLESS_CLEANUP_FAILED: "DRIVE_TARGETLESS_CLEANUP_FAILED",
+  // Drive-watch new-row import transaction (worker/index.ts) threw AFTER its
+  // Video was pre-created — e.g. P2028/deadlock/connection blip — stranding
+  // the Video and its (userId, driveFileId) dedupe marker with no
+  // ScheduledPost ever created. Cleaned up unconditionally (the transaction
+  // is a simple 2-statement all-or-nothing unit, so Postgres guarantees full
+  // rollback on any thrown error) so the next poll can re-import cleanly.
+  // ERROR: an operator should know a transaction is failing even though this
+  // path self-heals.
+  DRIVE_IMPORT_TX_FAILED: "DRIVE_IMPORT_TX_FAILED",
   // Google refused a Drive token refresh for an AUTH reason — retrying can
   // NEVER fix it, so the folder stops importing until someone acts. Raised by
   // both the drive-watch poll and the proactive drive-token-refresh cron.

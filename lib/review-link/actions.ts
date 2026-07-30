@@ -112,14 +112,17 @@ export async function applyReviewLinkDecision(
       return {
         ok: true,
         applied: false,
-        status: toPublicStatus(current.status, current.rejectionReason),
+        // `viaLink` (above) already proves a genuine decision was made
+        // through THIS link, so `approvalWasRequired` is unconditionally true
+        // here — no campaign lookup needed.
+        status: toPublicStatus(current.status, current.rejectionReason, true),
       };
     }
     if (decision === "REJECTED" && current.status === "REJECTED") {
       return {
         ok: true,
         applied: false,
-        status: toPublicStatus(current.status, current.rejectionReason),
+        status: toPublicStatus(current.status, current.rejectionReason, true),
       };
     }
   }
@@ -263,8 +266,11 @@ export async function applyReviewLinkDecision(
   return {
     ok: true,
     applied: true,
+    // A decision was JUST applied above (the atomic PENDING_APPROVAL claim
+    // succeeded), so this is provably a genuine approval/rejection — pass
+    // `true` directly rather than looking up campaign settings.
     status: after
-      ? toPublicStatus(after.status, after.rejectionReason)
+      ? toPublicStatus(after.status, after.rejectionReason, true)
       : decision === "APPROVED"
         ? "APPROVED"
         : denialWasReasoned

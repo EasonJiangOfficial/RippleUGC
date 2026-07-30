@@ -1,9 +1,10 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Compass, Lock, Loader2 } from "lucide-react";
+import { Compass, Lock } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { CampaignInspirationPanel } from "./CampaignInspirationPanel";
 import { PopularCreatorsSection } from "./PopularCreatorsSection";
@@ -117,7 +118,7 @@ export function InspirationCreatorsPage() {
   if (!plan.loaded) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={28} className="text-themed-dim" />
       </div>
     );
   }

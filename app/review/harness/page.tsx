@@ -66,6 +66,11 @@ export default function HarnessIndex() {
       label: "Public review page — already live (honest status, no buttons)",
     },
     {
+      href: "/review/harness/public-review?state=scheduled-no-approval",
+      label:
+        "Public review page — scheduled, no approval ever required (owner-reported bug fix)",
+    },
+    {
       href: "/review/harness/public-review?state=revoked",
       label: "Public review page — revoked link",
     },
@@ -161,6 +166,19 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/sidebar-resources-nav?org=community&hidden=1",
       label: "Sidebar `resources` entry — hidden via hiddenNavItems",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=instagram-connect",
+      label:
+        "ConnectWarmupWarningModal — Instagram connect (blocker fix: scrollable Modal + collapsed Personal-account disclosure)",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=close-cycle",
+      label: "Modal regression check — CloseCycleConfirmModal",
+    },
+    {
+      href: "/review/harness/connect-warmup-warning-modal?case=remove-creator",
+      label: "Modal regression check — RemoveCreatorDialog",
     },
   ];
 

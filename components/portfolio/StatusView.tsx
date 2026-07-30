@@ -1,10 +1,11 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import {
-  Loader2,
+
   CheckCircle2,
   AlertTriangle,
   ChevronDown,
@@ -78,7 +79,7 @@ export function StatusView({ token }: { token: string | null }) {
   if (loading) {
     return (
       <div className="flex justify-center py-24">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--glass-text-dim)]" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" />
       </div>
     );
   }
@@ -243,7 +244,7 @@ function StatusBody({
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
             >
               {busy === "checkout" && (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
               )}
               Keep my portfolio ($50)
             </button>
@@ -307,7 +308,7 @@ function StatusBody({
             className="mt-3 flex items-center gap-2 rounded-lg border border-[var(--input-border)] px-5 py-2.5 text-sm font-semibold hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-60"
           >
             {busy === "regenerate" && (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
             )}
             Regenerate
           </button>
@@ -401,12 +402,12 @@ function ClaimCard({
           disabled={busy}
           className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
         >
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          {busy && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
           Claim to my account
         </button>
       ) : status === "loading" ? (
         <div className="mt-4 flex items-center gap-2 text-sm text-[var(--glass-text-dim)]">
-          <Loader2 className="h-4 w-4 animate-spin" /> Checking your session…
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Checking your session…
         </div>
       ) : (
         <Link
@@ -592,12 +593,12 @@ function StatusHeader({
     { icon: React.ReactNode; title: string; body: string }
   > = {
     PENDING: {
-      icon: <Loader2 className="h-6 w-6 animate-spin text-[var(--color-primary)]" />,
+      icon: <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--color-primary)]" />,
       title: "Queued",
       body: "Your portfolio is in the queue. Generation starts shortly.",
     },
     GENERATING: {
-      icon: <Loader2 className="h-6 w-6 animate-spin text-[var(--color-primary)]" />,
+      icon: <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--color-primary)]" />,
       title: "Building your portfolio",
       body: "Our AI designer is crafting your site. This can take a few minutes.",
     },

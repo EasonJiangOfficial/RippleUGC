@@ -1811,12 +1811,6 @@ if (publishActive) {
       e instanceof Error ? e.message : e,
     ),
   );
-  void recoverDriveTargetlessShells().catch((e) =>
-    console.error(
-      "[drive-targetless-recovery] boot sweep failed:",
-      e instanceof Error ? e.message : e,
-    ),
-  );
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
@@ -1845,6 +1839,24 @@ if (publishActive) {
     });
   });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
+
+  // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
+  // the 60s recurring tick above (which shares the "scheduled-overdue-recovery"
+  // lock with recoverOverdueScheduledPosts). recoverDriveTargetlessShells can
+  // delete a user's S3 object + Video, so a multi-replica boot (every replica
+  // runs this module top-level on startup) could run the destructive sweep
+  // concurrently across replicas — the same row picked up by two racing
+  // deletes. Dedicated lock name (not reused from the overdue-recovery cron)
+  // so this fix stays scoped to the destructive sweep and doesn't couple to
+  // that unrelated cron. Still gated by the enclosing `if (publishActive)`.
+  void safeWithCronLock("drive-targetless-recovery-boot", 5 * 60 * 1000, () =>
+    recoverDriveTargetlessShells(),
+  ).catch((e) =>
+    console.error(
+      "[drive-targetless-recovery] boot sweep failed:",
+      e instanceof Error ? e.message : e,
+    ),
+  );
 }
 
 // ─── Auto-retry sweep cron (TikTok cap + transient provider errors) ─────────
@@ -4805,26 +4817,84 @@ async function processDriveWatchFolder(
       // requires targets), and mis-classified as "awaiting production" because
       // drive imports always carry a campaignId. One transaction closes that
       // window; recoverDriveTargetlessShells heals any pre-existing orphans.
-      const post = await prisma.$transaction(async (tx) => {
-        const created = await tx.scheduledPost.create({
-          data: {
-            userId: folder.userId,
-            campaignId: folder.campaignId,
-            videoId: video.id,
-            description: filenameWithoutExt,
-            hashtags: folder.campaign.defaultHashtags,
-            scheduledAt: scheduleTime,
-            status,
+      //
+      // F4 hardening (2026-07-29): this is a simple 2-statement all-or-nothing
+      // unit — Postgres guarantees a full rollback on ANY thrown error
+      // (P2028 maxWait exceeded, P2034 deadlock/serialization conflict, a
+      // connection blip), so a caught error here means nothing committed. But
+      // the Video (+ its (userId, driveFileId) dedupe marker) was created
+      // ABOVE, before this transaction — previously the per-file `catch`
+      // at the bottom of this loop only logged "Failed to process", leaving
+      // that Video + marker stranded forever: the marker blocks every future
+      // poll from re-importing this file, silently losing the delivery with
+      // no ScheduledPost, no cleanup, and no alert. Clean up unconditionally
+      // here so the next poll can re-import cleanly. F13: explicit
+      // maxWait/timeout so this never relies on Prisma's 2s default maxWait
+      // under pool pressure.
+      const post = await prisma
+        .$transaction(
+          async (tx) => {
+            const created = await tx.scheduledPost.create({
+              data: {
+                userId: folder.userId,
+                campaignId: folder.campaignId,
+                videoId: video.id,
+                description: filenameWithoutExt,
+                hashtags: folder.campaign.defaultHashtags,
+                scheduledAt: scheduleTime,
+                status,
+              },
+            });
+            await tx.postTarget.createMany({
+              data: targetSeeds.map((seed) => ({
+                ...seed,
+                scheduledPostId: created.id,
+              })),
+            });
+            return created;
           },
+          { maxWait: 5_000, timeout: 10_000 },
+        )
+        .catch(async (err: unknown) => {
+          console.error(
+            `${label} Failed to create ScheduledPost+targets for "${file.name}": ${
+              err instanceof Error ? err.message : err
+            } — cleaning up the stranded video ${video.id} so the next poll re-imports it`,
+          );
+          await deleteStorageObject(storagePath).catch((e) =>
+            console.warn(
+              `${label} Failed to delete storage object ${storagePath} during tx-failure cleanup:`,
+              e,
+            ),
+          );
+          await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
+            console.warn(
+              `${label} Failed to delete video ${video.id} during tx-failure cleanup:`,
+              e,
+            ),
+          );
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.DRIVE_WATCH,
+            code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
+            message: `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — cleaned up the stranded video so the next poll re-imports it instead of silently losing the delivery.`,
+            error: err,
+            entityType: "video",
+            entityId: video.id,
+            context: {
+              fileName: file.name,
+              folderId: folder.id,
+              campaignId: folder.campaignId,
+              creatorUserId: folder.userId,
+            },
+          });
+          return null;
         });
-        await tx.postTarget.createMany({
-          data: targetSeeds.map((seed) => ({
-            ...seed,
-            scheduledPostId: created.id,
-          })),
-        });
-        return created;
-      });
+
+      if (!post) {
+        // Cleaned up above; nothing further to dispatch/sync/track for this file.
+        continue;
+      }
 
       console.log(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
@@ -5023,7 +5093,10 @@ async function fillPlannedSlot(args: {
     // status and still holding our video may proceed; anything else throws
     // into the rollback (whose own status guard refuses to resurrect a cancel).
     // Wrapping targets in the same tx closes the crash window that used to
-    // leave a filled row with videoId set but zero PostTargets.
+    // leave a filled row with videoId set but zero PostTargets. F13: explicit
+    // maxWait/timeout (this path already has proper failure cleanup via the
+    // outer try/catch's rollbackDriveSlotFill — this addition is ONLY about
+    // not relying on Prisma's 2s default maxWait under pool pressure).
     const updated = await prisma.$transaction(async (tx) => {
       const rowWrite = await tx.scheduledPost.updateMany({
         where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
@@ -5069,7 +5142,7 @@ async function fillPlannedSlot(args: {
         });
       }
       return row;
-    });
+    }, { maxWait: 5_000, timeout: 10_000 });
 
     await dispatchDriveImportedPost({
       post: updated,

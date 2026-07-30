@@ -63,10 +63,17 @@ export const PUBLIC_REVIEW_SELECT = {
   // Name for context + brandId for the decision notification. No rates, no
   // notes, no budget. `brand.autoFeedbackEnabled` is gone — the two-party
   // consent gate it fed was removed on 2026-07-26.
+  //
+  // `approvalMode` / `requireApproval` are read ONLY to derive
+  // `SCHEDULED_NO_APPROVAL_NEEDED` vs `APPROVED` below (see
+  // `approvalWasGenuine`) — like `user.reviewLinksDisabled` above, they gate a
+  // decision server-side and are never serialized into `PublicReviewView`.
   campaign: {
     select: {
       name: true,
       brandId: true,
+      approvalMode: true,
+      requireApproval: true,
     },
   },
   // Storage paths only — turned into public CDN URLs below.
@@ -88,8 +95,51 @@ export interface PublicReviewRow {
   campaign: {
     name: string;
     brandId: string | null;
+    approvalMode: string;
+    requireApproval: boolean;
   } | null;
   video: { storagePath: string; thumbnailPath: string | null } | null;
+}
+
+/**
+ * Did this SCHEDULED/PUBLISHING post reach that state via a genuine reviewer
+ * decision, or did it skip approval entirely because none was ever
+ * configured? There is no `approvedAt` (or equivalent) column on
+ * `ScheduledPost` — see the FIX 1 brief — so this is derived from what IS
+ * persisted, in order of confidence:
+ *
+ *  1. `reviewDecidedVia === PUBLIC_LINK` is PROOF, not an inference:
+ *     `applyReviewLinkDecision` (lib/review-link/actions.ts) stamps it only
+ *     inside the atomic compare-and-set that moves a row OUT of
+ *     `PENDING_APPROVAL`. Its presence means a real decision happened through
+ *     this exact link, full stop — and it stays true even if the campaign's
+ *     approval settings are changed afterward, which is why it is checked
+ *     FIRST and short-circuits the campaign check below.
+ *  2. Otherwise, fall back to whether the campaign's CURRENT settings would
+ *     ever route a post through approval at all — `requireApproval === true`
+ *     AND `approvalMode` is a real destination, not `"NONE"` (the same
+ *     boolean `postNeedsApproval`, lib/approval/gate.ts, computes at
+ *     creation time). In production today every campaign is
+ *     `approvalMode: "NONE"`, so this covers 100% of existing SCHEDULED rows.
+ *
+ * This fails CLOSED toward "not required": a null/missing campaign or a
+ * missing `approvalMode`/`requireApproval` reports `false`, never `true`.
+ * That asymmetry is deliberate. The one case this heuristic cannot resolve —
+ * a campaign that CURRENTLY requires approval but has no public-link proof,
+ * which is either a genuine approval made by an authenticated brand member
+ * through the dashboard (not this link), or a post scheduled before approval
+ * was turned on — is judged `false` (not genuine) here. Reporting "no
+ * approval needed" under-states a real dashboard approval; reporting
+ * "Approved" would claim a sign-off nobody can prove. Under-claiming is the
+ * safe direction; over-claiming is the bug this function exists to prevent.
+ */
+export function approvalWasGenuine(row: PublicReviewRow): boolean {
+  if (row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK) return true;
+  return (
+    row.campaign?.requireApproval === true &&
+    row.campaign?.approvalMode != null &&
+    row.campaign.approvalMode !== "NONE"
+  );
 }
 
 /**
@@ -100,19 +150,30 @@ export interface PublicReviewRow {
  * CANCELLED) — operational state an anonymous outsider has no business
  * reading, and which would tell them things like "this brand's publishing is
  * failing". Everything past the decision collapses to APPROVED or CLOSED.
+ *
+ * @param approvalWasRequired Whether THIS post is known to have gone through
+ *   a genuine reviewer decision (see `approvalWasGenuine`). Required, not
+ *   defaulted — every call site must reason about it explicitly rather than
+ *   silently inheriting the old "always approved" assumption that caused this
+ *   bug. Callers that already possess proof of a real decision (the anonymous
+ *   approve/deny actions in `actions.ts`, which only run after a row leaves
+ *   `PENDING_APPROVAL`) pass `true` directly without needing campaign data.
  */
 export function toPublicStatus(
   status: string,
   rejectionReason: string | null,
+  approvalWasRequired: boolean,
 ): PublicReviewStatus {
   switch (status) {
     case "PENDING_APPROVAL":
       return "PENDING";
-    // Approved and on its way, but not out the door yet. The rest of the
-    // pipeline (which queue, which job) is our plumbing and stays internal.
+    // Approved and on its way, but not out the door yet — IF a decision was
+    // genuinely made. Otherwise this is a post that skipped approval entirely
+    // because the campaign never required one, and saying "Approved" would
+    // claim a sign-off nobody gave (see `approvalWasGenuine`).
     case "SCHEDULED":
     case "PUBLISHING":
-      return "APPROVED";
+      return approvalWasRequired ? "APPROVED" : "SCHEDULED_NO_APPROVAL_NEEDED";
     // ALREADY LIVE — and this MUST NOT read as "APPROVED".
     //
     // Before auto-minting, only a deliberately shared post had a link, so
@@ -206,7 +267,11 @@ export function availableActionsFor(
  *                      dies. Reveals nothing about the post.
  */
 export function toPublicReviewView(row: PublicReviewRow): PublicReviewView {
-  const status = toPublicStatus(row.status, row.rejectionReason);
+  const status = toPublicStatus(
+    row.status,
+    row.rejectionReason,
+    approvalWasGenuine(row),
+  );
 
   // Echo feedback ONLY when it arrived through the public link (see above).
   const submittedFeedback =

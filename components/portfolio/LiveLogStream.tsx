@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 /** Polling cadence while the build is still running. */
 const POLL_MS = 2000;
@@ -236,7 +237,7 @@ export function LiveLogStream({
   if (loading && rows.length === 0 && !job) {
     return (
       <div className={`flex justify-center py-10 ${className}`}>
-        <Loader2 className="h-5 w-5 animate-spin text-themed-muted" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="text-themed-muted" />
       </div>
     );
   }
@@ -248,7 +249,7 @@ export function LiveLogStream({
         <div className="flex items-center gap-2 text-themed-muted">
           {job && !TERMINAL.has(job.status) && (
             <>
-              <Loader2 className="h-3 w-3 animate-spin text-blue-500" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
               <span>Building: {job.status}</span>
             </>
           )}

@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import PortfolioDetail from "./PortfolioDetail";
 import type { PfPortfolioListItem } from "./types";
 
@@ -85,7 +86,7 @@ export default function PortfolioListSection() {
 
       {loading ? (
         <div className="flex justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-muted" />
         </div>
       ) : items.length === 0 ? (
         <p className="py-12 text-center text-sm text-themed-muted">

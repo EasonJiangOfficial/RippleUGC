@@ -1,8 +1,9 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, AlertTriangle, ArrowLeft } from "lucide-react";
+import { AlertTriangle, ArrowLeft } from "lucide-react";
 import {
   FormStepper,
   type FormStepperEditContext,
@@ -74,7 +75,7 @@ export function PortfolioEditView({
   if (loading) {
     return (
       <div className="flex justify-center py-24">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--glass-text-dim)]" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" />
       </div>
     );
   }

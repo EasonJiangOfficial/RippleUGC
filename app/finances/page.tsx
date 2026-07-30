@@ -869,8 +869,8 @@ export default function FinancesPage() {
           <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={handleRefreshViews} disabled={isRefreshing}>
-            <RefreshCw className={`w-4 h-4 mr-2 ${isRefreshing ? "animate-spin" : ""}`} />
+          <Button variant="secondary" size="sm" onClick={handleRefreshViews} isLoading={isRefreshing} disabled={isRefreshing}>
+            {!isRefreshing && <RefreshCw className="w-4 h-4 mr-2" />}
             {isRefreshing ? "Refreshing..." : "Refresh Views"}
           </Button>
           <Button variant="secondary" size="sm" onClick={exportCSV}>

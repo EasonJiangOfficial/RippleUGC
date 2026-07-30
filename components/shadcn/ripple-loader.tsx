@@ -46,6 +46,16 @@ import {
  * impact point. Nothing eases out like a UI element; wavefronts run at
  * near-constant speed with only viscous decay.
  *
+ * `variant="inline"` (owner direction, 2026-07-29: "there are multiple
+ * different ripple animations… there should only be one"): an 18px slot for
+ * buttons and small loading spots. It is NOT a different animation — it is
+ * the exact drop→impact→wave-train choreography above, replayed on a loop
+ * (`RL_INLINE_CYCLE_MS`) instead of once. The three-concentric-ring pulse
+ * this replaced was the "different ripple" the owner was complaining about;
+ * `InlineMini` now shares testids (`ripple-drop`, `ripple-crest`) and the
+ * `crestBackground` ridge texture with the bounded drop so the two variants
+ * read as one family, just scaled.
+ *
  * `prefers-reduced-motion: reduce` → no droplet, no crests; a plain quick
  * fade (component) / plain veil + fade-out (overlay). A CSS @media guard
  * (.rl-motion) additionally suppresses every animated element before
@@ -79,6 +89,24 @@ interface RippleLoaderProps {
   /** Force bounded (in-tree) mode. Defaults to true when className contains
    *  "absolute" — those call sites position the loader inside a container. */
   bounded?: boolean
+  /** inline variant only: omit the visible uppercase text caption (icon
+   *  only). The aria-label still carries `label` for screen readers. Use
+   *  this when the loader sits beside its own text — e.g. inside a
+   *  <Button> that already renders the action label. */
+  hideLabel?: boolean
+  /** inline variant only: "current" makes the droplet/splash/wave-train use
+   *  currentColor instead of the brand primary, so the loader matches
+   *  whatever foreground color it's placed in (e.g. a <Button>'s text color
+   *  on primary/destructive/ghost backgrounds, in both themes) — the same
+   *  role `text-current` played on the retired Loader2 icon. Defaults to
+   *  "primary", matching every existing standalone call site. */
+  color?: "primary" | "current"
+  /** inline variant only: visual size in px (default 18, the established
+   *  inline geometry). Applied as a `transform: scale()` on the icon box, so
+   *  every proportion — droplet, fall distance, splash, wave train — scales
+   *  uniformly and it stays the exact same animation at any size, from a
+   *  12px in-button spinner up to a 64px panel placeholder slot. */
+  size?: number
 }
 
 /* Keyframes for the in-tree modes (bounded drop + inline). The managed
@@ -123,13 +151,57 @@ const keyframes = `
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-@keyframes rl-pulse-dot {
-  0%, 100% { transform: scale(0.6); opacity: 0.5; }
-  50%      { transform: scale(1); opacity: 1; }
+/*
+ * Inline drop-loop — variant="inline" is the SAME fall-then-ripple animation
+ * as variant="drop", just scaled to an 18px slot and looping (owner spec,
+ * 2026-07-29: the two variants must read as one animation family, not a
+ * generic pulse). Each element's keyframes span the FULL loop period
+ * (RL_INLINE_CYCLE_MS) with the visible action placed at the percentage
+ * matching the drop choreography's timing; the rest of the cycle holds the
+ * element invisible. That is what lets animation-iteration-count: infinite
+ * repeat the whole calm-fall-impact-ripple sequence cleanly (a plain
+ * delay+infinite loop only offers a constant phase shift, it can't express a
+ * "pause, then act, then pause again" cycle on its own).
+ *
+ * Percentages are tuned so the FADE-OUT tail of the last crest (crest2, ~99%)
+ * overlaps almost exactly with the next cycle's droplet fading back IN
+ * (~2%) — caught via visual verification: an earlier cut (droplet visible
+ * only 9%-27%, crest2 fading out by 92%) left a ~270ms fully-invisible gap
+ * every 1600ms cycle, which reads as a stutter/freeze on a continuous
+ * loading indicator, not a deliberate pause. The remaining gap here is ~50ms
+ * (3% of the cycle) and lands while crest2 is still fading toward zero, not
+ * a hard cut to nothing.
+ */
+@keyframes rl-inline-drop {
+  0%   { opacity: 0; transform: translateY(-6px) scale(0.85, 1.3); }
+  1%   { opacity: 0; }
+  2%   { opacity: 1; transform: translateY(-6px) scale(0.85, 1.3); }
+  13%  { transform: translateY(-0.6px) scale(0.92, 1.15); }
+  16%  { opacity: 1; transform: translateY(0) scale(1, 1); }
+  18%  { opacity: 0; }
+  100% { opacity: 0; }
 }
-@keyframes rl-ring-inline {
-  0%   { transform: scale(0.3); opacity: 0.6; border-width: 2px; }
-  100% { transform: scale(1); opacity: 0; border-width: 0.5px; }
+@keyframes rl-inline-splash {
+  0%, 15% { opacity: 0; transform: scale(0.3); }
+  16%     { opacity: 0.85; transform: scale(0.5); }
+  30%     { opacity: 0; transform: scale(1.5); }
+  100%    { opacity: 0; }
+}
+@keyframes rl-inline-crest1 {
+  0%, 15% { transform: scale(0.05); opacity: 0; }
+  17%     { opacity: var(--rl-peak); transform: scale(0.1); }
+  40%     { opacity: calc(var(--rl-peak) * 0.55); }
+  65%     { opacity: calc(var(--rl-peak) * 0.22); }
+  72%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
+  100%    { opacity: 0; }
+}
+@keyframes rl-inline-crest2 {
+  0%, 20% { transform: scale(0.05); opacity: 0; }
+  23%     { opacity: var(--rl-peak); transform: scale(0.12); }
+  50%     { opacity: calc(var(--rl-peak) * 0.5); }
+  90%     { opacity: calc(var(--rl-peak) * 0.18); }
+  99%     { transform: scale(var(--rl-final, 1)); opacity: 0; }
+  100%    { opacity: 0; }
 }
 /*
  * Pre-hydration reduced-motion guard. usePrefersReducedMotion() starts false
@@ -148,18 +220,24 @@ const keyframes = `
 /* Wavefronts travel at near-constant speed with a whisper of viscous decay. */
 const WAVE_EASING = "cubic-bezier(0.25, 0.45, 0.6, 0.98)"
 
-function tint(strength: number): string {
-  return `color-mix(in oklab, var(--color-primary) ${strength}%, transparent)`
+/* One full calm→fall→impact→ripple cycle for the inline variant. All inline
+ * elements share this exact animation-duration and loop `infinite`, with each
+ * element's own keyframes placing its visible action at the matching
+ * percentage — see the rl-inline-* keyframes above for why. */
+const RL_INLINE_CYCLE_MS = 1600
+
+function tint(strength: number, colorVar = "var(--color-primary)"): string {
+  return `color-mix(in oklab, ${colorVar} ${strength}%, transparent)`
 }
 
 /* Asymmetric slim ridge — steep leading face, long trailing tail. Thin enough
  * (≈2% of radius) that it stays a fine line even fully expanded. */
-function crestBackground(strength: number): string {
+function crestBackground(strength: number, colorVar = "var(--color-primary)"): string {
   return `radial-gradient(circle,
     transparent 57.4%,
-    ${tint(Math.round(strength * 0.4))} 58.2%,
-    ${tint(strength)} 58.8%,
-    ${tint(Math.round(strength * 0.28))} 59.6%,
+    ${tint(Math.round(strength * 0.4), colorVar)} 58.2%,
+    ${tint(strength, colorVar)} 58.8%,
+    ${tint(Math.round(strength * 0.28), colorVar)} 59.6%,
     transparent 60.4%)`
 }
 
@@ -299,7 +377,72 @@ function ManagedDrop() {
   return null
 }
 
-function InlineMini({ label, reduced }: { label: string; reduced: boolean }) {
+/** One crest of the inline drop-loop's mini wave train — same crestBackground
+ *  ridge texture as the bounded drop's Crest, timed against RL_INLINE_CYCLE_MS
+ *  instead of a one-shot delay so it can loop. */
+function InlineCrest({
+  index,
+  keyframeName,
+  peakOpacity,
+  finalScale,
+  colorVar,
+}: {
+  index: number
+  keyframeName: string
+  peakOpacity: number
+  finalScale: number
+  colorVar: string
+}) {
+  return (
+    <span
+      data-testid="ripple-crest"
+      data-crest-index={index}
+      aria-hidden
+      className="rl-motion absolute rounded-full"
+      style={
+        {
+          width: "220%",
+          height: "220%",
+          background: crestBackground(Math.round(peakOpacity * 100), colorVar),
+          "--rl-peak": String(peakOpacity),
+          "--rl-final": String(finalScale),
+          animationName: keyframeName,
+          animationDuration: `${RL_INLINE_CYCLE_MS}ms`,
+          animationTimingFunction: WAVE_EASING,
+          animationIterationCount: "infinite",
+          opacity: 0,
+        } as React.CSSProperties
+      }
+    />
+  )
+}
+
+/** Inline variant — the SAME falling-droplet-then-ripple choreography as
+ *  variant="drop" (see file header, Decision 1), scaled to an 18px slot and
+ *  looping. A literal 3D droplet reads fine at this size (verified visually);
+ *  nothing was simplified away — droplet, impact splash, and a two-crest wave
+ *  train, all on one shared loop timeline. */
+const INLINE_BASE_PX = 18
+
+function InlineMini({
+  label,
+  reduced,
+  hideLabel,
+  color,
+  size,
+}: {
+  label: string
+  reduced: boolean
+  hideLabel: boolean
+  color: "primary" | "current"
+  size: number
+}) {
+  const colorVar = color === "current" ? "currentColor" : "var(--color-primary)"
+  const dropClassName =
+    color === "current"
+      ? "rl-motion absolute h-1 w-1 rounded-full bg-current"
+      : "rl-motion absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
+
   if (reduced) {
     return (
       <span
@@ -308,37 +451,60 @@ function InlineMini({ label, reduced }: { label: string; reduced: boolean }) {
         className="inline-flex items-center gap-2"
         style={{ animation: "rl-fade-in 200ms ease-out both" }}
       >
-        <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-          {label}
-        </span>
+        {!hideLabel && (
+          <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+            {label}
+          </span>
+        )}
       </span>
     )
   }
 
+  const scale = size / INLINE_BASE_PX
+
   return (
     <span className="inline-flex items-center gap-2">
-      <span className="relative inline-flex h-[18px] w-[18px] items-center justify-center">
+      <span
+        className="relative inline-flex h-[18px] w-[18px] items-center justify-center overflow-visible"
+        style={scale !== 1 ? { transform: `scale(${scale})` } : undefined}
+      >
+        {/* the falling droplet */}
         <span
           data-testid="ripple-drop"
-          className="rl-motion absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
-          style={{ animation: "rl-pulse-dot 1200ms ease-in-out infinite" }}
+          aria-hidden
+          className={dropClassName}
+          style={{
+            animationName: "rl-inline-drop",
+            animationDuration: `${RL_INLINE_CYCLE_MS}ms`,
+            animationTimingFunction: "linear",
+            animationIterationCount: "infinite",
+            opacity: 0,
+          }}
         />
-        {Array.from({ length: 2 }).map((_, i) => (
-          <span
-            key={i}
-            data-testid="ripple-ring"
-            className="rl-motion absolute rounded-full border-solid border-[color:var(--color-primary)]"
-            style={{
-              width: 18,
-              height: 18,
-              animation: `rl-ring-inline 1200ms cubic-bezier(0.22, 0.61, 0.36, 1) ${i * 350}ms infinite`,
-            }}
-          />
-        ))}
+        {/* impact splash */}
+        <span
+          data-testid="ripple-splash"
+          aria-hidden
+          className="rl-motion absolute rounded-full"
+          style={{
+            width: "60%",
+            height: "60%",
+            background: `radial-gradient(circle, ${tint(60, colorVar)} 0%, ${tint(20, colorVar)} 55%, transparent 72%)`,
+            animationName: "rl-inline-splash",
+            animationDuration: `${RL_INLINE_CYCLE_MS}ms`,
+            animationIterationCount: "infinite",
+            opacity: 0,
+          }}
+        />
+        {/* two-crest wave train, dispersing like the bounded drop's */}
+        <InlineCrest index={0} keyframeName="rl-inline-crest1" peakOpacity={0.55} finalScale={1} colorVar={colorVar} />
+        <InlineCrest index={1} keyframeName="rl-inline-crest2" peakOpacity={0.32} finalScale={0.85} colorVar={colorVar} />
       </span>
-      <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-        {label}
-      </span>
+      {!hideLabel && (
+        <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+          {label}
+        </span>
+      )}
     </span>
   )
 }
@@ -348,6 +514,9 @@ export function RippleLoader({
   label = "LOADING",
   className,
   bounded,
+  hideLabel = false,
+  color = "primary",
+  size = INLINE_BASE_PX,
 }: RippleLoaderProps) {
   const reduced = usePrefersReducedMotion()
 
@@ -372,17 +541,28 @@ export function RippleLoader({
     )
   }
 
+  // hideLabel means this icon sits inside a control that already has its own
+  // accessible name (a <Button>'s visible text, a labelled icon-button, etc.)
+  // — role="status" + aria-label here would inject "Loading" into THAT
+  // control's computed accessible name (the accname "name from content"
+  // algorithm pulls a labelled descendant's aria-label instead of its text),
+  // turning e.g. a "Remove" button into "Loading Remove". aria-hidden makes
+  // it purely decorative, exactly like the Loader2/RefreshCw icons it
+  // replaced — the surrounding control's own label is the accessible name.
+  const a11yProps = hideLabel
+    ? { "aria-hidden": true as const }
+    : { role: "status" as const, "aria-label": label }
+
   return (
     <span
-      role="status"
-      aria-label={label}
+      {...a11yProps}
       data-testid="ripple-loader"
       data-variant="inline"
       data-reduced={reduced ? "true" : "false"}
-      className={cn("text-[color:var(--color-primary)]", className)}
+      className={cn(color === "current" ? "text-current" : "text-[color:var(--color-primary)]", className)}
     >
       <style>{keyframes}</style>
-      <InlineMini label={label} reduced={reduced} />
+      <InlineMini label={label} reduced={reduced} hideLabel={hideLabel} color={color} size={size} />
     </span>
   )
 }

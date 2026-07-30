@@ -343,12 +343,11 @@ export default function BrandDashboardPage() {
             size="sm"
             className="border border-themed"
             onClick={handleRefresh}
+            isLoading={isSyncing || isLoading}
             disabled={isSyncing || isLoading}
             title="Re-sync every creator's videos & view counts from the platforms (5/day)"
           >
-            <RefreshCw
-              className={`h-4 w-4 mr-2 ${isSyncing || isLoading ? "animate-spin" : ""}`}
-            />
+            {!(isSyncing || isLoading) && <RefreshCw className="h-4 w-4 mr-2" />}
             {isSyncing ? "Syncing…" : isLoading ? "Refreshing…" : "Refresh"}
           </Button>
         </div>
