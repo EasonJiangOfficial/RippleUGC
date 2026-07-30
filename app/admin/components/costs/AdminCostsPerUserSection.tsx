@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { CostQualityBadge, type CostDataQuality } from "./cost-quality-badge";
 import { formatCents, formatBytes, formatQuantity, formatMonthLabel, isBeforeCoverage } from "./format";
 
@@ -213,7 +214,7 @@ export default function AdminCostsPerUserSection() {
 
       {loading && !data && (
         <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-5 h-5 animate-spin text-themed-dim" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="text-themed-dim" />
         </div>
       )}
 

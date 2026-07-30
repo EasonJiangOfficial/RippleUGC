@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 
 /** Admin — manage the portfolio brand-logo library. */
 
@@ -129,7 +130,7 @@ export default function AdminPortfolioBrandsPage() {
           className="mt-3 flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
         >
           {saving ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
           ) : (
             <Plus className="h-4 w-4" />
           )}
@@ -139,7 +140,7 @@ export default function AdminPortfolioBrandsPage() {
 
       {loading ? (
         <div className="flex justify-center py-16">
-          <Loader2 className="h-6 w-6 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} />
         </div>
       ) : (
         <div className="mt-6 space-y-2">

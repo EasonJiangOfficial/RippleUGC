@@ -32,7 +32,7 @@
  * of the bundle).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { History, ImageOff, Loader2, Play } from "lucide-react";
+import { History, ImageOff, Play } from "lucide-react";
 import { CampaignFilterSelect } from "@/components/dashboard/RangeControls";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
@@ -292,7 +292,7 @@ export function LatestPostsSection({
                   className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
                 >
                   {isLoading && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                   )}
                   {pagerLabel}
                 </span>

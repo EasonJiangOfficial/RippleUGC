@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
-import { Loader2, Plus, Sparkles } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import type { AssetRef } from "@/lib/portfolio/schema";
 
 /**
@@ -133,7 +134,7 @@ export function DetectedBrands({
             className="flex items-center gap-1.5 rounded-full border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-1.5 text-xs font-medium transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
           >
             {copying === brand.brandUserId ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
               <Plus className="h-3.5 w-3.5" />
             )}

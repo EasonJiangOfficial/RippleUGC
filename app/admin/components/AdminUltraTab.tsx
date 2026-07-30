@@ -7,7 +7,7 @@ import {
   ClipboardList,
   Building2,
   Users,
-  Loader2,
+
   CheckCircle2,
   XCircle,
   Clock,
@@ -376,7 +376,7 @@ export default function AdminUltraTab() {
                       onClick={() => void handleApplicationAction(app.id, "approve")}
                       className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50"
                     >
-                      {actingId === app.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                      {actingId === app.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                       Approve
                     </button>
                     {app.status === "PENDING" && (
@@ -484,7 +484,7 @@ export default function AdminUltraTab() {
             onClick={() => void handleAssignBrand(selectedBrandId)}
             className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
           >
-            {assigningBrand ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
+            {assigningBrand ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : <Link2 className="h-4 w-4" />}
             Assign brand
           </button>
           <button
@@ -569,7 +569,7 @@ export default function AdminUltraTab() {
               onClick={() => void handleVaAssign()}
               className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
             >
-              {vaAssigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
+              {vaAssigning ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : <Link2 className="h-4 w-4" />}
               Assign to VA
             </button>
 
@@ -606,7 +606,7 @@ export default function AdminUltraTab() {
                   onClick={() => void handleSaveMaxCreators()}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-themed px-4 text-sm font-medium text-themed-muted hover:text-themed disabled:opacity-50"
                 >
-                  {capSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  {capSaving ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : null}
                   Save cap
                 </button>
                 <p className="w-full text-xs text-themed-dim">

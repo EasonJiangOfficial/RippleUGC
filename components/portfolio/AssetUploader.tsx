@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useRef, useState } from "react";
-import { Upload, X, Loader2 } from "lucide-react";
+import { Upload, X } from "lucide-react";
 import type { AssetRef } from "@/lib/portfolio/schema";
 
 /**
@@ -140,7 +141,7 @@ export function AssetUploader({
             className="flex h-24 w-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--input-border)] bg-[var(--surface)] text-[var(--glass-text-muted)] transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
           >
             {uploading > 0 ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} />
             ) : (
               <Upload className="h-5 w-5" />
             )}

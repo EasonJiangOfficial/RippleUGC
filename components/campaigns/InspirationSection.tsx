@@ -9,7 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Instagram,
-  Loader2,
+
   AlertCircle,
   Clock,
   RefreshCw,
@@ -95,7 +95,7 @@ function renderSourceChip(
       <span className="text-sm text-themed">@{source.username}</span>
       {scrapingSourceIds.has(source.id) ? (
         <span className="flex items-center gap-1 text-[10px] text-blue-400">
-          <Loader2 className="w-3 h-3 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           Fetching videos…
         </span>
       ) : source.scrapeError ? (
@@ -121,7 +121,7 @@ function renderSourceChip(
           title="Retry fetch"
         >
           {retryingSourceId === source.id ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           ) : (
             <RefreshCw className="w-3 h-3" />
           )}
@@ -136,7 +136,7 @@ function renderSourceChip(
           title="Remove source"
         >
           {deletingSourceId === source.id ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           ) : (
             <Trash2 className="w-3 h-3" />
           )}
@@ -540,7 +540,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
                     >
                       {adding ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                       ) : (
                         <Plus className="w-4 h-4" />
                       )}
