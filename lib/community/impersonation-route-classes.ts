@@ -460,6 +460,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/org/resources/folders/[id]/route.ts": "mutation-only (middleware-blocked)", // PATCH/DELETE only; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/resources/folders/route.ts": "mutation-only (middleware-blocked)", // POST only; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/resources/route.ts": "exempt: org leader surface (requireOrgLeader; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session org's own resource library; cannot widen to the impersonated creator
+  "app/api/org/resources/upload-url/route.ts": "mutation-only (middleware-blocked)", // POST only (mints a presigned S3 PUT for the session org's own prefix); middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/tracker-phases/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler (PATCH/DELETE only); middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/org/tracker-phases/route.ts": "exempt: org leader/manager surface (requireOrgSession; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session org's own tracker-phase definitions; cannot widen to the impersonated creator
   "app/api/platform-posts/[id]/thumbnail/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator

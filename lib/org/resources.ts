@@ -8,13 +8,75 @@ import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
 import {
   createSignedDownloadUrl,
-  deleteStorageObject,
-  uploadBuffer,
+  createSignedUploadUrl,
+  deleteStorageObjects,
+  headObject,
 } from "@/lib/storage";
 import type { OrgResourceKind } from "@prisma/client";
 
 export const MAX_IMAGE_PDF_BYTES = 100 * 1024 * 1024; // 100MB
 export const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // 500MB
+
+/**
+ * Both caps are REAL now. They used to be a lie: the bytes were proxied through
+ * a Next route handler (`req.formData()` → `Buffer.from(await
+ * file.arrayBuffer())`), and Vercel caps a serverless request body at ~4.5 MB
+ * with no `bodySizeLimit` escape hatch for route handlers. So a 12 MB PDF —
+ * well inside the advertised 100 MB — was rejected by the platform before the
+ * handler ran, and the browser got an opaque non-JSON 413. The 500 MB video
+ * constant was pure dead code.
+ *
+ * Uploads are now presigned direct-to-S3 PUTs (see
+ * `createOrgResourceUploadTarget` / `createFileResourceFromUpload`), which is
+ * the pattern the sibling lesson upload already used. Nothing large transits
+ * the route handler, and the cap is enforced twice: against the size the client
+ * declares BEFORE a key is minted, and against the object's real
+ * `ContentLength` before any row is written.
+ */
+
+/** Postgres `int4` bounds — `sortOrder` columns are plain `Int`. */
+export const INT4_MIN = -2147483648;
+export const INT4_MAX = 2147483647;
+
+export const MAX_RESOURCE_TITLE_LENGTH = 200;
+export const MAX_RESOURCE_URL_LENGTH = 2048;
+export const MAX_FOLDER_NAME_LENGTH = 120;
+
+/**
+ * Hard ceiling on any ancestor/breadcrumb walk. The folder tree is a tree by
+ * construction (see the cycle check in `renameFolder`), but a read path must
+ * never be able to hang if the table ever contains a cycle — an unguarded
+ * `while (cursor)` breadcrumb walk spun >5000 iterations against a
+ * deliberately-cyclic fixture.
+ */
+export const MAX_FOLDER_DEPTH = 64;
+
+/** Storage prefix every org-resources object lives under. */
+export const ORG_RESOURCE_STORAGE_PREFIX = "org-resources";
+
+/**
+ * Ids in this module are NOT one format. `OrgResourceFolder.id` is Prisma
+ * `@default(cuid())` (cuid v1) while `OrgResource` rows are minted here with
+ * `createId()` (cuid2) — so the old `z.string().cuid()` validation rejected
+ * real, live cuid2 ids with a 400. Validate shape permissively and let
+ * OWNERSHIP be the real gate: every lookup below is scoped by
+ * `brandId: orgId`, so an unguessable-but-wrong id is a 404, not a leak.
+ */
+const idSchema = z.string().trim().min(1).max(64);
+
+const sortOrderSchema = z.number().int().min(INT4_MIN).max(INT4_MAX);
+
+const titleSchema = z.string().trim().min(1).max(MAX_RESOURCE_TITLE_LENGTH);
+
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .max(MAX_RESOURCE_URL_LENGTH)
+  .url()
+  .refine((u) => /^https?:\/\//i.test(u), "URL must be http(s)");
+
+/** Shared message for a patch that would write nothing. */
+const NO_FIELDS = "Provide at least one field to update";
 
 const IMAGE_MIMES = new Set([
   "image/jpeg",
@@ -80,33 +142,63 @@ export function maxBytesForKind(kind: OrgResourceKind): number {
 }
 
 export const createFolderSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  parentId: z.string().cuid().nullable().optional(),
+  name: z.string().trim().min(1).max(MAX_FOLDER_NAME_LENGTH),
+  parentId: idSchema.nullable().optional(),
 });
 
-export const renameFolderSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  sortOrder: z.number().int().optional(),
-});
+/**
+ * Folder PATCH — rename, reorder AND move.
+ *
+ * `parentId` used to be absent here, so zod STRIPPED it and the handler
+ * reported 200 for a reorganise that never happened: `PATCH .../folders/f1`
+ * with `{parentId:"f2"}` returned OK while `f1.parentId` stayed null.
+ */
+export const updateFolderSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_FOLDER_NAME_LENGTH).optional(),
+    sortOrder: sortOrderSchema.optional(),
+    parentId: idSchema.nullable().optional(),
+  })
+  .refine((d) => Object.keys(d).length > 0, { message: NO_FIELDS });
+
+/** @deprecated name kept for callers written before move support landed. */
+export const renameFolderSchema = updateFolderSchema;
 
 export const createLinkSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  url: z
-    .string()
-    .url()
-    .refine((u) => /^https?:\/\//i.test(u), "URL must be http(s)"),
-  folderId: z.string().cuid().nullable().optional(),
+  title: titleSchema,
+  url: httpUrlSchema,
+  folderId: idSchema.nullable().optional(),
 });
 
-export const updateResourceSchema = z.object({
-  title: z.string().trim().min(1).max(200).optional(),
-  url: z
-    .string()
-    .url()
-    .refine((u) => /^https?:\/\//i.test(u), "URL must be http(s)")
-    .optional(),
-  folderId: z.string().cuid().nullable().optional(),
-  sortOrder: z.number().int().optional(),
+export const updateResourceSchema = z
+  .object({
+    title: titleSchema.optional(),
+    url: httpUrlSchema.optional(),
+    folderId: idSchema.nullable().optional(),
+    sortOrder: sortOrderSchema.optional(),
+  })
+  .refine((d) => Object.keys(d).length > 0, { message: NO_FIELDS });
+
+/** Presign request — what the browser asks for BEFORE it uploads anything. */
+export const uploadUrlSchema = z.object({
+  filename: z.string().trim().min(1).max(255),
+  contentType: z.string().trim().min(1).max(127),
+  sizeBytes: z.number().int().positive().max(MAX_VIDEO_BYTES),
+  folderId: idSchema.nullable().optional(),
+});
+
+/**
+ * Confirm request — what the browser sends AFTER its direct-to-S3 PUT
+ * succeeded. `title` carries the same `.trim().min(1).max(200)` bound the JSON
+ * link path always had; the old multipart path enforced NEITHER, so a POST with
+ * `filename=""` and no title part stored `title: ""` — an invisible, unclickable
+ * row in the library and in every member attachment list — and a 500 KB title
+ * was accepted and then re-serialized into every course/roadmap read.
+ */
+export const confirmUploadSchema = z.object({
+  storagePath: z.string().trim().min(1).max(1024),
+  title: titleSchema,
+  folderId: idSchema.nullable().optional(),
 });
 
 async function assertFolderInOrg(
@@ -121,6 +213,113 @@ async function assertFolderInOrg(
   return Boolean(row);
 }
 
+/**
+ * Ids of `startId` and every ancestor above it, walking `parentId` upward.
+ * Bounded by a visited set AND `MAX_FOLDER_DEPTH` so a cyclic table cannot
+ * hang the request. Org-scoped at every hop.
+ */
+async function collectFolderAncestorIds(
+  orgId: string,
+  startId: string,
+): Promise<Set<string>> {
+  const seen = new Set<string>();
+  let cursor: string | null = startId;
+  let hops = 0;
+  while (cursor && !seen.has(cursor) && hops < MAX_FOLDER_DEPTH) {
+    seen.add(cursor);
+    hops += 1;
+    const row: { parentId: string | null } | null =
+      await prisma.orgResourceFolder.findFirst({
+        where: { id: cursor, brandId: orgId },
+        select: { parentId: true },
+      });
+    if (!row) break;
+    cursor = row.parentId;
+  }
+  return seen;
+}
+
+/** `folderId` plus every folder nested beneath it, org-scoped and cycle-safe. */
+async function collectFolderSubtreeIds(
+  orgId: string,
+  folderId: string,
+): Promise<string[]> {
+  const allFolders = await prisma.orgResourceFolder.findMany({
+    where: { brandId: orgId },
+    select: { id: true, parentId: true },
+  });
+  const subtree = new Set<string>([folderId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const f of allFolders) {
+      if (f.parentId && subtree.has(f.parentId) && !subtree.has(f.id)) {
+        subtree.add(f.id);
+        grew = true;
+      }
+    }
+  }
+  return [...subtree];
+}
+
+/** Counts of live lesson / roadmap-step attachments across `resourceIds`. */
+export type OrgResourceAttachmentCounts = {
+  lessons: number;
+  steps: number;
+  total: number;
+};
+
+/**
+ * How many live lesson / roadmap-step attachments point at these resources.
+ *
+ * Both join tables cascade on `resourceId`, so deleting a resource SILENTLY
+ * strips it from every course lesson and roadmap step that referenced it — and
+ * the S3 bytes go too, so it is unrecoverable. Callers count FIRST and refuse
+ * without explicit confirmation.
+ */
+export async function countOrgResourceAttachments(
+  resourceIds: string[],
+): Promise<OrgResourceAttachmentCounts> {
+  if (resourceIds.length === 0) return { lessons: 0, steps: 0, total: 0 };
+  const [lessons, steps] = await Promise.all([
+    prisma.lessonOrgResource.count({
+      where: { resourceId: { in: resourceIds } },
+    }),
+    prisma.roadmapStepOrgResource.count({
+      where: { resourceId: { in: resourceIds } },
+    }),
+  ]);
+  return { lessons, steps, total: lessons + steps };
+}
+
+/**
+ * Batch-delete storage keys, logging (never swallowing) whatever S3 refused.
+ * Called AFTER the DB rows are gone, so a failure here is unrecoverable orphan
+ * storage — it must at least be discoverable in the logs.
+ */
+async function removeStorageObjects(
+  paths: string[],
+  context: string,
+): Promise<void> {
+  if (paths.length === 0) return;
+  try {
+    const { errors } = await deleteStorageObjects(paths);
+    if (errors.length > 0) {
+      console.error(
+        `[org/resources] ${context}: ${errors.length}/${paths.length} storage ` +
+          `object(s) failed to delete and are now ORPHANED:`,
+        errors.slice(0, 20),
+      );
+    }
+  } catch (err) {
+    console.error(
+      `[org/resources] ${context}: batch storage delete threw; up to ` +
+        `${paths.length} object(s) may be ORPHANED:`,
+      err,
+    );
+  }
+}
+
 export async function listFolderContents(orgId: string, folderId: string | null) {
   if (folderId) {
     const folder = await prisma.orgResourceFolder.findFirst({
@@ -130,9 +329,14 @@ export async function listFolderContents(orgId: string, folderId: string | null)
     if (!folder) return null;
   }
 
+  // Bounded by a visited set AND a depth cap: the unguarded `while (cursor)`
+  // this replaces spun >5000 iterations against a cyclic fixture, hanging a
+  // plain GET.
   const breadcrumbs: { id: string; name: string }[] = [];
+  const visited = new Set<string>();
   let cursor = folderId;
-  while (cursor) {
+  while (cursor && !visited.has(cursor) && visited.size < MAX_FOLDER_DEPTH) {
+    visited.add(cursor);
     const f = await prisma.orgResourceFolder.findFirst({
       where: { id: cursor, brandId: orgId },
       select: { id: true, name: true, parentId: true },
@@ -230,70 +434,128 @@ export async function createFolder(
   return { folder };
 }
 
+/**
+ * Rename / reorder / MOVE a folder.
+ *
+ * The move leg authorizes the new parent with the same org scope as everything
+ * else (so a folder can never be nested under another org's folder) and rejects
+ * cycles — into itself, or into any folder that already sits beneath it. Without
+ * the cycle check a move could detach a whole subtree from the root and strand
+ * it, and would put a real cycle in the table for every reader to trip over.
+ */
 export async function renameFolder(
   orgId: string,
   folderId: string,
-  input: z.infer<typeof renameFolderSchema>,
+  input: z.infer<typeof updateFolderSchema>,
 ) {
   const existing = await prisma.orgResourceFolder.findFirst({
     where: { id: folderId, brandId: orgId },
     select: { id: true },
   });
   if (!existing) return { error: "Folder not found" as const };
+
+  if (input.parentId !== undefined && input.parentId !== null) {
+    if (input.parentId === folderId) {
+      return { error: "A folder can't be moved into itself" as const };
+    }
+    if (!(await assertFolderInOrg(orgId, input.parentId))) {
+      return { error: "Folder not found" as const };
+    }
+    const ancestors = await collectFolderAncestorIds(orgId, input.parentId);
+    if (ancestors.has(folderId)) {
+      return {
+        error: "A folder can't be moved into one of its own subfolders" as const,
+      };
+    }
+  }
+
   const folder = await prisma.orgResourceFolder.update({
     where: { id: folderId },
     data: {
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+      ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
     },
     select: { id: true, name: true, parentId: true, sortOrder: true, createdAt: true },
   });
   return { folder };
 }
 
-export async function deleteFolder(orgId: string, folderId: string) {
+/**
+ * Delete a folder, everything nested beneath it, and those resources' bytes.
+ *
+ * Cascade reality (from the migration SQL, reproduced against a real DB):
+ * deleting a top-level folder removes every nested folder, every resource
+ * beneath it, and every `LessonOrgResource` / `RoadmapStepOrgResource` row
+ * pointing at those resources. So this can silently strip attachments off live
+ * course lessons and roadmap steps — hence the `confirmDetach` gate.
+ *
+ * Two ordering bugs are fixed here:
+ *
+ *  1. It used to snapshot the subtree's storage paths BEFORE the cascade and
+ *     delete those objects AFTER. A resource moved OUT of the subtree in between
+ *     (via `updateResource`'s `folderId`) then kept its row but lost its bytes —
+ *     a live `OrgResource` whose object is gone. Signing is offline so it still
+ *     produced a URL, and the member's click 404'd at S3. That is strictly worse
+ *     than the orphan-object risk that was knowingly accepted, so now the read
+ *     and both deletes share ONE transaction and the keys removed are derived
+ *     from the rows this call ACTUALLY deleted (`deleteMany` by those exact
+ *     ids). A surviving row can no longer lose its bytes; the residual is the
+ *     benign direction (an object with no row), which is logged.
+ *
+ *  2. The S3 fan-out was `Promise.all` over N individual deletes, each building
+ *     its own `S3Client`, with every failure swallowed — 800 files meant 800
+ *     concurrent requests and any failure became permanent, unreported orphan
+ *     storage. Now it is one batched `DeleteObjects` per 1000 keys, and
+ *     failures are logged.
+ */
+export async function deleteFolder(
+  orgId: string,
+  folderId: string,
+  opts: { confirmDetach?: boolean } = {},
+) {
   const existing = await prisma.orgResourceFolder.findFirst({
     where: { id: folderId, brandId: orgId },
     select: { id: true },
   });
   if (!existing) return { error: "Folder not found" as const };
 
-  // Collect storage paths under this subtree before cascade delete.
-  const allFolders = await prisma.orgResourceFolder.findMany({
-    where: { brandId: orgId },
-    select: { id: true, parentId: true },
-  });
-  const subtree = new Set<string>([folderId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const f of allFolders) {
-      if (f.parentId && subtree.has(f.parentId) && !subtree.has(f.id)) {
-        subtree.add(f.id);
-        grew = true;
-      }
-    }
-  }
-  const files = await prisma.orgResource.findMany({
-    where: {
-      brandId: orgId,
-      OR: [
-        { folderId: { in: [...subtree] } },
-        // resources directly in deleted folder already covered
-      ],
-      storagePath: { not: null },
-    },
-    select: { storagePath: true },
+  const subtreeIds = await collectFolderSubtreeIds(orgId, folderId);
+
+  const doomed = await prisma.orgResource.findMany({
+    where: { brandId: orgId, folderId: { in: subtreeIds } },
+    select: { id: true, storagePath: true },
   });
 
-  await prisma.orgResourceFolder.delete({ where: { id: folderId } });
-  await Promise.all(
-    files
-      .map((f) => f.storagePath)
-      .filter((p): p is string => Boolean(p))
-      .map((p) => deleteStorageObject(p).catch(() => undefined)),
-  );
-  return { ok: true as const };
+  const attachments = await countOrgResourceAttachments(doomed.map((r) => r.id));
+  if (attachments.total > 0 && !opts.confirmDetach) {
+    return { blocked: attachments };
+  }
+
+  const removed = await prisma.$transaction(async (tx) => {
+    const rows = await tx.orgResource.findMany({
+      where: { brandId: orgId, folderId: { in: subtreeIds } },
+      select: { id: true, storagePath: true },
+    });
+    if (rows.length > 0) {
+      await tx.orgResource.deleteMany({
+        where: { id: { in: rows.map((r) => r.id) } },
+      });
+    }
+    await tx.orgResourceFolder.delete({ where: { id: folderId } });
+    return rows;
+  });
+
+  const paths = removed
+    .map((r) => r.storagePath)
+    .filter((p): p is string => Boolean(p));
+  await removeStorageObjects(paths, `deleteFolder ${folderId}`);
+
+  return {
+    ok: true as const,
+    deletedResourceCount: removed.length,
+    attachments,
+  };
 }
 
 export async function createLinkResource(
@@ -317,47 +579,130 @@ export async function createLinkResource(
   return { resource: serializeResource(resource) };
 }
 
-export async function createFileResource(args: {
+/** Collapse anything that could escape a path segment. */
+export function sanitizeResourceFilename(filename: string): string {
+  const base = filename.split(/[/\\]/).pop() ?? "";
+  const safe = base.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 180);
+  return safe.length > 0 ? safe : "file";
+}
+
+/**
+ * True only for keys this server would itself mint for THIS org.
+ *
+ * The browser has to tell us which key it wrote, so that one value is
+ * client-supplied — this is what stops it being useful. Anything outside
+ * `org-resources/{orgId}/` (another org's prefix, an unrelated bucket prefix, a
+ * `..` traversal) is refused before we so much as HEAD it.
+ */
+export function isOrgResourceStoragePath(orgId: string, path: string): boolean {
+  const prefix = `${ORG_RESOURCE_STORAGE_PREFIX}/${orgId}/`;
+  if (!path.startsWith(prefix)) return false;
+  if (path.includes("..")) return false;
+  if (path.startsWith("/")) return false;
+  const rest = path.slice(prefix.length);
+  // exactly `{cuid}/{filename}` — no deeper nesting, no empty segments
+  const segments = rest.split("/");
+  if (segments.length !== 2) return false;
+  return segments.every((s) => s.length > 0);
+}
+
+/**
+ * Step 1 of an upload: validate, then mint a presigned PUT for a
+ * SERVER-DERIVED key. No DB row is created here, so an abandoned upload leaves
+ * nothing dangling — at worst an unreferenced S3 object, the same benign
+ * orphan class the sibling lesson upload accepts.
+ */
+export async function createOrgResourceUploadTarget(args: {
   orgId: string;
-  userId: string;
   folderId: string | null;
-  title: string;
   filename: string;
-  mimeType: string;
-  buffer: Buffer;
+  contentType: string;
+  sizeBytes: number;
 }) {
-  const kind = kindFromMime(args.mimeType);
+  const kind = kindFromMime(args.contentType);
   if (!kind) return { error: "Unsupported file type" as const };
-  if (args.buffer.byteLength > maxBytesForKind(kind)) {
+  if (args.sizeBytes > maxBytesForKind(kind)) {
     return { error: "File too large" as const };
   }
   if (!(await assertFolderInOrg(args.orgId, args.folderId))) {
     return { error: "Folder not found" as const };
   }
 
-  const id = createId();
-  const safeName = args.filename.replace(/[^\w.\-()+ ]+/g, "_").slice(0, 180);
-  const storagePath = `org-resources/${args.orgId}/${id}/${safeName}`;
-  await uploadBuffer(storagePath, args.buffer, args.mimeType);
+  // The key is ours, never the client's: org from the session, a fresh cuid per
+  // upload so re-uploads can't collide or overwrite, filename sanitized.
+  const safeName = sanitizeResourceFilename(args.filename);
+  const storagePath = `${ORG_RESOURCE_STORAGE_PREFIX}/${args.orgId}/${createId()}/${safeName}`;
+  const uploadUrl = await createSignedUploadUrl(storagePath, args.contentType);
+  return { uploadUrl, storagePath, kind };
+}
+
+/**
+ * Step 2 of an upload: record the row for a key the browser has finished
+ * PUTting.
+ *
+ * Everything authoritative is re-derived server-side. The key must be one we
+ * would have minted for this org; the bytes must actually EXIST (a failed or
+ * abandoned upload therefore cannot create a row pointing at absent bytes);
+ * and the MIME allowlist and size cap are re-checked against the object's real
+ * `ContentType` / `ContentLength`, not against anything the client claims. A
+ * stored object that fails those checks is deleted rather than left behind.
+ */
+export async function createFileResourceFromUpload(args: {
+  orgId: string;
+  userId: string;
+  folderId: string | null;
+  title: string;
+  storagePath: string;
+}) {
+  if (!isOrgResourceStoragePath(args.orgId, args.storagePath)) {
+    return { error: "Invalid upload path" as const };
+  }
+  if (!(await assertFolderInOrg(args.orgId, args.folderId))) {
+    return { error: "Folder not found" as const };
+  }
+
+  const head = await headObject(args.storagePath);
+  if (!head || (head.contentLength ?? 0) <= 0) {
+    return { error: "Upload not found" as const };
+  }
+
+  const mimeType = head.contentType ?? "application/octet-stream";
+  const kind = kindFromMime(mimeType);
+  if (!kind) {
+    await removeStorageObjects(
+      [args.storagePath],
+      "rejected upload (mime not allowlisted)",
+    );
+    return { error: "Unsupported file type" as const };
+  }
+  const sizeBytes = head.contentLength ?? 0;
+  if (sizeBytes > maxBytesForKind(kind)) {
+    await removeStorageObjects([args.storagePath], "rejected upload (too large)");
+    return { error: "File too large" as const };
+  }
+
+  const filename = sanitizeResourceFilename(
+    args.storagePath.split("/").pop() ?? "file",
+  );
 
   try {
     const resource = await prisma.orgResource.create({
       data: {
-        id,
         brandId: args.orgId,
         folderId: args.folderId,
         kind,
-        title: args.title || safeName,
-        storagePath,
-        mimeType: args.mimeType,
-        sizeBytes: BigInt(args.buffer.byteLength),
-        filename: safeName,
+        title: args.title,
+        storagePath: args.storagePath,
+        mimeType,
+        sizeBytes: BigInt(sizeBytes),
+        filename,
         createdById: args.userId,
       },
     });
     return { resource: serializeResource(resource) };
   } catch (err) {
-    await deleteStorageObject(storagePath).catch(() => undefined);
+    // No row, so the bytes are unreachable — don't leave them paid for.
+    await removeStorageObjects([args.storagePath], "row insert failed");
     throw err;
   }
 }
@@ -392,17 +737,40 @@ export async function updateResource(
   return { resource: serializeResource(resource) };
 }
 
-export async function deleteResource(orgId: string, resourceId: string) {
+/**
+ * Delete one resource and its bytes.
+ *
+ * `LessonOrgResource` / `RoadmapStepOrgResource` both cascade on `resourceId`,
+ * so this used to silently strip the item from every lesson and roadmap step
+ * that referenced it while returning a bare `{ ok: true }`. Now the attachments
+ * are counted first and the delete is REFUSED unless the caller explicitly
+ * confirms, so the leader is told the real blast radius before anything is
+ * destroyed.
+ */
+export async function deleteResource(
+  orgId: string,
+  resourceId: string,
+  opts: { confirmDetach?: boolean } = {},
+) {
   const existing = await prisma.orgResource.findFirst({
     where: { id: resourceId, brandId: orgId },
     select: { id: true, storagePath: true },
   });
   if (!existing) return { error: "Resource not found" as const };
+
+  const attachments = await countOrgResourceAttachments([resourceId]);
+  if (attachments.total > 0 && !opts.confirmDetach) {
+    return { blocked: attachments };
+  }
+
   await prisma.orgResource.delete({ where: { id: resourceId } });
   if (existing.storagePath) {
-    await deleteStorageObject(existing.storagePath).catch(() => undefined);
+    await removeStorageObjects(
+      [existing.storagePath],
+      `deleteResource ${resourceId}`,
+    );
   }
-  return { ok: true as const };
+  return { ok: true as const, attachments };
 }
 
 

@@ -84,6 +84,40 @@ async function readError(res: Response): Promise<string> {
   return (data as { error?: string })?.error ?? "Request failed";
 }
 
+interface AttachedCounts {
+  lessons: number;
+  steps: number;
+  total: number;
+}
+
+/** "3 lessons and 1 roadmap step" — the real blast radius, never a vague warning. */
+function describeAttached(a: AttachedCounts): string {
+  const parts: string[] = [];
+  if (a.lessons > 0) {
+    parts.push(`${a.lessons} ${a.lessons === 1 ? "lesson" : "lessons"}`);
+  }
+  if (a.steps > 0) {
+    parts.push(`${a.steps} ${a.steps === 1 ? "roadmap step" : "roadmap steps"}`);
+  }
+  return parts.length > 0 ? parts.join(" and ") : "published content";
+}
+
+/**
+ * Read a 409 from a DELETE and ask the leader to confirm the real consequence.
+ * Returns true only if they explicitly accept.
+ */
+async function confirmDetach(res: Response, label: string): Promise<boolean> {
+  const data = (await res.json().catch(() => ({}))) as {
+    attached?: AttachedCounts;
+  };
+  const attached = data.attached ?? { lessons: 0, steps: 0, total: 0 };
+  return window.confirm(
+    `${label} is attached to ${describeAttached(attached)}. ` +
+      `Deleting it removes it from those places for every member, and the ` +
+      `file cannot be recovered. Delete anyway?`,
+  );
+}
+
 export default function OrgResourcesPage() {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [contents, setContents] = useState<Contents | null>(null);
@@ -178,9 +212,18 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/org/resources/folders/${id}`, {
+      // Phase 1 — the server refuses with 409 + counts if anything in this
+      // folder's subtree feeds a live lesson or roadmap step.
+      let res = await fetch(`/api/org/resources/folders/${id}`, {
         method: "DELETE",
       });
+      if (res.status === 409) {
+        const ok = await confirmDetach(res, `Folder "${name}"`);
+        if (!ok) return;
+        res = await fetch(`/api/org/resources/folders/${id}?confirm=1`, {
+          method: "DELETE",
+        });
+      }
       if (!res.ok) throw new Error(await readError(res));
       await reload(folderId);
     } catch (e) {
@@ -214,15 +257,50 @@ export default function OrgResourcesPage() {
     }
   }
 
+  /**
+   * Presigned direct-to-S3 upload: presign → PUT the bytes straight to S3 →
+   * record the row. The bytes never transit the Next route handler, which is
+   * what used to cap every upload at Vercel's ~4.5MB request-body limit and
+   * fail a 12MB PDF with an opaque, non-JSON platform 413.
+   */
   async function uploadFile(file: File) {
     setBusy(true);
     setError(null);
     try {
-      const form = new FormData();
-      form.set("file", file);
-      form.set("title", file.name);
-      if (folderId) form.set("folderId", folderId);
-      const res = await fetch("/api/org/resources", { method: "POST", body: form });
+      const contentType = file.type || "application/octet-stream";
+      const title = file.name.trim().slice(0, 200) || "Untitled file";
+
+      const signRes = await fetch("/api/org/resources/upload-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          contentType,
+          sizeBytes: file.size,
+          folderId,
+        }),
+      });
+      if (!signRes.ok) throw new Error(await readError(signRes));
+      const { uploadUrl, storagePath } = (await signRes.json()) as {
+        uploadUrl: string;
+        storagePath: string;
+      };
+
+      const putRes = await fetch(uploadUrl, {
+        method: "PUT",
+        body: file,
+        headers: { "Content-Type": contentType },
+      });
+      if (!putRes.ok) {
+        throw new Error("Upload to storage failed — please try again.");
+      }
+
+      // Only now does a row exist; an abandoned PUT leaves nothing behind.
+      const res = await fetch("/api/org/resources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storagePath, title, folderId }),
+      });
       if (!res.ok) throw new Error(await readError(res));
       await reload(folderId);
     } catch (e) {
@@ -234,11 +312,18 @@ export default function OrgResourcesPage() {
   }
 
   async function removeResource(id: string, title: string) {
-    if (!window.confirm(`Delete "${title}"?`)) return;
+    if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/org/resources/${id}`, { method: "DELETE" });
+      let res = await fetch(`/api/org/resources/${id}`, { method: "DELETE" });
+      if (res.status === 409) {
+        const ok = await confirmDetach(res, `"${title}"`);
+        if (!ok) return;
+        res = await fetch(`/api/org/resources/${id}?confirm=1`, {
+          method: "DELETE",
+        });
+      }
       if (!res.ok) throw new Error(await readError(res));
       await reload(folderId);
     } catch (e) {
@@ -332,9 +417,19 @@ export default function OrgResourcesPage() {
       </nav>
 
       {error && (
-        <p className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {error}
-        </p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <p>{error}</p>
+          {/* A failed load used to leave the page blank with a browser reload
+              as the only recovery. */}
+          <button
+            type="button"
+            disabled={busy || loading}
+            onClick={() => void reload(folderId)}
+            className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {showNewFolder && (
@@ -420,9 +515,51 @@ export default function OrgResourcesPage() {
       ) : !contents ? null : (
         <div className="divide-y divide-border rounded-md border border-border">
           {contents.folders.length === 0 && contents.resources.length === 0 && (
-            <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-              This folder is empty. Create a folder, add a link, or upload a file.
-            </p>
+            <div
+              data-testid="org-resources-empty"
+              className="px-4 py-10 text-center"
+            >
+              {/* At the root there IS no folder — the breadcrumb reads "All
+                  resources" — so telling a brand-new leader "this folder is
+                  empty" describes something that doesn't exist. */}
+              {folderId === null ? (
+                <>
+                  <p className="text-sm font-medium">Your library is empty</p>
+                  <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+                    Add images, PDFs, videos, and links here, then attach them to
+                    course lessons and roadmap steps.
+                  </p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setShowNewFolder(true);
+                        setShowLinkForm(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
+                    >
+                      <FolderPlus className="h-4 w-4" />
+                      New folder
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-sm text-background hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Upload className="h-4 w-4" />
+                      Upload a file
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This folder is empty. Create a folder, add a link, or upload a
+                  file.
+                </p>
+              )}
+            </div>
           )}
 
           {contents.folders.map((f) => (
@@ -430,32 +567,38 @@ export default function OrgResourcesPage() {
               key={f.id}
               className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40"
             >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                onClick={() => setFolderId(f.id)}
-              >
-                <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
-                {renamingId === f.id ? (
-                  <input
-                    value={renameValue}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Enter") void renameFolder(f.id);
-                      if (e.key === "Escape") setRenamingId(null);
-                    }}
-                    className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-0.5 text-sm"
-                    autoFocus
-                  />
-                ) : (
+              {/* The rename <input> MUST NOT be a descendant of the navigation
+                  <button>. Chromium natively activates an ancestor <button> on
+                  Space, and React's stopPropagation cannot cancel that — so
+                  every space key aborted the rename, silently discarded what
+                  had been typed, and navigated into the folder. A leader could
+                  not name a folder "Brand kit". It was also invalid HTML and a
+                  nested-interactive a11y violation. */}
+              <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
+              {renamingId === f.id ? (
+                <input
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void renameFolder(f.id);
+                    if (e.key === "Escape") setRenamingId(null);
+                  }}
+                  aria-label={`Rename folder ${f.name}`}
+                  className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-0.5 text-sm"
+                  autoFocus
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  onClick={() => setFolderId(f.id)}
+                >
                   <span className="truncate font-medium">{f.name}</span>
-                )}
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {f.childFolderCount + f.resourceCount} items
-                </span>
-              </button>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {f.childFolderCount + f.resourceCount} items
+                  </span>
+                </button>
+              )}
               <div className="flex shrink-0 gap-1">
                 {renamingId === f.id ? (
                   <button
@@ -502,18 +645,36 @@ export default function OrgResourcesPage() {
               >
                 <KindIcon kind={r.kind} />
                 <div className="min-w-0 flex-1">
+                  {/* `truncate` cannot ellipsize a FLEX container — the title
+                      was cut mid-word with no "…" (1176px hidden at 1440px)
+                      while the <p> below it ellipsized correctly. The truncating
+                      element has to be the text node's own block. */}
                   {href ? (
                     <a
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 truncate font-medium hover:underline"
+                      className="flex items-center gap-1.5 font-medium hover:underline"
                     >
-                      {r.title}
+                      <span className="truncate">{r.title}</span>
                       <ExternalLink className="h-3 w-3 shrink-0 opacity-50" />
                     </a>
                   ) : (
-                    <span className="truncate font-medium">{r.title}</span>
+                    // A null downloadUrl means signing failed
+                    // (createSignedDownloadUrl(...).catch(() => null)). Without
+                    // a label the row is indistinguishable from a healthy one
+                    // minus the ↗ icon.
+                    <div
+                      className="flex items-center gap-1.5"
+                      title="This file's download link could not be generated. Try again in a moment."
+                    >
+                      <span className="truncate font-medium text-muted-foreground">
+                        {r.title}
+                      </span>
+                      <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                        Unavailable
+                      </span>
+                    </div>
                   )}
                   <p className="truncate text-xs text-muted-foreground">
                     {r.kind}

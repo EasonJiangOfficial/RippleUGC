@@ -1,6 +1,12 @@
 /**
  * PATCH  /api/org/resources/[id]
- * DELETE /api/org/resources/[id]
+ * DELETE /api/org/resources/[id]?confirm=1
+ *
+ * DELETE is two-phase when the resource feeds live content: without `confirm=1`
+ * it answers 409 with the real `LessonOrgResource` / `RoadmapStepOrgResource`
+ * counts and destroys nothing, so the UI can name the blast radius before the
+ * leader commits. The cascade is unrecoverable (rows AND S3 bytes), so an
+ * uninformed click must not be able to trigger it.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
@@ -34,15 +40,26 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ resource: result.resource });
 }
 
-async function deleteHandler(_req: NextRequest, { params }: Params) {
+async function deleteHandler(req: NextRequest, { params }: Params) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
-  const result = await deleteResource(orgId!, id);
+  const confirmDetach = req.nextUrl.searchParams.get("confirm") === "1";
+
+  const result = await deleteResource(orgId!, id, { confirmDetach });
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: 404 });
   }
-  return NextResponse.json({ ok: true });
+  if ("blocked" in result) {
+    return NextResponse.json(
+      {
+        error: "This resource is attached to published content",
+        attached: result.blocked,
+      },
+      { status: 409 },
+    );
+  }
+  return NextResponse.json({ ok: true, detached: result.attachments });
 }
 
 export const PATCH = withJsonErrorBoundary("org/resources/[id] PATCH", patchHandler);
