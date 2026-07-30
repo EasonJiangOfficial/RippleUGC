@@ -1811,23 +1811,6 @@ if (publishActive) {
       e instanceof Error ? e.message : e,
     ),
   );
-  // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
-  // the 60s recurring tick below (which shares the "scheduled-overdue-recovery"
-  // lock with recoverOverdueScheduledPosts). recoverDriveTargetlessShells can
-  // delete a user's S3 object + Video, so a multi-replica boot (every replica
-  // runs this module top-level on startup) could run the destructive sweep
-  // concurrently across replicas — the same row picked up by two racing
-  // deletes. Dedicated lock name (not reused from the overdue-recovery cron)
-  // so this fix stays scoped to the destructive sweep and doesn't couple to
-  // that unrelated cron.
-  void safeWithCronLock("drive-targetless-recovery-boot", 5 * 60 * 1000, () =>
-    recoverDriveTargetlessShells(),
-  ).catch((e) =>
-    console.error(
-      "[drive-targetless-recovery] boot sweep failed:",
-      e instanceof Error ? e.message : e,
-    ),
-  );
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
@@ -1856,6 +1839,24 @@ if (publishActive) {
     });
   });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
+
+  // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
+  // the 60s recurring tick above (which shares the "scheduled-overdue-recovery"
+  // lock with recoverOverdueScheduledPosts). recoverDriveTargetlessShells can
+  // delete a user's S3 object + Video, so a multi-replica boot (every replica
+  // runs this module top-level on startup) could run the destructive sweep
+  // concurrently across replicas — the same row picked up by two racing
+  // deletes. Dedicated lock name (not reused from the overdue-recovery cron)
+  // so this fix stays scoped to the destructive sweep and doesn't couple to
+  // that unrelated cron. Still gated by the enclosing `if (publishActive)`.
+  void safeWithCronLock("drive-targetless-recovery-boot", 5 * 60 * 1000, () =>
+    recoverDriveTargetlessShells(),
+  ).catch((e) =>
+    console.error(
+      "[drive-targetless-recovery] boot sweep failed:",
+      e instanceof Error ? e.message : e,
+    ),
+  );
 }
 
 // ─── Auto-retry sweep cron (TikTok cap + transient provider errors) ─────────
