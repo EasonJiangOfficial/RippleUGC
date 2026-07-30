@@ -124,6 +124,34 @@ const ACTIVE_PRODUCTION_MARKERS: Prisma.ScheduledPostWhereInput[] = [
   { creativePhase: { not: "NOT_STARTED" } },
 ];
 
+/**
+ * In-memory twin of {@link ACTIVE_PRODUCTION_MARKERS} for callers that
+ * already have the row in hand (rather than building a Prisma `where`).
+ * Exported so lib/drive/recover-targetless-shells.ts's target-less-shell
+ * sweep can apply the SAME "is this row protected from destructive cleanup?"
+ * rule the abandoned-shell classifier (and scripts/cleanup-abandoned-shells.ts)
+ * use, instead of re-deriving its own copy that can silently drift from this
+ * one. Every Drive import carries a campaignId, so in practice this returns
+ * true for nearly every Drive-imported row — which is the point: a sweeper
+ * that deletes user content must not treat "campaign since deleted" as the
+ * ONLY signal and ignore script/referenceVideoId/creativePhase.
+ */
+export function hasActiveProductionMarker(post: {
+  campaignId: string | null;
+  ultraScriptDroppedAt: Date | null;
+  script: string | null;
+  referenceVideoId: string | null;
+  creativePhase: string;
+}): boolean {
+  return (
+    post.campaignId !== null ||
+    post.ultraScriptDroppedAt !== null ||
+    post.script !== null ||
+    post.referenceVideoId !== null ||
+    post.creativePhase !== "NOT_STARTED"
+  );
+}
+
 export interface RecoverResult {
   /** Overdue rows examined this tick (after the grace cutoff, before the cap). */
   scanned: number;
