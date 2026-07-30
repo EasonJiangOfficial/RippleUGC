@@ -19,6 +19,13 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { findOwnedLesson, lessonHasContent, resourceSchema } from "@/lib/community/courses";
 import { recomputeStepsForAllMembers } from "@/lib/community/roadmap";
+import {
+  findOwnedOrgResourceIds,
+  orgResourceIdsSchema,
+  projectAttachedOrgResources,
+  replaceLessonOrgResources,
+  orgResourceLinksInclude,
+} from "@/lib/org/resources";
 import { deleteStorageObject } from "@/lib/storage";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
@@ -27,6 +34,9 @@ const patchSchema = z
     title: z.string().min(1).max(200).optional(),
     description: z.string().max(10000).nullable().optional(),
     resources: resourceSchema.nullable().optional(),
+    // FULL-REPLACE Org Resources library attachments (separate from legacy
+    // `resources` JSON of external {label,url} links).
+    orgResourceIds: orgResourceIdsSchema.optional(),
     sortOrder: z.number().int().min(0).optional(),
     // Set after the browser PUTs the file to the signed upload URL. Setting one
     // never clears the others — they coexist.
@@ -107,13 +117,50 @@ async function patchHandler(
     await deleteStorageObject(owned.pdfPath).catch(() => {});
   }
 
+  const { orgResourceIds, ...scalarParsed } = parsed.data;
+
+  if (orgResourceIds !== undefined) {
+    const ownedResourceIds = await findOwnedOrgResourceIds(orgId!, orgResourceIds);
+    if (ownedResourceIds.length !== [...new Set(orgResourceIds)].length) {
+      return NextResponse.json(
+        { error: "Every attached resource must belong to this organization." },
+        { status: 404 },
+      );
+    }
+  }
+
   const data = {
-    ...parsed.data,
+    ...scalarParsed,
     ...(textContent === undefined ? {} : { textContent }),
-    resources: parsed.data.resources === null ? undefined : parsed.data.resources,
+    resources: scalarParsed.resources === null ? undefined : scalarParsed.resources,
   };
+  // Strip relation-only field so it never hits Prisma update data.
+  delete (data as { orgResourceIds?: unknown }).orgResourceIds;
+
   const lesson = await prisma.lesson.update({ where: { id }, data });
-  return NextResponse.json({ lesson });
+
+  if (orgResourceIds !== undefined) {
+    await replaceLessonOrgResources(id, [...new Set(orgResourceIds)]);
+  }
+
+  const links =
+    orgResourceIds !== undefined
+      ? await prisma.lessonOrgResource.findMany({
+          where: { lessonId: id },
+          ...orgResourceLinksInclude,
+        })
+      : undefined;
+  const orgResources =
+    links !== undefined
+      ? await projectAttachedOrgResources(links, { sign: false })
+      : undefined;
+
+  return NextResponse.json({
+    lesson: {
+      ...lesson,
+      ...(orgResources !== undefined ? { orgResources } : {}),
+    },
+  });
 }
 
 export const PATCH = withJsonErrorBoundary("community/courses/lessons/[id] PATCH", patchHandler);

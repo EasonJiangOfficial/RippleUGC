@@ -16,6 +16,12 @@ import {
   recomputeStepsForAllMembers,
 } from "@/lib/community/roadmap";
 import { roadmapStepFieldsArraySchema } from "@/lib/community/roadmap-step-fields";
+import {
+  findOwnedOrgResourceIds,
+  orgResourceIdsSchema,
+  orgResourceLinksInclude,
+  projectAttachedOrgResources,
+} from "@/lib/org/resources";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const patchSchema = z
@@ -51,6 +57,8 @@ const patchSchema = z
     // field NOT present in this array is deleted (cascading its responses).
     // Rejected on a LESSON step (checked below, needs the step's stored kind).
     fields: roadmapStepFieldsArraySchema.optional(),
+    // FULL-REPLACE Org Resources library attachments (informational).
+    orgResourceIds: orgResourceIdsSchema.optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "No fields to update" });
 
@@ -147,10 +155,10 @@ async function patchHandler(
     }
   }
 
-  // `fields` and `lessonIds` are relations, not scalar columns — both are
-  // reconciled separately below (full-replace) and must never be passed straight
-  // into the roadmapStep.update `data` object.
-  const { fields, lessonIds, ...scalarPatch } = parsed.data;
+  // `fields`, `lessonIds`, and `orgResourceIds` are relations, not scalar
+  // columns — reconciled separately below (full-replace) and must never be
+  // passed straight into the roadmapStep.update `data` object.
+  const { fields, lessonIds, orgResourceIds, ...scalarPatch } = parsed.data;
 
   // Lesson links: IDOR + D8 content guard, and work out whether the required set
   // SHRINKS. Both happen BEFORE any write, so a rejection here means zero writes
@@ -178,6 +186,27 @@ async function patchHandler(
     lessonLinksToRemove = existingLinks
       .map((l) => l.lessonId)
       .filter((lid) => !requested.includes(lid));
+  }
+
+  let orgResourceLinksToRemove: string[] = [];
+  let requestedOrgResourceIds: string[] = [];
+  if (orgResourceIds !== undefined) {
+    const requested = [...new Set(orgResourceIds)];
+    requestedOrgResourceIds = requested;
+    const owned = await findOwnedOrgResourceIds(orgId!, requested);
+    if (owned.length !== requested.length) {
+      return NextResponse.json(
+        { error: "Every attached resource must belong to this organization." },
+        { status: 404 },
+      );
+    }
+    const existingOrgLinks = await prisma.roadmapStepOrgResource.findMany({
+      where: { stepId: id },
+      select: { resourceId: true },
+    });
+    orgResourceLinksToRemove = existingOrgLinks
+      .map((l) => l.resourceId)
+      .filter((rid) => !requested.includes(rid));
   }
 
   const data = {
@@ -295,6 +324,20 @@ async function patchHandler(
         create: { stepId: id, lessonId, sortOrder: i },
       }),
     ),
+    ...(orgResourceLinksToRemove.length > 0
+      ? [
+          prisma.roadmapStepOrgResource.deleteMany({
+            where: { stepId: id, resourceId: { in: orgResourceLinksToRemove } },
+          }),
+        ]
+      : []),
+    ...requestedOrgResourceIds.map((resourceId, i) =>
+      prisma.roadmapStepOrgResource.upsert({
+        where: { stepId_resourceId: { stepId: id, resourceId } },
+        update: { sortOrder: i },
+        create: { stepId: id, resourceId, sortOrder: i },
+      }),
+    ),
   ]);
   const step = results[0] as Awaited<typeof stepUpdateOp>;
 
@@ -335,12 +378,23 @@ async function patchHandler(
           select: { lessonId: true, sortOrder: true },
         })
       : undefined;
+  const stepOrgResources =
+    orgResourceIds !== undefined
+      ? await projectAttachedOrgResources(
+          await prisma.roadmapStepOrgResource.findMany({
+            where: { stepId: id },
+            ...orgResourceLinksInclude,
+          }),
+          { sign: false },
+        )
+      : undefined;
 
   return NextResponse.json({
     step: {
       ...step,
       ...(stepFields !== undefined ? { fields: stepFields } : {}),
       ...(stepLessons !== undefined ? { lessons: stepLessons } : {}),
+      ...(stepOrgResources !== undefined ? { orgResources: stepOrgResources } : {}),
     },
   });
 }

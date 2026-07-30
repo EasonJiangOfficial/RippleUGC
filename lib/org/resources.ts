@@ -404,3 +404,178 @@ export async function deleteResource(orgId: string, resourceId: string) {
   }
   return { ok: true as const };
 }
+
+
+/** Cap on how many library items one lesson/step may attach. */
+export const MAX_ATTACHED_ORG_RESOURCES = 50;
+
+export const orgResourceIdsSchema = z
+  .array(z.string().min(1))
+  .max(MAX_ATTACHED_ORG_RESOURCES);
+
+export type AttachedOrgResource = {
+  id: string;
+  kind: OrgResourceKind;
+  title: string;
+  url: string | null;
+  downloadUrl: string | null;
+  mimeType: string | null;
+  filename: string | null;
+  sortOrder: number;
+};
+
+const ATTACHED_RESOURCE_SELECT = {
+  id: true,
+  kind: true,
+  title: true,
+  url: true,
+  storagePath: true,
+  mimeType: true,
+  filename: true,
+} as const;
+
+/** Prisma include fragment for lesson/step → orgResources joins. */
+export const orgResourceLinksInclude = {
+  orderBy: { sortOrder: "asc" as const },
+  select: {
+    sortOrder: true,
+    resource: { select: ATTACHED_RESOURCE_SELECT },
+  },
+};
+
+/**
+ * Subset of `resourceIds` owned by this org, de-duplicated, preserving caller
+ * order. Callers compare length to the requested set and 404 on mismatch
+ * (cross-tenant id ≡ missing id — no existence oracle).
+ */
+export async function findOwnedOrgResourceIds(
+  orgId: string,
+  resourceIds: string[],
+): Promise<string[]> {
+  const requested = [...new Set(resourceIds)];
+  if (requested.length === 0) return [];
+  const rows = await prisma.orgResource.findMany({
+    where: { brandId: orgId, id: { in: requested } },
+    select: { id: true },
+  });
+  const owned = new Set(rows.map((r) => r.id));
+  return requested.filter((id) => owned.has(id));
+}
+
+/** Flat catalog for leader pickers (Course / Roadmap builders). */
+export async function listAllOrgResources(orgId: string) {
+  return prisma.orgResource.findMany({
+    where: { brandId: orgId },
+    orderBy: [{ title: "asc" }, { createdAt: "asc" }],
+    select: {
+      id: true,
+      kind: true,
+      title: true,
+      url: true,
+      mimeType: true,
+      filename: true,
+      folderId: true,
+    },
+  });
+}
+
+type ResourceLinkRow = {
+  sortOrder: number;
+  resource: {
+    id: string;
+    kind: OrgResourceKind;
+    title: string;
+    url: string | null;
+    storagePath: string | null;
+    mimeType: string | null;
+    filename: string | null;
+  };
+};
+
+/** Project join rows for API/UI. When `sign` is true, file kinds get a
+ *  short-lived download URL (member views); leaders usually skip signing. */
+export async function projectAttachedOrgResources(
+  links: ResourceLinkRow[] | null | undefined,
+  opts: { sign?: boolean } = {},
+): Promise<AttachedOrgResource[]> {
+  const sign = opts.sign ?? false;
+  return Promise.all(
+    (links ?? []).map(async (link) => {
+      const r = link.resource;
+      let downloadUrl: string | null = null;
+      if (sign && r.storagePath) {
+        downloadUrl = await createSignedDownloadUrl(r.storagePath).catch(() => null);
+      }
+      return {
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        url: r.url,
+        downloadUrl,
+        mimeType: r.mimeType,
+        filename: r.filename,
+        sortOrder: link.sortOrder,
+      };
+    }),
+  );
+}
+
+/** Full-replace lesson ↔ org-resource joins (caller already IDOR-checked ids). */
+export async function replaceLessonOrgResources(
+  lessonId: string,
+  resourceIds: string[],
+) {
+  const existing = await prisma.lessonOrgResource.findMany({
+    where: { lessonId },
+    select: { resourceId: true },
+  });
+  const toRemove = existing
+    .map((e) => e.resourceId)
+    .filter((id) => !resourceIds.includes(id));
+  await prisma.$transaction([
+    ...(toRemove.length > 0
+      ? [
+          prisma.lessonOrgResource.deleteMany({
+            where: { lessonId, resourceId: { in: toRemove } },
+          }),
+        ]
+      : []),
+    ...resourceIds.map((resourceId, i) =>
+      prisma.lessonOrgResource.upsert({
+        where: { lessonId_resourceId: { lessonId, resourceId } },
+        update: { sortOrder: i },
+        create: { lessonId, resourceId, sortOrder: i },
+      }),
+    ),
+  ]);
+}
+
+/** Full-replace roadmap-step ↔ org-resource joins. */
+export async function replaceStepOrgResources(
+  stepId: string,
+  resourceIds: string[],
+) {
+  const existing = await prisma.roadmapStepOrgResource.findMany({
+    where: { stepId },
+    select: { resourceId: true },
+  });
+  const toRemove = existing
+    .map((e) => e.resourceId)
+    .filter((id) => !resourceIds.includes(id));
+  await prisma.$transaction([
+    ...(toRemove.length > 0
+      ? [
+          prisma.roadmapStepOrgResource.deleteMany({
+            where: { stepId, resourceId: { in: toRemove } },
+          }),
+        ]
+      : []),
+    ...resourceIds.map((resourceId, i) =>
+      prisma.roadmapStepOrgResource.upsert({
+        where: { stepId_resourceId: { stepId, resourceId } },
+        update: { sortOrder: i },
+        create: { stepId, resourceId, sortOrder: i },
+      }),
+    ),
+  ]);
+}

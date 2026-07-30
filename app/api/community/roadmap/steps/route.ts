@@ -39,6 +39,12 @@ import {
   recomputeStepsForAllMembers,
 } from "@/lib/community/roadmap";
 import { roadmapStepFieldsArraySchema } from "@/lib/community/roadmap-step-fields";
+import {
+  findOwnedOrgResourceIds,
+  orgResourceIdsSchema,
+  projectAttachedOrgResources,
+  orgResourceLinksInclude,
+} from "@/lib/org/resources";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 
 const schema = z
@@ -68,6 +74,8 @@ const schema = z
     notifyTeamOnComplete: z.boolean().optional().default(false),
     // Typed input fields — TODO/MODULE steps only, never LESSON (refined below).
     fields: roadmapStepFieldsArraySchema.optional(),
+    // Org Resources library attachments (informational — not a completion gate).
+    orgResourceIds: orgResourceIdsSchema.optional(),
   })
   .refine(
     (d) =>
@@ -120,6 +128,7 @@ async function postHandler(req: NextRequest) {
     moduleId,
     notifyTeamOnComplete,
     fields,
+    orgResourceIds,
   } = parsed.data;
 
   // Normalise the deprecated singular link into the list, de-duplicated while
@@ -150,6 +159,17 @@ async function postHandler(req: NextRequest) {
   if (kind === "MODULE") {
     if (!(await findOwnedModule(orgId!, moduleId!))) {
       return NextResponse.json({ error: "Module not found" }, { status: 404 });
+    }
+  }
+
+  const requestedOrgResourceIds = [...new Set(orgResourceIds ?? [])];
+  if (requestedOrgResourceIds.length > 0) {
+    const owned = await findOwnedOrgResourceIds(orgId!, requestedOrgResourceIds);
+    if (owned.length !== requestedOrgResourceIds.length) {
+      return NextResponse.json(
+        { error: "Every attached resource must belong to this organization." },
+        { status: 404 },
+      );
     }
   }
 
@@ -194,6 +214,16 @@ async function postHandler(req: NextRequest) {
             },
           }
         : {}),
+      ...(requestedOrgResourceIds.length > 0
+        ? {
+            orgResources: {
+              create: requestedOrgResourceIds.map((resourceId, i) => ({
+                resourceId,
+                sortOrder: i,
+              })),
+            },
+          }
+        : {}),
     },
     include: {
       fields: { orderBy: { sortOrder: "asc" } },
@@ -201,6 +231,7 @@ async function postHandler(req: NextRequest) {
         orderBy: { sortOrder: "asc" },
         select: { lessonId: true, sortOrder: true },
       },
+      orgResources: orgResourceLinksInclude,
     },
   });
 
@@ -221,7 +252,21 @@ async function postHandler(req: NextRequest) {
     await recomputeStepsForAllMembers([step.id]);
   }
 
-  return NextResponse.json({ step }, { status: 201 });
+  const stepWithLinks = step as typeof step & {
+    orgResources?: Parameters<typeof projectAttachedOrgResources>[0];
+  };
+  const { orgResources: orgResourceLinks = [], ...stepRest } = stepWithLinks;
+  return NextResponse.json(
+    {
+      step: {
+        ...stepRest,
+        orgResources: await projectAttachedOrgResources(orgResourceLinks, {
+          sign: false,
+        }),
+      },
+    },
+    { status: 201 },
+  );
 }
 
 export const POST = withJsonErrorBoundary("community/roadmap/steps POST", postHandler);

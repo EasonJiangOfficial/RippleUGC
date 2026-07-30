@@ -40,6 +40,13 @@ interface Resource {
   label: string;
   url: string;
 }
+interface OrgResourceAttachment {
+  id: string;
+  kind: "IMAGE" | "PDF" | "VIDEO" | "LINK";
+  title: string;
+  url: string | null;
+  downloadUrl: string | null;
+}
 interface Lesson {
   id: string;
   title: string;
@@ -47,6 +54,7 @@ interface Lesson {
   textContent: string | null;
   durationSec: number | null;
   resources: Resource[] | null;
+  orgResources?: OrgResourceAttachment[];
   sortOrder: number;
   hasVideo: boolean;
   hasPdf: boolean;
@@ -1004,6 +1012,40 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 </a>
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+
+      {(lesson.orgResources ?? []).length > 0 && (
+        <div className="mt-5 border-t border-themed pt-4">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">
+            Library resources
+          </p>
+          <ul className="space-y-1.5">
+            {(lesson.orgResources ?? []).map((r) => {
+              const href = r.kind === "LINK" ? r.url : r.downloadUrl;
+              return (
+                <li key={r.id}>
+                  {href ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-sm text-[var(--color-primary)] hover:underline"
+                    >
+                      <LinkIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{r.title}</span>
+                      <span className="text-xs text-themed-dim">({r.kind})</span>
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-sm text-themed-muted">
+                      <LinkIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{r.title}</span>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

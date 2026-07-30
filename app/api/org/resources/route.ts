@@ -10,6 +10,7 @@ import {
   createLinkResource,
   createLinkSchema,
   kindFromMime,
+  listAllOrgResources,
   listFolderContents,
   maxBytesForKind,
 } from "@/lib/org/resources";
@@ -17,6 +18,12 @@ import {
 export async function GET(req: NextRequest) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
+
+  // Flat catalog for Course/Roadmap attachment pickers.
+  if (req.nextUrl.searchParams.get("all") === "1") {
+    const resources = await listAllOrgResources(orgId!);
+    return NextResponse.json({ resources });
+  }
 
   const rawFolderId = req.nextUrl.searchParams.get("folderId");
   const folderId = rawFolderId && rawFolderId.length > 0 ? rawFolderId : null;

@@ -27,6 +27,10 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import {
+  orgResourceLinksInclude,
+  projectAttachedOrgResources,
+} from "@/lib/org/resources";
 
 /** Lesson resource links ([{label, url}]) — shared by the lesson create/update routes. */
 export const resourceSchema = z
@@ -271,24 +275,42 @@ export async function getCoursesForLeader(brandId: string) {
     include: {
       modules: {
         orderBy: { sortOrder: "asc" },
-        include: { lessons: { orderBy: { sortOrder: "asc" }, select: LESSON_SELECT } },
+        include: {
+          lessons: {
+            orderBy: { sortOrder: "asc" },
+            select: {
+              ...LESSON_SELECT,
+              orgResources: orgResourceLinksInclude,
+            },
+          },
+        },
       },
     },
   });
 
-  return courses.map((c) => ({
-    ...c,
-    modules: c.modules.map((m) => ({
-      ...m,
-      lessons: m.lessons.map((l) => ({
-        ...l,
-        ...lessonContentFlags(l),
-        // Surfaced so the builder can warn that this lesson is invisible to
-        // members and unlinkable from the roadmap until it gets content.
-        isEmpty: !lessonHasContent(l),
-      })),
+  return Promise.all(
+    courses.map(async (c) => ({
+      ...c,
+      modules: await Promise.all(
+        c.modules.map(async (m) => ({
+          ...m,
+          lessons: await Promise.all(
+            m.lessons.map(async (l) => {
+              const { orgResources: links, ...rest } = l;
+              return {
+                ...rest,
+                ...lessonContentFlags(rest),
+                // Surfaced so the builder can warn that this lesson is invisible to
+                // members and unlinkable from the roadmap until it gets content.
+                isEmpty: !lessonHasContent(rest),
+                orgResources: await projectAttachedOrgResources(links, { sign: false }),
+              };
+            }),
+          ),
+        })),
+      ),
     })),
-  }));
+  );
 }
 
 /**
@@ -329,6 +351,7 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
               videoPath: true,
               pdfPath: true,
               textContent: true,
+              orgResources: orgResourceLinksInclude,
             },
           },
         },
@@ -386,31 +409,38 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
   );
   const signedByKey = new Map(signedEntries);
 
-  return visible.map((c) => ({
+  return Promise.all(
+    visible.map(async (c) => ({
     ...c,
-    modules: c.modules.map((m) => ({
+    modules: await Promise.all(
+      c.modules.map(async (m) => ({
       ...m,
       // Strip the raw storage paths; expose only signed URLs + the independent
       // content flags the member view needs.
-      lessons: m.lessons.map(({ videoPath, pdfPath, ...l }) => {
-        const flags = lessonContentFlags({ videoPath, pdfPath, textContent: l.textContent });
-        const progress = progressById.get(l.id) ?? EMPTY_LESSON_PROGRESS;
-        return {
-          ...l,
-          ...flags,
-          videoUrl: videoPath ? signedByKey.get(`${l.id}:video`) ?? null : null,
-          pdfUrl: pdfPath ? signedByKey.get(`${l.id}:pdf`) ?? null : null,
-          finished: progress.finished,
-          lastPositionSec: progress.lastPositionSec,
-          maxPositionSec: progress.maxPositionSec,
-          canFinish: canFinishLesson(
-            { videoPath, pdfPath, textContent: l.textContent, durationSec: l.durationSec },
-            progress,
-          ),
-        };
-      }),
+      lessons: await Promise.all(
+        m.lessons.map(async ({ videoPath, pdfPath, orgResources: orgLinks = [], ...l }) => {
+          const flags = lessonContentFlags({ videoPath, pdfPath, textContent: l.textContent });
+          const progress = progressById.get(l.id) ?? EMPTY_LESSON_PROGRESS;
+          return {
+            ...l,
+            ...flags,
+            videoUrl: videoPath ? signedByKey.get(`${l.id}:video`) ?? null : null,
+            pdfUrl: pdfPath ? signedByKey.get(`${l.id}:pdf`) ?? null : null,
+            finished: progress.finished,
+            lastPositionSec: progress.lastPositionSec,
+            maxPositionSec: progress.maxPositionSec,
+            canFinish: canFinishLesson(
+              { videoPath, pdfPath, textContent: l.textContent, durationSec: l.durationSec },
+              progress,
+            ),
+            orgResources: await projectAttachedOrgResources(orgLinks, { sign: true }),
+          };
+        }),
+      ),
     })),
-  }));
+    ),
+  })),
+  );
 }
 
 /** Course owned by this community, or null. */

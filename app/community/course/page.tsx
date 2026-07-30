@@ -12,6 +12,10 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff, Pencil } from "lucide-react";
+import {
+  OrgResourcePicker,
+  useOrgResourceCatalog,
+} from "@/components/org/OrgResourcePicker";
 
 interface Resource {
   label: string;
@@ -34,6 +38,7 @@ interface Lesson {
   // it gains content — a normal to-do state, not an error (24 of 35
   // production lessons are empty today).
   isEmpty: boolean;
+  orgResources?: { id: string; kind: string; title: string }[];
 }
 interface CourseModule {
   id: string;
@@ -314,6 +319,33 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
   const [desc, setDesc] = useState(lesson.description ?? "");
   const [text, setText] = useState(lesson.textContent ?? "");
   const [error, setError] = useState<string | null>(null);
+  const { resources: catalog } = useOrgResourceCatalog();
+  const [orgResourceIds, setOrgResourceIds] = useState<string[]>(
+    (lesson.orgResources ?? []).map((r) => r.id),
+  );
+  const [savingResources, setSavingResources] = useState(false);
+
+  // Keep local selection in sync when the parent reloads the lesson tree.
+  useEffect(() => {
+    setOrgResourceIds((lesson.orgResources ?? []).map((r) => r.id));
+  }, [lesson.orgResources]);
+
+  async function saveOrgResources(ids: string[]) {
+    setOrgResourceIds(ids);
+    setSavingResources(true);
+    setError(null);
+    try {
+      await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
+        orgResourceIds: ids,
+      });
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't update resources");
+      setOrgResourceIds((lesson.orgResources ?? []).map((r) => r.id));
+    } finally {
+      setSavingResources(false);
+    }
+  }
 
   async function save() {
     setError(null);
@@ -603,6 +635,18 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
           </button>
         </div>
       )}
+
+      <div className="border-t border-themed pt-2">
+        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+          Library resources
+        </p>
+        <OrgResourcePicker
+          resources={catalog}
+          selectedIds={orgResourceIds}
+          onChange={(ids) => void saveOrgResources(ids)}
+          disabled={savingResources}
+        />
+      </div>
     </li>
   );
 }

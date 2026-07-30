@@ -157,6 +157,9 @@ function fetchRouter(opts: {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     opts.log?.push({ url: u, method, body });
 
+    if (String(u).includes("/api/org/resources?all=1")) {
+      return { ok: true, json: async () => ({ resources: [] }) };
+    }
     if (u === "/api/community/roadmap" && method === "GET") {
       return { ok: true, json: async () => ({ roadmap: { title: "R", published: true }, steps: opts.steps, weeks: [] }) };
     }
