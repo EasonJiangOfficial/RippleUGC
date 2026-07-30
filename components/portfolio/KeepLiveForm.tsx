@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Email-confirmation form for the public `/portfolio/[id]/keep` relay.
@@ -16,7 +17,6 @@
  * portfolio. We never reveal whether an email is on file.
  */
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
 
 interface KeepLiveFormProps {
   portfolioId: string;
@@ -114,7 +114,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
       >
         {state === "submitting" && (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
         )}
         Continue to checkout ($50)
       </button>

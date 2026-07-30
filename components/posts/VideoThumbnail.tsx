@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Image as ImageIcon } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Renders a video thumbnail for an uploaded Video.
@@ -123,7 +124,7 @@ export function VideoThumbnail({
   // Generating — brief spinner while the first frame decodes.
   return (
     <div className="w-full h-full flex items-center justify-center">
-      <div className="w-4 h-4 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
+      <RippleLoader variant="inline" hideLabel label="Generating thumbnail" size={16} />
     </div>
   );
 }

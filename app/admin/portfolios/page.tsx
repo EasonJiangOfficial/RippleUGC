@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 /** Admin dashboard — portfolio list + lifecycle actions. */
 
@@ -113,7 +114,7 @@ export default function AdminPortfoliosPage() {
 
       {loading ? (
         <div className="flex justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} />
         </div>
       ) : (
         <div className="mt-6 space-y-3">
@@ -216,7 +217,7 @@ function AdminBtn({
           : "border border-[var(--input-border)]"
       }`}
     >
-      {busy && <Loader2 className="h-3 w-3 animate-spin" />}
+      {busy && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />}
       {label}
     </button>
   );

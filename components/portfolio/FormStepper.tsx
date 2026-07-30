@@ -1,8 +1,9 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { PortfolioFormSchema } from "@/lib/portfolio/schema";
 import {
   usePortfolioDraft,
@@ -265,7 +266,7 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
   if (!loaded) {
     return (
       <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--glass-text-dim)]" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" />
       </div>
     );
   }
@@ -327,7 +328,7 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
             disabled={submitting}
             className="flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-2.5 text-sm font-semibold text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
           >
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
             {editMode
               ? submitting
                 ? "Saving…"

@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Instagram, Loader2, Music2, RefreshCw } from "lucide-react";
+import { Check, Instagram, Music2, RefreshCw } from "lucide-react";
 import {
   PORTFOLIO_VIDEO_CATEGORIES,
   type PortfolioVideoCategory,
@@ -175,7 +176,7 @@ export function ConnectedAccountsPicker({
   if (accounts === null) {
     return (
       <div className="flex items-center gap-2 text-xs text-[var(--glass-text-muted)]">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading your connected
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Loading your connected
         accounts…
       </div>
     );
@@ -242,7 +243,7 @@ export function ConnectedAccountsPicker({
         <div className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3">
           <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--glass-text-muted)]">
             {previewLoading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}

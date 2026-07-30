@@ -1,11 +1,12 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
   Send,
-  Loader2,
+
   ArrowUpRight,
   RotateCcw,
   History,
@@ -499,7 +500,7 @@ export function AskPanel() {
                   <div className="max-h-64 overflow-y-auto">
                     {historyLoading && historyItems.length === 0 && (
                       <div className="flex items-center justify-center gap-2 py-6 text-sm text-themed-muted">
-                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                         Loading history…
                       </div>
                     )}
@@ -565,7 +566,7 @@ export function AskPanel() {
                         >
                           {historyLoading ? (
                             <span className="flex items-center justify-center gap-1.5">
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
                               Loading…
                             </span>
                           ) : (
@@ -626,7 +627,7 @@ export function AskPanel() {
                 {loading && (
                   <div className="flex justify-start">
                     <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
-                      <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                      <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                       <span className="text-sm text-themed-muted">
                         Searching the trend index…
                       </span>
@@ -666,7 +667,7 @@ export function AskPanel() {
                 aria-label="Send question"
               >
                 {loading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                 ) : (
                   <Send className="h-4 w-4" />
                 )}

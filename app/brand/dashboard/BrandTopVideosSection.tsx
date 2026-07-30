@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * BrandTopVideosSection — the brand dashboard's interactive Top-Videos card,
@@ -29,7 +30,7 @@
  * exactly as before. The sort toggle stays card-owned in both modes.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, Film, ImageOff, Loader2 } from "lucide-react";
+import { ExternalLink, Film, ImageOff } from "lucide-react";
 import {
   CampaignFilterSelect,
   CustomRangePicker,
@@ -532,7 +533,7 @@ export function BrandTopVideos({
                 aria-label="Top videos page"
                 className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
               >
-                {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {isLoading && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                 {pagerLabel}
               </span>
               <button
