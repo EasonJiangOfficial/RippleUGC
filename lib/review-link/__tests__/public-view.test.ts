@@ -27,8 +27,14 @@ import {
   toPublicStatus,
   availableActionsFor,
   approvalWasGenuine,
+  publishIsInFlight,
   type PublicReviewRow,
 } from "@/lib/review-link/public-view";
+
+/** Comfortably ahead of any `scheduledAt` a fixture builds. */
+const NOW = new Date("2026-07-30T12:00:00.000Z");
+const FUTURE = new Date("2026-07-31T16:00:00.000Z");
+const PAST_DUE = new Date("2026-07-29T16:00:00.000Z");
 
 /**
  * A row that carries a value in EVERY selected column, so the equality
@@ -47,6 +53,11 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
     status: "PENDING_APPROVAL",
     description: "Morning routine w/ the new serum ☀️ #ad",
     videoId: "vid-1",
+    // Genuinely in flight by default: future-dated AND enqueued. The stalled
+    // case (past-due with no job) is the NEW honesty bug and every test for it
+    // overrides both fields explicitly rather than leaning on this default.
+    scheduledAt: FUTURE,
+    publishJobId: "post-post-1-1753800000000",
     rejectionReason: null,
     reviewDecidedVia: null,
     reviewLinkExpiresAt: new Date("2026-08-01T00:00:00.000Z"),
@@ -317,6 +328,10 @@ describe("toPublicStatus / availableActionsFor", () => {
     }
   });
 
+  it("offers actions ONLY while genuinely pending — including the stalled status", () => {
+    expect(availableActionsFor("NO_APPROVAL_NEEDED")).toEqual([]);
+  });
+
   it("offers actions ONLY while genuinely pending", () => {
     // The "posts not awaiting a decision" rule, pinned. Every non-PENDING
     // status renders the video with an honest label and NO buttons — the link
@@ -334,5 +349,149 @@ describe("toPublicStatus / availableActionsFor", () => {
     expect(availableActionsFor("CHANGES_REQUESTED")).toEqual([]);
     expect(availableActionsFor("DENIED")).toEqual([]);
     expect(availableActionsFor("CLOSED")).toEqual([]);
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * "ON ITS WAY AS SCHEDULED" MUST BE TRUE WHEN WE SAY IT
+ *
+ * `SCHEDULED_NO_APPROVAL_NEEDED` fixed the "Approved" lie but replaced it with
+ * a smaller one: its copy asserts "so it's on its way as scheduled". Measured
+ * read-only in production 2026-07-30: of 64 live SCHEDULED/PUBLISHING links,
+ * 60 are future-dated WITH a `publishJobId` (the copy is true for them) and 4
+ * are PAST-DUE with `publishJobId = null` — never enqueued, ~14h overdue,
+ * including the owner's own "Personal Brand" row. Nothing is on its way for
+ * those four, so the sentence is factually false.
+ *
+ * The split is clean (0 future-without-job, 0 past-due-with-job), which is what
+ * makes it safe to derive from exactly these two columns.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("publishIsInFlight — is the post actually going anywhere?", () => {
+  it("a future-dated post with a queued job IS in flight", () => {
+    expect(
+      publishIsInFlight({ scheduledAt: FUTURE, publishJobId: "job-1" }, NOW),
+    ).toBe(true);
+  });
+
+  it("a PAST-DUE post with NO job is NOT in flight — the owner's row", () => {
+    // scheduledAt 2026-07-29T16:00Z, read at 2026-07-30T12:00Z, publishJobId
+    // null: exactly the shape of the four stalled production rows.
+    expect(
+      publishIsInFlight({ scheduledAt: PAST_DUE, publishJobId: null }, NOW),
+    ).toBe(false);
+  });
+
+  it("a past-due post that IS enqueued is still in flight (the worker has it)", () => {
+    expect(
+      publishIsInFlight({ scheduledAt: PAST_DUE, publishJobId: "job-2" }, NOW),
+    ).toBe(true);
+  });
+
+  it("a future-dated post with no job yet is in flight — its time has not come", () => {
+    expect(
+      publishIsInFlight({ scheduledAt: FUTURE, publishJobId: null }, NOW),
+    ).toBe(true);
+  });
+});
+
+describe("toPublicStatus — a stalled post must not claim forward motion", () => {
+  it("SCHEDULED + past-due + unenqueued => NO_APPROVAL_NEEDED, not SCHEDULED_NO_APPROVAL_NEEDED", () => {
+    expect(toPublicStatus("SCHEDULED", null, false, false)).toBe(
+      "NO_APPROVAL_NEEDED",
+    );
+    // The whole point: it must NOT be the status whose copy says "on its way".
+    expect(toPublicStatus("SCHEDULED", null, false, false)).not.toBe(
+      "SCHEDULED_NO_APPROVAL_NEEDED",
+    );
+    // ...and it must not have regressed to the ORIGINAL #1173 bug either.
+    expect(toPublicStatus("SCHEDULED", null, false, false)).not.toBe("APPROVED");
+  });
+
+  it("keeps today's copy for a genuinely in-flight post", () => {
+    expect(toPublicStatus("SCHEDULED", null, false, true)).toBe(
+      "SCHEDULED_NO_APPROVAL_NEEDED",
+    );
+    expect(toPublicStatus("PUBLISHING", null, false, true)).toBe(
+      "SCHEDULED_NO_APPROVAL_NEEDED",
+    );
+  });
+
+  it("a GENUINE approval still reports APPROVED even when the dispatch stalled", () => {
+    // Approval provenance is about who decided, not about whether the queue is
+    // healthy. A real reviewer decision must not be downgraded by a stall.
+    expect(toPublicStatus("SCHEDULED", null, true, false)).toBe("APPROVED");
+  });
+});
+
+describe("toPublicReviewView — the owner's stalled row, end to end", () => {
+  /** The production row, reconstructed from the measured columns. */
+  function ownersRow(): PublicReviewRow {
+    return row({
+      status: "SCHEDULED",
+      scheduledAt: PAST_DUE,
+      publishJobId: null,
+      reviewDecidedVia: null,
+      campaign: {
+        name: "Personal Brand",
+        brandId: null,
+        approvalMode: "NONE",
+        requireApproval: false,
+      },
+    });
+  }
+
+  it("does not tell the reviewer the video is on its way", () => {
+    expect(toPublicReviewView(ownersRow(), NOW).status).toBe(
+      "NO_APPROVAL_NEEDED",
+    );
+  });
+
+  it("offers no actions it cannot honor", () => {
+    expect(toPublicReviewView(ownersRow(), NOW).availableActions).toEqual([]);
+  });
+
+  it("STILL does not leak scheduledAt or publishJobId onto the wire", () => {
+    // The two new columns are read for the DECISION only. This is the same
+    // rule `requireApproval` / `reviewLinksDisabled` follow, and it is the
+    // reason the 9-key leak guard above must keep passing unchanged.
+    const view = toPublicReviewView(ownersRow(), NOW) as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(view).not.toHaveProperty("scheduledAt");
+    expect(view).not.toHaveProperty("publishJobId");
+    expect(Object.keys(view).sort()).toEqual([
+      "availableActions",
+      "campaignName",
+      "caption",
+      "creatorName",
+      "expiresAt",
+      "status",
+      "submittedFeedback",
+      "thumbnailUrl",
+      "videoUrl",
+    ]);
+  });
+
+  it("a future-dated enqueued row on the same campaign keeps the scheduled copy", () => {
+    // The 60 rows for which today's sentence is true must be untouched.
+    const view = toPublicReviewView(
+      row({
+        status: "SCHEDULED",
+        scheduledAt: FUTURE,
+        publishJobId: "job-9",
+        reviewDecidedVia: null,
+        campaign: {
+          name: "Personal Brand",
+          brandId: null,
+          approvalMode: "NONE",
+          requireApproval: false,
+        },
+      }),
+      NOW,
+    );
+    expect(view.status).toBe("SCHEDULED_NO_APPROVAL_NEEDED");
   });
 });

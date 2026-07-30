@@ -22,6 +22,7 @@ import {
   generateReviewToken,
   mintReviewLink,
   revokeReviewLink,
+  revokeReviewLinksForVideo,
   buildReviewLinkUrl,
 } from "@/lib/review-link/token";
 import {
@@ -197,5 +198,54 @@ describe("buildReviewLinkUrl", () => {
     expect(buildReviewLinkUrl("f".repeat(32))).toMatch(
       /\/review\/f{32}$/,
     );
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * DELETING THE VIDEO MUST KILL THE LINK — owner-reported 2026-07-30:
+ * "if I delete a video from a row it should delete the link right now it still
+ *  shows the page and the vid attached"
+ *
+ * `ScheduledPost.video` is `onDelete: Cascade`, so deleting a Video normally
+ * takes the whole post row (and its token) with it. That is NOT a revocation
+ * and it is not enough, because `DELETE /api/videos` deletes the STORAGE OBJECT
+ * FIRST and only then the row: if `video.delete` fails after the bytes are gone
+ * the post survives carrying a LIVE token pointing at a video that no longer
+ * exists — a public URL that still renders the review page. Revoking first
+ * turns that failure mode into a dead link instead.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("revokeReviewLinksForVideo — kill every link pointing at a video", () => {
+  it("revokes by videoId, scoped to links that are live", async () => {
+    mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 2 });
+
+    const res = await revokeReviewLinksForVideo("vid-1", NOW);
+
+    expect(res).toEqual({ revoked: 2 });
+    expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: {
+        videoId: "vid-1",
+        reviewPublicId: { not: null },
+        reviewLinkRevokedAt: null,
+      },
+      data: { reviewLinkRevokedAt: NOW },
+    });
+  });
+
+  it("is idempotent — nothing live to revoke reports 0, not an error", async () => {
+    mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+    await expect(revokeReviewLinksForVideo("vid-none", NOW)).resolves.toEqual({
+      revoked: 0,
+    });
+  });
+
+  it("never revokes links belonging to a DIFFERENT video", async () => {
+    // The where clause is the whole guarantee: a videoId filter, nothing
+    // broader. A mutation that dropped it would revoke every link in the table.
+    mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+    await revokeReviewLinksForVideo("vid-7", NOW);
+    const where = mocks.prisma.scheduledPost.updateMany.mock.calls[0][0].where;
+    expect(where.videoId).toBe("vid-7");
   });
 });

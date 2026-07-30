@@ -30,6 +30,7 @@ import {
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
@@ -3100,6 +3101,18 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // DeleteObject is idempotent (deleting a missing key succeeds), so doing it
   // first is safe: on success we proceed to the DB delete; on failure we abort
   // with the post row still intact, so the user can retry and nothing leaks.
+  // Kill the public review link BEFORE deleting anything. Same reasoning as
+  // `DELETE /api/videos` (see `revokeReviewLinksForVideo`): the storage delete
+  // below is not transactional with the row deletes, so a storage success
+  // followed by a DB failure would leave this row alive with a live token
+  // pointing at bytes that are gone — the owner-reported "deleted the video but
+  // the link still shows the page". Revoking first makes the failure mode a dead
+  // link instead of a reachable one, and on the happy path the row (and its
+  // token) is deleted a few lines later anyway, so this costs one write.
+  if (post.video) {
+    await revokeReviewLinksForVideo(post.video.id);
+  }
+
   if (post.video) {
     try {
       await deleteStorageObject(post.video.storagePath);

@@ -90,6 +90,19 @@ export const HARNESS_REVIEW_STATES: Record<
       review: view("SCHEDULED_NO_APPROVAL_NEEDED"),
     },
   },
+  // FIX 1b (2026-07-30): the SAME underlying post status (SCHEDULED) as
+  // `scheduled-no-approval` above, but the post is past due with no
+  // `publishJobId` — measured on 4 of 64 live links, including the owner's own
+  // row. The card above would tell this reviewer the video is "on its way as
+  // scheduled", which is false. This one drops the schedule claim and keeps
+  // only the provable half. Captured side by side so the two are compared.
+  "no-approval-stalled": {
+    label: "No approval needed — dispatch NOT in flight (past due, unenqueued)",
+    response: {
+      state: "OK",
+      review: view("NO_APPROVAL_NEEDED"),
+    },
+  },
   denied: {
     label: "Denied with no reason given",
     response: { state: "OK", review: view("DENIED") },

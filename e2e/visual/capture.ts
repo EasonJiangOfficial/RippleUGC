@@ -141,6 +141,15 @@ const SURFACES: Surface[] = [
     settleMs: 400,
   },
   {
+    // FIX 1b (2026-07-30): the SAME post status as the surface above, but past
+    // due with no publishJobId. The card above claims "on its way as
+    // scheduled", which was measured false for 4 of 64 live links (incl. the
+    // owner's). Captured next to it so the two cards can be compared directly.
+    slug: "review-no-approval-stalled",
+    path: "/review/harness/public-review?state=no-approval-stalled",
+    settleMs: 400,
+  },
+  {
     slug: "review-approved",
     path: "/review/harness/public-review?state=approved",
     settleMs: 400,
@@ -546,6 +555,30 @@ async function main() {
           });
           if (surface.settleMs) await page.waitForTimeout(surface.settleMs);
           if (surface.action) await surface.action(page);
+
+          // ── PROVE THE THEME ACTUALLY APPLIED ──────────────────────────────
+          // Theming here is CLASS-BASED (`.dark` on <html>, set by
+          // ThemeProvider from the localStorage seed above). Playwright's
+          // `colorScheme` option is a NO-OP for it, so a "dark" screenshot that
+          // silently rendered light is a real and previously-unnoticed failure
+          // mode — the file name would still say `--dark`. Assert the painted
+          // background instead of trusting the seed: bail loudly rather than
+          // bank a mislabelled image as evidence.
+          const bg = await page.evaluate(
+            () => getComputedStyle(document.body).backgroundColor,
+          );
+          // The two painted `body` backgrounds of the app shell, measured (NOT
+          // guessed): zinc-950 in dark, and the near-white app canvas in light —
+          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
+          // values is the point; a lenient check would pass on the very mix-up
+          // it exists to catch.
+          const expected =
+            theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 247, 248)";
+          if (bg !== expected) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
+            );
+          }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;
           const outPath = path.join(SCREENSHOT_DIR, filename);
           await page.screenshot({ path: outPath, fullPage: true });

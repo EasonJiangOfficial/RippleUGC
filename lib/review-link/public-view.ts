@@ -42,12 +42,25 @@ import type {
  *   - `targets` / `connectedAccount` (platform usernames + OAuth material)
  *   - `platformPosts` (view counts, earnings, manual overrides)
  *   - `approvalRecords` (Discord/Slack channel + message ids)
- *   - `scheduledAt`, `publishJobId`, `sortOrder` (brand-internal operations)
+ *   - `sortOrder` (brand-internal operations)
  *   - sibling posts on the same campaign
+ *
+ * `scheduledAt` and `publishJobId` ARE selected as of 2026-07-30 but are NEVER
+ * serialized — they are read only by `publishIsInFlight` to decide whether the
+ * page may claim the video is "on its way as scheduled". Same pattern, and same
+ * obligation, as `campaign.requireApproval` and `user.reviewLinksDisabled`
+ * below: a column that gates a decision server-side, kept out of
+ * `PublicReviewView` by the object literal in `toPublicReviewView` and pinned
+ * there by the exact-equality test.
  */
 export const PUBLIC_REVIEW_SELECT = {
   id: true,
   status: true,
+  // DECISION-ONLY (never serialized) — see the note above. `publishJobId` is a
+  // BullMQ job id, which is brand-internal operational detail; leaking it would
+  // tell an anonymous holder about our queue. Only the derived boolean escapes.
+  scheduledAt: true,
+  publishJobId: true,
   description: true,
   videoId: true,
   rejectionReason: true,
@@ -84,6 +97,13 @@ export const PUBLIC_REVIEW_SELECT = {
 export interface PublicReviewRow {
   id: string;
   status: string;
+  /**
+   * NON-NULLABLE in the schema, typed nullable here only so a partial fixture
+   * or a future `select` cannot make this file throw. "No scheduled date" is
+   * NOT a reachable production state — do not build copy for it.
+   */
+  scheduledAt: Date | null;
+  publishJobId: string | null;
   description: string;
   videoId: string | null;
   rejectionReason: string | null;
@@ -143,6 +163,52 @@ export function approvalWasGenuine(row: PublicReviewRow): boolean {
 }
 
 /**
+ * Is this post ACTUALLY going somewhere? The narrow question behind "so it's on
+ * its way as scheduled".
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHY THIS EXISTS: `SCHEDULED_NO_APPROVAL_NEEDED` FIXED ONE LIE AND TOLD A
+ * SMALLER ONE.
+ *
+ * That status stopped claiming "Approved" for a post nobody approved — the real
+ * fix, and it stays. But its copy then asserted something else unverified: "so
+ * it's on its way as scheduled. Nothing else is needed from you." Measured
+ * read-only in production on 2026-07-30, of 64 live SCHEDULED/PUBLISHING review
+ * links:
+ *
+ *   - 60 were future-dated AND carried a `publishJobId` — the sentence is TRUE.
+ *   - 4 were PAST-DUE with `publishJobId = null` — never enqueued at all, one
+ *     ~14 hours overdue (the owner's own "Personal Brand" row, which is how
+ *     this was found). Nothing is on its way for these. The sentence is FALSE.
+ *
+ * The split was perfectly clean — 0 future-without-job, 0 past-due-with-job —
+ * which is what makes it sound to derive the answer from just these two
+ * columns rather than guessing.
+ *
+ * TWO COLUMNS, TWO DIFFERENT PROOFS, hence the OR:
+ *   - `publishJobId != null` means the queue HAS it. Even long past due, the
+ *     worker owns the row and it is genuinely in flight.
+ *   - `scheduledAt > now` means its moment simply has not arrived. Not being
+ *     enqueued yet is normal and expected here, not a stall.
+ * Neither holding — past due AND never enqueued — is the stalled state, and it
+ * is the ONLY case that must stop claiming forward motion.
+ *
+ * NOT A HEALTH CHECK, and deliberately not reported as one. `false` here means
+ * "we will not assert this is moving", never "the pipeline is broken" — the
+ * page must say LESS, not explain a stall to an anonymous outsider. Why those
+ * four were never enqueued is a separate defect in the enqueue path and is
+ * expressly NOT this file's business.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+export function publishIsInFlight(
+  row: { scheduledAt: Date | null; publishJobId: string | null },
+  now: Date,
+): boolean {
+  if (row.publishJobId != null) return true;
+  return row.scheduledAt != null && row.scheduledAt.getTime() > now.getTime();
+}
+
+/**
  * Collapse the internal `PostStatus` to the coarse status a reviewer sees.
  *
  * This is a PRIVACY boundary, not just UX. The internal enum exposes our
@@ -158,11 +224,19 @@ export function approvalWasGenuine(row: PublicReviewRow): boolean {
  *   bug. Callers that already possess proof of a real decision (the anonymous
  *   approve/deny actions in `actions.ts`, which only run after a row leaves
  *   `PENDING_APPROVAL`) pass `true` directly without needing campaign data.
+ * @param dispatchIsInFlight Whether the post is genuinely moving — see
+ *   `publishIsInFlight`. Defaults to `true` (claim forward motion) because the
+ *   only callers that omit it are the anonymous approve/deny actions in
+ *   `actions.ts`, which run the instant they enqueue a publish job and so are
+ *   in flight BY CONSTRUCTION. It is also unreachable for them: they pass
+ *   `approvalWasRequired: true`, which takes the `APPROVED` branch before this
+ *   is consulted. The public GET always computes it explicitly.
  */
 export function toPublicStatus(
   status: string,
   rejectionReason: string | null,
   approvalWasRequired: boolean,
+  dispatchIsInFlight: boolean = true,
 ): PublicReviewStatus {
   switch (status) {
     case "PENDING_APPROVAL":
@@ -173,7 +247,15 @@ export function toPublicStatus(
     // claim a sign-off nobody gave (see `approvalWasGenuine`).
     case "SCHEDULED":
     case "PUBLISHING":
-      return approvalWasRequired ? "APPROVED" : "SCHEDULED_NO_APPROVAL_NEEDED";
+      // A GENUINE approval is not downgraded by a stalled queue: approval
+      // provenance answers "who decided", which a dispatch problem cannot
+      // retroactively change. Only the no-decision branch splits.
+      if (approvalWasRequired) return "APPROVED";
+      // Nobody approved it AND we cannot show it is moving. Say the one thing
+      // that IS provable — no review was required — and stop there.
+      return dispatchIsInFlight
+        ? "SCHEDULED_NO_APPROVAL_NEEDED"
+        : "NO_APPROVAL_NEEDED";
     // ALREADY LIVE — and this MUST NOT read as "APPROVED".
     //
     // Before auto-minting, only a deliberately shared post had a link, so
@@ -266,11 +348,16 @@ export function availableActionsFor(
  *  - `expiresAt`       The link's own expiry, so the page can warn before it
  *                      dies. Reveals nothing about the post.
  */
-export function toPublicReviewView(row: PublicReviewRow): PublicReviewView {
+export function toPublicReviewView(
+  row: PublicReviewRow,
+  /** Injectable clock — `publishIsInFlight` compares against it. */
+  now: Date = new Date(),
+): PublicReviewView {
   const status = toPublicStatus(
     row.status,
     row.rejectionReason,
     approvalWasGenuine(row),
+    publishIsInFlight(row, now),
   );
 
   // Echo feedback ONLY when it arrived through the public link (see above).
