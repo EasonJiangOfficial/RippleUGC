@@ -139,12 +139,28 @@ vi.mock("@/components/brand/BrandVideoMatchingSection", () => {
 const topVideosProps = vi.hoisted(
   () => ({ current: null as Record<string, unknown> | null }),
 );
-vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => {
+// Defect-1 regression guard: this used to stub BrandTopVideos out entirely
+// (a bare `<div>Top videos</div>`), so the page-level suite never actually
+// exercised the card's seed-reconcile effect — exactly the bug in
+// BrandTopVideosSection's `initialVideos` identity check that this page's
+// inline `initialVideos={[]}` (now a stable EMPTY_TOP_VIDEOS reference, see
+// the component) used to trip. Delegate to the REAL component (still
+// capturing props for the other prop-plumbing assertions below) so a
+// regression there fails here too, not just in the component's own suite.
+vi.mock("@/app/brand/dashboard/BrandTopVideosSection", async () => {
   const React = require("react");
+  const actual = await vi.importActual<
+    typeof import("@/app/brand/dashboard/BrandTopVideosSection")
+  >("@/app/brand/dashboard/BrandTopVideosSection");
   return {
+    ...actual,
     BrandTopVideos: (props: Record<string, unknown>) => {
       topVideosProps.current = props;
-      return React.createElement("div", { "data-testid": "top-videos" }, "Top videos");
+      return React.createElement(
+        "div",
+        { "data-testid": "top-videos" },
+        React.createElement(actual.BrandTopVideos, props as never),
+      );
     },
   };
 });
@@ -452,5 +468,136 @@ describe("BrandCreatorDetailPage — library changes invalidate the WHOLE page",
     await waitFor(() => {
       expect(state.cadenceMounts.count).toBe(2);
     });
+  });
+});
+
+describe("BrandCreatorDetailPage — Top Videos survives a silent match-version reload (defect 1 regression)", () => {
+  it("does NOT blank the loaded Top Videos grid when a library change silently refetches the page", async () => {
+    // Traced failure this pins: Mark Irrelevant (or match/unmatch/pay
+    // override) bumps matchVersion → loadDetail({silent:true}) resolves and
+    // calls setData → the page re-renders → BrandTopVideos re-renders with
+    // the SAME `EMPTY_TOP_VIDEOS` seed reference (fixed) — before the fix
+    // this was a fresh `[]` LITERAL every render, which the seed-reconcile
+    // effect misread as a genuine new parent payload, bumped the card's
+    // requestIdRef (to discard any in-flight load from the "old" seed) and
+    // reset sort/campaign/range to their already-current defaults (a no-op
+    // that leaves nothing to trigger a fresh fetch).
+    //
+    // matchVersion is baked into this card's `key`, so the bump ALSO
+    // remounts it once (its own legitimate re-fetch) BEFORE the page's own
+    // silent hero refetch (loadDetail({silent:true})) resolves and
+    // re-renders that SAME (post-remount) instance with a fresh
+    // `initialVideos` reference — that second, same-instance re-render is
+    // what the bug misreads as a new payload. Both the hero refetch AND the
+    // remounted card's own top-videos fetch are driven by the same mocked
+    // `fetch`, so leaving them to resolve on their natural promise-microtask
+    // order made this test flake (it depends on which one happens to settle
+    // first, and a mocked `Response`/`json()` chain has enough microtask
+    // hops that either order is plausible on a given run). Both are
+    // therefore held open behind manually-resolved gates below and released
+    // in an EXPLICIT order — hero refetch first, remounted card's own fetch
+    // second — which is deterministic BY CONSTRUCTION and pins the exact
+    // "cancels any in-flight load" mechanism the reconcile effect's own
+    // comment describes: pre-fix, releasing the hero gate first bumps
+    // requestIdRef, so when the remounted card's own (later-released) fetch
+    // resolves, its captured reqId no longer matches and the result is
+    // silently discarded — the grid never recovers. Post-fix, the identity
+    // check never fires (same `EMPTY_TOP_VIDEOS` reference both times), so
+    // requestIdRef is never touched and the remounted card's own fetch
+    // resolves normally regardless of release order.
+    let resolveHeroRefetch: ((res: Response) => void) | null = null;
+    const heroRefetchGate = new Promise<Response>((resolve) => {
+      resolveHeroRefetch = resolve;
+    });
+    let resolveRemountedTopVideos: ((res: Response) => void) | null = null;
+    const remountedTopVideosGate = new Promise<Response>((resolve) => {
+      resolveRemountedTopVideos = resolve;
+    });
+    let detailCalls = 0;
+    let topVideosCalls = 0;
+    const ok = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), { status });
+    const defect1VideoPayload = {
+      videos: [
+        {
+          postId: "post-1",
+          platformPostId: "ig-1",
+          platform: "INSTAGRAM",
+          thumbnailUrl: null,
+          permalinkUrl: null,
+          caption: "DEFECT1 REGRESSION VIDEO",
+          views: 500,
+          likes: 3,
+          comments: 0,
+          creatorId: CREATOR_ID,
+          creatorName: "Casey Creator",
+          username: "casey",
+          creatorEmail: "casey@example.com",
+          postedAt: "2026-07-01T00:00:00.000Z",
+        },
+      ],
+      nextOffset: null,
+      total: 1,
+      range: "all",
+    };
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url === DETAIL_URL) {
+          detailCalls += 1;
+          if (detailCalls === 1) return ok(detailPayload(12000));
+          // The silent matchVersion-driven hero refetch — held open until
+          // the test explicitly releases it.
+          return heroRefetchGate;
+        }
+        if (method === "GET" && url === `${DETAIL_URL}/payout-info`) {
+          return ok({ method: null });
+        }
+        if (method === "GET" && url.startsWith(LATEST_POSTS_URL)) {
+          return ok({ posts: [], nextOffset: null, total: 0 });
+        }
+        if (method === "GET" && url.startsWith(TOP_VIDEOS_URL)) {
+          topVideosCalls += 1;
+          if (topVideosCalls === 1) return ok(defect1VideoPayload);
+          // The remounted (post matchVersion-bump) instance's own mount
+          // fetch — held open until the test explicitly releases it.
+          return remountedTopVideosGate;
+        }
+        return ok({ error: "unexpected" }, 500);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage();
+
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    // The card's own mount fetch (empty seed → always fetches) lands.
+    expect(await screen.findByText(/DEFECT1 REGRESSION VIDEO/)).toBeInTheDocument();
+
+    // Same trigger as the sibling "invalidate the WHOLE page" test: a
+    // library change bumps matchVersion. This synchronously remounts
+    // BrandTopVideos (new key) and fires its mount effect — which calls
+    // fetchTopVideos again (topVideosCalls → 2, now gated/pending).
+    fireEvent.click(screen.getByText("stub-matching-changed"));
+    await waitFor(() => {
+      expect(topVideosCalls).toBe(2);
+    });
+
+    // Release the hero refetch FIRST. This re-renders the (already
+    // remounted, still-loading) BrandTopVideos instance with a fresh
+    // `initialVideos` reference — the exact same-instance re-render the
+    // seed-reconcile identity check must not misread as a new payload.
+    resolveHeroRefetch!(ok(detailPayload(7000)));
+    expect(await screen.findByText("7.0K")).toBeInTheDocument();
+    expect(screen.queryByText("12.0K")).not.toBeInTheDocument();
+
+    // NOW release the remounted instance's own pending fetch. Pre-fix, the
+    // reconcile effect (triggered by the hero refetch above) already bumped
+    // requestIdRef, so this result is discarded as stale and the grid never
+    // recovers — the assertion below is the one that catches it.
+    resolveRemountedTopVideos!(ok(defect1VideoPayload));
+    expect(await screen.findByText(/DEFECT1 REGRESSION VIDEO/)).toBeInTheDocument();
+    expect(screen.queryByText("No videos in this range")).not.toBeInTheDocument();
   });
 });
