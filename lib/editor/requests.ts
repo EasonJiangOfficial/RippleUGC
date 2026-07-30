@@ -194,7 +194,7 @@ export function isOwnedEditRequestAssetPath(
 ): boolean {
   if (!storagePath || storagePath.startsWith("/")) return false;
   if (storagePath.includes("..") || storagePath.includes("\\")) return false;
-  if (storagePath.includes(" ")) return false;
+  if (storagePath.includes("\u0000")) return false;
   const prefix = editRequestAssetPrefix(creatorUserId);
   if (!storagePath.startsWith(prefix)) return false;
   // Must name something INSIDE the prefix, not the prefix itself.
