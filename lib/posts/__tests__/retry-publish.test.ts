@@ -566,10 +566,6 @@ describe("retryPublishTarget — transient (5xx/network) auto-retry", () => {
 describe("retryPublishTarget — needsReauthAt stamp on hard-credential failure", () => {
   const HARD_FAMILIES: Array<[string, string]> = [
     [
-      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
-      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
-    ],
-    [
       "TikTok dead refresh token (verbatim production string)",
       "Refresh token is invalid or expired.",
     ],
@@ -592,6 +588,21 @@ describe("retryPublishTarget — needsReauthAt stamp on hard-credential failure"
       expect(store.account.needsReauthAt).toBeInstanceOf(Date);
     },
   );
+
+  it("does NOT stamp needsReauthAt when the retry itself fails with the transient never-granted-Page-permission shape (reclassified 2026-07-29 — no longer a hard credential failure)", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockRejectedValue(
+      new Error(
+        "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      ),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 500 });
+    expect(store.target.status).toBe("FAILED");
+    expect(store.account.needsReauthAt).toBeNull();
+  });
 
   it("does NOT stamp needsReauthAt for the TikTok active-creator cap — still auto-retries via the cap branch", async () => {
     store.target = makeTarget({ providerPostId: null });
@@ -691,5 +702,62 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
 
     expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
     expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT refuse a stale latch whose most-recent error is the transient never-granted-Page-permission shape — it actually retries against the provider (2026-07-29 fix)", async () => {
+    // A FAILED Facebook PostTarget whose account was latched by a PRIOR hard
+    // failure classification that no longer applies (this message is now
+    // advisory, not hard — see session-invalidated.ts). The flag being SET is
+    // not proof this retry would fail identically: production shows this
+    // exact shape self-heals on ~58% of retries. The precheck must fall
+    // through to a REAL publish attempt instead of returning a canned 400.
+    store.account = {
+      id: "acc_fb_1",
+      platform: "FACEBOOK",
+      username: "tradingwifniki",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      {
+        message:
+          "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+      },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "fb_new",
+      providerPostId: "sp_pfm_new",
+    });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // Actually retried — NOT the 400 stale-latch refusal.
+    expect(r).toEqual({ ok: true, platformPostId: "fb_new" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    // A successful retry clears the stale flag (existing clearNeedsReauth
+    // wiring — unchanged by this fix), so the account is healthy again.
+    expect(store.account.needsReauthAt).toBeNull();
+  });
+
+  it("still refuses fast (400) when the most-recent error is a DIFFERENT, genuinely hard credential failure — the guard is narrowed, not removed", async () => {
+    store.account = {
+      id: "acc_fb_2",
+      platform: "FACEBOOK",
+      username: "someoneelse",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      needsReauthAt: new Date("2026-07-27T02:02:22.000Z"),
+    };
+    store.priorErrorLogs = [
+      { message: "Error validating access token: The session has been invalidated" },
+    ];
+    store.target = makeTarget({ providerPostId: null });
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 400 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 });

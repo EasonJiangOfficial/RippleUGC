@@ -17,9 +17,12 @@ const mocks = vi.hoisted(() => ({
   findOwnedLesson: vi.fn(),
   recomputeStepsForAllMembers: vi.fn(),
   deleteStorageObject: vi.fn(),
+  findOwnedOrgResourceIds: vi.fn(),
   prisma: {
     lesson: { update: vi.fn(), delete: vi.fn() },
     roadmapStepLesson: { findMany: vi.fn() },
+    lessonOrgResource: { findMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
+    $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
   },
 }));
 
@@ -29,6 +32,13 @@ vi.mock("@/lib/storage", () => ({ deleteStorageObject: mocks.deleteStorageObject
 vi.mock("@/lib/community/roadmap", () => ({
   recomputeStepsForAllMembers: mocks.recomputeStepsForAllMembers,
 }));
+// Only `findOwnedOrgResourceIds` (the ownership/IDOR check) is stubbed — the
+// zod schema, the join-projection helper and the include fragment all run for
+// real, same convention as the sibling roadmap-step route tests.
+vi.mock("@/lib/org/resources", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/org/resources")>();
+  return { ...actual, findOwnedOrgResourceIds: mocks.findOwnedOrgResourceIds };
+});
 // `lessonHasContent` runs FOR REAL — it is the predicate under test.
 vi.mock("@/lib/community/courses", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/community/courses")>();
@@ -53,21 +63,43 @@ function deleteReq() {
 }
 const ctx = () => ({ params: Promise.resolve({ id: LESSON_ID }) });
 
-/** The lesson as currently stored. */
+/** The lesson as currently stored. `_count.orgResources` defaults to 0 (no
+ *  attachments) — matching what `findOwnedLesson`'s real query now selects. */
 function stored(over: Record<string, unknown> = {}) {
-  return { id: LESSON_ID, videoPath: null, pdfPath: null, textContent: null, ...over };
+  return {
+    id: LESSON_ID,
+    videoPath: null,
+    pdfPath: null,
+    textContent: null,
+    _count: { orgResources: 0 },
+    ...over,
+  };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireOrgLeader.mockResolvedValue({ orgId: "org-1", error: null });
-  mocks.prisma.lesson.update.mockImplementation(({ data }: { data: unknown }) =>
-    Promise.resolve({ id: LESSON_ID, ...(data as object) }),
-  );
+  // Tagged so tests can prove the lesson update and the org-resource join
+  // reconcile land inside the SAME `$transaction` array (defect 2) rather than
+  // as two separately-awaited writes.
+  mocks.prisma.lesson.update.mockImplementation(({ data }: { data: unknown }) => {
+    const p = Promise.resolve({ id: LESSON_ID, ...(data as object) }) as Promise<unknown> & {
+      __isLessonUpdate?: boolean;
+    };
+    p.__isLessonUpdate = true;
+    return p;
+  });
   mocks.prisma.lesson.delete.mockResolvedValue({});
   mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([]);
+  mocks.prisma.lessonOrgResource.findMany.mockResolvedValue([]);
+  mocks.prisma.lessonOrgResource.deleteMany.mockResolvedValue({ count: 0 });
+  mocks.prisma.lessonOrgResource.upsert.mockImplementation(
+    ({ create }: { create: unknown }) => Promise.resolve(create),
+  );
+  mocks.prisma.$transaction.mockImplementation((ops: unknown[]) => Promise.all(ops));
   mocks.deleteStorageObject.mockResolvedValue(undefined);
   mocks.recomputeStepsForAllMembers.mockResolvedValue(0);
+  mocks.findOwnedOrgResourceIds.mockResolvedValue([]);
 });
 
 describe("PATCH lesson — multi-format writes (formats are independent, not a switch)", () => {
@@ -176,6 +208,201 @@ describe("PATCH lesson — D8 no-regression: content may never be reduced to not
     mocks.findOwnedLesson.mockResolvedValue(stored());
 
     expect((await PATCH(patchReq({ description: "coming soon" }), ctx())).status).toBe(200);
+  });
+
+  // DEFECT 3 interaction: an attached Org Resources item now counts as
+  // content, so the D8 gate must track it exactly like video/pdf/text.
+  it("400s clearing the ONLY attached resource on a lesson with no video/pdf/text, and writes nothing", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ _count: { orgResources: 1 } }));
+
+    const res = await PATCH(patchReq({ orgResourceIds: [] }), ctx());
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("lesson_would_be_empty");
+    expect(mocks.prisma.lesson.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS clearing the attached resource when a video remains", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(
+      stored({ videoPath: "v.mp4", _count: { orgResources: 1 } }),
+    );
+
+    const res = await PATCH(patchReq({ orgResourceIds: [] }), ctx());
+
+    expect(res.status).toBe(200);
+  });
+
+  it("ALLOWS attaching a resource to an otherwise-empty lesson (adding content is never blocked)", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored());
+    mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA"]);
+
+    const res = await PATCH(patchReq({ orgResourceIds: ["resA"] }), ctx());
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("PATCH lesson — orgResourceIds ownership guard runs BEFORE any destructive side effect (defect 1)", () => {
+  it("404s a cross-tenant/stale orgResourceIds id and deletes NOTHING, updates NOTHING — replacing a video", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "lessons/lesson-1/old-video.mp4" }));
+    mocks.findOwnedOrgResourceIds.mockResolvedValue([]); // "resB" belongs to another org
+
+    const res = await PATCH(
+      patchReq({ videoPath: "lessons/lesson-1/new-video.mp4", orgResourceIds: ["resB"] }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe(
+      "Every attached resource must belong to this organization.",
+    );
+    expect(mocks.findOwnedOrgResourceIds).toHaveBeenCalledWith("org-1", ["resB"]);
+    expect(mocks.deleteStorageObject).not.toHaveBeenCalled();
+    expect(mocks.prisma.lesson.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("same guard, same result when the replaced asset is a PDF instead of a video", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ pdfPath: "lessons/lesson-1/old.pdf" }));
+    mocks.findOwnedOrgResourceIds.mockResolvedValue([]);
+
+    const res = await PATCH(
+      patchReq({ pdfPath: "lessons/lesson-1/new.pdf", orgResourceIds: ["resB"] }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(404);
+    expect(mocks.deleteStorageObject).not.toHaveBeenCalled();
+    expect(mocks.prisma.lesson.update).not.toHaveBeenCalled();
+  });
+
+  it("404s and destroys NOTHING even when BOTH video and pdf would have been replaced in one request", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(
+      stored({
+        videoPath: "lessons/lesson-1/old-video.mp4",
+        pdfPath: "lessons/lesson-1/old.pdf",
+      }),
+    );
+    mocks.findOwnedOrgResourceIds.mockResolvedValue([]);
+
+    const res = await PATCH(
+      patchReq({
+        videoPath: "lessons/lesson-1/new-video.mp4",
+        pdfPath: "lessons/lesson-1/new.pdf",
+        orgResourceIds: ["resB"],
+      }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(404);
+    expect(mocks.deleteStorageObject).not.toHaveBeenCalled();
+    expect(mocks.prisma.lesson.update).not.toHaveBeenCalled();
+  });
+
+  it("a STALE resource id (deleted from the library between picker load and save) is rejected identically", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "lessons/lesson-1/old-video.mp4" }));
+    // Only "res-still-here" comes back owned — "res-deleted" is gone.
+    mocks.findOwnedOrgResourceIds.mockResolvedValue(["res-still-here"]);
+
+    const res = await PATCH(
+      patchReq({
+        videoPath: "new.mp4",
+        orgResourceIds: ["res-still-here", "res-deleted"],
+      }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(404);
+    expect(mocks.deleteStorageObject).not.toHaveBeenCalled();
+  });
+
+  it("ALLOWS the replace when every orgResourceIds entry IS owned, and deletes the old asset", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "lessons/lesson-1/old-video.mp4" }));
+    mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA"]);
+
+    const res = await PATCH(
+      patchReq({ videoPath: "lessons/lesson-1/new-video.mp4", orgResourceIds: ["resA"] }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.deleteStorageObject).toHaveBeenCalledWith("lessons/lesson-1/old-video.mp4");
+    expect(mocks.prisma.lesson.update).toHaveBeenCalled();
+  });
+});
+
+describe("PATCH lesson — the scalar update and the org-resource reconcile are ONE atomic transaction (defect 2)", () => {
+  it("folds the scalar update and the join reconcile into a SINGLE $transaction call", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA", "resB"]);
+    // First call: the PRE-transaction read of existing links, used only to
+    // compute what to remove ("resC" is being unlinked by this PATCH). Second
+    // call: the POST-commit fresh read (full join shape) used to build the
+    // response body.
+    mocks.prisma.lessonOrgResource.findMany
+      .mockResolvedValueOnce([{ resourceId: "resC" }])
+      .mockResolvedValueOnce([
+        { sortOrder: 0, resource: { id: "resA", kind: "PDF", title: "A", url: null, storagePath: null, mimeType: null, filename: null } },
+        { sortOrder: 1, resource: { id: "resB", kind: "PDF", title: "B", url: null, storagePath: null, mimeType: null, filename: null } },
+      ]);
+
+    const res = await PATCH(
+      patchReq({ title: "Renamed", orgResourceIds: ["resA", "resB"] }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+    const ops = mocks.prisma.$transaction.mock.calls[0][0] as { __isLessonUpdate?: boolean }[];
+    // lesson update + 1 deleteMany (removing resC) + 2 upserts (resA, resB)
+    expect(ops.length).toBe(4);
+    expect(ops.some((op) => op.__isLessonUpdate)).toBe(true);
+    expect(mocks.prisma.lessonOrgResource.deleteMany).toHaveBeenCalledWith({
+      where: { lessonId: LESSON_ID, resourceId: { in: ["resC"] } },
+    });
+    expect(mocks.prisma.lessonOrgResource.upsert).toHaveBeenCalledWith({
+      where: { lessonId_resourceId: { lessonId: LESSON_ID, resourceId: "resA" } },
+      update: { sortOrder: 0 },
+      create: { lessonId: LESSON_ID, resourceId: "resA", sortOrder: 0 },
+    });
+  });
+
+  it("does not touch the join tables at all when this PATCH never sent orgResourceIds", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+
+    const res = await PATCH(patchReq({ title: "Just a rename" }), ctx());
+
+    expect(res.status).toBe(200);
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+    const ops = mocks.prisma.$transaction.mock.calls[0][0] as unknown[];
+    expect(ops.length).toBe(1); // the lesson update alone
+    expect(mocks.prisma.lessonOrgResource.findMany).not.toHaveBeenCalled();
+  });
+
+  it("the scalar update is NEVER awaited standalone — a rejected transaction leaves nothing separately committed", async () => {
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA"]);
+    mocks.prisma.$transaction.mockRejectedValueOnce(
+      new Error("db connection lost mid-transaction"),
+    );
+
+    const res = await PATCH(
+      patchReq({ title: "committed", orgResourceIds: ["resA"] }),
+      ctx(),
+    );
+
+    expect(res.status).toBe(500);
+    // The reproduced bug: `prisma.lesson.update` resolved on its own, as a
+    // bare top-level await, BEFORE a completely separate `$transaction` call
+    // (buried inside `replaceLessonOrgResources`) rejected — so the rename
+    // landed even though the overall PATCH reported failure. The fix composes
+    // both writes into the SAME `$transaction` array; proving the lesson
+    // update is an ELEMENT of that one call (not a second, independent write)
+    // is what distinguishes the fixed shape from the old one.
+    expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
+    const ops = mocks.prisma.$transaction.mock.calls[0][0] as { __isLessonUpdate?: boolean }[];
+    expect(ops.some((op) => op.__isLessonUpdate)).toBe(true);
   });
 });
 
