@@ -144,9 +144,36 @@ export async function retryPublishTarget(params: {
     // a generic "reconnect" nudge. No match (or a lookup hiccup) still fails
     // fast — reauthActionMessage falls back to a generic-but-actionable
     // message.
+    // ACCOUNT-SCOPED ATTRIBUTION (2026-07-30 fix): PostLog carries only
+    // `scheduledPostId` — no target or account id at all (see the model in
+    // prisma/schema.prisma) — while `needsReauthAt` is ACCOUNT-scoped. A post
+    // with MULTIPLE targets (e.g. two Facebook Pages, or Facebook + Instagram)
+    // shares ONE log stream: if target A latched a stale transient error and
+    // target B on the SAME post later writes an unrelated newer ERROR, a
+    // naive "most recent ERROR for this post" scan classifies A's retry using
+    // B's message — refusing A's retry (or worse, misclassifying it) even
+    // though B has nothing to do with A's account.
+    //
+    // There is no formal account-level record of WHICH message caused a
+    // needsReauthAt stamp either (lib/posts/needs-reauth.ts stores only the
+    // timestamp) — a durable fix would add that column, but lib/posts/
+    // needs-reauth.ts and prisma/schema.prisma are out of this fix's owned
+    // paths. The next-best account-scoped signal available WITHOUT a schema
+    // change: every writer of this failure class (worker/index.ts's
+    // per-target publish loop, lib/posting/batch-publish.ts, and this
+    // module's own retry failures below) embeds the SAME
+    // `${platform} @${username}` label verbatim in the ERROR message — a
+    // deterministic write-side convention, not a guess about wording. Filter
+    // at the query level on THIS account's own label so a sibling target's
+    // failure on the same post can never be picked up here.
+    const accountLabel = `${account.platform} @${account.username}`;
     const recentErrors = await prisma.postLog
       .findMany({
-        where: { scheduledPostId: postId, level: "ERROR" },
+        where: {
+          scheduledPostId: postId,
+          level: "ERROR",
+          message: { contains: accountLabel },
+        },
         orderBy: { createdAt: "desc" },
         take: 10,
         select: { message: true },

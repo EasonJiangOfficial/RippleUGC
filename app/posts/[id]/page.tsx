@@ -15,6 +15,7 @@ import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { BrandFeedbackCard } from "@/components/posts/BrandFeedbackCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
+import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
@@ -1260,7 +1261,15 @@ export default function PostDetailPage() {
         </Card>
       )}
 
-      <AccountReconnectBanner logs={post.logs} />
+      {/* Reflect CURRENT state, not log history: once the post is fully
+          PUBLISHED (or dead — CANCELLED/REJECTED), a historical ERROR log
+          from a since-resolved transient failure must stop latching this
+          notice. See lib/posts/session-invalidated.ts's
+          isReconnectNoticeMootForPostStatus comment for the production
+          scenario this guards. */}
+      {!isReconnectNoticeMootForPostStatus(post.status) && (
+        <AccountReconnectBanner logs={post.logs} />
+      )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
       <Card className="p-5">

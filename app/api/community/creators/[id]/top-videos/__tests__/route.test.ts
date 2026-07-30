@@ -1,0 +1,150 @@
+/**
+ * Tests for GET /api/community/creators/[id]/top-videos — the per-member
+ * "Top videos" card on the community leader's creator-detail page.
+ *
+ * Covers:
+ *  - 401/403 propagates from requireCommunityLeader without any roster/
+ *    aggregate call.
+ *  - 403 (IDOR guard) when the requested creator is not a CURRENT member of
+ *    THIS leader's community — no aggregate call, no existence leak.
+ *  - the aggregate is scoped to exactly ONE member with the SHARED community
+ *    display lens (orgVisibleAccountWhere), which — unlike a bare
+ *    `campaignId: { not: null }` predicate — must NOT exclude the member's
+ *    unattached accounts. Its twin, latest-posts, uses the same lens; a
+ *    member whose only account has no campaign must still see their videos.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockRequireCommunityLeader = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/auth", () => ({
+  requireCommunityLeader: () => mockRequireCommunityLeader(),
+}));
+
+const mockGetCommunityMemberIds = vi.hoisted(() => vi.fn());
+vi.mock("@/app/api/community/dashboard/aggregate", () => ({
+  getCommunityMemberIds: (id: string) => mockGetCommunityMemberIds(id),
+}));
+
+const mockAggregateTopVideos = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/dashboard/content", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/community/dashboard/content")
+  >("@/lib/community/dashboard/content");
+  return {
+    ...actual,
+    aggregateTopVideos: mockAggregateTopVideos,
+  };
+});
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findUnique: vi.fn().mockResolvedValue({
+        name: "Creator One",
+        email: "creator@example.com",
+      }),
+    },
+  },
+}));
+
+import { GET } from "@/app/api/community/creators/[id]/top-videos/route";
+
+const COMMUNITY_ID = "community-1";
+const CREATOR_ID = "member-1";
+
+function params(id = CREATOR_ID) {
+  return { params: Promise.resolve({ id }) };
+}
+function req(query = "") {
+  return new NextRequest(
+    `http://localhost/api/community/creators/${CREATOR_ID}/top-videos${query}`,
+  );
+}
+
+const leaderOk = {
+  userId: COMMUNITY_ID,
+  communityId: COMMUNITY_ID,
+  communityName: "Creator Catalyst",
+  teamRole: "OWNER" as const,
+  opportunitiesEnabled: false,
+  error: null,
+};
+
+const emptyPage = { videos: [], nextOffset: null, total: 0, range: "all" };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockRequireCommunityLeader.mockResolvedValue(leaderOk);
+  mockGetCommunityMemberIds.mockResolvedValue([CREATOR_ID]);
+  mockAggregateTopVideos.mockResolvedValue(emptyPage);
+});
+
+describe("GET /api/community/creators/[id]/top-videos · auth", () => {
+  it("propagates the guard's error and never touches the roster/aggregate", async () => {
+    const forbidden = new Response(JSON.stringify({ error: "x" }), {
+      status: 403,
+    });
+    mockRequireCommunityLeader.mockResolvedValue({
+      userId: null,
+      communityId: null,
+      communityName: null,
+      teamRole: null,
+      opportunitiesEnabled: false,
+      error: forbidden,
+    });
+    const res = await GET(req(), params());
+    expect(res).toBe(forbidden);
+    expect(mockGetCommunityMemberIds).not.toHaveBeenCalled();
+    expect(mockAggregateTopVideos).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/community/creators/[id]/top-videos · tenancy (403, IDOR)", () => {
+  it("403s when the creator is not a member of the leader's community", async () => {
+    mockGetCommunityMemberIds.mockResolvedValue(["someone-else"]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+    expect(res.status).toBe(403);
+    expect(body.error).toMatch(/not a member/i);
+    expect(mockAggregateTopVideos).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/community/creators/[id]/top-videos · scope", () => {
+  it("passes the shared community display lens — NOT a bare campaignId-not-null filter", async () => {
+    await GET(req(), params());
+    expect(mockAggregateTopVideos).toHaveBeenCalledTimes(1);
+    const call = mockAggregateTopVideos.mock.calls[0];
+    // 5th positional arg is accountWhere.
+    const accountWhere = call[4];
+    expect(accountWhere).toEqual({
+      userId: CREATOR_ID,
+      disconnectedAt: null,
+    });
+    // Regression guard for the #1155-class bug: a member with ONE unattached
+    // (campaignId: null) account must still get their videos. The old
+    // `{ campaignId: { not: null } }` predicate would fail this because
+    // Prisma's `not: null` on a nullable column excludes NULL rows too.
+    expect(accountWhere).not.toEqual(
+      expect.objectContaining({ campaignId: { not: null } }),
+    );
+  });
+
+  it("scopes the aggregate to exactly ONE member, never the whole roster", async () => {
+    await GET(req(), params());
+    const [memberIds] = mockAggregateTopVideos.mock.calls[0];
+    expect(memberIds).toEqual([CREATOR_ID]);
+  });
+
+  it("applies an optional campaignId filter ANDed onto the community lens", async () => {
+    await GET(req("?campaignId=camp-1"), params());
+    const accountWhere = mockAggregateTopVideos.mock.calls[0][4];
+    expect(accountWhere).toEqual({
+      AND: [
+        { userId: CREATOR_ID, disconnectedAt: null },
+        { campaignId: "camp-1" },
+      ],
+    });
+  });
+});
