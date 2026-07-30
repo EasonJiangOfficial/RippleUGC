@@ -411,6 +411,89 @@ describe("MemberCourseView — ?lesson= deep-link (the roadmap tab depends on th
   });
 });
 
+/**
+ * Regression coverage for the agent-worktree fixes to the "Library resources"
+ * (attached OrgResource) block — a review found that making this block stop
+ * rendering entirely (or reverting to a bare LinkIcon-only link) leaves the
+ * rest of the suite green, so these assertions pin the heading, the per-kind
+ * label, the truncation fix (fix 1), and the unavailable signal (fix 4).
+ */
+describe("MemberCourseView — Library resources attachments (#1166 follow-up)", () => {
+  const LONG_TITLE =
+    "Q3 brand partnership onboarding checklist and creator style guide addendum " +
+    "covering caption tone, hashtag policy, disclosure requirements, aspect " +
+    "ratios, and the approved colour tokens for every placement we run";
+
+  it("renders the heading + per-kind label for every attachment, truncates a long title instead of overflowing, and flags a signing failure as Unavailable", async () => {
+    const l = lesson({
+      hasText: true,
+      textContent: "body",
+      canFinish: true,
+      orgResources: [
+        {
+          id: "r-pdf",
+          kind: "PDF",
+          title: "Brand guidelines v4.pdf",
+          url: null,
+          downloadUrl: "https://example.invalid/signed/r-pdf",
+        },
+        {
+          id: "r-long",
+          kind: "PDF",
+          title: `${LONG_TITLE}.pdf`,
+          url: null,
+          downloadUrl: "https://example.invalid/signed/r-long",
+        },
+        {
+          id: "r-unsigned",
+          kind: "VIDEO",
+          title: "Archived cut (link expired).mov",
+          url: null,
+          downloadUrl: null,
+        },
+      ],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/community/member/course")) {
+          return { ok: true, json: async () => ({ courses: courseTree([l]) }) } as Response;
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    render(<MemberCourseView communityId="community-1" />);
+
+    expect(await screen.findByText("Library resources")).toBeTruthy();
+
+    // Fix 3 — a distinct kind label per row (not just a generic link icon).
+    // Only the two OPENABLE rows carry a kind chip ("PDF" × 2 here) — the
+    // signing-failure row's trailing chip is "Unavailable" instead (asserted
+    // below), not a redundant kind label; the icon still conveys its kind.
+    const kindLabels = screen.getAllByText(/^(IMAGE|PDF|VIDEO|LINK)$/);
+    expect(kindLabels.length).toBe(2);
+
+    // Fix 1 — the anchor is a `flex` box constrained to the card
+    // (`min-w-0 max-w-full`), never an unconstrained `inline-flex`, and the
+    // title span truncates rather than silently clipping past the viewport.
+    const link = screen.getByText("Brand guidelines v4.pdf").closest("a");
+    expect(link).toBeTruthy();
+    expect(link?.className).not.toContain("inline-flex");
+    expect(link?.className).toContain("min-w-0");
+    expect(link?.className).toContain("max-w-full");
+    const longTitleSpan = screen.getByText(`${LONG_TITLE}.pdf`);
+    expect(longTitleSpan.className).toContain("truncate");
+
+    // Fix 4 — a signing failure (`downloadUrl: null`) must surface an
+    // explicit "Unavailable" signal, not silently degrade to plain,
+    // unclickable grey text with no explanation.
+    expect(screen.getByText("Unavailable")).toBeTruthy();
+    expect(screen.getByText("Archived cut (link expired).mov").closest("a")).toBeNull();
+  });
+});
+
 describe("LessonFinishButton — always rendered, disabled-with-tooltip (owner 2026-07-26)", () => {
   afterEach(() => {
     cleanup();

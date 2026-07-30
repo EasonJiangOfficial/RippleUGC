@@ -56,6 +56,13 @@ interface StepOverrides {
   lessonsTotal?: number;
   lessonsFinished?: number;
   fields?: unknown[];
+  orgResources?: Array<{
+    id: string;
+    kind: "IMAGE" | "PDF" | "VIDEO" | "LINK";
+    title: string;
+    url: string | null;
+    downloadUrl: string | null;
+  }>;
 }
 
 function lessonStep(overrides: StepOverrides = {}) {
@@ -87,6 +94,7 @@ function lessonStep(overrides: StepOverrides = {}) {
     lessonsFinished: overrides.lessonsFinished ?? lessons.filter((l) => l.finished).length,
     module: null,
     fields: (overrides.fields ?? []) as never[],
+    orgResources: overrides.orgResources ?? [],
   };
 }
 
@@ -420,5 +428,78 @@ describe("MemberRoadmapView · TODO/MODULE steps with linked lessons (#79)", () 
 
     const submitButton = screen.getByText("Finish linked lessons first");
     expect(submitButton).toBeDisabled();
+  });
+});
+
+/**
+ * Regression coverage for the agent-worktree fixes to the roadmap step's
+ * attached "Library resources" — before this round they were unlabelled,
+ * indistinguishable-from-body-copy links (a requirements gap, not polish: it
+ * wasn't clear they were openable at all). A review found that making this
+ * block stop rendering entirely leaves the rest of the suite green, so these
+ * assertions pin the heading, per-kind label, and the unavailable signal, and
+ * bring the roadmap to parity with the course view's treatment.
+ */
+describe("MemberRoadmapView · attached Library resources (#1166 follow-up)", () => {
+  it("renders the Library resources heading + a per-kind label for every attachment, and flags a signing failure as Unavailable", async () => {
+    stubFetchWithSteps([
+      lessonStep({
+        kind: "TODO",
+        orgResources: [
+          {
+            id: "r-pdf",
+            kind: "PDF",
+            title: "Brand guidelines v4.pdf",
+            url: null,
+            downloadUrl: "https://example.invalid/signed/r-pdf",
+          },
+          {
+            id: "r-link",
+            kind: "LINK",
+            title: "Style guide (Notion)",
+            url: "https://www.notion.so/rippleugc/style-guide",
+            downloadUrl: null,
+          },
+          {
+            id: "r-unsigned",
+            kind: "VIDEO",
+            title: "Archived cut (link expired).mov",
+            url: null,
+            downloadUrl: null,
+          },
+        ],
+      }),
+    ]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    // Parity with the course view: a heading, not three bare links wedged
+    // between the description and the due date.
+    expect(screen.getByText("Library resources")).toBeTruthy();
+
+    // A distinct kind label per row (fix 3 — no more generic bare links).
+    // Only the two OPENABLE rows carry a kind chip ("PDF", "LINK") — the
+    // signing-failure row's trailing chip is "Unavailable" instead (asserted
+    // below), not a redundant kind label; the icon still conveys its kind.
+    const kindLabels = screen.getAllByText(/^(IMAGE|PDF|VIDEO|LINK)$/);
+    expect(kindLabels.length).toBe(2);
+
+    // Fix 4 — a signing failure (`downloadUrl: null`, non-LINK kind) must
+    // surface an explicit "Unavailable" signal, not degrade to a plain
+    // caption-looking span with no explanation.
+    expect(screen.getByText("Unavailable")).toBeTruthy();
+    expect(screen.getByText("Archived cut (link expired).mov").closest("a")).toBeNull();
+
+    // A LINK-kind resource still uses its own `url`, not `downloadUrl`.
+    const linkAnchor = screen.getByText("Style guide (Notion)").closest("a");
+    expect(linkAnchor).toHaveAttribute("href", "https://www.notion.so/rippleugc/style-guide");
+  });
+
+  it("renders no Library resources section for a step with no attachments", async () => {
+    stubFetchWithSteps([lessonStep({ kind: "TODO", orgResources: [] })]);
+    render(<MemberRoadmapView communityId="c1" />);
+    await waitFor(() => expect(screen.getByText("Watch onboarding")).toBeInTheDocument());
+
+    expect(screen.queryByText("Library resources")).toBeNull();
   });
 });

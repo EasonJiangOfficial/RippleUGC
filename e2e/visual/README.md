@@ -77,6 +77,13 @@ images) for every `(surface, viewport, theme)` combination:
   `review-expired`, plus `review-after-deny` which drives the REAL Deny button),
   the share affordance (`review-link-share`, `-hover`, `-copied`), and
   `alert-groups` (grouped admin alert feed: collapsed, drilled-in, empty).
+  Org Resources (#1165/#1166): `org-resources-library` (populated / empty /
+  error), `org-resource-picker` (empty library, selected/unselected, long
+  title, disabled, all-selected), `member-org-resources` (course lesson +
+  roadmap step attachments — all four kinds, a signing-failure row, and a
+  214-char title), `leader-attach-resources` (the picker inside the real
+  course/roadmap builder rows), and `sidebar-resources-nav` (community/brand
+  nav, visible/hidden).
 - Viewports: 1440×900 (desktop), 390×900 (mobile).
 - Themes: light, dark (seeded via `localStorage.setItem("theme", ...)` through
   `context.addInitScript`, same mechanism `lib/theme-context.tsx` reads).

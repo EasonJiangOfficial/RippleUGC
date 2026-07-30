@@ -116,6 +116,52 @@ export default function HarnessIndex() {
       href: "/review/harness/ask-panel-general-fallback",
       label: "Ask console — general-only suggestion chips (no campaigns/niches)",
     },
+    {
+      href: "/review/harness/org-resources-library?case=populated",
+      label: "Org Resources library — populated (folders + all four kinds)",
+    },
+    {
+      href: "/review/harness/org-resources-library?case=empty",
+      label: "Org Resources library — empty root",
+    },
+    {
+      href: "/review/harness/org-resources-library?case=error",
+      label: "Org Resources library — load error",
+    },
+    {
+      href: "/review/harness/org-resource-picker",
+      label:
+        "OrgResourcePicker — empty library, selected/unselected, long title, disabled, all-selected",
+    },
+    {
+      href: "/review/harness/member-org-resources?surface=course",
+      label:
+        "Member course lesson — attached Library resources (all kinds + signing failure + long title)",
+    },
+    {
+      href: "/review/harness/member-org-resources?surface=roadmap",
+      label: "Member roadmap step — attached Library resources",
+    },
+    {
+      href: "/review/harness/leader-attach-resources?surface=course",
+      label: "Leader course builder — OrgResourcePicker wired into the real lesson row",
+    },
+    {
+      href: "/review/harness/leader-attach-resources?surface=roadmap",
+      label: "Leader roadmap builder — OrgResourcePicker wired into the real step row",
+    },
+    {
+      href: "/review/harness/sidebar-resources-nav?org=community&hidden=0",
+      label: "Sidebar `resources` entry — community nav, visible",
+    },
+    {
+      href: "/review/harness/sidebar-resources-nav?org=brand&hidden=0",
+      label: "Sidebar `resources` entry — brand nav, visible",
+    },
+    {
+      href: "/review/harness/sidebar-resources-nav?org=community&hidden=1",
+      label: "Sidebar `resources` entry — hidden via hiddenNavItems",
+    },
   ];
 
   return (
