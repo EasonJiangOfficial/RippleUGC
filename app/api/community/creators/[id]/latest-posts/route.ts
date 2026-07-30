@@ -10,10 +10,12 @@
  *   - `offset` : 0-based cursor into the newest-first list (default 0)
  *   - `limit`  : page size, clamped to [1, LATEST_POSTS_MAX_LIMIT] (default 10)
  *
- * SCOPE: this ONE member's posts across their live, campaign-attached
- * accounts (no `campaign.brandId` pin — the community lens, exactly like
- * GET /api/community/creators/[id]). Orphan campaignId-null rows are
- * excluded. Money-free by type (LatestPostsPage never carries earnings).
+ * SCOPE: this ONE member's posts across ALL their live connected accounts (no
+ * `campaign.brandId` pin — the community lens, from the SAME shared builder
+ * GET /api/community/creators/[id] uses, so the feed can never disagree with
+ * the stat strip above it). An account with no campaign is NOT an orphan; see
+ * lib/brand/member-visibility.ts. Money-free by type (LatestPostsPage never
+ * carries earnings).
  *
  * TENANCY: requireCommunityLeader (community org owner or team manager) +
  * the creator must be a CURRENT member of THIS leader's community
@@ -33,6 +35,7 @@ import {
   readCampaignIdParam,
   withOptionalCampaignId,
 } from "@/lib/community/dashboard/campaign-filter";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import type { LatestPostsPage } from "@/lib/community/dashboard-types";
 
 type Params = { params: Promise<{ id: string }> };
@@ -65,14 +68,21 @@ export async function GET(req: NextRequest, { params }: Params) {
     ? Math.min(LATEST_POSTS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
     : LATEST_POSTS_DEFAULT_LIMIT;
 
-  // ONE member (never the whole roster) — no scopeBrandId. Extra accountWhere
-  // requires campaign attachment, matching GET /api/community/creators/[id]
-  // (live + campaignId set — orphan PFM rows excluded).
+  // ONE member (never the whole roster) — no scopeBrandId (that pins to
+  // `campaign.brandId`, which the community lens must not do). accountWhere
+  // carries the SHARED community lens instead, mirroring how the brand twin
+  // passes `memberVisibleAccountWhere`.
   const page: LatestPostsPage = await aggregateLatestPosts(
     [creatorId],
     { offset, limit },
     undefined,
-    withOptionalCampaignId({ campaignId: { not: null } }, campaignId),
+    withOptionalCampaignId(
+      orgVisibleAccountWhere(creatorId, {
+        id: communityId!,
+        orgType: "COMMUNITY",
+      }),
+      campaignId,
+    ),
   );
 
   return NextResponse.json(page);

@@ -33,6 +33,7 @@ import {
   type LatestProgressLogEntryPayload,
 } from "@/lib/org/progress-log";
 import { aggregateMembers } from "../dashboard/aggregate";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 
 /** An empty tracker payload for a member with no tracker data set. */
 const EMPTY_TRACKER: TrackerFieldsPayload = {
@@ -207,8 +208,16 @@ export async function GET() {
           brand: { select: { brandName: true, name: true } },
         },
       }),
+      // Handle chips + per-member platform set. The SHARED community lens
+      // (lib/brand/member-visibility.ts), which is also what GET
+      // /api/community/creators/[id] reads — hand-copying the predicate here
+      // is how the roster came to advertise an Instagram chip for a member
+      // whose detail page then rendered no glyph and 0 videos (#1155).
       prisma.connectedAccount.findMany({
-        where: { userId: { in: memberIds }, disconnectedAt: null },
+        where: orgVisibleAccountWhere(memberIds, {
+          id: leader.communityId,
+          orgType: "COMMUNITY",
+        }),
         select: {
           id: true,
           userId: true,

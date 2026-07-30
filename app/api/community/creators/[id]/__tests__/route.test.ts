@@ -283,29 +283,29 @@ describe("GET /api/community/creators/[id] · happy path (money-free)", () => {
     expect(body.earningsPerMonth).toBeUndefined();
   });
 
-  it("scopes the per-member content query by userId with campaign-attached live accounts only", async () => {
+  it("scopes the per-member content query to this member's LIVE accounts, across every campaign AND none", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET(req(), params("creator-a"));
 
-    // Cross-brand community lens: every campaign the member is on, but never
-    // orphan campaignId-null rows (past / unattached socials).
+    // COMMUNITY lens (the layer above brands): every live account of the
+    // member, with NO campaign predicate at all. An account with no campaign
+    // is a normal live connect, not an orphan — filtering campaignId IS NULL
+    // here is what blanked five real members' pages (#1155 → this fix).
     const contentCall = mockPrisma.platformPost.findMany.mock.calls.find(
       (c) => c[0]?.where?.connectedAccount?.userId === "creator-a",
     );
     expect(contentCall).toBeTruthy();
-    expect(contentCall![0].where.connectedAccount.disconnectedAt).toBeNull();
-    expect(contentCall![0].where.connectedAccount.campaignId).toEqual({
-      not: null,
+    expect(contentCall![0].where.connectedAccount).toEqual({
+      userId: "creator-a",
+      disconnectedAt: null,
     });
   });
 
-  it("only reads live, campaign-attached connected accounts", async () => {
+  it("reads live connected accounts with no campaign predicate, and never tokens", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET(req(), params("creator-a"));
     const where = mockPrisma.connectedAccount.findMany.mock.calls[0][0].where;
-    expect(where.userId).toBe("creator-a");
-    expect(where.disconnectedAt).toBeNull();
-    expect(where.campaignId).toEqual({ not: null });
+    expect(where).toEqual({ userId: "creator-a", disconnectedAt: null });
     // Lean select — never tokens/secrets.
     const select = mockPrisma.connectedAccount.findMany.mock.calls[0][0].select;
     expect(select.accessToken).toBeUndefined();
