@@ -257,6 +257,49 @@ export function postHasNeverGrantedPagePermissionFailure(
   );
 }
 
+// ─── Terminal post states where the reconnect notice is stale, not current ──
+//
+// postNeedsAccountReconnect (above) is a pure log classifier: it looks for
+// ANY historical ERROR log ever written to the post, with no success/current-
+// status exit. That is correct for "should this class of failure ever show a
+// reconnect notice" but wrong for "should the notice render RIGHT NOW" — a
+// stale ERROR log outlives the failure it described. Production scenario:
+// Facebook's stale/transient Page-permission error latches an ERROR log, a
+// retry succeeds, the target reaches PUBLISHED and the post reaches
+// PostStatus.PUBLISHED (lib/posts/status-transitions.ts: PARTIALLY_PUBLISHED
+// -> PUBLISHED fires exactly on "retry-target succeeded for last failing
+// target") — yet the stale ERROR log is still in `post.logs`, so
+// postNeedsAccountReconnect still returns true and the banner still tells a
+// fully-published creator to reconnect.
+//
+// PostLogLike / PostLog carry no target/account id (see retry-publish.ts's
+// account-vs-post-scoping note — that is a DIFFERENT, deeper defect), so this
+// module cannot ask "has THIS target's failure specifically been superseded."
+// What it CAN do without new plumbing is ask "is there anything left to
+// reconnect FOR" using PostStatus, which the client already has:
+//   - PUBLISHED — every target already succeeded. Nothing to reconnect.
+//   - CANCELLED / REJECTED — the post itself is dead; "reconnect to publish"
+//     is a null instruction (there is nothing left to publish).
+// Every other status (FAILED, PARTIALLY_PUBLISHED, PUBLISHING, SCHEDULED,
+// PENDING_APPROVAL) may still have a target waiting on account action, so the
+// notice keeps rendering there — unchanged from before this fix.
+const RECONNECT_MOOT_POST_STATUSES = new Set([
+  "PUBLISHED",
+  "CANCELLED",
+  "REJECTED",
+]);
+
+/**
+ * True when `postStatus` means an account-reconnect notice would be stale
+ * current-state, not a live one — see the comment above. Callers (the
+ * post-detail page) should skip rendering the reconnect banner entirely when
+ * this is true, regardless of what postNeedsAccountReconnect says about the
+ * log history.
+ */
+export function isReconnectNoticeMootForPostStatus(postStatus: string): boolean {
+  return RECONNECT_MOOT_POST_STATUSES.has(postStatus);
+}
+
 /** Platforms mentioned in recovery logs for a session-invalidated failure. */
 export function reconnectPlatformsFromLogs(logs: readonly PostLogLike[]): string[] {
   const platforms = new Set<string>();
