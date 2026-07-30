@@ -179,7 +179,7 @@ function Feedback() {
   const onUpload = useCallback(async (file: File) => {
     setPhase("submitting"); setError(null);
     try {
-      const presign = await fetch("/api/sapient/upload-url", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: file.name, contentType: file.type }) });
+      const presign = await fetch("/api/sapient/upload-url", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: file.name, contentType: file.type, sizeBytes: file.size }) });
       const pd = await presign.json().catch(() => ({}));
       if (!presign.ok || !pd.uploadUrl || !pd.publicUrl) throw new Error(typeof pd.error === "string" ? pd.error : "Upload setup failed");
       const put = await fetch(pd.uploadUrl, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
