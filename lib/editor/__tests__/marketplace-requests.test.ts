@@ -1,0 +1,730 @@
+/**
+ * The editing-marketplace behavioural contract (owner spec Q12–Q15).
+ *
+ * ═══ HOW TO KEEP THESE TESTS NON-VACUOUS ═══════════════════════════════════
+ * The suite runs against a fake Prisma, so a badly-written test here can pass
+ * while asserting nothing. Every test below was verified by DELETING the guard it
+ * covers and observing the failure (the red counts are recorded in the unit
+ * report). Two rules make that possible and must be preserved:
+ *
+ *   1. Assert on STATE, not on call counts. "Exactly one claim won" is asserted
+ *      by reading the row's `editorUserId`, and "refunded once" by summing the
+ *      LEDGER — not by counting spy invocations, which stay green when the guard
+ *      is removed.
+ *   2. The credit half is the REAL engine on the REAL credit fake. Nothing about
+ *      debit/refund is mocked, so the per-reference refund bound is genuinely
+ *      exercised.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakeMarketplacePrisma } from "@/lib/editor/__tests__/fake-marketplace-prisma";
+
+const fake = createFakeMarketplacePrisma();
+
+vi.mock("@/lib/prisma", () => ({
+  get prisma() {
+    return fakeRef.client;
+  },
+}));
+
+// Indirection so the mock (captured once at module load) always sees the live
+// fake, while `reset()` keeps the same client identity.
+const fakeRef = fake;
+
+// Notifications are best-effort side effects, not the contract under test.
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
+}));
+
+// The platform org is resolved by the provisioning path; keep it deterministic.
+vi.mock("@/lib/platform-org", () => ({
+  getOrCreatePlatformOrg: vi.fn(async () => ({
+    id: "org_platform",
+    isPlatformOrg: true,
+  })),
+  isPlatformOrgId: vi.fn(async (_tx: unknown, id: string) => id === "org_platform"),
+}));
+
+import {
+  EDIT_REQUEST_CANCEL_REASON,
+  EDIT_REQUEST_CLAIM_WINDOW_MS,
+  EDIT_REQUEST_DELIVERY_WINDOW_MS,
+  EDIT_REQUEST_REF_TYPE,
+  EDIT_REQUEST_STATUS,
+  claimEditRequest,
+  createEditRequest,
+  deliverEditRequest,
+} from "@/lib/editor/requests";
+import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
+import { provisionMarketplaceEditor } from "@/lib/editor/provisioning";
+import {
+  getEditorEarningsSummary,
+  recordEditorEarningInTx,
+  EDITOR_PAYOUTS_ENABLED,
+} from "@/lib/editor/earnings";
+
+const CREATOR = "u_creator";
+const ORG_A = "org_a";
+const ORG_B = "org_b";
+
+async function seedFundedCreator(plan = "MAX", brandId: string | null = ORG_A) {
+  fake.seedUser({ id: CREATOR, plan, brandId });
+  await fake.seedCredits(CREATOR, 100);
+  return brandId;
+}
+
+async function submitRequest(
+  overrides: Partial<Parameters<typeof createEditRequest>[0]> = {},
+) {
+  return createEditRequest({
+    creatorUserId: CREATOR,
+    plan: "MAX",
+    referenceVideoId: "ref_1",
+    brandId: ORG_A,
+    title: "A video",
+    ...overrides,
+  } as Parameters<typeof createEditRequest>[0]);
+}
+
+beforeEach(() => {
+  fake.reset();
+  vi.clearAllMocks();
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q12.3 — a reference video is REQUIRED, server-side", () => {
+  it("refuses a submit with no reference video, and charges NOTHING", async () => {
+    await seedFundedCreator();
+
+    for (const missing of [null, undefined, "", "   "]) {
+      const res = await submitRequest({ referenceVideoId: missing });
+      expect(res.ok).toBe(false);
+      if (res.ok) throw new Error("unreachable");
+      expect(res.reason).toBe("NO_REFERENCE_VIDEO");
+      expect(res.status).toBe(400);
+    }
+
+    // No request row, and — critically — no DEBIT. A guard that refused AFTER
+    // charging would leave a ledger entry here.
+    expect(fake.editRequests.size).toBe(0);
+    expect([...fake.credits.ledgerEntries.values()]).toHaveLength(0);
+  });
+
+  it("accepts a submit WITH a reference video (the positive control)", async () => {
+    await seedFundedCreator();
+    const res = await submitRequest();
+    expect(res.ok).toBe(true);
+    expect(fake.editRequests.size).toBe(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q8 — a LITE user NEVER reaches a credit check", () => {
+  it("refuses LITE at the plan gate, touching no credit table at all", async () => {
+    fake.seedUser({ id: CREATOR, plan: "LITE" });
+    // Deliberately NO credit account: if any credit code ran and auto-provisioned
+    // one, this test would notice.
+
+    const res = await submitRequest({ plan: "LITE" });
+
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("unreachable");
+    expect(res.reason).toBe("PLAN_NOT_ELIGIBLE");
+    expect(res.status).toBe(403);
+
+    // THE assertion: no account was read into existence, no ledger entry was
+    // written, and no request was created. A LITE user is outside the credit
+    // system, not a zero balance.
+    expect(fake.credits.accounts.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+    expect(fake.editRequests.size).toBe(0);
+  });
+
+  it("also refuses FREE and an expired-trial effective plan", async () => {
+    for (const plan of ["FREE", "ADMIN"]) {
+      fake.reset();
+      fake.seedUser({ id: CREATOR, plan });
+      const res = await submitRequest({ plan });
+      expect(res.ok).toBe(false);
+      expect(fake.credits.ledgerEntries.size).toBe(0);
+    }
+  });
+
+  it("charges exactly 4 credits for an eligible PRO creator", async () => {
+    await seedFundedCreator("PRO");
+    const res = await submitRequest({ plan: "PRO" });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(res.creditsCharged).toBe(4);
+
+    const debits = fake
+      .ledgerFor(EDIT_REQUEST_REF_TYPE, res.editRequestId)
+      .filter((e) => e.type === "DEBIT");
+    expect(debits).toHaveLength(1);
+    expect(debits[0].amountCredits).toBe(-4);
+    // Balance moved by exactly the price.
+    const acct = [...fake.credits.accounts.values()][0];
+    expect(acct.balanceCredits).toBe(96);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q12.2 — first-to-claim is ATOMIC", () => {
+  it("two simultaneous claims: exactly ONE wins, the other gets 409", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+
+    const [a, b] = await Promise.all([
+      claimEditRequest(created.editRequestId, "ed_1", ORG_A),
+      claimEditRequest(created.editRequestId, "ed_2", ORG_A),
+    ]);
+
+    const winners = [a, b].filter((r) => r.ok);
+    const losers = [a, b].filter((r) => !r.ok);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    expect((losers[0] as { status: number }).status).toBe(409);
+
+    // STATE assertion (not a call count): the row is CLAIMED by exactly one of
+    // them. Removing `editorUserId: null` from the CAS makes this fail.
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.CLAIMED);
+    expect(["ed_1", "ed_2"]).toContain(row.editorUserId);
+    expect(row.claimedAt).toBeInstanceOf(Date);
+    expect(row.deliveryDeadlineAt).toBeInstanceOf(Date);
+  });
+
+  /**
+   * DEFENCE IN DEPTH, and it needs its OWN test.
+   *
+   * `status: AVAILABLE` alone already defeats a sequential second claim (the
+   * first claim flips the status), so a naive race test leaves the
+   * `editorUserId: null` term VACUOUS — removing it keeps the suite green. That
+   * was measured, not assumed. The term's real job is refusing an INCOHERENT row
+   * (AVAILABLE yet already holding an editor), which the DB CHECK
+   * `EditRequest_claim_coherent` also forbids — this asserts the app layer echoes
+   * it rather than trusting the database alone.
+   */
+  it("refuses an INCOHERENT row: AVAILABLE but already holding an editor", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    // Force the state the CHECK constraint forbids, to prove the CAS term bites.
+    const row = fake.editRequests.get(created.editRequestId)!;
+    row.editorUserId = "ed_squatter";
+
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    const res = await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    expect(res.ok).toBe(false);
+    expect(fake.editRequests.get(created.editRequestId)!.editorUserId).toBe(
+      "ed_squatter",
+    );
+    expect(fake.editRequests.get(created.editRequestId)!.status).toBe(
+      EDIT_REQUEST_STATUS.AVAILABLE,
+    );
+  });
+
+  it("a second claim of an ALREADY-claimed request is refused", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+
+    expect((await claimEditRequest(created.editRequestId, "ed_1", ORG_A)).ok).toBe(true);
+    const second = await claimEditRequest(created.editRequestId, "ed_2", ORG_A);
+    expect(second.ok).toBe(false);
+    expect(fake.editRequests.get(created.editRequestId)!.editorUserId).toBe("ed_1");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q15 — scope: global vs brand-scoped", () => {
+  it("a GLOBAL editor claims across brands; a BRAND-scoped one cannot", async () => {
+    await seedFundedCreator("MAX", ORG_B); // the request belongs to ORG_B
+    const created = await submitRequest({ brandId: ORG_B });
+    if (!created.ok) throw new Error("setup failed");
+
+    // A brand editor seated in ORG_A — the WRONG org for this request.
+    fake.seedEditor("ed_brand_a", { globalScope: false, brandId: ORG_A });
+    const brandAttempt = await claimEditRequest(created.editRequestId, "ed_brand_a", ORG_A);
+    expect(brandAttempt.ok).toBe(false);
+    // 404, not 409 — an out-of-scope id must not leak that the request exists.
+    expect((brandAttempt as { status: number }).status).toBe(404);
+    expect(fake.editRequests.get(created.editRequestId)!.editorUserId).toBeNull();
+
+    // A GLOBAL editor, seated in the platform org, reaches it.
+    fake.seedEditor("ed_global", { globalScope: true, brandId: "org_platform" });
+    const globalAttempt = await claimEditRequest(
+      created.editRequestId,
+      "ed_global",
+      "org_platform",
+    );
+    expect(globalAttempt.ok).toBe(true);
+    expect(fake.editRequests.get(created.editRequestId)!.editorUserId).toBe("ed_global");
+  });
+
+  it("a global editor can claim a BRAND-NULL (own-content) request", async () => {
+    await seedFundedCreator("MAX", null);
+    const created = await submitRequest({ brandId: null });
+    if (!created.ok) throw new Error("setup failed");
+
+    // A brand-scoped editor must NOT see a brand-null request: matching
+    // `brandId: null` would hand them every own-content request on the platform.
+    fake.seedEditor("ed_brand_a", { globalScope: false, brandId: ORG_A });
+    expect((await claimEditRequest(created.editRequestId, "ed_brand_a", ORG_A)).ok).toBe(
+      false,
+    );
+
+    fake.seedEditor("ed_global", { globalScope: true, brandId: "org_platform" });
+    expect(
+      (await claimEditRequest(created.editRequestId, "ed_global", "org_platform")).ok,
+    ).toBe(true);
+  });
+
+  it("an INACTIVE or UNPROVISIONED editor reaches nothing (fail-closed)", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    // ⚠️ THE KEY SEPARATION (Q15): this editor DOES hold a real EDITOR team seat
+    // — the kind a shared org invite link can grant SELF-SERVE
+    // (app/api/team-invite/[token]/accept) — but has NO admin-granted
+    // EditorProfile. A team seat must NOT confer marketplace access, or the
+    // invite link becomes a self-serve grant of editor status.
+    fake.teamMembers.set("btm_seat_only", {
+      id: "btm_seat_only",
+      brandId: ORG_A,
+      userId: "ed_seat_only",
+      role: "EDITOR",
+      invitedAt: new Date(),
+    });
+    const seatOnly = await claimEditRequest(created.editRequestId, "ed_seat_only", ORG_A);
+    expect(seatOnly.ok).toBe(false);
+    expect((seatOnly as { status: number }).status).toBe(403);
+
+    // Unprovisioned and seatless: also nothing.
+    const unprov = await claimEditRequest(created.editRequestId, "ed_nobody", ORG_A);
+    expect(unprov.ok).toBe(false);
+    expect((unprov as { status: number }).status).toBe(403);
+
+    // Provisioned but switched off.
+    fake.seedEditor("ed_off", { active: false, brandId: ORG_A });
+    const off = await claimEditRequest(created.editRequestId, "ed_off", ORG_A);
+    expect(off.ok).toBe(false);
+    expect((off as { status: number }).status).toBe(403);
+
+    expect(fake.editRequests.get(created.editRequestId)!.editorUserId).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q13 — delivery records earnings, and money is OFF", () => {
+  it("delivery is owner-scoped, records ONE earning, and never pays", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    // An editor who does NOT hold the claim cannot deliver it.
+    const foreign = await deliverEditRequest(created.editRequestId, "ed_2", ORG_A, {
+      assetPath: "out/cut.mp4",
+    });
+    expect(foreign.ok).toBe(false);
+    expect((foreign as { status: number }).status).toBe(403);
+    expect(fake.editorEarnings.size).toBe(0);
+
+    const ok = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+      assetPath: "out/cut.mp4",
+    });
+    expect(ok.ok).toBe(true);
+
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.DELIVERED);
+    expect(row.deliveredAssetPath).toBe("out/cut.mp4");
+    expect(row.deliveryDeadlineAt).toBeNull();
+
+    // EXACTLY ONE accrual, and it is RECORDED — never PAID.
+    const earnings = [...fake.editorEarnings.values()];
+    expect(earnings).toHaveLength(1);
+    expect(earnings[0].status).toBe("RECORDED");
+    expect(earnings[0].editorUserId).toBe("ed_1");
+
+    // ⛔ The payout flag is OFF, and the summary can never report a payout.
+    expect(EDITOR_PAYOUTS_ENABLED).toBe(false);
+    const summary = await getEditorEarningsSummary("ed_1", fake.client as never);
+    expect(summary.paidOut).toBe(false);
+    expect(summary.jobCount).toBe(1);
+  });
+
+  it("a RETRIED delivery never pays the editor twice", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+      assetPath: "out/cut.mp4",
+    });
+    // A retry: the CAS no longer matches (status is DELIVERED), so it 409s and no
+    // second accrual is written. The unique on editRequestId is the backstop.
+    const retry = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+      assetPath: "out/cut.mp4",
+    });
+    expect(retry.ok).toBe(false);
+    expect([...fake.editorEarnings.values()]).toHaveLength(1);
+  });
+
+  /**
+   * The P2002 SWALLOW needs its own direct test.
+   *
+   * Via the public delivery path the swallow is UNREACHABLE — the delivery CAS
+   * already refuses the retry, so breaking the swallow left the suite green
+   * (measured). But the swallow is the guarantee that survives a caller which
+   * reaches the accrual twice inside one retried transaction, so it is asserted
+   * directly against the real unique constraint.
+   */
+  it("recordEditorEarningInTx is idempotent: the 2nd call creates nothing", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    const first = await recordEditorEarningInTx(fake.client as never, {
+      editorUserId: "ed_1",
+      editRequestId: created.editRequestId,
+    });
+    const second = await recordEditorEarningInTx(fake.client as never, {
+      editorUserId: "ed_1",
+      editRequestId: created.editRequestId,
+    });
+
+    expect(first.created).toBe(true);
+    // NOT an error, and NOT a second row: the unique constraint is the guarantee.
+    expect(second.created).toBe(false);
+    expect(second.earningId).toBeNull();
+    expect([...fake.editorEarnings.values()]).toHaveLength(1);
+    // Same amount reported both times, so a caller cannot double-count either.
+    expect(second.amountCents).toBe(first.amountCents);
+  });
+
+  it("refuses a delivery with no finished asset", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    const res = await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+      assetPath: "  ",
+    });
+    expect(res.ok).toBe(false);
+    expect((res as { status: number }).status).toBe(400);
+    expect(fake.editorEarnings.size).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q14 — timeouts, return-to-pool, and IDEMPOTENT refunds", () => {
+  it("unclaimed past the window ⇒ cancelled + 4 credits refunded", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    const acct = [...fake.credits.accounts.values()][0];
+    expect(acct.balanceCredits).toBe(96);
+
+    const later = new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000);
+    const summary = await sweepEditRequestTimeouts(later);
+
+    expect(summary.cancelledUnclaimed).toBe(1);
+    expect(summary.refundedCredits).toBe(4);
+    expect(summary.failed).toBe(0);
+
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.CANCELLED);
+    expect(row.cancelReason).toBe(EDIT_REQUEST_CANCEL_REASON.CLAIM_TIMEOUT);
+    // Balance is whole again.
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+  });
+
+  it("a RETRIED sweep refunds ONCE — proven from the LEDGER, not a spy", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    const later = new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000);
+
+    // Run the sweep FIVE times, as a flapping worker would.
+    const summaries = [];
+    for (let i = 0; i < 5; i += 1) {
+      summaries.push(await sweepEditRequestTimeouts(later));
+    }
+
+    // Only the FIRST tick transitioned the row; the rest matched 0 rows.
+    expect(summaries[0].cancelledUnclaimed).toBe(1);
+    expect(summaries.slice(1).every((s) => s.cancelledUnclaimed === 0)).toBe(true);
+    expect(summaries.reduce((n, s) => n + s.refundedCredits, 0)).toBe(4);
+
+    // THE authoritative assertion: exactly ONE REFUND entry of +4 in the ledger,
+    // and the balance is exactly restored — never inflated.
+    const entries = fake.ledgerFor(EDIT_REQUEST_REF_TYPE, created.editRequestId);
+    const refunds = entries.filter((e) => e.type === "REFUND");
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0].amountCredits).toBe(4);
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+  });
+
+  /**
+   * TRUE OVERLAP, and it needs its own test.
+   *
+   * The sequential retry test above does NOT exercise the sweep's CAS: by tick 2
+   * the row no longer matches the `findMany`, so the guarded `updateMany` is never
+   * reached, and removing its `status` term left the suite green (measured). This
+   * runs TWO sweeps CONCURRENTLY so both READ the row before either WRITES —
+   * which is the real cron-overlap scenario the CAS exists for.
+   */
+  it("two CONCURRENT sweeps: exactly one cancels, and it refunds exactly once", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+
+    const later = new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000);
+    const [s1, s2] = await Promise.all([
+      sweepEditRequestTimeouts(later),
+      sweepEditRequestTimeouts(later),
+    ]);
+
+    // Both ticks saw the row; only ONE may have transitioned it.
+    expect(s1.cancelledUnclaimed + s2.cancelledUnclaimed).toBe(1);
+    expect(s1.refundedCredits + s2.refundedCredits).toBe(4);
+
+    const refunds = fake
+      .ledgerFor(EDIT_REQUEST_REF_TYPE, created.editRequestId)
+      .filter((e) => e.type === "REFUND");
+    expect(refunds).toHaveLength(1);
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+  });
+
+  it("an ABANDONED job RETURNS TO THE POOL before it is ever cancelled", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+
+    const afterDelivery = new Date(
+      Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000,
+    );
+    const first = await sweepEditRequestTimeouts(afterDelivery);
+
+    // ⚠️ THE ORDER Q14 REQUIRES: returned to the pool, NOT cancelled, and NOT
+    // refunded — another editor may still do the work the creator paid for.
+    expect(first.returnedToPool).toBe(1);
+    expect(first.cancelledAbandoned).toBe(0);
+    expect(first.refundedCredits).toBe(0);
+
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.AVAILABLE);
+    expect(row.editorUserId).toBeNull();
+    expect(row.claimedAt).toBeNull();
+    expect(row.reclaimCount).toBe(1);
+    // A FRESH claim window — this is what makes "if it still goes stale, cancel"
+    // happen automatically via timer 1.
+    expect(row.claimDeadlineAt.getTime()).toBeGreaterThan(afterDelivery.getTime());
+    // Still charged; nothing refunded yet.
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(96);
+
+    // NOW it goes stale again while unclaimed ⇒ cancelled + refunded.
+    const muchLater = new Date(
+      afterDelivery.getTime() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000,
+    );
+    const second = await sweepEditRequestTimeouts(muchLater);
+    expect(second.cancelledUnclaimed).toBe(1);
+    expect(second.refundedCredits).toBe(4);
+
+    const final = fake.editRequests.get(created.editRequestId)!;
+    expect(final.status).toBe(EDIT_REQUEST_STATUS.CANCELLED);
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+  });
+
+  it("a re-abandoned job (out of chances) is cancelled + refunded", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    fake.seedEditor("ed_2", { brandId: ORG_A });
+
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    const t1 = new Date(Date.now() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    await sweepEditRequestTimeouts(t1); // → back to pool, reclaimCount 1
+
+    // A second editor claims it and also abandons it.
+    await claimEditRequest(created.editRequestId, "ed_2", ORG_A);
+    const t2 = new Date(t1.getTime() + EDIT_REQUEST_DELIVERY_WINDOW_MS + 1000);
+    const summary = await sweepEditRequestTimeouts(t2);
+
+    // No chances left ⇒ cancelled, refunded, and the abandoning editor recorded.
+    expect(summary.returnedToPool).toBe(0);
+    expect(summary.cancelledAbandoned).toBe(1);
+    expect(summary.refundedCredits).toBe(4);
+
+    const row = fake.editRequests.get(created.editRequestId)!;
+    expect(row.status).toBe(EDIT_REQUEST_STATUS.CANCELLED);
+    expect(row.cancelReason).toBe(EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT);
+    expect(row.editorUserId).toBe("ed_2");
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
+  });
+
+  it("a DELIVERED request is never swept, cancelled, or refunded", async () => {
+    await seedFundedCreator();
+    const created = await submitRequest();
+    if (!created.ok) throw new Error("setup failed");
+    fake.seedEditor("ed_1", { brandId: ORG_A });
+    await claimEditRequest(created.editRequestId, "ed_1", ORG_A);
+    await deliverEditRequest(created.editRequestId, "ed_1", ORG_A, {
+      assetPath: "out/cut.mp4",
+    });
+
+    const wayLater = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const summary = await sweepEditRequestTimeouts(wayLater);
+
+    expect(summary).toMatchObject({
+      cancelledUnclaimed: 0,
+      returnedToPool: 0,
+      cancelledAbandoned: 0,
+      refundedCredits: 0,
+    });
+    expect(fake.editRequests.get(created.editRequestId)!.status).toBe(
+      EDIT_REQUEST_STATUS.DELIVERED,
+    );
+    // The creator stays charged for work that WAS delivered.
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(96);
+  });
+
+  it("a non-metered creator's timeout refunds 0 and does NOT crash the sweep", async () => {
+    // An ULTRA creator is eligible for the marketplace but is NOT credit-metered,
+    // so nothing was charged. refundCredits must return NOTHING_TO_REFUND rather
+    // than throwing — the sweep would otherwise die on the first such row.
+    fake.seedUser({ id: CREATOR, plan: "ULTRA", brandId: ORG_A });
+    const created = await submitRequest({ plan: "ULTRA" });
+    if (!created.ok) throw new Error("setup failed");
+    expect(created.creditsCharged).toBe(0);
+
+    const later = new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000);
+    const summary = await sweepEditRequestTimeouts(later);
+
+    expect(summary.cancelledUnclaimed).toBe(1);
+    expect(summary.refundedCredits).toBe(0);
+    expect(summary.failed).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q15 — editors are ONLY added in admin", () => {
+  it("a non-admin actor cannot grant editor status", async () => {
+    fake.seedUser({ id: "u_not_admin", plan: "MAX", adminRole: null });
+    fake.seedUser({ id: "u_target", plan: "FREE" });
+
+    const res = await provisionMarketplaceEditor({
+      actorUserId: "u_not_admin",
+      targetUserId: "u_target",
+      source: "ADMIN_DIRECT",
+    });
+
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("unreachable");
+    expect(res.reason).toBe("NOT_ADMIN");
+    expect(res.status).toBe(403);
+    // STATE: no profile was created.
+    expect(fake.editorProfiles.size).toBe(0);
+  });
+
+  it("an unknown actor cannot grant editor status (fail-closed)", async () => {
+    fake.seedUser({ id: "u_target", plan: "FREE" });
+    const res = await provisionMarketplaceEditor({
+      actorUserId: "u_ghost",
+      targetUserId: "u_target",
+      source: "ADMIN_DIRECT",
+    });
+    expect(res.ok).toBe(false);
+    expect(fake.editorProfiles.size).toBe(0);
+  });
+
+  it("an ADMIN can grant, and an editor-signup arrival defaults to GLOBAL", async () => {
+    fake.seedUser({ id: "u_admin", plan: "ADMIN", adminRole: "ADMIN" });
+    fake.seedUser({ id: "u_target", plan: "FREE" });
+
+    const direct = await provisionMarketplaceEditor({
+      actorUserId: "u_admin",
+      targetUserId: "u_target",
+      source: "ADMIN_DIRECT",
+    });
+    expect(direct.ok).toBe(true);
+    if (!direct.ok) throw new Error("unreachable");
+    // The CONSERVATIVE default for a plain admin grant.
+    expect(direct.globalScope).toBe(false);
+    expect(direct.created).toBe(true);
+
+    // Q15: an editor-signup arrival defaults to GLOBAL.
+    const signup = await provisionMarketplaceEditor({
+      actorUserId: "u_admin",
+      targetUserId: "u_target",
+      source: "EDITOR_SIGNUP_APPROVAL",
+    });
+    expect(signup.ok).toBe(true);
+    if (!signup.ok) throw new Error("unreachable");
+    expect(signup.globalScope).toBe(true);
+    // Upsert, not a duplicate.
+    expect(fake.editorProfiles.size).toBe(1);
+  });
+
+  it("a global editor gets exactly ONE seat, in the PLATFORM org", async () => {
+    fake.seedUser({ id: "u_admin", plan: "ADMIN", adminRole: "ADMIN" });
+    fake.seedUser({ id: "u_target", plan: "FREE" });
+
+    await provisionMarketplaceEditor({
+      actorUserId: "u_admin",
+      targetUserId: "u_target",
+      source: "EDITOR_SIGNUP_APPROVAL",
+    });
+
+    const seats = [...fake.teamMembers.values()].filter((m) => m.userId === "u_target");
+    // EXACTLY ONE seat — the one-org confined-staff rule is respected, not
+    // bypassed. A global editor is NOT "a member of every org".
+    expect(seats).toHaveLength(1);
+    expect(seats[0].brandId).toBe("org_platform");
+    expect(seats[0].role).toBe("EDITOR");
+  });
+
+  it("granting global scope to an EXISTING brand editor mints NO second seat", async () => {
+    fake.seedUser({ id: "u_admin", plan: "ADMIN", adminRole: "ADMIN" });
+    fake.seedUser({ id: "u_target", plan: "FREE" });
+    // Already a brand editor in ORG_A.
+    fake.seedEditor("u_target", { globalScope: false, brandId: ORG_A });
+
+    const res = await provisionMarketplaceEditor({
+      actorUserId: "u_admin",
+      targetUserId: "u_target",
+      source: "ADMIN_DIRECT",
+      globalScope: true,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(res.globalScope).toBe(true);
+    expect(res.platformSeatId).toBeNull();
+
+    // STILL exactly one seat — "both" is expressed by the PROFILE, never by a
+    // second confined seat (which lib/team/provision.ts would refuse anyway).
+    const seats = [...fake.teamMembers.values()].filter((m) => m.userId === "u_target");
+    expect(seats).toHaveLength(1);
+    expect(seats[0].brandId).toBe(ORG_A);
+  });
+});
