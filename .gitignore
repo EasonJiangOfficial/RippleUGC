@@ -159,6 +159,9 @@ CLAUDE.local.md
 # 21st.dev `magic` MCP for the portfolio worker. Per-developer overrides
 # stay in `.claude/settings.local.json` which remains gitignored.
 !.claude/settings.json
+# Exception: the test-gate contract is repo-local and versioned — worktrees
+# and fresh clones need it present to run `test-gate status`/`test-gate run`.
+!.claude/test-gate.json
 # Exception: the portfolio-maker skill is a shipped project deliverable —
 # the portfolio generation worker invokes /ugc-portfolio-maker, which in
 # turn invokes /ui-ux-pro-max, /design-taste-frontend, /critique,
@@ -174,6 +177,15 @@ CLAUDE.local.md
 !.claude/skills/overdrive/
 # Python bytecode cache inside the vendored ui-ux-pro-max skill.
 .claude/skills/ui-ux-pro-max/scripts/__pycache__/
+
+# Untracked integration-run and probe noise. scripts/zz-* also sits inside
+# the test-gate's inputsHash input globs, so leaving these untracked was
+# making the gate perpetually read stale. 14 probes live in scripts/, 9 more
+# at the repo root — both locations need covering.
+.claude-integ-*
+scripts/zz-*
+/zz-*.ts
+tmp/
 
 RippleUGC/
 
