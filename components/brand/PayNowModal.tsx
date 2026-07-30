@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -10,7 +11,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
-  Loader2,
+
   Send,
   Settings,
   UserX,
@@ -470,7 +471,7 @@ function ModalBody({
 function LoadingBody() {
   return (
     <div className="flex items-center justify-center py-8 text-themed-muted">
-      <Loader2 className="h-5 w-5 animate-spin mr-2" />
+      <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="mr-2" />
       <span className="text-sm">Checking payout details…</span>
     </div>
   );

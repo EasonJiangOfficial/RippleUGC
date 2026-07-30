@@ -1,6 +1,7 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEffect, useState } from "react";
-import { Plus, Trash2, CheckCircle2, Circle, AlertCircle, Loader2, Pencil, X } from "lucide-react";
+import { Plus, Trash2, CheckCircle2, Circle, AlertCircle, Pencil, X } from "lucide-react";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Goal {
@@ -51,7 +52,7 @@ export function MyWeeklyGoalsCard() {
       setEditingId(null); await reload();
     } catch { setErr("Couldn't save changes"); } finally { setSaving(false); }
   }
-  if (goals === null) return <div className="flex items-center justify-center rounded-2xl surface-card p-5"><Loader2 className="h-5 w-5 animate-spin text-themed-dim" /></div>;
+  if (goals === null) return <div className="flex items-center justify-center rounded-2xl surface-card p-5"><RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="text-themed-dim" /></div>;
   const done = goals.filter((g) => g.completedAt).length; const pct = goals.length > 0 ? Math.round((done / goals.length) * 100) : 0;
   return (
     <div className="rounded-2xl surface-card p-5">

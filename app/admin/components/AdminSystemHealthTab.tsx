@@ -42,7 +42,7 @@ import {
   ChevronDown,
   ChevronRight,
   CheckCircle2,
-  Loader2,
+
   CircleDotDashed,
   Globe,
   Clock,
@@ -840,7 +840,7 @@ function AlertRowCard({
                 className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition disabled:opacity-50"
               >
                 {resolvingId === r.id ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
                 ) : (
                   <CheckCircle2 className="h-3 w-3" />
                 )}
@@ -989,7 +989,7 @@ export function AlertGroupCard({
             <div className="text-xs text-red-500 py-2">{membersError}</div>
           ) : members === null ? (
             <div className="flex items-center gap-2 py-2 text-xs text-themed-dim">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
               Loading {group.alertCount}{" "}
               {group.alertCount === 1 ? "alert" : "alerts"}…
             </div>
@@ -1215,7 +1215,7 @@ export default function AdminSystemHealthTab() {
             disabled={refreshing}
           >
             {refreshing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}

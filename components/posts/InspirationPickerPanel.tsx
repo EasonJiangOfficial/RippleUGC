@@ -57,7 +57,7 @@ import {
   Eye,
   Heart,
   Plus,
-  Loader2,
+
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -1345,7 +1345,7 @@ function CampaignTabContent({
       {/* Scrape-in-progress hint */}
       {scraping && (
         <div className="flex items-center gap-2 text-xs text-themed-dim">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
           Fetching the latest videos…
         </div>
       )}

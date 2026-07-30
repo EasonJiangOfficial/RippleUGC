@@ -1,11 +1,12 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { motion } from "framer-motion";
 import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { Users, Building2, Users2, Trash2, Loader2, LogIn, RotateCcw } from "lucide-react";
+import { Users, Building2, Users2, Trash2, LogIn, RotateCcw } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
 import CreateOrgCard from "./CreateOrgCard";
 import { AdminInHouseStaffCard } from "./AdminInHouseStaffCard";
@@ -135,7 +136,7 @@ export default function AdminManageTab({
                         : `Log in as this ${community ? "community" : "brand"} (full impersonation, audited)`
                   }
                 >
-                  {loginAsId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
+                  {loginAsId === b.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <LogIn className="w-3.5 h-3.5" />}
                   Log in as
                 </button>
                 <button
@@ -153,7 +154,7 @@ export default function AdminManageTab({
                   disabled={deletingId === b.id}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
                 >
-                  {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  {deletingId === b.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} /> : <Trash2 className="w-3.5 h-3.5" />}
                   Delete
                 </button>
               </div>
@@ -316,7 +317,7 @@ export default function AdminManageTab({
                         : "Log in as this creator (full impersonation, audited)"
                   }
                 >
-                  {loginAsId === u.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <LogIn className="w-3 h-3" />}
+                  {loginAsId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <LogIn className="w-3 h-3" />}
                   Log in as
                 </button>
                 <button
@@ -332,7 +333,7 @@ export default function AdminManageTab({
                   disabled={deletingId === u.id}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
                 >
-                  {deletingId === u.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                  {deletingId === u.id ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Trash2 className="w-3 h-3" />}
                   Delete
                 </button>
               </div>

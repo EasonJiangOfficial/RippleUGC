@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
-import { Loader2, Circle, CheckCircle2, AlertCircle } from "lucide-react";
+import { Circle, CheckCircle2, AlertCircle } from "lucide-react";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Goal {
@@ -56,7 +57,7 @@ export function MemberAssignedWeeklyGoalsView({ communityId }: { communityId: st
   if (loading) {
     return (
       <div className="flex min-h-[20vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }

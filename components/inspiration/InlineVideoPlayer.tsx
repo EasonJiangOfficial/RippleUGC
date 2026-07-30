@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
-import { RefreshCw, ArrowUpRight, Loader2 } from "lucide-react";
+import { RefreshCw, ArrowUpRight } from "lucide-react";
 
 export interface InlineVideoPlayerProps {
   readonly id: string;
@@ -474,7 +475,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
           role="status"
           className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 px-4 text-center"
         >
-          <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-white" />
           <span className="text-xs font-medium text-white/95">
             {isPreparing ? "Preparing this video…" : "Loading video…"}
           </span>

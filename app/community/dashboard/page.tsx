@@ -355,11 +355,10 @@ export default function CommunityDashboardPage() {
           size="sm"
           className="border border-themed"
           onClick={handleRefresh}
+          isLoading={isLoading || isRefreshing}
           disabled={isLoading || isRefreshing}
         >
-          <RefreshCw
-            className={`h-4 w-4 mr-2 ${isLoading || isRefreshing ? "animate-spin" : ""}`}
-          />
+          {!(isLoading || isRefreshing) && <RefreshCw className="h-4 w-4 mr-2" />}
           {isRefreshing
             ? "Syncing…"
             : isLoading

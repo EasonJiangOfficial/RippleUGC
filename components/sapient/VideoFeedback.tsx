@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * VideoFeedback — the creator "AI Video Feedback" page. Uses the normal app
@@ -15,7 +16,7 @@ import {
   Link2,
   Upload,
   Clapperboard,
-  Loader2,
+
   AlertTriangle,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -92,7 +93,7 @@ export function VideoFeedback() {
   }, []);
 
   if (isMac === null) {
-    return <Shell><div className="flex justify-center py-24"><Loader2 className="h-6 w-6 animate-spin text-[var(--glass-text-dim)]" /></div></Shell>;
+    return <Shell><div className="flex justify-center py-24"><RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-[var(--glass-text-dim)]" /></div></Shell>;
   }
   if (!isMac) return <MacGate />;
   return <Shell><Feedback /></Shell>;
@@ -306,7 +307,7 @@ function InputPanel(props: {
         {props.tab === "posts" && (
           <div>
             {props.myVideos === null ? (
-              <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-[var(--glass-text-dim)]" /></div>
+              <div className="flex justify-center py-10"><RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="text-[var(--glass-text-dim)]" /></div>
             ) : props.myVideos.length === 0 ? (
               <p className="py-10 text-center text-sm text-[var(--glass-text-muted)]">No connected-account videos yet. Use “Paste a link” or “Upload”.</p>
             ) : (

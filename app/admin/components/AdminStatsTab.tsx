@@ -32,7 +32,7 @@ import {
   Sparkles,
   RefreshCw,
   Instagram,
-  Loader2,
+
   Plus,
   Trash2,
   HardDrive,
@@ -541,7 +541,11 @@ export default function AdminStatsTab({
             disabled={workerLoading}
             className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-black/20 dark:hover:border-white/20 transition-colors flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${workerLoading ? "animate-spin" : ""}`} />
+            {workerLoading ? (
+              <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
             Refresh
           </button>
         </div>
@@ -913,7 +917,7 @@ export default function AdminStatsTab({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 text-xs font-medium transition-colors disabled:opacity-50"
               >
                 {refreshingCreators ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
@@ -976,7 +980,7 @@ export default function AdminStatsTab({
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   {addingCreator ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
                   ) : (
                     <Plus className="w-3.5 h-3.5" />
                   )}
