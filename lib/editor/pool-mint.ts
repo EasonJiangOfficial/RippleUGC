@@ -17,7 +17,7 @@
 import { prisma } from "@/lib/prisma";
 import { mintEditTask } from "@/lib/editor/pool";
 import { createNotification } from "@/lib/notification-service";
-import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
+import { ultraPlannerMintWhere } from "@/lib/editor/pool-eligibility";
 
 /** Cap per sweep so a backlog can't build an unbounded mint batch. */
 const MAX_MINT = 200;
@@ -38,18 +38,23 @@ export interface PoolMintSummary {
  * so an Ultra creator's OWN (brand-null) and COMMUNITY rows are swept too —
  * mintEditTask fail-closes only for NON-Ultra creators.
  *
+ * ⚠️⚠️ MOVED TO lib/editor/pool-eligibility.ts — DO NOT RE-INLINE IT.
+ * The plan gate and the `ultraScriptDroppedAt` provenance requirement used to sit
+ * five lines apart in this function, and that separation was a TRAP: widening the
+ * plan gate alone ships a feature that matches ZERO rows, because
+ * `ultraScriptDroppedAt` is null on every non-ULTRA row (0 in production). They
+ * now live in ONE function so they cannot be changed independently again.
+ *
+ * READ THE HEADER of pool-eligibility.ts before touching pool entry. It records
+ * why the ULTRA planner sweep stays ULTRA-only and how PRO/MAX actually get in
+ * (an explicit, CHARGED `EditRequest` — owner spec Q12.5), plus the complete
+ * enumerated gate-site map.
+ *
  * `creatorUserId` narrows the sweep to one creator (the RAW-arrival path); omit
  * it for the global sweep.
  */
 function openUltraScriptRowWhere(creatorUserId?: string): Record<string, unknown> {
-  return {
-    ultraScriptDroppedAt: { not: null },
-    videoId: null,
-    creativePhase: "NOT_STARTED",
-    editTask: { is: null },
-    user: { plan: ULTRA_MANAGED_PLAN },
-    ...(creatorUserId ? { userId: creatorUserId } : {}),
-  };
+  return ultraPlannerMintWhere(creatorUserId) as Record<string, unknown>;
 }
 
 /**

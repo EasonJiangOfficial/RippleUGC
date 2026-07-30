@@ -118,6 +118,84 @@ describe("Q12.3 — a reference video is REQUIRED, server-side", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+describe("ingredient storage paths are OWNERSHIP-BOUND", () => {
+  const ok = (p: string) => ({
+    kind: "VIDEO" as const,
+    storagePath: p,
+    filename: "clip.mp4",
+    contentType: "video/mp4",
+    sizeBytes: 1024,
+  });
+
+  it("refuses a path outside the creator's own namespace, and charges NOTHING", async () => {
+    await seedFundedCreator();
+
+    const attacks = [
+      // Another user's namespace — the whole point of the guard.
+      "edit-requests/u_someone_else/clip.mp4",
+      // Traversal out of the prefix.
+      `edit-requests/${CREATOR}/../u_someone_else/clip.mp4`,
+      // A different subsystem's bucket prefix entirely.
+      "org-resources/org_a/abc/clip.mp4",
+      "videos/u_someone_else/clip.mp4",
+      // Absolute path.
+      `/edit-requests/${CREATOR}/clip.mp4`,
+      // Backslash separator (some storage layers normalise it).
+      `edit-requests/${CREATOR}\\..\\other.mp4`,
+      // The bare prefix names no object.
+      `edit-requests/${CREATOR}/`,
+      "",
+    ];
+
+    for (const path of attacks) {
+      const res = await submitRequest({ assets: [ok(path)] });
+      expect(res.ok, `expected rejection for ${JSON.stringify(path)}`).toBe(false);
+      if (res.ok) throw new Error("unreachable");
+      expect(res.reason).toBe("INVALID_ASSET_PATH");
+    }
+
+    // Rejected BEFORE money moved: no request, and no DEBIT.
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("accepts paths inside the creator's own namespace (positive control)", async () => {
+    await seedFundedCreator();
+    const res = await submitRequest({
+      assets: [
+        ok(`edit-requests/${CREATOR}/abc123/clip.mp4`),
+        {
+          kind: "AUDIO",
+          storagePath: `edit-requests/${CREATOR}/abc123/sfx.mp3`,
+          filename: "sfx.mp3",
+          contentType: "audio/mpeg",
+          sizeBytes: 2048,
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(fake.editRequestAssets.size).toBe(2);
+    expect(res.creditsCharged).toBe(4);
+  });
+
+  it("one bad path in a batch rejects the WHOLE request (no partial attach)", async () => {
+    await seedFundedCreator();
+    const res = await submitRequest({
+      assets: [
+        ok(`edit-requests/${CREATOR}/abc/good.mp4`),
+        ok("edit-requests/u_other/bad.mp4"),
+      ],
+    });
+    expect(res.ok).toBe(false);
+    // Not even the good one landed, and nothing was charged.
+    expect(fake.editRequestAssets.size).toBe(0);
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 describe("Q8 — a LITE user NEVER reaches a credit check", () => {
   it("refuses LITE at the plan gate, touching no credit table at all", async () => {
     fake.seedUser({ id: CREATOR, plan: "LITE" });
@@ -140,7 +218,10 @@ describe("Q8 — a LITE user NEVER reaches a credit check", () => {
   });
 
   it("also refuses FREE and an expired-trial effective plan", async () => {
-    for (const plan of ["FREE", "ADMIN"]) {
+    // FREE is what `effectivePlan` collapses a LAPSED MAX TRIAL to — 135 of 139
+    // production MAX users are trial-created, so this is the common case, not an
+    // edge case. A gate on the STORED column would let every one of them through.
+    for (const plan of ["FREE", "ADMIN"] as const) {
       fake.reset();
       fake.seedUser({ id: CREATOR, plan });
       const res = await submitRequest({ plan });

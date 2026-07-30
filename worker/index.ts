@@ -234,6 +234,7 @@ import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
 import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
+import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
 import {
   processVaWarmupReminderJob,
   enqueueVaPostWarmupReminderAfterPublish,
@@ -1981,6 +1982,43 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   });
 });
 if (roles.has("housekeeping")) console.log("[editor-pool] mint + stale-sweep crons registered (every 5m)");
+
+// ─── EDITING MARKETPLACE: the Q14 timeout sweep (V2) ─────────────────────────
+//
+// Owner spec Q14 ("auto-refund on timeout, both cases"), two timers in one pass:
+//   - AVAILABLE past its claim deadline (24h)     → cancel + refund 4 credits;
+//   - CLAIMED  past its delivery deadline (72h)   → RETURN TO THE POOL first, and
+//     only a request that has already had that second chance is cancelled+refunded.
+//
+// ⚠️ THIS SWEEP MOVES MONEY (refunds), so its safety properties matter:
+//   - every transition is a compare-and-set, so two overlapping ticks cannot both
+//     act on one row (proven by a concurrent-sweep test, not assumed);
+//   - refunds go through lib/credits' `refundCredits`, whose per-reference LEDGER
+//     BOUND makes a double refund impossible even if a retry re-derives a
+//     different idempotency key;
+//   - each row fail-softs, so one poisoned row cannot stall the sweep.
+//
+// Prisma-only lib logic (lib/editor/request-sweep.ts imports no next/*), so it is
+// safe in this process. 5-minute cadence: the windows are hours long, so tick
+// granularity is irrelevant and a cheap indexed scan is all this costs.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("edit-request-timeout-sweep", 5 * 60 * 1000, async () => {
+    const summary = await sweepEditRequestTimeouts();
+    if (
+      summary.cancelledUnclaimed > 0 ||
+      summary.returnedToPool > 0 ||
+      summary.cancelledAbandoned > 0 ||
+      summary.failed > 0
+    ) {
+      console.log(
+        `[cron] edit-request-timeout-sweep: ${summary.cancelledUnclaimed} unclaimed-cancelled, ` +
+          `${summary.returnedToPool} returned-to-pool, ${summary.cancelledAbandoned} abandoned-cancelled, ` +
+          `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
+      );
+    }
+  });
+});
+if (roles.has("housekeeping")) console.log("[edit-request] Q14 timeout sweep cron registered (every 5m)");
 
 // ─── ULTRA LATE rollover + admin backlog alert (Inc 5b) ──────────────────────
 //

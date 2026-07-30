@@ -190,7 +190,15 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // wrappers) with TWO independent lane crons — one for the stray
     // inspiration rotation, one for the all-user view sync. Net -1. See
     // worker/refresh-orchestrator-tick.ts.
-    expect(cronLineIdxs.length).toBe(46);
+    // 46 -> 47: the V2 editing marketplace added the "edit-request-timeout-sweep"
+    // cron ("*/5 * * * *", gated on roles.has("housekeeping")) to run
+    // sweepEditRequestTimeouts() — owner spec Q14's two timers (24h to claim,
+    // 72h to deliver). It is REGISTERED here rather than left as a callable core
+    // precisely because of the 46->47 lesson above: a sweep nothing triggers is
+    // dead code, and this one is what CANCELS AND REFUNDS a creator's 4 credits
+    // when no editor picks the job up, so leaving it unwired would silently keep
+    // creators charged for work that never happens.
+    expect(cronLineIdxs.length).toBe(47);
   });
 
   it("every cron.schedule( site is role-gated — either inline on the same line (`if (roles.has(\"role\")) cron.schedule(`) or wrapped by an `if (publishActive) {` / `if (roles.has(\"role\")) {` block opener within the preceding 15 lines", () => {

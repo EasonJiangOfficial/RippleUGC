@@ -155,6 +155,52 @@ export const EDIT_REQUEST_MAX_RECLAIMS = 1;
 /** Credit ledger reference type for an edit request. */
 export const EDIT_REQUEST_REF_TYPE = "EDIT_REQUEST";
 
+/**
+ * ═══ INGREDIENT STORAGE-PATH OWNERSHIP GUARD ═══════════════════════════════
+ * Ingredient rows carry a `storagePath`, and the submit payload is CLIENT-SUPPLIED.
+ * Without this guard a creator could name ANY object in the bucket — including
+ * another user's video — and have it attached to their request and handed to an
+ * editor. That is the exact class of defect the Resources-library rewrite fixed
+ * (`lib/org/resources.ts`: server-derived keys, `..` rejection) and that
+ * `app/api/videos/presign/route.ts` still exhibits.
+ *
+ * Every ingredient path MUST live under this creator's own prefix. The prefix is
+ * derived from the SESSION user id server-side, so it cannot be spoofed by the
+ * payload.
+ *
+ * ⚠️ THIS IS A NECESSARY BUT NOT COMPLETE GUARD. It proves OWNERSHIP of the key
+ * namespace; it does NOT re-verify that the bytes exist, nor that the declared
+ * `contentType`/`sizeBytes` match the stored object. The full pattern
+ * (`headObject` re-verify + MIME allowlist + size cap + delete-on-failure) needs a
+ * presign route, which belongs to the ingredient-upload unit and does not exist
+ * yet — see the unit report. Until it lands, `contentType`/`sizeBytes` on
+ * EditRequestAsset are CLIENT CLAIMS and must not be trusted for billing,
+ * quota, or transcoding decisions.
+ */
+export const EDIT_REQUEST_ASSET_PREFIX = "edit-requests";
+
+export function editRequestAssetPrefix(creatorUserId: string): string {
+  return `${EDIT_REQUEST_ASSET_PREFIX}/${creatorUserId}/`;
+}
+
+/**
+ * True iff `storagePath` is inside this creator's own ingredient namespace and
+ * contains no traversal. Rejects `..` anywhere, a leading `/`, and backslashes
+ * (which some storage layers normalise into separators).
+ */
+export function isOwnedEditRequestAssetPath(
+  storagePath: string,
+  creatorUserId: string,
+): boolean {
+  if (!storagePath || storagePath.startsWith("/")) return false;
+  if (storagePath.includes("..") || storagePath.includes("\\")) return false;
+  if (storagePath.includes(" ")) return false;
+  const prefix = editRequestAssetPrefix(creatorUserId);
+  if (!storagePath.startsWith(prefix)) return false;
+  // Must name something INSIDE the prefix, not the prefix itself.
+  return storagePath.length > prefix.length;
+}
+
 /** The debit idempotency key. Derived from the request id — one charge per
  *  request, never per ingredient file and never per retry. */
 export function editRequestChargeKey(editRequestId: string): string {
@@ -210,6 +256,7 @@ export type CreateEditRequestResult =
        *  INSUFFICIENT_CREDITS / CREDITS_HALTED / ACCOUNT_FROZEN — from the engine. */
       reason:
         | "NO_REFERENCE_VIDEO"
+        | "INVALID_ASSET_PATH"
         | "PLAN_NOT_ELIGIBLE"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
@@ -261,6 +308,21 @@ export async function createEditRequest(
       message:
         "Attach a reference video before sending this request to the editors.",
     };
+  }
+
+  // ── (2b) INGREDIENT OWNERSHIP — reject any path outside this creator's own
+  // namespace, BEFORE money moves. A client-named key could otherwise point at
+  // another user's object and hand it to an editor.
+  for (const asset of input.assets ?? []) {
+    if (!isOwnedEditRequestAssetPath(asset.storagePath, input.creatorUserId)) {
+      return {
+        ok: false,
+        status: 400,
+        reason: "INVALID_ASSET_PATH",
+        message:
+          "One of the uploaded files could not be verified. Re-upload your ingredients and try again.",
+      };
+    }
   }
 
   const editRequestId = createId();

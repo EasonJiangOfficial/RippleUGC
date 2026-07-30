@@ -203,6 +203,12 @@ function toTime(v: unknown): number {
 
 export function createFakeMarketplacePrisma() {
   const credits = createFakeCreditPrisma();
+  /**
+   * The credit fake's delegates, viewed structurally so they can be re-mounted on
+   * the merged client. ONE contained cast, exactly like the credit fake's own
+   * `tx` cast — not a claim that either object satisfies the whole Prisma client.
+   */
+  const creditDelegates = credits.client as unknown as Record<string, unknown>;
 
   let idCounter = 0;
   const nextId = (prefix: string) => {
@@ -538,10 +544,10 @@ export function createFakeMarketplacePrisma() {
       },
     },
     // The credit delegates — the REAL engine runs against the REAL credit fake.
-    creditAccount: (credits.client as Record<string, unknown>).creditAccount,
-    creditLedgerEntry: (credits.client as Record<string, unknown>).creditLedgerEntry,
-    creditCycleEvent: (credits.client as Record<string, unknown>).creditCycleEvent,
-    creditKillSwitch: (credits.client as Record<string, unknown>).creditKillSwitch,
+    creditAccount: creditDelegates.creditAccount,
+    creditLedgerEntry: creditDelegates.creditLedgerEntry,
+    creditCycleEvent: creditDelegates.creditCycleEvent,
+    creditKillSwitch: creditDelegates.creditKillSwitch,
     async $transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
       // Passes the MERGED client, so a callback that charges credits AND writes an
       // EditRequest in one transaction sees both surfaces — which is exactly what
