@@ -125,6 +125,7 @@ describe("GET /api/brand/creators/[id]/latest-posts · scope", () => {
       disconnectedAt: null,
       OR: [
         { campaign: { brandId: BRAND_ID } },
+        { campaignId: null },
         { campaign: { brandId: null } },
       ],
     });
