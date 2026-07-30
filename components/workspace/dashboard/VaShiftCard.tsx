@@ -1,7 +1,8 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, Coffee, Loader2, Send } from "lucide-react";
+import { CalendarClock, Coffee, Send } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 
 interface ShiftBreak {
@@ -76,7 +77,7 @@ export function VaShiftCard() {
     return (
       <GlassCard>
         <div className="flex items-center gap-2 text-sm text-[var(--glass-text-muted)]">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading your shift…
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Loading your shift…
         </div>
       </GlassCard>
     );
@@ -150,7 +151,7 @@ export function VaShiftCard() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-warning)]/15 px-3 py-1.5 text-sm font-medium text-[var(--color-warning)] hover:bg-[var(--color-warning)]/25 disabled:opacity-50"
             >
               {requesting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
               ) : (
                 <Send className="h-4 w-4" />
               )}

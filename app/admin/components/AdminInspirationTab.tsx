@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   Tags,
   Star,
@@ -9,7 +10,6 @@ import {
   Users,
   Plus,
   Trash2,
-  Loader2,
   RefreshCw,
   Save,
   Pencil,
@@ -449,7 +449,7 @@ function NichesView({
           className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
         >
           {adding ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={16} />
           ) : (
             <Plus className="w-4 h-4" />
           )}
@@ -517,7 +517,7 @@ function NichesView({
                     className="text-themed/40 hover:text-red-400"
                   >
                     {busyId === n.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <RippleLoader variant="inline" hideLabel color="current" label="Deleting" size={16} />
                     ) : (
                       <Trash2 className="w-4 h-4" />
                     )}
@@ -1093,7 +1093,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
           >
             {adding ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={16} />
             ) : (
               <Plus className="w-4 h-4" />
             )}
@@ -1181,7 +1181,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {bulkAssigning ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Assigning" size={14} />
           ) : (
             <Wand2 className="h-3.5 w-3.5" />
           )}
@@ -1220,8 +1220,8 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       )}
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+        <div className="relative flex h-32 items-center justify-center overflow-hidden">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : creators.length === 0 ? (
         <p className="text-sm text-themed/40 py-6 text-center">
@@ -1389,7 +1389,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   title="Scrape now (enqueues a background job)"
                 >
                   {rescrapingId === c.id ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Scraping" size={16} />
                   ) : (
                     <RefreshCw className="w-4 h-4" />
                   )}
@@ -1443,7 +1443,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                       title="Take them off the page AND stop suggesting them for review. Permanent until you promote them by hand."
                     >
                       {removingId === c.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Removing" size={14} />
                       ) : (
                         <Ban className="w-3.5 h-3.5" />
                       )}
@@ -1453,7 +1453,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                 )}
                 </div>
                 {busyId === c.id && (
-                  <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} className="text-themed/40" />
                 )}
               </div>
               {c.scrapeError && (
@@ -1613,8 +1613,8 @@ function PopularReviewQueueView({
       )}
 
       {loading ? (
-        <div className="flex justify-center py-8">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+        <div className="relative flex h-32 items-center justify-center overflow-hidden">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : candidates.length === 0 ? (
         // Deliberate empty state, not a broken one. The queue was genuinely
@@ -1727,7 +1727,7 @@ function PopularReviewQueueView({
                 title="Add this creator to the Inspiration page."
               >
                 {busyId === c.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Adding" size={14} />
                 ) : (
                   <Check className="h-3.5 w-3.5" />
                 )}
@@ -2033,8 +2033,8 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
 
   if (loading) {
     return (
-      <div className="flex justify-center py-8">
-        <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+      <div className="relative flex h-32 items-center justify-center overflow-hidden">
+        <RippleLoader variant="drop" className="absolute" />
       </div>
     );
   }
@@ -2179,7 +2179,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
               className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={16} />
               ) : (
                 <Save className="w-4 h-4" />
               )}
@@ -2269,7 +2269,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
                         title="Refetch metadata"
                       >
                         {busyVideoId === v.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={12} />
                         ) : (
                           <RefreshCw className="w-3 h-3" />
                         )}
@@ -2473,7 +2473,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
           title="Check every popular creator for videos they've posted since the last check."
         >
           {syncing ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Syncing" size={16} />
           ) : (
             <RefreshCw className="w-4 h-4" />
           )}
@@ -2516,7 +2516,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-50"
               >
                 {backfilling ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Backfilling" size={16} />
                 ) : (
                   <Wand2 className="w-4 h-4" />
                 )}
@@ -2557,7 +2557,7 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
                 className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm font-medium text-themed hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
               >
                 {seeding ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Seeding" size={16} />
                 ) : (
                   <Database className="w-4 h-4" />
                 )}

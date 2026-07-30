@@ -1,8 +1,9 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle2, Loader2, Save, Settings } from "lucide-react";
+import { CheckCircle2, Save, Settings } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
 import type { PfBuilderSettings } from "./types";
 
@@ -57,7 +58,7 @@ export default function SettingsSection() {
   if (loading || !form) {
     return (
       <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-muted" />
       </div>
     );
   }

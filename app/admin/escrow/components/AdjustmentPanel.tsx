@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * The AUDITED manual adjustment tool (spec §4.4) — the break-glass path that
@@ -20,7 +21,7 @@
  */
 import { useState } from "react";
 import { useSession } from "next-auth/react";
-import { AlertTriangle, Loader2, Clock } from "lucide-react";
+import { AlertTriangle, Clock } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd } from "./format";
 
@@ -242,7 +243,7 @@ export function AdjustmentPanel({ brandId, brandName, onPosted }: Props) {
               onClick={confirmPost}
               className="flex items-center gap-1.5 rounded-lg bg-[var(--color-danger)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
               Confirm &amp; post
             </button>
             <button

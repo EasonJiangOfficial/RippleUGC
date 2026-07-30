@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +13,7 @@ import {
   FileText,
   Copy,
   Check,
-  Loader2,
+
   X,
   Link as LinkIcon,
 } from "lucide-react";
@@ -486,7 +487,7 @@ export function InspirationCard({
                     >
                       {transcribing ? (
                         <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                           Transcribing...
                         </>
                       ) : budgetExhausted ? (

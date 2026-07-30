@@ -1,10 +1,11 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   GitMerge,
-  Loader2,
+
   Plus,
   Trash2,
   Upload,
@@ -218,7 +219,7 @@ export default function BrandLibrarySection() {
                 className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-sm text-themed-muted hover:text-themed disabled:opacity-50"
               >
                 {uploading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                 ) : (
                   <Upload className="h-4 w-4" />
                 )}
@@ -245,7 +246,7 @@ export default function BrandLibrarySection() {
               className="mt-3 flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-60"
             >
               {busy === "create" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
               ) : (
                 <Plus className="h-4 w-4" />
               )}
@@ -256,7 +257,7 @@ export default function BrandLibrarySection() {
           {/* Library list */}
           {loading ? (
             <div className="flex justify-center py-16">
-              <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-muted" />
             </div>
           ) : (
             <div className="space-y-2">
@@ -329,7 +330,7 @@ export default function BrandLibrarySection() {
           </p>
           {loading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-muted" />
             </div>
           ) : reviewBrands.length === 0 ? (
             <p className="py-10 text-center text-sm text-themed-muted">
