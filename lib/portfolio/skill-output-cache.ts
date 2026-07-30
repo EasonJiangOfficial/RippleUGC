@@ -514,7 +514,7 @@ export function computeSkillSourceHash(
     h.update(content);
     // Record separator between files so two adjacent file contents
     // cannot collide across the boundary.
-    h.update(" ");
+    h.update("\u0000");
   }
   return h.digest("hex").slice(0, SKILL_SOURCE_HASH_LEN);
 }
