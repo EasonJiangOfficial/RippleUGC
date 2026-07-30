@@ -9,6 +9,7 @@ import {
   postNeedsMetaIdentityConfirmation,
   postHasNeverGrantedPagePermissionFailure,
   reconnectPlatformsFromLogs,
+  isReconnectNoticeMootForPostStatus,
 } from "@/lib/posts/session-invalidated";
 
 describe("session-invalidated", () => {
@@ -279,6 +280,30 @@ describe("session-invalidated", () => {
           "TikTok daily posting limit reached for this creator",
         ),
       ).toBe(false);
+    });
+  });
+
+  describe("isReconnectNoticeMootForPostStatus — CURRENT-status exit for the reconnect banner", () => {
+    // Regression for the follow-on to #1168: a stale ERROR log latched the
+    // reconnect banner with no success/current-status exit. Facebook's
+    // transient Page-permission error can fire once, a retry can succeed, and
+    // the post can reach PUBLISHED — the stale log must stop mattering once
+    // that happens.
+    it("is moot once every target has succeeded (PUBLISHED)", () => {
+      expect(isReconnectNoticeMootForPostStatus("PUBLISHED")).toBe(true);
+    });
+
+    it("is moot for a dead post — nothing left to publish", () => {
+      expect(isReconnectNoticeMootForPostStatus("CANCELLED")).toBe(true);
+      expect(isReconnectNoticeMootForPostStatus("REJECTED")).toBe(true);
+    });
+
+    it("is NOT moot while a target may still be waiting on account action", () => {
+      expect(isReconnectNoticeMootForPostStatus("FAILED")).toBe(false);
+      expect(isReconnectNoticeMootForPostStatus("PARTIALLY_PUBLISHED")).toBe(false);
+      expect(isReconnectNoticeMootForPostStatus("PUBLISHING")).toBe(false);
+      expect(isReconnectNoticeMootForPostStatus("SCHEDULED")).toBe(false);
+      expect(isReconnectNoticeMootForPostStatus("PENDING_APPROVAL")).toBe(false);
     });
   });
 
