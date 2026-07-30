@@ -25,13 +25,19 @@ vi.mock("@/lib/feature-flags", () => featureFlags);
 const capturedWorkerArgs = vi.hoisted(() => ({
   name: undefined as string | undefined,
   processor: undefined as ((job: unknown) => unknown) | undefined,
+  opts: undefined as Record<string, unknown> | undefined,
 }));
 
 vi.mock("bullmq", () => ({
   Worker: class {
-    constructor(name: string, processor: (job: unknown) => unknown) {
+    constructor(
+      name: string,
+      processor: (job: unknown) => unknown,
+      opts?: Record<string, unknown>,
+    ) {
       capturedWorkerArgs.name = name;
       capturedWorkerArgs.processor = processor;
+      capturedWorkerArgs.opts = opts;
     }
     on() {
       return this;
@@ -448,6 +454,124 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       );
     });
 
+    describe("F7: web_search tool-call metering", () => {
+      async function runGenerativeWithBody(
+        body: Record<string, unknown>,
+        askQueryId = "ask-f7",
+      ) {
+        featureFlags.INSPIRATION_ASK_DISABLED = false;
+        classifyAskModelTierMock.mockReturnValueOnce("generative");
+        prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+          id: askQueryId,
+          status: "pending",
+          userId: `user-${askQueryId}`,
+        });
+        prismaMock.trendAskQuery.update.mockResolvedValue({});
+        fetchMock.mockResolvedValue({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(body),
+        });
+        await import("@/worker/inspiration-ask");
+        await capturedWorkerArgs.processor!({
+          id: `job-${askQueryId}`,
+          data: {
+            askQueryId,
+            question: "irrelevant — tier is forced by the mock",
+            context: { videoBlocks: [] },
+          },
+        });
+      }
+
+      it("meters the REAL web_search_call count when output[] is usable", async () => {
+        await runGenerativeWithBody({
+          output_text: "Answer.",
+          usage: { input_tokens: 10, output_tokens: 5 },
+          output: [
+            { type: "web_search_call" },
+            { type: "web_search_call" },
+            { type: "message", content: [{ type: "output_text", text: "Answer." }] },
+          ],
+        });
+
+        expect(meterUsageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            provider: "openai",
+            operation: "chat",
+            model: "gpt-4o-mini",
+            unit: "web_search_call",
+            quantity: 2,
+            estimatedQty: false,
+          }),
+        );
+      });
+
+      it("meters a REAL zero count when output[] is usable but contains no web_search_call items", async () => {
+        await runGenerativeWithBody({
+          output_text: "Answer.",
+          usage: { input_tokens: 10, output_tokens: 5 },
+          output: [
+            { type: "message", content: [{ type: "output_text", text: "Answer." }] },
+          ],
+        });
+
+        expect(meterUsageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            unit: "web_search_call",
+            quantity: 0,
+            estimatedQty: false,
+          }),
+        );
+      });
+
+      it("falls back to metering the GRANT (quantity 1, estimated) when output[] is absent", async () => {
+        // mockOpenAiSuccess's default shape (output_text only, no output[])
+        // is exactly the real-world case that can't yield a per-call count.
+        await runGenerativeWithBody({
+          output_text: "Answer.",
+          usage: { input_tokens: 10, output_tokens: 5 },
+        });
+
+        expect(meterUsageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            unit: "web_search_call",
+            quantity: 1,
+            estimatedQty: true,
+          }),
+        );
+      });
+
+      it("never meters web_search_call for creative or lookup tiers (no tool was ever granted)", async () => {
+        for (const tier of ["creative", "lookup"] as const) {
+          vi.clearAllMocks();
+          featureFlags.INSPIRATION_ASK_DISABLED = false;
+          classifyAskModelTierMock.mockReturnValueOnce(tier);
+          const askQueryId = `ask-f7-${tier}`;
+          prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+            id: askQueryId,
+            status: "pending",
+            userId: `user-${askQueryId}`,
+          });
+          prismaMock.trendAskQuery.update.mockResolvedValue({});
+          mockOpenAiSuccess("Answer.");
+          await import("@/worker/inspiration-ask");
+          await capturedWorkerArgs.processor!({
+            id: `job-${askQueryId}`,
+            data: {
+              askQueryId,
+              question: "irrelevant — tier is forced by the mock",
+              context: { videoBlocks: [] },
+            },
+          });
+
+          const webSearchCalls = meterUsageMock.mock.calls.filter(
+            ([arg]) => (arg as { unit?: string }).unit === "web_search_call",
+          );
+          expect(webSearchCalls).toHaveLength(0);
+        }
+      });
+    });
+
     it("classifies with hasVideoLinks derived from the job's videoUrls", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = false;
       prismaMock.trendAskQuery.findUnique.mockResolvedValue({
@@ -523,6 +647,138 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       });
       expect(timeoutSpy).toHaveBeenCalledWith(5 * 60 * 1000);
       timeoutSpy.mockRestore();
+    });
+
+    // F6 fix (cost-control): lockDuration used to be bit-for-bit equal to
+    // the GENERATIVE LLM timeout (5 min) — zero slack for the link-
+    // resolution phase that runs BEFORE the LLM call, so a slow resolution
+    // could get a healthy job marked stalled and redelivered, paying for a
+    // duplicate OpenAI call. lockDuration must now exceed the worst-case
+    // TOTAL job time (bounded link resolution + the longest LLM timeout).
+    it("F6: BullMQ lockDuration exceeds worst-case link-resolution + LLM time, with real slack", async () => {
+      await import("@/worker/inspiration-ask");
+      const lockDuration = capturedWorkerArgs.opts?.lockDuration as number;
+
+      const LLM_TIMEOUT_WEB_MS = 5 * 60 * 1000;
+      // Whatever wall-clock budget the module bounds link resolution to, the
+      // lock must cover MORE than the LLM timeout alone — the old, broken
+      // relationship this fix closes was lockDuration === LLM_TIMEOUT_WEB_MS
+      // (zero slack for the link-resolution phase that runs first).
+      expect(lockDuration).toBeGreaterThan(LLM_TIMEOUT_WEB_MS);
+      const impliedLinkBudgetPlusSlack = lockDuration - LLM_TIMEOUT_WEB_MS;
+      // At least a real link-resolution budget (some positive minutes) PLUS
+      // at least a minute of pure slack on top of that — not just a single
+      // token millisecond bumped onto the old literal.
+      expect(impliedLinkBudgetPlusSlack).toBeGreaterThanOrEqual(60_000 + 60_000);
+      // Pin the exact value so a future edit can't silently shrink it back
+      // toward equality without this test failing.
+      expect(lockDuration).toBe(11 * 60 * 1000); // 4 (link budget) + 5 (LLM) + 2 (slack) min
+    });
+  });
+
+  describe("F6: link-resolution wall-clock budget", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("answers WITHOUT the pasted link, reporting a timeout failure, when resolution exceeds the budget", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-link-timeout",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer without the pasted video.");
+      askLinksMock.buildLinkNote.mockReturnValueOnce(
+        "Note: 1 provided link could not be processed:\n" +
+          "- https://www.tiktok.com/@a/video/1 — timed out resolving/transcribing this link",
+      );
+      // Simulate a link resolution that never settles within the budget —
+      // e.g. a wedged yt-dlp download / Groq call with no timeout of its own.
+      askLinksMock.resolveUserVideoLinks.mockReturnValueOnce(
+        new Promise(() => {}),
+      );
+      await import("@/worker/inspiration-ask");
+
+      const runPromise = capturedWorkerArgs.processor!({
+        id: "job-link-timeout",
+        data: {
+          askQueryId: "ask-link-timeout",
+          question: "What do you make of this?",
+          context: { videoBlocks: [] },
+          videoUrls: ["https://www.tiktok.com/@a/video/1"],
+        },
+      });
+
+      // Advance past the link-resolution budget (well under lockDuration).
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      await runPromise;
+
+      expect(askLinksMock.buildLinkNote).toHaveBeenCalledWith(
+        [
+          {
+            url: "https://www.tiktok.com/@a/video/1",
+            reason: "timed out resolving/transcribing this link",
+          },
+        ],
+        0,
+      );
+      const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(updateCall.data.status).toBe("done");
+      expect(updateCall.data.answer).toContain(
+        "Answer without the pasted video.",
+      );
+    });
+
+    it("does not wait for a slow resolveUserVideoLinks once it settles under the budget", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-link-fast",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer grounded in the pasted video.");
+      askLinksMock.buildLinkNote.mockReturnValueOnce(null);
+      askLinksMock.resolveUserVideoLinks.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  items: [
+                    { url: "https://www.tiktok.com/@a/video/1", cached: false },
+                  ],
+                  failures: [],
+                }),
+              30_000,
+            );
+          }),
+      );
+      await import("@/worker/inspiration-ask");
+
+      const runPromise = capturedWorkerArgs.processor!({
+        id: "job-link-fast",
+        data: {
+          askQueryId: "ask-link-fast",
+          question: "What do you make of this?",
+          context: { videoBlocks: [] },
+          videoUrls: ["https://www.tiktok.com/@a/video/1"],
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      await runPromise;
+
+      const updateCall = prismaMock.trendAskQuery.update.mock.calls[0][0];
+      expect(updateCall.data.answer).toBe(
+        "Answer grounded in the pasted video.",
+      );
     });
   });
 
