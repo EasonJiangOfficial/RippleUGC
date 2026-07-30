@@ -16,7 +16,11 @@
  * promise — never silently over- or under-deliver vs. the pricing page.
  */
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+// Parallel hand-written union (see the same note in lib/plan.ts). `LITE` added
+// by the Ripple V2 Hyper Credits epic so Prisma's generated `Plan` — which now
+// declares LITE — stays assignable to it. No marketed LITE limits exist yet;
+// PLAN_LIMITS below is keyed by lower-case tier name and is unaffected.
+export type Plan = "FREE" | "LITE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
 export interface PlanFeature {
   feature: string;

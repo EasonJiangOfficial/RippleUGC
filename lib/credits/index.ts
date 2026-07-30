@@ -1,0 +1,142 @@
+/**
+ * Hyper Credits — the public surface.
+ *
+ * ONE import site for the whole engine:
+ *
+ *   import { debitCredits, refundCredits } from "@/lib/credits";
+ *
+ * ─── WORKER-SAFE BY CONSTRUCTION ─────────────────────────────────────────
+ * Everything re-exported here is Prisma-only: no `next/*`, no `next-auth`, no
+ * `NextResponse`, no `lib/plan.ts`, no `lib/alerts/*`. That is a hard
+ * requirement, not a preference — `worker/` runs as a separate Railway process
+ * and is the component that OBSERVES a permanent publish failure, so it must be
+ * able to call `refundCredits`. Enforced at every depth by
+ * lib/credits/__tests__/boundary.test.ts.
+ *
+ * ─── WHAT THIS MODULE OWNS, AND WHAT IT DOES NOT ─────────────────────────
+ * Owns: the ledger, pricing, debit/refund/grant/expire, balance reads, the kill
+ * switch, and reconciliation.
+ *
+ * Also owns the CREDIT POLICY — which plans are metered and their allotments
+ * (lib/credits/plans.ts, owner spec Q7/Q8). That is genuinely credit-domain
+ * knowledge and it has to be Prisma-only, so it cannot live in `lib/plan.ts`.
+ *
+ * Does NOT own, on purpose:
+ *   - plan RESOLUTION. Every entrypoint takes the user's **effective** plan as
+ *     an explicit argument; `effectivePlan` (trials, ULTRA passthrough, lapsed
+ *     subscriptions) stays in `lib/plan.ts`, which this module must never import
+ *     because it pulls next-auth and would break the worker.
+ *   - the LITE/PRO/MAX tier RESTRUCTURE and the ULTRA→MAX customer migration.
+ *     Both are a later unit. This unit only added the `LITE` enum value.
+ *   - WHERE debit is called from. The scheduling layer is a separate unit. It
+ *     should call `debitCreditsInTx` in the SAME transaction that creates the
+ *     ScheduledPost rows, so "debited" and "scheduled" commit together.
+ *   - what counts as a PERMANENT failure. The publish pipeline decides; see
+ *     lib/credits/refund.ts, which also flags the still-open owner question
+ *     about user-caused failures.
+ *   - top-up PURCHASES (a Stripe webhook posts a TOPUP entry).
+ *
+ * ⚠️ DO NOT WIRE ANY OF THIS INTO `incrementPostUsage`. That function is an
+ * explicit NO-OP with two live call sites that look exactly like real quota
+ * debits. Anything hooked into it debits nothing.
+ */
+
+// ─── Pricing ───────────────────────────────────────────────────────────────
+export {
+  BILLABLE_ACTIONS,
+  CREDIT_RATE_TABLES,
+  CREDIT_RATE_VERSION,
+  creditRateTable,
+  isBillableAction,
+  priceCredits,
+  type BillableAction,
+  type CreditRateTable,
+} from "./rates";
+
+// ─── WHICH PLANS ARE METERED (owner spec Q7/Q8) ─────────────────────────────
+// LITE is NOT credit-metered. Read lib/credits/plans.ts before touching any
+// credit gate — "LITE has 0 credits" and "LITE is outside the credit system"
+// look identical in a table and behave in opposite ways.
+export {
+  CREDIT_METERED_PLANS,
+  isCreditMeteredPlan,
+  MONTHLY_CREDIT_ALLOTMENT,
+  monthlyCreditAllotment,
+  type CreditMeteredPlan,
+} from "./plans";
+
+// ─── Accounts and balances ─────────────────────────────────────────────────
+export {
+  getCreditBalance,
+  getOrCreateCreditAccount,
+  getOrCreateCreditAccountInTx,
+  type CreditBalance,
+} from "./account";
+
+// ─── Spend ─────────────────────────────────────────────────────────────────
+export {
+  debitCredits,
+  debitCreditsInTx,
+  quoteCredits,
+  type DebitCreditsInput,
+  type DebitCreditsResult,
+  type DebitRefusalReason,
+} from "./debit";
+
+// ─── Give back ─────────────────────────────────────────────────────────────
+export {
+  refundableCredits,
+  refundCredits,
+  refundCreditsInTx,
+  type RefundCreditsInput,
+  type RefundCreditsResult,
+} from "./refund";
+
+// ─── Monthly cycle ─────────────────────────────────────────────────────────
+export {
+  expireCycleCredits,
+  expireCycleCreditsInTx,
+  grantCycleCredits,
+  grantCycleCreditsInTx,
+  type ExpireCycleCreditsInput,
+  type ExpireCycleCreditsResult,
+  type GrantCycleCreditsInput,
+  type GrantCycleCreditsResult,
+} from "./cycle";
+
+// ─── Ledger primitives + reconciliation ────────────────────────────────────
+export {
+  assertCreditInvariant,
+  deriveCreditBalance,
+  postCreditEntry,
+  postCreditEntryInTx,
+  type DerivedCreditBalance,
+  type PostCreditEntryInput,
+  type PostCreditEntryResult,
+} from "./ledger";
+
+// ─── Emergency stop (FAILS CLOSED — see kill-switch.ts) ────────────────────
+export {
+  CREDIT_KILL_SWITCH_ID,
+  creditSpendRefusal,
+  readCreditKillSwitch,
+  type CreditKillSwitchState,
+  type CreditSpendRefusal,
+} from "./kill-switch";
+
+// ─── Errors + low-level primitives ─────────────────────────────────────────
+export {
+  CreditAccountFrozenError,
+  CreditAccountNotFoundError,
+  CreditAmountTooLargeError,
+  CreditError,
+  CreditInvariantViolationError,
+  IdempotencyPayloadMismatchError,
+  InsufficientCreditsError,
+  InvalidCreditEntryError,
+  RefundExceedsChargeError,
+  StaleCreditVersionError,
+  UnknownRateVersionError,
+} from "./errors";
+
+export { CREDIT_TX_OPTIONS, MAX_CREDIT_AMOUNT, type PrismaTx } from "./tx";

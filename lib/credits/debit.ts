@@ -1,0 +1,317 @@
+/**
+ * Hyper Credits — `debitCredits`, the SCHEDULE-TIME charge.
+ *
+ * Owner spec Q3: "Debit at schedule, refund on failure". This is the debit half.
+ *
+ * ─── Why insufficiency is a RESULT and not an exception ───────────────────
+ * Spec: "Insufficient balance ⇒ BLOCK the schedule, surfacing a buy-top-ups
+ * upsell. Never deliver unpaid work; no overdraft; no auto-purchase."
+ *
+ * Insufficiency is therefore an ORDINARY, EXPECTED outcome that the UI must
+ * render, complete with the numbers the upsell needs (required, balance,
+ * shortfall). Throwing would push every call site into a try/catch that
+ * reconstructs those numbers from a message string. So the contract is:
+ *
+ *   ok: true   -> charged (or replayed). Proceed with the schedule.
+ *   ok: false  -> DO NOT SCHEDULE. `reason` says why; render the upsell for
+ *                 INSUFFICIENT_CREDITS.
+ *   throws     -> a bug or a lost race (StaleCreditVersionError). Nothing was
+ *                 written; retry the whole operation. See errors.ts.
+ *
+ * A call site must never treat a thrown error as "no credits" or a refusal as
+ * "probably fine" — both directions leak unpaid work.
+ *
+ * ─── FAN-OUT: one post to N accounts is ONE credit ────────────────────────
+ * `idempotencyKey` must be derived from the scheduled post GROUP, never from a
+ * PostTarget. That makes non-multiplication structural rather than a rule
+ * someone has to remember: a scheduling layer that loops over five targets with
+ * the same group key charges once, because calls 2..5 are replay acks.
+ *
+ * ─── Integration note for the scheduling layer (NOT wired here) ───────────
+ * Prefer `debitCreditsInTx` inside the SAME transaction that creates the
+ * ScheduledPost rows, so "debited" and "scheduled" commit together and a crash
+ * between them cannot bill for work that was never queued.
+ *
+ * DO NOT wire any of this into `incrementPostUsage`: that function is an
+ * explicit NO-OP with two live call sites that LOOK like real quota debits.
+ * Anything hooked into it debits nothing at all.
+ */
+import type { Plan } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { getCreditBalance } from "./account";
+import { isCreditMeteredPlan } from "./plans";
+import { creditSpendRefusal } from "./kill-switch";
+import { postCreditEntryInTx } from "./ledger";
+import { priceCredits, type BillableAction } from "./rates";
+import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+
+export interface DebitCreditsInput {
+  userId: string;
+  /**
+   * The user's **EFFECTIVE** plan — `effectivePlan(user)` from lib/plan.ts, NOT
+   * the raw `user.plan` column (a trialing user's stored plan is not their
+   * effective plan).
+   *
+   * REQUIRED, and checked FIRST: a plan that is not credit-metered (LITE, FREE,
+   * ADMIN, ULTRA) returns immediately with `ok: true, metered: false` and NEVER
+   * touches the credit tables. This module cannot resolve the plan itself
+   * because `effectivePlan` lives in lib/plan.ts, which pulls next-auth and
+   * would break the worker.
+   */
+  plan: Plan;
+  /** Priced by the versioned rate table (lib/credits/rates.ts). */
+  action: BillableAction;
+  /** Billable OPERATIONS, not per-platform targets. Defaults to 1. */
+  unitCount?: number;
+  /** Provenance, and the identity the REFUND bound is computed over. Both are
+   *  REQUIRED: a debit that cannot be traced back to a reference can never be
+   *  refunded when the work permanently fails. */
+  refType: string;
+  refId: string;
+  /** MUST be derived from the post GROUP, never a PostTarget — see header. */
+  idempotencyKey: string;
+  cycleKey?: string | null;
+  memo?: string | null;
+}
+
+export type DebitRefusalReason =
+  /** Not enough credits. Render the buy-top-ups upsell. */
+  | "INSUFFICIENT_CREDITS"
+  /** The Hyper Credit kill switch is engaged (or unreadable — it fails CLOSED). */
+  | "CREDITS_HALTED"
+  /** This specific account is frozen by an operator. */
+  | "ACCOUNT_FROZEN";
+
+export type DebitCreditsResult =
+  /**
+   * The plan is NOT credit-metered (LITE, FREE, ADMIN, ULTRA — see
+   * lib/credits/plans.ts). Nothing was charged and nothing was read.
+   *
+   * ⚠️ `ok: true` IS LOAD-BEARING AND MUST NOT BE "CORRECTED" TO false.
+   * The overwhelmingly common call-site shape is:
+   *
+   *     const res = await debitCredits(...);
+   *     if (!res.ok) return blockWithUpsell(res);
+   *     // proceed to schedule
+   *
+   * With `ok: true`, that naive shape does the RIGHT thing for a LITE user:
+   * it proceeds, and LITE stays on the old Post-for-Me quota path. With
+   * `ok: false` it would block every LITE user with a credits error — the single
+   * most likely way this whole design goes wrong (owner spec Q8). Discriminate
+   * on `metered` only when you actually need to know.
+   */
+  | {
+      ok: true;
+      metered: false;
+      reason: "NOT_CREDIT_METERED";
+      plan: Plan;
+      chargedCredits: 0;
+      balanceCredits: 0;
+    }
+  | {
+      ok: true;
+      metered: true;
+      /** true when this key had already been charged — no new charge occurred. */
+      duplicate: boolean;
+      chargedCredits: number;
+      balanceCredits: number;
+      entryId: string;
+      rateVersion: number;
+    }
+  | {
+      ok: false;
+      metered: true;
+      reason: DebitRefusalReason;
+      requiredCredits: number;
+      balanceCredits: number;
+      /** Credits the user must buy to proceed. 0 for a non-balance refusal. */
+      shortfallCredits: number;
+      message: string;
+    };
+
+/**
+ * Charge for a billable action, inside a caller-owned transaction.
+ *
+ * ORDER OF CHECKS IS DELIBERATE:
+ *   1. idempotency (via postCreditEntryInTx) — a replay of an ALREADY-CHARGED
+ *      key must succeed even if the balance has since fallen below the price, or
+ *      even if the kill switch is now engaged. The work is already paid for, and
+ *      possibly already delivered; refusing the replay would make the caller
+ *      think it must not proceed and could strand a paid-for post.
+ *   2. kill switch — fails CLOSED.
+ *   3. frozen account.
+ *   4. balance.
+ */
+export async function debitCreditsInTx(
+  tx: PrismaTx,
+  input: DebitCreditsInput,
+): Promise<DebitCreditsResult> {
+  // ══════════════════════════════════════════════════════════════════════════
+  // (0) NOT CREDIT-METERED — THE VERY FIRST CHECK, BEFORE EVERYTHING.
+  //
+  // Owner spec Q8: LITE is outside the credit system. This returns before the
+  // rate lookup, before any account read, before the kill switch, and before
+  // any write — so a LITE user cannot be blocked, cannot be charged, and cannot
+  // have a CreditAccount materialised as a side effect of scheduling a post.
+  //
+  // It is deliberately an EXPLICIT PLAN BRANCH and not an emergent consequence
+  // of a zero balance: "LITE has 0 credits" and "LITE is not metered" look the
+  // same in a table and behave in opposite ways.
+  // ══════════════════════════════════════════════════════════════════════════
+  if (!isCreditMeteredPlan(input.plan)) {
+    return {
+      ok: true,
+      metered: false,
+      reason: "NOT_CREDIT_METERED",
+      plan: input.plan,
+      chargedCredits: 0,
+      balanceCredits: 0,
+    };
+  }
+
+  const requiredCredits = priceCredits(input.action, input.unitCount ?? 1);
+
+  const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+
+  // (1) Replay of an already-charged key: ack it before any gate below.
+  if (account) {
+    const existing = await tx.creditLedgerEntry.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+    });
+    if (existing && existing.creditAccountId === account.id) {
+      return {
+        ok: true,
+        metered: true,
+        duplicate: true,
+        chargedCredits: Math.abs(existing.amountCredits),
+        balanceCredits: account.balanceCredits,
+        entryId: existing.id,
+        rateVersion: existing.rateVersion,
+      };
+    }
+  }
+
+  // (2) Kill switch — fails CLOSED (engaged OR unreadable both refuse).
+  const halted = await creditSpendRefusal(tx);
+  if (halted.refused) {
+    return {
+      ok: false,
+      metered: true,
+      reason: "CREDITS_HALTED",
+      requiredCredits,
+      balanceCredits: account?.balanceCredits ?? 0,
+      shortfallCredits: 0,
+      message: halted.reason,
+    };
+  }
+
+  // No account = no credits. NEVER auto-provision and NEVER auto-grant here.
+  if (!account) {
+    return {
+      ok: false,
+      metered: true,
+      reason: "INSUFFICIENT_CREDITS",
+      requiredCredits,
+      balanceCredits: 0,
+      shortfallCredits: requiredCredits,
+      message: `no credit balance: ${requiredCredits} credit(s) required`,
+    };
+  }
+
+  // (3) Frozen account.
+  if (account.status === "FROZEN") {
+    return {
+      ok: false,
+      metered: true,
+      reason: "ACCOUNT_FROZEN",
+      requiredCredits,
+      balanceCredits: account.balanceCredits,
+      shortfallCredits: 0,
+      message: `credit account is FROZEN; no billable work may be scheduled`,
+    };
+  }
+
+  // (4) Balance. A debit at EXACTLY the balance is allowed; one credit beyond is
+  // not. There is no overdraft and no auto-purchase.
+  if (account.balanceCredits < requiredCredits) {
+    return {
+      ok: false,
+      metered: true,
+      reason: "INSUFFICIENT_CREDITS",
+      requiredCredits,
+      balanceCredits: account.balanceCredits,
+      shortfallCredits: requiredCredits - account.balanceCredits,
+      message:
+        `insufficient credits: ${requiredCredits} required, ${account.balanceCredits} available ` +
+        `(buy ${requiredCredits - account.balanceCredits} more to continue)`,
+    };
+  }
+
+  const posted = await postCreditEntryInTx(tx, {
+    creditAccountId: account.id,
+    type: "DEBIT",
+    amountCredits: -requiredCredits,
+    action: input.action,
+    unitCount: input.unitCount ?? 1,
+    cycleKey: input.cycleKey ?? account.currentCycleKey,
+    refType: input.refType,
+    refId: input.refId,
+    idempotencyKey: input.idempotencyKey,
+    memo: input.memo ?? null,
+  });
+
+  return {
+    ok: true,
+    metered: true,
+    duplicate: posted.duplicate,
+    chargedCredits: requiredCredits,
+    balanceCredits: posted.account.balanceCredits,
+    entryId: posted.entry.id,
+    rateVersion: posted.entry.rateVersion,
+  };
+}
+
+/** Stand-alone entrypoint: opens its own interactive transaction. */
+export async function debitCredits(input: DebitCreditsInput): Promise<DebitCreditsResult> {
+  return prisma.$transaction(async (tx) => debitCreditsInTx(tx, input), CREDIT_TX_OPTIONS);
+}
+
+/**
+ * Read-only affordability check for a UI that wants to show the upsell BEFORE
+ * the user commits (e.g. disabling a Schedule button).
+ *
+ * NOT A RESERVATION and NOT A GATE. The balance can change between this call and
+ * the debit, so `debitCredits` remains the only authority — never treat a `true`
+ * here as permission to deliver work.
+ */
+export async function quoteCredits(
+  userId: string,
+  plan: Plan,
+  action: BillableAction,
+  unitCount = 1,
+): Promise<
+  | { metered: false; requiredCredits: 0; balanceCredits: 0; affordable: true; shortfallCredits: 0 }
+  | { metered: true; requiredCredits: number; balanceCredits: number; affordable: boolean; shortfallCredits: number }
+> {
+  // Same LITE-first rule as debitCreditsInTx: a non-metered plan is ALWAYS
+  // affordable, so a UI that disables the Schedule button on `!affordable`
+  // never disables it for a LITE user.
+  if (!isCreditMeteredPlan(plan)) {
+    return {
+      metered: false,
+      requiredCredits: 0,
+      balanceCredits: 0,
+      affordable: true,
+      shortfallCredits: 0,
+    };
+  }
+  const requiredCredits = priceCredits(action, unitCount);
+  const { balanceCredits } = await getCreditBalance(userId);
+  return {
+    metered: true,
+    requiredCredits,
+    balanceCredits,
+    affordable: balanceCredits >= requiredCredits,
+    shortfallCredits: Math.max(0, requiredCredits - balanceCredits),
+  };
+}

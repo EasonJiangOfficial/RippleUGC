@@ -26,7 +26,18 @@ import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+/**
+ * NOTE: this is a HAND-WRITTEN union, deliberately parallel to Prisma's
+ * generated `Plan` enum rather than derived from it. Adding a value to
+ * `enum Plan` in schema.prisma therefore does NOT add it here — but it DOES
+ * make Prisma's `Plan` un-assignable to this one, which is a compile error at
+ * every boundary where a `user.plan` read is passed into this module
+ * (`effectivePlan`, `EffectivePlanUser`). Keep the two in sync.
+ *
+ * `LITE` (Ripple V2 Hyper Credits epic) is present ONLY to keep that assignment
+ * valid now that schema.prisma declares it. See the PLAN_LIMITS note below.
+ */
+export type Plan = "FREE" | "LITE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
 /**
  * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
@@ -78,6 +89,27 @@ const ADMIN_LIMIT: PlanLimit = {
 
 export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
+  /**
+   * ⚠️ PLACEHOLDER — OWNED BY THE V2 TIER-RESTRUCTURE UNIT, NOT BY THE CREDIT
+   * LEDGER UNIT THAT ADDED IT.
+   *
+   * `satisfies Record<Plan, PlanLimit>` makes a LITE entry mandatory the moment
+   * `LITE` joins the union, so this key HAD to exist for the build to compile.
+   * Its VALUE is a product decision that has not been made: the owner has
+   * specified LITE's credit allotment (0 — LITE is not credit-metered at all,
+   * spec Q7/Q8) but NOT its Post-for-Me daily quota, which is what this table
+   * actually controls via `canCreatePost`.
+   *
+   * Pointed at FREE's caps deliberately, because that direction FAILS CLOSED:
+   * if the tier-restructure unit forgets to set real LITE numbers, LITE users
+   * are under-provisioned (visible, users complain, easy to fix) instead of
+   * silently handed PRO's capacity for a cheaper price (invisible revenue leak).
+   *
+   * SAFE TODAY: nothing can put a user on LITE. `planForPriceId` (lib/stripe.ts)
+   * returns only PRO | MAX | ULTRA | null, there is no LITE Stripe price, and no
+   * admin route offers it — so this row is unreachable until that unit lands.
+   */
+  LITE: MARKETED_PLAN_LIMITS.free,
   PRO: MARKETED_PLAN_LIMITS.pro,
   MAX: MARKETED_PLAN_LIMITS.max,
   ULTRA: MARKETED_PLAN_LIMITS.ultra,

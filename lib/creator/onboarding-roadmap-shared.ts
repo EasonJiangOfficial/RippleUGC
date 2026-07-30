@@ -8,7 +8,11 @@ export type CreatorOnboardingStepId =
   | "plan"
   | "publish";
 
-export type CreatorPlan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+// Parallel hand-written union (see lib/plan.ts). `LITE` added by the Ripple V2
+// Hyper Credits epic purely to keep Prisma's `Plan` assignable; no roadmap
+// behaviour branches on it yet — `requiresDriveForPlan` treats any non-FREE,
+// non-trialing tier the same, so LITE inherits the paid-tier path.
+export type CreatorPlan = "FREE" | "LITE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
 
 export interface CreatorOnboardingStep {
   id: CreatorOnboardingStepId;

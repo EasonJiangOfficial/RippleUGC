@@ -1,0 +1,568 @@
+/**
+ * In-memory fake Prisma client covering exactly the credit* model surface
+ * lib/credits/* uses. NOT a test file itself (no `.test.` in the name) — a
+ * shared helper imported by the credit suites.
+ *
+ * Deliberately modeled on lib/escrow/__tests__/fake-prisma.ts, including the
+ * three properties that make a fake-Prisma test NON-VACUOUS. Read this before
+ * writing a credit test, because a fake that lacks these lets a test pass while
+ * asserting nothing about the real `where` clause or the real transaction:
+ *
+ *   1. `updateMany` is a GENERIC, field-by-field guarded update. Every key in
+ *      `where` besides `id` must strictly equal the CURRENT row's value or the
+ *      call returns `{ count: 0 }` and writes NOTHING. That is what makes the
+ *      production `WHERE id = ? AND version = ?` CAS genuinely testable: delete
+ *      `version` from the predicate and the concurrency test goes green — which
+ *      is exactly why the concurrency test asserts the FINAL BALANCE, not just
+ *      that an error was thrown.
+ *   2. Unique constraints are REAL. Duplicate `idempotencyKey`, duplicate
+ *      (creditAccountId, cycleKey, kind), and duplicate `userId` each throw an
+ *      object that is `instanceof Prisma.PrismaClientKnownRequestError` with
+ *      `code: "P2002"` — the same shape lib/credits/tx.ts's
+ *      `isUniqueConstraintError` matches. A fake that returned success here
+ *      would make every idempotency test meaningless.
+ *   3. Advisory locks are OBSERVABLE, not swallowed. `$executeRaw` records the
+ *      lock key and its ORDER (`lockLog`, `txLockScopes`), and
+ *      `setLockEnforcement(true)` turns a balance-mutating write that skipped
+ *      its lock into a loud `UnlockedCreditWriteError`. In the escrow suite this
+ *      was originally a bare `return 0`, which meant deleting the lock
+ *      acquisition outright left the whole suite green. Do not regress that.
+ *
+ * Also mirrors real Prisma semantics the code under test depends on:
+ *   - `aggregate` sums return `null` (not 0) when nothing matches;
+ *   - every read returns a fresh shallow copy, so a caller can never mutate the
+ *     store by mutating a returned object.
+ */
+import { Prisma } from "@prisma/client";
+import type { PrismaTx } from "@/lib/credits/tx";
+
+export interface FakeCreditAccountRow {
+  id: string;
+  userId: string;
+  balanceCredits: number;
+  currentCycleKey: string | null;
+  lifetimeGrantedCredits: bigint;
+  lifetimeSpentCredits: bigint;
+  status: "ACTIVE" | "FROZEN";
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface FakeCreditLedgerEntryRow {
+  id: string;
+  creditAccountId: string;
+  userId: string;
+  type: string;
+  amountCredits: number;
+  balanceAfterCredits: number;
+  rateVersion: number;
+  action: string | null;
+  unitCount: number | null;
+  cycleKey: string | null;
+  refType: string | null;
+  refId: string | null;
+  idempotencyKey: string;
+  memo: string | null;
+  createdById: string | null;
+  createdAt: Date;
+}
+
+export interface FakeCreditCycleEventRow {
+  id: string;
+  creditAccountId: string;
+  userId: string;
+  cycleKey: string;
+  kind: "GRANT" | "EXPIRY";
+  creditsApplied: number;
+  ledgerEntryId: string | null;
+  idempotencyKey: string;
+  createdAt: Date;
+}
+
+export interface FakeCreditKillSwitchRow {
+  id: string;
+  engaged: boolean;
+  reason: string | null;
+  engagedBy: string | null;
+  engagedAt: Date | null;
+  updatedAt: Date;
+}
+
+function uniqueConstraintError(): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+    code: "P2002",
+    clientVersion: "test",
+  });
+}
+
+/**
+ * Thrown when a balance-mutating credit write runs in a transaction that never
+ * acquired the matching `credit-account:<id>` advisory lock. See property (3)
+ * in the file header — this is what stops the lock from being an unobservable
+ * no-op in every suite.
+ */
+export class UnlockedCreditWriteError extends Error {
+  constructor(operation: string, expectedKey: string, held: readonly string[]) {
+    super(
+      `[fake-prisma] LOCK DISCIPLINE VIOLATION: ${operation} ran WITHOUT the advisory lock ` +
+        `${expectedKey}. Locks held by this transaction: ${
+          held.length ? held.join(", ") : "(none)"
+        }. Every balance-mutating credit write must run inside a transaction whose FIRST ` +
+        `statement is acquireCreditAccountLock(tx, creditAccountId) — see lib/credits/tx.ts.`,
+    );
+    this.name = "UnlockedCreditWriteError";
+    Object.setPrototypeOf(this, UnlockedCreditWriteError.prototype);
+  }
+}
+
+/**
+ * Extract the advisory-lock KEY from the `Prisma.sql` template lib/credits/tx.ts
+ * passes to `$executeRaw`. Returns null for any other raw statement, so a
+ * non-lock `$executeRaw` is never mistaken for a lock.
+ */
+function extractLockKey(arg: unknown): string | null {
+  if (!arg || typeof arg !== "object") return null;
+  const sql = arg as { strings?: readonly string[]; values?: readonly unknown[] };
+  const text = Array.isArray(sql.strings) ? sql.strings.join("") : "";
+  if (!text.includes("pg_advisory_xact_lock")) return null;
+  const key = sql.values?.[0];
+  return typeof key === "string" ? key : null;
+}
+
+function creditAccountLockKey(creditAccountId: string): string {
+  return `credit-account:${creditAccountId}`;
+}
+
+/** Generic CAS predicate check — see property (1) in the file header. */
+function matchesWhere(row: object, where: Record<string, unknown>): boolean {
+  const target = row as Record<string, unknown>;
+  for (const [key, value] of Object.entries(where)) {
+    if (key === "id" || value === undefined) continue;
+    if (value !== null && typeof value === "object" && "in" in (value as object)) {
+      const members = (value as { in: unknown[] }).in;
+      if (!members.includes(target[key])) return false;
+      continue;
+    }
+    if (target[key] !== value) return false;
+  }
+  return true;
+}
+
+function applyUpdateData(row: object, data: Record<string, unknown>): void {
+  const target = row as Record<string, unknown>;
+  for (const [key, value] of Object.entries(data)) {
+    if (value !== null && typeof value === "object" && "increment" in (value as object)) {
+      const inc = (value as { increment: unknown }).increment;
+      const current = target[key];
+      target[key] =
+        typeof current === "bigint"
+          ? current + (inc as bigint)
+          : (current as number) + (inc as number);
+    } else {
+      target[key] = value;
+    }
+  }
+}
+
+export function createFakePrisma() {
+  let idCounter = 0;
+  const nextId = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}_${idCounter}`;
+  };
+
+  const lockLog: string[] = [];
+  const txLockScopes: string[][] = [];
+  let currentTxLocks: string[] | null = null;
+  let lockEnforcement = false;
+  /** When set, the NEXT creditKillSwitch.findUnique throws this (fail-closed tests). */
+  let killSwitchReadError: Error | null = null;
+
+  const requireAccountLock = (operation: string, creditAccountId: string | undefined): void => {
+    if (!lockEnforcement) return;
+    if (!creditAccountId) return;
+    const expected = creditAccountLockKey(creditAccountId);
+    const held = currentTxLocks ?? [];
+    if (!held.includes(expected)) {
+      throw new UnlockedCreditWriteError(operation, expected, held);
+    }
+  };
+
+  const accounts = new Map<string, FakeCreditAccountRow>();
+  const accountsByUser = new Map<string, string>();
+  const ledgerEntries = new Map<string, FakeCreditLedgerEntryRow>();
+  const ledgerByIdemKey = new Map<string, string>();
+  const cycleEvents = new Map<string, FakeCreditCycleEventRow>();
+  const cycleEventsByIdemKey = new Map<string, string>();
+  const cycleEventsByTriple = new Map<string, string>();
+  const killSwitchRows = new Map<string, FakeCreditKillSwitchRow>();
+
+  const tripleKey = (accountId: string, cycleKey: string, kind: string) =>
+    `${accountId}\u0000${cycleKey}\u0000${kind}`;
+
+  const creditAccount = {
+    async findUnique({
+      where,
+    }: {
+      where: { id?: string; userId?: string };
+      select?: unknown;
+    }) {
+      if (where.id) {
+        const row = accounts.get(where.id);
+        return row ? { ...row } : null;
+      }
+      if (where.userId) {
+        const id = accountsByUser.get(where.userId);
+        return id ? { ...accounts.get(id)! } : null;
+      }
+      throw new Error("fake creditAccount.findUnique: unsupported where");
+    },
+    async findUniqueOrThrow(args: { where: { id?: string; userId?: string }; select?: unknown }) {
+      const row = await creditAccount.findUnique(args);
+      if (!row) throw new Error("fake creditAccount.findUniqueOrThrow: not found");
+      return row;
+    },
+    async create({
+      data,
+    }: {
+      data: Partial<FakeCreditAccountRow> & { userId: string };
+    }): Promise<FakeCreditAccountRow> {
+      if (accountsByUser.has(data.userId)) throw uniqueConstraintError();
+      const now = new Date();
+      const row: FakeCreditAccountRow = {
+        id: nextId("cacct"),
+        userId: data.userId,
+        balanceCredits: data.balanceCredits ?? 0,
+        currentCycleKey: data.currentCycleKey ?? null,
+        lifetimeGrantedCredits: data.lifetimeGrantedCredits ?? BigInt(0),
+        lifetimeSpentCredits: data.lifetimeSpentCredits ?? BigInt(0),
+        status: data.status ?? "ACTIVE",
+        version: data.version ?? 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      accounts.set(row.id, row);
+      accountsByUser.set(row.userId, row.id);
+      return { ...row };
+    },
+    async updateMany({
+      where,
+      data,
+    }: {
+      where: { id: string } & Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) {
+      // THE balance-mutating write — balanceCredits / lifetime* / status /
+      // version all land here. Exactly what the advisory lock serializes.
+      requireAccountLock("creditAccount.updateMany", where.id);
+      const row = accounts.get(where.id);
+      if (!row) return { count: 0 };
+      if (!matchesWhere(row, where)) return { count: 0 };
+      applyUpdateData(row, data);
+      row.updatedAt = new Date();
+      return { count: 1 };
+    },
+  };
+
+  const creditLedgerEntry = {
+    async findUnique({ where }: { where: { id?: string; idempotencyKey?: string } }) {
+      if (where.idempotencyKey) {
+        const id = ledgerByIdemKey.get(where.idempotencyKey);
+        return id ? { ...ledgerEntries.get(id)! } : null;
+      }
+      if (where.id) {
+        const row = ledgerEntries.get(where.id);
+        return row ? { ...row } : null;
+      }
+      throw new Error("fake creditLedgerEntry.findUnique: unsupported where");
+    },
+    async findUniqueOrThrow(args: { where: { id?: string; idempotencyKey?: string } }) {
+      const row = await creditLedgerEntry.findUnique(args);
+      if (!row) throw new Error("fake creditLedgerEntry.findUniqueOrThrow: not found");
+      return row;
+    },
+    async findMany({
+      where,
+      orderBy,
+    }: {
+      where?: {
+        creditAccountId?: string;
+        refType?: string | null;
+        refId?: string | null;
+        type?: { in: string[] } | string;
+      };
+      select?: unknown;
+      orderBy?: { createdAt?: "asc" | "desc" };
+    } = {}) {
+      const out: FakeCreditLedgerEntryRow[] = [];
+      for (const e of ledgerEntries.values()) {
+        if (where?.creditAccountId && e.creditAccountId !== where.creditAccountId) continue;
+        if (where?.refType !== undefined && e.refType !== where.refType) continue;
+        if (where?.refId !== undefined && e.refId !== where.refId) continue;
+        if (typeof where?.type === "string" && e.type !== where.type) continue;
+        if (where?.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
+          continue;
+        }
+        out.push({ ...e });
+      }
+      const dir = orderBy?.createdAt === "desc" ? -1 : 1;
+      out.sort((a, b) => dir * (a.createdAt.getTime() - b.createdAt.getTime()));
+      return out;
+    },
+    async create({
+      data,
+    }: {
+      data: Omit<FakeCreditLedgerEntryRow, "id" | "createdAt">;
+    }): Promise<FakeCreditLedgerEntryRow> {
+      requireAccountLock("creditLedgerEntry.create", data.creditAccountId);
+      if (ledgerByIdemKey.has(data.idempotencyKey)) throw uniqueConstraintError();
+      const row: FakeCreditLedgerEntryRow = {
+        id: nextId("cled"),
+        createdAt: new Date(),
+        ...data,
+      };
+      ledgerEntries.set(row.id, row);
+      ledgerByIdemKey.set(row.idempotencyKey, row.id);
+      return { ...row };
+    },
+    async aggregate({
+      where,
+    }: {
+      where: {
+        creditAccountId: string;
+        refType?: string | null;
+        refId?: string | null;
+        type?: { in: string[] } | string;
+      };
+      _sum?: unknown;
+      _count?: unknown;
+    }) {
+      let sum = 0;
+      let matched = 0;
+      for (const e of ledgerEntries.values()) {
+        if (e.creditAccountId !== where.creditAccountId) continue;
+        if (where.refType !== undefined && e.refType !== where.refType) continue;
+        if (where.refId !== undefined && e.refId !== where.refId) continue;
+        if (typeof where.type === "string" && e.type !== where.type) continue;
+        if (where.type && typeof where.type === "object" && !where.type.in.includes(e.type)) {
+          continue;
+        }
+        sum += e.amountCredits;
+        matched += 1;
+      }
+      return {
+        _sum: { amountCredits: matched === 0 ? null : sum },
+        _count: matched,
+      };
+    },
+  };
+
+  const creditCycleEvent = {
+    async findUnique({
+      where,
+    }: {
+      where: {
+        id?: string;
+        idempotencyKey?: string;
+        creditAccountId_cycleKey_kind?: {
+          creditAccountId: string;
+          cycleKey: string;
+          kind: string;
+        };
+      };
+    }) {
+      if (where.idempotencyKey) {
+        const id = cycleEventsByIdemKey.get(where.idempotencyKey);
+        return id ? { ...cycleEvents.get(id)! } : null;
+      }
+      if (where.creditAccountId_cycleKey_kind) {
+        const { creditAccountId, cycleKey, kind } = where.creditAccountId_cycleKey_kind;
+        const id = cycleEventsByTriple.get(tripleKey(creditAccountId, cycleKey, kind));
+        return id ? { ...cycleEvents.get(id)! } : null;
+      }
+      if (where.id) {
+        const row = cycleEvents.get(where.id);
+        return row ? { ...row } : null;
+      }
+      throw new Error("fake creditCycleEvent.findUnique: unsupported where");
+    },
+    async findMany({
+      where,
+    }: {
+      where?: { creditAccountId?: string; cycleKey?: string; kind?: string };
+    } = {}) {
+      const out: FakeCreditCycleEventRow[] = [];
+      for (const e of cycleEvents.values()) {
+        if (where?.creditAccountId && e.creditAccountId !== where.creditAccountId) continue;
+        if (where?.cycleKey && e.cycleKey !== where.cycleKey) continue;
+        if (where?.kind && e.kind !== where.kind) continue;
+        out.push({ ...e });
+      }
+      return out;
+    },
+    async create({
+      data,
+    }: {
+      data: Omit<FakeCreditCycleEventRow, "id" | "createdAt">;
+    }): Promise<FakeCreditCycleEventRow> {
+      // BOTH unique constraints are real: the idempotencyKey AND the
+      // (creditAccountId, cycleKey, kind) triple. The triple is what makes a
+      // retried cron that invented a FRESH key still unable to double-grant.
+      if (cycleEventsByIdemKey.has(data.idempotencyKey)) throw uniqueConstraintError();
+      const triple = tripleKey(data.creditAccountId, data.cycleKey, data.kind);
+      if (cycleEventsByTriple.has(triple)) throw uniqueConstraintError();
+      const row: FakeCreditCycleEventRow = {
+        id: nextId("cevt"),
+        createdAt: new Date(),
+        ...data,
+      };
+      cycleEvents.set(row.id, row);
+      cycleEventsByIdemKey.set(row.idempotencyKey, row.id);
+      cycleEventsByTriple.set(triple, row.id);
+      return { ...row };
+    },
+  };
+
+  /** Absent by default — the production module reads a missing row as DISENGAGED. */
+  const creditKillSwitch = {
+    async findUnique({ where }: { where: { id: string } }) {
+      if (killSwitchReadError) {
+        const err = killSwitchReadError;
+        killSwitchReadError = null;
+        throw err;
+      }
+      const row = killSwitchRows.get(where.id);
+      return row ? { ...row } : null;
+    },
+    async upsert({
+      where,
+      create,
+      update,
+    }: {
+      where: { id: string };
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) {
+      const existing = killSwitchRows.get(where.id);
+      if (existing) {
+        applyUpdateData(existing, update);
+        existing.updatedAt = new Date();
+        return { ...existing };
+      }
+      const row = {
+        id: where.id,
+        engaged: false,
+        reason: null,
+        engagedBy: null,
+        engagedAt: null,
+        updatedAt: new Date(),
+        ...create,
+      } as FakeCreditKillSwitchRow;
+      killSwitchRows.set(row.id, row);
+      return { ...row };
+    },
+  };
+
+  interface FakeClient {
+    creditAccount: typeof creditAccount;
+    creditLedgerEntry: typeof creditLedgerEntry;
+    creditCycleEvent: typeof creditCycleEvent;
+    creditKillSwitch: typeof creditKillSwitch;
+    $transaction<T>(fn: (tx: FakeClient) => Promise<T>, options?: unknown): Promise<T>;
+    $executeRaw(...args: unknown[]): Promise<number>;
+  }
+
+  const client: FakeClient = {
+    creditAccount,
+    creditLedgerEntry,
+    creditCycleEvent,
+    creditKillSwitch,
+    async $transaction<T>(fn: (tx: FakeClient) => Promise<T>): Promise<T> {
+      // LOCK SCOPE: a nested $transaction REUSES the enclosing scope, mirroring
+      // pg_advisory_xact_lock's real semantics (locks stack within one
+      // transaction and all release together at COMMIT/ROLLBACK).
+      if (currentTxLocks !== null) return fn(client);
+      const locks: string[] = [];
+      currentTxLocks = locks;
+      txLockScopes.push(locks);
+      try {
+        return await fn(client);
+      } finally {
+        currentTxLocks = null;
+      }
+    },
+    async $executeRaw(...args: unknown[]) {
+      const key = extractLockKey(args[0]);
+      if (key !== null) {
+        lockLog.push(key);
+        if (currentTxLocks) currentTxLocks.push(key);
+      }
+      return 0;
+    },
+  };
+
+  return {
+    client,
+    /**
+     * The SAME object as `client`, viewed as the production `PrismaTx` type
+     * (which is `Omit<typeof prisma, ...>`, i.e. the FULL generated client
+     * surface). The fake only implements the credit delegates +
+     * $transaction/$executeRaw, so this is an intentional, single, contained
+     * cast — NOT a claim that the fake satisfies the whole Prisma client.
+     * Reassigning a method on `client` (the interleaving-hook tests) mutates
+     * the SAME object `tx` points at, so both stay in sync.
+     */
+    tx: client as unknown as PrismaTx,
+    lockLog,
+    txLockScopes,
+    setLockEnforcement(on: boolean) {
+      lockEnforcement = on;
+    },
+    /** Make the NEXT kill-switch read throw — proves it FAILS CLOSED. */
+    failNextKillSwitchRead(err: Error = new Error("simulated kill-switch read failure")) {
+      killSwitchReadError = err;
+    },
+    /** Seed the EMERGENCY STOP singleton. null removes the row (= DISENGAGED). */
+    setKillSwitch(state: Partial<FakeCreditKillSwitchRow> | null) {
+      if (state === null) {
+        killSwitchRows.clear();
+        return;
+      }
+      killSwitchRows.set("default", {
+        id: "default",
+        engaged: false,
+        reason: null,
+        engagedBy: null,
+        engagedAt: null,
+        updatedAt: new Date(),
+        ...state,
+      });
+    },
+    accounts,
+    ledgerEntries,
+    cycleEvents,
+    killSwitchRows,
+    /** Clears every internal Map IN PLACE — keeps the same `client` identity so a
+     * `vi.mock("@/lib/prisma", ...)` captured once at module load still sees a
+     * freshly-empty store from `beforeEach`. */
+    reset() {
+      accounts.clear();
+      accountsByUser.clear();
+      ledgerEntries.clear();
+      ledgerByIdemKey.clear();
+      cycleEvents.clear();
+      cycleEventsByIdemKey.clear();
+      cycleEventsByTriple.clear();
+      killSwitchRows.clear();
+      lockLog.length = 0;
+      txLockScopes.length = 0;
+      currentTxLocks = null;
+      lockEnforcement = false;
+      killSwitchReadError = null;
+      idCounter = 0;
+    },
+  };
+}
+
+export type FakeCreditPrisma = ReturnType<typeof createFakePrisma>;
