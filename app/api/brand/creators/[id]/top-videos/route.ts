@@ -6,6 +6,12 @@
  * + optional campaignId). SCOPE: memberVisibleAccountWhere — the shared
  * DISPLAY lens (#244), which includes the member's UNATTACHED accounts: an
  * account with no campaign is a normal live connect, not an orphan.
+ *
+ * IRRELEVANT: passes `hideMarkedIrrelevant: true` (independent of
+ * `scopeBrandId`, which stays `undefined` here) so a brand-marked-irrelevant
+ * post never ranks in this list, without narrowing the account set the way
+ * `scopeBrandId` would (that would drop the unattached/personal-campaign
+ * accounts above and reintroduce the #1178 orphan-account bug).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -86,11 +92,16 @@ export async function GET(req: NextRequest, { params }: Params) {
       },
     ],
     { range, start, end, offset, limit, sort },
+    // No scopeBrandId: keep the DISPLAY lens' unattached/personal-campaign
+    // accounts (#244/#1178 — an account with no campaign is not an orphan).
+    // hideMarkedIrrelevant opts into hiding brand-marked-irrelevant posts
+    // WITHOUT narrowing the account set the way scopeBrandId would.
     undefined,
     withOptionalCampaignId(
       memberVisibleAccountWhere(creatorId, brandId!),
       campaignId,
     ),
+    true,
   );
 
   return NextResponse.json(page);
