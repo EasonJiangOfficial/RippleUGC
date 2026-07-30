@@ -645,6 +645,20 @@ export async function aggregateTopVideos(
    * brand lens, so marked-irrelevant posts keep counting (creator lens).
    */
   accountWhere?: Prisma.ConnectedAccountWhereInput,
+  /**
+   * Opt a caller into hiding brand-marked-irrelevant posts WITHOUT also
+   * narrowing the account set the way `scopeBrandId` does (line above —
+   * `scopeBrandId` ANDs `campaign.brandId === scopeBrandId` onto the account
+   * filter, which drops unattached/personal-campaign accounts). Some brand
+   * callers (e.g. the per-creator Top Videos route) intentionally pass
+   * `scopeBrandId: undefined` and instead scope accounts entirely via
+   * `accountWhere` (the DISPLAY lens, #244/#1178 — unattached accounts are
+   * NOT orphans) while still wanting brand-marked-irrelevant posts hidden.
+   * Independent of `scopeBrandId`: either one alone is enough to apply the
+   * `markedIrrelevantAt: null` filter below. Omitted everywhere except that
+   * one caller → byte-identical to before this parameter existed.
+   */
+  hideMarkedIrrelevant?: boolean,
 ): Promise<TopVideosPage> {
   const range = query.range;
   const offset = Math.max(0, Math.floor(query.offset ?? 0));
@@ -685,8 +699,13 @@ export async function aggregateTopVideos(
         },
         ...postedAtFilter,
         // BRAND lens only: a marked-irrelevant post never ranks in the
-        // brand's paginated Top Videos. No-scope readers keep it.
-        ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
+        // brand's paginated Top Videos. No-scope readers keep it. Either
+        // `scopeBrandId` (account-narrowing brand callers) OR the
+        // independent `hideMarkedIrrelevant` opt-in (display-lens brand
+        // callers, e.g. per-creator Top Videos) is enough to apply this.
+        ...(scopeBrandId || hideMarkedIrrelevant
+          ? { markedIrrelevantAt: null }
+          : {}),
       },
       select: TOP_VIDEOS_SELECT,
       // SAME deterministic order as the initial-bake query in `aggregateContent`
