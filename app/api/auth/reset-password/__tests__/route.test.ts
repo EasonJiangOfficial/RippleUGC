@@ -18,6 +18,8 @@ import { NextRequest } from "next/server";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+  // A successful reset now drops the user's TrustedDevice rows (#121).
+  trustedDevice: { deleteMany: vi.fn() },
 }));
 const mockCheckRateLimit = vi.hoisted(() => vi.fn());
 const mockEstablish = vi.hoisted(() => vi.fn());
@@ -35,6 +37,7 @@ vi.mock("@/lib/auth/establish-device", () => ({
 }));
 
 import { POST } from "@/app/api/auth/reset-password/route";
+import { RESET_GENERIC_ERROR } from "@/lib/auth/reset-code-policy";
 
 function req(body: Record<string, unknown>, ip = "5.6.7.8") {
   return new NextRequest("http://localhost/api/auth/reset-password", {
@@ -65,6 +68,8 @@ beforeEach(() => {
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.user.findUnique.mockResolvedValue(PENDING_USER);
   mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+  mockPrisma.user.update.mockResolvedValue({ passwordResetAttempts: 1 });
+  mockPrisma.trustedDevice.deleteMany.mockResolvedValue({ count: 0 });
   mockEstablish.mockResolvedValue(undefined);
 });
 
@@ -121,7 +126,11 @@ describe("POST /api/auth/reset-password", () => {
     });
     const res = await POST(req({ ...GOOD, code: "123456" }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "No pending reset request" });
+    // The message is deliberately the SAME generic string every other failure
+    // returns (#121) — "No pending reset request" told an attacker whether the
+    // account existed and whether a reset was in flight. See
+    // reset-hardening.test.ts for the indistinguishability proof.
+    expect(await res.json()).toEqual({ error: RESET_GENERIC_ERROR });
     expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
     expect(mockEstablish).not.toHaveBeenCalled();
   });
