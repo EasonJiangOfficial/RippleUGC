@@ -111,6 +111,40 @@ const DEAD_CREATOR = {
   handleDeadReason: "Could not resolve secUid for @spc_deadhandle",
   handleDeadConfirmedCount: 3,
   handleDeadLastAttemptAt: new Date("2026-06-01T00:00:00.000Z"),
+  // A row confirmed dead through the normal confirmation ladder always has
+  // a real lastScrapedAt (every attempt stamps one) — explicit here so the
+  // contrast with DEAD_CREATOR_RETRIED below is unambiguous.
+  lastScrapedAt: new Date("2026-06-01T00:00:00.000Z"),
+};
+
+// Codex finding (lib/scrape/refresh-public-creator.ts:284): the dedicated
+// Retry endpoint (app/api/campaigns/[id]/inspiration/[sourceId]/retry/
+// route.ts) clears `scrapeError` AND `lastScrapedAt` to null BEFORE
+// re-enqueueing to the SAME scrapeQueue the cron/rotation path uses
+// (worker/scrape.ts calls `refreshPublicCreator(creatorId, "bulk")` with no
+// `allowDeadHandleRetry` — that opt-in is wired ONLY into the single-creator
+// "scrape this source" route, a DIFFERENT endpoint). For an already
+// handle-dead creator, the retry job hits the default-blocked guard above
+// and returns `handleDeadSkipped: true` WITHOUT writing anything — so
+// `lastScrapedAt` stays null forever and the UI (which reads
+// `lastScrapedAt: null` + no error as "still mid-scrape") shows an infinite
+// "Fetching videos…" spinner with no way to clear it through that button.
+//
+// `lastScrapedAt === null` while `handleDeadAt !== null` cannot occur
+// through the normal confirmation ladder (every scrape attempt — success,
+// failure, confirmed-gone — always stamps a fresh `lastScrapedAt`), so it is
+// a reliable structural signal that a human just explicitly asked to retry
+// THIS specific row, distinct from the automated rotation (which never
+// selects handle-dead rows at all — see HANDLE_ALIVE_WHERE).
+const DEAD_CREATOR_RETRIED = {
+  id: "c-tt-dead-retried",
+  platform: "TIKTOK",
+  username: "spc_deadhandle_retried",
+  handleDeadAt: new Date("2026-06-01T00:00:00.000Z"),
+  handleDeadReason: "Could not resolve secUid for @spc_deadhandle_retried",
+  handleDeadConfirmedCount: 3,
+  handleDeadLastAttemptAt: new Date("2026-06-01T00:00:00.000Z"),
+  lastScrapedAt: null,
 };
 
 const ALIVE_CREATOR = {
@@ -167,6 +201,15 @@ describe("refreshPublicCreator — dead-handle guard (F8)", () => {
     findUniqueMock.mockResolvedValue(ALIVE_CREATOR);
 
     const result = await refreshPublicCreator("c-tt-alive");
+
+    expect(tiktokScrapeMock).toHaveBeenCalledTimes(1);
+    expect(result.handleDeadSkipped).toBeUndefined();
+  });
+
+  it("a confirmed-dead creator whose lastScrapedAt was explicitly reset to null (the Retry-endpoint signal) is scraped even WITHOUT allowDeadHandleRetry — otherwise a user's Retry click on a dead-marked source spins forever with no way to un-stick it (Codex finding)", async () => {
+    findUniqueMock.mockResolvedValue(DEAD_CREATOR_RETRIED);
+
+    const result = await refreshPublicCreator("c-tt-dead-retried", "bulk");
 
     expect(tiktokScrapeMock).toHaveBeenCalledTimes(1);
     expect(result.handleDeadSkipped).toBeUndefined();
