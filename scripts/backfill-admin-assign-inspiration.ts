@@ -82,6 +82,65 @@ const dedupKeyFor = (platform: Platform | string, username: string) =>
   `pc:${platform}:${username.toLowerCase()}`;
 
 /**
+ * The EXACT string syncInspirationForAssignedCampaign's catch block logs
+ * (lib/brand-inspiration.ts) whenever it swallows an exception. Kept as a
+ * named constant so the detector below and this comment can never drift
+ * apart from each other, even though they can still drift from the callee if
+ * its wording ever changes (see callSyncDetectingFailure's doc comment).
+ */
+export const SYNC_ASSIGNED_CAMPAIGN_FAILURE_MARKER =
+  "[brand-inspiration] syncInspirationForAssignedCampaign failed:";
+
+/**
+ * Call syncInspirationForAssignedCampaign while making its swallowed failure
+ * OBSERVABLE to this script, without changing the callee's swallow-everything
+ * behaviour — lib/inspiration/popular-creators.ts fires it with `void` (no
+ * caller ever awaits or inspects its outcome) and depends on it never
+ * throwing; lib/brand-inspiration.ts is not an owned path for this fix either
+ * way.
+ *
+ * The bug this closes: the function catches every exception internally and
+ * resolves successfully regardless, so `await syncInspirationForAssignedCampaign(id)`
+ * alone cannot tell a real repair from a swallowed Prisma error — a transient
+ * failure left the script printing an unchanged link count, continuing,
+ * printing "done.", and exiting 0 with links still missing.
+ *
+ * The callee's catch block DOES log a single, exact, deterministic line
+ * (SYNC_ASSIGNED_CAMPAIGN_FAILURE_MARKER above) before swallowing — the one
+ * signal it already emits. This wraps the call with a `console.error` spy
+ * scoped to just this invocation (sequential awaits in the caller's loop, so
+ * there is no cross-call interleaving risk) that watches for that exact line,
+ * forwards every call to the real console.error unchanged (so the operator
+ * still sees it), and reports back whether it fired. Best-effort by
+ * construction: if lib/brand-inspiration.ts's message wording ever changes,
+ * this detector goes blind rather than throwing — see
+ * scripts/__tests__/backfill-admin-assign-inspiration.test.ts for the
+ * regression coverage that would need updating alongside such a change.
+ */
+export async function callSyncDetectingFailure(
+  campaignId: string,
+): Promise<boolean> {
+  let sawFailure = false;
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    if (
+      args.some(
+        (a) => typeof a === "string" && a.includes(SYNC_ASSIGNED_CAMPAIGN_FAILURE_MARKER),
+      )
+    ) {
+      sawFailure = true;
+    }
+    originalError(...args);
+  };
+  try {
+    await syncInspirationForAssignedCampaign(campaignId);
+  } finally {
+    console.error = originalError;
+  }
+  return !sawFailure;
+}
+
+/**
  * The campaign set syncInspirationForAssignedCampaign builds for `campaign` —
  * mirrored here for the REPORT only (the apply path calls the real function).
  */
@@ -248,6 +307,7 @@ async function main(): Promise<void> {
   }
 
   console.log(`\n=== APPLY ===`);
+  let failedCampaigns = 0;
   for (const campaignId of campaignIds) {
     const campaign = byId.get(campaignId);
     if (!campaign || campaign.archivedAt) continue;
@@ -255,14 +315,28 @@ async function main(): Promise<void> {
     const before = await prisma.campaignRefreshLink.count({
       where: { campaignId: { in: group }, origin: "CAMPAIGN" },
     });
-    // The real production path — never a bespoke write here. Never throws.
-    await syncInspirationForAssignedCampaign(campaignId);
+    // The real production path — never a bespoke write here. Detects (but
+    // does not change) the callee's swallow-everything behaviour — see
+    // callSyncDetectingFailure's doc comment for why a plain `await` here
+    // cannot tell a real repair from a caught-and-swallowed exception.
+    const ok = await callSyncDetectingFailure(campaignId);
     const after = await prisma.campaignRefreshLink.count({
       where: { campaignId: { in: group }, origin: "CAMPAIGN" },
     });
     console.log(
-      `  "${campaign.name ?? campaignId}" origin=CAMPAIGN links ${before} -> ${after} (${after - before >= 0 ? "+" : ""}${after - before})`,
+      `  "${campaign.name ?? campaignId}" origin=CAMPAIGN links ${before} -> ${after} (${after - before >= 0 ? "+" : ""}${after - before})` +
+        (ok ? "" : "  <-- REPAIR FAILED (see error above)"),
     );
+    if (!ok) failedCampaigns += 1;
+  }
+  if (failedCampaigns > 0) {
+    console.error(
+      `\n${failedCampaigns} of ${campaignIds.length} campaign(s) FAILED to repair — ` +
+        `syncInspirationForAssignedCampaign caught and swallowed an exception for each ` +
+        `(see the [brand-inspiration] error line(s) above). Links for those campaigns may ` +
+        `still be missing. Re-run --apply after investigating.`,
+    );
+    process.exitCode = 1;
   }
   console.log(`done.`);
 }
