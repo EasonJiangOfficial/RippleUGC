@@ -605,6 +605,20 @@ model User {
   editBreaks          EditBreak[]        @relation("EditBreakEditor")
   preferredEditorFor  BrandMembership[] @relation("PreferredEditorMembership")
 
+  // ─── EDITING MARKETPLACE (V2, spec Q12–Q15) ──────────────────────────────
+  // Marketplace SCOPE (brand-scoped vs global) — a separate dimension from org
+  // seat membership, so a global editor is never "a member of every org".
+  // ADMIN-GRANTED ONLY (Q15).
+  editorProfile        EditorProfile?  @relation("EditorProfileUser")
+  editorProfilesGranted EditorProfile[] @relation("EditorProfileGrantedBy")
+  // As a creator, the edit requests you submitted; as an editor, the ones you
+  // claimed; as an org, the ones scoped to you.
+  editRequestsAsCreator EditRequest[]   @relation("EditRequestCreator")
+  editRequestsAsEditor  EditRequest[]   @relation("EditRequestEditor")
+  editRequestsAsBrand   EditRequest[]   @relation("EditRequestBrand")
+  // Per-job editor earnings — RECORDED ONLY, money OFF (Q13). NEVER escrow.
+  editorEarnings        EditorEarning[] @relation("EditorEarningEditor")
+
   // Paid VA-warmup add-on entitlement for this org (VA product, #172). One row
   // per org (this brand/community User), created/toggled ACTIVE only by the
   // Stripe webhook — server-authoritative. See model WarmupEntitlement.
@@ -949,6 +963,10 @@ model Campaign {
   niche                 Niche?                   @relation(fields: [nicheId], references: [id], onDelete: SetNull)
   sponsoredClicks       SponsoredCampaignClick[]
   editTasks             EditTask[]
+  /// V2 editing marketplace: requests the creator tagged to this campaign
+  /// (Q12.6 — the campaign chosen on the editing page, carried onto the planner
+  /// row when the delivered video is added).
+  editRequests          EditRequest[]
   campaignTrendAlerts   CampaignTrendAlert[]
   // Popular Creators admin shortcut — PublicCreator rows assigned to this
   // campaign via "Assign to campaign…" (lib/inspiration/popular-creators.ts).
@@ -6152,6 +6170,325 @@ model EditBreak {
   // Fast "open break?" lookup + Σ closed breaks per post.
   @@index([scheduledPostId, endedAt])
   @@index([editorUserId])
+}
+
+/// ═══════════════════════════════════════════════════════════════════════════
+/// EDITING MARKETPLACE (Ripple V2, owner spec Q12–Q15)
+/// ═══════════════════════════════════════════════════════════════════════════
+
+/// EDITOR MARKETPLACE PROFILE — the SCOPE dimension (owner spec Q15).
+///
+/// ─── THE PROBLEM THIS SOLVES ──────────────────────────────────────────────
+/// Q15: "Editors on their side should be able to join the brand but also just
+/// edit in general for all creators on Ripple. It should be an option for them."
+///
+/// The pool that already exists (EditTask) is `brandId`-scoped in all three of
+/// its compare-and-set statements, and `lib/team/provision.ts` FORBIDS a
+/// VA/EDITOR/HEAD_EDITOR from holding confined staff seats in more than one org
+/// (they resolve a single OLDEST seat, so a second seat silently buries that
+/// org's work). Those two facts together make a per-brand pool incapable of
+/// being a marketplace: you cannot reach "all Ripple creators" by seating one
+/// editor in every org, because the seat rule refuses the second seat.
+///
+/// ─── SCOPE IS A SEPARATE DIMENSION FROM ORG SEAT MEMBERSHIP ───────────────
+/// So reach is modelled HERE, on the editor, and NOT as org membership:
+///
+///   brand-scoped only → holds an EDITOR/HEAD_EDITOR BrandTeamMember seat,
+///                       `globalScope = false`. Sees only that org's work.
+///                       (Exactly today's behaviour — unchanged.)
+///   global            → `globalScope = true`. May claim an EditRequest from ANY
+///                       Ripple creator, regardless of org. Seated in the RIPPLE
+///                       PLATFORM ORG (lib/platform-org.ts `isPlatformOrgId`,
+///                       already special-cased for exactly this purpose at
+///                       lib/editor/assignments.ts) so `requireEditor` still
+///                       resolves one acting org and the ONE-ORG SEAT RULE IS
+///                       NEVER VIOLATED — a global editor holds exactly ONE
+///                       seat, it just happens to be Ripple's own org.
+///   both              → holds a BRAND seat AND `globalScope = true`: their
+///                       acting org stays their brand, and they additionally see
+///                       global requests.
+///
+/// A global editor is therefore NEVER modelled as "a member of every org".
+/// Nothing about this row grants org membership, and nothing about org
+/// membership grants global scope. That separation is the whole point.
+///
+/// ─── ADMIN IS THE ONLY GRANT PATH (Q15, verbatim: "Editors should only be
+/// added in admin") ────────────────────────────────────────────────────────
+/// `grantedByUserId` records WHICH ADMIN granted marketplace editor status. Every
+/// write to this table goes through `lib/editor/provisioning.ts`, which requires
+/// an admin actor. There is deliberately NO self-serve creation path: an editor
+/// signup is a REQUEST, never an entitlement. Asserted by
+/// lib/editor/__tests__/admin-only-provisioning.test.ts, which greps the whole
+/// app/worker tree for any non-admin `editorProfile.create` / `.upsert`.
+///
+/// Q15 also says an editor arriving via the editor-signup path DEFAULTS to
+/// global. That default lives in the provisioning helper
+/// (`EDITOR_SIGNUP_DEFAULT_GLOBAL_SCOPE`), not in a column default, because the
+/// column default must stay the CONSERVATIVE one: an admin adding a plain brand
+/// editor must not accidentally hand them the whole platform.
+///
+/// MONEY-FREE: scope + provenance only. Editor pay lives in EditorEarning.
+model EditorProfile {
+  id     String @id @default(cuid())
+  /// One profile per editor USER (not per seat) — scope is a property of the
+  /// person, not of any one org relationship.
+  userId String @unique
+
+  /// TRUE ⇒ may claim an EditRequest from ANY Ripple creator (Q15 "global").
+  /// FALSE ⇒ brand-scoped: only requests from creators in the editor's org.
+  /// Defaults FALSE (conservative — see the docblock on the signup default).
+  globalScope Boolean @default(false)
+
+  /// Soft off-switch. An inactive profile can claim nothing; kept rather than
+  /// deleted so `grantedByUserId` provenance survives a revocation.
+  active Boolean @default(true)
+
+  /// The ADMIN who granted marketplace editor status. Null only for rows created
+  /// by the migration backfill of pre-existing editor seats. SetNull so deleting
+  /// an admin account never cascades away a working editor.
+  grantedByUserId String?
+  grantedAt       DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User  @relation("EditorProfileUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("EditorProfileGrantedBy", fields: [grantedByUserId], references: [id], onDelete: SetNull)
+
+  /// The global-pool fan-out read: every ACTIVE editor with global scope.
+  @@index([globalScope, active])
+}
+
+/// EDIT REQUEST — one creator's request for one video to be edited (spec Q12).
+///
+/// ─── WHY THIS IS A NEW TABLE AND NOT `EditTask` ───────────────────────────
+/// `EditTask.scheduledPostId` is `@unique` — an EditTask is 1:1 WITH AN EXISTING
+/// PLANNER ROW, and that is its idempotency key. Q12.5 moved the request flow
+/// OFF the post planner entirely ("Make this a separate page... It should not be
+/// a part of the post planner"), and Q12.6 says the `ScheduledPost` is created
+/// only LATER, when the creator clicks "Add to Post Planner" on the DELIVERED
+/// video. So at request time there is no planner row to be 1:1 with, and forcing
+/// one into existence would create exactly the "post says it's on its way but
+/// nothing will publish it" shape the repo has already been burned by.
+/// Nothing modelled an ingredient bundle either. Hence: a new entity pair, with
+/// the claim compare-and-set COPIED VERBATIM from lib/editor/pool.ts.
+///
+/// `EditTask` is deliberately left untouched and keeps serving the ULTRA
+/// planner-row/Drive flow. Two carriers, one pool read.
+///
+/// ─── LIFECYCLE (Q14) ──────────────────────────────────────────────────────
+///   AVAILABLE  ─claim (CAS)──────────→ CLAIMED
+///   AVAILABLE  ─claim window expires─→ CANCELLED (+ 4 credits refunded)
+///   CLAIMED    ─deliver (CAS)────────→ DELIVERED
+///   CLAIMED    ─delivery deadline────→ AVAILABLE   (RETURNED TO POOL FIRST —
+///                                                   Q14 is explicit that an
+///                                                   abandoned job goes back to
+///                                                   the pool BEFORE it is
+///                                                   cancelled) and only if it
+///                                                   goes stale AGAIN is it
+///                                                   CANCELLED + refunded.
+///   DELIVERED  → terminal (Q12.6's "Add to Post Planner" reads it).
+///   CANCELLED  → terminal.
+///
+/// `status` is a free-form String matching the EditTask / VaWarmupTask /
+/// ScheduledPost.editorState convention, and is additionally bounded by a CHECK
+/// constraint added in the migration (invisible to Prisma introspection, so it
+/// causes no drift) — the last line of defence if a future code path bypasses
+/// lib/editor/requests.ts.
+///
+/// ─── THE REFERENCE VIDEO IS REQUIRED AT THE DATABASE LEVEL (Q12.3) ────────
+/// "the creator needs to have a reference video attached... or else they won't
+/// send it." `referenceVideoId` is NOT NULL. That is deliberately stronger than
+/// the server-side check in lib/editor/requests.ts: the API guard returns a
+/// friendly 400, and the NOT NULL column means that even a future code path that
+/// forgets the guard CANNOT persist a reference-video-less request. Mirrors
+/// ScheduledPost's reference-video trio, which deliberately has NO FK (the
+/// TrendVideo / PublicCreatorVideo source row can be deleted by ingestion churn).
+model EditRequest {
+  id            String @id @default(cuid())
+  creatorUserId String
+
+  /// Denormalized org id of the creator at submit time (null = own content, no
+  /// org). Powers the BRAND-scoped pool read without a join, exactly as
+  /// EditTask.brandId does. A GLOBAL-scoped editor ignores this column entirely
+  /// — which is precisely why global scope had to be a separate dimension.
+  brandId    String?
+  campaignId String?
+
+  /// REQUIRED (Q12.3) — see the docblock. NOT NULL by design.
+  referenceVideoId       String
+  referenceVideoType     ReferenceVideoType?
+  /// Display fields captured at link time: { title, thumbnailUrl, videoUrl,
+  /// platform, createdAt } — same shape as ScheduledPost.referenceVideoSnapshot.
+  referenceVideoSnapshot Json?
+
+  title   String?
+  caption String? @db.Text
+  /// The creator's brief to the editor.
+  notes   String? @db.Text
+
+  /// AVAILABLE | CLAIMED | DELIVERED | CANCELLED (CHECK-constrained in the
+  /// migration).
+  status String @default("AVAILABLE")
+
+  /// Null until an editor wins the atomic claim.
+  editorUserId String?
+  claimedAt    DateTime?
+  deliveredAt  DateTime?
+  cancelledAt  DateTime?
+
+  /// Why it was cancelled: "CLAIM_TIMEOUT" | "DELIVERY_TIMEOUT" | "CREATOR".
+  cancelReason String?
+
+  /// The editor's finished cut. Storage path (not a signed URL — those expire).
+  deliveredAssetPath String?
+  deliveryNote       String? @db.Text
+
+  /// How many times the abandon sweep has returned this request to the pool.
+  /// Q14's "returns to the pool first, and if it STILL goes stale, cancel" needs
+  /// to distinguish a first abandonment from a repeat one, and this is that
+  /// counter. Also the natural place to cap re-offering.
+  reclaimCount Int @default(0)
+
+  /// Credits charged at submission (spec: 4, EDIT at CREDIT_RATE_VERSION 1).
+  /// AUDIT MIRROR ONLY — the CreditLedgerEntry is authoritative, and the refund
+  /// bound is computed from the LEDGER, never from this column. 0 for a creator
+  /// whose plan is not credit-metered.
+  creditsCharged Int @default(0)
+
+  /// ─── THE TWO Q14 TIMERS, PERSISTED ────────────────────────────────────
+  /// Persisted rather than computed so the sweep is a plain index scan and so a
+  /// deadline can never silently move when a constant is re-tuned. Defaults are
+  /// EDIT_REQUEST_CLAIM_WINDOW_MS / EDIT_REQUEST_DELIVERY_WINDOW_MS
+  /// (24h / 72h — ⚠️ PROPOSED, NOT OWNER-CONFIRMED, see lib/editor/requests.ts).
+  claimDeadlineAt    DateTime
+  /// Set when claimed, cleared when returned to the pool.
+  deliveryDeadlineAt DateTime?
+
+  /// Stamped by the refund half of the sweep. Diagnostic only — idempotency is
+  /// guaranteed by refundCredits' per-reference ledger bound, NOT by this column
+  /// (a mutable "already refunded" flag is exactly the drift-prone design
+  /// lib/credits/refund.ts warns against).
+  refundedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  creator  User      @relation("EditRequestCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
+  /// SetNull, matching EditTask.editor — a deleted editor account releases the
+  /// claim instead of destroying the creator's paid-for request.
+  editor   User?     @relation("EditRequestEditor", fields: [editorUserId], references: [id], onDelete: SetNull)
+  brand    User?     @relation("EditRequestBrand", fields: [brandId], references: [id], onDelete: SetNull)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  assets  EditRequestAsset[]
+  /// At most one earning accrual per request (EditorEarning.editRequestId is
+  /// @unique — that uniqueness IS the idempotency guarantee).
+  earning EditorEarning?
+
+  /// BRAND-scoped pool read.
+  @@index([status, brandId])
+  /// GLOBAL pool read + the claim-timeout sweep.
+  @@index([status, createdAt])
+  @@index([status, claimDeadlineAt])
+  /// The delivery-timeout (abandoned-job) sweep.
+  @@index([status, deliveryDeadlineAt])
+  /// "My claimed requests" (editor board).
+  @@index([editorUserId, status])
+  /// "My requests" (creator board).
+  @@index([creatorUserId, status])
+}
+
+/// ONE INGREDIENT FILE belonging to one EditRequest (spec Q11/Q12: "images,
+/// videos, sound effects, etc. for that video").
+///
+/// Nothing in the repo modelled "N files belonging to one edit request" — this
+/// is that bundle. `storagePath` is a SERVER-DERIVED key (never the client's
+/// filename), following the post-fix Resources-library pattern in
+/// lib/org/resources.ts rather than app/api/videos/presign/route.ts, whose
+/// unsanitized `filename.split(".").pop()` key construction must not be copied.
+///
+/// Cascade on the request: dropping a request drops its ingredient rows. The
+/// BYTES are a separate concern — a storage sweep, not an FK.
+model EditRequestAsset {
+  id            String @id @default(cuid())
+  editRequestId String
+
+  /// IMAGE | VIDEO | AUDIO. AUDIO is new to this repo: no existing MIME
+  /// allowlist covers sound effects (videos/presign is video-only; org/resources
+  /// is image/PDF/video), and Q12's ingredients explicitly include them.
+  kind String
+
+  /// Server-derived storage key. NEVER the client's path.
+  storagePath String
+  /// Sanitized original filename, for display only.
+  filename    String
+  contentType String
+  /// Re-verified against the STORED object's ContentLength, never the client's
+  /// claim (the Resources-library rule).
+  sizeBytes   Int
+
+  createdAt DateTime @default(now())
+
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Cascade)
+
+  @@index([editRequestId])
+}
+
+/// EDITOR EARNINGS — RECORDED, NEVER PAID (spec Q13).
+///
+/// ─── WHY THIS IS NOT THE ESCROW LEDGER, AND MUST NEVER BECOME IT ──────────
+/// Q13: "Paid per job, Ripple pays them." That is an ORDINARY CONTRACTOR
+/// PAYMENT out of Ripple's own revenue — legally a different thing from
+/// EscrowAccount / EscrowLedgerEntry, which model BRAND-FUNDED CREATOR earnings
+/// where Ripple holds a third party's money (the verified CA escrow-licensing
+/// exposure behind the standing "do not flip PAYMENT_MODE" constraint).
+///
+/// Mixing the two corrupts BOTH audits: an escrow reconciliation would see
+/// entries with no funding brand, and an editor-pay report would see brand
+/// float it has no claim on. So editor pay gets its OWN table, and the escrow
+/// tables are not touched by this feature at all.
+///
+/// ─── MONEY IS OFF, AND THE FLAG DEFAULTS OFF ──────────────────────────────
+/// Q13 makes the build order non-negotiable: ship the job/claim/delivery flow
+/// with earnings merely RECORDED, and put actual money movement behind a flag
+/// that is OFF until the owner turns it on. There is deliberately NO payout call
+/// site in this unit — not a disabled one, not a guarded one, NONE — so there is
+/// nothing that could run today even by misconfiguration. `status` can only ever
+/// be "RECORDED" until a later, separately-reviewed payout unit adds the rail.
+/// See EDITOR_PAYOUTS_ENABLED in lib/editor/earnings.ts.
+///
+/// `editRequestId @unique` is what makes recording IDEMPOTENT: the delivery
+/// transition can be retried and the second write is a P2002 no-op, so an editor
+/// can never be credited twice for one job.
+model EditorEarning {
+  id           String @id @default(cuid())
+  editorUserId String
+  /// ONE earning per delivered request — the idempotency key.
+  editRequestId String @unique
+
+  /// Whole cents. Integer — never a float for money.
+  amountCents Int
+  currency    String @default("USD")
+  /// Which EDITOR_PAY_RATE_VERSION priced this job, so a past accrual stays
+  /// explainable after a rate change (the credits rate-table pattern).
+  rateVersion Int    @default(1)
+
+  /// "RECORDED" only, today. A later payout unit owns any other value.
+  status String @default("RECORDED")
+
+  recordedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  editor  User        @relation("EditorEarningEditor", fields: [editorUserId], references: [id], onDelete: Cascade)
+  /// RESTRICT: an accrual must survive its request being tidied up, exactly as
+  /// CreditLedgerEntry survives a CreditAccount delete. Deleting a request that
+  /// owes an editor money should FAIL LOUDLY, not silently erase the debt.
+  request EditRequest @relation(fields: [editRequestId], references: [id], onDelete: Restrict)
+
+  @@index([editorUserId, status])
+  @@index([status, recordedAt])
 }
 
 /// Durable revision-iteration ledger (owner directive 2026-07-10: "iterations
