@@ -1,4 +1,3 @@
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
 /**
  * TikTok-required UX section for the post planner.
  *
@@ -20,6 +19,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 
 export type TikTokPrivacyLevel =
