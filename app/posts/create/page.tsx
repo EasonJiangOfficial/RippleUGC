@@ -448,6 +448,26 @@ function CreatePostPageInner() {
   const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
     (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
   );
+  // ── WYSIWYG posting targets (production bug, owner report 2026-07-29) ──────
+  // The saved postToAccountIds array is loaded VERBATIM into
+  // driveSelectedAccounts, but only accounts present in driveCampaignAccounts
+  // render a row. A hard-deleted ConnectedAccount therefore left a "ghost" id
+  // selected with NO checkbox to clear it: every "Save Settings" resubmitted it,
+  // the route 422'd with "One or more accounts not found", and the user was
+  // permanently locked out of their own folder settings with no way to recover
+  // through the UI. The same applies to any account the list above hides
+  // (expired token) or that /api/campaigns filters out (soft-disconnected).
+  //
+  // So SAVE EXACTLY WHAT THE USER CAN SEE AND UN-TICK. Guarded on a non-empty
+  // account list so an in-flight /api/campaigns fetch can't momentarily blank
+  // an otherwise valid selection.
+  const selectableDriveAccountIds = new Set(driveCampaignAccounts.map((a) => a.id));
+  const driveAccountIdsToSave =
+    selectableDriveAccountIds.size > 0
+      ? Array.from(driveSelectedAccounts).filter((id) =>
+          selectableDriveAccountIds.has(id),
+        )
+      : Array.from(driveSelectedAccounts);
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
@@ -733,6 +753,13 @@ function CreatePostPageInner() {
       return;
     }
 
+    // The route requires at least one posting target (zod .min(1)) and would
+    // answer a bare "Invalid input". Say something the user can act on instead.
+    if (driveAccountIdsToSave.length === 0) {
+      toast.error("Pick at least one account to post to.");
+      return;
+    }
+
     // If any selected account is TikTok, the folder's TikTok defaults must be
     // complete — otherwise the worker silently skips those accounts at
     // schedule time (it requires a privacy level). Block the save with the
@@ -765,7 +792,7 @@ function CreatePostPageInner() {
       const body: Record<string, unknown> = {
         folderId: selectedFolderId,
         folderName: selectedFolderName,
-        postToAccountIds: Array.from(driveSelectedAccounts),
+        postToAccountIds: driveAccountIdsToSave,
         autoApprove,
         isActive: true,
         // Capture the creator's browser timezone so the worker interprets

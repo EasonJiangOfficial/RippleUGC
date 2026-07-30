@@ -22,6 +22,7 @@ import {
   FOLDER_NAME,
   type DriveFolderCheck,
 } from "@/lib/drive/watch-folder-validation";
+import { resolvePostToAccountIds } from "@/lib/drive/post-to-account-ids";
 import { z } from "zod";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -298,7 +299,7 @@ export async function POST(
     folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
     timezone,
     rawFolderId, rawFolderName, readyFolderId, readyFolderName,
-    postToAccountIds, autoApprove,
+    postToAccountIds: submittedPostToAccountIds, autoApprove,
     youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
     tiktokIsBrandOrganic, tiktokIsBrandedContent,
@@ -311,16 +312,28 @@ export async function POST(
   // publishes this campaign's imported videos onto the FOREIGN social account.
   // Mirror the ownership check the normal post routes already enforce
   // (app/api/posts/[id]/route.ts) — reject with 422 and persist NOTHING.
-  const ownedAccounts = await prisma.connectedAccount.findMany({
-    where: { id: { in: postToAccountIds }, userId: userId! },
-    select: { id: true },
+  //
+  // The lookup deliberately does NOT filter on userId: resolvePostToAccountIds
+  // has to tell a FOREIGN row (exists, someone else's → reject) apart from a
+  // GHOST id (no row at all → prune). See lib/drive/post-to-account-ids.ts.
+  const accountRows = await prisma.connectedAccount.findMany({
+    where: { id: { in: submittedPostToAccountIds } },
+    select: { id: true, userId: true },
   });
-  if (ownedAccounts.length !== postToAccountIds.length) {
-    return NextResponse.json(
-      { error: "One or more accounts not found" },
-      { status: 422 },
+  const resolvedAccounts = resolvePostToAccountIds({
+    submittedIds: submittedPostToAccountIds,
+    existingRows: accountRows,
+    callerUserId: userId!,
+  });
+  if (!resolvedAccounts.ok) {
+    return NextResponse.json({ error: resolvedAccounts.error }, { status: 422 });
+  }
+  if (resolvedAccounts.prunedIds.length > 0) {
+    console.warn(
+      `[drive-watch POST ${id}] pruned ${resolvedAccounts.prunedIds.length} stale postToAccountIds (no ConnectedAccount row): ${resolvedAccounts.prunedIds.join(", ")}`,
     );
   }
+  const postToAccountIds = resolvedAccounts.accountIds;
 
   // Build the per-platform defaults object (only include if provided)
   const platformDefaults = {
@@ -587,18 +600,34 @@ export async function PATCH(
   // does, every id must belong to the caller — otherwise this campaign's imported
   // videos would publish onto a foreign org's social account on the next poll.
   // Only validate when the field is present (partial update). Reject 422, no write.
+  //
+  // GHOST IDS (production bug 2026-07-29): postToAccountIds is an unconstrained
+  // String[], so a hard-deleted ConnectedAccount leaves its id behind here. The
+  // modal re-submits that id with no row to un-check, so EVERY save 422'd and
+  // the user was locked out of their own folder settings. A ghost id cannot
+  // publish anywhere, so it is pruned rather than rejected — which self-heals
+  // the stored row on the next save. See lib/drive/post-to-account-ids.ts.
   if (parsed.data.postToAccountIds !== undefined) {
-    const ids = parsed.data.postToAccountIds;
-    const ownedAccounts = await prisma.connectedAccount.findMany({
-      where: { id: { in: ids }, userId: userId! },
-      select: { id: true },
+    const accountRows = await prisma.connectedAccount.findMany({
+      where: { id: { in: parsed.data.postToAccountIds } },
+      select: { id: true, userId: true },
     });
-    if (ownedAccounts.length !== ids.length) {
-      return NextResponse.json(
-        { error: "One or more accounts not found" },
-        { status: 422 },
+    const resolvedAccounts = resolvePostToAccountIds({
+      submittedIds: parsed.data.postToAccountIds,
+      existingRows: accountRows,
+      callerUserId: userId!,
+    });
+    if (!resolvedAccounts.ok) {
+      return NextResponse.json({ error: resolvedAccounts.error }, { status: 422 });
+    }
+    if (resolvedAccounts.prunedIds.length > 0) {
+      console.warn(
+        `[drive-watch PATCH ${id}] pruned ${resolvedAccounts.prunedIds.length} stale postToAccountIds (no ConnectedAccount row): ${resolvedAccounts.prunedIds.join(", ")}`,
       );
     }
+    // Persist the PRUNED list, not the submitted one — otherwise the ghost is
+    // written straight back and the folder stays broken.
+    parsed.data.postToAccountIds = resolvedAccounts.accountIds;
   }
 
   const data: Record<string, unknown> = {};
