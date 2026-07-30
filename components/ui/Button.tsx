@@ -3,8 +3,8 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 import { motion, HTMLMotionProps } from "framer-motion";
-import { Loader2 } from "lucide-react";
 import { useImpersonation } from "@/components/ImpersonationBanner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "ghost" | "danger";
@@ -59,7 +59,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         }
         {...props}
       >
-        {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin text-current" />}
+        {isLoading && (
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" className="mr-2" />
+        )}
         {children}
       </button>
     );

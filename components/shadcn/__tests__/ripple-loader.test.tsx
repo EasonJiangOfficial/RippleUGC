@@ -175,25 +175,118 @@ describe("RippleLoader — bounded drop (in-container previews and section gates
   })
 })
 
-describe("RippleLoader — inline variant (steady mini pulse)", () => {
-  it("renders two looping rings and a LOADING label, no overlay machinery", () => {
+describe("RippleLoader — inline variant (same drop-then-ripple choreography, scaled + looping)", () => {
+  it("renders a falling droplet + a two-crest wave train and a LOADING label, no overlay machinery", () => {
     vi.useFakeTimers()
     render(<RippleLoader variant="inline" />)
 
     const loader = screen.getByTestId("ripple-loader")
     expect(loader).toHaveAttribute("data-variant", "inline")
-    expect(screen.getAllByTestId("ripple-ring")).toHaveLength(2)
+    // Same element vocabulary as the bounded drop (Decision 1: inline must
+    // read as the SAME animation, not a distinct concentric-ring pulse).
+    expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
+    expect(screen.getByTestId("ripple-splash")).toBeInTheDocument()
+    expect(screen.getAllByTestId("ripple-crest")).toHaveLength(2)
+    expect(screen.queryAllByTestId("ripple-ring")).toHaveLength(0)
     expect(screen.getByText("LOADING")).toBeInTheDocument()
     expect(bodyOverlay()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("inline + reduced motion swaps to a motionless fade fallback with no rings", () => {
+  it("every inline element loops on the SAME shared cycle duration, infinitely", () => {
+    render(<RippleLoader variant="inline" />)
+    const drop = screen.getByTestId("ripple-drop")
+    const splash = screen.getByTestId("ripple-splash")
+    const crests = screen.getAllByTestId("ripple-crest")
+    const elements = [drop, splash, ...crests]
+    const durations = elements.map((el) => el.style.animationDuration)
+    expect(new Set(durations).size).toBe(1) // one shared cycle length
+    for (const el of elements) {
+      expect(el.style.animationIterationCount).toBe("infinite")
+    }
+  })
+
+  it("inline + reduced motion swaps to a motionless fade fallback with no droplet/crests", () => {
     setReducedMotion(true)
     render(<RippleLoader variant="inline" />)
     expect(screen.getByTestId("ripple-loader")).toHaveAttribute("data-reduced", "true")
     expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
+    expect(screen.queryByTestId("ripple-drop")).toBeNull()
+    expect(screen.queryByTestId("ripple-splash")).toBeNull()
+    expect(screen.queryAllByTestId("ripple-crest")).toHaveLength(0)
     expect(screen.queryAllByTestId("ripple-ring")).toHaveLength(0)
+  })
+
+  it("hideLabel omits the visible text caption AND becomes aria-hidden (decorative)", () => {
+    render(<RippleLoader variant="inline" hideLabel label="SAVING" />)
+    expect(screen.queryByText("SAVING")).toBeNull()
+    const loader = screen.getByTestId("ripple-loader")
+    // role="status" + aria-label would leak "SAVING" into the accessible name
+    // of whatever control this icon sits inside (e.g. a <Button>'s own
+    // visible label) via the accname "name from content" algorithm — this is
+    // the exact bug that turned a "Remove" button into "Loading Remove".
+    // hideLabel means the SURROUNDING control already has the accessible
+    // name, so this icon must be purely decorative instead.
+    expect(loader).not.toHaveAttribute("aria-label")
+    expect(loader).not.toHaveAttribute("role")
+    expect(loader).toHaveAttribute("aria-hidden", "true")
+    // the icon vocabulary still renders — only the caption/labelling is gone
+    expect(screen.getByTestId("ripple-drop")).toBeInTheDocument()
+  })
+
+  it("without hideLabel, the loader keeps role=status + aria-label for standalone use", () => {
+    render(<RippleLoader variant="inline" label="SAVING" />)
+    const loader = screen.getByTestId("ripple-loader")
+    expect(loader).toHaveAttribute("role", "status")
+    expect(loader).toHaveAttribute("aria-label", "SAVING")
+    expect(loader).not.toHaveAttribute("aria-hidden")
+  })
+
+  it("hideLabel + reduced motion also omits the caption from the fade fallback", () => {
+    setReducedMotion(true)
+    render(<RippleLoader variant="inline" hideLabel label="SAVING" />)
+    expect(screen.queryByText("SAVING")).toBeNull()
+    expect(screen.getByTestId("ripple-fade")).toBeInTheDocument()
+  })
+
+  it('color="current" uses currentColor instead of the brand primary (Button contrast)', () => {
+    render(<RippleLoader variant="inline" color="current" />)
+    const loader = screen.getByTestId("ripple-loader")
+    expect(loader.className).toContain("text-current")
+    expect(loader.className).not.toContain("text-[color:var(--color-primary)]")
+    expect(screen.getByTestId("ripple-drop").className).toContain("bg-current")
+    expect(screen.getByTestId("ripple-splash").style.background).toContain("currentColor")
+    for (const crest of screen.getAllByTestId("ripple-crest")) {
+      expect(crest.style.background).toContain("currentColor")
+    }
+  })
+
+  it('color defaults to "primary" (every existing standalone call site is unaffected)', () => {
+    render(<RippleLoader variant="inline" />)
+    const loader = screen.getByTestId("ripple-loader")
+    expect(loader.className).toContain("text-[color:var(--color-primary)]")
+    expect(screen.getByTestId("ripple-drop").className).toContain("bg-[var(--color-primary)]")
+  })
+
+  it("size scales the icon box uniformly via transform, leaving the default untouched", () => {
+    render(<RippleLoader variant="inline" />)
+    const dropSpan = screen.getByTestId("ripple-drop").parentElement as HTMLElement
+    expect(dropSpan.style.transform).toBe("")
+
+    const { unmount } = render(<RippleLoader variant="inline" size={48} />)
+    unmount()
+  })
+
+  it("size=48 applies scale(48/18) to the icon box", () => {
+    render(<RippleLoader variant="inline" size={48} />)
+    const dropSpan = screen.getByTestId("ripple-drop").parentElement as HTMLElement
+    expect(dropSpan.style.transform).toBe(`scale(${48 / 18})`)
+  })
+
+  it("size=12 (below the 18px base) scales down the same way", () => {
+    render(<RippleLoader variant="inline" size={12} />)
+    const dropSpan = screen.getByTestId("ripple-drop").parentElement as HTMLElement
+    expect(dropSpan.style.transform).toBe(`scale(${12 / 18})`)
   })
 })
 
