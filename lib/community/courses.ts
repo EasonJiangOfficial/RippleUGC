@@ -563,19 +563,36 @@ export async function findLinkableLessons(
     .map((l) => l.id);
 }
 
-/** Lesson + its owning community + course-published state — for member playback,
- *  watch-position pings, and the explicit finish gate. */
-export function getLessonForPlayback(lessonId: string) {
-  return prisma.lesson.findUnique({
+/**
+ * Lesson + its owning community + course-published state — for member playback,
+ * watch-position pings, and the explicit finish gate.
+ *
+ * `hasOrgResources` is derived HERE, not left to the caller. `lessonHasContent`
+ * was already the single shared predicate, but the finish route was evaluating
+ * it against a row whose select carried no attachment information at all — so
+ * `hasOrgResources` read `undefined` ⇒ falsy ⇒ "empty lesson" ⇒ 404, while
+ * `getPublishedCoursesForMember` (which DOES include the links) had already
+ * projected the very same lesson with `canFinish: true`. An attachment-only
+ * lesson therefore showed an enabled Finish button that could never succeed,
+ * permanently stranding any roadmap step that required it. Returning the flag
+ * from the query is what stops the two sides drifting again: there is no field
+ * a caller can forget to select. (2026-07-30, cross-model review B6.)
+ */
+export async function getLessonForPlayback(lessonId: string) {
+  const row = await prisma.lesson.findUnique({
     where: { id: lessonId },
     select: {
       videoPath: true,
       pdfPath: true,
       textContent: true,
       durationSec: true,
+      _count: { select: { orgResources: true } },
       module: { select: { course: { select: { brandId: true, published: true } } } },
     },
   });
+  if (!row) return null;
+  const { _count, ...rest } = row;
+  return { ...rest, hasOrgResources: _count.orgResources > 0 };
 }
 
 /** This member's stored state for one lesson (absent row ⇒ untouched). */

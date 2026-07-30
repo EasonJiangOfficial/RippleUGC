@@ -30,6 +30,7 @@ import {
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import {
@@ -2884,6 +2885,51 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // snapshotted before syncReviewLinkForPostSafe wrote the token, so deriving
   // from it would omit the URL the blank-draft early-attach UI needs under
   // the upload. Non-attach PATCHes keep the prior shape (no derived field).
+  // ── DETACH DISARMS THE ROW (cross-review finding, 2026-07-30) ─────────────
+  // `videoId: null` became persistable (zod `.nullable()` + the `!== undefined`
+  // write above), which fixed the silent-drop bug but left a SCHEDULED row with
+  // no video and its delayed BullMQ job STILL ARMED — `baseUpdateData` never
+  // touches `publishJobId`, and the only code that clears it is gated on
+  // `reHoldForApproval`, which a plain detach does not trigger. At `scheduledAt`
+  // the retained job then claims the post, flips it to PUBLISHING, finds no
+  // video, and marks it FAILED.
+  //
+  // So a detach must do THREE things, not one:
+  //   1. REVOKE the public review link. The resolve-time `videoId` gate already
+  //      makes it unusable, but the token stays live, so a later re-attach would
+  //      resurrect the SAME URL pointing at different content. Revoking is the
+  //      durable kill (and `resolveReviewLink` checks revocation first).
+  //   2. clear `publishJobId`, so the worker's own publishJobId-gated guard
+  //      aborts even if the job survives in Redis; and
+  //   3. remove the queued job.
+  //
+  // ORDER IS DB-FIRST, matching `lib/review-link/cancel.ts`: the CAS is guarded
+  // on the exact `publishJobId` we read, so a concurrent reschedule that minted
+  // a NEW job can never be clobbered, and losing the race is harmless because
+  // the worker re-checks both columns before publishing.
+  const detachedVideoId =
+    videoId === null && post.videoId != null ? post.videoId : null;
+  if (detachedVideoId) {
+    await revokeReviewLinksForVideo(detachedVideoId);
+
+    if (post.publishJobId) {
+      const disarmed = await prisma.scheduledPost.updateMany({
+        where: { id, publishJobId: post.publishJobId, videoId: null },
+        data: { publishJobId: null },
+      });
+      // Winner only — mirrors cancel.ts. Non-fatal: the row already has a null
+      // publishJobId, and the worker's guard no-ops on the mismatch.
+      if (disarmed.count > 0) {
+        try {
+          const stale = await postQueue.getJob(post.publishJobId);
+          if (stale) await stale.remove();
+        } catch {
+          /* job already gone or active — the publishJobId guard aborts it */
+        }
+      }
+    }
+  }
+
   if (videoId !== undefined) {
     await syncReviewLinkForPostSafe(id);
     const linkRow = await prisma.scheduledPost.findUnique({
@@ -3109,6 +3155,18 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // DeleteObject is idempotent (deleting a missing key succeeds), so doing it
   // first is safe: on success we proceed to the DB delete; on failure we abort
   // with the post row still intact, so the user can retry and nothing leaks.
+  // Kill the public review link BEFORE deleting anything. Same reasoning as
+  // `DELETE /api/videos` (see `revokeReviewLinksForVideo`): the storage delete
+  // below is not transactional with the row deletes, so a storage success
+  // followed by a DB failure would leave this row alive with a live token
+  // pointing at bytes that are gone — the owner-reported "deleted the video but
+  // the link still shows the page". Revoking first makes the failure mode a dead
+  // link instead of a reachable one, and on the happy path the row (and its
+  // token) is deleted a few lines later anyway, so this costs one write.
+  if (post.video) {
+    await revokeReviewLinksForVideo(post.video.id);
+  }
+
   if (post.video) {
     try {
       await deleteStorageObject(post.video.storagePath);

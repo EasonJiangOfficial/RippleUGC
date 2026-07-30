@@ -513,12 +513,29 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         console.log(
           `[worker] retry-target ${targetId} on post ${scheduledPostId} did not publish: ${result.error} (status ${result.status})`,
         );
+        // F19 (2026-07-30 cross-review, codex GPT-5.6): a 409 from
+        // retryPublishTarget is an EXPECTED concurrency/idempotency outcome,
+        // not an error. Every 409 it can return is benign:
+        //   - target is not FAILED (already PUBLISHING/PUBLISHED — a second
+        //     rapid retry losing to the first, which published fine)
+        //   - claim-lost (the atomic FAILED→PUBLISHING claim went to someone
+        //     else — precisely the guard working)
+        //   - the provider is still processing the previous attempt
+        //   - PFM accepted it and reconciliation will settle it
+        //   - campaign-gone, which retryPublishTarget ALREADY logs as WARN
+        // Recording those as `level: ERROR` wrote "Retry failed" into the
+        // creator-visible post timeline for a target that published
+        // successfully, and fed any latch/banner logic keyed off ERROR logs.
+        // Real failures (4xx config problems, 429 caps, 5xx) stay ERROR.
+        const benignConflict = result.status === 409;
         await prisma.postLog
           .create({
             data: {
               scheduledPostId,
-              level: "ERROR",
-              message: `Retry failed for target ${targetId}: ${result.error} (status ${result.status})`,
+              level: benignConflict ? "INFO" : "ERROR",
+              message: benignConflict
+                ? `Retry skipped for target ${targetId}: ${result.error} (status ${result.status})`
+                : `Retry failed for target ${targetId}: ${result.error} (status ${result.status})`,
             },
           })
           .catch((e) => {
@@ -1802,6 +1819,17 @@ if (publishActive) {
 // every publish.
 let lastIdleHeartbeatWriteAt = 0;
 
+/**
+ * F18: the ONE cron-lock name every call site of the DESTRUCTIVE Drive
+ * target-less sweep must hold — the boot sweep and the 60s recurring tick
+ * alike. `recoverDriveTargetlessShells` can delete a user's S3 object + Video
+ * (whose delete cascades through the ScheduledPost), so it has to be
+ * single-flight across the whole fleet. Two different lock names — which is
+ * what shipped before — exclude nothing.
+ */
+const DESTRUCTIVE_SWEEP_LOCK = "drive-targetless-recovery";
+const DESTRUCTIVE_SWEEP_LOCK_TTL_MS = 5 * 60 * 1000;
+
 if (publishActive) {
   // Boot sweep — heals rows already overdue from before this deploy (e.g. the
   // Drive rows re-slotted directly in the DB after #338).
@@ -1818,7 +1846,21 @@ if (publishActive) {
       // PostTargets (crash between create and createMany before the
       // transactional wrap). Restores targets from the watch folder, or
       // clears the driveFileId marker so the next poll re-imports.
-      await recoverDriveTargetlessShells().catch((e) =>
+      //
+      // F18 (2026-07-30 cross-review, codex GPT-5.6): this MUST hold
+      // DESTRUCTIVE_SWEEP_LOCK — the same lock as the boot sweep below — not
+      // just the enclosing "scheduled-overdue-recovery" lock. Two DIFFERENT
+      // lock names exclude nothing: during a multi-replica deploy near a
+      // minute boundary, replica A could win the boot lock while replica B
+      // won the recurring lock, and both would scan and delete the SAME
+      // shell's S3 object + Video. One shared lock is what makes this sweep
+      // fleet-wide single-flight. (lib/drive/recover-targetless-shells.ts's
+      // F16 claim transaction is the second, independent layer: even under a
+      // lock failure it revalidates under a row lock before deleting, and a
+      // Video a peer already deleted is benign rather than an alert.)
+      await safeWithCronLock(DESTRUCTIVE_SWEEP_LOCK, DESTRUCTIVE_SWEEP_LOCK_TTL_MS, () =>
+        recoverDriveTargetlessShells(),
+      ).catch((e) =>
         console.error(
           "[drive-targetless-recovery] sweep failed:",
           e instanceof Error ? e.message : e,
@@ -1841,15 +1883,19 @@ if (publishActive) {
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
 
   // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
-  // the 60s recurring tick above (which shares the "scheduled-overdue-recovery"
-  // lock with recoverOverdueScheduledPosts). recoverDriveTargetlessShells can
-  // delete a user's S3 object + Video, so a multi-replica boot (every replica
-  // runs this module top-level on startup) could run the destructive sweep
-  // concurrently across replicas — the same row picked up by two racing
-  // deletes. Dedicated lock name (not reused from the overdue-recovery cron)
-  // so this fix stays scoped to the destructive sweep and doesn't couple to
-  // that unrelated cron. Still gated by the enclosing `if (publishActive)`.
-  void safeWithCronLock("drive-targetless-recovery-boot", 5 * 60 * 1000, () =>
+  // the 60s recurring tick above. recoverDriveTargetlessShells can delete a
+  // user's S3 object + Video, so a multi-replica boot (every replica runs this
+  // module top-level on startup) could run the destructive sweep concurrently
+  // across replicas — the same row picked up by two racing deletes. Still
+  // gated by the enclosing `if (publishActive)`.
+  //
+  // F18 (2026-07-30): the lock name is now SHARED with the recurring tick
+  // above via DESTRUCTIVE_SWEEP_LOCK. F15's original "dedicated lock name so
+  // the fix stays scoped" was the bug: `drive-targetless-recovery-boot` and
+  // the recurring tick's `scheduled-overdue-recovery` are different Redis
+  // keys, so a boot sweep and a recurring sweep on two replicas excluded
+  // NOTHING and could both delete the same shell.
+  void safeWithCronLock(DESTRUCTIVE_SWEEP_LOCK, DESTRUCTIVE_SWEEP_LOCK_TTL_MS, () =>
     recoverDriveTargetlessShells(),
   ).catch((e) =>
     console.error(
@@ -4819,11 +4865,11 @@ async function processDriveWatchFolder(
       // window; recoverDriveTargetlessShells heals any pre-existing orphans.
       //
       // F4 hardening (2026-07-29): this is a simple 2-statement all-or-nothing
-      // unit — Postgres guarantees a full rollback on ANY thrown error
-      // (P2028 maxWait exceeded, P2034 deadlock/serialization conflict, a
-      // connection blip), so a caught error here means nothing committed. But
-      // the Video (+ its (userId, driveFileId) dedupe marker) was created
-      // ABOVE, before this transaction — previously the per-file `catch`
+      // unit — Postgres rolls the transaction back on any error it OBSERVES.
+      // (F17, 2026-07-30: "a rejected promise means nothing committed" is NOT
+      // true in general — see the catch below.) But the Video (+ its (userId,
+      // driveFileId) dedupe marker) was created ABOVE, before this
+      // transaction — previously the per-file `catch`
       // at the bottom of this loop only logged "Failed to process", leaving
       // that Video + marker stranded forever: the marker blocks every future
       // poll from re-importing this file, silently losing the delivery with
@@ -4856,28 +4902,96 @@ async function processDriveWatchFolder(
           { maxWait: 5_000, timeout: 10_000 },
         )
         .catch(async (err: unknown) => {
+          // F17 (2026-07-30 cross-review, codex GPT-5.6): CONFIRM BEFORE
+          // COMPENSATING. A rejected `$transaction` does NOT prove the
+          // transaction rolled back. Postgres can COMMIT and then lose the
+          // commit acknowledgement — a dropped connection, a proxy/pooler
+          // restart, a client-side timeout fired after the server committed —
+          // and Prisma surfaces exactly the same rejection. The old code
+          // inferred "nothing committed" from the rejection and unconditionally
+          // deleted the pre-created Video, whose delete CASCADES
+          // (`ScheduledPost.video onDelete: Cascade`, prisma/schema.prisma:1355)
+          // through the ScheduledPost that DID commit and, via
+          // `PostTarget.scheduledPost onDelete: Cascade` (:1459), its targets.
+          // A successfully scheduled post was destroyed by its own cleanup.
+          //
+          // So: re-read. The Video was created moments ago in this iteration
+          // and nothing else can reference it, so "a ScheduledPost points at
+          // this Video" is a sound commit witness.
+          //   found     → it DID commit; adopt it and carry on (the tx is
+          //               atomic, so its targets committed with it).
+          //   null      → provably nothing committed; compensate as before.
+          //   read fail → UNKNOWN. Do NOT delete. A stranded Video + dedupe
+          //               marker is a recoverable, alerted delivery stall;
+          //               deleting a committed post is unrecoverable data loss.
+          const committed = await prisma.scheduledPost
+            .findFirst({ where: { videoId: video.id } })
+            .catch((e) => {
+              console.error(
+                `${label} Could not verify whether the import transaction for "${file.name}" committed (video ${video.id}): ${
+                  e instanceof Error ? e.message : e
+                } — NOT deleting the video; a committed post must never be destroyed by its own cleanup.`,
+              );
+              return undefined;
+            });
+
+          if (committed) {
+            console.warn(
+              `${label} Import transaction for "${file.name}" REJECTED but ScheduledPost ${committed.id} is present — the commit acknowledgement was lost, not the commit. Adopting the committed post instead of deleting video ${video.id}.`,
+            );
+            await recordAlert({
+              severity: "WARN",
+              source: ALERT_SOURCES.DRIVE_WATCH,
+              code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
+              message: `Drive import transaction for "${file.name}" (folder ${folder.id}) rejected, but its ScheduledPost ${committed.id} DID commit (lost commit ack) — adopted the committed post; NO cleanup was performed. The old unconditional cleanup would have cascade-deleted this post.`,
+              error: err,
+              entityType: "scheduledPost",
+              entityId: committed.id,
+              context: {
+                fileName: file.name,
+                folderId: folder.id,
+                campaignId: folder.campaignId,
+                creatorUserId: folder.userId,
+                videoId: video.id,
+                outcome: "committed-adopted",
+              },
+            });
+            return committed;
+          }
+
+          const unverified = committed === undefined;
           console.error(
             `${label} Failed to create ScheduledPost+targets for "${file.name}": ${
               err instanceof Error ? err.message : err
-            } — cleaning up the stranded video ${video.id} so the next poll re-imports it`,
+            } — ${
+              unverified
+                ? `could NOT verify the rollback, so video ${video.id} is left in place for manual triage`
+                : `confirmed nothing committed; cleaning up the stranded video ${video.id} so the next poll re-imports it`
+            }`,
           );
-          await deleteStorageObject(storagePath).catch((e) =>
-            console.warn(
-              `${label} Failed to delete storage object ${storagePath} during tx-failure cleanup:`,
-              e,
-            ),
-          );
-          await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
-            console.warn(
-              `${label} Failed to delete video ${video.id} during tx-failure cleanup:`,
-              e,
-            ),
-          );
+
+          if (!unverified) {
+            await deleteStorageObject(storagePath).catch((e) =>
+              console.warn(
+                `${label} Failed to delete storage object ${storagePath} during tx-failure cleanup:`,
+                e,
+              ),
+            );
+            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
+              console.warn(
+                `${label} Failed to delete video ${video.id} during tx-failure cleanup:`,
+                e,
+              ),
+            );
+          }
+
           await recordAlert({
             severity: "ERROR",
             source: ALERT_SOURCES.DRIVE_WATCH,
             code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
-            message: `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — cleaned up the stranded video so the next poll re-imports it instead of silently losing the delivery.`,
+            message: unverified
+              ? `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) and the follow-up read that would confirm whether it committed ALSO failed — the pre-created video was deliberately left in place (its dedupe marker will block re-import until a human clears it). Deleting it blind could have cascade-destroyed a committed post.`
+              : `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — confirmed nothing committed, so the stranded video was cleaned up and the next poll will re-import it instead of silently losing the delivery.`,
             error: err,
             entityType: "video",
             entityId: video.id,
@@ -4886,6 +5000,7 @@ async function processDriveWatchFolder(
               folderId: folder.id,
               campaignId: folder.campaignId,
               creatorUserId: folder.userId,
+              outcome: unverified ? "unverified-left-in-place" : "rollback-confirmed-cleaned",
             },
           });
           return null;
