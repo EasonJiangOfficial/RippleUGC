@@ -242,6 +242,27 @@
     box-shadow: inset 0 1px 1px var(--glass-highlight);
     border-radius: 1rem;
   }
+  /* Modal.tsx panel height cap. Mirrors the overlay's own vertical padding
+     (`p-4 sm:p-6`) exactly so the panel can never exceed the viewport — a
+     looser cap re-creates the bug this fixes (an over-tall panel centered
+     inside a non-scrolling overlay, clipped equally off the top AND bottom
+     with no way to reach the action buttons). Two `max-height` declarations
+     on purpose: `dvh` accounts for mobile browser chrome (Safari's toolbar
+     shrinks the *available* viewport after a `vh` value already committed —
+     390x844 real Safari was flagged as failing on `vh` alone); a browser
+     that doesn't understand `dvh` drops that whole declaration and keeps
+     the `vh` one right above it, so this is a graceful fallback, not a
+     duplicate. */
+  .modal-panel {
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+  }
+  @media (min-width: 640px) {
+    .modal-panel {
+      max-height: calc(100vh - 3rem);
+      max-height: calc(100dvh - 3rem);
+    }
+  }
   /* Editorial: flat solid input — no backdrop blur (glass is reserved for
      true overlays: modals, sidebar, popovers). */
   .glass-input {
