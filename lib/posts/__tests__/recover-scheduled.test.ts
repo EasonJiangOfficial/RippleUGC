@@ -239,6 +239,7 @@ import {
   OVERDUE_GRACE_MS,
   MAX_OVERDUE_MS,
   EARLY_REENQUEUE_BUFFER_MS,
+  hasActiveProductionMarker,
 } from "@/lib/posts/recover-scheduled";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { hashIdSet } from "@/lib/alerts/unchanged-set-suppression";
@@ -1450,5 +1451,51 @@ describe("worker too-early timing boundary", () => {
 
   it("trips just past the buffer", () => {
     expect(firedTooEarly(new Date(NOW + EARLY_REENQUEUE_BUFFER_MS + 1), NOW)).toBe(true);
+  });
+});
+
+// ─── hasActiveProductionMarker — in-memory twin of ACTIVE_PRODUCTION_MARKERS ─
+//
+// Exported (2026-07-29 hardening, codex-711) so lib/drive/recover-targetless-shells.ts
+// can apply the SAME "is this row protected from destructive cleanup?" rule
+// this module's own Prisma `where` predicate encodes, instead of re-deriving
+// its own copy that could silently drift. Pure function — no mocking needed.
+describe("hasActiveProductionMarker", () => {
+  const clean = {
+    campaignId: null as string | null,
+    ultraScriptDroppedAt: null as Date | null,
+    script: null as string | null,
+    referenceVideoId: null as string | null,
+    creativePhase: "NOT_STARTED",
+  };
+
+  it("returns false when every marker is absent (genuinely abandoned)", () => {
+    expect(hasActiveProductionMarker(clean)).toBe(false);
+  });
+
+  it("returns true when campaignId is set", () => {
+    expect(hasActiveProductionMarker({ ...clean, campaignId: "camp-1" })).toBe(true);
+  });
+
+  it("returns true when ultraScriptDroppedAt is set", () => {
+    expect(
+      hasActiveProductionMarker({ ...clean, ultraScriptDroppedAt: new Date(NOW) }),
+    ).toBe(true);
+  });
+
+  it("returns true when script is set", () => {
+    expect(hasActiveProductionMarker({ ...clean, script: "some script" })).toBe(true);
+  });
+
+  it("returns true when referenceVideoId is set", () => {
+    expect(hasActiveProductionMarker({ ...clean, referenceVideoId: "ref-1" })).toBe(
+      true,
+    );
+  });
+
+  it("returns true when creativePhase has moved off NOT_STARTED", () => {
+    expect(hasActiveProductionMarker({ ...clean, creativePhase: "FILMING" })).toBe(
+      true,
+    );
   });
 });
