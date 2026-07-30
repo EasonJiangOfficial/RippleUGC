@@ -60,30 +60,30 @@ describe("session-invalidated", () => {
     const VERBATIM_META_NEVER_GRANTED_ERROR =
       "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)";
 
-    it("detects the exact verbatim production error string", () => {
-      expect(isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR)).toBe(true);
-    });
-
-    it("is case-insensitive on the verbatim string", () => {
+    // As of 2026-07-29, isSessionInvalidatedMessage / SESSION_INVALIDATED no
+    // longer match this shape — it was pulled OUT of the hard-credential
+    // composite (mirrors the META_IDENTITY_CONFIRMATION precedent) because
+    // production proves it is TRANSIENT (58% of retries succeed with no
+    // reconnect involved), so it must not feed isHardCredentialFailureMessage
+    // / needsReauthAt stamping. isNeverGrantedPagePermissionMessage (the
+    // class-specific matcher, tested below) is UNCHANGED and still true — the
+    // advisory banner keeps working via that matcher plus
+    // postNeedsAccountReconnect's explicit OR (also tested below).
+    it("is NOT a session-invalidated shape (reclassified 2026-07-29 — transient, not a hard credential failure)", () => {
+      expect(isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR)).toBe(false);
       expect(
         isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR.toUpperCase()),
-      ).toBe(true);
-    });
-
-    it("tolerates a curly apostrophe in \"user's page\"", () => {
+      ).toBe(false);
       expect(
         isSessionInvalidatedMessage(
           "permission(s) must be granted before impersonating a user’s page",
         ),
-      ).toBe(true);
-    });
-
-    it("matches on the permission(s)-must-be-granted phrase alone", () => {
+      ).toBe(false);
       expect(
         isSessionInvalidatedMessage(
           "pages_show_list permission(s) must be granted before doing that",
         ),
-      ).toBe(true);
+      ).toBe(false);
     });
 
     it("regression: the pre-existing matched classes still match", () => {
@@ -155,6 +155,25 @@ describe("session-invalidated", () => {
 
       it("false for no logs", () => {
         expect(postHasNeverGrantedPagePermissionFailure([])).toBe(false);
+      });
+    });
+
+    describe("postNeedsAccountReconnect — the banner's trigger, kept as-is despite the classification fix", () => {
+      it("is still true for the verbatim never-granted-permission ERROR log, even though isSessionInvalidatedMessage no longer matches it", () => {
+        expect(isSessionInvalidatedMessage(VERBATIM_META_NEVER_GRANTED_ERROR)).toBe(false);
+        expect(
+          postNeedsAccountReconnect([
+            { level: "ERROR", message: VERBATIM_META_NEVER_GRANTED_ERROR },
+          ]),
+        ).toBe(true);
+      });
+
+      it("is false when the matching log is not ERROR level", () => {
+        expect(
+          postNeedsAccountReconnect([
+            { level: "WARN", message: VERBATIM_META_NEVER_GRANTED_ERROR },
+          ]),
+        ).toBe(false);
       });
     });
   });
@@ -276,12 +295,12 @@ describe("session-invalidated", () => {
       ).toBe(true);
     });
 
-    it("true for the verbatim Meta never-granted-page-permission production string", () => {
+    it("false for the verbatim Meta never-granted-page-permission production string (reclassified 2026-07-29 — transient, not a hard credential failure; see the NEVER_GRANTED_PAGE_PERMISSION comment)", () => {
       expect(
         isHardCredentialFailureMessage(
           "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
         ),
-      ).toBe(true);
+      ).toBe(false);
     });
 
     it("false for a 429 rate-limit message", () => {

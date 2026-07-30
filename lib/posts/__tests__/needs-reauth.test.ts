@@ -41,10 +41,6 @@ describe("stampNeedsReauthIfHardFailure", () => {
       "Error validating access token: The session has been invalidated",
     ],
     ["Meta permission revoked", "(#200) Permission was revoked for this page"],
-    [
-      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
-      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
-    ],
   ];
 
   it.each(QUALIFYING_SHAPES)(
@@ -85,6 +81,21 @@ describe("stampNeedsReauthIfHardFailure", () => {
     [
       "Meta identity checkpoint (recon paraphrase)",
       "Please confirm your identity to continue",
+    ],
+    // Meta's never-granted-Page-permission shape is TRANSIENT, not a dead
+    // credential — production proves it self-heals on ~58% of retries with
+    // NO reconnect involved (42 of 73 Facebook retries succeeded globally;
+    // 14 of 16 on 07-27/07-28; ScheduledPost cms2b7xmo000joj0o3mefk2dq failed
+    // at 2026-07-27T02:02:22 and the SAME account/page published at 02:07:04,
+    // two more identical cases exist). Stamping needsReauthAt here created a
+    // ONE-WAY LATCH with no exit but a successful publish or a reconnect that
+    // reconciles the exact PFM account id — mirrors the META_IDENTITY_CONFIRMATION
+    // fix above exactly. Classified as a hard/reconnect-worthy failure until
+    // 2026-07-29; it is not. See lib/posts/session-invalidated.ts's
+    // NEVER_GRANTED_PAGE_PERMISSION comment for the full writeup.
+    [
+      "Meta never-granted page permission (verbatim production string, 2026-07-21) — reclassified 2026-07-29 as transient, not a hard credential failure",
+      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
     ],
     // YouTube resumable-upload (videos.insert) 403s — see
     // lib/posts/session-invalidated.ts's "DELIBERATELY excluded" comment.
@@ -133,6 +144,54 @@ describe("stampNeedsReauthIfHardFailure", () => {
       where: { id: "acc-1", needsReauthAt: null },
       data: { needsReauthAt: expect.any(Date) },
     });
+  });
+});
+
+/**
+ * REGRESSION LOCK (2026-07-29): stampNeedsReauthIfHardFailure is the ONE
+ * shared function called from all FIVE publish-failure-recording sites
+ * (worker/index.ts, lib/posting/batch-publish.ts, lib/posts/retry-publish.ts,
+ * lib/posting/publish-recovery.ts x2) — so pinning its behavior here pins it
+ * everywhere a Facebook target can be marked FAILED. Before this fix, EVERY
+ * one of those five sites would have stamped needsReauthAt for this message
+ * and permanently latched the account (retry-publish.ts's terminal precheck
+ * then refuses every future retry without even calling the provider). A
+ * future edit that re-adds this shape to SESSION_INVALIDATED /
+ * isHardCredentialFailureMessage will fail this test.
+ */
+describe("Facebook transient-permission message is never latched by any publish-failure path (regression)", () => {
+  const VERBATIM_NEVER_GRANTED_PAGE_PERMISSION_MESSAGE =
+    "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)";
+
+  it("stampNeedsReauthIfHardFailure returns false and never touches the DB for the verbatim message", async () => {
+    const stamped = await stampNeedsReauthIfHardFailure(
+      "acc-facebook-1",
+      VERBATIM_NEVER_GRANTED_PAGE_PERMISSION_MESSAGE,
+    );
+
+    expect(stamped).toBe(false);
+    expect(mocks.prisma.connectedAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("leaves needsReauthAt null end-to-end against a real (mocked) prisma row", async () => {
+    // A fresh row starts with needsReauthAt: null in production. Simulate the
+    // updateMany the function WOULD issue if it (wrongly) classified this as
+    // hard, and assert it never gets called at all — i.e. the row is left
+    // exactly as it started.
+    let needsReauthAt: Date | null = null;
+    mocks.prisma.connectedAccount.updateMany.mockImplementation(
+      async ({ data }: { data: { needsReauthAt: Date | null } }) => {
+        needsReauthAt = data.needsReauthAt;
+        return { count: 1 };
+      },
+    );
+
+    await stampNeedsReauthIfHardFailure(
+      "acc-facebook-1",
+      VERBATIM_NEVER_GRANTED_PAGE_PERMISSION_MESSAGE,
+    );
+
+    expect(needsReauthAt).toBeNull();
   });
 });
 

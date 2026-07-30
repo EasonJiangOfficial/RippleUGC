@@ -56,7 +56,10 @@ import {
   clearNeedsReauth,
   reauthActionMessage,
 } from "@/lib/posts/needs-reauth";
-import { isHardCredentialFailureMessage } from "@/lib/posts/session-invalidated";
+import {
+  isHardCredentialFailureMessage,
+  isNeverGrantedPagePermissionMessage,
+} from "@/lib/posts/session-invalidated";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -148,18 +151,37 @@ export async function retryPublishTarget(params: {
         select: { message: true },
       })
       .catch(() => [] as { message: string }[]);
-    const hardFailure = recentErrors.find((l) =>
-      isHardCredentialFailureMessage(l.message),
-    );
-    return {
-      ok: false,
-      status: 400,
-      error: reauthActionMessage(
-        account.platform,
-        account.username,
-        hardFailure?.message ?? null,
-      ),
-    };
+
+    // STALE-LATCH ESCAPE HATCH (2026-07-29): the never-granted-Page-permission
+    // shape is TRANSIENT — Meta/PFM self-heals it on ~58% of retries with no
+    // reconnect involved at all (see session-invalidated.ts's
+    // NEVER_GRANTED_PAGE_PERMISSION comment for the production evidence) — so
+    // `needsReauthAt` being set is not proof THIS retry would fail the same
+    // way again. An explicit retry whose most-recent recorded evidence is
+    // this class alone must be allowed to actually hit the provider instead
+    // of being refused by a flag that may be stale. Any OTHER classified hard
+    // failure (or no classifiable evidence at all) still refuses fast below,
+    // exactly as before — this narrows the guard to stop refusing on THIS
+    // class, it does not remove the guard.
+    const mostRecent = recentErrors[0];
+    const isStaleTransientLatch =
+      mostRecent != null && isNeverGrantedPagePermissionMessage(mostRecent.message);
+
+    if (!isStaleTransientLatch) {
+      const hardFailure = recentErrors.find((l) =>
+        isHardCredentialFailureMessage(l.message),
+      );
+      return {
+        ok: false,
+        status: 400,
+        error: reauthActionMessage(
+          account.platform,
+          account.username,
+          hardFailure?.message ?? null,
+        ),
+      };
+    }
+    // Fall through — attempt the retry for real instead of refusing.
   }
 
   // Provider-eligibility guard — mirror the worker publish loop. DIRECT

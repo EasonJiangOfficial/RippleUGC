@@ -150,10 +150,6 @@ describe("recoverStuckPublishingTarget (path #4 — PFM-confirmed outcome)", () 
       "TikTok dead refresh token (verbatim production string)",
       "Refresh token is invalid or expired.",
     ],
-    [
-      "Meta never-granted page permission (verbatim production string, 2026-07-21)",
-      "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
-    ],
   ];
 
   it.each(HARD_FAMILIES)(
@@ -172,6 +168,21 @@ describe("recoverStuckPublishingTarget (path #4 — PFM-confirmed outcome)", () 
       expect(store.accounts.get("acc_1")?.needsReauthAt).toBeInstanceOf(Date);
     },
   );
+
+  it("does NOT stamp needsReauthAt for the transient never-granted-Page-permission shape reported by PFM (reclassified 2026-07-29 — no longer a hard credential failure)", async () => {
+    seed();
+    mockGetPostForMePublishStatus.mockResolvedValue({
+      status: "failed",
+      error:
+        "Any of the pages_read_engagement, pages_manage_metadata, pages_read_user_content, pages_manage_ads, pages_show_list or pages_messaging permission(s) must be granted before impersonating a user's page. (Request failed with status code 400)",
+    });
+
+    const outcome = await recoverStuckPublishingTarget(baseArgs);
+
+    expect(outcome).toBe("failed");
+    expect(store.targets.get("pt_1")?.status).toBe("FAILED");
+    expect(store.accounts.get("acc_1")?.needsReauthAt).toBeNull();
+  });
 
   it("does NOT stamp needsReauthAt for a TikTok active-creator cap failure reported by PFM", async () => {
     seed();
