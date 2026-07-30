@@ -765,6 +765,11 @@ export function PlannerSlideout({
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  // Detaching the already-attached (early-attach) video via the "Remove
+  // uploaded video" button below — a real server round trip now, since the
+  // video is attached and a public review URL minted the moment the upload
+  // finishes, not deferred to Schedule submit.
+  const [isRemovingVideo, setIsRemovingVideo] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [inspirationVideoId, setInspirationVideoId] = useState<string | null>(null);
@@ -1451,8 +1456,58 @@ export function PlannerSlideout({
     (onPostUpdated ?? onPostCreated)();
   };
 
+  // "Remove uploaded video" (the rehydrated-upload card's X) used to only
+  // clear local state (setPersistedVideoId(null) / setPersistedVideoFilename
+  // (null)) — the video stayed attached server-side and, since the early
+  // attach above mints a public review link the moment the upload finishes,
+  // the review URL kept resolving live even though the UI showed no video.
+  // Actually detach: PATCH videoId:null so the server nulls
+  // ScheduledPost.videoId — resolveReviewLink re-checks videoId at request
+  // time (see lib/review-link/resolve.ts), so nulling it here is sufficient
+  // to make the public URL dead immediately; no lib/review-link/** change
+  // needed. Mirrors patchBlankDraftVideoId's request/refetch shape above.
+  const handleRemoveUploadedVideo = async () => {
+    if (!existingPostId || isRemovingVideo) return;
+    setIsRemovingVideo(true);
+    try {
+      const patchRes = await fetch(`/api/posts/${existingPostId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId: null }),
+      });
+      if (!patchRes.ok) {
+        const err = await patchRes.json().catch(() => ({}));
+        throw new Error(
+          typeof err.error === "string" ? err.error : "Failed to remove video",
+        );
+      }
+      const patchBody = (await patchRes.json().catch(() => ({}))) as {
+        reviewLink?: ExistingPost["reviewLink"];
+      };
+      setPersistedVideoId(null);
+      setPersistedVideoFilename(null);
+      setExistingPost((prev) =>
+        prev
+          ? { ...prev, video: null, reviewLink: patchBody.reviewLink ?? null }
+          : prev,
+      );
+      const updated = await refetchExistingPost(existingPostId);
+      if (updated) setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove video");
+    } finally {
+      setIsRemovingVideo(false);
+    }
+  };
+
   const handleBlankDraftFileUpload = async (uploadFile: File) => {
     if (!existingPostId || !existingPost) return;
+    // Guard against a second pick/drop landing mid-upload (e.g. two rapid
+    // file selections before the dropzone/input below re-render disabled) —
+    // without this, both calls interleave their own
+    // presign+PUT+patchBlankDraftVideoId sequences against the same draft.
+    if (isUploading) return;
     setFile(uploadFile);
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
@@ -3407,11 +3462,8 @@ export function PlannerSlideout({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPersistedVideoId(null);
-                      setPersistedVideoFilename(null);
-                    }}
-                    disabled={isUploading}
+                    onClick={() => void handleRemoveUploadedVideo()}
+                    disabled={isUploading || isRemovingVideo}
                     className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
                     aria-label="Remove uploaded video"
                   >
@@ -3420,18 +3472,25 @@ export function PlannerSlideout({
                 </div>
               ) : !file ? (
                 <div
-                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer group ${
+                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all group ${
+                    isUploading
+                      ? "cursor-not-allowed opacity-50 border-black/20 dark:border-white/20"
+                      : "cursor-pointer"
+                  } ${
                     isDragging
                       ? "border-blue-500 bg-blue-600/10 scale-[1.02]"
                       : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:border-blue-500/50"
                   }`}
                   onDragOver={(e) => {
                     e.preventDefault();
-                    setIsDragging(true);
+                    if (!isUploading) setIsDragging(true);
                   }}
                   onDragLeave={() => setIsDragging(false)}
-                  onDrop={handleFileDrop}
-                  onClick={() => fileInputRef.current?.click()}
+                  onDrop={isUploading ? (e) => e.preventDefault() : handleFileDrop}
+                  onClick={() => {
+                    if (isUploading) return;
+                    fileInputRef.current?.click();
+                  }}
                 >
                   <input
                     type="file"
@@ -3439,6 +3498,7 @@ export function PlannerSlideout({
                     className="hidden"
                     ref={fileInputRef}
                     onChange={handleFileSelect}
+                    disabled={isUploading}
                   />
                   <UploadCloud
                     className={`w-8 h-8 mx-auto mb-2 ${

@@ -1302,6 +1302,74 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
   });
 });
 
+// ─── Defect 2 (independent review): `videoId: null` must actually detach ───
+// "Remove uploaded video" in PlannerSlideout used to only clear local state,
+// leaving the row's videoId (and its early-attach-minted public review link,
+// #1160) live server-side. The schema now accepts `videoId: null` (was
+// non-nullable optional) and the update-data builder uses `!== undefined`
+// (was truthy) so an explicit null persists instead of being silently
+// dropped — mirrors the existing nextCampaignId "pass null to detach"
+// pattern. See lib/review-link/auto-mint.ts / surface.ts (untouched, both
+// already handle a nulled videoId correctly: eligibility requires a
+// non-null videoId, so the derived reviewLink surface recomputes to null
+// the instant the row's videoId is nulled, even though the token row itself
+// is left in place rather than revoked).
+describe("PATCH /api/posts/[id] — videoId: null detach (defect 2)", () => {
+  const ATTACHED_POST = {
+    ...SCHEDULED_POST,
+    videoId: "vid-attached",
+    reviewPublicId: "existing-token",
+    reviewLinkVideoId: "vid-attached",
+    reviewLinkExpiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
+    reviewLinkRevokedAt: null,
+    autoFeedbackOverride: null,
+    user: { reviewLinksDisabled: false },
+  };
+
+  it("persists videoId: null (does not silently drop it) and the response's derived reviewLink recomputes to null", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(ATTACHED_POST);
+
+    const res = await PATCH(makePatch("post-1", { videoId: null }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+
+    // The CAS write actually carried `videoId: null` — the bug this
+    // regression guards against is the truthy check silently omitting it
+    // from `data`, leaving the prior videoId (and its live review link)
+    // attached.
+    const casCall = scheduledPostUpdateManyMock.mock.calls.at(-1)?.[0];
+    expect(casCall.data).toHaveProperty("videoId", null);
+
+    const body = await res.json();
+    expect(body.videoId).toBeNull();
+    // Not eligible without a video — the derived surface is null, not a
+    // stale/"NONE" state and not the raw bearer token.
+    expect(body.reviewLink).toBeNull();
+    // The raw link columns are stripped off the response regardless.
+    expect(body.reviewPublicId).toBeUndefined();
+    expect(body.reviewLinkVideoId).toBeUndefined();
+  });
+
+  it("a PATCH that never mentions videoId does not touch it or derive a reviewLink field at all", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(ATTACHED_POST);
+
+    const res = await PATCH(
+      makePatch("post-1", { description: "unrelated edit" }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(200);
+
+    const casCall = scheduledPostUpdateManyMock.mock.calls.at(-1)?.[0];
+    expect(casCall.data).not.toHaveProperty("videoId");
+
+    const body = await res.json();
+    // Gated on `videoId !== undefined` — a non-attach PATCH keeps the prior
+    // (no derived field) response shape rather than recomputing one.
+    expect(body).not.toHaveProperty("reviewLink");
+  });
+});
+
 // ─── DELETE ────────────────────────────────────────────────────────────────
 
 describe("DELETE /api/posts/[id]", () => {
