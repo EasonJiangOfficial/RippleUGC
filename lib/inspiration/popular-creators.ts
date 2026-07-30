@@ -8,11 +8,11 @@ import { prisma } from "@/lib/prisma";
 import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
 import {
   deriveInspirationCampaignsForCreators,
-  resolveCampaignNicheId,
   deriveInspirationNichesForCreators,
 } from "@/lib/campaign/niche-stamp";
 import { syncInspirationForAssignedCampaign } from "@/lib/brand-inspiration";
 import { deriveAutoIsPopular } from "@/lib/inspiration/popular-view-threshold";
+import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
 import { PLACEHOLDER_HANDLE_PREFIX } from "@/lib/inspiration/placeholder-handle";
 
 /**
@@ -478,21 +478,19 @@ export async function listCreatorsForAdmin(search?: string) {
     }
   }
 
-  // Auto-assign ONLY when the handle's ConnectedAccount is attached to an
-  // open brand campaign (fromOpenMembership). Never from refresh links or
-  // sibling-handle joins (owner 2026-07-29). Also corrects mismatches where
-  // popularCampaignId was previously set from the wrong open campaign.
-  const assignedById = await persistDerivedBrandCampaignAssignments(
-    creators.map((c) => ({
-      id: c.id,
-      isPopular: c.isPopular,
-      popularCampaignId: c.popularCampaignId,
-      popularNicheId: c.popularNicheId,
-      derived: derivedCampaigns.get(c.id) ?? null,
-    })),
-    communityCampaignIds,
-  );
-
+  // Bug #120: this used to end with a call to
+  // persistDerivedBrandCampaignAssignments — an auto-assign/"correct
+  // mismatches" WRITE that ran on every GET of this list. That meant loading
+  // the admin page could silently revert an admin's manual campaign
+  // assignment back to whatever the derivation currently says, with no user
+  // action involved. Reads must not write: this function is now read-only
+  // and returns each creator's PERSISTED popularCampaignId/popularNicheId
+  // exactly as stored, alongside the derived*/ fields for display. Turning a
+  // derived campaign into a real assignment is an explicit admin action —
+  // the per-row "Assign to campaign…" select or the "Assign N derived
+  // campaigns" bulk button below it (see AdminInspirationTab.tsx) — both of
+  // which already refuse to touch a row that already has a popularCampaignId,
+  // so a manual assignment is never silently overwritten either.
   return creators.map((c) => ({
     id: c.id,
     platform: c.platform,
@@ -500,12 +498,11 @@ export async function listCreatorsForAdmin(search?: string) {
     displayName: c.displayName,
     followerCount: c.followerCount,
     isPopular: c.isPopular,
-    popularNicheId: assignedById.get(c.id)?.popularNicheId ?? c.popularNicheId,
+    popularNicheId: c.popularNicheId,
     // Persisted campaign provenance from the "Assign to campaign…" shortcut
     // (setCreatorPopular) — the admin UI binds the campaign <select> to this
     // so a successful assignment survives the next render/reload.
-    popularCampaignId:
-      assignedById.get(c.id)?.popularCampaignId ?? c.popularCampaignId,
+    popularCampaignId: c.popularCampaignId,
     // Suggested (auto) niche — only meaningful when no manual niche is set.
     derivedNicheId: c.popularNicheId ? null : derived.get(c.id) ?? null,
     derivedCampaignId: derivedCampaigns.get(c.id)?.campaignId ?? null,
@@ -672,78 +669,16 @@ export async function setCreatorPopularOverride(
  * branch, which is what keeps a removed creator out of the review queue.
  */
 
-/**
- * Persist `popularCampaignId` when THIS handle's ConnectedAccount is attached
- * to an open joinable non-community master (`fromOpenMembership`). Never from
- * refresh links or sibling-handle joins (owner 2026-07-29).
- *
- * Also corrects mismatches: if popularCampaignId points at a different
- * campaign than the account attachment, overwrite to the attached master.
- */
-async function persistDerivedBrandCampaignAssignments(
-  rows: readonly {
-    id: string;
-    isPopular: boolean;
-    popularCampaignId: string | null;
-    popularNicheId: string | null;
-    derived: {
-      campaignId: string;
-      campaignName: string;
-      fromOpenMembership: boolean;
-    } | null;
-  }[],
-  communityCampaignIds: ReadonlySet<string>,
-): Promise<
-  Map<string, { popularCampaignId: string; popularNicheId: string | null }>
-> {
-  const applied = new Map<
-    string,
-    { popularCampaignId: string; popularNicheId: string | null }
-  >();
-  const pending = rows.filter(
-    (r) =>
-      r.isPopular &&
-      r.derived?.fromOpenMembership === true &&
-      r.derived.campaignId &&
-      !communityCampaignIds.has(r.derived.campaignId) &&
-      r.popularCampaignId !== r.derived.campaignId,
-  );
-  if (pending.length === 0) return applied;
-
-  // Resolve niches once per campaign; skip niche-less targets (same rule as
-  // the assign dropdown — setCreatorPopular needs a niche to drive visibility).
-  const nicheByCampaign = new Map<string, string | null>();
-  for (const r of pending) {
-    const campId = r.derived!.campaignId;
-    if (!nicheByCampaign.has(campId)) {
-      nicheByCampaign.set(campId, await resolveCampaignNicheId(campId));
-    }
-  }
-
-  for (const r of pending) {
-    const campId = r.derived!.campaignId;
-    const nicheFromCamp = nicheByCampaign.get(campId) ?? null;
-    if (!nicheFromCamp && !r.popularNicheId) continue;
-    // Campaign must itself resolve a niche to be assignable via inspiration
-    // (matches the dropdown's `m.niche` filter). A manual niche alone is not
-    // enough to attach a niche-less campaign.
-    if (!nicheFromCamp) continue;
-    const nextNiche = r.popularNicheId ?? nicheFromCamp;
-    await prisma.publicCreator.update({
-      where: { id: r.id },
-      data: {
-        popularCampaignId: campId,
-        ...(r.popularNicheId ? {} : { popularNicheId: nicheFromCamp }),
-      },
-    });
-    applied.set(r.id, {
-      popularCampaignId: campId,
-      popularNicheId: nextNiche,
-    });
-    void syncInspirationForAssignedCampaign(campId);
-  }
-  return applied;
-}
+// `persistDerivedBrandCampaignAssignments` — the auto-assign/"correct
+// mismatches" helper that used to run inside listCreatorsForAdmin on every
+// GET — was removed here (bug #120: a read must never write, and an admin's
+// manual campaign assignment must always outrank a re-derived one). Turning
+// a derived campaign into a real assignment is now exclusively an explicit
+// admin action: the per-row "Assign to campaign…" select or the bulk
+// "Assign N derived campaigns" button (both routed through
+// setCreatorPopular below), neither of which ever touches a row that already
+// has a popularCampaignId. See lib/inspiration/__tests__/popular-creators-campaign.test.ts
+// for the read-only-GET + manual-assignment-wins coverage.
 
 export async function setCreatorPopular(input: SetPopularInput) {
   const creator = await prisma.publicCreator.findUnique({
@@ -758,9 +693,12 @@ export async function setCreatorPopular(input: SetPopularInput) {
   if (!creator) throw new Error("Creator not found");
   const previousCampaignId = creator.popularCampaignId;
 
-  // Assigning to a campaign ALWAYS syncs popularNicheId from that campaign
-  // (owner 2026-07-28: changing the campaign assignment on Popular Creators
-  // must update the niche too). A direct/manual niche pick (popularNicheId
+  // Assigning to a campaign derives popularNicheId from that campaign — but
+  // FILL-IF-NULL only (bug #112): a manually-set niche (per
+  // hasManuallySetNiche — the SAME predicate the bulk-assign classifier in
+  // AdminInspirationTab.tsx uses, so the two paths can't disagree) always
+  // wins and is never overwritten by picking a campaign in the per-row
+  // "Assign to campaign…" select. A direct/manual niche pick (popularNicheId
   // without campaignId) still clears popularCampaignId — it has no campaign
   // backing. Turning isPopular off clears both.
   //
@@ -770,7 +708,9 @@ export async function setCreatorPopular(input: SetPopularInput) {
   let campaignId: string | null = null;
   if (input.isPopular && input.campaignId) {
     campaignId = input.campaignId;
-    nicheId = await resolveCampaignNiche(input.campaignId);
+    nicheId = hasManuallySetNiche(creator.popularNicheId)
+      ? creator.popularNicheId
+      : await resolveCampaignNiche(input.campaignId);
   }
 
   // Validate the niche exists before writing — an unknown id would otherwise
