@@ -235,6 +235,7 @@ import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import { mintPoolTasksForOpenUltraRows } from "@/lib/editor/pool-mint";
 import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
 import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
+import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-storage";
 import {
   processVaWarmupReminderJob,
   enqueueVaPostWarmupReminderAfterPublish,
@@ -2015,6 +2016,29 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
           `${summary.returnedToPool} returned-to-pool, ${summary.cancelledAbandoned} abandoned-cancelled, ` +
           `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
       );
+    }
+
+    // ── ABANDONED INGREDIENT UPLOADS ────────────────────────────────────────
+    // Ingredients are PUT straight to S3 before the request that references them
+    // exists, so a creator who stages files and then walks away leaves bytes
+    // nothing points at. Rejected and creator-removed uploads are deleted
+    // synchronously; this is the third case — genuine abandonment — and without
+    // it we would silently pay to store it forever.
+    //
+    // Deliberately folded into THIS tick rather than given its own cron: it is
+    // edit-request housekeeping, it already holds the right lock, and a separate
+    // schedule would be a second thing to forget. It fail-softs on its own so a
+    // LIST/DELETE error can never stop the refund sweep above from having run.
+    try {
+      const orphans = await sweepOrphanEditRequestIngredients();
+      if (orphans.deleted > 0) {
+        console.log(
+          `[cron] edit-request-ingredient-sweep: ${orphans.deleted} abandoned ingredient(s) deleted ` +
+            `of ${orphans.scanned} scanned`,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] edit-request-ingredient-sweep failed:", err);
     }
   });
 });

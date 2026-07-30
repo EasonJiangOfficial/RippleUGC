@@ -18,6 +18,7 @@ import {
   DeleteObjectsCommand,
   HeadObjectCommand,
   CopyObjectCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -66,15 +67,49 @@ function getBucket(): string {
 /**
  * Generate a presigned PUT URL so the browser can upload directly to S3.
  * The URL expires in 15 minutes (900 seconds).
+ *
+ * ─── `contentLength` IS A SECURITY PARAMETER, NOT A HINT ──────────────────
+ * A cross-review (2026-07-30) found that this signer constrained the KEY and
+ * the CONTENT TYPE but NOT the body length, so every caller's validated
+ * `sizeBytes` was decorative: a client could request a URL declaring
+ * `sizeBytes: 1`, then PUT a 2 GB body with that same URL and never call the
+ * confirmation step. S3 accepts and retains the object, the size cap is
+ * bypassed entirely, and the bytes are billed with nothing referencing them.
+ *
+ * Passing `contentLength` closes that: `PutObjectCommand`'s `ContentLength`
+ * lands in the SigV4 `X-Amz-SignedHeaders` set (verified empirically against
+ * @aws-sdk/s3-request-presigner in this repo — the default signed-header set
+ * for a PUT is already `content-length;host`), so S3 itself rejects any PUT
+ * whose actual body length differs from the signed value. The browser sets
+ * `Content-Length` from the real body and cannot forge it (it is a forbidden
+ * header), which makes the bound exact rather than advisory.
+ *
+ * Optional so the pre-existing callers are untouched. New upload paths should
+ * pass it; `lib/editor/ingredient-storage.ts` is the reference use.
  */
-export async function createSignedUploadUrl(path: string, contentType?: string): Promise<string> {
+export async function createSignedUploadUrl(
+  path: string,
+  contentType?: string,
+  contentLength?: number,
+): Promise<string> {
   const client = getS3Client();
   const command = new PutObjectCommand({
     Bucket: getBucket(),
     Key: path,
     ...(contentType ? { ContentType: contentType } : {}),
+    ...(typeof contentLength === "number" && Number.isInteger(contentLength) && contentLength > 0
+      ? { ContentLength: contentLength }
+      : {}),
   });
-  return getSignedUrl(client, command, { expiresIn: 900 });
+  return getSignedUrl(client, command, {
+    expiresIn: 900,
+    // Explicit rather than relying on the default set: if a future SDK version
+    // stops hoisting `content-length` by default, the size bound must fail
+    // LOUDLY at signing time, not silently stop being enforced.
+    ...(typeof contentLength === "number" && contentLength > 0
+      ? { signableHeaders: new Set(["content-length"]) }
+      : {}),
+  });
 }
 
 /**
@@ -357,6 +392,48 @@ export async function headObject(path: string): Promise<
     }
     throw err;
   }
+}
+
+/** One object as returned by `listStorageObjects`. */
+export type StorageObjectSummary = {
+  key: string;
+  sizeBytes: number | null;
+  lastModified: Date | null;
+};
+
+/**
+ * List objects under a key prefix, newest-agnostic, capped at `maxKeys`.
+ *
+ * Added for the abandoned-ingredient sweep
+ * (`lib/editor/ingredient-storage.ts`): finding bytes that no DB row
+ * references requires enumerating the bucket, which nothing here could do.
+ *
+ * DELIBERATELY BOUNDED AND NON-PAGINATING. `maxKeys` is capped at S3's
+ * per-request maximum of 1000 and the continuation token is dropped on the
+ * floor, so one call can never turn into an unbounded scan of a bucket that
+ * holds every video in the product. A sweep that needs more than one pass gets
+ * the rest on its next scheduled run — a cron sweep is allowed to be eventually
+ * complete; a cron sweep that walks a million keys in one transaction is not.
+ */
+export async function listStorageObjects(
+  prefix: string,
+  maxKeys = 1000,
+): Promise<StorageObjectSummary[]> {
+  const client = getS3Client();
+  const res = await client.send(
+    new ListObjectsV2Command({
+      Bucket: getBucket(),
+      Prefix: prefix,
+      MaxKeys: Math.max(1, Math.min(1000, Math.floor(maxKeys))),
+    }),
+  );
+  return (res.Contents ?? [])
+    .filter((o): o is typeof o & { Key: string } => typeof o.Key === "string")
+    .map((o) => ({
+      key: o.Key,
+      sizeBytes: typeof o.Size === "number" ? o.Size : null,
+      lastModified: o.LastModified instanceof Date ? o.LastModified : null,
+    }));
 }
 
 /**

@@ -1,0 +1,591 @@
+/**
+ * lib/editor/creator-requests.ts — THE CREATOR SIDE of the editing marketplace.
+ *
+ * The mirror of `lib/editor/request-queue.ts` (which serves EDITORS). This one
+ * serves the creator who paid: their own requests, their gate state, and the
+ * Q12.6 "Add to Post Planner" return path.
+ *
+ * Prisma-only and free of `next/*` so the same functions are callable from a
+ * route handler and (for the sweep-adjacent parts) from the worker.
+ */
+import { Prisma } from "@prisma/client";
+import type { Plan } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import {
+  getCreditBalance,
+  isCreditMeteredPlan,
+  priceCredits,
+} from "@/lib/credits";
+import {
+  EDIT_REQUEST_CANCEL_REASON,
+  EDIT_REQUEST_STATUS,
+  isEditRequestEligiblePlan,
+} from "@/lib/editor/requests";
+import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
+import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+
+/**
+ * What one edit request costs, in credits.
+ *
+ * Read from the RATE TABLE, never written as a literal `4`: spec Q16 keeps
+ * editing at 4 credits but explicitly leaves the editor's per-job pay (and
+ * therefore the economics behind that 4) unsettled, and `lib/credits/rates.ts`
+ * is the one place a price may change — by publishing a NEW rate version, so
+ * past charges stay reproducible.
+ */
+export const EDIT_REQUEST_CREDIT_COST = priceCredits("EDIT", 1);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE GATE — resolved ONCE, BEFORE the creator assembles anything (Q6)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface CreatorEditRequestGate {
+  /** The creator's EFFECTIVE plan. Never the stored column. */
+  plan: Plan;
+  /** Q12.1 + Q5: PRO / MAX / ULTRA. */
+  planEligible: boolean;
+  /**
+   * Q8. FALSE for LITE — and when it is false, `balanceCredits` is 0 and the
+   * page must render NO balance, NO cost, and NO upsell. Not "a zero balance":
+   * outside the credit system entirely.
+   */
+  creditMetered: boolean;
+  balanceCredits: number;
+  requiredCredits: number;
+  /** ACTIVE | FROZEN, straight from the credit account. */
+  accountStatus: "ACTIVE" | "FROZEN" | null;
+}
+
+/**
+ * Resolve the gate.
+ *
+ * ⚠️ THE CREDIT READ IS SKIPPED ENTIRELY FOR A NON-METERED PLAN. Q8: "A credit
+ * check must never run for a LITE user." Returning a zero balance and letting
+ * the caller decide would satisfy the letter of that and not the substance —
+ * so the balance query is inside the `creditMetered` branch and a LITE (or
+ * FREE, or ADMIN) creator's request never touches `CreditAccount` at all.
+ */
+export async function resolveCreatorEditRequestGate(
+  userId: string,
+  plan: Plan,
+): Promise<CreatorEditRequestGate> {
+  const planEligible = isEditRequestEligiblePlan(plan);
+  const creditMetered = isCreditMeteredPlan(plan);
+
+  if (!creditMetered) {
+    return {
+      plan,
+      planEligible,
+      creditMetered: false,
+      balanceCredits: 0,
+      requiredCredits: EDIT_REQUEST_CREDIT_COST,
+      accountStatus: null,
+    };
+  }
+
+  const balance = await getCreditBalance(userId);
+  return {
+    plan,
+    planEligible,
+    creditMetered: true,
+    balanceCredits: balance.balanceCredits,
+    requiredCredits: EDIT_REQUEST_CREDIT_COST,
+    accountStatus: balance.status,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE CREATOR'S OWN REQUESTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * A creator-facing status. Wider than `EditRequest.status` on purpose: Q14's
+ * two timeout outcomes and a voluntary withdrawal all land on the same
+ * `CANCELLED` row and are only distinguishable by `cancelReason`, but they mean
+ * three different things to the person who paid. Collapsing them to "cancelled"
+ * is exactly the dishonest status display the brief forbids.
+ */
+export type CreatorRequestState =
+  | "AVAILABLE"
+  | "CLAIMED"
+  | "DELIVERED"
+  | "TIMED_OUT_UNCLAIMED"
+  | "TIMED_OUT_UNDELIVERED"
+  | "WITHDRAWN"
+  | "CANCELLED";
+
+export function creatorRequestState(row: {
+  status: string;
+  cancelReason: string | null;
+}): CreatorRequestState {
+  if (row.status !== EDIT_REQUEST_STATUS.CANCELLED) {
+    return row.status as CreatorRequestState;
+  }
+  switch (row.cancelReason) {
+    case EDIT_REQUEST_CANCEL_REASON.CLAIM_TIMEOUT:
+      return "TIMED_OUT_UNCLAIMED";
+    case EDIT_REQUEST_CANCEL_REASON.DELIVERY_TIMEOUT:
+      return "TIMED_OUT_UNDELIVERED";
+    case EDIT_REQUEST_CANCEL_REASON.CREATOR:
+      return "WITHDRAWN";
+    default:
+      return "CANCELLED";
+  }
+}
+
+export interface CreatorRequestRow {
+  id: string;
+  state: CreatorRequestState;
+  title: string | null;
+  caption: string | null;
+  notes: string | null;
+  campaignId: string | null;
+  referenceVideoId: string;
+  referenceVideoType: string | null;
+  referenceVideoSnapshot: unknown;
+  assets: Array<{ id: string; kind: string; filename: string; sizeBytes: number }>;
+  creditsCharged: number;
+  /**
+   * Was the 4 credits given back? Read from `refundedAt`, which
+   * lib/editor/requests.ts stamps for exactly this purpose — DIAGNOSTIC, and
+   * never used here as an idempotency guard, only as display.
+   */
+  refundedAt: Date | null;
+  claimDeadlineAt: Date;
+  deliveryDeadlineAt: Date | null;
+  claimedAt: Date | null;
+  deliveredAt: Date | null;
+  deliveryNote: string | null;
+  /** True once the editor has handed something back — drives the Add button. */
+  hasDelivery: boolean;
+  /**
+   * The planner row this delivery was already added to, if any. Present so the
+   * page can render "Added to planner" instead of an Add button the server
+   * would answer idempotently — the UI and the server agreeing on one fact
+   * rather than the UI guessing.
+   */
+  addedScheduledPostId: string | null;
+  reclaimCount: number;
+  createdAt: Date;
+}
+
+const CREATOR_SELECT = {
+  id: true,
+  status: true,
+  cancelReason: true,
+  title: true,
+  caption: true,
+  notes: true,
+  campaignId: true,
+  referenceVideoId: true,
+  referenceVideoType: true,
+  referenceVideoSnapshot: true,
+  creditsCharged: true,
+  refundedAt: true,
+  claimDeadlineAt: true,
+  deliveryDeadlineAt: true,
+  claimedAt: true,
+  deliveredAt: true,
+  deliveredAssetPath: true,
+  deliveryNote: true,
+  reclaimCount: true,
+  createdAt: true,
+  assets: {
+    select: { id: true, kind: true, filename: true, sizeBytes: true },
+    orderBy: { createdAt: "asc" },
+  },
+} satisfies Prisma.EditRequestSelect;
+
+/** Cap the board, mirroring `MAX_REQUEST_ROWS` on the editor side. */
+export const MAX_CREATOR_REQUEST_ROWS = 100;
+
+/**
+ * Every request this creator has ever sent, newest first.
+ *
+ * ⚠️ SCOPED TO `creatorUserId` IN THE QUERY, not filtered afterwards. The
+ * editor side leaks nothing about creators; this side must leak nothing about
+ * other creators, and a `where` is the only version of that which cannot be
+ * defeated by a later `select` change.
+ */
+export async function listCreatorEditRequests(
+  creatorUserId: string,
+): Promise<CreatorRequestRow[]> {
+  const rows = await prisma.editRequest.findMany({
+    where: { creatorUserId },
+    select: CREATOR_SELECT,
+    orderBy: { createdAt: "desc" },
+    take: MAX_CREATOR_REQUEST_ROWS,
+  });
+
+  // Which deliveries already have a planner row? One query for the whole page
+  // rather than N — and it is the SAME lookup `addDeliveredEditToPlanner` uses
+  // to decide idempotently, so the button's state and the server's answer come
+  // from one fact.
+  const deliveredPaths = rows
+    .map((r) => r.deliveredAssetPath)
+    .filter((p): p is string => typeof p === "string" && p.length > 0);
+
+  const plannerByPath = new Map<string, string>();
+  if (deliveredPaths.length > 0) {
+    const videos = await prisma.video.findMany({
+      where: { userId: creatorUserId, storagePath: { in: deliveredPaths } },
+      select: { id: true, storagePath: true },
+    });
+    if (videos.length > 0) {
+      const posts = await prisma.scheduledPost.findMany({
+        where: { userId: creatorUserId, videoId: { in: videos.map((v) => v.id) } },
+        select: { id: true, videoId: true },
+      });
+      const postByVideo = new Map(
+        posts.map((p) => [p.videoId as string, p.id] as const),
+      );
+      for (const v of videos) {
+        const postId = postByVideo.get(v.id);
+        if (postId) plannerByPath.set(v.storagePath, postId);
+      }
+    }
+  }
+
+  return rows.map((r) => ({
+    id: r.id,
+    state: creatorRequestState(r),
+    title: r.title,
+    caption: r.caption,
+    notes: r.notes,
+    campaignId: r.campaignId,
+    referenceVideoId: r.referenceVideoId,
+    referenceVideoType: r.referenceVideoType,
+    referenceVideoSnapshot: r.referenceVideoSnapshot,
+    assets: r.assets,
+    creditsCharged: r.creditsCharged,
+    refundedAt: r.refundedAt,
+    claimDeadlineAt: r.claimDeadlineAt,
+    deliveryDeadlineAt: r.deliveryDeadlineAt,
+    claimedAt: r.claimedAt,
+    deliveredAt: r.deliveredAt,
+    deliveryNote: r.deliveryNote,
+    hasDelivery: Boolean(r.deliveredAssetPath),
+    addedScheduledPostId: r.deliveredAssetPath
+      ? (plannerByPath.get(r.deliveredAssetPath) ?? null)
+      : null,
+    reclaimCount: r.reclaimCount,
+    createdAt: r.createdAt,
+  }));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE CAMPAIGN PICKER — SAME RULES AS THE PLANNER, NOT A SECOND SET
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface PostableCampaign {
+  id: string;
+  name: string;
+  color: string | null;
+  brandId: string | null;
+}
+
+/**
+ * The campaigns a creator may attach a post to.
+ *
+ * Q12.6: "Reuse the existing campaign picker: `postableCampaigns` in
+ * PlannerSlideout.tsx:511 filters to own + partnered brand campaigns."
+ *
+ * That is reproduced by composing the SAME three predicates the planner's data
+ * path composes, each imported from its canonical home rather than re-expressed
+ * here:
+ *   - `GET /api/campaigns`'s where-clause  — own, non-master, non-archived;
+ *   - `isOrgRootBrandCampaign`             — dual-account F1, the org's own
+ *                                            program row is not a creator
+ *                                            campaign (a WRITE path must never
+ *                                            mint a post into it);
+ *   - `excludeCommunityCampaigns`          — communities are metrics-only and
+ *                                            are not postable. This is the
+ *                                            literal function the planner calls.
+ *
+ * Used by BOTH the picker's option list and the Add endpoint's authorization,
+ * so a campaign that is offered is a campaign that will be accepted.
+ */
+export async function listPostableCampaigns(
+  creatorUserId: string,
+): Promise<PostableCampaign[]> {
+  const campaigns = await prisma.campaign.findMany({
+    where: { userId: creatorUserId, isMaster: false, archivedAt: null },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      brandId: true,
+      userId: true,
+      brand: { select: { id: true, orgType: true } },
+    },
+  });
+
+  return excludeCommunityCampaigns(
+    campaigns.filter((c) => !isOrgRootBrandCampaign(c)),
+  ).map((c) => ({
+    id: c.id,
+    name: c.name,
+    color: c.color,
+    brandId: c.brandId,
+  }));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Q12.6 — "ADD TO POST PLANNER"
+// ═══════════════════════════════════════════════════════════════════════════
+
+export type AddToPlannerResult =
+  | {
+      ok: true;
+      scheduledPostId: string;
+      /** FALSE when an existing row was returned — the idempotent replay. */
+      created: boolean;
+    }
+  | {
+      ok: false;
+      status: 400 | 404 | 409;
+      reason:
+        | "REQUEST_NOT_FOUND"
+        | "NOT_DELIVERED"
+        | "NO_DELIVERED_ASSET"
+        | "CAMPAIGN_REQUIRED"
+        | "CAMPAIGN_NOT_FOUND";
+      message: string;
+    };
+
+/** Advisory-lock key for one request's Add operation. */
+export function addToPlannerLockKey(editRequestId: string): string {
+  return `edit-request-add-to-planner:${editRequestId}`;
+}
+
+/** Default planner slot for a newly added row: today at 09:00, matching
+ *  `POST /api/posts/draft`'s `defaultScheduledAt`. */
+function defaultScheduledAt(now: Date = new Date()): Date {
+  const d = new Date(now);
+  d.setHours(9, 0, 0, 0);
+  return d;
+}
+
+/**
+ * Turn a DELIVERED edit request into a new Post Planner row.
+ *
+ * ═══ IT GOES THROUGH THE SHARED SCHEDULING LAYER. THAT IS NOT OPTIONAL ═════
+ * `createScheduledPostRow` (lib/scheduling/create.ts) is the `ScheduledPost`
+ * row-creation chokepoint. This is the SEVENTH creator, and it registers itself
+ * as one by adding `EDIT_REQUEST_DELIVERY` to the closed `ScheduleOrigin` union
+ * — which is what makes "did we route the new path through the layer?" a
+ * compile-time question. Hand-rolling `prisma.scheduledPost.create` here would
+ * make this the 15th un-migrated call site the layer was built to prevent.
+ *
+ * ═══ NO CREDIT IS CHARGED HERE ═════════════════════════════════════════════
+ * The 4 EDIT credits were taken at request submission. Q12's billing note: the
+ * separate 1-credit POST charge happens when the resulting post is SCHEDULED
+ * for publish, not when the row is created. This function creates a row with no
+ * targets and NO `publishJobId`, exactly like a planner "+ Add" shell — the
+ * worker's `!post.publishJobId` refusal keeps it unpublishable until the creator
+ * schedules it for real, and that later action is what costs the 1 credit.
+ *
+ * ═══ IDEMPOTENT, WITHOUT A SCHEMA CHANGE ═══════════════════════════════════
+ * A double-click must not create two planner rows, and there is no
+ * `EditRequest.scheduledPostId` column to key on. Two existing constraints are
+ * composed instead:
+ *
+ *   1. `Video.storagePath` is `@unique`. The delivered asset has exactly one
+ *      `Video` row, forever — so "has this delivery been added?" is answerable
+ *      from data that already exists.
+ *   2. A Postgres ADVISORY TRANSACTION LOCK on the request id serialises
+ *      concurrent Adds. Without it, two simultaneous requests could both read
+ *      "no planner row yet" before either wrote one. With it, the second waits,
+ *      then reads the first one's row and returns it. Same primitive
+ *      `getOrCreateCreditAccountInTx` and `lib/creator-lifecycle-lock.ts` use.
+ *
+ * The lock is `xact`-scoped, so it releases when the transaction ends whether
+ * that is a commit or a rollback — there is no unlock path to forget.
+ */
+export async function addDeliveredEditToPlanner(args: {
+  creatorUserId: string;
+  editRequestId: string;
+  campaignId: string;
+  now?: Date;
+}): Promise<AddToPlannerResult> {
+  // Q12.6: "The creator needs to choose a campaign that it's a part of." A
+  // blank one is refused before anything is read.
+  const campaignId = (args.campaignId ?? "").trim();
+  if (!campaignId) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "CAMPAIGN_REQUIRED",
+      message: "Choose a campaign before adding this video to the planner.",
+    };
+  }
+
+  const request = await prisma.editRequest.findFirst({
+    where: { id: args.editRequestId, creatorUserId: args.creatorUserId },
+    select: {
+      id: true,
+      status: true,
+      title: true,
+      caption: true,
+      notes: true,
+      referenceVideoId: true,
+      referenceVideoType: true,
+      referenceVideoSnapshot: true,
+      deliveredAssetPath: true,
+      deliveryNote: true,
+    },
+  });
+  if (!request) {
+    return {
+      ok: false,
+      status: 404,
+      reason: "REQUEST_NOT_FOUND",
+      message: "Request not found.",
+    };
+  }
+  if (request.status !== EDIT_REQUEST_STATUS.DELIVERED) {
+    return {
+      ok: false,
+      status: 409,
+      reason: "NOT_DELIVERED",
+      message: "This request has not been delivered yet.",
+    };
+  }
+  if (!request.deliveredAssetPath) {
+    return {
+      ok: false,
+      status: 409,
+      reason: "NO_DELIVERED_ASSET",
+      message: "This delivery has no video attached.",
+    };
+  }
+
+  // The picker's rules ARE the authorization. `listPostableCampaigns` is the
+  // same function that produced the options, so an option that was offered is
+  // accepted and one that was not is refused — the two cannot disagree.
+  const postable = await listPostableCampaigns(args.creatorUserId);
+  const campaign = postable.find((c) => c.id === campaignId);
+  if (!campaign) {
+    return {
+      ok: false,
+      status: 404,
+      reason: "CAMPAIGN_NOT_FOUND",
+      message: "Campaign not found, archived, or not available for posting.",
+    };
+  }
+
+  const assetPath = request.deliveredAssetPath;
+  const scheduledAt = defaultScheduledAt(args.now ?? new Date());
+  // Q12.6: "the campaign, the reference video, the caption, and everything."
+  const description = request.caption ?? request.title ?? "";
+
+  return prisma.$transaction<AddToPlannerResult>(async (tx) => {
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${addToPlannerLockKey(
+        args.editRequestId,
+      )}, 0))`,
+    );
+
+    // ── The delivered object becomes a first-class Video, exactly once. ────
+    let video = await tx.video.findUnique({
+      where: { storagePath: assetPath },
+      select: { id: true, userId: true },
+    });
+    if (!video) {
+      try {
+        video = await tx.video.create({
+          data: {
+            userId: args.creatorUserId,
+            filename: assetPath.split("/").pop() ?? "edited-video",
+            storagePath: assetPath,
+            // ⚠️ The editor's delivered file is NOT re-verified here. Sizing
+            // and MIME for a DELIVERY belong to the editor-side deliver route,
+            // which owns that upload; recording a placeholder rather than a
+            // client claim keeps this path from inventing a number it cannot
+            // support.
+            sizeBytes: BigInt(0),
+            mimeType: "video/mp4",
+          },
+          select: { id: true, userId: true },
+        });
+      } catch (err) {
+        // `Video.storagePath` is @unique. Under the advisory lock this is
+        // unreachable — the loser of a race waits and then FINDS the row above
+        // rather than racing the insert. Kept as defence in depth, exactly as
+        // `getOrCreateCreditAccountInTx` does: without it, a P2002 escaping to
+        // the route turns a successful concurrent Add into a 500 for the user
+        // whose click merely arrived second.
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === "P2002"
+        ) {
+          video = await tx.video.findUnique({
+            where: { storagePath: assetPath },
+            select: { id: true, userId: true },
+          });
+          if (!video) throw err;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    // ── Already added? Return that row. THIS is the idempotency. ───────────
+    const existing = await tx.scheduledPost.findFirst({
+      where: { userId: args.creatorUserId, videoId: video.id },
+      select: { id: true },
+      orderBy: { createdAt: "asc" },
+    });
+    if (existing) {
+      return { ok: true, scheduledPostId: existing.id, created: false };
+    }
+
+    const row = await createScheduledPostRow(
+      {
+        origin: "EDIT_REQUEST_DELIVERY",
+        userId: args.creatorUserId,
+        campaignId: campaign.id,
+        hasVideo: true,
+        // No `PostTarget` rows and no publish job: this is a planner row the
+        // creator still has to schedule, and scheduling it is what costs the
+        // separate 1 POST credit.
+        hasTargets: false,
+        willPublish: false,
+      },
+      () =>
+        tx.scheduledPost.create({
+          data: {
+            userId: args.creatorUserId,
+            campaignId: campaign.id,
+            videoId: video!.id,
+            description,
+            script: request.notes ?? null,
+            scheduledAt,
+            status: "SCHEDULED",
+            // The edit came back — the creative work is done, so the row lands
+            // in the planner's EDITING-complete lane rather than NOT_STARTED.
+            creativePhase: "FEEDBACK",
+            // Carried across (Q12.6 "the reference video"). The request could
+            // not have existed without one — Q12.3 makes it mandatory.
+            referenceVideoId: request.referenceVideoId,
+            referenceVideoType:
+              (request.referenceVideoType as "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null) ??
+              null,
+            ...(request.referenceVideoSnapshot != null
+              ? {
+                  referenceVideoSnapshot:
+                    request.referenceVideoSnapshot as Prisma.InputJsonValue,
+                }
+              : {}),
+            sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
+          },
+          select: { id: true },
+        }),
+    );
+
+    return { ok: true, scheduledPostId: row.id, created: true };
+  });
+}

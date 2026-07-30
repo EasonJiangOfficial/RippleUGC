@@ -35,7 +35,7 @@
 /**
  * Which code path is creating/scheduling the row.
  *
- * These are the SIX production `ScheduledPost` creators. The set is
+ * These are the SEVEN production `ScheduledPost` creators. The set is
  * deliberately closed and exhaustive — a new creator must add a member here,
  * which is what makes "did we forget to route a new path through the layer?"
  * a compile-time question instead of a production incident.
@@ -58,7 +58,19 @@ export type ScheduleOrigin =
   /** `lib/ultra/script-drop.ts` — ULTRA daily script drop (videoless, no job). */
   | "ULTRA_SCRIPT_DROP"
   /** `lib/posts/ensure-daily-rows.ts` — planner grid slots (videoless, no job). */
-  | "PLANNER_DAILY_ROWS";
+  | "PLANNER_DAILY_ROWS"
+  /**
+   * `lib/editor/creator-requests.ts` — owner spec Q12.6's "Add to Post Planner"
+   * on a DELIVERED edit request.
+   *
+   * The SEVENTH creator, and the first one added after the layer existed.
+   * Lands WITH a video and WITHOUT targets or a `publishJobId`, so the worker's
+   * `!post.publishJobId` refusal keeps it unpublishable until the creator
+   * schedules it — which is the action that costs the separate 1 POST credit.
+   * The 4 EDIT credits were already taken at request submission, so this
+   * origin must never itself trigger a debit.
+   */
+  | "EDIT_REQUEST_DELIVERY";
 
 /**
  * Everything the extension points need in order to decide, without any of
