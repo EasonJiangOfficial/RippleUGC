@@ -44,6 +44,10 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
 import { retrieveAskContext } from "@/lib/inspiration/ask";
+import {
+  matchAskCampaign,
+  type AskCampaignScope,
+} from "@/lib/inspiration/ask-intent";
 import { extractVideoUrls } from "@/lib/inspiration/ask-links";
 import { MissingOpenAIKeyError } from "@/lib/inspiration/search";
 import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
@@ -51,7 +55,60 @@ import { INSPIRATION_ASK_DISABLED } from "@/lib/feature-flags";
 const askSchema = z.object({
   question: z.string().trim().min(3, "Question is too short").max(1000),
   nicheId: z.string().trim().min(1).optional(),
+  /**
+   * Optional explicit campaign scope. The panel posts free text today, so the
+   * usual path is name resolution from the question (see `resolveAskCampaign`);
+   * this exists so a future chip/selector can pass the id directly. Always
+   * re-verified against the caller's own campaigns before use — never trusted.
+   */
+  campaignId: z.string().trim().min(1).optional(),
 });
+
+/**
+ * Resolve the campaign an Ask question is scoped to.
+ *
+ * Owner ruling 2026-07-29: *"It should know which campaign the creator is
+ * attached to"* — a question like *"the most popular vids for Phrasly right
+ * now"* must restrict retrieval to creators attached to the Phrasly campaign
+ * (`PublicCreator.popularCampaignId`), not search the whole popular corpus.
+ *
+ * Visibility is scoped to `userId` + not archived, so this can never resolve
+ * to, or echo the name of, a campaign the caller cannot already see. An
+ * explicitly posted `campaignId` is filtered through the SAME query rather than
+ * trusted. Failing to resolve is safe: retrieval stays popular-creator-gated,
+ * just not campaign-narrowed.
+ *
+ * ─── Masters are deliberately INCLUDED ─────────────────────────────────────
+ * Unlike `GET /api/campaigns` (which sets `isMaster: false` because a master is
+ * not a row the creator manages in the list UI), this query keeps masters. A
+ * read-only production probe on 2026-07-29 found ALL 15 creators attached to
+ * "Phrasly" carrying `popularCampaignId` = the MASTER campaign
+ * (`cmr5dy6bd0001ky04iz1u5wn2`), while the same owner separately has a
+ * non-master row also named "Phrasly" with ZERO attachments. Copying the list
+ * route's `isMaster: false` filter here would have resolved to that empty row
+ * and made the agent report no Phrasly data at all — a worse failure than the
+ * one being fixed. `matchAskCampaign` returns the whole same-named group (each
+ * row's id plus its `masterCampaignId`) for the same reason.
+ */
+async function resolveAskCampaign(
+  userId: string,
+  question: string,
+  requestedCampaignId?: string,
+): Promise<AskCampaignScope | null> {
+  const campaigns = await prisma.campaign.findMany({
+    where: { userId, archivedAt: null },
+    select: { id: true, name: true, masterCampaignId: true },
+  });
+  if (campaigns.length === 0) return null;
+  if (requestedCampaignId) {
+    const owned = campaigns.find((c) => c.id === requestedCampaignId);
+    if (!owned) return null;
+    const ids = new Set<string>([owned.id]);
+    if (owned.masterCampaignId) ids.add(owned.masterCampaignId);
+    return { name: owned.name, ids: Array.from(ids) };
+  }
+  return matchAskCampaign(question, campaigns);
+}
 
 const PAGE_SIZE = 50;
 
@@ -158,9 +215,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 1. Retrieve grounding context via semantic search.
+    // 1. Resolve campaign + niche scope, then retrieve grounding context.
+    //    Retrieval is popular-creator-gated in SQL regardless; the campaign and
+    //    niche narrow it further when the question names them.
+    const campaign = await resolveAskCampaign(
+      userId!,
+      parsed.data.question,
+      parsed.data.campaignId,
+    );
+    const niche = parsed.data.nicheId
+      ? await prisma.niche.findUnique({
+          where: { id: parsed.data.nicheId },
+          select: { name: true },
+        })
+      : null;
     const context = await retrieveAskContext(parsed.data.question, {
       nicheId: parsed.data.nicheId,
+      campaignIds: campaign?.ids,
+      campaignName: campaign?.name ?? null,
+      nicheName: niche?.name ?? null,
     });
 
     // 1b. Detect pasted video links — pure text scan, no I/O, safe on

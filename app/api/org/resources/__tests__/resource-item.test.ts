@@ -22,6 +22,13 @@ const mockPrisma = vi.hoisted(() => ({
   orgResource: { findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
   lessonOrgResource: { count: vi.fn() },
   roadmapStepOrgResource: { count: vi.fn() },
+  // `deleteResource` now counts and deletes inside ONE transaction, behind a
+  // `SELECT … FOR UPDATE` on the row, so the gate cannot be stepped over by a
+  // concurrent attach (2026-07-30, review B3). Both delegates exist here purely
+  // so the fake can execute that shape; the tenant-scope and gate assertions
+  // below are unchanged.
+  $queryRaw: vi.fn(),
+  $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -76,6 +83,11 @@ beforeEach(() => {
   mockStorage.deleteStorageObjects.mockResolvedValue({ deleted: 0, errors: [] });
   mockPrisma.lessonOrgResource.count.mockResolvedValue(0);
   mockPrisma.roadmapStepOrgResource.count.mockResolvedValue(0);
+  mockPrisma.$queryRaw.mockResolvedValue([]);
+  // Interactive transaction: hand the callback the same asserting delegates.
+  mockPrisma.$transaction.mockImplementation(
+    async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma),
+  );
   mockPrisma.orgResource.findFirst.mockResolvedValue({
     id: "r1",
     kind: "PDF",

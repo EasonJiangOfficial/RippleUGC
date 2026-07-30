@@ -398,6 +398,30 @@ export default function PublicReviewPage({
             />
           )}
 
+          {/* ── NO APPROVAL NEEDED, and we will NOT claim it is moving ──────
+              The sibling of the card above, minus one sentence — and that
+              missing sentence is the whole point. "so it's on its way as
+              scheduled" was measured false for 4 of 64 live links: past due,
+              never enqueued, one ~14 hours overdue (the owner's own row, which
+              is how this surfaced). This card keeps only what is provable —
+              the campaign required no review, so there is nothing for the
+              reviewer to do — and says nothing about WHEN it publishes.
+
+              It deliberately does not explain the stall. An anonymous reviewer
+              cannot act on "stuck in the queue" and has no business reading our
+              operational state; failing honest here means saying less. Same
+              neutral tone and calendar icon as its in-flight sibling, because
+              to the reviewer these are the same situation — nothing is being
+              asked of them. */}
+          {review.status === "NO_APPROVAL_NEEDED" && (
+            <MessageCard
+              tone="neutral"
+              icon={<CalendarClock className="h-7 w-7" />}
+              title="No approval needed"
+              body="This video didn't require review before publishing, so there's nothing needed from you."
+            />
+          )}
+
           {/* ── ALREADY LIVE — the honest status, and it MATTERS ────────────
               Links are now created the moment a video is attached, and the
               overwhelming majority of rows that have a video are already

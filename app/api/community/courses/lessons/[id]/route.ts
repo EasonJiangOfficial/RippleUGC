@@ -132,24 +132,34 @@ async function patchHandler(
     );
   }
 
-  // Replacing the video or PDF → best-effort delete the old object so we don't
-  // orphan it in storage. Both guards above (the orgResourceIds ownership
-  // check and the D8 emptiness check) run BEFORE this, so every rejection
-  // path precedes every destructive side effect: a rejected PATCH never
-  // destroys a stored file.
+  // Replacing the video or PDF → the OLD object becomes garbage and we want it
+  // gone. Only PLAN that here; the deletes themselves happen after the commit
+  // below.
+  //
+  // They used to run right here, before the write transaction — which put the
+  // one IRREVERSIBLE step of this handler OUTSIDE the atomic unit and made the
+  // "nothing partially applies" claim false in the worst direction (defect B1,
+  // 2026-07-30). Concretely: a lesson points at `old.mp4`; a valid PATCH asks
+  // for `new.mp4` plus resource R; `old.mp4` is deleted; R is concurrently
+  // removed from the library so the attachment upsert fails its FK; the
+  // transaction rolls back and the caller gets a 500 — but the lesson row still
+  // says `old.mp4` and those bytes no longer exist anywhere. Retrying cannot
+  // recover them. Deferring past the commit inverts the residual to the benign
+  // direction: at worst an orphaned object nobody references.
+  const staleStoragePaths: string[] = [];
   if (
     parsed.data.videoPath !== undefined &&
     owned.videoPath &&
     owned.videoPath !== parsed.data.videoPath
   ) {
-    await deleteStorageObject(owned.videoPath).catch(() => {});
+    staleStoragePaths.push(owned.videoPath);
   }
   if (
     parsed.data.pdfPath !== undefined &&
     owned.pdfPath &&
     owned.pdfPath !== parsed.data.pdfPath
   ) {
-    await deleteStorageObject(owned.pdfPath).catch(() => {});
+    staleStoragePaths.push(owned.pdfPath);
   }
 
   const { orgResourceIds: _orgResourceIds, ...scalarParsed } = parsed.data;
@@ -171,24 +181,31 @@ async function patchHandler(
   // owned by a different agent's branch) because that helper opens its OWN
   // `$transaction` internally — nesting it here would not compose into one
   // atomic write.
-  let orgResourceLinksToRemove: string[] = [];
-  if (requestedOrgResourceIds !== undefined) {
-    const existingLinks = await prisma.lessonOrgResource.findMany({
-      where: { lessonId: id },
-      select: { resourceId: true },
-    });
-    orgResourceLinksToRemove = existingLinks
-      .map((l) => l.resourceId)
-      .filter((rid) => !requestedOrgResourceIds!.includes(rid));
-  }
-
+  //
+  // The removal is expressed as a SET PREDICATE the database evaluates inside
+  // the transaction — "every join for this lesson that is not in the requested
+  // set" — rather than as a client-side diff of a snapshot (defect B7,
+  // 2026-07-30). The old shape pre-read `lessonOrgResource` OUTSIDE the
+  // transaction and deleted exactly the ids that read returned, so a join
+  // inserted between the read and the commit was in NEITHER set: a "full
+  // replace" quietly left the lesson carrying an attachment the leader never
+  // selected, and the fresh read below then echoed it back as if it had been
+  // requested. `notIn` closes that with one fewer round trip; there is no
+  // snapshot left to go stale.
   const lessonUpdateOp = prisma.lesson.update({ where: { id }, data });
   const results = await prisma.$transaction([
     lessonUpdateOp,
-    ...(orgResourceLinksToRemove.length > 0
+    ...(requestedOrgResourceIds !== undefined
       ? [
           prisma.lessonOrgResource.deleteMany({
-            where: { lessonId: id, resourceId: { in: orgResourceLinksToRemove } },
+            where: {
+              lessonId: id,
+              // An empty request means "detach everything" — spelled out rather
+              // than relying on how `notIn: []` happens to compile.
+              ...(requestedOrgResourceIds.length > 0
+                ? { resourceId: { notIn: requestedOrgResourceIds } }
+                : {}),
+            },
           }),
         ]
       : []),
@@ -203,6 +220,15 @@ async function patchHandler(
     ),
   ]);
   const lesson = results[0] as Awaited<typeof lessonUpdateOp>;
+
+  // COMMITTED. Only now is it safe to destroy the replaced objects — see the
+  // `staleStoragePaths` comment above. Best-effort: a dead S3 must not fail a
+  // PATCH that already landed, so a failure here leaves an orphan (logged by
+  // nothing worse than the object's own absence of references) rather than a
+  // row pointing at bytes that are gone.
+  for (const path of staleStoragePaths) {
+    await deleteStorageObject(path).catch(() => {});
+  }
 
   // Fresh read, post-commit (reads don't need to be inside the write
   // transaction) — only when this PATCH actually touched attachments.

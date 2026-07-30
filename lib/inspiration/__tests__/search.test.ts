@@ -375,3 +375,84 @@ describe("getTrendingFeed", () => {
     expect(feed[0].direction).toBe("rising");
   });
 });
+
+// ─── Popular-creator gate in the vector query (owner ruling 2026-07-29) ──────
+// The Ask agent cited @arrockba and @dailymochibreakdown — hashtag-discovered
+// TrendVideo rows belonging to nobody in the popular corpus — as inspiration.
+// The fix is a WHERE clause, not a post-filter, so these tests assert on the
+// SQL text `searchTrendVideos` actually hands Prisma.
+describe("searchTrendVideos — popularCreatorsOnly gate", () => {
+  beforeEach(() => {
+    hasOpenAIKeyMock.mockReturnValue(true);
+    embedTextMock.mockResolvedValue(fullVector());
+    prismaMock.$queryRaw.mockResolvedValue([]);
+  });
+
+  /** The SQL text of the single $queryRaw call. */
+  const capturedSql = (): string => prismaMock.$queryRaw.mock.calls[0][0].sql;
+
+  it("adds NO popular-creator predicate by default (admin/debug search is unchanged)", async () => {
+    await searchTrendVideos("hooks that work");
+    expect(capturedSql()).not.toContain("PublicCreator");
+  });
+
+  it("adds the EXISTS semi-join when popularCreatorsOnly is set", async () => {
+    await searchTrendVideos("hooks that work", { popularCreatorsOnly: true });
+    const sql = capturedSql();
+    expect(sql).toContain("EXISTS");
+    expect(sql).toContain(`"PublicCreator"`);
+    expect(sql).toContain(`pc."isPopular" = true`);
+    // EXISTS, not a JOIN — a case-collision duplicate creator must not consume
+    // two slots of the LIMIT for one video (same reasoning as the feed's gate).
+    expect(sql).not.toContain("JOIN");
+  });
+
+  it("folds case AND whitespace on both sides, scoped by platform", async () => {
+    await searchTrendVideos("hooks", { popularCreatorsOnly: true });
+    const sql = capturedSql();
+    expect(sql).toContain(`lower(btrim(pc."username"))`);
+    expect(sql).toContain(`lower(btrim("TrendVideo"."creatorHandle"))`);
+    expect(sql).toContain(`pc."platform" = "TrendVideo"."platform"`);
+  });
+
+  it("requires the popular creator to be attached to one of the campaigns when given", async () => {
+    await searchTrendVideos("hooks", {
+      popularCreatorsOnly: true,
+      // A SET: the attachment sits on the MASTER campaign while the asking
+      // creator owns a same-named replica (production-verified 2026-07-29).
+      popularCampaignIds: ["camp_master", "camp_replica"],
+    });
+    const sql = capturedSql();
+    expect(sql).toContain(`pc."popularCampaignId" IN (`);
+    // Bound as parameters, never interpolated into the SQL text.
+    expect(sql).not.toContain("camp_master");
+    const values = prismaMock.$queryRaw.mock.calls[0][0].values;
+    expect(values).toContain("camp_master");
+    expect(values).toContain("camp_replica");
+  });
+
+  it("omits the campaign predicate for an EMPTY campaign set", async () => {
+    await searchTrendVideos("hooks", {
+      popularCreatorsOnly: true,
+      popularCampaignIds: [],
+    });
+    expect(capturedSql()).not.toContain("popularCampaignId");
+  });
+
+  it("omits the campaign predicate when no campaign is given", async () => {
+    await searchTrendVideos("hooks", { popularCreatorsOnly: true });
+    expect(capturedSql()).not.toContain("popularCampaignId");
+  });
+
+  it("orders by our own viewCount when asked, instead of cosine distance", async () => {
+    await searchTrendVideos("most popular videos", { orderBy: "viewCount" });
+    const sql = capturedSql();
+    expect(sql).toContain(`ORDER BY "viewCount" DESC`);
+    expect(sql).not.toContain(`ORDER BY "distance" ASC`);
+  });
+
+  it("keeps distance ordering by default", async () => {
+    await searchTrendVideos("hooks");
+    expect(capturedSql()).toContain(`ORDER BY "distance" ASC`);
+  });
+});

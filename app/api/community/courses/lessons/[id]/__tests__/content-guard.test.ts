@@ -336,16 +336,16 @@ describe("PATCH lesson — the scalar update and the org-resource reconcile are 
   it("folds the scalar update and the join reconcile into a SINGLE $transaction call", async () => {
     mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
     mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA", "resB"]);
-    // First call: the PRE-transaction read of existing links, used only to
-    // compute what to remove ("resC" is being unlinked by this PATCH). Second
-    // call: the POST-commit fresh read (full join shape) used to build the
-    // response body.
-    mocks.prisma.lessonOrgResource.findMany
-      .mockResolvedValueOnce([{ resourceId: "resC" }])
-      .mockResolvedValueOnce([
-        { sortOrder: 0, resource: { id: "resA", kind: "PDF", title: "A", url: null, storagePath: null, mimeType: null, filename: null } },
-        { sortOrder: 1, resource: { id: "resB", kind: "PDF", title: "B", url: null, storagePath: null, mimeType: null, filename: null } },
-      ]);
+    // There is now exactly ONE read of this table: the POST-commit fresh read
+    // that builds the response body. The route no longer pre-reads the join
+    // table to diff removals — "everything not in the requested set" is a
+    // `notIn` predicate the database evaluates INSIDE the transaction, so a
+    // join inserted between a pre-read and the commit can no longer survive a
+    // full replace (2026-07-30, review B7).
+    mocks.prisma.lessonOrgResource.findMany.mockResolvedValue([
+      { sortOrder: 0, resource: { id: "resA", kind: "PDF", title: "A", url: null, storagePath: null, mimeType: null, filename: null } },
+      { sortOrder: 1, resource: { id: "resB", kind: "PDF", title: "B", url: null, storagePath: null, mimeType: null, filename: null } },
+    ]);
 
     const res = await PATCH(
       patchReq({ title: "Renamed", orgResourceIds: ["resA", "resB"] }),
@@ -355,11 +355,11 @@ describe("PATCH lesson — the scalar update and the org-resource reconcile are 
     expect(res.status).toBe(200);
     expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
     const ops = mocks.prisma.$transaction.mock.calls[0][0] as { __isLessonUpdate?: boolean }[];
-    // lesson update + 1 deleteMany (removing resC) + 2 upserts (resA, resB)
+    // lesson update + 1 deleteMany (everything but resA/resB) + 2 upserts
     expect(ops.length).toBe(4);
     expect(ops.some((op) => op.__isLessonUpdate)).toBe(true);
     expect(mocks.prisma.lessonOrgResource.deleteMany).toHaveBeenCalledWith({
-      where: { lessonId: LESSON_ID, resourceId: { in: ["resC"] } },
+      where: { lessonId: LESSON_ID, resourceId: { notIn: ["resA", "resB"] } },
     });
     expect(mocks.prisma.lessonOrgResource.upsert).toHaveBeenCalledWith({
       where: { lessonId_resourceId: { lessonId: LESSON_ID, resourceId: "resA" } },

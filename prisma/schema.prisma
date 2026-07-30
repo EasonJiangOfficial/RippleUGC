@@ -4199,6 +4199,14 @@ model OrgResource {
 
   @@index([brandId])
   @@index([brandId, folderId])
+  /// ONE row per S3 object. Upload confirmation is a plain POST that consumes no
+  /// server-side claim, so a retried confirm (lost response, double-click,
+  /// offline client) re-sends the same storagePath — and without this index it
+  /// minted a SECOND row over the SAME bytes. Both rows then look "unattached",
+  /// and deleting either destroys the object the other still points at, 404ing
+  /// every download from it. Postgres treats NULLs as distinct, so the LINK
+  /// resources (storagePath IS NULL) are unaffected.
+  @@unique([storagePath])
 }
 
 // ─── Post Comments (brand pre-publish review feedback) ──────────────────────
