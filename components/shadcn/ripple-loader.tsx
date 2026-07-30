@@ -443,7 +443,25 @@ function InlineMini({
       ? "rl-motion absolute h-1 w-1 rounded-full bg-current"
       : "rl-motion absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
 
+  const scale = size / INLINE_BASE_PX
+
   if (reduced) {
+    // REDUCE MOTION MEANS NO MOTION, NOT NO INDICATOR.
+    //
+    // This branch used to render the caption and nothing else, so with
+    // `hideLabel` — which every migrated <Spinner/> and every
+    // `<Button isLoading>` passes — it produced a literally EMPTY span. The
+    // media query only resolves after mount, so a reduced-motion user watched
+    // the page's sole loading indicator appear and then VANISH, leaving a blank
+    // area with no signal that anything was still happening (reproduced on the
+    // portfolio editor via PortfolioEditView's hideLabel). App-wide regression
+    // from #1175/#1179, found 2026-07-30 (review E2).
+    //
+    // The fallback is a static ripple mark: the same two concentric rings and
+    // centre droplet the animation settles into, painted once and never moved.
+    // It carries no animationName at all — the CSS `.rl-motion` guard is about
+    // suppressing animation, and there is nothing here to suppress. `scale` is
+    // applied exactly as in the animated branch so `size` keeps working.
     return (
       <span
         data-testid="ripple-fade"
@@ -451,6 +469,47 @@ function InlineMini({
         className="inline-flex items-center gap-2"
         style={{ animation: "rl-fade-in 200ms ease-out both" }}
       >
+        <span
+          data-testid="ripple-still"
+          aria-hidden
+          className="relative inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center"
+          style={scale !== 1 ? { transform: `scale(${scale})` } : undefined}
+        >
+          {/* outer ring — the dispersed crest.
+              Plain `border-color` + `opacity` rather than the tint()
+              color-mix() the animated branch uses: this element must survive in
+              the widest possible set of renderers (and be assertable in jsdom),
+              and there is no gradient here for color-mix to buy anything on. */}
+          <span
+            className="absolute rounded-full"
+            style={{
+              width: "100%",
+              height: "100%",
+              border: "1.5px solid",
+              borderColor: colorVar,
+              opacity: 0.4,
+            }}
+          />
+          {/* inner ring — the second crest */}
+          <span
+            className="absolute rounded-full"
+            style={{
+              width: "58%",
+              height: "58%",
+              border: "1.5px solid",
+              borderColor: colorVar,
+              opacity: 0.65,
+            }}
+          />
+          {/* the droplet at rest */}
+          <span
+            className={
+              color === "current"
+                ? "absolute h-1 w-1 rounded-full bg-current"
+                : "absolute h-1 w-1 rounded-full bg-[var(--color-primary)]"
+            }
+          />
+        </span>
         {!hideLabel && (
           <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
             {label}
@@ -460,7 +519,6 @@ function InlineMini({
     )
   }
 
-  const scale = size / INLINE_BASE_PX
 
   return (
     <span className="inline-flex items-center gap-2">
