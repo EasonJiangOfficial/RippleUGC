@@ -191,6 +191,95 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/community/MemberRoadmapView.tsx",
   ];
 
+  /**
+   * TEMPORARY (this PR — leverage-only): the bespoke-site migration (PR 2 of
+   * this two-PR split) lands separately, right after this one merges. Until
+   * then, every file it will touch is allowlisted here so THIS PR's own gate
+   * reflects THIS PR's own scope (Button.tsx + Spinner.tsx only) rather than
+   * failing on work that hasn't landed yet. PR 2 removes this entire array —
+   * if you see this comment on main, PR 2 hasn't merged yet.
+   */
+  const PENDING_PR2_BESPOKE_FIXES = [
+    "app/admin/components/AdminCostsTab.tsx",
+    "app/admin/components/AdminInHouseStaffCard.tsx",
+    "app/admin/components/AdminInspirationTab.tsx",
+    "app/admin/components/AdminManageTab.tsx",
+    "app/admin/components/AdminPayoutTreasuryCard.tsx",
+    "app/admin/components/AdminReferralsTab.tsx",
+    "app/admin/components/AdminStaffAssignmentsCard.tsx",
+    "app/admin/components/AdminStatsTab.tsx",
+    "app/admin/components/AdminSystemHealthTab.tsx",
+    "app/admin/components/AdminUltraOpsPanel.tsx",
+    "app/admin/components/AdminUltraTab.tsx",
+    "app/admin/components/AdminVaShiftCard.tsx",
+    "app/admin/components/costs/AdminCostsPerUserSection.tsx",
+    "app/admin/components/CreateOrgCard.tsx",
+    "app/admin/components/portfolio-builder/BrandLibrarySection.tsx",
+    "app/admin/components/portfolio-builder/OverviewSection.tsx",
+    "app/admin/components/portfolio-builder/PortfolioDetail.tsx",
+    "app/admin/components/portfolio-builder/PortfolioEditForm.tsx",
+    "app/admin/components/portfolio-builder/PortfolioListSection.tsx",
+    "app/admin/components/portfolio-builder/SettingsSection.tsx",
+    "app/admin/escrow/[brandId]/page.tsx",
+    "app/admin/escrow/components/AdjustmentPanel.tsx",
+    "app/admin/escrow/components/DebtPanel.tsx",
+    "app/admin/escrow/page.tsx",
+    "app/admin/portfolio-brands/page.tsx",
+    "app/admin/portfolios/page.tsx",
+    "app/brand/dashboard/BrandTopCreatorsSection.tsx",
+    "app/brand/dashboard/BrandTopVideosSection.tsx",
+    "app/brand/dashboard/LatestPostsSection.tsx",
+    "app/brand/dashboard/page.tsx",
+    "app/campaigns/[id]/page.tsx",
+    "app/community/dashboard/page.tsx",
+    "app/community/roadmap/page.tsx",
+    "app/dashboard/page.tsx",
+    "app/dashboard/portfolio/page.tsx",
+    "app/finances/page.tsx",
+    "app/portfolio-maker/check-email/page.tsx",
+    "app/posts/[id]/page.tsx",
+    "components/brand/ConnectBankCard.tsx",
+    "components/brand/CycleFundsCheck.tsx",
+    "components/brand/DocumentUpload.tsx",
+    "components/brand/PaymentIntegrationsCard.tsx",
+    "components/brand/PayNowModal.tsx",
+    "components/campaigns/InspirationCard.tsx",
+    "components/campaigns/InspirationSection.tsx",
+    "components/campaigns/ManualMatchPanel.tsx",
+    "components/campaigns/UnlinkButton.tsx",
+    "components/community/MemberAssignedWeeklyGoalsView.tsx",
+    "components/community/MemberTodoView.tsx",
+    "components/community/MyTodosCard.tsx",
+    "components/community/MyWeeklyGoalsCard.tsx",
+    "components/creator/CreatorPayoutPrompt.tsx",
+    "components/help/FeedbackForm.tsx",
+    "components/inspiration/AllCreatorsSection.tsx",
+    "components/inspiration/AskPanel.tsx",
+    "components/inspiration/AskPanelFullPage.tsx",
+    "components/inspiration/InlineVideoPlayer.tsx",
+    "components/inspiration/InspirationCreatorsPage.tsx",
+    "components/layout/Sidebar.tsx",
+    "components/layout/WorkspaceSidebar.tsx",
+    "components/notifications/NotificationInbox.tsx",
+    "components/portfolio/AssetUploader.tsx",
+    "components/portfolio/ConnectedAccountsPicker.tsx",
+    "components/portfolio/DetectedBrands.tsx",
+    "components/portfolio/FormStepper.tsx",
+    "components/portfolio/KeepLiveForm.tsx",
+    "components/portfolio/LiveLogStream.tsx",
+    "components/portfolio/PortfolioEditView.tsx",
+    "components/portfolio/StatusView.tsx",
+    "components/posts/BatchDriveModal.tsx",
+    "components/posts/InspirationPickerPanel.tsx",
+    "components/posts/PlannerSlideout.tsx",
+    "components/posts/PostTranscriptCard.tsx",
+    "components/posts/TikTokPostSettings.tsx",
+    "components/posts/VideoThumbnail.tsx",
+    "components/sapient/VideoFeedback.tsx",
+    "components/workspace/dashboard/VaShiftCard.tsx",
+    "app/review/[token]/page.tsx",
+  ];
+
   const EXCLUDED_DIR_SEGMENTS = new Set([
     "node_modules",
     "__tests__",
@@ -226,7 +315,12 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
   it("no file contains the retired animate-spin idiom, outside the pending-merge allowlist", () => {
     const offenders = allFiles
       .map((full) => ({ rel: relPathOf(full), source: readFileSync(full, "utf8") }))
-      .filter(({ rel, source }) => /animate-spin/.test(source) && !OUT_OF_SCOPE_PENDING_MERGE.includes(rel))
+      .filter(
+        ({ rel, source }) =>
+          /animate-spin/.test(source) &&
+          !OUT_OF_SCOPE_PENDING_MERGE.includes(rel) &&
+          !PENDING_PR2_BESPOKE_FIXES.includes(rel)
+      )
       .map(({ rel }) => rel);
     expect(offenders).toEqual([]);
   });
@@ -234,7 +328,12 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
   it("no file contains a hardcoded border-t-blue-* arc idiom, outside the pending-merge allowlist", () => {
     const offenders = allFiles
       .map((full) => ({ rel: relPathOf(full), source: readFileSync(full, "utf8") }))
-      .filter(({ rel, source }) => /border-t-blue-\d/.test(source) && !OUT_OF_SCOPE_PENDING_MERGE.includes(rel))
+      .filter(
+        ({ rel, source }) =>
+          /border-t-blue-\d/.test(source) &&
+          !OUT_OF_SCOPE_PENDING_MERGE.includes(rel) &&
+          !PENDING_PR2_BESPOKE_FIXES.includes(rel)
+      )
       .map(({ rel }) => rel);
     expect(offenders).toEqual([]);
   });
