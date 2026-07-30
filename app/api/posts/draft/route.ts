@@ -34,6 +34,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
@@ -141,36 +142,53 @@ export async function POST(req: NextRequest) {
       ? new Date(scheduledAt)
       : defaultScheduledAt();
 
-    const draft = await prisma.scheduledPost.create({
-      data: {
+    // Shared scheduling layer (lib/scheduling/create.ts). This row is
+    // DELIBERATELY a bare shell: no video, no targets, and NO publishJobId, so
+    // the worker's `!post.publishJobId` refusal makes it unpublishable by
+    // construction (see the invariant documented in prisma/schema.prisma).
+    // That is by design for a planner "+ Add" row — hence
+    // `hasVideo/hasTargets/willPublish: false` rather than an omission.
+    const draft = await createScheduledPostRow(
+      {
+        origin: "CREATOR_DRAFT",
         userId: userId!,
-        // videoId omitted → NULL via the new nullable column.
-        description: "",
-        scheduledAt: scheduledDate,
-        status: "SCHEDULED",
-        // creativePhase is the canonical planner-section column on
-        // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
-        // NOT_STARTED is the spec'd default for fresh drafts.
-        creativePhase: creativePhase ?? "NOT_STARTED",
-        // Explicit sortOrder so drafts never inherit the 0 sentinel from
-        // the column default — see lib/planner/sort-order.ts.
-        //
-        // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
-        // INITIAL_TOP_SORT_ORDER so two clicks within the same render
-        // frame get distinct values. The wraparound is ~1000s (~16min)
-        // of ms-resolution offsets before two non-concurrent clicks
-        // could collide — far outside any realistic rapid-fire window.
-        // The next reorder still trips needsRebalance and the rebalance
-        // endpoint cleans up if the section drifts.
-        sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
-        ...(campaignId ? { campaignId } : {}),
+        campaignId: campaignId ?? null,
+        hasVideo: false,
+        hasTargets: false,
+        willPublish: false,
       },
-      include: {
-        campaign: {
-          select: { id: true, name: true, color: true, brandId: true },
-        },
-      },
-    });
+      () =>
+        prisma.scheduledPost.create({
+          data: {
+            userId: userId!,
+            // videoId omitted → NULL via the new nullable column.
+            description: "",
+            scheduledAt: scheduledDate,
+            status: "SCHEDULED",
+            // creativePhase is the canonical planner-section column on
+            // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
+            // NOT_STARTED is the spec'd default for fresh drafts.
+            creativePhase: creativePhase ?? "NOT_STARTED",
+            // Explicit sortOrder so drafts never inherit the 0 sentinel from
+            // the column default — see lib/planner/sort-order.ts.
+            //
+            // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
+            // INITIAL_TOP_SORT_ORDER so two clicks within the same render
+            // frame get distinct values. The wraparound is ~1000s (~16min)
+            // of ms-resolution offsets before two non-concurrent clicks
+            // could collide — far outside any realistic rapid-fire window.
+            // The next reorder still trips needsRebalance and the rebalance
+            // endpoint cleans up if the section drifts.
+            sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
+            ...(campaignId ? { campaignId } : {}),
+          },
+          include: {
+            campaign: {
+              select: { id: true, name: true, color: true, brandId: true },
+            },
+          },
+        }),
+    );
 
     // Shape mirrors GET /api/posts list items so the client can splice this
     // row directly into its local `posts` array without a follow-up fetch.

@@ -147,14 +147,17 @@ import type {
   VaWarmupReminderJobData,
 } from "@/lib/queue";
 import {
-  postQueue,
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
   stripeConnectPayoutQueue,
   wiseBatchPayoutQueue,
-  enqueuePostReminder,
   type StripeConnectPayoutJobData,
 } from "@/lib/queue";
+// Shared scheduling layer. Prisma-only by construction (enforced by
+// lib/scheduling/__tests__/import-boundary.test.ts), so importing it here does
+// NOT widen the worker/Next.js boundary violation.
+import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
@@ -4880,17 +4883,36 @@ async function processDriveWatchFolder(
       const post = await prisma
         .$transaction(
           async (tx) => {
-            const created = await tx.scheduledPost.create({
-              data: {
+            // Shared scheduling layer (lib/scheduling/create.ts) — same tx,
+            // same payload, same returned row. lib/scheduling is Prisma-only,
+            // so this adds NO Next.js import to the worker's graph.
+            //
+            // ⚠️ NOTE for the credits implementer: this runs INSIDE the
+            // $transaction below (maxWait 5s / timeout 10s). Slow I/O in the
+            // pre-check hook will blow that timeout.
+            const created = await createScheduledPostRow(
+              {
+                origin: "DRIVE_WATCH_WORKER",
+                // The watch folder's owner — there is no session user here.
                 userId: folder.userId,
                 campaignId: folder.campaignId,
-                videoId: video.id,
-                description: filenameWithoutExt,
-                hashtags: folder.campaign.defaultHashtags,
-                scheduledAt: scheduleTime,
-                status,
+                hasVideo: true,
+                hasTargets: targetSeeds.length > 0,
+                willPublish: !needsApproval,
               },
-            });
+              () =>
+                tx.scheduledPost.create({
+                  data: {
+                    userId: folder.userId,
+                    campaignId: folder.campaignId,
+                    videoId: video.id,
+                    description: filenameWithoutExt,
+                    hashtags: folder.campaign.defaultHashtags,
+                    scheduledAt: scheduleTime,
+                    status,
+                  },
+                }),
+            );
             await tx.postTarget.createMany({
               data: targetSeeds.map((seed) => ({
                 ...seed,
@@ -5418,27 +5440,39 @@ async function dispatchDriveImportedPost(args: {
       });
     }
   } else {
-    // Enqueue the publish job directly.
-    const jobId = `post-${post.id}-${Date.now()}`;
-    await prisma.scheduledPost.update({
-      where: { id: post.id },
-      data: { publishJobId: jobId },
+    // Shared scheduling layer (lib/scheduling/enqueue.ts) — the same
+    // mint/persist/enqueue/remind sequence the two Vercel-side scheduling
+    // paths now use. Parity with the manual / planner / drive-batch paths:
+    // the ~5-min-before warm-up reminder is queued inside the helper so Drive
+    // auto-scheduled posts get the same nudge instead of silently skipping it.
+    await enqueueScheduledPublish({
+      postId: post.id,
+      scheduledAt: scheduleTime,
+      intent: {
+        origin: "DRIVE_WATCH_WORKER",
+        userId: post.userId,
+        campaignId: folder.campaignId,
+        hasVideo: post.videoId != null,
+        // This dispatch only ever runs for a row that already has publishable
+        // targets — both callers (new-row create and slot fill) seed them
+        // first and bail out when `targetSeeds` is empty.
+        hasTargets: true,
+        willPublish: true,
+      },
+      // Injected because lib/va/warmup-reminder.ts transitively imports
+      // next/server via @/lib/plan; keeping it out of lib/scheduling is what
+      // stops this layer from widening the worker/Next boundary violation.
+      // NOTE the deliberate difference from the two Vercel paths: this one
+      // passes the POST's own userId (there is no session) and mints NO
+      // VaWarmupTask rows.
+      afterEnqueue: async () => {
+        await scheduleVaWarmupRemindersForUltraPost(
+          post.id,
+          scheduleTime,
+          post.userId,
+        );
+      },
     });
-    const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: post.id } satisfies PublishJobData,
-      { delay: delayMs, jobId }
-    );
-    // Parity with the manual / planner / drive-batch scheduling paths: queue
-    // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
-    // the same nudge instead of silently skipping it.
-    await enqueuePostReminder(post.id, scheduleTime);
-    await scheduleVaWarmupRemindersForUltraPost(
-      post.id,
-      scheduleTime,
-      post.userId,
-    );
   }
 }
 

@@ -8,6 +8,7 @@
  */
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { ULTRA_MANAGED_PLAN } from "@/lib/ultra/managed";
 import {
   localDayWindowUtc,
@@ -633,28 +634,43 @@ async function processCampaign(args: {
       // claim. So it is NOT constrained by the partial slot-unique index at create
       // time — this is what removes the daily drop's P2002 exposure entirely (a
       // routine same-instant collision no longer aborts the drop).
-      const post = await prisma.scheduledPost.create({
-        data: {
-          id,
+      // Shared scheduling layer (lib/scheduling/create.ts). Videoless, no
+      // targets, no publish job — the row is not publishable until a later
+      // dispatch mints one. `id` stays pre-minted (the Drive READY importer
+      // resolves files by `id startsWith <code>`).
+      const post = await createScheduledPostRow(
+        {
+          origin: "ULTRA_SCRIPT_DROP",
           userId,
           campaignId: campaign.id,
-          description,
-          script,
-          scheduledAt,
-          status: "SCHEDULED",
-          creativePhase: "NOT_STARTED",
-          ultraScriptDroppedAt: now,
-          sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + slot,
-          // Ultra viral-script P1 provenance (§3.1/3.3 hook for P2/P3) — null
-          // unless this pick came from the niche-viral-pool tier AND its
-          // enriched `format` label matched a published TrendingFormat.
-          trendingFormatId: video.trendingFormatId,
-          // Ultra viral-script P2 provenance (§3.3) — null on every fallback
-          // (no key / LLM error / zod-invalid output / over budget-cap).
-          scriptModel,
-          scriptGeneratedAt,
+          hasVideo: false,
+          hasTargets: false,
+          willPublish: false,
         },
-      });
+        () =>
+          prisma.scheduledPost.create({
+            data: {
+              id,
+              userId,
+              campaignId: campaign.id,
+              description,
+              script,
+              scheduledAt,
+              status: "SCHEDULED",
+              creativePhase: "NOT_STARTED",
+              ultraScriptDroppedAt: now,
+              sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + slot,
+              // Ultra viral-script P1 provenance (§3.1/3.3 hook for P2/P3) — null
+              // unless this pick came from the niche-viral-pool tier AND its
+              // enriched `format` label matched a published TrendingFormat.
+              trendingFormatId: video.trendingFormatId,
+              // Ultra viral-script P2 provenance (§3.3) — null on every fallback
+              // (no key / LLM error / zod-invalid output / over budget-cap).
+              scriptModel,
+              scriptGeneratedAt,
+            },
+          }),
+      );
 
       // Atomicity (W3): the create + reference-video link is one logical unit.
       // linkReferenceVideo runs on the top-level client (it needs the committed

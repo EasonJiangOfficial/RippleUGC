@@ -12,8 +12,8 @@ import {
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { postQueue, enqueuePostReminder } from "@/lib/queue";
-import type { PublishJobData } from "@/lib/queue";
+import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
@@ -442,10 +442,33 @@ export async function POST(req: NextRequest) {
     campaign: true,
     user: { select: { name: true, email: true } },
   } as const;
+  // Row creation goes through the shared scheduling layer
+  // (lib/scheduling/create.ts) — the one chokepoint every ScheduledPost
+  // creator now shares. The payload, the client (`prisma` or the managed-snap
+  // `tx`) and the `include` are all unchanged, so the row written and the
+  // shape returned are identical to before.
+  //
+  // NOTE for the credits implementer: on the managed path this runs INSIDE
+  // createManagedUltraPost's advisory-locked snap transaction.
   const createScheduledPost = (
     db: typeof prisma | Prisma.TransactionClient,
     scheduledAt: Date,
-  ) => db.scheduledPost.create({ data: buildCreateData(scheduledAt), include: createInclude });
+  ) =>
+    createScheduledPostRow(
+      {
+        origin: "CREATOR_API",
+        userId: userId!,
+        campaignId: campaignId ?? null,
+        hasVideo: true,
+        hasTargets: accounts.length > 0,
+        willPublish: !needsApproval,
+      },
+      () =>
+        db.scheduledPost.create({
+          data: buildCreateData(scheduledAt),
+          include: createInclude,
+        }),
+    );
 
   // VA-managed rows: snap + create as ONE advisory-locked unit (Inc 9). The
   // returned vaUserId/warmup mins feed the non-approval warmup-task mint below.
@@ -524,36 +547,42 @@ export async function POST(req: NextRequest) {
         });
       }
     } else {
-      const jobId = `post-${post.id}-${Date.now()}`;
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { publishJobId: jobId },
+      // Shared scheduling layer (lib/scheduling/enqueue.ts): mints the
+      // versioned publishJobId, persists it, enqueues the delayed
+      // `publish-post` job and the ~5-min warm-up reminder. Identical to the
+      // sequence that used to be inlined here.
+      await enqueueScheduledPublish({
+        postId: post.id,
+        scheduledAt: scheduledDate,
+        intent: {
+          origin: "CREATOR_API",
+          userId: userId!,
+          campaignId: campaignId ?? null,
+          hasVideo: true,
+          hasTargets: accounts.length > 0,
+          willPublish: true,
+        },
+        // Next.js-coupled tail — kept at the call site because
+        // lib/va/warmup-reminder.ts transitively imports next/server via
+        // @/lib/plan, and lib/scheduling must stay worker-safe.
+        afterEnqueue: async () => {
+          await scheduleVaWarmupRemindersForUltraPost(post.id, scheduledDate, userId!);
+
+          // Inc 9 (S.gap0): a VA-grid-managed NON-approval post occupies a VA grid
+          // slot but — unlike a brand-APPROVED post (minted later by
+          // dispatchUltraPost) — produced NO VaWarmupTask rows, so it was invisible
+          // to the VA runsheet AND the MISSED sweep. Mint the PRE/POST rows here
+          // (idempotent upsert on [scheduledPostId, kind]) so the structured warmup
+          // accountability covers it too. `warmupMintVaUserId` is set only for a
+          // managed row whose snap resolved a real VA context.
+          if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
+            await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
+              warmupPreMin,
+              warmupPostMin,
+            });
+          }
+        },
       });
-      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
-
-      // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
-      // than that). Tells the user to warm up the accounts this post targets.
-      await enqueuePostReminder(post.id, scheduledDate);
-      await scheduleVaWarmupRemindersForUltraPost(post.id, scheduledDate, userId!);
-
-      // Inc 9 (S.gap0): a VA-grid-managed NON-approval post occupies a VA grid
-      // slot but — unlike a brand-APPROVED post (minted later by
-      // dispatchUltraPost) — produced NO VaWarmupTask rows, so it was invisible
-      // to the VA runsheet AND the MISSED sweep. Mint the PRE/POST rows here
-      // (idempotent upsert on [scheduledPostId, kind]) so the structured warmup
-      // accountability covers it too. `warmupMintVaUserId` is set only for a
-      // managed row whose snap resolved a real VA context.
-      if (warmupMintVaUserId && warmupPreMin != null && warmupPostMin != null) {
-        await mintWarmupTasks(post.id, warmupMintVaUserId, scheduledDate, {
-          warmupPreMin,
-          warmupPostMin,
-        });
-      }
     }
 
     // Warmup is enqueued by the publish worker (the SINGLE authoritative

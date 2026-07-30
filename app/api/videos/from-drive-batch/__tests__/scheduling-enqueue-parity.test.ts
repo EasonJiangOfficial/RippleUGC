@@ -1,0 +1,263 @@
+/**
+ * app/api/videos/from-drive-batch/__tests__/scheduling-enqueue-parity.test.ts
+ *
+ * CHARACTERISATION TEST for the shared-scheduling-layer refactor.
+ *
+ * `POST /api/videos/from-drive-batch` used to inline the five-line
+ * mint/persist/enqueue/remind sequence; it now calls
+ * `lib/scheduling/enqueue.ts`. This pins the observable effects of the real
+ * route so the refactor is provably behaviour-preserving — the existing
+ * `route.test.ts` only asserted CALL COUNTS (`postQueueAdd` called once), never
+ * the jobId format, the delay, or the ordering, which are exactly the
+ * properties a bad refactor would break silently.
+ *
+ * IT PASSES AGAINST BOTH THE PRE-REFACTOR AND POST-REFACTOR SOURCE — it only
+ * touches the route's public entry point and the mocked boundaries.
+ *
+ * Harness mirrors the sibling route.test.ts (same mocks, same fake Drive fetch).
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const order = vi.hoisted(() => ({ calls: [] as string[] }));
+
+const requireSessionMock = vi.fn();
+const requireProUserMock = vi.fn();
+const checkRateLimitMock = vi.fn();
+const canCreatePostMock = vi.fn();
+const incrementPostUsageMock = vi.fn();
+const uploadBufferMock = vi.fn();
+const deleteStorageObjectMock = vi.fn();
+const connectedAccountFindManyMock = vi.fn();
+const campaignFindFirstMock = vi.fn();
+const videoCreateMock = vi.fn();
+const scheduledPostCreateMock = vi.fn();
+const scheduledPostUpdateMock = vi.fn();
+const postQueueAddMock = vi.fn();
+const enqueuePostReminderMock = vi.fn();
+const warmupReminderMock = vi.fn();
+const mintWarmupTasksMock = vi.fn();
+const postNeedsApprovalMock = vi.fn();
+const isVaGridManagedMock = vi.fn();
+const syncReviewLinkMock = vi.fn();
+
+vi.mock("@/lib/session", () => ({ requireSession: () => requireSessionMock() }));
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: (...a: unknown[]) => checkRateLimitMock(...a),
+}));
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: (...a: unknown[]) => canCreatePostMock(...a),
+  incrementPostUsage: (...a: unknown[]) => incrementPostUsageMock(...a),
+  requireProUser: (...a: unknown[]) => requireProUserMock(...a),
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: (u: { plan: string }) => u.plan,
+}));
+vi.mock("@/lib/storage", () => ({
+  uploadBuffer: (...a: unknown[]) => uploadBufferMock(...a),
+  deleteStorageObject: (...a: unknown[]) => deleteStorageObjectMock(...a),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: { findMany: (a: unknown) => connectedAccountFindManyMock(a) },
+    campaign: { findFirst: (a: unknown) => campaignFindFirstMock(a) },
+    video: { create: (a: unknown) => videoCreateMock(a), delete: vi.fn() },
+    scheduledPost: {
+      create: (a: unknown) => scheduledPostCreateMock(a),
+      update: (a: unknown) => scheduledPostUpdateMock(a),
+    },
+    user: { findUnique: vi.fn(async () => ({ plan: "PRO" })) },
+  },
+}));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: (...a: unknown[]) => postQueueAddMock(...a) },
+  enqueuePostReminder: (...a: unknown[]) => enqueuePostReminderMock(...a),
+}));
+vi.mock("@/lib/va/warmup-reminder", () => ({
+  scheduleVaWarmupRemindersForUltraPost: (...a: unknown[]) => warmupReminderMock(...a),
+}));
+vi.mock("@/lib/ultra/dispatch-effects", () => ({
+  mintWarmupTasks: (...a: unknown[]) => mintWarmupTasksMock(...a),
+}));
+vi.mock("@/lib/approval/gate", () => ({
+  postNeedsApproval: (...a: unknown[]) => postNeedsApprovalMock(...a),
+}));
+vi.mock("@/lib/ultra/snap-schedule", () => ({
+  isVaGridManaged: (...a: unknown[]) => isVaGridManagedMock(...a),
+  createManagedUltraPost: vi.fn(),
+}));
+vi.mock("@/lib/review-link/auto-mint", () => ({
+  syncReviewLinkForPostSafe: (...a: unknown[]) => syncReviewLinkMock(...a),
+}));
+vi.mock("@/lib/youtube/categories", () => ({ isValidYouTubeCategoryId: () => true }));
+
+import { POST } from "../route";
+
+const USER_ID = "user-1";
+const ACCOUNT_ID = "acct-instagram-1";
+
+/** Fixed clock so the minted jobId is exactly predictable. */
+const NOW = new Date("2026-08-01T12:00:00.000Z").getTime();
+const SCHEDULED_ISO = "2026-08-01T14:00:00.000Z"; // NOW + 2h
+const TWO_HOURS = 2 * 60 * 60 * 1000;
+
+function fakeMp4(totalBytes = 4096): Buffer {
+  const head = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32,
+  ]);
+  return Buffer.concat([head, Buffer.alloc(Math.max(0, totalBytes - head.length))]);
+}
+
+function stubDriveFetch(): void {
+  const mp4 = fakeMp4();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (k: string) =>
+          ({ "content-type": "video/mp4", "content-length": String(mp4.length) })[
+            k.toLowerCase()
+          ] ?? null,
+      },
+      arrayBuffer: async () =>
+        mp4.buffer.slice(mp4.byteOffset, mp4.byteOffset + mp4.byteLength),
+    } as unknown as Response),
+  );
+}
+
+function makeRequest(): NextRequest {
+  return new NextRequest("http://localhost/api/videos/from-drive-batch", {
+    method: "POST",
+    body: JSON.stringify({
+      files: [
+        {
+          driveFileId: "abcdef1234567890",
+          filename: "clip.mp4",
+          description: "",
+          scheduledAt: SCHEDULED_ISO,
+          campaignId: "camp-1",
+          accountIds: [ACCOUNT_ID],
+        },
+      ],
+    }),
+    headers: { "content-type": "application/json" },
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  order.calls.length = 0;
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+
+  requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
+  requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
+  checkRateLimitMock.mockResolvedValue({ allowed: true });
+  canCreatePostMock.mockResolvedValue({ allowed: true });
+  incrementPostUsageMock.mockResolvedValue(undefined);
+  connectedAccountFindManyMock.mockResolvedValue([
+    { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
+  ]);
+  campaignFindFirstMock.mockResolvedValue({ id: "camp-1", userId: USER_ID });
+  uploadBufferMock.mockResolvedValue(undefined);
+  deleteStorageObjectMock.mockResolvedValue(undefined);
+  videoCreateMock.mockResolvedValue({ id: "vid-1" });
+  syncReviewLinkMock.mockResolvedValue(undefined);
+  postNeedsApprovalMock.mockReturnValue(false);
+  isVaGridManagedMock.mockReturnValue(false);
+
+  scheduledPostCreateMock.mockImplementation(async () => {
+    order.calls.push("create");
+    return { id: "post-1", userId: USER_ID, description: "", scheduledAt: new Date(SCHEDULED_ISO), videoId: "vid-1", status: "SCHEDULED" };
+  });
+  scheduledPostUpdateMock.mockImplementation(async () => {
+    order.calls.push("update");
+    return { id: "post-1" };
+  });
+  postQueueAddMock.mockImplementation(async () => {
+    order.calls.push("queue.add");
+  });
+  enqueuePostReminderMock.mockImplementation(async () => {
+    order.calls.push("reminder");
+  });
+  warmupReminderMock.mockImplementation(async () => {
+    order.calls.push("vaWarmupReminder");
+  });
+  mintWarmupTasksMock.mockImplementation(async () => {
+    order.calls.push("mintWarmupTasks");
+  });
+
+  stubDriveFetch();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("POST /api/videos/from-drive-batch — publish-enqueue sequence", () => {
+  it("stamps publishJobId = post-<id>-<now> and queues that same jobId with the right delay", async () => {
+    const res = await POST(makeRequest());
+    const json = await res.json();
+    expect(json.results[0].status).toBe("success");
+
+    const expectedJobId = `post-post-1-${NOW}`;
+
+    expect(scheduledPostUpdateMock).toHaveBeenCalledTimes(1);
+    expect(scheduledPostUpdateMock.mock.calls[0][0]).toEqual({
+      where: { id: "post-1" },
+      data: { publishJobId: expectedJobId },
+    });
+
+    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+    expect(postQueueAddMock.mock.calls[0]).toEqual([
+      "publish-post",
+      { scheduledPostId: "post-1" },
+      { delay: TWO_HOURS, jobId: expectedJobId },
+    ]);
+  });
+
+  it("orders create -> update -> queue.add -> reminder -> vaWarmupReminder", async () => {
+    await POST(makeRequest());
+    expect(order.calls).toEqual([
+      "create",
+      "update",
+      "queue.add",
+      "reminder",
+      "vaWarmupReminder",
+    ]);
+  });
+
+  it("reminds with the scheduled date and passes the session user to the VA warmup reminder", async () => {
+    await POST(makeRequest());
+
+    const [remindId, remindAt] = enqueuePostReminderMock.mock.calls[0];
+    expect(remindId).toBe("post-1");
+    expect((remindAt as Date).toISOString()).toBe(SCHEDULED_ISO);
+
+    expect(warmupReminderMock).toHaveBeenCalledTimes(1);
+    const [waId, waAt, waUser] = warmupReminderMock.mock.calls[0] as [string, Date, string];
+    expect(waId).toBe("post-1");
+    expect(waAt.toISOString()).toBe(SCHEDULED_ISO);
+    expect(waUser).toBe(USER_ID);
+  });
+
+  it("does NOT mint VaWarmupTask rows for a non-managed import", async () => {
+    await POST(makeRequest());
+    expect(mintWarmupTasksMock).not.toHaveBeenCalled();
+  });
+
+  it("a HELD (PENDING_APPROVAL) import enqueues nothing", async () => {
+    postNeedsApprovalMock.mockReturnValue(true);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+    expect(json.results[0].status).toBe("success");
+
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    expect(scheduledPostUpdateMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    expect(enqueuePostReminderMock).not.toHaveBeenCalled();
+    expect(warmupReminderMock).not.toHaveBeenCalled();
+  });
+});

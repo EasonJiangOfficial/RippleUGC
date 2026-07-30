@@ -1,0 +1,94 @@
+/**
+ * Shared scheduling layer — vocabulary.
+ *
+ * WHY THIS LAYER EXISTS
+ * ─────────────────────
+ * Before this module there was no chokepoint for scheduling. `ScheduledPost`
+ * had 6 production row-creators with no shared helper (each hand-rolling its
+ * own `buildCreateData` closure), and THREE independent sites hand-rolled the
+ * identical five-line "this post will publish" sequence
+ * (`jobId` mint → `publishJobId` write → `postQueue.add` → reminder → VA
+ * warmup). Threading a credit debit or an alternate publish destination
+ * through 14 independent call sites is how you get a half-migrated flow.
+ *
+ * Every `ScheduledPost` row creation and every publish enqueue now routes
+ * through `lib/scheduling/create.ts` and `lib/scheduling/enqueue.ts`.
+ *
+ * ⚠️ WORKER BOUNDARY — THIS DIRECTORY MUST STAY PRISMA-ONLY.
+ * `worker/` runs as a separate Railway process. Nothing under
+ * `lib/scheduling/` may import `next/*`, `next-auth`, `NextResponse`, or
+ * `react` — directly OR transitively. In particular do NOT import
+ * `@/lib/plan`, `@/lib/session`, or `@/lib/auth`: `lib/plan.ts` pulls in
+ * `next/server` AND `next-auth`, which is the pre-existing boundary
+ * violation at `worker/index.ts` we must not extend.
+ * `lib/scheduling/__tests__/import-boundary.test.ts` enforces this by
+ * statically walking the real import graph on disk.
+ *
+ * ⚠️ THERE IS DELIBERATELY NO `index.ts` BARREL.
+ * `lib/queue.ts` constructs BullMQ `Queue` objects at module scope, which
+ * opens a Redis connection on import. A barrel would drag that into
+ * `lib/posts/ensure-daily-rows.ts` (a pure-Prisma planner path that today
+ * touches no queue at all) merely because it needs `createScheduledPostRows`.
+ * Import the specific submodule you need.
+ */
+
+/**
+ * Which code path is creating/scheduling the row.
+ *
+ * These are the SIX production `ScheduledPost` creators. The set is
+ * deliberately closed and exhaustive — a new creator must add a member here,
+ * which is what makes "did we forget to route a new path through the layer?"
+ * a compile-time question instead of a production incident.
+ */
+export type ScheduleOrigin =
+  /** `POST /api/posts` — the canonical creator path (video + targets + job). */
+  | "CREATOR_API"
+  /**
+   * `POST /api/posts/draft` — a planner "+ Add" shell.
+   * DELIBERATELY creates a `SCHEDULED` row with NO video, NO targets and NO
+   * publish job (`app/api/posts/draft/route.ts`). The worker's
+   * `!post.publishJobId` refusal is what keeps it unpublishable. This is by
+   * design, not a bug — do not "fix" it.
+   */
+  | "CREATOR_DRAFT"
+  /** `POST /api/videos/from-drive-batch` — the app's own Drive import screen (runs on Vercel). */
+  | "DRIVE_BATCH_IMPORT"
+  /** `processDriveWatchFolder` in `worker/index.ts` — Drive watch-folder auto-post. */
+  | "DRIVE_WATCH_WORKER"
+  /** `lib/ultra/script-drop.ts` — ULTRA daily script drop (videoless, no job). */
+  | "ULTRA_SCRIPT_DROP"
+  /** `lib/posts/ensure-daily-rows.ts` — planner grid slots (videoless, no job). */
+  | "PLANNER_DAILY_ROWS";
+
+/**
+ * Everything the extension points need in order to decide, without any of
+ * them having to re-query. Purely descriptive: constructing an intent has no
+ * side effects and asserts nothing.
+ */
+export interface ScheduleIntent {
+  origin: ScheduleOrigin;
+  /**
+   * The row's OWNER (`ScheduledPost.userId`) — i.e. the creator whose plan
+   * and (in V2) whose credit balance is at stake. For the worker-side Drive
+   * path this is the watch folder's `userId`, NOT an acting session user.
+   */
+  userId: string;
+  campaignId?: string | null;
+  /**
+   * Does the row land with a video attached? Mirrors the predicate the
+   * existing daily post quota already uses (`countPostsCreatedToday` counts
+   * only `videoId != null`), so it is the natural discriminator for a
+   * "creating a post costs a credit" rule that must not charge for empty
+   * planner shells.
+   */
+  hasVideo: boolean;
+  /** Does the row land with at least one `PostTarget`? */
+  hasTargets: boolean;
+  /**
+   * Will this row be enqueued for publish as part of the same operation?
+   * False for every videoless shell (draft / script drop / planner slot) and
+   * for a post held at `PENDING_APPROVAL` (the brand's approve mints the job
+   * later).
+   */
+  willPublish: boolean;
+}

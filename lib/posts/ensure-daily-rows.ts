@@ -46,6 +46,7 @@
  * and user-deletable) — we deliberately do not take a heavier lock.
  */
 import { prisma } from "@/lib/prisma";
+import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
@@ -368,7 +369,24 @@ export async function ensureDailyRows(
       }
 
       if (rows.length > 0) {
-        await tx.scheduledPost.createMany({ data: rows });
+        // Shared scheduling layer (lib/scheduling/create.ts) — batch variant.
+        // Videoless, targetless, no publish job.
+        //
+        // ⚠️ NOTE for the credits implementer: this path is reached from a
+        // WORKER CRON as well as from the client. `runDailyDiscordDigest` →
+        // `prepareCreatorForDigest` calls it, so a naive "a row costs a
+        // credit" rule would start charging users from a Discord digest.
+        await createScheduledPostRows(
+          {
+            origin: "PLANNER_DAILY_ROWS",
+            userId,
+            campaignId: campaign.id,
+            hasVideo: false,
+            hasTargets: false,
+            willPublish: false,
+          },
+          () => tx.scheduledPost.createMany({ data: rows }),
+        );
         total += rows.length;
       }
     }
