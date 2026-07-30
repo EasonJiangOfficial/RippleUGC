@@ -1,10 +1,18 @@
-# Feature Plan Gating — Free vs Pro vs Max vs Admin
+# Feature Plan Gating — Free vs Lite vs Pro vs Max vs Ultra vs Admin
 
 **Source of truth for limits: `lib/plan-features.ts` (`PLAN_LIMITS`, lower-case
 keys) — this is CANONICAL.** `lib/plan.ts` RE-EXPORTS those exact numbers under
 upper-case plan keys (adding only ADMIN=unlimited); it never redefines them, so
 the marketed and enforced limits can't drift. A test
 (`lib/__tests__/plan-limits-agree.test.ts`) pins that the two modules agree.
+
+**The `Plan` union is written down ONCE, in `lib/plan-tiers.ts`.** `lib/plan.ts`,
+`lib/plan-features.ts`, `lib/creator/onboarding-roadmap-shared.ts` and
+`lib/stripe.ts` all alias it. It asserts equivalence with Prisma's generated
+`Plan` in BOTH directions at compile time, so adding a value to `enum Plan` in
+`schema.prisma` fails the build in one file that names the missing tier. Before
+this, four hand-maintained copies existed and one (`lib/stripe.ts`) had already
+silently drifted — it was missing `LITE`.
 The canonical numbers are exactly what's MARKETED on the landing pricing cards
 (`app/page.tsx`), the post-trial decision page (`app/pricing/decide`), and the
 competitor table — we deliver precisely what the pricing page promises. Display
@@ -12,18 +20,50 @@ prices: `lib/pricing-display.ts` (`PRICING`) — display only; the real charge
 comes from the Stripe price IDs in `lib/stripe.ts`.
 
 ## Tier matrix
-| Capability | FREE | PRO ($29/mo) | MAX ($49/mo, $39/mo yearly) | ADMIN |
-|---|---|---|---|---|
-| Campaigns | 1 | 3 | 10 | unlimited |
-| Posts / day¹ | 3 | 10 | 40 | unlimited |
-| View refreshes / day | 1 | 3 | 5 | unlimited |
-| Auto-warmups / day | 0 | 10 | 25 | unlimited |
-| Inspiration page | ❌ | ✅ | ✅ | ✅ |
-| Research agent (Inspiration "AI Ask") | ❌ | ❌ | ✅ (MAX-only) | ✅ |
-| Inspiration scraper / search / trending | ❌ | ✅ | ✅ | ✅ |
-| Google Drive batch import | ❌ | ✅ | ✅ | ✅ |
-| Discord/Slack auto-feedback | ❌ | ✅ | ✅ | ✅ |
-| Engagement dashboard / warmup recording | ❌ | ✅ | ✅ | ✅ |
+Verified line-by-line against `lib/plan-features.ts` on 2026-07-30. The previous
+version of this table was wrong in four places (FREE refreshes, no ULTRA column,
+ULTRA warmups, the refresh bypass) — all four are corrected here.
+
+| Capability | FREE | LITE ⚠️ | PRO ($29/mo) | MAX ($49/mo, $39/mo yearly) | ULTRA | ADMIN |
+|---|---|---|---|---|---|---|
+| Campaigns | 1 | 1 | 3 | 10 | 25 | unlimited |
+| Posts / day¹ | 3 | 3 | 10 | 40 | 100 | unlimited |
+| View refreshes / day | **0** | **0** | 3 | 5 | 25 | unlimited |
+| Auto-warmups / day | 0 | 0 | 10 | 25 | **0**² | unlimited |
+| Inspiration page | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Research agent (Inspiration "AI Ask") | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Inspiration scraper / search / trending | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Google Drive batch import | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Discord/Slack auto-feedback | ❌ | ❌ | ❌³ | ✅ | ✅ | ✅ |
+| Engagement dashboard / warmup recording | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| AI Video Feedback (Sapient) | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Editing marketplace (`EditRequest`) | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| Credit-metered (Hyper Credits) | ❌ | **❌**⁴ | ✅ 100/mo | ✅ 500/mo | ❌⁵ | ❌ |
+| Scheduled posts auto-publish? | auto | **auto**⁶ | handoff | handoff | handoff | auto |
+
+⚠️ **LITE's four numeric caps are PROVISIONAL** — a fail-closed floor, not an
+owner decision. See `LITE_LIMITS_ARE_PROVISIONAL` in `lib/plan-features.ts`.
+Also: **`LITE` is not yet in the production database's `Plan` enum** (verified
+read-only against `pg_enum`, 2026-07-30) — it exists only on the unmerged V2
+branch, so nothing can be assigned to it until that migration lands.
+
+² ULTRA's `warmupsPerDay` is **0 on purpose**, not "unlimited": the automated
+warmup bot is DISABLED for ULTRA because a human VA warms manually
+(`isBotWarmupAllowed`, `lib/posts/warmup-gate.ts`). This is an ULTRA
+RESTRICTION, not an entitlement — do not "fold" it into MAX.
+
+³ Discord/Slack auto-feedback is `isMaxTierPlan` (MAX+), not Pro.
+
+⁴ LITE is **outside** the credit system entirely (spec Q8) — its 0 is not a
+zero balance. `isCreditMeteredPlan("LITE")` is false and
+`monthlyCreditAllotment("LITE")` returns `null`, never `0`.
+
+⁵ ULTRA is deliberately unmetered pending an owner decision — see
+`lib/credits/plans.ts`.
+
+⁶ Spec Q4: the Sheet replaces auto-posting for PRO/MAX; LITE keeps
+Post-for-Me. The tier predicate is `publishRoutingForPlan`
+(`lib/plan/publish-routing.ts`) — **currently INERT**, nothing consumes it yet.
 
 ¹ A "post" = **1 across all platforms**. Cross-posting one video to
 IG + TikTok + YouTube + Facebook is ONE post toward the daily limit
@@ -36,10 +76,10 @@ the same posts/day cap as every other platform.
 |---|---|---|
 | Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | `requireProUser()` → PRO\|MAX\|ADMIN\|trial |
 | **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | **`requireMaxUser()` → MAX\|ADMIN\|trial only** |
-| Campaign create | `canCreateCampaign()` | per-plan campaign cap (1/3/10), counts only **non-archived** campaigns |
-| Post create | `canCreatePost()` | per-plan posts/day cap (3/10/40), counted per video |
-| View refreshes | `lib/refresh-cap.ts` | per-plan refresh cap (1/3/5) |
-| Auto-warmup | warmup routes/worker | per-plan warmup cap (0/10/25) |
+| Campaign create | `canCreateCampaign()` | per-plan campaign cap (free/lite 1, pro 3, max 10, ultra 25), counts only **non-archived** campaigns |
+| Post create | `canCreatePost()` | per-plan posts/day cap (free/lite 3, pro 10, max 40, ultra 100), counted per video |
+| View refreshes | `app/api/dashboard`, `app/api/campaigns/[id]/refresh-views`, `lib/refresh-cap.ts` | per-plan refresh cap (free/lite **0**, pro 3, max 5). **The bypass is `User.adminRole === "ADMIN"`, NOT `plan === "ADMIN"`** — the old plan-shaped check silently never fired (`lib/refresh-cap.ts:48-58`). Both refresh entry points hardcode a `MAX\|ULTRA / PRO / else-0` ladder, so **every tier outside that ladder — including LITE — lands on 0.** |
+| Auto-warmup | warmup routes/worker | per-plan warmup cap (free/lite 0, pro 10, max 25, **ultra 0**) |
 | **Google Drive batch import** | `/api/videos/from-drive-batch`, `/api/videos/from-drive-folder`, `/api/drive/folders`, `/api/oauth/google-drive`, `POST /api/campaigns/[id]/drive-watch` | **`requireProUser()`** (hardened — these were session-only before; the UI greyed the Drive section but the API was a Free-user bypass) |
 | Single Drive URL (per-post source) | `/api/videos/from-drive` | session-only — equivalent to uploading one video; NOT the Pro batch feature |
 | Reference video (Inspiration picker) | `/api/posts/[id]/reference-video` (+ `/from-url`) | `requireProUser()` |
@@ -83,8 +123,21 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
 
 ## How to Gate
 - **PRO+MAX (paid):** API `requireProUser()`, page `redirectIfNotPro()`.
+  Tier set: `PRO_TIER_PLANS` = PRO, MAX, ULTRA, ADMIN. **LITE and FREE are NOT
+  in it** — LITE is denied every Pro feature.
 - **MAX-only:** API `requireMaxUser()`, page `redirectIfNotMax()`.
+  Tier set: MAX, ULTRA, ADMIN.
 - **Limit-based:** read `PLAN_LIMITS[plan]` and use `lib/plan.ts` helpers.
+- ⚠️ **Never hand-roll the tier list.** Use `isProTierPlan` / `isMaxTierPlan`.
+  Two client components still hand-roll it and therefore classify LITE by
+  accident — `components/layout/Sidebar.tsx:409` (`hasProAccess`) and
+  `components/settings/CreatorSettingsSections.tsx:665,691`. Both currently
+  fail CLOSED for LITE (no Pro nav, no Manage-billing button), which matches
+  the server gate for nav but is a **billing-access defect** for a paid tier.
+  Not fixed here — needs the owner's answer on whether LITE is Stripe-billed.
+- ⚠️ **Always pass the EFFECTIVE plan**, never `User.plan`. 135 of production's
+  139 MAX rows are trial-created: a lapsed trial still STORES `MAX` while
+  resolving to `FREE`. A raw-column plan filter is only safe for ULTRA/ADMIN.
 - Frontend: fetch `/api/user/plan` (returns plan + limits); show features
   greyed with an upgrade CTA rather than hiding them.
 

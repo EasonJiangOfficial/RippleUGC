@@ -58,7 +58,25 @@ export const PLANS = {
   },
 } as const;
 
-export type Plan = "FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+/**
+ * ⚠️ THIS UNION HAD SILENTLY DRIFTED. Until the V2 tier restructure it read
+ * `"FREE" | "PRO" | "MAX" | "ULTRA" | "ADMIN"` — missing `LITE`, which had
+ * already been added to schema.prisma and to the three OTHER hand-written
+ * copies of this union. `tsc --noEmit` stayed green for one reason only: this
+ * export has ZERO importers, so nothing ever tried to assign Prisma's `Plan` to
+ * it. "Nobody uses it" is not a drift guard, and it is exactly why the union is
+ * now defined once, in lib/plan-tiers.ts, with a compile-time equivalence
+ * assertion against Prisma in both directions.
+ *
+ * Kept (rather than deleted) because it is a published export of a widely
+ * imported module and removing it is a breaking change this unit does not need
+ * to make. Do NOT re-inline the literals here.
+ *
+ * NOTE: this is the union of PLAN TIERS, which is a different thing from the
+ * tiers Stripe can SELL. `planForPriceId` below returns only PRO | MAX | ULTRA
+ * | null — there is deliberately no LITE price id yet.
+ */
+export type Plan = import("@/lib/plan-tiers").PlanTier;
 
 /**
  * LEGACY price ids — when prices rotate (e.g. the 2026-07 raise), existing

@@ -16,6 +16,17 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.FREE).toEqual(MARKETED.free);
   });
 
+  it("LITE limits match", () => {
+    // LITE (Ripple V2 entry tier) was briefly `LITE: MARKETED.free` — an ALIAS,
+    // which meant editing FREE silently moved LITE too. It now has its own
+    // canonical row; this pins that plan.ts re-exports it rather than
+    // redefining or re-aliasing it. Values are provisional (see
+    // LITE_LIMITS_ARE_PROVISIONAL) — this test guards the WIRING, not the
+    // product decision, so it must not hard-code the numbers.
+    expect(BACKEND.LITE).toEqual(MARKETED.lite);
+    expect(BACKEND.LITE).not.toBe(MARKETED.free);
+  });
+
   it("PRO limits match", () => {
     expect(BACKEND.PRO).toEqual(MARKETED.pro);
   });
@@ -28,6 +39,7 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     // Same identity proves plan.ts re-exports rather than redefining — the
     // strongest possible drift guard.
     expect(BACKEND.FREE).toBe(MARKETED.free);
+    expect(BACKEND.LITE).toBe(MARKETED.lite);
     expect(BACKEND.PRO).toBe(MARKETED.pro);
     expect(BACKEND.MAX).toBe(MARKETED.max);
   });

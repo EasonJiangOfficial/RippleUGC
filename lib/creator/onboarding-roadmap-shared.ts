@@ -8,11 +8,15 @@ export type CreatorOnboardingStepId =
   | "plan"
   | "publish";
 
-// Parallel hand-written union (see lib/plan.ts). `LITE` added by the Ripple V2
-// Hyper Credits epic purely to keep Prisma's `Plan` assignable; no roadmap
-// behaviour branches on it yet — `requiresDriveForPlan` treats any non-FREE,
-// non-trialing tier the same, so LITE inherits the paid-tier path.
-export type CreatorPlan = "FREE" | "LITE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+// Aliased to the ONE canonical union (lib/plan-tiers.ts) — this used to be a
+// third hand-written copy of the Prisma enum. `import type` only, so this module
+// stays client-safe with no Prisma/plan server deps.
+//
+// ⚠️ The comment this replaces claimed "LITE inherits the paid-tier path" in
+// `requiresDriveForPlan`. That was WRONG — LITE matches none of that function's
+// branches and falls through to `false`. The behaviour is nonetheless correct
+// (see the note on `requiresDriveForPlan`); only the comment was.
+export type CreatorPlan = import("@/lib/plan-tiers").PlanTier;
 
 export interface CreatorOnboardingStep {
   id: CreatorOnboardingStepId;
@@ -45,8 +49,24 @@ export interface CreatorOnboardingSignals {
   requiresDrive: boolean;
 }
 
+/**
+ * Does this creator's roadmap include the "link Google Drive" step?
+ *
+ * LITE resolves to FALSE, and that is DELIBERATE, not an oversight. The Drive
+ * batch-import routes (`/api/videos/from-drive-batch`, `/from-drive-folder`,
+ * `/api/drive/folders`, `POST /api/campaigns/[id]/drive-watch`) are all behind
+ * `requireProUser()`, whose tier set is PRO|MAX|ULTRA|ADMIN — LITE is not in it.
+ * Putting a Drive step on a LITE roadmap would send the creator to a feature
+ * their plan cannot use and the API would 403.
+ *
+ * LITE is listed explicitly below rather than left to fall through the `return`,
+ * so this stays a decision a reader can see instead of an accident of which
+ * tiers happen to be enumerated.
+ */
 export function requiresDriveForPlan(plan: CreatorPlan, isTrialing: boolean): boolean {
   if (plan === "FREE" && !isTrialing) return false;
+  // LITE cannot reach any Drive route (all are requireProUser / PRO+).
+  if (plan === "LITE" && !isTrialing) return false;
   return (
     plan === "PRO" ||
     plan === "MAX" ||

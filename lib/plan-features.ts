@@ -16,11 +16,11 @@
  * promise — never silently over- or under-deliver vs. the pricing page.
  */
 
-// Parallel hand-written union (see the same note in lib/plan.ts). `LITE` added
-// by the Ripple V2 Hyper Credits epic so Prisma's generated `Plan` — which now
-// declares LITE — stays assignable to it. No marketed LITE limits exist yet;
-// PLAN_LIMITS below is keyed by lower-case tier name and is unaffected.
-export type Plan = "FREE" | "LITE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+// Aliased to the ONE canonical union (lib/plan-tiers.ts) — this used to be a
+// fourth hand-written copy of the Prisma enum. `import type` only, so nothing
+// from @prisma/client reaches the client bundles that import this module.
+export type { PlanTier } from "@/lib/plan-tiers";
+export type Plan = import("@/lib/plan-tiers").PlanTier;
 
 export interface PlanFeature {
   feature: string;
@@ -57,6 +57,56 @@ export const PLAN_LIMITS = {
     refreshesPerDay: 0,
     warmupsPerDay: 0,
   },
+  /**
+   * ⚠️⚠️ THE NUMBERS BELOW ARE PROVISIONAL AND NEED AN OWNER DECISION. ⚠️⚠️
+   * See {@link LITE_LIMITS_ARE_PROVISIONAL} directly below this table.
+   *
+   * LITE is Ripple V2's entry tier (spec Q5: "LITE / PRO / MAX"). The owner
+   * specified LITE's CREDIT allotment — 0, and more importantly that LITE is
+   * not credit-metered at all (Q7/Q8) — but never specified LITE's Post-for-Me
+   * DAILY QUOTA, which is what this table actually controls via `canCreatePost`.
+   * Since LITE is outside the credit system, THIS TABLE IS THE ENTIRE METERING
+   * SURFACE FOR THE TIER. Getting it wrong is not cosmetic.
+   *
+   * WHY THESE PARTICULAR VALUES — they are the FLOOR, chosen because the floor
+   * is the only value that is correct under BOTH open readings of what LITE is:
+   *   · if LITE REPLACES FREE as the entry tier, FREE's caps are the
+   *     continuity-preserving answer for the 12 existing FREE users; and
+   *   · if LITE sits ABOVE FREE as a cheap paid tier, the floor merely
+   *     under-provisions — which is visible, users complain, and it is a
+   *     one-line fix. The opposite error (handing LITE something near PRO's
+   *     capacity for less money) is an invisible revenue leak nobody reports.
+   * Fail closed. Do not raise these without an owner number.
+   *
+   * NOTE: this is deliberately its OWN object and not `lite: PLAN_LIMITS.free`.
+   * The placeholder it replaces was an alias, which meant any future change to
+   * FREE silently moved LITE too. A test pins the non-identity.
+   *
+   * Per-field reasoning:
+   *   campaigns       1 — no owner number. One campaign is the entry-tier shape.
+   *   postsPerDay     3 — no owner number. Note V2 PRO gets 100 credits ≈ 100
+   *                       posts/MONTH ≈ 3.3/day, so anything much above 3/day
+   *                       would make the UNMETERED tier out-post the metered one.
+   *                       That arithmetic is the strongest argument these numbers
+   *                       are in the right neighbourhood — but it is an inference.
+   *   refreshesPerDay 0 — view refresh burns metered RapidAPI provider budget
+   *                       (lib/scrape/*-budget.ts), and those budget guards FAIL
+   *                       OPEN. Granting a brand-new tier refreshes is an
+   *                       unbudgeted provider-cost increase, so it starts at 0.
+   *                       ⚠️ MOST LIKELY OF THE FOUR TO BE WRONG: the codebase
+   *                       repeatedly calls refresh "a paid feature", and LITE is
+   *                       a paid tier, so a LITE user seeing a greyed-out refresh
+   *                       button may read as broken. Owner decision.
+   *   warmupsPerDay   0 — warmup is marketed as "available on Pro and Max"
+   *                       (the literal refusal copy in lib/plan.ts). Granting it
+   *                       to LITE would contradict live user-facing copy.
+   */
+  lite: {
+    campaigns: 1,
+    postsPerDay: 3,
+    refreshesPerDay: 0,
+    warmupsPerDay: 0,
+  },
   pro: {
     campaigns: 3,
     postsPerDay: 10,
@@ -81,7 +131,32 @@ export const PLAN_LIMITS = {
     refreshesPerDay: 25,
     warmupsPerDay: 0,
   },
-} as const satisfies Record<"free" | "pro" | "max" | "ultra", PlanLimit>;
+} as const satisfies Record<"free" | "lite" | "pro" | "max" | "ultra", PlanLimit>;
+
+/**
+ * A machine-readable marker that `PLAN_LIMITS.lite` is NOT an owner-approved
+ * product, only a fail-closed floor. Read the big comment on the `lite` row.
+ *
+ * Exported rather than left as a comment so the fact is greppable and a test
+ * can assert it — the failure mode being guarded against is a later reader
+ * seeing four plausible numbers in a table and assuming somebody chose them.
+ *
+ * SET THIS TO `false` in the same commit that lands the owner's real numbers.
+ * Nothing branches on it; it is documentation with a type.
+ */
+export const LITE_LIMITS_ARE_PROVISIONAL = true;
+
+/**
+ * LITE is deliberately ABSENT from `PLAN_FEATURES` below.
+ *
+ * `PLAN_FEATURES` is the MARKETED comparison table rendered on the landing
+ * pricing cards, the post-trial decide page, and the competitor table. Adding a
+ * LITE column would publish a tier whose price does not exist (there is no LITE
+ * Stripe price id in lib/stripe.ts) and whose limits are the provisional floor
+ * above. The tier ships to the pricing surfaces when the owner sets its price
+ * and caps — not before. `lib/pricing-display.ts` likewise enumerates only
+ * free/pro/max, so no pricing surface changes as a result of this unit.
+ */
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {

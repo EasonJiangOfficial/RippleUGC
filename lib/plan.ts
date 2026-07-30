@@ -27,17 +27,21 @@ import { planForPriceId, stripe } from "@/lib/stripe";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
 /**
- * NOTE: this is a HAND-WRITTEN union, deliberately parallel to Prisma's
- * generated `Plan` enum rather than derived from it. Adding a value to
- * `enum Plan` in schema.prisma therefore does NOT add it here — but it DOES
- * make Prisma's `Plan` un-assignable to this one, which is a compile error at
- * every boundary where a `user.plan` read is passed into this module
- * (`effectivePlan`, `EffectivePlanUser`). Keep the two in sync.
+ * The plan union, now ALIASED to the single canonical definition in
+ * `lib/plan-tiers.ts` rather than hand-written here.
  *
- * `LITE` (Ripple V2 Hyper Credits epic) is present ONLY to keep that assignment
- * valid now that schema.prisma declares it. See the PLAN_LIMITS note below.
+ * It used to be one of four parallel hand-maintained copies of the Prisma enum,
+ * kept in sync by convention. That convention had already failed once: the copy
+ * in `lib/stripe.ts` was missing `LITE` and nothing caught it. `lib/plan-tiers.ts`
+ * asserts equivalence with Prisma's `Plan` in BOTH directions at compile time,
+ * so a schema change now fails the build in exactly one place with a message
+ * that names the missing tier.
+ *
+ * Re-exported (not just imported) because a large number of modules already do
+ * `import type { Plan } from "@/lib/plan"` — this keeps that import path valid.
  */
-export type Plan = "FREE" | "LITE" | "PRO" | "MAX" | "ULTRA" | "ADMIN";
+export type { PlanTier } from "@/lib/plan-tiers";
+export type Plan = import("@/lib/plan-tiers").PlanTier;
 
 /**
  * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
@@ -90,26 +94,26 @@ const ADMIN_LIMIT: PlanLimit = {
 export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   /**
-   * ⚠️ PLACEHOLDER — OWNED BY THE V2 TIER-RESTRUCTURE UNIT, NOT BY THE CREDIT
-   * LEDGER UNIT THAT ADDED IT.
+   * LITE now has a REAL, INDEPENDENT canonical row (lib/plan-features.ts), not
+   * the `MARKETED_PLAN_LIMITS.free` alias the credit-ledger unit left here as a
+   * fail-closed placeholder. The values are still the floor and still need an
+   * owner decision — see `LITE_LIMITS_ARE_PROVISIONAL` and the per-field
+   * reasoning on the `lite` row — but the tier is no longer defined as "whatever
+   * FREE happens to be", so changing FREE can no longer silently move LITE.
    *
-   * `satisfies Record<Plan, PlanLimit>` makes a LITE entry mandatory the moment
-   * `LITE` joins the union, so this key HAD to exist for the build to compile.
-   * Its VALUE is a product decision that has not been made: the owner has
-   * specified LITE's credit allotment (0 — LITE is not credit-metered at all,
-   * spec Q7/Q8) but NOT its Post-for-Me daily quota, which is what this table
-   * actually controls via `canCreatePost`.
-   *
-   * Pointed at FREE's caps deliberately, because that direction FAILS CLOSED:
-   * if the tier-restructure unit forgets to set real LITE numbers, LITE users
-   * are under-provisioned (visible, users complain, easy to fix) instead of
-   * silently handed PRO's capacity for a cheaper price (invisible revenue leak).
-   *
-   * SAFE TODAY: nothing can put a user on LITE. `planForPriceId` (lib/stripe.ts)
-   * returns only PRO | MAX | ULTRA | null, there is no LITE Stripe price, and no
-   * admin route offers it — so this row is unreachable until that unit lands.
+   * STILL UNREACHABLE TODAY, by three independent facts, and this matters for
+   * how much risk this row carries:
+   *   1. `planForPriceId` (lib/stripe.ts) returns only PRO | MAX | ULTRA | null
+   *      — there is no LITE Stripe price id, so no checkout can produce LITE.
+   *   2. The admin PATCH route's plan enum (app/api/admin/route.ts:436) does not
+   *      offer LITE.
+   *   3. ⚠️ `LITE` IS NOT IN THE PRODUCTION DATABASE'S `Plan` ENUM YET (verified
+   *      read-only against pg_enum on 2026-07-30: FREE, PRO, ULTRA, ADMIN, MAX).
+   *      It exists in schema.prisma and in the generated client on this branch
+   *      only. Writing `plan = 'LITE'` against production TODAY would fail at the
+   *      database. The migration must land before any of this is reachable.
    */
-  LITE: MARKETED_PLAN_LIMITS.free,
+  LITE: MARKETED_PLAN_LIMITS.lite,
   PRO: MARKETED_PLAN_LIMITS.pro,
   MAX: MARKETED_PLAN_LIMITS.max,
   ULTRA: MARKETED_PLAN_LIMITS.ultra,
