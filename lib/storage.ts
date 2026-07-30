@@ -15,6 +15,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   HeadObjectCommand,
   CopyObjectCommand,
 } from "@aws-sdk/client-s3";
@@ -100,6 +101,64 @@ export async function deleteStorageObject(path: string): Promise<void> {
   await client.send(
     new DeleteObjectCommand({ Bucket: getBucket(), Key: path })
   );
+}
+
+/** A key S3 refused to delete, so the caller can log it as a known orphan. */
+export type StorageDeleteError = {
+  path: string;
+  code: string | null;
+  message: string | null;
+};
+
+/** S3 `DeleteObjects` accepts at most 1000 keys per request. */
+const DELETE_OBJECTS_BATCH_SIZE = 1000;
+
+/**
+ * Delete many objects using S3's batch `DeleteObjects` API.
+ *
+ * Why this exists: deleting an org-resources folder subtree could mean hundreds
+ * of keys. Fanning that out as N `deleteStorageObject` calls built N separate
+ * `S3Client`s and fired N concurrent requests, and every failure was swallowed
+ * — so a partial failure became permanent, unreported orphan storage. This
+ * batches by 1000 on ONE client and RETURNS the per-key failures instead of
+ * hiding them, so the caller can log what leaked.
+ *
+ * Never throws for individual key failures (S3 reports those in the response
+ * body); it does throw if the request itself fails, which the caller should
+ * treat as "all keys in that batch may be orphaned".
+ */
+export async function deleteStorageObjects(
+  paths: string[],
+): Promise<{ deleted: number; errors: StorageDeleteError[] }> {
+  const unique = [
+    ...new Set(paths.filter((p): p is string => typeof p === "string" && p.length > 0)),
+  ];
+  if (unique.length === 0) return { deleted: 0, errors: [] };
+
+  const client = getS3Client();
+  const bucket = getBucket();
+  let deleted = 0;
+  const errors: StorageDeleteError[] = [];
+
+  for (let i = 0; i < unique.length; i += DELETE_OBJECTS_BATCH_SIZE) {
+    const chunk = unique.slice(i, i + DELETE_OBJECTS_BATCH_SIZE);
+    const res = await client.send(
+      new DeleteObjectsCommand({
+        Bucket: bucket,
+        Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
+      }),
+    );
+    for (const err of res.Errors ?? []) {
+      errors.push({
+        path: err.Key ?? "(unknown)",
+        code: err.Code ?? null,
+        message: err.Message ?? null,
+      });
+    }
+    deleted += chunk.length - (res.Errors?.length ?? 0);
+  }
+
+  return { deleted, errors };
 }
 
 /**

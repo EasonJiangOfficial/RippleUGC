@@ -1,6 +1,13 @@
 /**
- * PATCH  /api/org/resources/folders/[id]
- * DELETE /api/org/resources/folders/[id]
+ * PATCH  /api/org/resources/folders/[id] — rename, reorder, or MOVE
+ * DELETE /api/org/resources/folders/[id]?confirm=1
+ *
+ * PATCH accepts `parentId` now. It used to be stripped by zod, so a move
+ * returned 200 while the folder never budged.
+ *
+ * DELETE is two-phase for the same reason as the resource route, but counted
+ * across the WHOLE subtree: deleting a top-level folder cascades through every
+ * nested folder and resource beneath it.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgLeader } from "@/lib/community/auth";
@@ -8,7 +15,7 @@ import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import {
   deleteFolder,
   renameFolder,
-  renameFolderSchema,
+  updateFolderSchema,
 } from "@/lib/org/resources";
 
 type Params = { params: Promise<{ id: string }> };
@@ -18,7 +25,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   if (error) return error;
   const { id } = await params;
   const body = await req.json().catch(() => null);
-  const parsed = renameFolderSchema.safeParse(body);
+  const parsed = updateFolderSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Invalid input" },
@@ -27,20 +34,39 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   }
   const result = await renameFolder(orgId!, id, parsed.data);
   if ("error" in result) {
-    return NextResponse.json({ error: result.error }, { status: 404 });
+    // "Folder not found" is a 404; a rejected move (into itself or into its own
+    // subtree) is a client error about the requested shape -> 400.
+    const message = result.error ?? "Folder not found";
+    const status = message.includes("not found") ? 404 : 400;
+    return NextResponse.json({ error: message }, { status });
   }
   return NextResponse.json({ folder: result.folder });
 }
 
-async function deleteHandler(_req: NextRequest, { params }: Params) {
+async function deleteHandler(req: NextRequest, { params }: Params) {
   const { orgId, error } = await requireOrgLeader();
   if (error) return error;
   const { id } = await params;
-  const result = await deleteFolder(orgId!, id);
+  const confirmDetach = req.nextUrl.searchParams.get("confirm") === "1";
+
+  const result = await deleteFolder(orgId!, id, { confirmDetach });
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: 404 });
   }
-  return NextResponse.json({ ok: true });
+  if ("blocked" in result) {
+    return NextResponse.json(
+      {
+        error: "This folder holds resources attached to published content",
+        attached: result.blocked,
+      },
+      { status: 409 },
+    );
+  }
+  return NextResponse.json({
+    ok: true,
+    deletedResourceCount: result.deletedResourceCount,
+    detached: result.attachments,
+  });
 }
 
 export const PATCH = withJsonErrorBoundary("org/resources/folders/[id] PATCH", patchHandler);
