@@ -106,9 +106,10 @@ export async function GET(
   twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
 
   // The MEMBER-VISIBILITY lens (shared where-builder): this brand's campaign
-  // accounts + the member's personal-campaign accounts. Orphan campaignId-
-  // null accounts and another brand's campaign accounts are excluded;
-  // disconnected accounts dropped.
+  // accounts + the member's UNATTACHED accounts + their personal-campaign
+  // accounts. Another brand's campaign accounts are excluded structurally
+  // (#244); disconnected accounts dropped. An account with no campaign is a
+  // normal live connect, NOT an orphan — see lib/brand/member-visibility.ts.
   const visibleAccountWhere = memberVisibleAccountWhere(creatorId, brandId);
 
   const [

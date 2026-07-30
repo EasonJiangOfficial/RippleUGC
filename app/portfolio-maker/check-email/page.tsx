@@ -1,8 +1,9 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useState } from "react";
 import Link from "next/link";
-import { Mail, Loader2 } from "lucide-react";
+import { Mail } from "lucide-react";
 
 /**
  * Shown after a submit (and reachable directly to re-request a magic link).
@@ -60,7 +61,7 @@ export default function CheckEmailPage() {
               className="flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-semibold text-[var(--color-primary-foreground)] disabled:opacity-60"
             >
               {state === "sending" && (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
               )}
               Resend
             </button>

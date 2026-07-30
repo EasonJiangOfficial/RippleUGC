@@ -28,7 +28,7 @@
  * shell/formatters (never the `@/lib/community` server barrel).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Trophy, Users } from "lucide-react";
+import { Trophy, Users } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   CustomRangePicker,
@@ -312,7 +312,7 @@ export function BrandTopCreators({ fetchTopCreators }: BrandTopCreatorsProps) {
                 aria-label="Top creators page"
                 className="inline-flex items-center gap-1.5 text-xs tabular-nums text-themed-dim"
               >
-                {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {isLoading && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                 {pagerLabel}
               </span>
               <button

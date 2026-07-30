@@ -38,6 +38,7 @@ import {
   aggregateMembers,
 } from "../../dashboard/aggregate";
 import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
@@ -109,6 +110,16 @@ export async function GET(
   // `aggregateMembers` gives the cross-brand rollup (name/image/totalViews/
   // videoCount/brands/campaigns) reusing the SAME helper the roster + dashboard
   // use — never re-derived here.
+  //
+  // The account lens is the SHARED community lens (lib/brand/member-visibility
+  // .ts): every live account of the member. Both queries below take it, so the
+  // page cannot contradict itself the way #1155 made it (glyphs and charts
+  // sourced from different predicates).
+  const communityAccountWhere = orgVisibleAccountWhere(creatorId, {
+    id: communityId,
+    orgType: "COMMUNITY",
+  });
+
   const [
     rows,
     membership,
@@ -124,15 +135,12 @@ export async function GET(
       select: { joinedAt: true },
     }),
     // Connected accounts across ALL the member's campaigns (community lens — no
-    // brandId pin). Only live, campaign-attached accounts (disconnectedAt:
-    // null AND campaignId set). Orphan PFM rows with no campaign are past /
-    // unattached and must not feed Top Videos / glyphs. NO token/secret columns.
+    // brandId pin), live ones only, from the SHARED lens so these glyphs/handle
+    // links always match the roster's chips (GET /api/community/creators) and
+    // the post set below. An account with no campaign is NOT an orphan — see
+    // lib/brand/member-visibility.ts. NO token/secret columns.
     prisma.connectedAccount.findMany({
-      where: {
-        userId: creatorId,
-        disconnectedAt: null,
-        campaignId: { not: null },
-      },
+      where: communityAccountWhere,
       select: {
         id: true,
         platform: true,
@@ -142,18 +150,12 @@ export async function GET(
         campaign: { select: { id: true, name: true } },
       },
     }),
-    // EVERY synced PlatformPost across the member's live, campaign-attached
-    // accounts (community lens — no brandId pin, marked-irrelevant kept).
-    // Orphan campaignId-null accounts are excluded so Top Videos / charts
-    // do not surface past unattached socials. NO money columns.
+    // EVERY synced PlatformPost across the member's live accounts (community
+    // lens — no brandId pin, marked-irrelevant kept). The SAME shared lens the
+    // accounts query above uses, so the stat strip, charts and Top Videos can
+    // never disagree with the platform glyphs. NO money columns.
     prisma.platformPost.findMany({
-      where: {
-        connectedAccount: {
-          userId: creatorId,
-          disconnectedAt: null,
-          campaignId: { not: null },
-        },
-      },
+      where: { connectedAccount: communityAccountWhere },
       select: {
         id: true,
         platformPostId: true,

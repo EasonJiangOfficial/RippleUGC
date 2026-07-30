@@ -8,7 +8,7 @@ import {
   ExternalLink,
   Instagram,
   Eye,
-  Loader2,
+
   Link2,
   Link2Off,
   X,
@@ -1620,7 +1620,7 @@ function MatchedPostCard({
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-themed-dim hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {removing ? (
-                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={10} />
                 ) : (
                   <Link2Off className="w-2.5 h-2.5" />
                 )}
@@ -1791,7 +1791,7 @@ function PlaceholderSlot({
                     )}
                   </div>
                   {adding === opt.id && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} className="shrink-0" />
                   )}
                 </button>
               );
@@ -2045,7 +2045,7 @@ function UnmatchedTab({
         >
           {matching ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" /> Matching{" "}
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Matching{" "}
               {totalMatches} group{totalMatches !== 1 ? "s" : ""}...
             </>
           ) : (
@@ -2196,7 +2196,7 @@ function PayoutChip({
         }}
         className={`${className} underline decoration-dotted decoration-emerald-500/50 underline-offset-2 hover:ring-1 hover:ring-emerald-500/40 disabled:opacity-50 transition-shadow`}
       >
-        {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin mr-1" /> : null}
+        {busy ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={10} className="mr-1" /> : null}
         {label}
       </button>
     );

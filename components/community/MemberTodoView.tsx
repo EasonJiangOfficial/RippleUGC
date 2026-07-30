@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Member-facing personal to-do list for ONE community (the "To-Dos" tab). The
@@ -7,7 +8,7 @@
  * + /api/community/todos/[id]/check.
  */
 import { useEffect, useState } from "react";
-import { Loader2, Circle, CheckCircle2 } from "lucide-react";
+import { Circle, CheckCircle2 } from "lucide-react";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Todo {
@@ -68,7 +69,7 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
   if (loading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }

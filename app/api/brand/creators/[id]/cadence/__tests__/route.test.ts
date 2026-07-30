@@ -113,14 +113,15 @@ describe("GET cadence — auth & scoping", () => {
   it("scopes the platformPost query to this creator's MEMBER-VISIBLE accounts", async () => {
     await GET(req(), params());
     const arg = mocks.prisma.platformPost.findMany.mock.calls[0][0];
-    // Member-visibility lens: this brand's campaign OR personal-campaign
-    // accounts. Orphan campaignId-null rows excluded. Another brand's
-    // campaign can never match (#244). Disconnected accounts dropped.
+    // Member-visibility lens: this brand's campaign OR unattached OR
+    // personal-campaign accounts. Another brand's campaign can never match
+    // (#244). Disconnected accounts dropped.
     expect(arg.where.connectedAccount).toEqual({
       userId: CREATOR_ID,
       disconnectedAt: null,
       OR: [
         { campaign: { brandId: BRAND_ID } },
+        { campaignId: null },
         { campaign: { brandId: null } },
       ],
     });
@@ -328,6 +329,7 @@ describe("GET cadence — calendar bucketing & dedup", () => {
           disconnectedAt: null,
           OR: [
             { campaign: { brandId: BRAND_ID } },
+            { campaignId: null },
             { campaign: { brandId: null } },
           ],
         });

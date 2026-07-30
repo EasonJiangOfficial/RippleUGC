@@ -13,7 +13,6 @@ import {
   Mail,
   Zap,
   RefreshCw,
-  Loader2,
   AlertCircle,
   CheckCircle2,
   Pencil,
@@ -277,7 +276,11 @@ export default function AdminCostsTab() {
             disabled={loading}
             className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            {loading ? (
+              <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
             Refresh
           </button>
         </div>
@@ -327,7 +330,11 @@ export default function AdminCostsTab() {
                 disabled={saving || !addForm.name.trim() || !addForm.monthlyCost}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
               >
-                {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                {saving ? (
+                  <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={12} />
+                ) : (
+                  <Check className="w-3 h-3" />
+                )}
                 Add
               </button>
               <button
@@ -412,7 +419,11 @@ export default function AdminCostsTab() {
                         disabled={saving}
                         className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
                       >
-                        {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                        {saving ? (
+                  <RippleLoader variant="inline" hideLabel color="current" label="Saving" size={12} />
+                ) : (
+                  <Check className="w-3 h-3" />
+                )}
                         Save
                       </button>
                       <button

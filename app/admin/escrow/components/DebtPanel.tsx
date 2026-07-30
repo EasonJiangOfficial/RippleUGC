@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * U6 fast-follow (H12, step 4) — surfaces a brand's OPEN `EscrowBrandDebt`
@@ -9,7 +10,7 @@
  * path (see that route's doc comment for why).
  */
 import { useState } from "react";
-import { AlertOctagon, Loader2 } from "lucide-react";
+import { AlertOctagon } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd, formatDateTime } from "./format";
 
@@ -122,7 +123,7 @@ export function DebtPanel({ brandId, debts, onRepaid }: Props) {
                     onClick={() => void submit(d.id)}
                     className="flex items-center gap-1.5 rounded-lg bg-[var(--color-danger)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
                   >
-                    {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    {submitting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                     Confirm repayment
                   </button>
                   <button

@@ -73,23 +73,55 @@ describe("ConnectWarmupWarningModal", () => {
     );
   });
 
-  it("shows Instagram personal-account switch workarounds only for Instagram", () => {
+  it("shows a collapsed Personal-account disclosure only for Instagram, closed by default", () => {
     setup({ platformLabel: "Instagram" });
-    expect(normalized()).toContain("Creator or Business");
-    expect(normalized()).toContain("tell you to switch");
-    expect(normalized()).toContain("3 dots");
-    expect(normalized()).toContain("UGC Instagram account");
+    const trigger = screen.getByRole("button", {
+      name: "What if it's a Personal account?",
+    });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    // Collapsed: the detail copy is not in the DOM at all (not just hidden) —
+    // this is what keeps the callout short by default instead of the ~300px
+    // always-on block that made the modal unreachable on small phones.
+    expect(normalized()).not.toContain("Creator or Business");
+    expect(normalized()).not.toContain("tell you to switch");
   });
 
-  it("does NOT show Instagram personal-account copy for TikTok or YouTube", () => {
+  it("expands the Personal-account disclosure on click, with a coherent single sequence", () => {
+    setup({ platformLabel: "Instagram" });
+    const trigger = screen.getByRole("button", {
+      name: "What if it's a Personal account?",
+    });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(normalized()).toContain("Creator or Business");
+    expect(normalized()).toContain("will tell you to switch");
+    expect(normalized()).toContain("3 dots");
+    expect(normalized()).toContain("UGC Instagram account");
+    // Sequence must be coherent: log into / switch to the right account
+    // FIRST, then convert THAT account — not the old "convert the currently
+    // logged-in account, then switch accounts" ordering the reviewer flagged
+    // as mutually confusing.
+    const text = normalized();
+    expect(text.indexOf("UGC Instagram account")).toBeLessThan(
+      text.indexOf("convert"),
+    );
+  });
+
+  it("does NOT show the Instagram Personal-account disclosure for TikTok or YouTube", () => {
     const { unmount } = setup({ platformLabel: "TikTok" });
-    expect(normalized()).not.toContain("tell you to switch");
-    expect(normalized()).not.toContain("3 dots");
+    expect(
+      screen.queryByRole("button", {
+        name: "What if it's a Personal account?",
+      }),
+    ).toBeNull();
     unmount();
 
     setup({ platformLabel: "YouTube" });
-    expect(normalized()).not.toContain("tell you to switch");
-    expect(normalized()).not.toContain("Creator or Business");
+    expect(
+      screen.queryByRole("button", {
+        name: "What if it's a Personal account?",
+      }),
+    ).toBeNull();
   });
 
   it("falls back to a generic account label", () => {

@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * /admin/escrow — all-brands escrow overview (spec §4.4, U6).
@@ -13,7 +14,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, RefreshCw, ChevronRight, Lock } from "lucide-react";
+import { RefreshCw, ChevronRight, Lock } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd, formatDateTime, EntryTypeBadge, StatusBadge } from "./components/format";
 import { ProposalQueue, type ProposalRow } from "./components/ProposalQueue";
@@ -143,7 +144,7 @@ export default function AdminEscrowOverviewPage() {
 
       {loading && !data ? (
         <div className="flex justify-center py-16">
-          <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
         </div>
       ) : data ? (
         <div className="space-y-8">

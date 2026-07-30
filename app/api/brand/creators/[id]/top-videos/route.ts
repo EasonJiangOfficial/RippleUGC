@@ -3,7 +3,9 @@
  * brand creator-detail page. Powers the SHARED `BrandTopVideos` card.
  *
  * Query params match /api/brand/top-videos (range/start/end/offset/limit/sort
- * + optional campaignId). SCOPE: memberVisibleAccountWhere (#1155/#244).
+ * + optional campaignId). SCOPE: memberVisibleAccountWhere — the shared
+ * DISPLAY lens (#244), which includes the member's UNATTACHED accounts: an
+ * account with no campaign is a normal live connect, not an orphan.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";

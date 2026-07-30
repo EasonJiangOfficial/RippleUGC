@@ -26,12 +26,20 @@ import {
   toPublicReviewView,
   toPublicStatus,
   availableActionsFor,
+  approvalWasGenuine,
   type PublicReviewRow,
 } from "@/lib/review-link/public-view";
 
 /**
  * A row that carries a value in EVERY selected column, so the equality
  * assertion below is exercising real data rather than a pile of nulls.
+ *
+ * The default campaign is configured to REQUIRE approval
+ * (`requireApproval: true`, `approvalMode: "ON_SITE"` — a real destination,
+ * not `"NONE"`), so an unmodified `row()` represents a campaign where a
+ * SCHEDULED/PUBLISHING post getting to that state genuinely implies a
+ * decision was made. Tests for the "never required approval" bug (below)
+ * override `campaign` explicitly rather than relying on this default.
  */
 function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
   return {
@@ -48,6 +56,8 @@ function row(overrides: Partial<PublicReviewRow> = {}): PublicReviewRow {
     campaign: {
       name: "Summer Glow Launch",
       brandId: "brand-1",
+      approvalMode: "ON_SITE",
+      requireApproval: true,
     },
     video: { storagePath: "videos/a.webm", thumbnailPath: "thumbs/a.jpg" },
     ...overrides,
@@ -193,26 +203,117 @@ describe("toPublicStatus / availableActionsFor", () => {
     // reason. Now that a bare Deny button exists, reporting a successful deny
     // as "closed" would leave the reviewer with no confirmation their answer
     // registered. The reasoned branch is unchanged.
-    expect(toPublicStatus("REJECTED", "too long")).toBe("CHANGES_REQUESTED");
-    expect(toPublicStatus("REJECTED", null)).toBe("DENIED");
+    //
+    // `approvalWasRequired` (3rd arg) is irrelevant to the REJECTED branch —
+    // passed `false` here to prove that.
+    expect(toPublicStatus("REJECTED", "too long", false)).toBe(
+      "CHANGES_REQUESTED",
+    );
+    expect(toPublicStatus("REJECTED", null, false)).toBe("DENIED");
   });
 
   it("separates ALREADY-LIVE from APPROVED", () => {
-    // The honest-status rule. Pre-publish states still read APPROVED (a
-    // decision was made and the video is on its way); published states must
-    // NOT, because auto-minting hands out links on 2,005 rows whose video
-    // shipped with no decision at all.
-    expect(toPublicStatus("SCHEDULED", null)).toBe("APPROVED");
-    expect(toPublicStatus("PUBLISHING", null)).toBe("APPROVED");
-    expect(toPublicStatus("PUBLISHED", null)).toBe("ALREADY_PUBLISHED");
-    expect(toPublicStatus("PARTIALLY_PUBLISHED", null)).toBe(
+    // The honest-status rule. Pre-publish states read APPROVED ONLY when a
+    // decision is known to have been made; published states must NEVER read
+    // APPROVED, because auto-minting hands out links on 2,005 rows whose
+    // video shipped with no decision at all.
+    expect(toPublicStatus("SCHEDULED", null, true)).toBe("APPROVED");
+    expect(toPublicStatus("PUBLISHING", null, true)).toBe("APPROVED");
+    expect(toPublicStatus("PUBLISHED", null, true)).toBe("ALREADY_PUBLISHED");
+    expect(toPublicStatus("PARTIALLY_PUBLISHED", null, true)).toBe(
       "ALREADY_PUBLISHED",
     );
+    // PUBLISHED/PARTIALLY_PUBLISHED collapse to ALREADY_PUBLISHED regardless
+    // of `approvalWasRequired` — the "already live" fact outranks it.
+    expect(toPublicStatus("PUBLISHED", null, false)).toBe("ALREADY_PUBLISHED");
+  });
+
+  // ── FIX 1: "SCHEDULED must not read as APPROVED when none was ever
+  // required" ────────────────────────────────────────────────────────────
+  //
+  // This is the owner-reported bug: a video he had JUST uploaded, that
+  // nobody had reviewed, showed "Approved" on the public page. Root cause —
+  // every campaign in production has `approvalMode: "NONE"` and
+  // `requireApproval: false`, so `postNeedsApproval` (lib/approval/gate.ts)
+  // is false everywhere and no post ever enters PENDING_APPROVAL; every post
+  // goes straight to SCHEDULED, which `toPublicStatus` used to map
+  // unconditionally to "APPROVED".
+  it("reports SCHEDULED as SCHEDULED_NO_APPROVAL_NEEDED, not APPROVED, when approval was never required", () => {
+    expect(toPublicStatus("SCHEDULED", null, false)).toBe(
+      "SCHEDULED_NO_APPROVAL_NEEDED",
+    );
+    expect(toPublicStatus("PUBLISHING", null, false)).toBe(
+      "SCHEDULED_NO_APPROVAL_NEEDED",
+    );
+    expect(toPublicStatus("SCHEDULED", null, false)).not.toBe("APPROVED");
+  });
+
+  it("toPublicReviewView: a SCHEDULED post on a NONE-approval campaign does not report as approved", () => {
+    // The exact shape of the owner's bug, driven through the real end-to-end
+    // helper rather than the raw boolean.
+    const view = toPublicReviewView(
+      row({
+        status: "SCHEDULED",
+        rejectionReason: null,
+        reviewDecidedVia: null,
+        campaign: {
+          name: "Summer Glow Launch",
+          brandId: "brand-1",
+          approvalMode: "NONE",
+          requireApproval: false,
+        },
+      }),
+    );
+    expect(view.status).toBe("SCHEDULED_NO_APPROVAL_NEEDED");
+    expect(view.status).not.toBe("APPROVED");
+    // No buttons on this status either — it is not actionable.
+    expect(view.availableActions).toEqual([]);
+  });
+
+  it("toPublicReviewView: PUBLISHING on a requireApproval:false campaign is also honest", () => {
+    const view = toPublicReviewView(
+      row({
+        status: "PUBLISHING",
+        campaign: {
+          name: "Summer Glow Launch",
+          brandId: "brand-1",
+          approvalMode: "ON_SITE", // a mode is set, but the force-enable is off
+          requireApproval: false,
+        },
+      }),
+    );
+    expect(view.status).toBe("SCHEDULED_NO_APPROVAL_NEEDED");
+  });
+
+  it("approvalWasGenuine: reviewDecidedVia=PUBLIC_LINK is proof, independent of current campaign settings", () => {
+    // A post genuinely decided through the public link stays APPROVED even
+    // if the campaign's approval requirement is later turned off — the
+    // decision already happened and is not retroactively erased by a
+    // settings change.
+    const decidedRow = row({
+      status: "SCHEDULED",
+      reviewDecidedVia: "PUBLIC_LINK",
+      campaign: {
+        name: "Summer Glow Launch",
+        brandId: "brand-1",
+        approvalMode: "NONE",
+        requireApproval: false,
+      },
+    });
+    expect(approvalWasGenuine(decidedRow)).toBe(true);
+    expect(toPublicReviewView(decidedRow).status).toBe("APPROVED");
+  });
+
+  it("approvalWasGenuine: fails CLOSED (false) when campaign data is missing or null", () => {
+    expect(
+      approvalWasGenuine(row({ status: "SCHEDULED", campaign: null })),
+    ).toBe(false);
   });
 
   it("maps unknown/terminal states to CLOSED rather than leaking them", () => {
     for (const s of ["FAILED", "CANCELLED", "DRAFT", "SOME_FUTURE_STATE"]) {
-      expect(toPublicStatus(s, null)).toBe("CLOSED");
+      expect(toPublicStatus(s, null, true)).toBe("CLOSED");
+      expect(toPublicStatus(s, null, false)).toBe("CLOSED");
     }
   });
 
@@ -229,6 +330,7 @@ describe("toPublicStatus / availableActionsFor", () => {
     ]);
     expect(availableActionsFor("APPROVED")).toEqual([]);
     expect(availableActionsFor("ALREADY_PUBLISHED")).toEqual([]);
+    expect(availableActionsFor("SCHEDULED_NO_APPROVAL_NEEDED")).toEqual([]);
     expect(availableActionsFor("CHANGES_REQUESTED")).toEqual([]);
     expect(availableActionsFor("DENIED")).toEqual([]);
     expect(availableActionsFor("CLOSED")).toEqual([]);

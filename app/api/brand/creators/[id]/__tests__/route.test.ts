@@ -346,16 +346,18 @@ describe("GET /api/brand/creators/[id]", () => {
 
     await GET(req(), params("creator-A"));
 
-    // Campaign-attached member lens: THIS brand's campaign accounts PLUS
-    // the member's personal-campaign (brandId null) accounts. Orphan
-    // campaignId-null rows are excluded (owner 2026-07-28). Another brand's
-    // campaign accounts can never match — structural exclusion (#244).
-    // Marked-irrelevant posts drop out; disconnected accounts stop counting.
+    // Member DISPLAY lens: THIS brand's campaign accounts PLUS the member's
+    // UNATTACHED accounts (campaignId null — a live connect that was simply
+    // never assigned a campaign, NOT an orphan) PLUS their personal-campaign
+    // (brandId null) accounts. Another brand's campaign accounts can never
+    // match — structural exclusion (#244). Marked-irrelevant posts drop out;
+    // disconnected accounts stop counting.
     const visibleWhere = {
       userId: "creator-A",
       disconnectedAt: null,
       OR: [
         { campaign: { brandId: "brand-1" } },
+        { campaignId: null },
         { campaign: { brandId: null } },
       ],
     };

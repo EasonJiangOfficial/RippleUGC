@@ -35,6 +35,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { getBrowserStripe } from "@/lib/stripe/stripe-browser";
 
@@ -463,9 +464,11 @@ export function ConnectBankCard({ onFundingChanged }: ConnectBankCardProps = {})
                 disabled={isLoadingBalance}
                 className="inline-flex shrink-0 items-center gap-1 text-[11px] text-themed-dim transition-colors hover:text-themed disabled:opacity-50"
               >
-                <RefreshCw
-                  className={`h-3 w-3 ${isLoadingBalance ? "animate-spin" : ""}`}
-                />
+                {isLoadingBalance ? (
+                  <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={12} />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
                 Refresh
               </button>
             </div>

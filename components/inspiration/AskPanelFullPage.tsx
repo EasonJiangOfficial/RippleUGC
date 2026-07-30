@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -6,7 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
   Send,
-  Loader2,
+
   ArrowUpRight,
   Plus,
   Menu,
@@ -199,7 +200,7 @@ export function AskPanelFullPage({
             <div className="flex-1 overflow-y-auto px-2 pb-3">
               {historyLoading && historyItems.length === 0 && (
                 <div className="flex items-center justify-center gap-2 py-6 text-sm text-themed-muted">
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                   Loading…
                 </div>
               )}
@@ -340,7 +341,7 @@ export function AskPanelFullPage({
                   {loading && (
                     <div className="flex justify-start">
                       <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
-                        <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                         <span className="text-sm text-themed-muted">
                           Searching the trend index…
                         </span>
@@ -399,7 +400,7 @@ export function AskPanelFullPage({
                     aria-label="Send question"
                   >
                     {loading ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
                     ) : (
                       <Send className="h-4 w-4" />
                     )}

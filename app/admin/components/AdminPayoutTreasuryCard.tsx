@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Admin "Payout treasury" card — READ-ONLY status for Ripple's OWN Wise/
@@ -22,7 +23,7 @@ import {
   CheckCircle2,
   XCircle,
   ShieldCheck,
-  Loader2,
+
 } from "lucide-react";
 import {
   readAdminApiResponse,
@@ -146,7 +147,7 @@ function ProviderRow({
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
         >
           {verify.loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
           ) : (
             <ShieldCheck className="h-3.5 w-3.5" />
           )}

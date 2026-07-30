@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Check, ExternalLink } from "lucide-react";
 import { timeAgo } from "@/lib/relative-time";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface NotificationItem {
   readonly id: string;
@@ -257,7 +258,7 @@ export function NotificationInbox() {
             <div className="flex-1 overflow-y-auto">
               {loading && notifications.length === 0 ? (
                 <div className="flex items-center justify-center py-12">
-                  <div className="w-5 h-5 border-2 border-themed-dim border-t-blue-500 rounded-full animate-spin" />
+                  <RippleLoader variant="inline" hideLabel label="Loading notifications" size={20} />
                 </div>
               ) : notifications.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 gap-2">
