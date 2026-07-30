@@ -282,6 +282,34 @@ export async function applyReviewLinkDecision(
             : "Someone with the public review link denied this video. No reason was given.",
       linkUrl: `/posts/${postId}`,
     }).catch(() => {});
+  } else if (decision === "APPROVED" && current.userId) {
+    // ── OWN-CAMPAIGN APPROVE: the creator IS the party that must be told ────
+    //
+    // `brandId` is null here, so the loud alert above never fires. Before the
+    // creator-side "Require approval" toggle that was fine: no own-campaign
+    // post could ever be in PENDING_APPROVAL, so this branch was unreachable
+    // (see the rewritten note in ./gate.ts). It is reachable now, and it is the
+    // single most consequential thing this module can do — an anonymous holder
+    // of a link has just scheduled a publish to the CREATOR'S OWN connected
+    // social accounts. Nobody else is watching that campaign.
+    //
+    // The 30-minute publish floor (LINK_APPROVAL_PUBLISH_BUFFER_MS, applied
+    // inside handleApprovalDecision for viaPublicLink decisions) is the undo
+    // window this alert exists to spend, and the undo it points at is
+    // POST /api/posts/[id]/review-link/cancel — the creator-scoped cancel that
+    // shipped alongside this branch precisely so the instruction is true.
+    //
+    // Deduped per post: a genuine re-decision after a cancel is a new event,
+    // but a retry is not. Best-effort — the decision has already happened and
+    // must stand regardless of whether the notification writes.
+    createNotification({
+      userId: current.userId,
+      type: "BRAND_APPROVED",
+      title: "Your video was approved via its review link",
+      body: "Someone with this post's review link approved it. It publishes in 30 minutes — open the post to cancel if this was not expected.",
+      linkUrl: `/posts/${postId}`,
+      dedupeKey: `review-link-approved:${postId}`,
+    }).catch(() => {});
   }
 
   // ── Creator notification on a DENIAL ────────────────────────────────────
@@ -297,9 +325,11 @@ export async function applyReviewLinkDecision(
   // user's per-type email preference in one call, deduped so a replay cannot
   // double-notify.
   //
-  // Approvals get no creator notification on purpose: an approved post
-  // publishes, and POST_PUBLISHED already tells that story without adding a
-  // second bell entry for the same event.
+  // Approvals on a BRAND campaign get no creator notification on purpose: an
+  // approved post publishes, and POST_PUBLISHED already tells that story
+  // without adding a second bell entry for the same event — and the brand,
+  // which owns the gate, got the loud alert above. An approval on an OWN
+  // campaign is the opposite case and IS notified; see the else-branch there.
   if (decision === "REJECTED" && current.userId) {
     createNotification({
       userId: current.userId,

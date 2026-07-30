@@ -103,6 +103,20 @@ const patchSchema = z.object({
   // blank-draft PATCH path enqueues immediately like fresh creates do.
   // Only honored when no warmup / approval requires real lead time.
   postNow: z.boolean().optional(),
+  /**
+   * Per-post CREATOR self-hold — the Auto Poster slideout's "Require approval
+   * before publishing" toggle. Mirrors POST /api/posts.
+   *
+   * This route is the PRIMARY compose path, not a secondary one:
+   * `PLANNER_OPTIMISTIC_DRAFTS` defaults ON, so the planner's "+ Add" flow
+   * pre-creates a blank draft row and the composer FINALIZES it with a PATCH.
+   * Wiring only POST /api/posts would leave the toggle doing nothing for most
+   * posts. See the draft-finalize trigger in the approval gate below.
+   *
+   * `.optional()` with NO `.default(true)` — same reasoning as the create
+   * route: the default belongs to the composer, not the API.
+   */
+  creatorRequireApproval: z.boolean().optional(),
   // Per-account TikTok + YouTube compliance settings keyed by
   // connectedAccountId. Required for every TIKTOK / YOUTUBE accountId
   // in `postToAccountIds` (no app defaults — TikTok CSG + COPPA).
@@ -1320,7 +1334,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, creatorRequireApproval: nextCreatorRequireApproval } = parsed.data;
 
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   if (footageAction) {
@@ -1388,6 +1402,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     nextStatus !== undefined ||
     postNow !== undefined ||
     nextCampaignId !== undefined ||
+    // Same reasoning as postNow/campaignId above: this one decides whether the
+    // post publishes at all, so it must not slip past the editable-statuses
+    // guard on a PUBLISHED / CANCELLED row.
+    nextCreatorRequireApproval !== undefined ||
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
     instagramSettings !== undefined ||
@@ -1570,10 +1588,38 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     nextCampaignId !== null &&
     nextCampaignId !== post.campaignId &&
     (post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL");
+  // ─── BLANK-DRAFT FINALIZE — the third hold trigger ────────────────────────
+  //
+  // `PLANNER_OPTIMISTIC_DRAFTS` defaults ON (lib/feature-flags.ts), so the
+  // planner's "+ Add" pre-creates a SCHEDULED, videoless, TARGETLESS row and
+  // the composer finalizes it with a PATCH carrying `postToAccountIds`. That
+  // request matches NEITHER branch above — it is not a FAILED reschedule, not
+  // an explicit → SCHEDULED status change, and not a campaign move — so
+  // without this the approval gate never ran on the Auto Poster's PRIMARY
+  // compose path and the toggle would appear to do nothing for most posts.
+  //
+  // "First targets on a draft" is the precise shape: zero existing targets AND
+  // no publish job. Both are true only before a row has ever been finalized, so
+  // this can never re-fire on an ordinary retarget edit of a live post. The
+  // count runs only when targets are actually being written, so an unrelated
+  // PATCH (caption autosave, sortOrder) costs no extra query.
+  const isDraftFinalize =
+    postToAccountIds !== undefined &&
+    post.status === "SCHEDULED" &&
+    post.publishJobId == null &&
+    (await prisma.postTarget.count({ where: { scheduledPostId: id } })) === 0;
   let reHoldForApproval = false;
-  if (isRequeueToScheduled || isCampaignMoveWhileHoldable) {
+  if (isRequeueToScheduled || isCampaignMoveWhileHoldable || isDraftFinalize) {
     const finalCampaignId =
       nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+    // The per-post creator intent for THIS write: the value the composer just
+    // sent, else the one already on the row. Reading the row back matters for
+    // the re-queue paths — a self-held post that was rejected and re-queued
+    // must NOT silently un-hold just because the client omitted the field.
+    const creatorIntent = {
+      creatorRequireApproval:
+        nextCreatorRequireApproval ?? post.creatorRequireApproval,
+    };
     if (finalCampaignId) {
       const finalCampaign = await prisma.campaign.findUnique({
         where: { id: finalCampaignId },
@@ -1585,7 +1631,11 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           brand: { select: { orgType: true } },
         },
       });
-      reHoldForApproval = postNeedsApproval(finalCampaign);
+      reHoldForApproval = postNeedsApproval(finalCampaign, creatorIntent);
+    } else {
+      // No campaign at all (never had one, or an explicit detach). The brand
+      // branch cannot apply; the creator self-hold still can.
+      reHoldForApproval = postNeedsApproval(null, creatorIntent);
     }
   }
   // Bugbot (MEDIUM — "Campaign move leaves held posts stuck"): the SYMMETRIC
@@ -1636,6 +1686,14 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   if (isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule) {
     resolvedStatusUpdate = "PENDING_APPROVAL";
   }
+  // Blank-draft finalize that the gate held: the row is SCHEDULED today (the
+  // planner pre-created it that way), so nothing above would move it. Pin it to
+  // PENDING_APPROVAL here — the retarget path's `targetRows.status` reads the
+  // same resolvedStatus, so the new targets are born held too, and `canEnqueue`
+  // is already gated on `!reHoldForApproval` so no publish job is minted.
+  if (isDraftFinalize && reHoldForApproval && !isReschedule) {
+    resolvedStatusUpdate = "PENDING_APPROVAL";
+  }
   // Codex F5 (release gap): the held-post RELEASE deliberately does NOT flip the
   // parent status here. If it did, the #752 parent write would commit the row as
   // SCHEDULED while still carrying its stale pre-hold publishJobId (baseUpdateData
@@ -1668,6 +1726,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // ownership before writing (a crafted request must not bind one
     // user's post to another user's campaign).
     ...(nextCampaignId !== undefined ? { campaignId: nextCampaignId } : {}),
+    // Per-post creator self-hold. Persisted so a later re-queue re-derives the
+    // same hold decision from the row (see the gate block above). Only written
+    // when the client actually sent it — an omitted field leaves the column
+    // untouched rather than clearing a hold the composer set earlier.
+    ...(nextCreatorRequireApproval !== undefined
+      ? { creatorRequireApproval: nextCreatorRequireApproval }
+      : {}),
     // Manual status override from Stages planner — zod-restricted to
     // SCHEDULED / CANCELLED so users can't force PUBLISHED / PENDING_APPROVAL.
     // Reschedule path still sets status below; it takes precedence over a
@@ -2390,10 +2455,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // mirroring the create route; ON_SITE needs no send (it surfaces in the
   // on-site queue). notifyApprovalRequest never throws.
   //
-  // NOTE: there is NO creator self-release path. The user transition matrix
-  // blocks PENDING_APPROVAL → SCHEDULED, so a held post can ONLY be released by
-  // the brand via /api/posts/[id]/approve (handleApprovalDecision). A creator
-  // can drop a held post (→ CANCELLED) but can never publish past the gate.
+  // NOTE: the user transition matrix still blocks PENDING_APPROVAL → SCHEDULED
+  // on THIS route, and that has not changed — a creator can never publish past
+  // a BRAND's gate by PATCHing a status. Release happens on dedicated routes:
+  //   - brand gate  → POST /api/posts/[id]/approve (brand session, brandId match)
+  //   - creator gate→ POST /api/posts/[id]/self-approve (own post, and it 403s
+  //                   whenever a brand currently gates the post)
+  // A creator can also still drop a held post (→ CANCELLED).
   if (reHoldForApproval) {
     // ─── Parent-first LOCKED re-hold (Codex F5) ────────────────────────────────
     //

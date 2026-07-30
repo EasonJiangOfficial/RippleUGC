@@ -357,9 +357,11 @@ describe("toPublicStatus / availableActionsFor", () => {
   it("offers actions ONLY while genuinely pending", () => {
     // The "posts not awaiting a decision" rule, pinned. Every non-PENDING
     // status renders the video with an honest label and NO buttons — the link
-    // is now minted for every row with a video, and in production today not one
-    // row is PENDING_APPROVAL, so this empty list is what the overwhelming
-    // majority of links will show.
+    // is minted for every row with a video, so this empty list is still what
+    // the large majority of links show. (When this was written not one
+    // production row was PENDING_APPROVAL; the creator-side approval toggle
+    // added on 2026-07-30 changes that, which is exactly why the PENDING case
+    // below is now a load-bearing guard rather than dead code.)
     expect(availableActionsFor("PENDING")).toEqual([
       "APPROVE",
       "DENY",
@@ -371,6 +373,64 @@ describe("toPublicStatus / availableActionsFor", () => {
     expect(availableActionsFor("CHANGES_REQUESTED")).toEqual([]);
     expect(availableActionsFor("DENIED")).toEqual([]);
     expect(availableActionsFor("CLOSED")).toEqual([]);
+  });
+
+  /**
+   * The CREATOR-HELD row — the shape the owner's request produces, and the
+   * one the review page must render as actionable.
+   *
+   * A post held by the creator's own "Require approval" toggle on a campaign
+   * with NO brand looks like this: PENDING_APPROVAL, campaign approval off
+   * (the brand columns are irrelevant — there is no brand), no publish job.
+   * `toPublicStatus` must call it PENDING and `availableActionsFor` must offer
+   * the buttons, because on these rows the person holding the link IS the
+   * approver. This is deliberately asserted on a row that is NOT
+   * brand-configured, so it fails if anyone ever reintroduces a campaign-config
+   * precondition on the actionable path.
+   */
+  it("a CREATOR-held post on a campaign with no brand is PENDING and fully actionable", () => {
+    const status = toPublicStatus(
+      "PENDING_APPROVAL",
+      null,
+      approvalWasGenuine(
+        row({
+          status: "PENDING_APPROVAL",
+          reviewDecidedVia: null,
+          publishJobId: null,
+          campaign: {
+            name: "Personal Brand",
+            brandId: null,
+            approvalMode: "NONE",
+            requireApproval: false,
+          },
+        }),
+      ),
+      /* dispatchIsInFlight */ false,
+    );
+
+    expect(status).toBe("PENDING");
+    expect(availableActionsFor(status)).toEqual(["APPROVE", "DENY", "FEEDBACK"]);
+  });
+
+  it("the full public view of a creator-held row offers the buttons", () => {
+    const view = toPublicReviewView(
+      row({
+        status: "PENDING_APPROVAL",
+        reviewDecidedVia: null,
+        publishJobId: null,
+        scheduledAt: PAST_DUE,
+        campaign: {
+          name: "Personal Brand",
+          brandId: null,
+          approvalMode: "NONE",
+          requireApproval: false,
+        },
+      }),
+      NOW,
+    );
+
+    expect(view.status).toBe("PENDING");
+    expect(view.availableActions).toEqual(["APPROVE", "DENY", "FEEDBACK"]);
   });
 });
 

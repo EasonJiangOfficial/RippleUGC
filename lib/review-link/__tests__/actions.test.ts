@@ -429,6 +429,108 @@ describe("deny — the creator is notified in-app, not only by email", () => {
 
 /**
  * ────────────────────────────────────────────────────────────────────────────
+ * OWN-CAMPAIGN APPROVE (2026-07-30) — the R1 compensating control.
+ *
+ * The creator-side "Require approval" toggle puts posts on campaigns with NO
+ * brand into PENDING_APPROVAL for the first time, which makes their
+ * already-minted anonymous review links genuinely actionable: a holder can now
+ * schedule a publish to the CREATOR'S OWN connected social accounts.
+ *
+ * On those rows `brandId` is null, so the "loud brand notification" — the
+ * thing actions.ts names as what makes a malicious link decision survivable —
+ * never fires. Nobody was being told at all. The creator must be, and the alert
+ * has to point at an undo they can actually perform (the creator-scoped
+ * POST /api/posts/[id]/review-link/cancel, which shipped with this branch).
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
+  // `vi.clearAllMocks()` does NOT drain `mockResolvedValueOnce` queues, and the
+  // refusal cases above leave their second (never-consumed) read queued. Reset
+  // the read queue explicitly so each case below primes exactly what it needs
+  // — otherwise these tests read a previous test's fixture and pass or fail for
+  // the wrong reason.
+  beforeEach(() => {
+    mocks.prisma.scheduledPost.findUnique.mockReset();
+  });
+
+  it("notifies the creator when an anonymous link APPROVES a post with no brand", async () => {
+    primeReads("PENDING_APPROVAL", "SCHEDULED");
+
+    const result = await applyReviewLinkDecision(POST_ID, null, "APPROVED", null);
+
+    expect(result).toEqual({ ok: true, applied: true, status: "APPROVED" });
+
+    const creatorCall = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.userId === CREATOR_ID);
+    expect(creatorCall).toBeDefined();
+    expect(creatorCall.type).toBe("BRAND_APPROVED");
+    expect(creatorCall.title).toMatch(/approved/i);
+    // The 30-minute floor is the point of the alert — it must say so, and
+    // point at the post where the cancel lives.
+    expect(creatorCall.body).toMatch(/30 minutes/);
+    expect(creatorCall.body).toMatch(/cancel/i);
+    expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
+    expect(creatorCall.dedupeKey).toBe(`review-link-approved:${POST_ID}`);
+  });
+
+  it("does NOT double-notify: with a brand present the BRAND is alerted and the creator is not", async () => {
+    // The pre-existing behaviour, pinned. A brand campaign has a watcher
+    // already; adding a creator bell entry for an approval that will produce a
+    // POST_PUBLISHED anyway is the noise this branch deliberately avoids.
+    primeReads("PENDING_APPROVAL", "SCHEDULED");
+
+    await applyReviewLinkDecision(POST_ID, BRAND_ID, "APPROVED", null);
+
+    const recipients = mocks.createNotification.mock.calls.map((c) => c[0].userId);
+    expect(recipients).toContain(BRAND_ID);
+    expect(recipients).not.toContain(CREATOR_ID);
+  });
+
+  it("does NOT fire on an own-campaign DENY — that has its own creator notification", async () => {
+    primeReads("PENDING_APPROVAL", "REJECTED", null);
+
+    await applyReviewLinkDecision(POST_ID, null, "REJECTED", null);
+
+    const creatorCalls = mocks.createNotification.mock.calls
+      .map((c) => c[0])
+      .filter((a) => a.userId === CREATOR_ID);
+    // Exactly one, and it is the denial notification — not two bells for one
+    // decision.
+    expect(creatorCalls).toHaveLength(1);
+    expect(creatorCalls[0].dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+  });
+
+  it("does NOT fire on an idempotent REPLAY of an own-campaign approve", async () => {
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      status: "SCHEDULED",
+      rejectionReason: null,
+      reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
+      userId: CREATOR_ID,
+    });
+
+    const result = await applyReviewLinkDecision(POST_ID, null, "APPROVED", null);
+
+    expect(result).toEqual({ ok: true, applied: false, status: "APPROVED" });
+    expect(mocks.createNotification).not.toHaveBeenCalled();
+  });
+
+  it("does NOT fire when the shared decision core refuses — no alert for a publish that did not happen", async () => {
+    primeReads("PENDING_APPROVAL", "PENDING_APPROVAL");
+    mocks.handleApprovalDecision.mockResolvedValue({
+      success: false,
+      error: "Post is already decided",
+    });
+
+    const result = await applyReviewLinkDecision(POST_ID, null, "APPROVED", null);
+
+    expect(result.ok).toBe(false);
+    expect(mocks.createNotification).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
  * CROSS-REVIEW FINDING 1 (confidentiality) — the stamp must ALWAYS roll back.
  *
  * The provenance stamp is written BEFORE the decision (deliberately — see

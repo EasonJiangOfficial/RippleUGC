@@ -22,7 +22,7 @@ const { requireSessionMock, prismaMock, createManyMock } = vi.hoisted(() => ({
     scheduledPost: { findFirst: vi.fn(), update: vi.fn() },
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
-    postTarget: { findMany: vi.fn() },
+    postTarget: { findMany: vi.fn(), count: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -106,6 +106,12 @@ beforeEach(() => {
       return []; // INSTAGRAM (or anything else)
     },
   );
+  // This post ALREADY has a target (SAVED_TIKTOK_TARGET above) — that is the
+  // entire premise of a carry-over test. The count has to say so: the route
+  // reads it for the blank-draft-finalize approval trigger (which must NOT fire
+  // on an established post) and again for the enqueue guard. Leaving it
+  // unimplemented made the fake contradict its own fixture.
+  prismaMock.postTarget.count.mockResolvedValue(1);
 
   // Run the transaction body against a tx whose createMany we can inspect.
   // The retarget now re-reads the parent under a FOR UPDATE lock and CAS-checks

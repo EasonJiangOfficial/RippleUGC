@@ -147,6 +147,19 @@ export async function POST(req: NextRequest) {
       paymentPerVideo,
       viewBonuses: viewBonuses ?? undefined,
       inviteCode,
+      // Owner ruling 2026-07-29 ("Every brand, every campaign approves
+      // videos."): a brand campaign created here holds creators' posts for
+      // review out of the box, reviewable in the on-site Approvals queue.
+      // Brand-adjustable afterwards via PATCH /api/brand/campaign.
+      //
+      // APP-LEVEL default, NOT a schema default — mirrors
+      // lib/brand-campaign.ts's getOrCreateBrandCampaign and its viewFreezeDays
+      // / cyclePayoutMode precedent. `Campaign.requireApproval @default(false)`
+      // must stay false: it is the fail-closed floor a replica lands on when
+      // lib/campaign/brand-approval-carry.ts carries nothing, and existing
+      // campaigns must keep their current behaviour byte for byte.
+      requireApproval: true,
+      approvalMode: "ON_SITE",
     },
   });
 

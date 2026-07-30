@@ -64,11 +64,15 @@ export type PublicReviewStatus =
    * `ALREADY_PUBLISHED`'s honesty fix, for the pre-publish states.
    *
    * Added 2026-07-29. `toPublicStatus` used to map every SCHEDULED/PUBLISHING
-   * post to `APPROVED` unconditionally. In production every campaign has
-   * `approvalMode: "NONE"` and `requireApproval: false`
-   * (`lib/approval/gate.ts` — `postNeedsApproval`), so NO post ever enters
-   * `PENDING_APPROVAL`: every one of them goes straight to SCHEDULED with no
-   * decision made by anyone. Reporting that as "Approved" told the video's own
+   * post to `APPROVED` unconditionally. At the time every campaign in
+   * production had `approvalMode: "NONE"` and `requireApproval: false`
+   * (`lib/approval/gate.ts` — `postNeedsApproval`), so NO post ever entered
+   * `PENDING_APPROVAL`: every one of them went straight to SCHEDULED with no
+   * decision made by anyone. (That premise no longer holds as of 2026-07-30 —
+   * the gate gained a per-post CREATOR branch and new brand campaigns are
+   * created with approval on — but the honesty rule below is unchanged, and it
+   * is now load-bearing for MORE rows rather than fewer.) Reporting it as
+   * "Approved" told the video's own
    * creator, on his own upload, that a review had happened when it had not —
    * the exact lie `ALREADY_PUBLISHED` was introduced to stop, just left
    * standing one status earlier in the pipeline.
