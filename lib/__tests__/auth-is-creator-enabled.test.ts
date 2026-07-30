@@ -182,7 +182,15 @@ describe("jwt callback — periodic re-check (5-min refresh)", () => {
       },
     });
     expect(token.isCreatorEnabled).toBe(true);
-    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    // Assert on the ROLE-refresh query specifically, not on "no query at all":
+    // the jwt callback also runs an unconditional session-revocation read
+    // (#121, select: { sessionsValidFrom: true }) on every validation, which is
+    // deliberately NOT on this 5-minute cadence. This still fails if the role
+    // re-check fires, which is what the test is actually about.
+    const roleRefreshCalls = mocks.prisma.user.findUnique.mock.calls.filter(
+      (c) => (c[0] as { select?: Record<string, unknown> })?.select?.role,
+    );
+    expect(roleRefreshCalls).toHaveLength(0);
   });
 });
 
