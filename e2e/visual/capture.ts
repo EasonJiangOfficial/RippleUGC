@@ -530,6 +530,36 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
+  // Both load via a client-side stubbed fetch on mount.
+  {
+    slug: "onboarding-plan-step-card",
+    path: "/review/harness/onboarding-plan-step-card",
+    settleMs: 400,
+  },
+  {
+    slug: "onboarding-plan-step-locked-nav",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+  },
+  {
+    // The locked reason ("Locked — Open your planner to unlock") only paints
+    // on screen via the toast Sidebar fires on click of a locked item — the
+    // title-attribute tooltip and sr-only span are both invisible in a
+    // screenshot. Driven through a real click on the real "Analytics" link.
+    slug: "onboarding-plan-step-locked-nav-reason",
+    path: "/review/harness/onboarding-plan-step-locked-nav",
+    settleMs: 400,
+    action: async (page) => {
+      // `force: true` — the link is `aria-disabled` (not a real DOM
+      // disabled state; it stays a clickable <a> with an onClick that
+      // preventDefault()s and fires the toast), which Playwright's
+      // actionability check otherwise refuses to click.
+      await page.getByRole("link", { name: /Analytics/i }).click({ force: true });
+      await page.waitForTimeout(300);
+    },
+  },
 ];
 
 /**

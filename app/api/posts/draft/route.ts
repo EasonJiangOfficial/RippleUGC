@@ -73,8 +73,9 @@ function defaultScheduledAt(now: Date = new Date()): Date {
 
 export async function POST(req: NextRequest) {
   try {
-    // Disabled per hotfix — was creating orphan-draft rows users couldn't
-    // delete cleanly. Flip PLANNER_OPTIMISTIC_DRAFTS=true to re-enable.
+    // Re-enabled (see lib/feature-flags.ts) — default ON. Set
+    // PLANNER_OPTIMISTIC_DRAFTS=false in the env to disable this endpoint
+    // (returns 410) if the orphan-draft-row hotfix issue resurfaces.
     if (!PLANNER_OPTIMISTIC_DRAFTS) {
       return NextResponse.json(
         { error: "Endpoint disabled" },

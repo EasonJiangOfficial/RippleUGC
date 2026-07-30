@@ -61,16 +61,23 @@ describe("loadCreatorOnboardingSignals", () => {
       where: { userId: USER_ID, driveTokenExpiry: { not: null } },
     });
     expect(mocks.prisma.connectedAccount.count).toHaveBeenCalledWith({
-      where: { userId: USER_ID },
+      where: { userId: USER_ID, disconnectedAt: null },
     });
     expect(mocks.prisma.scheduledPost.count).toHaveBeenCalledTimes(2);
   });
 
-  it("queries planned posts with active status filter", async () => {
+  it("queries planned posts with active status filter, including PARTIALLY_PUBLISHED", async () => {
     await loadCreatorOnboardingSignals(USER_ID);
     const plannedCall = mocks.prisma.scheduledPost.count.mock.calls[0]?.[0];
     expect(plannedCall?.where?.status?.in).toEqual(
-      expect.arrayContaining(["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING", "PUBLISHED", "FAILED"]),
+      expect.arrayContaining([
+        "SCHEDULED",
+        "PENDING_APPROVAL",
+        "PUBLISHING",
+        "PUBLISHED",
+        "PARTIALLY_PUBLISHED",
+        "FAILED",
+      ]),
     );
   });
 

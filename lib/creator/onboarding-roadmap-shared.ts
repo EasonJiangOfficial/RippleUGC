@@ -89,8 +89,12 @@ export function buildCreatorOnboardingRoadmap(
     },
     {
       id: "plan",
-      title: "Plan your first week",
-      description: "Add captions and schedule videos in the planner.",
+      // This step completes the moment a planner row exists for you — not
+      // once you've actually added captions or scheduled anything (that's
+      // ensure-daily-rows.ts auto-filling empty shells the first time you
+      // open the planner). Copy describes THAT, not a promise about content.
+      title: "Open your planner",
+      description: "Visit the planner — Ripple lines up your first few days automatically.",
       href: "/posts/create",
       completed: signals.plannedPostCount > 0,
       skipped: false,
@@ -141,6 +145,13 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId> = {
   "/inspiration": "plan",
   "/dashboard/portfolio": "plan",
   "/referrals": "plan",
+  // AI Video Feedback is fully disabled (UI cleanup batch 2 — see
+  // app/video-feedback/page.tsx, which unconditionally redirects to
+  // /posts/create before any lock check runs). This entry currently governs
+  // nothing live: no guard reads it and no nav item links here. Kept
+  // (not deleted) so the plan-gate wiring doesn't need to be reinvented when
+  // the feature — and its guard, currently commented out in page.tsx — comes
+  // back.
   "/video-feedback": "plan",
   // Owner directive 2026-07-22: the sidebar's "Analytics" item (href
   // /dashboard) greys out + locks in lockstep with the SAME "plan" step
