@@ -10,6 +10,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 import {
   buildPopularCreatorTrendVideoIdQuery,
+  popularCreatorExistsSql,
   isFromPopularCreator,
   loadPopularCreatorKeys,
   normalisePopularHandle,
@@ -167,5 +168,59 @@ describe("selectPopularCreatorTrendVideoIds", () => {
     expect(
       await selectPopularCreatorTrendVideoIds({ since: new Date(), limit: 300 }),
     ).toEqual([]);
+  });
+});
+
+// ─── The shared predicate fragment (extracted 2026-07-29) ───────────────────
+// `popularCreatorExistsSql` is now the SINGLE definition of "this video's
+// creator is popular", used by both the Trending Now feed's id-prefilter and
+// the Ask agent's pgvector retrieval. These tests pin the fragment itself so a
+// drift in either consumer is caught here.
+describe("popularCreatorExistsSql", () => {
+  it("emits an EXISTS semi-join over currently-popular creators", () => {
+    const sql = popularCreatorExistsSql("tv").sql;
+    expect(sql).toContain("EXISTS");
+    expect(sql).toContain(`"PublicCreator"`);
+    expect(sql).toContain(`pc."isPopular" = true`);
+    expect(sql).not.toContain("JOIN");
+  });
+
+  it("folds case and whitespace on BOTH sides and scopes by platform", () => {
+    const sql = popularCreatorExistsSql("tv").sql;
+    expect(sql).toContain(`lower(btrim(pc."username"))`);
+    expect(sql).toContain(`lower(btrim(tv."creatorHandle"))`);
+    expect(sql).toContain(`pc."platform" = tv."platform"`);
+  });
+
+  it("adapts to the caller's row alias", () => {
+    const sql = popularCreatorExistsSql(`"TrendVideo"`).sql;
+    expect(sql).toContain(`pc."platform" = "TrendVideo"."platform"`);
+    expect(sql).toContain(`lower(btrim("TrendVideo"."creatorHandle"))`);
+  });
+
+  it("adds a bound campaign-attachment predicate only when campaigns are given", () => {
+    const without = popularCreatorExistsSql("tv");
+    expect(without.sql).not.toContain("popularCampaignId");
+    expect(without.values).toEqual([]);
+
+    // An EMPTY set must behave like "no filter", never like "match nothing".
+    const empty = popularCreatorExistsSql("tv", { campaignIds: [] });
+    expect(empty.sql).not.toContain("popularCampaignId");
+
+    const withCampaigns = popularCreatorExistsSql("tv", {
+      campaignIds: ["c1", "c2"],
+    });
+    expect(withCampaigns.sql).toContain(`pc."popularCampaignId" IN (`);
+    expect(withCampaigns.sql).not.toContain("c1");
+    expect(withCampaigns.values).toEqual(["c1", "c2"]);
+  });
+
+  it("is the predicate the feed's id-prefilter actually uses (no second copy)", () => {
+    const fragment = popularCreatorExistsSql("tv").sql.replace(/\s+/g, " ").trim();
+    const feed = buildPopularCreatorTrendVideoIdQuery({
+      since: new Date("2026-07-01"),
+      limit: 10,
+    }).sql.replace(/\s+/g, " ");
+    expect(feed).toContain(fragment);
   });
 });

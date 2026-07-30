@@ -103,6 +103,49 @@ export function isFromPopularCreator(
   return keys.has(popularCreatorKey(platform, handle));
 }
 
+/**
+ * The popular-creator EXISTS predicate, as a reusable SQL fragment.
+ *
+ * Extracted 2026-07-29 so the Ask/research agent's pgvector retrieval
+ * (lib/inspiration/search.ts#searchTrendVideos, via `popularCreatorsOnly`)
+ * enforces the gate with the EXACT same predicate as the Trending Now feed
+ * instead of growing a second, drifting copy. The owner's ruling covers both
+ * surfaces: *"The other creators on the platform that are linked and that are
+ * not popular, their info should not really be used for inspiration."*
+ *
+ * `videoAlias` is the SQL alias (or quoted table name) of the TrendVideo row
+ * being tested — `tv` for the aliased feed query, `"TrendVideo"` for the
+ * un-aliased vector query. It is interpolated with `Prisma.raw` because an
+ * identifier cannot be a bound parameter; every CALLER passes a literal
+ * defined in this repo, never user input.
+ *
+ * `campaignIds`, when non-empty, additionally requires the matching popular
+ * creator to be ATTACHED to one of those campaigns
+ * (`PublicCreator.popularCampaignId`) — the campaign-grounding half of the same
+ * ruling: *"It should know which campaign the creator is attached to."* It is a
+ * SET because the attachment is recorded against the MASTER campaign while the
+ * asking creator owns a replica of the same name; see
+ * ./ask-intent.ts#AskCampaignScope for the production evidence.
+ */
+export function popularCreatorExistsSql(
+  videoAlias: string,
+  opts: { campaignIds?: readonly string[] } = {},
+): Prisma.Sql {
+  const v = Prisma.raw(videoAlias);
+  return Prisma.sql`EXISTS (
+        SELECT 1
+        FROM "PublicCreator" pc
+        WHERE pc."isPopular" = true
+          AND pc."platform" = ${v}."platform"
+          AND lower(btrim(pc."username")) = lower(btrim(${v}."creatorHandle"))
+          ${
+            opts.campaignIds && opts.campaignIds.length > 0
+              ? Prisma.sql`AND pc."popularCampaignId" IN (${Prisma.join(opts.campaignIds)})`
+              : Prisma.empty
+          }
+      )`;
+}
+
 export interface PopularTrendVideoIdQuery {
   /** Only videos POSTED at or after this instant. */
   since: Date;
@@ -134,13 +177,7 @@ export function buildPopularCreatorTrendVideoIdQuery(
     WHERE tv."postedAt" >= ${opts.since}
       AND tv."thumbnailDeadAt" IS NULL
       ${opts.nicheId ? Prisma.sql`AND tv."nicheId" = ${opts.nicheId}` : Prisma.empty}
-      AND EXISTS (
-        SELECT 1
-        FROM "PublicCreator" pc
-        WHERE pc."isPopular" = true
-          AND pc."platform" = tv."platform"
-          AND lower(btrim(pc."username")) = lower(btrim(tv."creatorHandle"))
-      )
+      AND ${popularCreatorExistsSql("tv")}
     ORDER BY tv."postedAt" DESC
     LIMIT ${opts.limit}
   `;

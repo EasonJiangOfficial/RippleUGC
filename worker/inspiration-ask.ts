@@ -494,13 +494,27 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     );
 
     const systemPrompt = buildAskSystemPrompt(modelTier);
-    // corpusEmpty (route: zero corpus hits AND no pasted link) threads the
-    // empty-corpus note into the prompt — see ASK_EMPTY_CORPUS_NOTE's doc.
+    // Two independent notes can occupy the prompt's contextNote slot:
+    //  - `context.scopeNote` (2026-07-29) — which entity type this retrieval
+    //    was narrowed to, and which campaign/niche it was scoped by, so the
+    //    answer states its scope instead of silently answering about
+    //    everything. See lib/inspiration/ask-intent.ts#describeAskScope.
+    //  - ASK_EMPTY_CORPUS_NOTE — zero corpus hits AND no pasted link.
+    // Both can apply at once (an intent-narrowed retrieval that found nothing),
+    // so they are joined rather than one shadowing the other. `scopeNote` is
+    // optional on the payload: a job enqueued before this shipped has none.
+    const contextNote =
+      [
+        context.scopeNote ?? undefined,
+        corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
+      ]
+        .filter(Boolean)
+        .join("\n\n") || undefined;
     const userPrompt = buildAskUserPrompt(
       question,
       context.videoBlocks,
       userVideoBlocks,
-      corpusEmpty ? ASK_EMPTY_CORPUS_NOTE : undefined,
+      contextNote,
     );
 
     let answer = await runAskLlm(
