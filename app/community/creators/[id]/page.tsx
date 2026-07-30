@@ -34,7 +34,10 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
-import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import {
+  BrandTopVideos,
+  EMPTY_TOP_VIDEOS,
+} from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
@@ -466,7 +469,7 @@ export default function CommunityCreatorDetailPage({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BrandTopVideos
           key={`tv-${creatorId}`}
-          initialVideos={[]}
+          initialVideos={EMPTY_TOP_VIDEOS}
           fetchTopVideos={fetchTopVideos}
           scopeLabel={`from ${creator.name ?? creator.username ?? "this member"}`}
           thumbnailHealUrl={thumbnailHealUrl}

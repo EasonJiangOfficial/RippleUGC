@@ -19,10 +19,12 @@
  *     same change for the same reason; this is the single-video-metadata
  *     analog of that fix, so no TikTok code path anywhere still depends on
  *     yt-dlp or `SCRAPE_PROXY_URL`/`SCRAPE_PROXY_URLS`.
- *   - **YouTube**: UNCHANGED — oEmbed FIRST, then yt-dlp for the full
- *     picture (counts + postedAt). The owner's ruling was TikTok-specific;
- *     YouTube has no RapidAPI alternative in this codebase, so it keeps
- *     `fetchViaYtDlp` (and therefore `getYtDlpProxyArg`) exactly as before.
+ *   - **YouTube**: oEmbed FIRST, then yt-dlp for the full picture (counts +
+ *     postedAt) — same `canSpawnYtDlp()` gate as Instagram's last resort:
+ *     never spawn it on Vercel (`spawn yt-dlp ENOENT`). The owner's ruling
+ *     was TikTok-specific and YouTube has no RapidAPI alternative in this
+ *     codebase, so it keeps `fetchViaYtDlp` (and therefore
+ *     `getYtDlpProxyArg`) as its fallback — just gated the same way IG's is.
  *
  * Used by the example-video worker — NOT a full-profile scrape. Runs on the
  * Railway worker to avoid Vercel IP blocks.
@@ -331,8 +333,9 @@ function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
  *   first (see `fetchTikTokSingleVideo` below); falls back to oEmbed ONLY
  *   (never yt-dlp) for short links it can't resolve by numeric id, or when
  *   RapidAPI is unavailable/exhausted.
- * - **YouTube**: UNCHANGED — oEmbed for fast caption + thumbnail, plus
- *   yt-dlp for counts / postedAt.
+ * - **YouTube**: oEmbed for fast caption + thumbnail, plus yt-dlp for counts
+ *   / postedAt — yt-dlp is gated by the same `canSpawnYtDlp()` check as the
+ *   Instagram path's last resort, so it is skipped (not spawned) on Vercel.
  *
  * Throws when the URL is unparseable or all fetch strategies fail — the
  * caller (worker) records the error on the row's `fetchError`.
@@ -369,21 +372,38 @@ export async function fetchSingleVideo(
     return fetchTikTokSingleVideo(parsed, options);
   }
 
-  // ── YouTube: existing oEmbed + yt-dlp path, unchanged ──
+  // ── YouTube: oEmbed first, then yt-dlp for the full picture ──
+  // yt-dlp is gated by canSpawnYtDlp() the same way the Instagram path is:
+  // Vercel serverless never ships the binary (`spawn yt-dlp ENOENT`). This
+  // branch used to call fetchViaYtDlp unconditionally — #1156 fixed the
+  // Instagram path's Vercel ENOENT but left this one untouched, so a
+  // paste-link attach for a YouTube URL on Vercel hit the identical failure
+  // mode oEmbed-only IG used to.
+  const ytdlpAllowed = canSpawnYtDlp();
   const oembed = await fetchViaOEmbed(parsed);
 
   let ytdlp: YtDlpResult | null = null;
   let ytdlpError: string | null = null;
-  try {
-    ytdlp = await fetchViaYtDlp(parsed.normalizedUrl);
-  } catch (err) {
-    ytdlpError = err instanceof Error ? err.message : String(err);
+  if (ytdlpAllowed) {
+    try {
+      ytdlp = await fetchViaYtDlp(parsed.normalizedUrl);
+    } catch (err) {
+      ytdlpError = err instanceof Error ? err.message : String(err);
+    }
   }
 
-  // If both strategies produced nothing usable, fail loudly.
+  // If both strategies produced nothing usable, fail loudly — with a message
+  // that tells "yt-dlp isn't available on this runtime" (Vercel) apart from
+  // "yt-dlp ran and failed" (Railway/local), so a Vercel caller isn't told to
+  // retry a link that can never work from there.
   if (!ytdlp && !oembed) {
+    if (!ytdlpAllowed) {
+      throw new Error(
+        "Could not fetch YouTube video metadata (oEmbed returned nothing, and yt-dlp isn't available on this runtime). Try again in a moment, or paste a different YouTube link.",
+      );
+    }
     throw new Error(
-      `Could not fetch video metadata${ytdlpError ? `: ${ytdlpError}` : ""}`,
+      `Could not fetch YouTube video metadata${ytdlpError ? `: ${ytdlpError}` : ""}`,
     );
   }
 
@@ -556,20 +576,33 @@ async function fetchInstagramSingleVideo(
             : "no yt-dlp on this runtime; failing closed"),
       );
     } catch (err) {
-      // Budget exhaustion is a typed soft failure — surface it honestly
-      // instead of falling through to a doomed yt-dlp spawn on Vercel and
-      // reporting "rapidapi returned no data".
+      // Budget exhaustion is a typed soft failure. On Vercel (no yt-dlp
+      // binary), falling through to the block below would just trade it for
+      // a doomed ENOENT spawn — fail fast there, but rethrow the ORIGINAL
+      // typed error UN-WRAPPED (repo convention: lib/scrape/instagram-
+      // inspiration.ts's resolveInstagramUserId catch, lib/scrape/looter2.ts's
+      // classifyLooter2PostFetch catch) rather than flattening it into a
+      // plain Error, so a caller checking `instanceof
+      // Looter2BudgetExhaustedError` can still tell budget exhaustion apart
+      // from a real failure.
+      //
+      // On the Railway worker / local, yt-dlp IS a real fallback — this used
+      // to throw unconditionally here regardless of runtime, killing that
+      // working fallback the moment the RapidAPI daily budget was hit.
       if (err instanceof Looter2BudgetExhaustedError) {
-        throw new Error(
-          "Could not fetch Instagram video metadata (scrape budget exhausted — try again later)",
+        if (!ytdlpAllowed) throw err;
+        console.warn(
+          `[fetch-single-video] instagram via rapidapi: budget exhausted — ` +
+            "falling back to oembed/yt-dlp",
+        );
+      } else {
+        // fetchInstagramPostViaRapidApi already swallows axios errors and
+        // returns null; this catches any unexpected throw.
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[fetch-single-video] instagram via rapidapi: unexpected error (${msg}) — falling back`,
         );
       }
-      // fetchInstagramPostViaRapidApi already swallows axios errors and returns
-      // null; this catches any unexpected throw.
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(
-        `[fetch-single-video] instagram via rapidapi: unexpected error (${msg}) — falling back`,
-      );
     }
   } else {
     console.warn(

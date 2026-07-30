@@ -91,7 +91,12 @@ const patchSchema = z.object({
   // route MUST persist it — without this field zod strips it and the
   // post stays under "uncategorized". Pass null to detach.
   campaignId: z.string().min(1).nullable().optional(),
-  videoId: z.string().optional(),
+  // Pass null to detach the currently-attached video (e.g. "Remove uploaded
+  // video" on a blank draft, after #1160's early-attach mints the video +
+  // review link server-side the moment the upload finishes — a bare local
+  // setState no longer clears the server-side attachment or the live public
+  // review URL). Mirrors the campaignId "pass null to detach" convention.
+  videoId: z.string().nullable().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
   // Opt into the 10-second minimum schedule buffer for "post now"
   // saves coming through the slideout. Mirrors POST /api/posts so the
@@ -1653,7 +1658,11 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     ...(description !== undefined ? { description } : {}),
     ...(hashtags !== undefined ? { hashtags: hashtags ?? null } : {}),
     ...(script !== undefined ? { script: script ?? null } : {}),
-    ...(videoId ? { videoId } : {}),
+    // `!== undefined` (not truthy) so an explicit `videoId: null` persists
+    // the detach — the truthy check used to silently drop it and leave the
+    // prior videoId (and its live review link) attached. Matches the
+    // description/hashtags/script/nextCampaignId pattern above.
+    ...(videoId !== undefined ? { videoId } : {}),
     // Campaign reassignment — typically used by the blank-draft save
     // when the user picks a campaign in the slideout. Validate
     // ownership before writing (a crafted request must not bind one

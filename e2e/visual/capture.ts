@@ -447,6 +447,61 @@ const SURFACES: Surface[] = [
     path: "/review/harness/sidebar-resources-nav?org=community&hidden=1",
     settleMs: 500,
   },
+
+  // ── Grok PR #1156-#1160 review fixes ─────────────────────────────────────
+  // Defect 1: BrandTopVideos silently blanked its grid on an unrelated
+  // parent re-render (fresh `[]` literal misread as a new payload by the
+  // identity-keyed seed-reconcile effect). Loaded state, then the SAME
+  // "unrelated re-render" shape driven for real via the harness's button —
+  // the grid must still show its videos afterward.
+  {
+    slug: "top-videos-defect1-loaded",
+    path: "/review/harness/top-videos-defect1",
+    settleMs: 400,
+  },
+  {
+    slug: "top-videos-defect1-after-rerender",
+    path: "/review/harness/top-videos-defect1",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("simulate-rerender").click();
+      await page.waitForTimeout(200);
+    },
+  },
+  // Defect 2: "Remove uploaded video" only cleared local state, leaving the
+  // video attached server-side and its public review link live. Attached
+  // state (card + review link), then the REAL X button driven — both the
+  // video card and the review-link section must be gone afterward.
+  {
+    // The slideout's content lives in its own internal `overflow-y-auto` div
+    // inside a `position: fixed` panel (same shape as the
+    // add-to-planner-slideout "-scrolled" variants above), so the outer
+    // document never grows and a plain `fullPage` screenshot only shows
+    // scroll-top 0 — never far enough down to see the video/review-link
+    // section this harness exists to verify.
+    slug: "planner-remove-video-attached",
+    path: "/review/harness/planner-remove-video",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: "Remove uploaded video" })
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-remove-video-removed",
+    path: "/review/harness/planner-remove-video",
+    settleMs: 500,
+    action: async (page) => {
+      const removeButton = page.getByRole("button", {
+        name: "Remove uploaded video",
+      });
+      await removeButton.scrollIntoViewIfNeeded();
+      await removeButton.click();
+      await page.waitForTimeout(400);
+    },
+  },
 ];
 
 /**
