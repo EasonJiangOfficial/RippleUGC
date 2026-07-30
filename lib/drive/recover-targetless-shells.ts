@@ -63,6 +63,17 @@
  *         previously both failures were swallowed while the result still
  *         counted the row as "cleared").
  *
+ *      f. F16 (2026-07-30 cross-review): every check in (c)/(d) is RE-RUN
+ *         inside a `SELECT ... FOR UPDATE` claim transaction immediately
+ *         before the Video delete, and the storage delete moved to AFTER that
+ *         commit. The checks above were evaluated against the sweep's opening
+ *         `findMany` snapshot, many awaits earlier — a user who recovered the
+ *         shell in that window (attached a campaign, rebuilt its targets) had
+ *         their post cascade-deleted from stale data. See
+ *         `claimAbandonedVideoForDelete`.
+ *      g. F17: a Video a PEER replica's sweep already deleted is BENIGN
+ *         (`deleteMany` → `count: 0`), never a `cleanup-failed` alert.
+ *
  * ALERTING: every non-recoverable branch now files a `recordAlert` under
  * `ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY` — this sweep used to run
  * completely silently outside a few `console.warn` lines nobody watches.
@@ -90,6 +101,27 @@ const SWEEP_BATCH = 50;
 
 /** Guarded target-insert transaction's Prisma options (F13 — no more silent 2s default maxWait under pool pressure). */
 const TARGET_INSERT_TX_OPTIONS = { maxWait: 5_000, timeout: 10_000 };
+
+/** Delete-claim transaction's Prisma options (same F13 reasoning as the insert path). */
+const DELETE_CLAIM_TX_OPTIONS = { maxWait: 5_000, timeout: 10_000 };
+
+/**
+ * Fields the delete-time revalidation RE-READS inside the claim transaction
+ * (F16). Deliberately a superset of everything the delete decision reads, so
+ * the decision is never made from the sweep's opening snapshot — see
+ * `claimAbandonedVideoForDelete`.
+ */
+const REVALIDATE_SELECT = {
+  id: true,
+  videoId: true,
+  campaignId: true,
+  publishJobId: true,
+  ultraScriptDroppedAt: true,
+  script: true,
+  referenceVideoId: true,
+  creativePhase: true,
+  _count: { select: { targets: true } },
+} satisfies Prisma.ScheduledPostSelect;
 
 export interface RecoverTargetlessResult {
   /** Target-less rows examined this tick (after the grace cutoff, before the cap). */
@@ -126,12 +158,21 @@ export interface RecoverTargetlessResult {
    * check storage/DB state directly.
    */
   cleanupFailed: number;
+  /**
+   * F16: the row looked deletable in this sweep's opening snapshot, but the
+   * revalidation inside the delete-claim transaction found it no longer is —
+   * targets were rebuilt, a campaign/script/reference marker was attached, it
+   * was dispatched, its videoId moved, its Video gained a sibling post, or the
+   * whole row is already gone. NOTHING was deleted; nothing needs to be.
+   */
+  skippedStale: number;
   restoredIds: string[];
   publishHeldForReviewIds: string[];
   skippedIdentityUnknownIds: string[];
   skippedProtectedIds: string[];
   clearedIds: string[];
   cleanupFailedIds: string[];
+  skippedStaleIds: string[];
 }
 
 /**
@@ -188,12 +229,14 @@ export async function recoverDriveTargetlessShells(
     skippedProtected: 0,
     clearedForRetry: 0,
     cleanupFailed: 0,
+    skippedStale: 0,
     restoredIds: [],
     publishHeldForReviewIds: [],
     skippedIdentityUnknownIds: [],
     skippedProtectedIds: [],
     clearedIds: [],
     cleanupFailedIds: [],
+    skippedStaleIds: [],
   };
 
   for (const post of orphans) {
@@ -385,19 +428,26 @@ export async function recoverDriveTargetlessShells(
     result.skippedIdentityUnknown > 0 ||
     result.skippedProtected > 0 ||
     result.clearedForRetry > 0 ||
-    result.cleanupFailed > 0
+    result.cleanupFailed > 0 ||
+    result.skippedStale > 0
   ) {
     console.log(
       `[drive-targetless-recovery] scanned=${result.scanned} restored=${result.targetsRestored} ` +
         `publishHeld=${result.publishHeldForReview} identityUnknown=${result.skippedIdentityUnknown} ` +
-        `protected=${result.skippedProtected} cleared=${result.clearedForRetry} cleanupFailed=${result.cleanupFailed}`,
+        `protected=${result.skippedProtected} cleared=${result.clearedForRetry} cleanupFailed=${result.cleanupFailed} ` +
+        `stale=${result.skippedStale}`,
     );
   }
 
   return result;
 }
 
-type UnrecoverableOutcome = "protected" | "deleted" | "cleanup-failed";
+type UnrecoverableOutcome =
+  | "protected"
+  | "deleted"
+  | "cleanup-failed"
+  /** F16: revalidation inside the claim transaction says this row must NOT be deleted (or already isn't there). */
+  | "stale";
 
 function recordUnrecoverableOutcome(
   result: RecoverTargetlessResult,
@@ -407,6 +457,9 @@ function recordUnrecoverableOutcome(
   if (outcome === "protected") {
     result.skippedProtected += 1;
     result.skippedProtectedIds.push(postId);
+  } else if (outcome === "stale") {
+    result.skippedStale += 1;
+    result.skippedStaleIds.push(postId);
   } else if (outcome === "cleanup-failed") {
     result.cleanupFailed += 1;
     result.cleanupFailedIds.push(postId);
@@ -414,6 +467,111 @@ function recordUnrecoverableOutcome(
     result.clearedForRetry += 1;
     result.clearedIds.push(postId);
   }
+}
+
+/**
+ * Result of trying to CLAIM a genuinely-abandoned Video for deletion (F16).
+ *
+ *   claimed         → this call deleted the Video row (cascade dropped the
+ *                     post); the caller now owns freeing its storage object.
+ *   already-deleted → the Video row was gone before we got there (a peer
+ *                     replica's sweep won). BENIGN — not a failure.
+ *   stale           → revalidation says the row must NOT be deleted; nothing
+ *                     was touched.
+ */
+type DeleteClaim =
+  | { kind: "claimed" }
+  | { kind: "already-deleted" }
+  | { kind: "stale"; why: string };
+
+/**
+ * F16 (2026-07-30 cross-review, codex GPT-5.6): REVALIDATE UNDER A ROW LOCK
+ * BEFORE DELETING ANYTHING.
+ *
+ * THE RACE THIS CLOSES. The sweep opens with one `findMany` snapshot, then
+ * spends many awaits per row (a folder lookup, an account lookup, seed
+ * building, `recordAlert`, and every preceding row's work) before deciding to
+ * delete. In that window a user can PATCH the shell — attach a campaign, drop
+ * a script, rebuild its targets — and COMMIT. The old code then acted on the
+ * stale snapshot: `hasActiveProductionMarker(post)` read snapshot fields that
+ * no longer described the row, `targets: { none: {} }` was never rechecked at
+ * all, and `video.delete` CASCADED (`ScheduledPost.video onDelete: Cascade`,
+ * prisma/schema.prisma:1355) through the just-recovered ScheduledPost and, via
+ * `PostTarget.scheduledPost onDelete: Cascade` (:1459), its targets. A user's
+ * recovered post was destroyed, and its S3 object with it.
+ *
+ * WHY THIS IS ACTUALLY ATOMIC. `SELECT ... FOR UPDATE` on the parent
+ * ScheduledPost is the serialization point, not just a re-read:
+ *   - A concurrent `UPDATE "ScheduledPost"` (the campaign/script attach) needs
+ *     the same row's write lock, so it either committed BEFORE us — and the
+ *     re-read below sees it — or it blocks until we commit.
+ *   - A concurrent `INSERT INTO "PostTarget"` must take FOR KEY SHARE on this
+ *     parent row to validate its FK, and FOR UPDATE conflicts with FOR KEY
+ *     SHARE — so a target rebuild cannot slip in between the target count
+ *     below and the delete either. A plain re-read (read-committed) would miss
+ *     exactly that interleaving.
+ * This mirrors the FOR UPDATE parent-lock primitive `lib/posts/retry-publish.ts`
+ * already uses for its FAILED→PUBLISHING claim, so the two establish the same
+ * parent→child lock order and cannot deadlock against each other.
+ *
+ * ORDERING CHANGE (deliberate). The storage delete now happens AFTER this
+ * transaction commits, not before it. The old order ("free S3 first so the
+ * Video row always outlives an orphaned object") could not be preserved: it
+ * destroys the user's file BEFORE anything has confirmed the file is
+ * deletable, which is the irreversible half of this very bug. The cost of
+ * flipping it is a possible ORPHANED S3 object if the post-commit delete fails
+ * — recoverable, and reported with its `storagePath` in the cleanup-failed
+ * alert. Destroying a live user's video is not recoverable. Cost of storage
+ * beats loss of content.
+ *
+ * `deleteMany` (not `delete`) so a Video a peer replica already removed comes
+ * back as `count: 0` instead of a Prisma P2025 throw — see F17 in
+ * worker/index.ts for the other half of that finding (the two destructive
+ * sweep call sites now share ONE cron lock, so this should be rare; it must
+ * still never be reported as a failure when it happens).
+ */
+async function claimAbandonedVideoForDelete(
+  post: OrphanPost,
+  videoId: string,
+): Promise<DeleteClaim> {
+  return prisma.$transaction(async (tx): Promise<DeleteClaim> => {
+    // (1) Serialization point — see the block comment above.
+    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${post.id} FOR UPDATE`;
+
+    // (2) Re-read the row as it is NOW, never as the sweep first saw it.
+    const fresh = await tx.scheduledPost.findUnique({
+      where: { id: post.id },
+      select: REVALIDATE_SELECT,
+    });
+    if (!fresh) return { kind: "stale", why: "post-already-gone" };
+    if (fresh.videoId !== videoId) {
+      return { kind: "stale", why: "video-reattached" };
+    }
+    if (fresh._count.targets > 0) {
+      // The exact race in the finding: targets were rebuilt (by a user PATCH,
+      // a peer sweep, or the slot-fill path) after our snapshot.
+      return { kind: "stale", why: "targets-recovered" };
+    }
+    if (hasActiveProductionMarker(fresh)) {
+      return { kind: "stale", why: "production-marker-appeared" };
+    }
+    if (fresh.publishJobId !== null) {
+      // Dispatched since the snapshot — F10's "identity unknown" case, which
+      // the caller's own pre-check can only have evaluated against stale data.
+      return { kind: "stale", why: "dispatched-since-snapshot" };
+    }
+    // F2b, re-checked inside the lock: `videoId` is NOT unique, and cascading
+    // this delete would kill any sibling post pointing at the same Video.
+    const siblingCount = await tx.scheduledPost.count({
+      where: { videoId, id: { not: post.id } },
+    });
+    if (siblingCount > 0) return { kind: "stale", why: "shared-video" };
+
+    const deleted = await tx.video.deleteMany({ where: { id: videoId } });
+    return deleted.count === 0
+      ? { kind: "already-deleted" }
+      : { kind: "claimed" };
+  }, DELETE_CLAIM_TX_OPTIONS);
 }
 
 /**
@@ -492,13 +650,70 @@ async function handleUnrecoverable(
     return "protected";
   }
 
-  // Genuinely abandoned + unprotected: delete storage first (so the Video row
-  // — the only remaining reference to `storagePath` once it's gone — always
-  // outlives an orphaned object), then the Video (cascade drops the post).
-  // Track both failures independently instead of swallowing them (F12).
+  // Genuinely abandoned + unprotected AS OF THE SNAPSHOT. Everything above is
+  // a cheap early exit; the binding decision is made by the revalidating
+  // claim transaction (F16), which re-checks all of it under a row lock and is
+  // the only thing allowed to actually delete. Track both the DB and the
+  // storage failure independently instead of swallowing them (F12).
   let storageFailed = false;
   let videoDeleteFailed = false;
-  if (storagePath) {
+
+  let claim: DeleteClaim;
+  try {
+    claim = await claimAbandonedVideoForDelete(post, videoId);
+  } catch (e) {
+    // The claim transaction itself failed (P2028 pool pressure, P2034
+    // deadlock, connection blip). We never claimed, so we deliberately do NOT
+    // touch storage — the Video row still references it and a later tick can
+    // retry the whole decision cleanly.
+    videoDeleteFailed = true;
+    claim = { kind: "stale", why: "claim-tx-failed" };
+    console.warn(
+      `[drive-targetless-recovery] delete-claim transaction failed for video ${videoId} (post ${post.id}):`,
+      e,
+    );
+  }
+
+  if (!videoDeleteFailed && claim.kind === "stale") {
+    // F16: the row changed under us between the sweep's snapshot and now —
+    // most importantly, a user may have just recovered it. Nothing deleted.
+    console.warn(
+      `[drive-targetless-recovery] post ${post.id} (${reason}) was NOT deleted — revalidation under the row lock ` +
+        `found it is no longer deletable (${claim.why}). Snapshot was stale; nothing was touched.`,
+    );
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+      code: ALERT_CODES.DRIVE_TARGETLESS_UNRECOVERABLE_PROTECTED,
+      message: `Target-less Drive shell ${post.id} (${reason}) was about to be deleted, but revalidation under the row lock found it is no longer deletable (${claim.why}) — nothing was deleted.`,
+      entityType: "scheduledPost",
+      entityId: post.id,
+      context: {
+        reason,
+        why: claim.why,
+        videoId,
+        campaignId: post.campaignId,
+        revalidated: true,
+      },
+    });
+    return "stale";
+  }
+
+  if (claim.kind === "already-deleted") {
+    // A peer replica's sweep already removed this Video. Its storage object
+    // may or may not have been freed yet; an S3 delete is idempotent, so
+    // finish the job rather than risk an orphan. NOT a failure — this is
+    // exactly the P2025-on-a-concurrent-delete case that used to raise a
+    // spurious DRIVE_TARGETLESS_CLEANUP_FAILED alert (F17).
+    console.log(
+      `[drive-targetless-recovery] video ${videoId} (post ${post.id}) was already deleted by a peer sweep — benign; ensuring its storage object is freed.`,
+    );
+  }
+
+  // Only ever free the object once the Video row it belongs to is provably
+  // gone. If the claim transaction failed we own nothing, and the surviving
+  // Video row is the only reference to `storagePath`.
+  if (storagePath && !videoDeleteFailed) {
     await deleteStorageObject(storagePath).catch((e) => {
       storageFailed = true;
       console.warn(
@@ -507,13 +722,6 @@ async function handleUnrecoverable(
       );
     });
   }
-  await prisma.video.delete({ where: { id: videoId } }).catch((e) => {
-    videoDeleteFailed = true;
-    console.warn(
-      `[drive-targetless-recovery] failed to delete video ${videoId}:`,
-      e,
-    );
-  });
 
   if (storageFailed || videoDeleteFailed) {
     await recordAlert({

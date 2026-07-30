@@ -23,10 +23,17 @@ const h = vi.hoisted(() => ({
   findFirstFolder: vi.fn(),
   findManyAccounts: vi.fn(),
   $transaction: vi.fn(),
-  videoDelete: vi.fn(),
   deleteStorageObject: vi.fn(),
   reEnqueue: vi.fn(),
   recordAlert: vi.fn(),
+  // ── inside the guarded target-INSERT transaction ──
+  txFindFirst: vi.fn(),
+  txCreateMany: vi.fn(),
+  // ── inside the F16 delete-CLAIM transaction ──
+  txQueryRaw: vi.fn(),
+  txFindUnique: vi.fn(),
+  txCountPosts: vi.fn(),
+  txVideoDeleteMany: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -37,7 +44,6 @@ vi.mock("@/lib/prisma", () => ({
     },
     driveWatchFolder: { findFirst: (...a: unknown[]) => h.findFirstFolder(...a) },
     connectedAccount: { findMany: (...a: unknown[]) => h.findManyAccounts(...a) },
-    video: { delete: (...a: unknown[]) => h.videoDelete(...a) },
     $transaction: (...a: unknown[]) => h.$transaction(...a),
   },
 }));
@@ -123,34 +129,77 @@ const EMPTY_RESULT_SHAPE = {
   skippedProtected: 0,
   clearedForRetry: 0,
   cleanupFailed: 0,
+  skippedStale: 0,
   restoredIds: [] as string[],
   publishHeldForReviewIds: [] as string[],
   skippedIdentityUnknownIds: [] as string[],
   skippedProtectedIds: [] as string[],
   clearedIds: [] as string[],
   cleanupFailedIds: [] as string[],
+  skippedStaleIds: [] as string[],
 };
 
-function mockGuardedInsertTransaction(count = 1) {
+/**
+ * The row the F16 delete-claim transaction RE-READS under its FOR UPDATE lock.
+ * Defaults describe a still-abandoned, still-target-less, still-unprotected
+ * row — i.e. "the snapshot was accurate, the delete is safe". Tests that model
+ * the race override the field that changed under the sweep.
+ */
+function freshRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "post-1",
+    videoId: "vid-1",
+    campaignId: null,
+    publishJobId: null,
+    ultraScriptDroppedAt: null,
+    script: null,
+    referenceVideoId: null,
+    creativePhase: "NOT_STARTED",
+    _count: { targets: 0 },
+    ...overrides,
+  };
+}
+
+/**
+ * ONE `$transaction` mock for BOTH interactive transactions the module opens —
+ * the guarded target insert and the F16 delete claim — since the real module
+ * calls the same `prisma.$transaction`. Each hoisted mock below is the tx-scoped
+ * client method the real code calls, so a test can drive either path.
+ */
+function mockTransactions() {
   h.$transaction.mockImplementation(
-    async (fn: (tx: unknown) => Promise<number>) => {
+    async (fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
+        $queryRaw: (...a: unknown[]) => h.txQueryRaw(...a),
         scheduledPost: {
-          findFirst: vi.fn().mockResolvedValue({ id: "post-1" }),
+          findFirst: (...a: unknown[]) => h.txFindFirst(...a),
+          findUnique: (...a: unknown[]) => h.txFindUnique(...a),
+          count: (...a: unknown[]) => h.txCountPosts(...a),
         },
-        postTarget: {
-          createMany: vi.fn().mockResolvedValue({ count }),
-        },
+        postTarget: { createMany: (...a: unknown[]) => h.txCreateMany(...a) },
+        video: { deleteMany: (...a: unknown[]) => h.txVideoDeleteMany(...a) },
       };
       return fn(tx);
     },
   );
 }
 
+/** Back-compat shim for the pre-F16 tests: sets the insert tx's created count. */
+function mockGuardedInsertTransaction(count = 1) {
+  mockTransactions();
+  h.txCreateMany.mockResolvedValue({ count });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mockTransactions();
   h.deleteStorageObject.mockResolvedValue(undefined);
-  h.videoDelete.mockResolvedValue({ id: "vid-1" });
+  h.txQueryRaw.mockResolvedValue([{ id: "post-1" }]);
+  h.txFindFirst.mockResolvedValue({ id: "post-1" });
+  h.txCreateMany.mockResolvedValue({ count: 1 });
+  h.txFindUnique.mockResolvedValue(freshRow());
+  h.txCountPosts.mockResolvedValue(0);
+  h.txVideoDeleteMany.mockResolvedValue({ count: 1 });
   h.reEnqueue.mockResolvedValue(true);
   h.recordAlert.mockResolvedValue(undefined);
   h.countPosts.mockResolvedValue(0); // no sibling ScheduledPost shares the video, by default
@@ -193,7 +242,7 @@ describe("recoverDriveTargetlessShells", () => {
         reason: "drive target-less shell recovery",
       }),
     );
-    expect(h.videoDelete).not.toHaveBeenCalled();
+    expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
 
     // Query must apply the grace floor so we never race an in-flight create.
     const where = h.findManyPosts.mock.calls[0][0].where;
@@ -283,7 +332,7 @@ describe("recoverDriveTargetlessShells", () => {
       // Never even attempts to look up the folder / rebuild seeds / delete.
       expect(h.findFirstFolder).not.toHaveBeenCalled();
       expect(h.$transaction).not.toHaveBeenCalled();
-      expect(h.videoDelete).not.toHaveBeenCalled();
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
       expect(h.recordAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           severity: "WARN",
@@ -311,7 +360,7 @@ describe("recoverDriveTargetlessShells", () => {
         skippedProtected: 1,
         skippedProtectedIds: ["post-1"],
       });
-      expect(h.videoDelete).not.toHaveBeenCalled();
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
       expect(h.deleteStorageObject).not.toHaveBeenCalled();
       expect(h.recordAlert).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -335,7 +384,7 @@ describe("recoverDriveTargetlessShells", () => {
 
       expect(result.skippedProtected).toBe(1);
       expect(result.clearedForRetry).toBe(0);
-      expect(h.videoDelete).not.toHaveBeenCalled();
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
       expect(h.recordAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           code: ALERT_CODES.DRIVE_TARGETLESS_UNRECOVERABLE_PROTECTED,
@@ -368,7 +417,7 @@ describe("recoverDriveTargetlessShells", () => {
 
       expect(result.skippedProtected).toBe(1);
       expect(result.clearedForRetry).toBe(0);
-      expect(h.videoDelete).not.toHaveBeenCalled();
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
       expect(h.recordAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           code: ALERT_CODES.DRIVE_TARGETLESS_UNRECOVERABLE_PROTECTED,
@@ -390,7 +439,7 @@ describe("recoverDriveTargetlessShells", () => {
         clearedIds: ["post-1"],
       });
       expect(h.deleteStorageObject).toHaveBeenCalledWith("videos/user-1/clip.mp4");
-      expect(h.videoDelete).toHaveBeenCalledWith({ where: { id: "vid-1" } });
+      expect(h.txVideoDeleteMany).toHaveBeenCalledWith({ where: { id: "vid-1" } });
       expect(h.recordAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           severity: "WARN",
@@ -412,7 +461,7 @@ describe("recoverDriveTargetlessShells", () => {
 
       expect(result.skippedProtected).toBe(1);
       expect(result.clearedForRetry).toBe(0);
-      expect(h.videoDelete).not.toHaveBeenCalled();
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
       expect(h.deleteStorageObject).not.toHaveBeenCalled();
       // The sibling check must be scoped to the SAME video, excluding this post.
       expect(h.countPosts).toHaveBeenCalledWith({
@@ -432,7 +481,7 @@ describe("recoverDriveTargetlessShells", () => {
     it("reports cleanupFailed (not clearedForRetry) when the Video delete throws", async () => {
       h.findManyPosts.mockResolvedValue([unprotectedOrphan()]);
       h.findFirstFolder.mockResolvedValue(null);
-      h.videoDelete.mockRejectedValue(new Error("db unavailable"));
+      h.txVideoDeleteMany.mockRejectedValue(new Error("db unavailable"));
 
       const result = await recoverDriveTargetlessShells(NOW);
 
@@ -459,12 +508,229 @@ describe("recoverDriveTargetlessShells", () => {
 
       expect(result.cleanupFailed).toBe(1);
       expect(result.clearedForRetry).toBe(0);
-      // The Video delete must still be attempted even though storage failed.
-      expect(h.videoDelete).toHaveBeenCalledWith({ where: { id: "vid-1" } });
+      // The Video row is claimed FIRST now (F16), so it is gone even though the
+      // storage delete that follows the commit failed — reported, not swallowed.
+      expect(h.txVideoDeleteMany).toHaveBeenCalledWith({ where: { id: "vid-1" } });
       expect(h.recordAlert).toHaveBeenCalledWith(
         expect.objectContaining({
           code: ALERT_CODES.DRIVE_TARGETLESS_CLEANUP_FAILED,
           context: expect.objectContaining({ storageFailed: true, videoDeleteFailed: false }),
+        }),
+      );
+    });
+  });
+
+  // ── F16: the delete must revalidate under a row lock, never act on the
+  //         sweep's opening snapshot (2026-07-30 cross-review) ─────────────
+  //
+  // Every test here drives the SAME interleaving: the sweep's `findMany`
+  // snapshot said "abandoned, unprotected, target-less", and then — during the
+  // many awaits before the delete decision — the row changed and COMMITTED.
+  // The old code deleted the Video from the stale snapshot and the cascade
+  // (`ScheduledPost.video onDelete: Cascade`) destroyed the recovered post and
+  // its targets. Nothing may be deleted in any of these.
+  describe("F16 — revalidate under FOR UPDATE before deleting", () => {
+    /** The unprotected-snapshot setup every test below starts from. */
+    function abandonedSnapshot() {
+      h.findManyPosts.mockResolvedValue([unprotectedOrphan()]);
+      h.findFirstFolder.mockResolvedValue(null); // unrecoverable via "no-folder"
+    }
+
+    it("takes a FOR UPDATE lock on the post BEFORE re-reading it, and re-reads before deleting", async () => {
+      abandonedSnapshot();
+
+      await recoverDriveTargetlessShells(NOW);
+
+      expect(h.txQueryRaw).toHaveBeenCalledTimes(1);
+      // The lock must be a real FOR UPDATE on THIS post — a plain re-read under
+      // read-committed would still miss a concurrent PostTarget insert.
+      const [strings, ...values] = h.txQueryRaw.mock.calls[0] as [
+        string[],
+        ...unknown[],
+      ];
+      expect(strings.join("?")).toMatch(/SELECT [\s\S]*FROM "ScheduledPost"[\s\S]*FOR UPDATE/);
+      expect(values).toEqual(["post-1"]);
+      // Lock → re-read → delete, in that order.
+      expect(h.txQueryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        h.txFindUnique.mock.invocationCallOrder[0],
+      );
+      expect(h.txFindUnique.mock.invocationCallOrder[0]).toBeLessThan(
+        h.txVideoDeleteMany.mock.invocationCallOrder[0],
+      );
+      // And the storage object is only freed AFTER the row is claimed — the old
+      // order destroyed the user's file before anything confirmed it was safe.
+      expect(h.txVideoDeleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+        h.deleteStorageObject.mock.invocationCallOrder[0],
+      );
+      // The claim tx must not rely on Prisma's 2s default maxWait either.
+      expect(h.$transaction.mock.calls[0][1]).toEqual({
+        maxWait: 5_000,
+        timeout: 10_000,
+      });
+    });
+
+    it("does NOT delete when the user rebuilt the post's targets after the snapshot", async () => {
+      abandonedSnapshot();
+      // The concurrent PATCH committed: this post has targets again.
+      h.txFindUnique.mockResolvedValue(freshRow({ _count: { targets: 2 } }));
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result).toEqual({
+        ...EMPTY_RESULT_SHAPE,
+        scanned: 1,
+        skippedStale: 1,
+        skippedStaleIds: ["post-1"],
+      });
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.deleteStorageObject).not.toHaveBeenCalled();
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: "WARN",
+          code: ALERT_CODES.DRIVE_TARGETLESS_UNRECOVERABLE_PROTECTED,
+          context: expect.objectContaining({
+            why: "targets-recovered",
+            revalidated: true,
+          }),
+        }),
+      );
+    });
+
+    it("does NOT delete when a campaign was attached after the snapshot", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(freshRow({ campaignId: "camp-9" }));
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.skippedStale).toBe(1);
+      expect(result.clearedForRetry).toBe(0);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.deleteStorageObject).not.toHaveBeenCalled();
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ why: "production-marker-appeared" }),
+        }),
+      );
+    });
+
+    it("does NOT delete when a script was dropped on the row after the snapshot", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(freshRow({ script: "hook / body / cta" }));
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.skippedStale).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+    });
+
+    it("does NOT delete when the row was dispatched after the snapshot", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(freshRow({ publishJobId: "job-9" }));
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.skippedStale).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ why: "dispatched-since-snapshot" }),
+        }),
+      );
+    });
+
+    it("does NOT delete when the post's videoId moved to a different Video", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(freshRow({ videoId: "vid-other" }));
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.skippedStale).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ why: "video-reattached" }),
+        }),
+      );
+    });
+
+    it("does NOT delete when the whole row disappeared between the snapshot and the claim", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(null);
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.skippedStale).toBe(1);
+      expect(result.cleanupFailed).toBe(0);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.deleteStorageObject).not.toHaveBeenCalled();
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ why: "post-already-gone" }),
+        }),
+      );
+    });
+
+    it("re-checks F2b INSIDE the lock — a sibling post that appeared after the pre-check still saves the Video", async () => {
+      abandonedSnapshot();
+      h.countPosts.mockResolvedValue(0); // pre-check saw no sibling…
+      h.txCountPosts.mockResolvedValue(1); // …but one committed before the claim
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.skippedStale).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.txCountPosts).toHaveBeenCalledWith({
+        where: { videoId: "vid-1", id: { not: "post-1" } },
+      });
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ why: "shared-video" }),
+        }),
+      );
+    });
+
+    it("does NOT touch storage when the claim transaction itself fails (nothing was claimed)", async () => {
+      abandonedSnapshot();
+      h.txQueryRaw.mockRejectedValue(
+        new Error("Transaction already closed (P2028)"),
+      );
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.cleanupFailed).toBe(1);
+      expect(result.cleanupFailedIds).toEqual(["post-1"]);
+      expect(result.clearedForRetry).toBe(0);
+      // The Video row still references storagePath, so the object must survive.
+      expect(h.deleteStorageObject).not.toHaveBeenCalled();
+      expect(h.recordAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: "ERROR",
+          code: ALERT_CODES.DRIVE_TARGETLESS_CLEANUP_FAILED,
+          context: expect.objectContaining({ videoDeleteFailed: true }),
+        }),
+      );
+    });
+  });
+
+  // ── F17: a peer replica winning the same delete is BENIGN ──────────────
+  describe("F17 — a Video a peer sweep already deleted is not a failure", () => {
+    it("counts an already-deleted Video as cleared, frees its storage, and files NO cleanup-failed alert", async () => {
+      h.findManyPosts.mockResolvedValue([unprotectedOrphan()]);
+      h.findFirstFolder.mockResolvedValue(null);
+      // A peer replica's sweep deleted the row first: deleteMany matches nothing
+      // instead of throwing Prisma P2025 (which used to raise a spurious
+      // DRIVE_TARGETLESS_CLEANUP_FAILED ERROR alert).
+      h.txVideoDeleteMany.mockResolvedValue({ count: 0 });
+
+      const result = await recoverDriveTargetlessShells(NOW);
+
+      expect(result.clearedForRetry).toBe(1);
+      expect(result.cleanupFailed).toBe(0);
+      expect(result.skippedStale).toBe(0);
+      expect(h.deleteStorageObject).toHaveBeenCalledWith("videos/user-1/clip.mp4");
+      expect(h.recordAlert).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: ALERT_CODES.DRIVE_TARGETLESS_CLEANUP_FAILED,
         }),
       );
     });
