@@ -12,6 +12,7 @@ import {
   deleteStorageObjects,
   headObject,
 } from "@/lib/storage";
+import { Prisma } from "@prisma/client";
 import type { OrgResourceKind } from "@prisma/client";
 
 export const MAX_IMAGE_PDF_BYTES = 100 * 1024 * 1024; // 100MB
@@ -239,12 +240,24 @@ async function collectFolderAncestorIds(
   return seen;
 }
 
+/**
+ * Anything that can stand in for the Prisma client — the client itself, or the
+ * transaction handle `$transaction(async (tx) => …)` hands out. Used so the
+ * destructive paths below can run their reads on the SAME connection (and
+ * therefore under the same locks) as their writes.
+ */
+type PrismaLike = Pick<
+  typeof prisma,
+  "orgResource" | "orgResourceFolder" | "lessonOrgResource" | "roadmapStepOrgResource"
+>;
+
 /** `folderId` plus every folder nested beneath it, org-scoped and cycle-safe. */
 async function collectFolderSubtreeIds(
   orgId: string,
   folderId: string,
+  db: PrismaLike = prisma,
 ): Promise<string[]> {
-  const allFolders = await prisma.orgResourceFolder.findMany({
+  const allFolders = await db.orgResourceFolder.findMany({
     where: { brandId: orgId },
     select: { id: true, parentId: true },
   });
@@ -279,16 +292,18 @@ export type OrgResourceAttachmentCounts = {
  */
 export async function countOrgResourceAttachments(
   resourceIds: string[],
+  db: PrismaLike = prisma,
 ): Promise<OrgResourceAttachmentCounts> {
   if (resourceIds.length === 0) return { lessons: 0, steps: 0, total: 0 };
-  const [lessons, steps] = await Promise.all([
-    prisma.lessonOrgResource.count({
-      where: { resourceId: { in: resourceIds } },
-    }),
-    prisma.roadmapStepOrgResource.count({
-      where: { resourceId: { in: resourceIds } },
-    }),
-  ]);
+  // Sequential, not Promise.all: `db` may be an interactive-transaction handle,
+  // and firing concurrent queries down one transaction connection is the
+  // documented way to get "Transaction already closed" under load.
+  const lessons = await db.lessonOrgResource.count({
+    where: { resourceId: { in: resourceIds } },
+  });
+  const steps = await db.roadmapStepOrgResource.count({
+    where: { resourceId: { in: resourceIds } },
+  });
   return { lessons, steps, total: lessons + steps };
 }
 
@@ -508,6 +523,27 @@ export async function renameFolder(
  *     concurrent requests and any failure became permanent, unreported orphan
  *     storage. Now it is one batched `DeleteObjects` per 1000 keys, and
  *     failures are logged.
+ *
+ *  3. (2026-07-30, cross-model review B2) The blast-radius GATE was still
+ *     evaluated against a different state than the delete acted on. The subtree
+ *     ids and the attachment count were snapshotted before the transaction,
+ *     but `DELETE` on the root folder cascades through the folder's CURRENT
+ *     subtree. Folder F is empty; sibling D holds attached resource R; the
+ *     snapshot sees zero attachments; D is concurrently moved under F; the
+ *     cascade then takes D, R and R's lesson join with no 409, reports
+ *     `deletedResourceCount: 0`, and orphans R's S3 object — its path was never
+ *     in the snapshot, so not even the orphan log knows about it.
+ *
+ *     Everything the gate reads now happens INSIDE the transaction, behind a
+ *     `SELECT … FOR UPDATE` on this org's folder rows (same idiom as
+ *     `app/api/posts/_group-lock.ts`). A concurrent `renameFolder` move is an
+ *     `UPDATE` on one of those rows, so it either commits before the lock — and
+ *     the re-read sees D under F — or blocks until this transaction commits, by
+ *     which point F is gone and the move fails its own FK. The doomed resources
+ *     are locked too, which additionally makes a concurrent attach block rather
+ *     than slip past the count (the same mechanism described in
+ *     `deleteResource`). There is no interleaving left in which the count and
+ *     the cascade disagree.
  */
 export async function deleteFolder(
   orgId: string,
@@ -520,41 +556,66 @@ export async function deleteFolder(
   });
   if (!existing) return { error: "Folder not found" as const };
 
-  const subtreeIds = await collectFolderSubtreeIds(orgId, folderId);
-
-  const doomed = await prisma.orgResource.findMany({
-    where: { brandId: orgId, folderId: { in: subtreeIds } },
-    select: { id: true, storagePath: true },
-  });
-
-  const attachments = await countOrgResourceAttachments(doomed.map((r) => r.id));
-  if (attachments.total > 0 && !opts.confirmDetach) {
-    return { blocked: attachments };
+  /** Thrown to roll the transaction back when the gate refuses; never escapes. */
+  class BlockedByAttachments extends Error {
+    constructor(readonly counts: OrgResourceAttachmentCounts) {
+      super("blocked");
+    }
   }
 
-  const removed = await prisma.$transaction(async (tx) => {
-    const rows = await tx.orgResource.findMany({
-      where: { brandId: orgId, folderId: { in: subtreeIds } },
-      select: { id: true, storagePath: true },
-    });
-    if (rows.length > 0) {
-      await tx.orgResource.deleteMany({
-        where: { id: { in: rows.map((r) => r.id) } },
-      });
-    }
-    await tx.orgResourceFolder.delete({ where: { id: folderId } });
-    return rows;
-  });
+  let outcome: {
+    rows: { id: string; storagePath: string | null }[];
+    attachments: OrgResourceAttachmentCounts;
+  };
+  try {
+    outcome = await prisma.$transaction(async (tx) => {
+      // Serialize against every concurrent folder move in this org. Taken
+      // FIRST, so the subtree walk below reads a tree that cannot shift under
+      // the cascade.
+      await tx.$queryRaw`
+        SELECT "id" FROM "OrgResourceFolder" WHERE "brandId" = ${orgId} FOR UPDATE
+      `;
+      const subtreeIds = await collectFolderSubtreeIds(orgId, folderId, tx);
 
-  const paths = removed
+      const rows = await tx.orgResource.findMany({
+        where: { brandId: orgId, folderId: { in: subtreeIds } },
+        select: { id: true, storagePath: true },
+      });
+      const ids = rows.map((r) => r.id);
+      if (ids.length > 0) {
+        // Blocks a concurrent attach: inserting a LessonOrgResource /
+        // RoadmapStepOrgResource row takes FOR KEY SHARE on the OrgResource it
+        // references, which conflicts with FOR UPDATE.
+        await tx.$queryRaw`
+          SELECT "id" FROM "OrgResource" WHERE "id" IN (${Prisma.join(ids)}) FOR UPDATE
+        `;
+      }
+
+      const attachments = await countOrgResourceAttachments(ids, tx);
+      if (attachments.total > 0 && !opts.confirmDetach) {
+        throw new BlockedByAttachments(attachments);
+      }
+
+      if (ids.length > 0) {
+        await tx.orgResource.deleteMany({ where: { id: { in: ids } } });
+      }
+      await tx.orgResourceFolder.delete({ where: { id: folderId } });
+      return { rows, attachments };
+    });
+  } catch (err) {
+    if (err instanceof BlockedByAttachments) return { blocked: err.counts };
+    throw err;
+  }
+
+  const paths = outcome.rows
     .map((r) => r.storagePath)
     .filter((p): p is string => Boolean(p));
   await removeStorageObjects(paths, `deleteFolder ${folderId}`);
 
   return {
     ok: true as const,
-    deletedResourceCount: removed.length,
-    attachments,
+    deletedResourceCount: outcome.rows.length,
+    attachments: outcome.attachments,
   };
 }
 
@@ -632,7 +693,15 @@ export async function createOrgResourceUploadTarget(args: {
   // upload so re-uploads can't collide or overwrite, filename sanitized.
   const safeName = sanitizeResourceFilename(args.filename);
   const storagePath = `${ORG_RESOURCE_STORAGE_PREFIX}/${args.orgId}/${createId()}/${safeName}`;
-  const uploadUrl = await createSignedUploadUrl(storagePath, args.contentType);
+  // The declared size is BOUND INTO THE SIGNATURE, not merely validated above
+  // (review B5). Otherwise the cap constrained only honest clients: declare
+  // `sizeBytes: 1`, PUT 2 GB, never confirm, and the bucket quietly holds an
+  // unreferenced object nobody is tracking and everybody is paying for.
+  const uploadUrl = await createSignedUploadUrl(
+    storagePath,
+    args.contentType,
+    args.sizeBytes,
+  );
   return { uploadUrl, storagePath, kind };
 }
 
@@ -701,10 +770,49 @@ export async function createFileResourceFromUpload(args: {
     });
     return { resource: serializeResource(resource) };
   } catch (err) {
+    // REPLAY, not failure (2026-07-30, cross-model review B4). Confirmation
+    // consumes no server-side claim, so a retry — a lost response, a
+    // double-clicked Save, an offline-then-online client — arrives with the
+    // exact same storagePath. `OrgResource.storagePath` was not unique, so the
+    // retry minted a SECOND row over the SAME S3 object; deleting either row
+    // (both look "unattached") destroyed the bytes and left every download from
+    // the other one 404ing. `storagePath` is now unique
+    // (20260730120000_org_resource_storage_path_unique), which makes the second
+    // insert fail instead of succeeding — and this branch turns that failure
+    // into the idempotent answer the caller expected all along: the row that
+    // already exists for these bytes.
+    //
+    // Critically it must NOT fall through to the delete below. The object is
+    // still referenced by the surviving row; removing it here would destroy
+    // live bytes on a retry — the exact damage the unique index exists to stop.
+    if (isStoragePathUniqueViolation(err)) {
+      const winner = await prisma.orgResource.findFirst({
+        where: { brandId: args.orgId, storagePath: args.storagePath },
+      });
+      if (winner) return { resource: serializeResource(winner) };
+      // A unique violation with no visible winner is a state we cannot explain
+      // (a row in another tenant's name over our own prefix?). Surface it —
+      // never guess, and never destroy bytes on a guess.
+      throw err;
+    }
     // No row, so the bytes are unreachable — don't leave them paid for.
     await removeStorageObjects([args.storagePath], "row insert failed");
     throw err;
   }
+}
+
+/** Prisma's P2002 for the `OrgResource.storagePath` unique index. */
+function isStoragePathUniqueViolation(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { code?: unknown; meta?: { target?: unknown } };
+  if (e.code !== "P2002") return false;
+  const target = e.meta?.target;
+  // `target` is string[] on Postgres, but has been a bare string on other
+  // connectors — accept either, and accept an absent target rather than
+  // mis-classifying a genuine replay as an unexplained failure.
+  if (Array.isArray(target)) return target.includes("storagePath");
+  if (typeof target === "string") return target.includes("storagePath");
+  return true;
 }
 
 export async function updateResource(
@@ -746,6 +854,22 @@ export async function updateResource(
  * are counted first and the delete is REFUSED unless the caller explicitly
  * confirms, so the leader is told the real blast radius before anything is
  * destroyed.
+ *
+ * COUNTING FIRST IS NOT ENOUGH ON ITS OWN (2026-07-30, cross-model review B3).
+ * The count and the delete were two independent statements: R is unattached, so
+ * the count returns zero; another request attaches R to a lesson; the delete
+ * then cascades the brand-new join and destroys the bytes with `confirm=1`
+ * never asked for. Both now run inside ONE transaction with a
+ * `SELECT … FOR UPDATE` on the resource row taken first. Inserting a
+ * `LessonOrgResource` / `RoadmapStepOrgResource` row takes `FOR KEY SHARE` on
+ * the `OrgResource` it references, and `FOR KEY SHARE` conflicts with
+ * `FOR UPDATE` — so the racing attach either commits before the lock (and the
+ * count under the lock SEES it, and refuses) or blocks until this transaction
+ * commits (and then fails its own foreign key against a row that is gone). The
+ * gate can no longer be stepped over.
+ *
+ * The S3 delete stays OUTSIDE and AFTER the transaction: it is irreversible, so
+ * it must never run for a transaction that might still roll back.
  */
 export async function deleteResource(
   orgId: string,
@@ -758,12 +882,32 @@ export async function deleteResource(
   });
   if (!existing) return { error: "Resource not found" as const };
 
-  const attachments = await countOrgResourceAttachments([resourceId]);
-  if (attachments.total > 0 && !opts.confirmDetach) {
-    return { blocked: attachments };
+  /** Thrown to roll the transaction back when the gate refuses; never escapes. */
+  class BlockedByAttachments extends Error {
+    constructor(readonly counts: OrgResourceAttachmentCounts) {
+      super("blocked");
+    }
   }
 
-  await prisma.orgResource.delete({ where: { id: resourceId } });
+  let attachments: OrgResourceAttachmentCounts;
+  try {
+    attachments = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id" FROM "OrgResource"
+        WHERE "id" = ${resourceId} AND "brandId" = ${orgId} FOR UPDATE
+      `;
+      const counts = await countOrgResourceAttachments([resourceId], tx);
+      if (counts.total > 0 && !opts.confirmDetach) {
+        throw new BlockedByAttachments(counts);
+      }
+      await tx.orgResource.delete({ where: { id: resourceId } });
+      return counts;
+    });
+  } catch (err) {
+    if (err instanceof BlockedByAttachments) return { blocked: err.counts };
+    throw err;
+  }
+
   if (existing.storagePath) {
     await removeStorageObjects(
       [existing.storagePath],
@@ -888,26 +1032,30 @@ export async function projectAttachedOrgResources(
   );
 }
 
-/** Full-replace lesson ↔ org-resource joins (caller already IDOR-checked ids). */
+/**
+ * Full-replace lesson ↔ org-resource joins (caller already IDOR-checked ids).
+ *
+ * "Everything that is not in the requested set" is a predicate the DATABASE
+ * evaluates inside the transaction, not a diff against a snapshot read outside
+ * it (2026-07-30, cross-model review B7 — the same defect was fixed inline in
+ * `app/api/community/courses/lessons/[id]/route.ts`). A join inserted between a
+ * pre-read and the commit belongs to neither the "existing" nor the "requested"
+ * set, so the old shape left it in place and a "full replace" silently kept an
+ * attachment the leader never selected. `notIn` also saves a round trip.
+ */
 export async function replaceLessonOrgResources(
   lessonId: string,
   resourceIds: string[],
 ) {
-  const existing = await prisma.lessonOrgResource.findMany({
-    where: { lessonId },
-    select: { resourceId: true },
-  });
-  const toRemove = existing
-    .map((e) => e.resourceId)
-    .filter((id) => !resourceIds.includes(id));
   await prisma.$transaction([
-    ...(toRemove.length > 0
-      ? [
-          prisma.lessonOrgResource.deleteMany({
-            where: { lessonId, resourceId: { in: toRemove } },
-          }),
-        ]
-      : []),
+    prisma.lessonOrgResource.deleteMany({
+      where: {
+        lessonId,
+        // Empty request ⇒ detach everything. Spelled out rather than relying on
+        // how `notIn: []` happens to compile.
+        ...(resourceIds.length > 0 ? { resourceId: { notIn: resourceIds } } : {}),
+      },
+    }),
     ...resourceIds.map((resourceId, i) =>
       prisma.lessonOrgResource.upsert({
         where: { lessonId_resourceId: { lessonId, resourceId } },
@@ -918,26 +1066,19 @@ export async function replaceLessonOrgResources(
   ]);
 }
 
-/** Full-replace roadmap-step ↔ org-resource joins. */
+/** Full-replace roadmap-step ↔ org-resource joins. See the note above on why
+ *  the removal is a `notIn` predicate rather than a snapshot diff. */
 export async function replaceStepOrgResources(
   stepId: string,
   resourceIds: string[],
 ) {
-  const existing = await prisma.roadmapStepOrgResource.findMany({
-    where: { stepId },
-    select: { resourceId: true },
-  });
-  const toRemove = existing
-    .map((e) => e.resourceId)
-    .filter((id) => !resourceIds.includes(id));
   await prisma.$transaction([
-    ...(toRemove.length > 0
-      ? [
-          prisma.roadmapStepOrgResource.deleteMany({
-            where: { stepId, resourceId: { in: toRemove } },
-          }),
-        ]
-      : []),
+    prisma.roadmapStepOrgResource.deleteMany({
+      where: {
+        stepId,
+        ...(resourceIds.length > 0 ? { resourceId: { notIn: resourceIds } } : {}),
+      },
+    }),
     ...resourceIds.map((resourceId, i) =>
       prisma.roadmapStepOrgResource.upsert({
         where: { stepId_resourceId: { stepId, resourceId } },

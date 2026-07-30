@@ -52,6 +52,16 @@ interface Surface {
   action?: (page: Page) => Promise<void>;
   /** Skip this surface at viewports where the state cannot exist. */
   viewports?: ReadonlyArray<"desktop" | "mobile">;
+  /**
+   * Emulate `prefers-reduced-motion: reduce` for this surface.
+   *
+   * Needed because the reduced-motion branch is a genuinely DIFFERENT render,
+   * not a slowed-down one — RippleLoader swaps its animated droplet for a
+   * static mark — and it resolves from a media query AFTER mount, so it cannot
+   * be forced by a prop or a URL parameter. Register the same path twice (with
+   * and without) to capture both.
+   */
+  reducedMotion?: boolean;
 }
 
 const SURFACES: Surface[] = [
@@ -100,6 +110,24 @@ const SURFACES: Surface[] = [
     slug: "trending-now-empty",
     path: "/review/harness/trending-now-empty",
     settleMs: 500,
+  },
+  // ── The inline loader (E2, 2026-07-30) ───────────────────────────────────
+  // Two registrations of ONE route. `reduced` is the state that was broken:
+  // with `prefers-reduced-motion: reduce` AND `hideLabel` the loader rendered
+  // an empty span, so every migrated Spinner and every loading Button was
+  // invisible to reduce-motion users. `settleMs` covers the post-mount media
+  // query resolving — screenshotting at first paint would capture the
+  // pre-hydration state and prove nothing.
+  {
+    slug: "loading-indicators",
+    path: "/review/harness/loading-indicators",
+    settleMs: 400,
+  },
+  {
+    slug: "loading-indicators-reduced",
+    path: "/review/harness/loading-indicators",
+    reducedMotion: true,
+    settleMs: 400,
   },
   { slug: "lesson-finish-footer", path: "/review/harness/lesson-finish-footer" },
   {
@@ -605,6 +633,10 @@ async function main() {
             width: viewport.width,
             height: viewport.height,
           });
+          // BEFORE navigating: the component reads the media query on mount.
+          if (surface.reducedMotion) {
+            await page.emulateMedia({ reducedMotion: "reduce" });
+          }
           await page.goto(`${BASE_URL}${surface.path}`, {
             waitUntil: "networkidle",
           });
