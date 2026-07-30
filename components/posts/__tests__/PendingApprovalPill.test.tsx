@@ -62,7 +62,16 @@ describe("PostCard pending-approval pill", () => {
         description="A scheduled post"
         status="SCHEDULED"
         video={null}
-        targets={[]}
+        // A real target, so this exercises isPendingApproval's "not held"
+        // branch specifically — not task #129's separate targetless-incomplete
+        // display (see PostCardTargetlessStatus.test.tsx for that).
+        targets={[
+          {
+            id: "t1",
+            connectedAccount: { platform: "tiktok", username: "creator" },
+            viewCount: null,
+          },
+        ]}
       />,
     );
     expect(screen.getByText("SCHEDULED")).toBeInTheDocument();
