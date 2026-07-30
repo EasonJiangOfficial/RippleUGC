@@ -40,6 +40,7 @@ import {
   type ExampleVideoStatusSnapshot,
 } from "@/lib/inspiration/example-video-status";
 import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
+import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -203,6 +204,7 @@ function campaignSelectState(
 /** Why a bulk-assign candidate was skipped instead of assigned. */
 type BulkAssignSkipReason =
   | "notPromoted"
+  | "manualNiche"
   | "campaignNotJoinable";
 
 /**
@@ -225,6 +227,7 @@ function classifyBulkAssignCandidates(
 } {
   const skipped: Record<BulkAssignSkipReason, number> = {
     notPromoted: 0,
+    manualNiche: 0,
     campaignNotJoinable: 0,
   };
   const eligible: { creator: AdminCreator; campaignId: string }[] = [];
@@ -238,9 +241,16 @@ function classifyBulkAssignCandidates(
       skipped.notPromoted++;
       continue;
     }
-    // Campaign assign syncs the niche from the campaign (owner 2026-07-28),
-    // so a prior manual niche is not a reason to skip — assigning here is
-    // intentional and will update the niche to match.
+    // #112: a manually-set niche is preserved by setCreatorPopular
+    // (fill-if-null, via the SAME hasManuallySetNiche predicate the
+    // single-row assign path now uses), so bulk-assigning here would no
+    // longer clobber it — but attaching campaign provenance to a row the
+    // admin has already niche-curated by hand is still not something a bulk
+    // action should do silently. Leave it for a deliberate per-row pick.
+    if (hasManuallySetNiche(c.popularNicheId)) {
+      skipped.manualNiche++;
+      continue;
+    }
     if (!campaigns.some((cp) => cp.id === c.derivedCampaignId)) {
       // Mirrors the select's own coercion (campaignSelectState above): only
       // campaigns the dropdown actually offers (open masters with a niche)
@@ -921,6 +931,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       bulkAssignSkipped.notPromoted > 0
         ? `${bulkAssignSkipped.notPromoted} not promoted`
         : null,
+      bulkAssignSkipped.manualNiche > 0
+        ? `${bulkAssignSkipped.manualNiche} with a manually-set niche`
+        : null,
       bulkAssignSkipped.campaignNotJoinable > 0
         ? `${bulkAssignSkipped.campaignNotJoinable} whose derived campaign isn't assignable here`
         : null,
@@ -1162,10 +1175,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           and {bulkAssignEligible.length === 1 ? "isn't" : "aren't"} assigned
           yet.
           {bulkAssignSkipped.notPromoted +
+            bulkAssignSkipped.manualNiche +
             bulkAssignSkipped.campaignNotJoinable >
           0
             ? ` (${
                 bulkAssignSkipped.notPromoted +
+                bulkAssignSkipped.manualNiche +
                 bulkAssignSkipped.campaignNotJoinable
               } more have a derived campaign but are excluded — not promoted, a manual niche, or the campaign isn't currently open.)`
             : ""}
