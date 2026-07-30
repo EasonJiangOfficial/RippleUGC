@@ -50,6 +50,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2, Circle, CheckCircle2, PlayCircle, Layers, Lock } from "lucide-react";
 import { RoadmapJourneyTrack } from "./RoadmapJourneyTrack";
 import { Input } from "@/components/ui/Input";
+import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
@@ -418,30 +419,12 @@ export function MemberRoadmapView({ communityId }: { communityId: string }) {
                         <p className="mt-0.5 text-xs text-themed-muted">{s.description}</p>
                       )}
                       {(s.orgResources ?? []).length > 0 && (
-                        <ul
-                          className="mt-1.5 space-y-0.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {(s.orgResources ?? []).map((r) => {
-                            const href = r.kind === "LINK" ? r.url : r.downloadUrl;
-                            return (
-                              <li key={r.id}>
-                                {href ? (
-                                  <a
-                                    href={href}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-xs text-[var(--color-primary)] hover:underline"
-                                  >
-                                    {r.title}
-                                  </a>
-                                ) : (
-                                  <span className="text-xs text-themed-muted">{r.title}</span>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        <OrgResourceAttachmentList
+                          resources={s.orgResources ?? []}
+                          size="xs"
+                          wrapperClassName="mt-1.5"
+                          onContainerClick={(e) => e.stopPropagation()}
+                        />
                       )}
                       {/* Not LESSON-gated any more (#79) — TODO/MODULE steps
                           show the same "N of M lessons" progress + checklist

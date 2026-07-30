@@ -15,6 +15,7 @@ import { GraduationCap, Plus, Trash2, Upload, Loader2, Eye, EyeOff, Pencil } fro
 import {
   OrgResourcePicker,
   useOrgResourceCatalog,
+  type OrgResourceOpt,
 } from "@/components/org/OrgResourcePicker";
 
 interface Resource {
@@ -74,6 +75,12 @@ export default function CourseBuilderPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [newCourse, setNewCourse] = useState("");
+  // Hoisted ONE level above every lesson row (mirrors the roadmap builder's
+  // `resourceCatalog` prop-threading, app/community/roadmap/page.tsx) — each
+  // `LessonRow` used to call `useOrgResourceCatalog()` itself, firing one
+  // `GET /api/org/resources?all=1` PER LESSON (35+ identical requests on a
+  // real course). Fetched once here and threaded down instead.
+  const { resources: resourceCatalog } = useOrgResourceCatalog();
 
   const reload = useCallback(async () => {
     try {
@@ -133,14 +140,27 @@ export default function CourseBuilderPage() {
 
       <div className="space-y-6">
         {courses.map((course) => (
-          <CourseCard key={course.id} course={course} onChange={reload} />
+          <CourseCard
+            key={course.id}
+            course={course}
+            onChange={reload}
+            resourceCatalog={resourceCatalog}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function CourseCard({ course, onChange }: { course: Course; onChange: () => void }) {
+function CourseCard({
+  course,
+  onChange,
+  resourceCatalog,
+}: {
+  course: Course;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+}) {
   const [newModule, setNewModule] = useState("");
 
   return (
@@ -178,7 +198,12 @@ function CourseCard({ course, onChange }: { course: Course; onChange: () => void
 
       <div className="mt-4 space-y-4">
         {course.modules.map((m) => (
-          <ModuleBlock key={m.id} module={m} onChange={onChange} />
+          <ModuleBlock
+            key={m.id}
+            module={m}
+            onChange={onChange}
+            resourceCatalog={resourceCatalog}
+          />
         ))}
       </div>
 
@@ -205,7 +230,15 @@ function CourseCard({ course, onChange }: { course: Course; onChange: () => void
   );
 }
 
-function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange: () => void }) {
+function ModuleBlock({
+  module: mod,
+  onChange,
+  resourceCatalog,
+}: {
+  module: CourseModule;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+}) {
   const [newLesson, setNewLesson] = useState("");
   // Inline rename — mirrors LessonRow's edit pattern (PATCH the title, falling
   // back to the current title on an emptied/whitespace-only input so a stray
@@ -284,7 +317,12 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
 
       <ul className="mt-3 space-y-2">
         {mod.lessons.map((l) => (
-          <LessonRow key={l.id} lesson={l} onChange={onChange} />
+          <LessonRow
+            key={l.id}
+            lesson={l}
+            onChange={onChange}
+            resourceCatalog={resourceCatalog}
+          />
         ))}
       </ul>
 
@@ -311,7 +349,15 @@ function ModuleBlock({ module: mod, onChange }: { module: CourseModule; onChange
   );
 }
 
-function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void }) {
+function LessonRow({
+  lesson,
+  onChange,
+  resourceCatalog: catalog,
+}: {
+  lesson: Lesson;
+  onChange: () => void;
+  resourceCatalog: OrgResourceOpt[];
+}) {
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -319,7 +365,6 @@ function LessonRow({ lesson, onChange }: { lesson: Lesson; onChange: () => void 
   const [desc, setDesc] = useState(lesson.description ?? "");
   const [text, setText] = useState(lesson.textContent ?? "");
   const [error, setError] = useState<string | null>(null);
-  const { resources: catalog } = useOrgResourceCatalog();
   const [orgResourceIds, setOrgResourceIds] = useState<string[]>(
     (lesson.orgResources ?? []).map((r) => r.id),
   );

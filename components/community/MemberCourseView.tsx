@@ -35,6 +35,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
 import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
+import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
 
 interface Resource {
   label: string;
@@ -1017,37 +1018,10 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
       )}
 
       {(lesson.orgResources ?? []).length > 0 && (
-        <div className="mt-5 border-t border-themed pt-4">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">
-            Library resources
-          </p>
-          <ul className="space-y-1.5">
-            {(lesson.orgResources ?? []).map((r) => {
-              const href = r.kind === "LINK" ? r.url : r.downloadUrl;
-              return (
-                <li key={r.id}>
-                  {href ? (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-sm text-[var(--color-primary)] hover:underline"
-                    >
-                      <LinkIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{r.title}</span>
-                      <span className="text-xs text-themed-dim">({r.kind})</span>
-                    </a>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-sm text-themed-muted">
-                      <LinkIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{r.title}</span>
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        <OrgResourceAttachmentList
+          resources={lesson.orgResources ?? []}
+          wrapperClassName="mt-5 border-t border-themed pt-4"
+        />
       )}
 
     </div>
