@@ -98,6 +98,32 @@ describe("lessonContentFlags / lessonHasContent — formats are INDEPENDENT, nev
   it("an entirely empty lesson has no content (the 24 that exist in production)", () => {
     expect(lessonHasContent({ videoPath: null, pdfPath: null, textContent: null })).toBe(false);
   });
+
+  // DEFECT 3 (reproduced): a lesson whose only content is an attached Org
+  // Resources library item was treated as empty, making it invisible to
+  // members, "isEmpty" in the builder, and unlinkable from the roadmap.
+  it("counts an attached Org Resources item as content, even with no video/pdf/text", () => {
+    expect(
+      lessonHasContent({
+        videoPath: null,
+        pdfPath: null,
+        textContent: null,
+        hasOrgResources: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("omitting hasOrgResources (or passing false) changes nothing for a truly empty lesson", () => {
+    expect(lessonHasContent({ videoPath: null, pdfPath: null, textContent: null })).toBe(false);
+    expect(
+      lessonHasContent({
+        videoPath: null,
+        pdfPath: null,
+        textContent: null,
+        hasOrgResources: false,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("getPublishedCoursesForMember — a lesson persists and READS BACK with all three formats", () => {
@@ -152,6 +178,89 @@ describe("getPublishedCoursesForMember — a lesson persists and READS BACK with
     expect(course.modules[0].lessons.map((l) => l.id)).toEqual(["l-all"]);
     // The empty lesson is not even signed for.
     expect(signMock).toHaveBeenCalledTimes(2); // video + pdf of l-all only
+  });
+});
+
+describe("getPublishedCoursesForMember — a lesson whose ONLY content is an attached library resource (defect 3)", () => {
+  /** A lesson with NO video/pdf/text, carrying one Org Resources attachment. */
+  function attachmentOnlyLesson(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "l-attachment",
+      title: "Resource-only lesson",
+      description: null,
+      durationSec: null,
+      resources: null,
+      sortOrder: 0,
+      videoPath: null,
+      pdfPath: null,
+      textContent: null,
+      orgResources: [
+        {
+          sortOrder: 0,
+          resource: {
+            id: "r1",
+            kind: "PDF",
+            title: "Onboarding guide",
+            url: null,
+            storagePath: "org-resources/org-1/r1/guide.pdf",
+            mimeType: "application/pdf",
+            filename: "guide.pdf",
+          },
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("is VISIBLE to the member — before the fix D8 dropped it as empty and the signing mock was never called", async () => {
+    primeCourse([attachmentOnlyLesson()]);
+
+    const [course] = await getPublishedCoursesForMember("b1", "m1");
+
+    expect(course.modules[0].lessons.map((l) => l.id)).toEqual(["l-attachment"]);
+    const lesson = course.modules[0].lessons[0];
+    expect(lesson.hasVideo).toBe(false);
+    expect(lesson.hasPdf).toBe(false);
+    expect(lesson.hasText).toBe(false);
+    expect(lesson.orgResources).toEqual([
+      expect.objectContaining({ id: "r1", title: "Onboarding guide" }),
+    ]);
+    // It IS visible now, so the attachment gets signed for real.
+    expect(signMock).toHaveBeenCalledWith("org-resources/org-1/r1/guide.pdf");
+  });
+
+  it("is finishable immediately — no video means no wait gate, same as a PDF/text-only lesson", async () => {
+    primeCourse([attachmentOnlyLesson()]);
+
+    const [course] = await getPublishedCoursesForMember("b1", "m1");
+
+    expect(course.modules[0].lessons[0].canFinish).toBe(true);
+  });
+
+  it("a lesson with NEITHER content NOR any attachment is still OMITTED (no regression on the true-empty case)", async () => {
+    primeCourse([attachmentOnlyLesson({ orgResources: [] })]);
+
+    const [course] = await getPublishedCoursesForMember("b1", "m1");
+
+    expect(course.modules[0].lessons).toEqual([]);
+    expect(signMock).not.toHaveBeenCalled();
+  });
+
+  it("a video lesson's finish gate is unaffected by also carrying an attachment (adding a resource can't skip the video gate)", async () => {
+    primeCourse([
+      {
+        ...attachmentOnlyLesson(),
+        id: "l-video-plus-attachment",
+        videoPath: "c/1/video.mp4",
+        durationSec: 100,
+      },
+    ]);
+
+    const [course] = await getPublishedCoursesForMember("b1", "m1");
+    const lesson = course.modules[0].lessons[0];
+
+    expect(lesson.hasVideo).toBe(true);
+    expect(lesson.canFinish).toBe(false); // no progress yet — video governs
   });
 });
 
