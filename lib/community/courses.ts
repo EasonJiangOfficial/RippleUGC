@@ -54,6 +54,19 @@ export interface LessonContentColumns {
   videoPath: string | null;
   pdfPath: string | null;
   textContent: string | null;
+  /**
+   * Whether the lesson has at least one Org Resources library attachment.
+   * OPTIONAL and defaults to falsy — added 2026-07-29 (defect 3) so a lesson
+   * whose ONLY content is a library-resource attachment counts as having
+   * content, same as video/PDF/text. A leader who attaches a resource has
+   * unambiguously put something in the lesson for members to see; treating
+   * that as "empty" made it silently invisible in the member course tab, the
+   * builder's `isEmpty` flag, and the roadmap's linkable-lesson set. Callers
+   * that don't track attachments (or that only ever query truly
+   * attachment-free rows) can omit this field entirely — omitted/false is
+   * identical to the pre-2026-07-29 behavior.
+   */
+  hasOrgResources?: boolean;
 }
 
 /** Derived, deprecation-free description of what a lesson actually contains. */
@@ -91,10 +104,16 @@ export function lessonContentFlags(lesson: LessonContentColumns): LessonContentF
  * two courses is published, so a blanket rejection (or a publish-time block) would
  * strand real rows and break a live course. A lesson is allowed to be empty; it is
  * simply invisible and unlinkable until the leader puts something in it.
+ *
+ * An attached Org Resources library item ALSO counts as content (2026-07-29,
+ * defect 3) — see `LessonContentColumns.hasOrgResources`. A lesson a leader
+ * built around nothing but a library PDF/video/link is exactly as real as one
+ * built around an uploaded video, and must be visible/finishable/linkable the
+ * same way.
  */
 export function lessonHasContent(lesson: LessonContentColumns): boolean {
   const f = lessonContentFlags(lesson);
-  return f.hasVideo || f.hasPdf || f.hasText;
+  return f.hasVideo || f.hasPdf || f.hasText || !!lesson.hasOrgResources;
 }
 
 /** A member's stored state for one lesson (the subset the finish gate needs). */
@@ -240,7 +259,7 @@ export function canFinishLesson(
   if (!lessonHasContent(lesson)) return false;
 
   const { hasVideo } = lessonContentFlags(lesson);
-  if (!hasVideo) return true; // PDF and/or text only → finishable immediately
+  if (!hasVideo) return true; // PDF, text and/or an attached resource only → finishable immediately
 
   if (lesson.durationSec && lesson.durationSec > 0) {
     return progress.maxPositionSec >= lesson.durationSec - VIDEO_END_TOLERANCE_SEC;
@@ -302,7 +321,9 @@ export async function getCoursesForLeader(brandId: string) {
                 ...lessonContentFlags(rest),
                 // Surfaced so the builder can warn that this lesson is invisible to
                 // members and unlinkable from the roadmap until it gets content.
-                isEmpty: !lessonHasContent(rest),
+                // An attached library resource counts as content (defect 3) — a
+                // lesson built around nothing but a picker attachment is not empty.
+                isEmpty: !lessonHasContent({ ...rest, hasOrgResources: links.length > 0 }),
                 orgResources: await projectAttachedOrgResources(links, { sign: false }),
               };
             }),
@@ -323,9 +344,10 @@ export async function getCoursesForLeader(brandId: string) {
  *   - `finished` / `canFinish` / `lastPositionSec` / `maxPositionSec` — the
  *     explicit-completion state for this viewer.
  *
- * EMPTY LESSONS ARE OMITTED (D8): a lesson with no video, no PDF and no text is
- * never member-visible. 24 such rows exist in production; showing them would
- * render dead entries a member could never finish.
+ * EMPTY LESSONS ARE OMITTED (D8): a lesson with no video, no PDF, no text and no
+ * attached Org Resources library item is never member-visible. 24 such rows
+ * exist in production; showing them would render dead entries a member could
+ * never finish.
  *
  * Signing is best-effort + parallel; a failure just yields a null URL (the view
  * falls back to an icon tile / the /play route). `viewerId` is optional so an
@@ -360,12 +382,17 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
   });
 
   // D8: drop empty lessons before anything else, so they are neither signed,
-  // nor counted, nor returned.
+  // nor counted, nor returned. An attached Org Resources library item counts
+  // as content (defect 3) — otherwise a lesson whose only content is a
+  // library attachment would silently vanish from the course tab even though
+  // the leader visibly attached something to it.
   const visible = courses.map((c) => ({
     ...c,
     modules: c.modules.map((m) => ({
       ...m,
-      lessons: m.lessons.filter((l) => lessonHasContent(l)),
+      lessons: m.lessons.filter((l) =>
+        lessonHasContent({ ...l, hasOrgResources: (l.orgResources ?? []).length > 0 }),
+      ),
     })),
   }));
 
@@ -430,7 +457,13 @@ export async function getPublishedCoursesForMember(brandId: string, viewerId?: s
             lastPositionSec: progress.lastPositionSec,
             maxPositionSec: progress.maxPositionSec,
             canFinish: canFinishLesson(
-              { videoPath, pdfPath, textContent: l.textContent, durationSec: l.durationSec },
+              {
+                videoPath,
+                pdfPath,
+                textContent: l.textContent,
+                durationSec: l.durationSec,
+                hasOrgResources: orgLinks.length > 0,
+              },
               progress,
             ),
             orgResources: await projectAttachedOrgResources(orgLinks, { sign: true }),
@@ -456,11 +489,24 @@ export function findOwnedModule(brandId: string, moduleId: string) {
   });
 }
 
-/** Lesson whose module's course belongs to this community, or null. */
+/**
+ * Lesson whose module's course belongs to this community, or null.
+ *
+ * Includes the Org Resources attachment COUNT (not the links themselves —
+ * callers doing the D8 check only need to know whether it's non-zero) so the
+ * lesson PATCH route's emptiness guard can tell whether the lesson currently
+ * has any attachment at all, alongside video/pdf/text.
+ */
 export function findOwnedLesson(brandId: string, lessonId: string) {
   return prisma.lesson.findFirst({
     where: { id: lessonId, module: { course: { brandId } } },
-    select: { id: true, videoPath: true, pdfPath: true, textContent: true },
+    select: {
+      id: true,
+      videoPath: true,
+      pdfPath: true,
+      textContent: true,
+      _count: { select: { orgResources: true } },
+    },
   });
 }
 
@@ -504,9 +550,17 @@ export async function findLinkableLessons(
       id: { in: lessonIds },
       module: { course: { brandId, published: true } },
     },
-    select: { id: true, videoPath: true, pdfPath: true, textContent: true },
+    select: {
+      id: true,
+      videoPath: true,
+      pdfPath: true,
+      textContent: true,
+      _count: { select: { orgResources: true } },
+    },
   });
-  return rows.filter((l) => lessonHasContent(l)).map((l) => l.id);
+  return rows
+    .filter((l) => lessonHasContent({ ...l, hasOrgResources: l._count.orgResources > 0 }))
+    .map((l) => l.id);
 }
 
 /** Lesson + its owning community + course-published state — for member playback,

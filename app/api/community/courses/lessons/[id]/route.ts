@@ -23,7 +23,6 @@ import {
   findOwnedOrgResourceIds,
   orgResourceIdsSchema,
   projectAttachedOrgResources,
-  replaceLessonOrgResources,
   orgResourceLinksInclude,
 } from "@/lib/org/resources";
 import { deleteStorageObject } from "@/lib/storage";
@@ -77,22 +76,56 @@ async function patchHandler(
         ? parsed.data.textContent
         : null;
 
+  // Full-replace Org Resources attachments — IDOR/ownership guard. This MUST
+  // run before BOTH the D8 emptiness check below and the storage deletes
+  // further down: a stale or cross-tenant resource id 404s here, before this
+  // request destroys anything or writes anything (defect 1 fix, 2026-07-29 —
+  // this guard used to run AFTER the video/pdf deletes, so a rejected PATCH
+  // could still permanently orphan the lesson's previous file). A stale id is
+  // also reachable non-maliciously: a resource deleted from the library
+  // between the picker loading and the leader saving.
+  let requestedOrgResourceIds: string[] | undefined;
+  if (parsed.data.orgResourceIds !== undefined) {
+    const requested = [...new Set(parsed.data.orgResourceIds)];
+    const ownedResourceIds = await findOwnedOrgResourceIds(orgId!, requested);
+    if (ownedResourceIds.length !== requested.length) {
+      return NextResponse.json(
+        { error: "Every attached resource must belong to this organization." },
+        { status: 404 },
+      );
+    }
+    requestedOrgResourceIds = requested;
+  }
+
   // D8, no-regression form: a lesson is ALLOWED to be empty (24 are, in
   // production, and one of the two courses is published — a blanket "must have
   // content" invariant would strand them and break a live course). What is NOT
   // allowed is a mutation that takes a lesson which currently HAS content down
   // to nothing, because that would silently remove it from every member's course
-  // tab and unfinishably strand any roadmap step requiring it.
+  // tab and unfinishably strand any roadmap step requiring it. An attached Org
+  // Resources library item counts as content too (defect 3 fix, 2026-07-29 —
+  // see `lessonHasContent` in lib/community/courses.ts), so "next" below uses
+  // the VALIDATED attachment count from the guard above (or the lesson's
+  // current attachment count, when this PATCH doesn't touch attachments at
+  // all) — never the raw, unvalidated request body.
+  const nextOrgResourceCount =
+    requestedOrgResourceIds !== undefined
+      ? requestedOrgResourceIds.length
+      : owned._count.orgResources;
   const next = {
     videoPath: parsed.data.videoPath === undefined ? owned.videoPath : parsed.data.videoPath,
     pdfPath: parsed.data.pdfPath === undefined ? owned.pdfPath : parsed.data.pdfPath,
     textContent: textContent === undefined ? owned.textContent : textContent,
+    hasOrgResources: nextOrgResourceCount > 0,
   };
-  if (lessonHasContent(owned) && !lessonHasContent(next)) {
+  if (
+    lessonHasContent({ ...owned, hasOrgResources: owned._count.orgResources > 0 }) &&
+    !lessonHasContent(next)
+  ) {
     return NextResponse.json(
       {
         error:
-          "A lesson must keep at least one of video, PDF or text. Add another format before removing this one.",
+          "A lesson must keep at least one of video, PDF, text or an attached resource. Add another before removing this one.",
         code: "lesson_would_be_empty",
       },
       { status: 400 },
@@ -100,8 +133,10 @@ async function patchHandler(
   }
 
   // Replacing the video or PDF → best-effort delete the old object so we don't
-  // orphan it in storage. Runs only AFTER the emptiness check above, so a
-  // rejected PATCH never destroys a stored file.
+  // orphan it in storage. Both guards above (the orgResourceIds ownership
+  // check and the D8 emptiness check) run BEFORE this, so every rejection
+  // path precedes every destructive side effect: a rejected PATCH never
+  // destroys a stored file.
   if (
     parsed.data.videoPath !== undefined &&
     owned.videoPath &&
@@ -117,34 +152,62 @@ async function patchHandler(
     await deleteStorageObject(owned.pdfPath).catch(() => {});
   }
 
-  const { orgResourceIds, ...scalarParsed } = parsed.data;
-
-  if (orgResourceIds !== undefined) {
-    const ownedResourceIds = await findOwnedOrgResourceIds(orgId!, orgResourceIds);
-    if (ownedResourceIds.length !== [...new Set(orgResourceIds)].length) {
-      return NextResponse.json(
-        { error: "Every attached resource must belong to this organization." },
-        { status: 404 },
-      );
-    }
-  }
-
+  const { orgResourceIds: _orgResourceIds, ...scalarParsed } = parsed.data;
   const data = {
     ...scalarParsed,
     ...(textContent === undefined ? {} : { textContent }),
     resources: scalarParsed.resources === null ? undefined : scalarParsed.resources,
   };
-  // Strip relation-only field so it never hits Prisma update data.
-  delete (data as { orgResourceIds?: unknown }).orgResourceIds;
 
-  const lesson = await prisma.lesson.update({ where: { id }, data });
-
-  if (orgResourceIds !== undefined) {
-    await replaceLessonOrgResources(id, [...new Set(orgResourceIds)]);
+  // Everything from here on WRITES. Fold the scalar lesson update and the
+  // org-resource join reconcile into ONE literal `$transaction` array (defect
+  // 2 fix, 2026-07-29) so a mid-PATCH failure can never partially apply — the
+  // reproduced bug was the lesson rename committing while the join reconcile
+  // that followed it failed, leaving the client seeing a 500 for a write that
+  // had actually landed. Mirrors the shape in
+  // app/api/community/roadmap/steps/[id]/route.ts (see its "literal
+  // `$transaction` array" comment). The join statements are rebuilt inline
+  // rather than calling `replaceLessonOrgResources` (lib/org/resources.ts,
+  // owned by a different agent's branch) because that helper opens its OWN
+  // `$transaction` internally — nesting it here would not compose into one
+  // atomic write.
+  let orgResourceLinksToRemove: string[] = [];
+  if (requestedOrgResourceIds !== undefined) {
+    const existingLinks = await prisma.lessonOrgResource.findMany({
+      where: { lessonId: id },
+      select: { resourceId: true },
+    });
+    orgResourceLinksToRemove = existingLinks
+      .map((l) => l.resourceId)
+      .filter((rid) => !requestedOrgResourceIds!.includes(rid));
   }
 
+  const lessonUpdateOp = prisma.lesson.update({ where: { id }, data });
+  const results = await prisma.$transaction([
+    lessonUpdateOp,
+    ...(orgResourceLinksToRemove.length > 0
+      ? [
+          prisma.lessonOrgResource.deleteMany({
+            where: { lessonId: id, resourceId: { in: orgResourceLinksToRemove } },
+          }),
+        ]
+      : []),
+    // Upsert, not create: re-sending an already-linked resource must RENUMBER
+    // it, not collide with the [lessonId, resourceId] unique index.
+    ...(requestedOrgResourceIds ?? []).map((resourceId, i) =>
+      prisma.lessonOrgResource.upsert({
+        where: { lessonId_resourceId: { lessonId: id, resourceId } },
+        update: { sortOrder: i },
+        create: { lessonId: id, resourceId, sortOrder: i },
+      }),
+    ),
+  ]);
+  const lesson = results[0] as Awaited<typeof lessonUpdateOp>;
+
+  // Fresh read, post-commit (reads don't need to be inside the write
+  // transaction) — only when this PATCH actually touched attachments.
   const links =
-    orgResourceIds !== undefined
+    requestedOrgResourceIds !== undefined
       ? await prisma.lessonOrgResource.findMany({
           where: { lessonId: id },
           ...orgResourceLinksInclude,
