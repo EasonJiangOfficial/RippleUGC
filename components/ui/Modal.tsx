@@ -105,13 +105,28 @@ export const Modal = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
-            className={`relative w-full ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
+            // `modal-panel` (app/globals.css) caps this box at the viewport
+            // height so it can NEVER exceed the screen — a modal taller than
+            // the viewport used to sit centered inside a non-scrolling
+            // overlay, clipping equally off the top AND bottom with no way
+            // to reach the buttons (components/accounts/
+            // ConnectWarmupWarningModal.tsx's Instagram callout hit this on
+            // an iPhone SE). `flex flex-col` + the scrollable child below
+            // makes any over-tall content scroll internally instead.
+            className={`modal-panel relative flex w-full flex-col ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
           >
             {/* Liquid blob in modal background */}
             <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-blue-600/20 blur-3xl pointer-events-none" />
             <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-32 h-32 rounded-full bg-blue-500/20 blur-3xl pointer-events-none" />
-            
-            <div className="relative z-10 p-6">
+
+            {/* `min-h-0` lets this flex child shrink below its content's
+                natural size so `overflow-y-auto` actually gets to scroll
+                instead of pushing the panel past `modal-panel`'s cap — a
+                bare `flex-1` alone is not enough (flex items default to
+                `min-height: auto`, i.e. their content size). A short modal's
+                content never reaches this cap, so this box never grows a
+                scrollbar or changes size for any currently-working modal. */}
+            <div className="relative z-10 min-h-0 flex-1 overflow-y-auto p-6">
               <div className="flex items-center justify-between mb-6">
                 {title && (
                   <h3 className="text-xl font-semibold tracking-tight text-themed">
