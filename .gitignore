@@ -165,6 +165,12 @@ CLAUDE.local.md
 # Proof stages of the orchestration pipeline gate on a worktree path, so this
 # needs to be versioned, not per-developer.
 !.claude/test-gate.json
+# Exception: the hooks directory. The scripts in here are already tracked, so
+# `.claude/*` does not currently hide them — but `git add .claude/hooks/...`
+# warns that the path is ignored, and anything newly added here would be
+# silently skipped. The Stop gate lives in this directory; it must not be
+# possible to lose it to an ignore rule.
+!.claude/hooks/
 # Exception: the portfolio-maker skill is a shipped project deliverable —
 # the portfolio generation worker invokes /ugc-portfolio-maker, which in
 # turn invokes /ui-ux-pro-max, /design-taste-frontend, /critique,
