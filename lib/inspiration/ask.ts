@@ -654,8 +654,10 @@ async function popularCreatorVideoSearch(
       creator: {
         isPopular: true,
         ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
+        // Spread to a MUTABLE array — Prisma's generated `in` filter is typed
+        // `string[]`, and `AskRetrievalFilters.campaignIds` is `readonly`.
         ...(filters.campaignIds && filters.campaignIds.length > 0
-          ? { popularCampaignId: { in: filters.campaignIds } }
+          ? { popularCampaignId: { in: [...filters.campaignIds] } }
           : {}),
       },
     },
@@ -735,7 +737,7 @@ export async function searchCreators(
       // Campaign attachment — when the question names a campaign, only
       // creators actually attached to it are eligible.
       ...(filters.campaignIds && filters.campaignIds.length > 0
-        ? { popularCampaignId: { in: filters.campaignIds } }
+        ? { popularCampaignId: { in: [...filters.campaignIds] } }
         : {}),
       // No usable name token ("who are the top creators?") is a request for
       // the TOP of the popular list, not a miss — fall through to the ranked
