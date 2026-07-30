@@ -1608,8 +1608,46 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     post.status === "SCHEDULED" &&
     post.publishJobId == null &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) === 0;
+  // ─── CREATOR FLAG RAISE — the fourth hold trigger ─────────────────────────
+  //
+  // Owner bug 2026-07-30: #1198 shipped the creator "Require approval before
+  // publishing" toggle, but the three triggers above are all about a post
+  // ARRIVING somewhere (a re-queue, a campaign move, a draft being finalized).
+  // None of them fires when the only thing that changed is the creator's
+  // INTENT on a post that already exists. So flipping the toggle on a live
+  // SCHEDULED post persisted the column (`baseUpdateData` below has always
+  // written it) and changed nothing else: the row stayed SCHEDULED, its publish
+  // job stayed queued, and the post's public review page kept reporting "No
+  // approval needed". The toggle was inert exactly where a creator most expects
+  // it to work.
+  //
+  // Shape: a RISING EDGE (null/false → true) on a HOLDABLE row. Both halves
+  // matter. Requiring a rising edge makes a re-send of `true` on an
+  // already-held post a no-op instead of a second demote + a second stale-job
+  // sweep. Requiring `SCHEDULED` is what keeps this conservative — it is the
+  // only status from which a hold is both meaningful and safe:
+  //   - PENDING_APPROVAL is already held (and a brand-held row must not be
+  //     re-held by a creator flag);
+  //   - FAILED / REJECTED are not publishing, and their re-queue path already
+  //     re-derives the hold from the persisted column via isRequeueToScheduled;
+  //   - PUBLISHED / PUBLISHING / CANCELLED never reach here (the
+  //     editable-statuses guard 409s them, because `nextCreatorRequireApproval`
+  //     counts as `editsOtherFields`).
+  // The hold DECISION itself is still made by the routing below via
+  // `postNeedsApproval`, never by a user-supplied status — so `USER_TRANSITIONS`
+  // stays untouched and a creator still cannot PATCH their way to
+  // PENDING_APPROVAL directly.
+  const isCreatorHoldRaiseWhileHoldable =
+    nextCreatorRequireApproval === true &&
+    post.creatorRequireApproval !== true &&
+    post.status === "SCHEDULED";
   let reHoldForApproval = false;
-  if (isRequeueToScheduled || isCampaignMoveWhileHoldable || isDraftFinalize) {
+  if (
+    isRequeueToScheduled ||
+    isCampaignMoveWhileHoldable ||
+    isDraftFinalize ||
+    isCreatorHoldRaiseWhileHoldable
+  ) {
     const finalCampaignId =
       nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
     // The per-post creator intent for THIS write: the value the composer just
@@ -1658,7 +1696,71 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     post.status === "PENDING_APPROVAL" &&
     nextCampaignId !== undefined &&
     nextCampaignId !== post.campaignId;
-  const releaseFromHold = isCampaignChangeOffHeld && !reHoldForApproval;
+  // ─── CREATOR FLAG DROP — the release counterpart of the fourth trigger ─────
+  //
+  // The symmetric half of `isCreatorHoldRaiseWhileHoldable`. A creator who held
+  // their own post and then changes their mind turns the toggle back OFF; that
+  // must RELEASE the post, not merely clear a column while the row sits held
+  // forever. It is the same transition `POST /api/posts/[id]/self-approve`
+  // performs, and it runs through the SAME locked release block below that a
+  // campaign-move-off-approval already used — there is deliberately no second
+  // implementation of "PENDING_APPROVAL → SCHEDULED + re-enqueue" added here.
+  //
+  // FALLING EDGE only (`true → false`), and only off a row the CREATOR held
+  // (`post.creatorRequireApproval === true` — the same column /self-approve
+  // requires). A post held by a BRAND carries that column null/false, so this
+  // predicate cannot even see it.
+  const isCreatorHoldDropOffHeld =
+    post.status === "PENDING_APPROVAL" &&
+    post.creatorRequireApproval === true &&
+    nextCreatorRequireApproval === false;
+  // Belt AND braces, mirroring rule 3 of the /self-approve docblock: even for a
+  // row that DOES carry the creator flag, refuse if the campaign it will sit on
+  // after this write currently has a LIVE brand gate. A creator must never be
+  // able to clear a brand's hold by unticking their own checkbox.
+  //
+  // Read RAW COLUMNS (`brandId`, `requireApproval`, `approvalMode`) rather than
+  // `isBrandSponsoredCampaign`, for the reason that route spells out:
+  // `isBrandSponsoredCampaign` needs `brand.orgType` loaded and returns false
+  // when it is missing — the right failure direction for a HOLD decision and
+  // the WRONG one for a RELEASE decision. Raw columns cannot be widened by a
+  // forgotten select.
+  //
+  // This cannot strand a post. The gate's creator branch only holds when
+  // `campaign == null || campaign.brandId == null`; this refuses only when
+  // `brandId != null`. The two sets are disjoint, so hold-condition ≡
+  // release-condition and every self-held post stays self-releasable. A row
+  // that reaches the refusal gained its brand AFTER the hold — and in exactly
+  // that case the brand's own /approve now matches on brandId and the post is
+  // in the brand approval queue, so it still is not stuck.
+  //
+  // Runs BEFORE any write (the parent CAS is far below), so a refusal leaves
+  // the hold, the targets, and the flag exactly as they were.
+  if (isCreatorHoldDropOffHeld) {
+    const gateCampaignId =
+      nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+    const gatingCampaign = gateCampaignId
+      ? await prisma.campaign.findUnique({
+          where: { id: gateCampaignId },
+          select: { brandId: true, requireApproval: true, approvalMode: true },
+        })
+      : null;
+    if (
+      gatingCampaign?.brandId != null &&
+      gatingCampaign.requireApproval === true &&
+      gatingCampaign.approvalMode !== "NONE"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "This post is awaiting brand approval — only the brand can release it.",
+        },
+        { status: 403 },
+      );
+    }
+  }
+  const releaseFromHold =
+    (isCampaignChangeOffHeld || isCreatorHoldDropOffHeld) && !reHoldForApproval;
   // The status the re-queue paths persist: PENDING_APPROVAL when the gate holds
   // it, else SCHEDULED. Used for BOTH the explicit REJECTED → SCHEDULED move and
   // the FAILED reschedule path so neither can publish past an approval gate.
@@ -1692,6 +1794,15 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // same resolvedStatus, so the new targets are born held too, and `canEnqueue`
   // is already gated on `!reHoldForApproval` so no publish job is minted.
   if (isDraftFinalize && reHoldForApproval && !isReschedule) {
+    resolvedStatusUpdate = "PENDING_APPROVAL";
+  }
+  // Creator flag raised on a live SCHEDULED post: like the draft finalize, the
+  // row is SCHEDULED today and nothing above would move it. Pin it here so the
+  // locked re-hold block below demotes the targets and clears the LIVE publish
+  // job under the parent lock — the one thing that must not be skipped, since a
+  // row reading "Pending approval" while its publish job is still queued would
+  // publish anyway.
+  if (isCreatorHoldRaiseWhileHoldable && reHoldForApproval && !isReschedule) {
     resolvedStatusUpdate = "PENDING_APPROVAL";
   }
   // Codex F5 (release gap): the held-post RELEASE deliberately does NOT flip the
