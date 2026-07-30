@@ -70,12 +70,19 @@ const APPROVED_STATUSES = new Set([
  *
  * @param postId  resolved from the TOKEN — never from client input.
  * @param brandId the campaign's brand, for the alert notification.
+ * @param token   the token the caller presented. Folded into the authoritative
+ *   stamp's `where` so revocation/expiry/rotation are enforced by the DATABASE
+ *   at write time rather than only by `resolveReviewLink`'s earlier read (see
+ *   the stamp below). Optional so existing callers keep compiling; when it is
+ *   omitted the token-identity predicate is simply skipped and the other
+ *   preconditions still apply.
  */
 export async function applyReviewLinkDecision(
   postId: string,
   brandId: string | null,
   decision: "APPROVED" | "REJECTED",
   reason: string | null,
+  token?: string,
 ): Promise<ReviewActionResult> {
   // Read the CURRENT status to decide between "apply", "idempotent replay",
   // and "clean refusal". This read is advisory only — the authoritative guard
@@ -147,11 +154,43 @@ export async function applyReviewLinkDecision(
   // must never produce. Stamping first, guarded on the post still being
   // PENDING_APPROVAL, means the worst case is the benign inverse: a stamp on a
   // post whose decision then failed, which we roll back below.
+  //
+  // ── AND it is the AUTHORITATIVE LINK RE-CHECK (cross-review finding) ──────
+  // `resolveReviewLink` validated the token, its expiry, its revocation and
+  // both kill switches in a SEPARATE earlier read. Between that read and this
+  // write the brand can revoke the link — and the old `where` matched on id +
+  // status only, so the stamp landed and publication was scheduled AFTER the
+  // revocation had committed. Re-reading would just move the race; the fix is
+  // to make the DATABASE enforce every precondition in the same atomic
+  // statement that claims the row. If any predicate no longer holds, this
+  // matches 0 rows and we refuse.
+  //
+  // `reviewDecidedAt` is captured in a local so the rollback below can target
+  // OUR OWN stamp precisely (see there).
+  const stampedAt = new Date();
   const stamp = await prisma.scheduledPost.updateMany({
-    where: { id: postId, status: "PENDING_APPROVAL" },
+    where: {
+      id: postId,
+      status: "PENDING_APPROVAL",
+      // Token IDENTITY: this must still be the very link the caller presented.
+      // A rotation (which mints a new token) invalidates this decision.
+      ...(token != null ? { reviewPublicId: token } : {}),
+      // The off-switch, honoured at the instant of the write.
+      reviewLinkRevokedAt: null,
+      // Expiry, evaluated by the DB against the same statement.
+      reviewLinkExpiresAt: { gt: stampedAt },
+      // A row whose video was detached has nothing to publish.
+      videoId: { not: null },
+      // PER-POST kill switch: `false` means "never link this one". null/true
+      // are both allowed, so this cannot be written as `not: false` (SQL
+      // `NOT (col = false)` is UNKNOWN for NULL and would wrongly exclude it).
+      OR: [{ autoFeedbackOverride: null }, { autoFeedbackOverride: true }],
+      // ACCOUNT-WIDE kill switch on the post's owner.
+      user: { reviewLinksDisabled: false },
+    },
     data: {
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
-      reviewDecidedAt: new Date(),
+      reviewDecidedAt: stampedAt,
     },
   });
   if (stamp.count === 0) {
@@ -179,13 +218,34 @@ export async function applyReviewLinkDecision(
   );
 
   if (!result.success) {
-    // Roll the provenance stamp back so a post that stayed PENDING_APPROVAL is
-    // not left looking like it was decided through the link.
+    // ── Roll the provenance stamp back — UNCONDITIONALLY ON STATUS ──────────
+    // CONFIDENTIALITY FIX (cross-review finding, 2026-07-30). This rollback
+    // used to require `status: "PENDING_APPROVAL"`, which is precisely the
+    // predicate that CANNOT hold in the race that matters:
+    //
+    //   1. an anonymous feedback request stamps PUBLIC_LINK here;
+    //   2. an authenticated brand rejection concurrently wins the status
+    //      transition and writes its own PRIVATE `rejectionReason`;
+    //   3. `handleApprovalDecision` fails for us, so we land here;
+    //   4. the old rollback matched 0 rows (the row is REJECTED now, not
+    //      PENDING_APPROVAL) and the PUBLIC_LINK stamp SURVIVED;
+    //   5. `toPublicReviewView` echoes `submittedFeedback` whenever provenance
+    //      is PUBLIC_LINK — serving the BRAND'S PRIVATE NOTE about the
+    //      creator's work to an anonymous holder of the link.
+    //
+    // So the rollback is keyed on OUR OWN stamp instead of on the status:
+    // `reviewDecidedAt: stampedAt` is the exact value we wrote moments ago, so
+    // this can only ever clear the stamp THIS call made. A concurrent public
+    // decision that genuinely succeeded wrote a different timestamp and is
+    // therefore untouched. If two calls ever collided on the same millisecond
+    // the loser could clear the winner's provenance — which under-claims a
+    // decision rather than leaking anything, the safe direction this module
+    // consistently chooses.
     await prisma.scheduledPost.updateMany({
       where: {
         id: postId,
-        status: "PENDING_APPROVAL",
         reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
+        reviewDecidedAt: stampedAt,
       },
       data: { reviewDecidedVia: null, reviewDecidedAt: null },
     });

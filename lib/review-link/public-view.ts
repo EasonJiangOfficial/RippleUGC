@@ -42,12 +42,25 @@ import type {
  *   - `targets` / `connectedAccount` (platform usernames + OAuth material)
  *   - `platformPosts` (view counts, earnings, manual overrides)
  *   - `approvalRecords` (Discord/Slack channel + message ids)
- *   - `scheduledAt`, `publishJobId`, `sortOrder` (brand-internal operations)
+ *   - `sortOrder` (brand-internal operations)
  *   - sibling posts on the same campaign
+ *
+ * `scheduledAt` and `publishJobId` ARE selected as of 2026-07-30 but are NEVER
+ * serialized — they are read only by `publishIsInFlight` to decide whether the
+ * page may claim the video is "on its way as scheduled". Same pattern, and same
+ * obligation, as `campaign.requireApproval` and `user.reviewLinksDisabled`
+ * below: a column that gates a decision server-side, kept out of
+ * `PublicReviewView` by the object literal in `toPublicReviewView` and pinned
+ * there by the exact-equality test.
  */
 export const PUBLIC_REVIEW_SELECT = {
   id: true,
   status: true,
+  // DECISION-ONLY (never serialized) — see the note above. `publishJobId` is a
+  // BullMQ job id, which is brand-internal operational detail; leaking it would
+  // tell an anonymous holder about our queue. Only the derived boolean escapes.
+  scheduledAt: true,
+  publishJobId: true,
   description: true,
   videoId: true,
   rejectionReason: true,
@@ -84,6 +97,13 @@ export const PUBLIC_REVIEW_SELECT = {
 export interface PublicReviewRow {
   id: string;
   status: string;
+  /**
+   * NON-NULLABLE in the schema, typed nullable here only so a partial fixture
+   * or a future `select` cannot make this file throw. "No scheduled date" is
+   * NOT a reachable production state — do not build copy for it.
+   */
+  scheduledAt: Date | null;
+  publishJobId: string | null;
   description: string;
   videoId: string | null;
   rejectionReason: string | null;
@@ -103,43 +123,93 @@ export interface PublicReviewRow {
 
 /**
  * Did this SCHEDULED/PUBLISHING post reach that state via a genuine reviewer
- * decision, or did it skip approval entirely because none was ever
- * configured? There is no `approvedAt` (or equivalent) column on
- * `ScheduledPost` — see the FIX 1 brief — so this is derived from what IS
- * persisted, in order of confidence:
+ * decision? Answered from PER-POST PROVENANCE ONLY.
  *
- *  1. `reviewDecidedVia === PUBLIC_LINK` is PROOF, not an inference:
- *     `applyReviewLinkDecision` (lib/review-link/actions.ts) stamps it only
- *     inside the atomic compare-and-set that moves a row OUT of
- *     `PENDING_APPROVAL`. Its presence means a real decision happened through
- *     this exact link, full stop — and it stays true even if the campaign's
- *     approval settings are changed afterward, which is why it is checked
- *     FIRST and short-circuits the campaign check below.
- *  2. Otherwise, fall back to whether the campaign's CURRENT settings would
- *     ever route a post through approval at all — `requireApproval === true`
- *     AND `approvalMode` is a real destination, not `"NONE"` (the same
- *     boolean `postNeedsApproval`, lib/approval/gate.ts, computes at
- *     creation time). In production today every campaign is
- *     `approvalMode: "NONE"`, so this covers 100% of existing SCHEDULED rows.
+ * `reviewDecidedVia === PUBLIC_LINK` is PROOF, not an inference:
+ * `applyReviewLinkDecision` (lib/review-link/actions.ts) stamps it only
+ * alongside the atomic compare-and-set that moves a row OUT of
+ * `PENDING_APPROVAL`, and rolls it back if that decision then fails. Its
+ * presence means a real decision happened through this exact link, full stop —
+ * and it stays true even if the campaign's approval settings change afterward,
+ * because a decision that happened cannot be un-happened by a config edit.
  *
- * This fails CLOSED toward "not required": a null/missing campaign or a
- * missing `approvalMode`/`requireApproval` reports `false`, never `true`.
- * That asymmetry is deliberate. The one case this heuristic cannot resolve —
- * a campaign that CURRENTLY requires approval but has no public-link proof,
- * which is either a genuine approval made by an authenticated brand member
- * through the dashboard (not this link), or a post scheduled before approval
- * was turned on — is judged `false` (not genuine) here. Reporting "no
- * approval needed" under-states a real dashboard approval; reporting
- * "Approved" would claim a sign-off nobody can prove. Under-claiming is the
- * safe direction; over-claiming is the bug this function exists to prevent.
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHY THE CAMPAIGN-CONFIG FALLBACK WAS REMOVED (cross-review finding, 2026-07-30)
+ *
+ * This used to fall back to the campaign's CURRENT `requireApproval` +
+ * `approvalMode` when there was no link proof, on the theory that a post could
+ * only have reached SCHEDULED through approval if the campaign demanded it.
+ * That reads LIVE CONFIG as though it were a fact about a SPECIFIC POST, and it
+ * is retroactive:
+ *
+ *   a post goes SCHEDULED while approval is OFF (nobody approves anything) ->
+ *   the brand later turns `requireApproval` ON with a real `approvalMode` ->
+ *   already-scheduled posts are NEVER re-held, but this function starts
+ *   returning true for them, and the page reports "Approved" for a post nobody
+ *   ever approved.
+ *
+ * That is the exact class of lie #1173 was written to kill, reintroduced one
+ * level down. It was latent in production only because every campaign has
+ * approval off today; it would arm itself the first time the owner enabled
+ * approval on any campaign, and would then misreport HISTORICAL posts.
+ *
+ * THE COST, stated plainly: a genuine approval made by an authenticated brand
+ * member through the dashboard has no per-post record on `ScheduledPost` at all
+ * (there is no `approvedAt`, and an `ApprovalRecord` does not exist for posts
+ * with no Discord/Slack integration), so it now under-reports as "no approval
+ * needed". That is the direction this file has always chosen: under-claiming a
+ * decision is safe, over-claiming one is the bug. Fixing it properly needs a
+ * per-post decision column, not a guess from config.
+ * ────────────────────────────────────────────────────────────────────────────
  */
 export function approvalWasGenuine(row: PublicReviewRow): boolean {
-  if (row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK) return true;
-  return (
-    row.campaign?.requireApproval === true &&
-    row.campaign?.approvalMode != null &&
-    row.campaign.approvalMode !== "NONE"
-  );
+  return row.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK;
+}
+
+/**
+ * Is this post ACTUALLY going somewhere? The narrow question behind "so it's on
+ * its way as scheduled".
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * WHY THIS EXISTS: `SCHEDULED_NO_APPROVAL_NEEDED` FIXED ONE LIE AND TOLD A
+ * SMALLER ONE.
+ *
+ * That status stopped claiming "Approved" for a post nobody approved — the real
+ * fix, and it stays. But its copy then asserted something else unverified: "so
+ * it's on its way as scheduled. Nothing else is needed from you." Measured
+ * read-only in production on 2026-07-30, of 64 live SCHEDULED/PUBLISHING review
+ * links:
+ *
+ *   - 60 were future-dated AND carried a `publishJobId` — the sentence is TRUE.
+ *   - 4 were PAST-DUE with `publishJobId = null` — never enqueued at all, one
+ *     ~14 hours overdue (the owner's own "Personal Brand" row, which is how
+ *     this was found). Nothing is on its way for these. The sentence is FALSE.
+ *
+ * The split was perfectly clean — 0 future-without-job, 0 past-due-with-job —
+ * which is what makes it sound to derive the answer from just these two
+ * columns rather than guessing.
+ *
+ * TWO COLUMNS, TWO DIFFERENT PROOFS, hence the OR:
+ *   - `publishJobId != null` means the queue HAS it. Even long past due, the
+ *     worker owns the row and it is genuinely in flight.
+ *   - `scheduledAt > now` means its moment simply has not arrived. Not being
+ *     enqueued yet is normal and expected here, not a stall.
+ * Neither holding — past due AND never enqueued — is the stalled state, and it
+ * is the ONLY case that must stop claiming forward motion.
+ *
+ * NOT A HEALTH CHECK, and deliberately not reported as one. `false` here means
+ * "we will not assert this is moving", never "the pipeline is broken" — the
+ * page must say LESS, not explain a stall to an anonymous outsider. Why those
+ * four were never enqueued is a separate defect in the enqueue path and is
+ * expressly NOT this file's business.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+export function publishIsInFlight(
+  row: { scheduledAt: Date | null; publishJobId: string | null },
+  now: Date,
+): boolean {
+  if (row.publishJobId != null) return true;
+  return row.scheduledAt != null && row.scheduledAt.getTime() > now.getTime();
 }
 
 /**
@@ -158,11 +228,19 @@ export function approvalWasGenuine(row: PublicReviewRow): boolean {
  *   bug. Callers that already possess proof of a real decision (the anonymous
  *   approve/deny actions in `actions.ts`, which only run after a row leaves
  *   `PENDING_APPROVAL`) pass `true` directly without needing campaign data.
+ * @param dispatchIsInFlight Whether the post is genuinely moving — see
+ *   `publishIsInFlight`. Defaults to `true` (claim forward motion) because the
+ *   only callers that omit it are the anonymous approve/deny actions in
+ *   `actions.ts`, which run the instant they enqueue a publish job and so are
+ *   in flight BY CONSTRUCTION. It is also unreachable for them: they pass
+ *   `approvalWasRequired: true`, which takes the `APPROVED` branch before this
+ *   is consulted. The public GET always computes it explicitly.
  */
 export function toPublicStatus(
   status: string,
   rejectionReason: string | null,
   approvalWasRequired: boolean,
+  dispatchIsInFlight: boolean = true,
 ): PublicReviewStatus {
   switch (status) {
     case "PENDING_APPROVAL":
@@ -173,7 +251,15 @@ export function toPublicStatus(
     // claim a sign-off nobody gave (see `approvalWasGenuine`).
     case "SCHEDULED":
     case "PUBLISHING":
-      return approvalWasRequired ? "APPROVED" : "SCHEDULED_NO_APPROVAL_NEEDED";
+      // A GENUINE approval is not downgraded by a stalled queue: approval
+      // provenance answers "who decided", which a dispatch problem cannot
+      // retroactively change. Only the no-decision branch splits.
+      if (approvalWasRequired) return "APPROVED";
+      // Nobody approved it AND we cannot show it is moving. Say the one thing
+      // that IS provable — no review was required — and stop there.
+      return dispatchIsInFlight
+        ? "SCHEDULED_NO_APPROVAL_NEEDED"
+        : "NO_APPROVAL_NEEDED";
     // ALREADY LIVE — and this MUST NOT read as "APPROVED".
     //
     // Before auto-minting, only a deliberately shared post had a link, so
@@ -266,11 +352,16 @@ export function availableActionsFor(
  *  - `expiresAt`       The link's own expiry, so the page can warn before it
  *                      dies. Reveals nothing about the post.
  */
-export function toPublicReviewView(row: PublicReviewRow): PublicReviewView {
+export function toPublicReviewView(
+  row: PublicReviewRow,
+  /** Injectable clock — `publishIsInFlight` compares against it. */
+  now: Date = new Date(),
+): PublicReviewView {
   const status = toPublicStatus(
     row.status,
     row.rejectionReason,
     approvalWasGenuine(row),
+    publishIsInFlight(row, now),
   );
 
   // Echo feedback ONLY when it arrived through the public link (see above).

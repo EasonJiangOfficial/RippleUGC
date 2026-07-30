@@ -116,6 +116,9 @@ async function denyHandler(
     resolved.row.campaign?.brandId ?? null,
     "REJECTED",
     reason,
+    // Token folded in so revocation/expiry/rotation are re-enforced by the DB
+    // in the authoritative write, not just by the resolve above.
+    token,
   );
 
   if (!result.ok) {
