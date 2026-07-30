@@ -66,6 +66,11 @@ export default function HarnessIndex() {
       label: "Public review page — already live (honest status, no buttons)",
     },
     {
+      href: "/review/harness/public-review?state=scheduled-no-approval",
+      label:
+        "Public review page — scheduled, no approval ever required (owner-reported bug fix)",
+    },
+    {
       href: "/review/harness/public-review?state=revoked",
       label: "Public review page — revoked link",
     },
