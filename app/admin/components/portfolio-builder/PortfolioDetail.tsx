@@ -1,11 +1,12 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   ExternalLink,
   Link2,
-  Loader2,
+
   Pencil,
   RefreshCw,
   Sparkles,
@@ -86,7 +87,7 @@ export default function PortfolioDetail({
   if (loading && !data) {
     return (
       <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-muted" />
       </div>
     );
   }
@@ -245,7 +246,7 @@ export default function PortfolioDetail({
             className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
           >
             {regenerating ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
             ) : (
               <Sparkles className="h-4 w-4" />
             )}
@@ -422,7 +423,7 @@ function OwnerCard({
               className="flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-sm text-themed-muted hover:text-themed disabled:opacity-50"
             >
               {busy === "unlink" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
               ) : (
                 <Unlink className="h-4 w-4" />
               )}
@@ -457,7 +458,7 @@ function OwnerCard({
           className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-600 disabled:opacity-50"
         >
           {busy === "link" ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
           ) : (
             <Link2 className="h-4 w-4" />
           )}

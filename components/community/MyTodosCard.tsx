@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Creator-dashboard "My to-dos" card — the creator's OWN personal to-do list
@@ -18,7 +19,7 @@ import {
   CheckCircle2,
   Circle,
   AlertCircle,
-  Loader2,
+
   Pencil,
   X,
 } from "lucide-react";
@@ -160,7 +161,7 @@ export function MyTodosCard() {
   if (todos === null) {
     return (
       <div className="flex items-center justify-center rounded-2xl surface-card p-5">
-        <Loader2 className="h-5 w-5 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={20} className="text-themed-dim" />
       </div>
     );
   }

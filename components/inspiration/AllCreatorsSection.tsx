@@ -1,10 +1,11 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Loader2,
+
   RefreshCw,
   Search,
   Star,
@@ -358,7 +359,7 @@ export function AllCreatorsSection() {
               className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06]"
             >
               {batchBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
@@ -587,7 +588,7 @@ function CreatorRow({
           }
         >
           {busy ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
           ) : (
             <Star className="h-3 w-3" />
           )}
@@ -608,7 +609,7 @@ function CreatorRow({
         aria-label={`Refresh @${creator.username}`}
       >
         {busy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
         ) : (
           <RefreshCw className="h-3.5 w-3.5" />
         )}

@@ -1,3 +1,4 @@
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 /**
  * TikTok-required UX section for the post planner.
  *
@@ -18,7 +19,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, AlertCircle } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
 
 export type TikTokPrivacyLevel =
@@ -235,7 +236,7 @@ export function TikTokPostSettings({
   if (loading) {
     return (
       <div className="border border-themed rounded-xl p-3 flex items-center gap-2 text-sm text-themed-dim">
-        <Loader2 className="w-4 h-4 animate-spin" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
         Loading TikTok account settings for @{username}…
       </div>
     );

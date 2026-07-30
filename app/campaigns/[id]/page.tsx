@@ -80,7 +80,7 @@ import {
   Check,
   X,
   RefreshCw,
-  Loader2,
+
   Hash,
   Sparkles,
   Youtube,
@@ -1940,7 +1940,7 @@ export default function CampaignDetailPage() {
                   disabled={savingName}
                   className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
-                  {savingName ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  {savingName ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
                 </button>
                 <button
@@ -2091,7 +2091,7 @@ export default function CampaignDetailPage() {
           groups the freshly-synced posts after a connect. */}
       {matchingActive && (
         <div className="flex items-center gap-2.5 rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
-          <Loader2 className="w-4 h-4 text-blue-500 animate-spin shrink-0" />
+          <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} className="shrink-0" />
           <span className="text-sm text-themed-muted">
             Matching videos across platforms…
           </span>
@@ -2436,7 +2436,7 @@ export default function CampaignDetailPage() {
                     disabled={savingHashtags}
                     className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                   >
-                    {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                     Save
                   </button>
                 </div>
@@ -2517,7 +2517,7 @@ export default function CampaignDetailPage() {
                   disabled={savingBudgetTarget}
                   className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
                 >
-                  {savingBudgetTarget ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
                   Save
                 </button>
               </div>
@@ -2870,7 +2870,11 @@ export default function CampaignDetailPage() {
                       : `${refreshesRemaining} refresh${refreshesRemaining !== 1 ? "es" : ""} remaining today`
                   }
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingViews ? "animate-spin" : ""}`} />
+                  {refreshingViews ? (
+                    <RippleLoader variant="inline" hideLabel color="current" label="Syncing" size={14} />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
                   {refreshingViews ? "Syncing…" : "Sync & Refresh"}
                   {refreshIsAdmin ? (
                     <span className="text-themed-dim ml-0.5">(unlimited)</span>
@@ -3005,7 +3009,7 @@ export default function CampaignDetailPage() {
                 disabled={rescheduling || !rescheduleDate}
                 className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded-lg disabled:opacity-50 transition-colors flex items-center gap-2"
               >
-                {rescheduling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {rescheduling && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />}
                 Reschedule
               </button>
             </div>

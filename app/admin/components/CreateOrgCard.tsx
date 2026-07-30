@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * CreateOrgCard — a single admin "Create X Account" card with the org type
@@ -21,7 +22,7 @@ import {
   Building2,
   Users2,
   Plus,
-  Loader2,
+
   Globe,
   Image,
   Palette,
@@ -229,7 +230,7 @@ export default function CreateOrgCard({
             disabled={creating}
             className="px-6 py-2.5 rounded-xl text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2 border border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface)] text-themed"
           >
-            {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            {creating ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : <Plus className="w-4 h-4" />}
             {creating ? "Creating..." : `Create ${noun} Account`}
           </button>
         </div>

@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * ⚠️ TEMPORARILY DISABLED (UI cleanup batch 2): the Portfolio feature's UI
@@ -25,7 +26,7 @@ import {
   ExternalLink,
   Pencil,
   Settings2,
-  Loader2,
+
   Globe,
 } from "lucide-react";
 
@@ -78,7 +79,7 @@ export function PortfolioContent() {
   if (loading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={24} className="text-themed-dim" />
       </div>
     );
   }
@@ -197,7 +198,7 @@ function OptionButton({
       className="flex items-start gap-3 rounded-xl surface-secondary p-4 text-left transition hover:border-[var(--color-primary)]/40 disabled:opacity-60"
     >
       <span className="mt-0.5 text-[var(--color-primary)]">
-        {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : icon}
+        {loading ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> : icon}
       </span>
       <span className="min-w-0">
         <span className="block text-sm font-semibold text-themed">{title}</span>

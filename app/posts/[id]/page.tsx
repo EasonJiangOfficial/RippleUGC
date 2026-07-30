@@ -1334,13 +1334,14 @@ export default function PostDetailPage() {
                     <Button
                       variant="secondary"
                       size="sm"
+                      isLoading={retryingTargetId === target.id}
                       disabled={retryingTargetId === target.id}
                       onClick={() => handleRetryTarget(target.id)}
                       className="shrink-0"
                     >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 mr-1.5 ${retryingTargetId === target.id ? "animate-spin" : ""}`}
-                      />
+                      {retryingTargetId !== target.id && (
+                        <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                      )}
                       {retryingTargetId === target.id ? "Retrying..." : "Retry"}
                     </Button>
                   ))}

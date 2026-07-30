@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Shared sidebar for the ORG-STAFF workspaces (/editor + /va).
@@ -30,7 +31,7 @@ import { cn } from "@/lib/utils";
 import {
   ChevronUp,
   Clapperboard,
-  Loader2,
+
   LogOut,
   Moon,
   PanelLeft,
@@ -355,10 +356,7 @@ export const WorkspaceSidebarContent = ({
                 className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {creatorSaving ? (
-                  <Loader2
-                    className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
-                    aria-hidden="true"
-                  />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
                 ) : (
                   <Clapperboard
                     className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"
@@ -398,10 +396,7 @@ export const WorkspaceSidebarContent = ({
                 className="group relative flex w-full items-center gap-x-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed-muted transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {creatorSaving && (
-                  <Loader2
-                    className="relative z-10 h-3.5 w-3.5 shrink-0 animate-spin"
-                    aria-hidden="true"
-                  />
+                  <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} className="relative z-10 shrink-0" />
                 )}
                 <span className="relative z-10 text-left">
                   Disable creator account

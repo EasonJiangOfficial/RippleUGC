@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -16,7 +17,7 @@ import {
   // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
   Clapperboard,
-  Loader2,
+
   Sun,
   Moon,
   Sparkles,
@@ -979,10 +980,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 >
                   {creatorSaving ? (
-                    <Loader2
-                      className="relative z-10 h-[18px] w-[18px] shrink-0 animate-spin text-themed-dim"
-                      aria-hidden="true"
-                    />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
                   ) : (
                     <Clapperboard
                       className="relative z-10 h-[18px] w-[18px] shrink-0 text-themed-dim group-hover:text-themed-muted transition-colors"

@@ -13,8 +13,8 @@ import {
   FileText,
   Trash2,
   Download,
-  X,
 } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface DocumentItem {
   id: string;
@@ -278,7 +278,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
                     className="p-1.5 rounded-lg hover:bg-red-500/20 transition-colors disabled:opacity-50"
                   >
                     {deletingId === doc.id ? (
-                      <X className="w-4 h-4 text-themed-dim animate-spin" />
+                      <RippleLoader variant="inline" hideLabel label="Deleting" size={16} />
                     ) : (
                       <Trash2 className="w-4 h-4 text-red-400" />
                     )}

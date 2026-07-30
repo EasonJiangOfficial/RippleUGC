@@ -1,4 +1,5 @@
 "use client";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * AdminUltraOpsPanel — the admin "Today's operations" card (Inc 9, plan §299).
@@ -9,7 +10,7 @@
  * AdminVaShiftCard pattern: separate child component + dedicated admin route.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Activity, AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { Activity, AlertTriangle, RefreshCw } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Badge } from "@/components/ui/Badge";
 import { AdminSectionHeader } from "./AdminSectionHeader";
@@ -77,7 +78,7 @@ export function AdminUltraOpsPanel() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted hover:text-themed disabled:opacity-50"
           >
             {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             )}
