@@ -180,6 +180,16 @@ export default function HarnessIndex() {
       href: "/review/harness/connect-warmup-warning-modal?case=remove-creator",
       label: "Modal regression check — RemoveCreatorDialog",
     },
+    {
+      href: "/review/harness/top-videos-defect1",
+      label:
+        "BrandTopVideos — defect-1 fix: grid survives an unrelated parent re-render",
+    },
+    {
+      href: "/review/harness/planner-remove-video",
+      label:
+        "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
+    },
   ];
 
   return (

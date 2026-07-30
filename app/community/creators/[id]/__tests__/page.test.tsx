@@ -111,6 +111,10 @@ vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => {
       topVideosProps.current = props;
       return React.createElement("div", { "data-testid": "top-videos" }, "Top videos");
     },
+    // The page imports this stable-reference seed constant alongside
+    // BrandTopVideos (defect-1 fix) — a full mock replaces the whole module,
+    // so it must be re-exported here too or the import throws.
+    EMPTY_TOP_VIDEOS: [],
   };
 });
 

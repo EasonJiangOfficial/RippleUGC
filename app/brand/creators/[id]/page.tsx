@@ -21,7 +21,10 @@ import { Spinner } from "@/components/ui/Spinner";
 import { getPlatformProfileUrl } from "@/lib/platform-display";
 import { CreatorCadenceSection } from "@/components/charts/CreatorCadenceSection";
 import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
-import { BrandTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
+import {
+  BrandTopVideos,
+  EMPTY_TOP_VIDEOS,
+} from "@/app/brand/dashboard/BrandTopVideosSection";
 import type { FetchTopVideos } from "@/app/brand/dashboard/BrandTopVideosSection";
 import { LatestPostsSection } from "@/app/brand/dashboard/LatestPostsSection";
 import type { FetchLatestPosts } from "@/app/brand/dashboard/LatestPostsSection";
@@ -455,7 +458,7 @@ export default function BrandCreatorDetailPage({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <BrandTopVideos
           key={`tv-${creatorId}-${matchVersion}`}
-          initialVideos={[]}
+          initialVideos={EMPTY_TOP_VIDEOS}
           fetchTopVideos={fetchTopVideos}
           scopeLabel={`from ${creator.name ?? "this creator"}`}
           thumbnailHealUrl={thumbnailHealUrl}

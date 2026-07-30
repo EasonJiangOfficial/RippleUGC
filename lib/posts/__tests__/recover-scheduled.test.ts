@@ -82,6 +82,11 @@ function installFindMany(opts: {
    * lets the both-ends sampling be exercised for real.
    */
   abandonedRows?: { id: string; scheduledAt: Date }[];
+  /**
+   * Rows with a video but ZERO targets, in the "DB". Modeled faithfully (sorted
+   * per `orderBy`, sliced by `take`) so the both-ends sample is exercised for real.
+   */
+  targetlessRows?: { id: string; scheduledAt: Date }[];
 }) {
   // sampleBothEnds now sorts on a two-key orderBy array — [{ scheduledAt },
   // { id }] — so the mock's own ordering direction lookup and the id
@@ -109,7 +114,11 @@ function installFindMany(opts: {
     return typeof args.take === "number" ? sorted.slice(0, args.take) : sorted;
   };
   mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
-    where: { scheduledAt?: { gte?: Date; lt?: Date }; campaignId?: unknown };
+    where: {
+      scheduledAt?: { gte?: Date; lt?: Date };
+      campaignId?: unknown;
+      targets?: unknown;
+    };
     orderBy?:
       | { scheduledAt?: "asc" | "desc" }
       | { scheduledAt?: "asc" | "desc"; id?: "asc" | "desc" }[];
@@ -137,6 +146,14 @@ function installFindMany(opts: {
         scheduledAt: new Date(NOW - (i + 1) * 60 * 1000),
       }));
       return typeof args.take === "number" ? legacy.slice(0, args.take) : legacy;
+    }
+    // TARGETLESS-WITH-VIDEO sample: `targets: { none: {} }` over the
+    // age-unbounded `lte` window (no `gte: floor`, no `campaignId: null`).
+    // Must be checked BEFORE the recoverable fallthrough, whose window is the
+    // bounded [floor, cutoff] pair and whose predicate is `targets: { some }`.
+    if (args.where.targets !== undefined && sa.gte === undefined) {
+      const rows = opts.targetlessRows ?? [];
+      return orderSliced(rows, args);
     }
     return opts.recoverable ?? [];
   });
@@ -166,6 +183,14 @@ function installCount(opts: {
    * the mock drop these, exactly as real Postgres would.
    */
   abandonedAncient?: number;
+  /**
+   * SCHEDULED rows with a video attached but ZERO targets — a FINISHED video
+   * with no destination account. Neither sweeper can heal it
+   * (`recoverOverdueScheduledPosts` requires `targets: { some: {} }`;
+   * `recoverDriveTargetlessShells` requires `video.driveFileId != null`), so it
+   * needs its own WARN bucket rather than being mislabeled "awaiting footage".
+   */
+  targetlessWithVideo?: number;
 }) {
   mocks.prisma.scheduledPost.count.mockImplementation(async (args: {
     where: {
@@ -173,6 +198,7 @@ function installCount(opts: {
       AND?: unknown;
       OR?: unknown;
       videoId?: unknown;
+      targets?: unknown;
       campaignId?: unknown;
     };
   }) => {
@@ -206,6 +232,14 @@ function installCount(opts: {
       const inWindow = opts.abandoned ?? 0;
       const ancient = opts.abandonedAncient ?? 0;
       return sa.gte !== undefined ? inWindow : inWindow + ancient;
+    }
+    // TARGETLESS-WITH-VIDEO — `videoId: { not: null }` + `targets: { none: {} }`
+    // over the age-unbounded `lte: cutoff` window (no `gte: floor`, same
+    // rationale as ABANDONED: a row whose only defect is a missing destination
+    // account stays broken as it ages, so its alert must not self-resolve).
+    // Discriminated by a top-level `videoId` filter on a NON-bare-`lt` window.
+    if (w.videoId !== undefined && w.targets !== undefined) {
+      return opts.targetlessWithVideo ?? 0;
     }
     return 0;
   });
@@ -430,10 +464,12 @@ describe("recoverOverdueScheduledPosts", () => {
       lte: new Date(NOW - OVERDUE_GRACE_MS),
       gte: new Date(NOW - MAX_OVERDUE_MS),
     });
-    // First AND clause = the unpublishability predicate.
-    expect(awaiting.AND[0]).toEqual({
-      OR: [{ videoId: null }, { targets: { none: {} } }],
-    });
+    // First AND clause = the unpublishability predicate: `videoId: null` ALONE.
+    // It is NOT `OR [videoId null, targets none]` — that also swallowed rows whose
+    // footage HAD landed but had no destination account, and then INFO-logged them
+    // as "awaiting footage … no video/targets yet" (false, and silent). Those rows
+    // are owned by the SCHEDULED_POSTS_TARGETLESS bucket.
+    expect(awaiting.AND[0]).toEqual({ videoId: null });
     // Second AND clause = the active-production signals. An Ultra script-drop
     // row (ultraScriptDroppedAt set + script set) matches via those; a planner
     // grid slot (campaignId set) matches via campaignId.
@@ -456,7 +492,10 @@ describe("recoverOverdueScheduledPosts", () => {
     );
     expect(abandonedCall).toBeDefined();
     const abandoned = abandonedCall![0].where;
-    expect(abandoned.OR).toEqual([{ videoId: null }, { targets: { none: {} } }]);
+    // An ABANDONED partial-create is an EMPTY shell: `videoId: null`, no OR. A row
+    // holding a real finished video belongs to SCHEDULED_POSTS_TARGETLESS instead.
+    expect(abandoned.videoId).toBeNull();
+    expect(abandoned.OR).toBeUndefined();
     expect(abandoned.campaignId).toBeNull();
     expect(abandoned.ultraScriptDroppedAt).toBeNull();
     expect(abandoned.script).toBeNull();
@@ -872,8 +911,8 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(pubCountCall![0].where.videoId).toEqual({ not: null });
     expect(pubCountCall![0].where.targets).toEqual({ some: {} });
 
-    // ANCIENT AWAITING-PRODUCTION count: bare `lt` floor + an AND of (videoless OR
-    // targetless) AND (a live production marker), and NO top-level videoId filter.
+    // ANCIENT AWAITING-PRODUCTION count: bare `lt` floor + an AND of videoless
+    // AND (a live production marker), and NO top-level videoId filter.
     // The marker guard is what keeps a markerless abandoned shell OUT of this
     // bucket (it belongs to the widened abandoned bucket instead).
     const awaitingCountCall = mocks.prisma.scheduledPost.count.mock.calls.find(
@@ -885,7 +924,7 @@ describe("recoverOverdueScheduledPosts", () => {
     expect(awaitingCountCall).toBeDefined();
     expect(awaitingCountCall![0].where.scheduledAt.lt).toEqual(floor);
     expect(awaitingCountCall![0].where.AND).toEqual([
-      { OR: [{ videoId: null }, { targets: { none: {} } }] },
+      { videoId: null },
       {
         OR: [
           { campaignId: { not: null } },
@@ -1097,6 +1136,7 @@ describe("recoverOverdueScheduledPosts", () => {
       skippedAncientAwaitingProduction: 0,
       skippedAwaitingProduction: 0,
       skippedAbandoned: 0,
+      skippedTargetlessWithVideo: 0,
       recoveredIds: [],
     });
     expect(mocks.recordAlert).not.toHaveBeenCalled();
@@ -1147,6 +1187,7 @@ describe("recoverOverdueScheduledPosts", () => {
       skippedAncientAwaitingProduction: 0,
       skippedAwaitingProduction: 0,
       skippedAbandoned: 0,
+      skippedTargetlessWithVideo: 0,
       recoveredIds: [],
     });
     expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
@@ -1497,5 +1538,145 @@ describe("hasActiveProductionMarker", () => {
     expect(hasActiveProductionMarker({ ...clean, creativePhase: "FILMING" })).toBe(
       true,
     );
+  });
+});
+
+/**
+ * TARGETLESS-WITH-VIDEO — the 2026-07-30 production incident.
+ *
+ * FOUR live rows (one the owner's own, campaign "Personal Brand") sat
+ * `status=SCHEDULED`, `scheduledAt` ~15h in the past, `publishJobId=null`, with a
+ * FINISHED video attached and a public review link shared — and ZERO
+ * `PostTarget` rows. They were invisible to BOTH sweepers:
+ *   - `recoverOverdueScheduledPosts` requires `targets: { some: {} }` to
+ *     re-enqueue (correctly — the worker throws on a targetless post), and then
+ *     mis-filed them into the videoless buckets, whose messages assert the row has
+ *     "no video/targets". That is FALSE for these rows: the video exists; the
+ *     missing thing is a DESTINATION ACCOUNT. Three of the four carried an
+ *     active-production marker, so they landed in `skippedAwaitingProduction`,
+ *     which is INFO-only and NEVER alerted → total silence. The fourth landed in
+ *     `skippedAbandoned`, whose live WARN row (occurrenceCount 2,444) claimed it
+ *     had "no video/targets" while holding a real video.
+ *   - `recoverDriveTargetlessShells` — the sweeper written for exactly this shape
+ *     — is gated on `video: { driveFileId: { not: null } }`
+ *     (lib/drive/recover-targetless-shells.ts:176). All four videos were direct
+ *     uploads (`driveFileId` null), so it never saw them.
+ *
+ * So the class had NO operator signal at all. These tests pin the missing bucket:
+ * counted, WARN-alerted under its OWN code, and — decisively — EXCLUDED from the
+ * videoless predicates so no alert can claim a video-bearing row has no video.
+ *
+ * The sweep still must NOT re-enqueue them: we cannot invent a destination
+ * account, and `reEnqueueScheduledPublish` clamps a past `scheduledAt` to
+ * `delayMs = 0`, so a re-enqueue would just fail the job in a tight loop.
+ */
+describe("targetless-with-video bucket (2026-07-30 incident)", () => {
+  it("counts SCHEDULED rows that have a video but ZERO targets and returns them as skippedTargetlessWithVideo", async () => {
+    installFindMany({});
+    installCount({ targetlessWithVideo: 4 });
+
+    const res = await recoverOverdueScheduledPosts(NOW);
+
+    expect(res.skippedTargetlessWithVideo).toBe(4);
+    // Never re-enqueued — no destination account exists to publish to.
+    expect(res.reEnqueued).toBe(0);
+    expect(mocks.postQueue.add).not.toHaveBeenCalled();
+  });
+
+  it("queries the bucket with videoId NOT null + zero targets over an age-UNBOUNDED window", async () => {
+    installFindMany({});
+    installCount({ targetlessWithVideo: 1 });
+
+    await recoverOverdueScheduledPosts(NOW);
+
+    const call = mocks.prisma.scheduledPost.count.mock.calls.find(
+      // Tight discriminator: the ANCIENT-PUBLISHABLE count also carries a
+      // top-level `videoId`, but with `targets: { some: {} }`.
+      (c) =>
+        c[0].where.videoId !== undefined &&
+        c[0].where.targets?.none !== undefined,
+    );
+    expect(call).toBeDefined();
+    const where = call![0].where;
+    expect(where.status).toBe("SCHEDULED");
+    expect(where.videoId).toEqual({ not: null });
+    expect(where.targets).toEqual({ none: {} });
+    // `lte: cutoff` with NO `gte: floor` — same rationale as ABANDONED: the row
+    // is just as broken at 30 days as at 15 hours, so the alert must not
+    // self-resolve the moment the row ages past MAX_OVERDUE_MS.
+    expect(where.scheduledAt).toEqual({ lte: new Date(NOW - OVERDUE_GRACE_MS) });
+  });
+
+  it("fires a WARN SCHEDULED_POSTS_TARGETLESS alert carrying the TRUE count and a bounded id sample", async () => {
+    installFindMany({
+      targetlessRows: [
+        { id: "tl-old", scheduledAt: new Date(NOW - 30 * 24 * 60 * 60 * 1000) },
+        { id: "tl-new", scheduledAt: new Date(NOW - 15 * 60 * 60 * 1000) },
+      ],
+    });
+    installCount({ targetlessWithVideo: 2 });
+
+    await recoverOverdueScheduledPosts(NOW);
+
+    const alert = mocks.recordAlert.mock.calls.find(
+      (c) => c[0].code === ALERT_CODES.SCHEDULED_POSTS_TARGETLESS,
+    );
+    expect(alert).toBeDefined();
+    expect(alert![0].severity).toBe("WARN");
+    expect(alert![0].source).toBe(ALERT_SOURCES.CRON_SCHEDULED_RECOVERY);
+    expect(alert![0].context.count).toBe(2);
+    // Both-ends sample: the set is age-skewed and grows, so a row that becomes
+    // targetless TODAY (the NEWEST member) must not be buried behind old ones.
+    expect(alert![0].context.sampleIds).toEqual(
+      expect.arrayContaining(["tl-old", "tl-new"]),
+    );
+    // The message must NOT claim the row has no video — that was the bug.
+    expect(alert![0].message).not.toMatch(/no video/i);
+  });
+
+  it("resolves the alert when the bucket is empty", async () => {
+    installFindMany({});
+    installCount({ targetlessWithVideo: 0 });
+
+    await recoverOverdueScheduledPosts(NOW);
+
+    expect(mocks.resolveAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: ALERT_CODES.SCHEDULED_POSTS_TARGETLESS }),
+    );
+  });
+
+  it("EXCLUDES video-bearing rows from the videoless buckets, so no alert claims a row with a video has none", async () => {
+    installFindMany({});
+    installCount({ awaiting: 0, ancientAwaiting: 0, abandoned: 0 });
+
+    await recoverOverdueScheduledPosts(NOW);
+
+    // In-window AWAITING PRODUCTION ("awaiting footage") must key on
+    // `videoId: null` ALONE. The old `OR: [{videoId:null},{targets:{none:{}}}]`
+    // also swallowed rows whose footage had ALREADY landed.
+    const awaitingCall = mocks.prisma.scheduledPost.count.mock.calls.find(
+      (c) => c[0].where.AND !== undefined && c[0].where.scheduledAt?.gte !== undefined,
+    );
+    expect(awaitingCall).toBeDefined();
+    expect(awaitingCall![0].where.AND[0]).toEqual({ videoId: null });
+
+    // ANCIENT awaiting-production: same narrowing.
+    const ancientAwaitingCall = mocks.prisma.scheduledPost.count.mock.calls.find(
+      (c) =>
+        c[0].where.AND !== undefined &&
+        c[0].where.scheduledAt?.lt !== undefined &&
+        c[0].where.scheduledAt?.gte === undefined,
+    );
+    expect(ancientAwaitingCall).toBeDefined();
+    expect(ancientAwaitingCall![0].where.AND[0]).toEqual({ videoId: null });
+
+    // ABANDONED: an empty shell has NO video. A row holding a real video is not
+    // an abandoned partial-create — it is a finished video missing a target.
+    const abandonedCall = mocks.prisma.scheduledPost.count.mock.calls.find(
+      (c) => c[0].where.campaignId === null,
+    );
+    expect(abandonedCall).toBeDefined();
+    expect(abandonedCall![0].where.videoId).toBeNull();
+    expect(abandonedCall![0].where.OR).toBeUndefined();
   });
 });
