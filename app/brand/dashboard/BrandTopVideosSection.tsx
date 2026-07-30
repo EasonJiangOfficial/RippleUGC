@@ -194,6 +194,22 @@ export interface BrandTopVideosProps {
 const PAGE_SIZE = 5;
 
 /**
+ * Stable empty seed for callers that don't bake any TopVideo-shaped payload
+ * server-side (the creator-detail pages — this card's page fetcher does all
+ * the real loading there; `initialVideos` is just the mount-time seed
+ * optimization). Passing a fresh `[]` LITERAL instead would hand the
+ * seed-reconcile effect below a new reference on every unrelated parent
+ * re-render — indistinguishable, by the identity check it deliberately uses
+ * (see that effect's comment), from a genuine new parent payload — and the
+ * effect would blank the already-loaded grid, cancel any in-flight load, and
+ * reset the sort/campaign filter, with nothing left to trigger a refetch.
+ * Sharing this one reference keeps the seed identity-stable across
+ * re-renders so the reconcile effect only fires when a caller hands down an
+ * actual new (non-empty) payload.
+ */
+export const EMPTY_TOP_VIDEOS: readonly TopVideo[] = [];
+
+/**
  * BRAND Top-Videos card with Day/Week/Month/All/Custom range tabs, a custom
  * date-range picker, and Prev/Next PAGE pagination ("1–5 of N") over the
  * server offset/nextOffset cursor. Owns its own state; the parent only
