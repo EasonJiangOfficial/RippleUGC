@@ -522,7 +522,9 @@ export default function OrgResourcesPage() {
               {/* At the root there IS no folder — the breadcrumb reads "All
                   resources" — so telling a brand-new leader "this folder is
                   empty" describes something that doesn't exist. */}
-              {folderId === null ? (
+              {/* Keyed on the LOADED contents, not the local folderId state, so
+                  the copy always describes the rows actually on screen. */}
+              {contents.folderId === null ? (
                 <>
                   <p className="text-sm font-medium">Your library is empty</p>
                   <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">

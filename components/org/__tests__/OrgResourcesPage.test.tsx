@@ -219,7 +219,10 @@ describe("empty state copy (LOW)", () => {
     );
     render(<OrgResourcesPage />);
     const panel = await screen.findByTestId("org-resources-empty");
-    expect(within(panel).getByText(/empty/i)).toBeTruthy();
+    // Must be the FOLDER copy specifically — asserting /empty/i alone passed
+    // vacuously against the root copy ("Your library is empty").
+    expect(within(panel).getByText(/this folder is empty/i)).toBeTruthy();
+    expect(within(panel).queryByText(/your library is empty/i)).toBeNull();
   });
 });
 
