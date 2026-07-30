@@ -159,6 +159,12 @@ CLAUDE.local.md
 # 21st.dev `magic` MCP for the portfolio worker. Per-developer overrides
 # stay in `.claude/settings.local.json` which remains gitignored.
 !.claude/settings.json
+# Exception: the test-gate contract. `.claude/*` swept it up, so it was absent
+# in every git worktree — `test-gate status <worktree>` returned unconfigured
+# (exit 3), and a fresh clone had no contract at all. Both the Integrate and
+# Proof stages of the orchestration pipeline gate on a worktree path, so this
+# needs to be versioned, not per-developer.
+!.claude/test-gate.json
 # Exception: the portfolio-maker skill is a shipped project deliverable —
 # the portfolio generation worker invokes /ugc-portfolio-maker, which in
 # turn invokes /ui-ux-pro-max, /design-taste-frontend, /critique,
