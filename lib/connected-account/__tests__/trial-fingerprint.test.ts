@@ -94,6 +94,7 @@ vi.mock("@/lib/alerts/record", () => ({
 import { recordFingerprintAndEnforce } from "../trial-fingerprint";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.socialAccountFingerprint.create.mockResolvedValue({});
@@ -198,6 +199,7 @@ describe("recordFingerprintAndEnforce", () => {
       .mockResolvedValueOnce({
         stripeSubscriptionId: null,
         managedByVa: { id: "va-assignment-1" },
+        ...ENTITLED_PLAN_FIELDS,
       }); // connecting user — ON the roster
     folderStore.rows = [
       {

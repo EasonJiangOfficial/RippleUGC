@@ -51,6 +51,7 @@ vi.mock("@/lib/alerts/record", () => ({
 import { runUltraScriptDrop } from "@/lib/ultra/script-drop";
 import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const NOW = new Date("2026-07-10T07:00:00.000Z");
 const PAST = new Date("2026-01-01T00:00:00.000Z");
 
@@ -123,6 +124,7 @@ describe("runUltraScriptDrop — debranded eligibility WHERE (R1 seam 4)", () =>
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           // own content — brand-null

@@ -34,9 +34,9 @@ import { prisma } from "@/lib/prisma";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
-  MANAGED_CREATOR_SELECT,
-  isVaManagedCreator,
-  type ManagedCreator,
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 import {
   buildDayGrids,
@@ -182,20 +182,21 @@ async function runUltraDispatch(
       // re-pins these SAME invariants (+ videoId) to close the read→claim race.
       creativePhase: true,
       editorState: true,
-      user: { select: MANAGED_CREATOR_SELECT },
+      user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
   if (!post) return { ok: false, error: "Post not found" };
   if (!post.campaignId) {
     return { ok: false, reason: "not-ultra", error: "Post has no campaign" };
   }
-  // PRODUCT MODEL (owner): dispatch is gated on ROSTER MEMBERSHIP alone — an
-  // assigned creator's own / community post is dispatched exactly like a
-  // brand-sponsored one (the old isBrandSponsoredCampaign gate is retired).
-  // Unrostered creators never reach this choke point (handleApprovalDecision
-  // keeps them on the legacy path); this is the fail-closed backstop for a
-  // direct caller. NOT a plan check — see lib/va/managed-creator.ts.
-  if (!isVaManagedCreator(post.user as ManagedCreator)) {
+  // PRODUCT MODEL (owner): dispatch is gated on ROSTER MEMBERSHIP — an assigned
+  // creator's own / community post is dispatched exactly like a brand-sponsored
+  // one (the old isBrandSponsoredCampaign gate is retired) — AND on CURRENT
+  // ENTITLEMENT, so a lapsed plan suspends staff dispatch the way the old
+  // `plan === "ULTRA"` gate did. Unrostered creators never reach this choke
+  // point (handleApprovalDecision keeps them on the legacy path); this is the
+  // fail-closed backstop for a direct caller. See lib/va/managed-creator.ts.
+  if (!isVaManagedFulfilmentActive(post.user as ManagedFulfilmentUser)) {
     return {
       ok: false,
       reason: "not-ultra",

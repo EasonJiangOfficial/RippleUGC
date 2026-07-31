@@ -1,0 +1,132 @@
+/**
+ * lib/plan-entitlement.ts — THE PLAN-RESOLUTION PRIMITIVES, AS A LEAF MODULE.
+ *
+ * ═══ WHY THIS FILE EXISTS (and why it is not just part of lib/plan.ts) ══════
+ * `effectivePlan` and the tier-policy sets used to live in `lib/plan.ts`. They
+ * still do, as far as every existing caller is concerned — `lib/plan.ts`
+ * re-exports every symbol below, so `import { effectivePlan } from "@/lib/plan"`
+ * keeps working unchanged at ~40 call sites.
+ *
+ * They were extracted because `lib/plan.ts` imports `next/server`, `next-auth`,
+ * `@/lib/auth` and `@/lib/session` (it also holds the session-based route
+ * guards), which makes it POISON for two consumers:
+ *
+ *   · the Railway worker (`worker/` runs as a separate process and must never
+ *     pull Next.js app code — see CLAUDE.md), and
+ *   · `lib/va/managed-creator.ts`, which the worker-reachable managed chain
+ *     imports and which `lib/scheduling/__tests__/import-boundary.test.ts`
+ *     transitively asserts stays clean of `next/*` and `next-auth`.
+ *
+ * `lib/va/managed-creator.ts` needs `effectivePlan` + `isProTierPlan` to answer
+ * "is this creator's managed fulfilment still paid for?" (see
+ * {@link isVaManagedFulfilmentActive} there). Importing `@/lib/plan` to get them
+ * would have turned that boundary test red and, in production, dragged
+ * `next-auth` into the worker bundle. Hence this module.
+ *
+ * ═══ WHAT MAY LIVE HERE ════════════════════════════════════════════════════
+ * ONLY things that are pure, synchronous, and free of Next.js / Prisma-client /
+ * session dependencies. Its entire import list is `import type` (fully erased)
+ * plus two pure leaves (`lib/plan-tiers`, `lib/trial-gate`). Anything needing
+ * `prisma`, a session, or a `NextResponse` belongs in `lib/plan.ts`, not here.
+ */
+import type { Plan as PrismaPlan } from "@prisma/client";
+
+import { type PlanTier, planTierFromDb } from "@/lib/plan-tiers";
+import { needsTrialDecision } from "@/lib/trial-gate";
+
+/** The app-level plan union. Aliased so this module reads standalone. */
+export type Plan = PlanTier;
+
+/**
+ * The RAW database plan — the Prisma enum, which still carries the `ULTRA`
+ * tombstone that spec Q17 removed from the product (see lib/plan-tiers.ts).
+ */
+export type DbPlan = PrismaPlan;
+
+/** Check whether a user's trial is still active. */
+function isTrialActive(trialEndsAt: Date | null): boolean {
+  if (!trialEndsAt) return false;
+  return trialEndsAt.getTime() > Date.now();
+}
+
+/**
+ * The fields `effectivePlan` needs to resolve a user's REAL access tier. The
+ * subscription + decision fields are required so a lapsed trial can't keep MAX
+ * (see effectivePlan). Always `select: EFFECTIVE_PLAN_SELECT` so no call site
+ * silently omits one — an omitted `stripeSubscriptionId` would read as "no sub"
+ * and could wrongly downgrade a PAYING user.
+ */
+export interface EffectivePlanUser {
+  /**
+   * The RAW column value, not a narrowed {@link Plan}. Typed as the Prisma enum
+   * on purpose: every caller feeds this straight out of `prisma.user.findX`, and
+   * the column can still legally hold the `ULTRA` tombstone (spec Q17). Making
+   * callers pre-narrow would have pushed a `planTierFromDb` call to ~30 sites;
+   * narrowing HERE, inside `effectivePlan`, keeps the tombstone contained to the
+   * one function whose entire job is resolving a plan.
+   */
+  plan: DbPlan;
+  trialEndsAt: Date | null;
+  stripeSubscriptionId: string | null;
+  trialDecisionMade: boolean;
+}
+
+export const EFFECTIVE_PLAN_SELECT = {
+  plan: true,
+  trialEndsAt: true,
+  stripeSubscriptionId: true,
+  trialDecisionMade: true,
+} as const;
+
+export function effectivePlan(user: EffectivePlanUser): Plan {
+  // THE NARROWING BOUNDARY (spec Q17). `user.plan` is the raw column and may
+  // still hold the ULTRA tombstone; `plan` is the app-level tier and cannot.
+  // Everything below — and every caller — sees only the narrowed value, which
+  // is what makes `=== "ULTRA"` a compile error across the rest of the tree.
+  const plan = planTierFromDb(user.plan);
+  // ADMIN is an operator-granted tier, never trial-downgraded — pass it through
+  // as-is. (ULTRA used to be passed through here too, for the same reason; the
+  // tier no longer exists and a residual ULTRA row now resolves to MAX above,
+  // where the trial rules below apply to it exactly as they do to any MAX row.)
+  if (plan === "ADMIN") return plan;
+  // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
+  // this an expired trial would fall through to `user.plan` (= "MAX") and keep
+  // free MAX access everywhere (every gate keys off effectivePlan). A user who
+  // owes a trial decision (trial expired, not decided, no real paid sub) is
+  // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
+  // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
+  if (needsTrialDecision(user)) return "FREE";
+  return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
+}
+
+/**
+ * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
+ * (unlimited operator tier). Single source of truth for the "MAX or better"
+ * membership test used by session-based (requireMaxUser) and sessionless (e.g.
+ * the shared-feedback poster) gates alike, so the set can never drift between
+ * call sites.
+ *
+ * ULTRA used to sit above MAX in this list. Spec Q17 deleted the tier, and a
+ * residual ULTRA row now resolves to MAX through `effectivePlan`, so it is still
+ * admitted here — by the MAX entry, which is the correct reason.
+ */
+export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
+
+/** True when an already-resolved effective plan may use a MAX-tier feature. */
+export function isMaxTierPlan(plan: Plan): boolean {
+  return MAX_TIER_PLANS.includes(plan);
+}
+
+/**
+ * The tiers that unlock a marketed PRO-level (Pro or better) feature — the exact
+ * set `requireProUser` enforces. Single source of truth so any SESSIONLESS gate
+ * (e.g. the drive-watch worker poller, which re-checks the folder OWNER'S plan
+ * every tick) tests membership against the same list the creation-time route
+ * guard uses, and the two can never drift out of sync.
+ */
+export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
+
+/** True when an already-resolved effective plan may use a Pro-tier feature. */
+export function isProTierPlan(plan: Plan): boolean {
+  return PRO_TIER_PLANS.includes(plan);
+}

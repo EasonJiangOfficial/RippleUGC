@@ -21,7 +21,15 @@ import {
   PLAN_LIMITS as MARKETED_PLAN_LIMITS,
   type PlanLimit,
 } from "@/lib/plan-features";
-import { planTierFromDb } from "@/lib/plan-tiers";
+import {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  type EffectivePlanUser,
+  isMaxTierPlan,
+  isProTierPlan,
+  MAX_TIER_PLANS,
+  PRO_TIER_PLANS,
+} from "@/lib/plan-entitlement";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
@@ -133,93 +141,33 @@ export const PLAN_LIMITS = {
   ADMIN: ADMIN_LIMIT,
 } as const satisfies Record<Plan, PlanLimit>;
 
-/** Check whether a user's trial is still active. */
-function isTrialActive(trialEndsAt: Date | null): boolean {
-  if (!trialEndsAt) return false;
-  return trialEndsAt.getTime() > Date.now();
-}
-
 /**
- * The fields `effectivePlan` needs to resolve a user's REAL access tier. The
- * subscription + decision fields are required so a lapsed trial can't keep MAX
- * (see effectivePlan). Always `select: EFFECTIVE_PLAN_SELECT` so no call site
- * silently omits one — an omitted `stripeSubscriptionId` would read as "no sub"
- * and could wrongly downgrade a PAYING user.
- */
-export interface EffectivePlanUser {
-  /**
-   * The RAW column value, not a narrowed {@link Plan}. Typed as the Prisma enum
-   * on purpose: every caller feeds this straight out of `prisma.user.findX`, and
-   * the column can still legally hold the `ULTRA` tombstone (spec Q17). Making
-   * callers pre-narrow would have pushed a `planTierFromDb` call to ~30 sites;
-   * narrowing HERE, inside `effectivePlan`, keeps the tombstone contained to the
-   * one function whose entire job is resolving a plan.
-   */
-  plan: DbPlan;
-  trialEndsAt: Date | null;
-  stripeSubscriptionId: string | null;
-  trialDecisionMade: boolean;
-}
-
-export const EFFECTIVE_PLAN_SELECT = {
-  plan: true,
-  trialEndsAt: true,
-  stripeSubscriptionId: true,
-  trialDecisionMade: true,
-} as const;
-
-export function effectivePlan(user: EffectivePlanUser): Plan {
-  // THE NARROWING BOUNDARY (spec Q17). `user.plan` is the raw column and may
-  // still hold the ULTRA tombstone; `plan` is the app-level tier and cannot.
-  // Everything below — and every caller — sees only the narrowed value, which
-  // is what makes `=== "ULTRA"` a compile error across the rest of the tree.
-  const plan = planTierFromDb(user.plan);
-  // ADMIN is an operator-granted tier, never trial-downgraded — pass it through
-  // as-is. (ULTRA used to be passed through here too, for the same reason; the
-  // tier no longer exists and a residual ULTRA row now resolves to MAX above,
-  // where the trial rules below apply to it exactly as they do to any MAX row.)
-  if (plan === "ADMIN") return plan;
-  // Registration sets plan="MAX" and it is NEVER auto-downgraded, so without
-  // this an expired trial would fall through to `user.plan` (= "MAX") and keep
-  // free MAX access everywhere (every gate keys off effectivePlan). A user who
-  // owes a trial decision (trial expired, not decided, no real paid sub) is
-  // defaulted to FREE; paying restores MAX (Stripe `activatePro` writes the
-  // plan + sets trialDecisionMade). Active trials still resolve to MAX below.
-  if (needsTrialDecision(user)) return "FREE";
-  return isTrialActive(user.trialEndsAt) ? "MAX" : plan;
-}
-
-/**
- * The tiers that unlock a marketed MAX-level feature. ADMIN counts as allowed
- * (unlimited operator tier). Single source of truth for the "MAX or better"
- * membership test used by session-based (requireMaxUser) and sessionless (e.g.
- * the shared-feedback poster) gates alike, so the set can never drift between
- * call sites.
+ * ═══ PLAN RESOLUTION NOW LIVES IN lib/plan-entitlement.ts ══════════════════
+ * `effectivePlan`, `EFFECTIVE_PLAN_SELECT`, `EffectivePlanUser` and the tier
+ * policy sets were EXTRACTED to `@/lib/plan-entitlement` and are re-exported
+ * here unchanged, so every existing `from "@/lib/plan"` import keeps working.
  *
- * ULTRA used to sit above MAX in this list. Spec Q17 deleted the tier, and a
- * residual ULTRA row now resolves to MAX through `effectivePlan`, so it is still
- * admitted here — by the MAX entry, which is the correct reason.
+ * The move is a dependency fix, not a redesign: THIS module imports
+ * `next/server`, `next-auth`, `@/lib/auth` and `@/lib/session`, which makes it
+ * unimportable from the Railway worker and from `lib/va/managed-creator.ts`
+ * (whose cleanliness `lib/scheduling/__tests__/import-boundary.test.ts` asserts
+ * transitively). `isVaManagedFulfilmentActive` needs `effectivePlan` +
+ * `isProTierPlan`; pulling them from a leaf module is what lets it have them
+ * without dragging Next.js into the worker bundle.
+ *
+ * ⚠️ Do NOT re-inline these here, and do NOT add a `next/*`, `next-auth`,
+ * `@/lib/prisma` or `@/lib/session` import to `lib/plan-entitlement.ts` — either
+ * one re-arms the exact bundle failure this split removed.
  */
-export const MAX_TIER_PLANS: readonly Plan[] = ["MAX", "ADMIN"];
-
-/** True when an already-resolved effective plan may use a MAX-tier feature. */
-export function isMaxTierPlan(plan: Plan): boolean {
-  return MAX_TIER_PLANS.includes(plan);
-}
-
-/**
- * The tiers that unlock a marketed PRO-level (Pro or better) feature — the exact
- * set `requireProUser` enforces. Single source of truth so any SESSIONLESS gate
- * (e.g. the drive-watch worker poller, which re-checks the folder OWNER'S plan
- * every tick) tests membership against the same list the creation-time route
- * guard uses, and the two can never drift out of sync.
- */
-export const PRO_TIER_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
-
-/** True when an already-resolved effective plan may use a Pro-tier feature. */
-export function isProTierPlan(plan: Plan): boolean {
-  return PRO_TIER_PLANS.includes(plan);
-}
+export {
+  EFFECTIVE_PLAN_SELECT,
+  effectivePlan,
+  isMaxTierPlan,
+  isProTierPlan,
+  MAX_TIER_PLANS,
+  PRO_TIER_PLANS,
+};
+export type { EffectivePlanUser };
 
 function formatLimit(limit: number): string {
   return limit === Infinity ? "unlimited" : String(limit);

@@ -73,6 +73,7 @@ vi.mock("@/lib/email/video-card", () => ({ escapeHtml: (s: string) => s }));
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 
+import { ENTITLED_MANAGED_CREATOR, ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.vaWarmupTask.upsert.mockResolvedValue({});
@@ -214,7 +215,7 @@ function brandApprovedPostRow() {
     creativePhase: "FEEDBACK",
     editorState: "DONE",
     // ROSTERED creator (spec Q17: dispatch gates on MEMBERSHIP, not the plan).
-    user: { managedByVa: { id: "va-assignment-1" } },
+    user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS },
     // isBrandSponsoredCampaign — brandId set + non-COMMUNITY orgType.
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };
@@ -240,7 +241,7 @@ function installScheduleContext() {
     workingHours: null,
   });
   mocks.prisma.campaign.findMany.mockResolvedValue([
-    { id: CAMPAIGN_ID, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120 },
+    { id: CAMPAIGN_ID, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120, user: ENTITLED_MANAGED_CREATOR },
   ]);
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]); // no placed times
   mocks.prisma.scheduledPost.findFirst.mockResolvedValue(null); // no prior post

@@ -28,6 +28,7 @@ import { describe, it, expect } from "vitest";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { isVaManagedDriveOwner } from "@/lib/drive/va-working-hours";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 /** The worker's exact status derivation for an UNMANAGED import row. */
 function workerImportStatus(campaign: Parameters<typeof postNeedsApproval>[0]): string {
   return postNeedsApproval(campaign) ? "PENDING_APPROVAL" : "SCHEDULED";
@@ -38,7 +39,7 @@ describe("post-de-rostering auto-publish consequence (BLOCKER rationale)", () =>
     // The VaAssignment row is gone — whatever the plan says.
     expect(isVaManagedDriveOwner({ managedByVa: null })).toBe(false);
     // Positive control, so the assertions above can actually fail on a mutation.
-    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" } })).toBe(true);
+    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS })).toBe(true);
   });
 
   it("a non-brand campaign import is created SCHEDULED (auto-publishes), not held", () => {

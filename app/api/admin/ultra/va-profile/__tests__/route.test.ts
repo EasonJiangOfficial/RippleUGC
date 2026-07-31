@@ -348,7 +348,7 @@ describe("GET — returns profile + a live capacity report", () => {
     vaProfileFindUniqueMock.mockResolvedValue(null);
     vaAssignmentFindManyMock.mockResolvedValue([{ creatorUserId: "creator-1" }]);
     campaignFindManyMock.mockResolvedValue([
-      { id: "camp-1", userId: "creator-1", dailyVideos: 2, postIntervalMin: 120 },
+      { id: "camp-1", userId: "creator-1", dailyVideos: 2, postIntervalMin: 120, user: ENTITLED_MANAGED_CREATOR },
     ]);
 
     const res = await GET(getReq("va-1"));
@@ -370,7 +370,7 @@ describe("GET — returns profile + a live capacity report", () => {
     });
     vaAssignmentFindManyMock.mockResolvedValue([{ creatorUserId: "creator-1" }]);
     campaignFindManyMock.mockResolvedValue([
-      { id: "camp-1", userId: "creator-1", dailyVideos: 40, postIntervalMin: 120 },
+      { id: "camp-1", userId: "creator-1", dailyVideos: 40, postIntervalMin: 120, user: ENTITLED_MANAGED_CREATOR },
     ]);
 
     const res = await GET(getReq("va-1"));
@@ -513,6 +513,7 @@ describe("PATCH — per-VA creator cap (maxCreators)", () => {
 
 // Small helper: a real 403 NextResponse (avoids importing NextResponse at top just for this).
 import { NextResponse } from "next/server";
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 function NextResponse403(): NextResponse {
   return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 }

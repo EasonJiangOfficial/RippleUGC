@@ -11,6 +11,7 @@ import {
 } from "@/lib/drive/va-working-hours";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const TZ = "America/Los_Angeles";
 const NOW = new Date("2026-06-15T14:00:00.000Z");
 
@@ -68,7 +69,7 @@ describe("managed-creator drive folder selection", () => {
     };
     // Spec Q17: the worker's READY-import gate keys on roster MEMBERSHIP, not
     // the deleted ULTRA plan.
-    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" } })).toBe(true);
+    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS })).toBe(true);
     expect(resolveDriveImportFolderId(folder, true)).toBe("ready-123");
     expect(resolveDriveImportFolderId(folder, true)).not.toBe(folder.rawFolderId);
   });

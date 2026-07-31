@@ -9,7 +9,11 @@
 import { ReferenceVideoType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
-import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
+import {
+  MANAGED_CREATOR_WHERE,
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
+} from "@/lib/va/managed-creator";
 import {
   localDayWindowUtc,
   slotScheduledAtUtc,
@@ -812,14 +816,22 @@ export async function runUltraScriptDrop(
     cap: opts?.maxLlmGenerationsPerRun ?? MAX_LLM_GENERATIONS_PER_RUN,
   };
 
-  // MEMBERSHIP, not plan (spec Q17 deleted ULTRA). The script drop is staff
-  // work, so it runs for the creators a VA is actually assigned to.
-  const managedCreators = await prisma.user.findMany({
+  // MEMBERSHIP × ENTITLEMENT (spec Q17 deleted ULTRA). The script drop is staff
+  // work, so it runs for the creators a VA is actually assigned to — and only
+  // while they still pay for it. The `where` narrows by ROSTER only because
+  // `effectivePlan` is not expressible as a Prisma filter (it upgrades a FREE
+  // row with a live trial to MAX); the entitlement half is applied by the
+  // shared predicate immediately below. A lapsed creator simply stops receiving
+  // dropped scripts — `ensureDailyRows` correspondingly stops suppressing their
+  // ordinary self-serve rows, so they are never left with no rows at all — and
+  // their VaAssignment row is not touched.
+  const managedCreatorRows = await prisma.user.findMany({
     where: MANAGED_CREATOR_WHERE,
     select: {
       id: true,
       email: true,
       name: true,
+      ...MANAGED_FULFILMENT_SELECT,
       campaigns: {
         where: {
           isMaster: false,
@@ -846,6 +858,10 @@ export async function runUltraScriptDrop(
       },
     },
   });
+
+  const managedCreators = managedCreatorRows.filter((u) =>
+    isVaManagedFulfilmentActive(u),
+  );
 
   const summary: UltraScriptDropSummary = {
     creators: 0,

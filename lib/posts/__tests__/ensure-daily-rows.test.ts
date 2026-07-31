@@ -32,6 +32,7 @@ import {
 } from "@/lib/posts/ensure-daily-rows";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
 
 describe("parseLocalDate", () => {
@@ -169,6 +170,7 @@ describe("ensureDailyRows", () => {
     // generating daily rows for all 140 paying creators.
     mocks.prisma.user.findUnique.mockResolvedValue({
       managedByVa: { id: "va-assignment-1" },
+        ...ENTITLED_PLAN_FIELDS,
     });
 
     const res = await ensureDailyRows({

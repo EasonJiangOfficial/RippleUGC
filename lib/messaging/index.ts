@@ -30,9 +30,9 @@ import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import {
-  MANAGED_CREATOR_SELECT,
-  isVaManagedCreator,
-  type ManagedCreator,
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { createSignedDownloadUrl } from "@/lib/storage";
@@ -450,7 +450,7 @@ export async function handleApprovalDecision(
       userId: true,
       campaignId: true,
       videoId: true,
-      user: { select: MANAGED_CREATOR_SELECT },
+      user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
 
@@ -503,12 +503,19 @@ export async function handleApprovalDecision(
   //
   // Every unrostered approval keeps the legacy behavior verbatim (§6 / TRAP
   // B12). `post.user` is a required relation (always present for a real row),
-  // but a caller/test with a narrower mock may omit it — isVaManagedCreator
-  // fails closed to the legacy path (never throws). Cast acknowledges that
-  // runtime reality.
-  const managedUser = post.user as ManagedCreator | null | undefined;
+  // but a caller/test with a narrower mock may omit it —
+  // isVaManagedFulfilmentActive fails closed to the legacy path (never throws).
+  // Cast acknowledges that runtime reality.
+  //
+  // ENTITLEMENT × MEMBERSHIP: membership alone is not enough. A creator whose
+  // plan has lapsed (including the trial-created MAX rows that `effectivePlan`
+  // resolves to FREE) drops back to the LEGACY approval path here rather than
+  // routing into staff dispatch — restoring the self-revocation the old
+  // `plan === "ULTRA"` fork had. Their VaAssignment row is untouched, so
+  // re-subscribing resumes managed dispatch with no re-onboarding.
+  const managedUser = post.user as ManagedFulfilmentUser | null | undefined;
   const isUltraManagedApprove =
-    decision === "APPROVED" && isVaManagedCreator(managedUser);
+    decision === "APPROVED" && isVaManagedFulfilmentActive(managedUser);
 
   if (isUltraManagedApprove) {
     // Belt-and-suspenders: dispatchUltraPost is contractually non-throwing (it

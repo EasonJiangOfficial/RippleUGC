@@ -132,6 +132,7 @@ import {
   type CampaignSlot,
 } from "@/lib/va/schedule";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures (identical geometry to dispatch.test.ts) ───────────────────────
 const POST_ID = "post-abc";
 const CAMPAIGN_ID = "camp-1";
@@ -212,7 +213,7 @@ function guardRow(overrides: RowOverrides = {}) {
     // Default = brand-ready (editor finished). Overridden per footage test.
     creativePhase: overrides.creativePhase ?? "FEEDBACK",
     editorState: overrides.editorState ?? "DONE",
-    user: { managedByVa: { id: "va-assignment-1" } },
+    user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS },
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };
 }

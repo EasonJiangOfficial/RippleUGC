@@ -84,6 +84,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { loadVaRosterCampaignSlots } from "@/lib/ultra/schedule-context";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 function campaign(overrides: Partial<CampaignRow>): CampaignRow {
   return {
     id: "camp",
@@ -93,7 +94,7 @@ function campaign(overrides: Partial<CampaignRow>): CampaignRow {
     archivedAt: null,
     brandId: null,
     brand: null,
-    user: { managedByVa: { id: "va-assignment-1" } },
+    user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS },
     ...overrides,
   };
 }
@@ -105,14 +106,14 @@ beforeEach(() => {
 
 describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling retired)", () => {
   it("includes a ROSTERED creator's NON-brand (own) campaign", async () => {
-    store.campaigns = [campaign({ id: "own", brandId: null, brand: null, user: { managedByVa: { id: "va-assignment-1" } } })];
+    store.campaigns = [campaign({ id: "own", brandId: null, brand: null, user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS } })];
     const slots = await loadVaRosterCampaignSlots(["creator"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["own"]);
   });
 
   it("includes a ROSTERED creator's COMMUNITY campaign (the old brand filter excluded it)", async () => {
     store.campaigns = [
-      campaign({ id: "comm", brandId: "b1", brand: { orgType: "COMMUNITY" }, user: { managedByVa: { id: "va-assignment-1" } } }),
+      campaign({ id: "comm", brandId: "b1", brand: { orgType: "COMMUNITY" }, user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS } }),
     ];
     const slots = await loadVaRosterCampaignSlots(["creator"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["comm"]);
@@ -123,7 +124,7 @@ describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling
       campaign({
         id: "rostered-own",
         userId: "cR",
-        user: { managedByVa: { id: "va-assignment-1" } },
+        user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS },
       }),
       // Paying, unrostered — the 140-row production population.
       campaign({ id: "max-own", userId: "cM", user: { managedByVa: null } }),
@@ -135,9 +136,9 @@ describe("loadVaRosterCampaignSlots — membership-scoped roster (brand coupling
 
   it("excludes archived and paused (dailyVideos 0) campaigns", async () => {
     store.campaigns = [
-      campaign({ id: "archived", archivedAt: new Date(), user: { managedByVa: { id: "va-assignment-1" } } }),
-      campaign({ id: "paused", dailyVideos: 0, user: { managedByVa: { id: "va-assignment-1" } } }),
-      campaign({ id: "active", dailyVideos: 2, user: { managedByVa: { id: "va-assignment-1" } } }),
+      campaign({ id: "archived", archivedAt: new Date(), user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS } }),
+      campaign({ id: "paused", dailyVideos: 0, user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS } }),
+      campaign({ id: "active", dailyVideos: 2, user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS } }),
     ];
     const slots = await loadVaRosterCampaignSlots(["creator"]);
     expect(slots.map((s) => s.campaignId)).toEqual(["active"]);

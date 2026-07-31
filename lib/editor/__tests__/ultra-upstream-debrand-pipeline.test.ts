@@ -181,6 +181,7 @@ import { attachReadyVideoToScriptRow } from "@/lib/drive/ready-attach";
 import { getVaApprovalQueue } from "@/lib/va/approval-queue";
 import { mintEditTask } from "@/lib/editor/pool";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ── Seed helpers ──────────────────────────────────────────────────────────
 const COMMUNITY_ORG = "COMMUNITY";
 
@@ -192,7 +193,7 @@ const COMMUNITY_ORG = "COMMUNITY";
  * now keys on roster MEMBERSHIP instead; see lib/va/managed-creator.ts.
  */
 function rosteredUser(id: string): Row {
-  return { id, managedByVa: { id: `va-assign-${id}` } };
+  return { id, managedByVa: { id: `va-assign-${id}` }, ...ENTITLED_PLAN_FIELDS };
 }
 /** An UNROSTERED creator — the shape all 140 paying PRO/MAX rows have. */
 function unrosteredUser(id: string): Row {

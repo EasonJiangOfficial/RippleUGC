@@ -330,6 +330,7 @@ import { dispatchUltraPost } from "@/lib/ultra/dispatch";
 import { buildDayGrids, onBrandApproval, WARMUP_PRE, WARMUP_POST, VA_MIN_GAP } from "@/lib/va/schedule";
 import { DELETE } from "@/app/api/posts/[id]/route";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
 const NOW = new Date("2026-07-08T08:00:00.000Z"); // before the 09:00–17:00 UTC shift
 const CREATOR = "creator-1";
@@ -343,8 +344,8 @@ const MS_MIN = 60_000;
 // the off-roster fixture is deliberately a PAYING MAX subscriber, because that
 // is the population (140 rows in production) a plan-keyed gate would wrongly
 // pull into the managed chain.
-const ROSTERED_USER = { managedByVa: { id: "va-assignment-1" } };
-const UNROSTERED_PAYING_USER = { managedByVa: null };
+const ROSTERED_USER = { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS };
+const UNROSTERED_PAYING_USER = { managedByVa: null, ...ENTITLED_PLAN_FIELDS };
 const BRAND_CAMPAIGN = { brandId: "brand-1", brand: { orgType: "AGENCY" } };
 const COMMUNITY_CAMPAIGN = { brandId: "brand-1", brand: { orgType: "COMMUNITY" } };
 

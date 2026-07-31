@@ -26,8 +26,8 @@ import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import {
-  MANAGED_CREATOR_SELECT,
-  type ManagedCreator,
+  MANAGED_FULFILMENT_SELECT,
+  type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 import { scheduleVaWarmupRemindersForUltraPost } from "@/lib/va/warmup-reminder";
 import { postNeedsApproval } from "@/lib/approval/gate";
@@ -189,7 +189,7 @@ export async function POST(req: NextRequest) {
     // Both the effective PLAN (credit/limit checks) and roster MEMBERSHIP (the
     // VA-grid snap) are read off this row — two different questions since spec
     // Q17; see lib/va/managed-creator.ts.
-    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_CREATOR_SELECT } as const,
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT } as const,
   });
 
   // Verify the video belongs to the user
@@ -285,7 +285,10 @@ export async function POST(req: NextRequest) {
   // transaction below so two concurrent creates can't pick the same slot.
   // Strictly gated on roster membership (spec Q17; lib/va/managed-creator.ts):
   // every unrostered row keeps the raw client time, byte-for-byte.
-  const isManaged = isVaGridManaged(planUser as ManagedCreator | null, postCampaign);
+  const isManaged = isVaGridManaged(
+    planUser as ManagedFulfilmentUser | null,
+    postCampaign,
+  );
 
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:

@@ -10,6 +10,7 @@ import {
   resolveVaWorkingHours,
 } from "@/lib/drive/va-working-hours";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 describe("resolveVaWorkingHours", () => {
   it("returns Pacific Mon–Fri 09:00–17:00 defaults when assignment is missing", () => {
     expect(resolveVaWorkingHours(null)).toEqual({
@@ -405,7 +406,7 @@ describe("isVaManagedDriveOwner", () => {
   // auto-publish, and "a VA is handling this creator's footage" is a roster
   // fact, not a billing one.
   it("detects a ROSTERED owner only", () => {
-    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" } })).toBe(true);
+    expect(isVaManagedDriveOwner({ managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS })).toBe(true);
     // Every unrostered owner — including the 140 paying PRO/MAX rows — is false.
     expect(isVaManagedDriveOwner({ managedByVa: null })).toBe(false);
   });

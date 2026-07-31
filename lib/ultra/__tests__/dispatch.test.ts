@@ -131,6 +131,7 @@ import {
   type CampaignSlot,
 } from "@/lib/va/schedule";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 const POST_ID = "post-abc";
 const CAMPAIGN_ID = "camp-1";
@@ -207,7 +208,7 @@ function guardRow() {
     creativePhase: "FEEDBACK",
     editorState: "DONE",
     // ROSTERED creator (spec Q17: dispatch gates on MEMBERSHIP, not the plan).
-    user: { managedByVa: { id: "va-assignment-1" } },
+    user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS },
     // isBrandSponsoredCampaign(campaign) === true
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   };

@@ -63,6 +63,7 @@ vi.mock("@/lib/admin-recipients", () => ({
 
 import { runUltraScriptDrop } from "@/lib/ultra/script-drop";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const NOW = new Date("2026-07-13T07:00:00.000Z");
 const PAST = new Date("2026-01-01T00:00:00.000Z");
 
@@ -74,6 +75,7 @@ function oneCampaignWithNiche() {
     {
       id: "u1",
       email: "creator@example.com",
+      ...ENTITLED_MANAGED_CREATOR,
       name: "Creator",
       campaigns: [
         { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },

@@ -21,7 +21,11 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { MANAGED_CREATOR_WHERE } from "@/lib/va/managed-creator";
+import {
+  MANAGED_CREATOR_WHERE,
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
+} from "@/lib/va/managed-creator";
 import {
   instantToLocal,
   localMinToUtc,
@@ -226,9 +230,19 @@ export async function loadVaRosterCampaignSlots(
       userId: true,
       dailyVideos: true,
       postIntervalMin: true,
+      // Entitlement half of the gate — see the filter below.
+      user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
-  return rows.map((c) => ({
+  // ENTITLEMENT HALF OF THE GATE. The `where` narrows by ROSTER only, because
+  // `effectivePlan` is not expressible as a Prisma filter (it upgrades a FREE
+  // row with a live trial to MAX, and re-encoding the lapse rule in SQL would
+  // duplicate it). A creator whose plan lapsed contributes NO grid slots, so the
+  // VA grid stops allocating their capacity — while their VaAssignment row and
+  // their campaigns are left completely untouched.
+  return rows
+    .filter((c) => isVaManagedFulfilmentActive(c.user))
+    .map((c) => ({
     campaignId: c.id,
     creatorId: c.userId,
     dailyVideos: c.dailyVideos,

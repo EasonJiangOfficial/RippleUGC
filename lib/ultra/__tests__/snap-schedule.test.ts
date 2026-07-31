@@ -35,6 +35,7 @@ import {
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import type { ManagedCreator } from "@/lib/va/managed-creator";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const PACIFIC = "America/Los_Angeles";
 
 const PROFILE: VaShiftProfile = {
@@ -57,7 +58,7 @@ const CAMPAIGN_C1: CampaignSlot = {
 
 /** A creator ON the staff roster (holds a VaAssignment). */
 function rosteredCreator(): ManagedCreator {
-  return { managedByVa: { id: "va-assignment-1" } };
+  return { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS };
 }
 /** A creator NOT on the roster — the shape every paying PRO/MAX creator has. */
 function unrosteredCreator(): ManagedCreator {

@@ -31,8 +31,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
-  isVaManagedCreator,
-  type ManagedCreator,
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 import { type BrandSponsoredCampaignInput } from "@/lib/posts/warmup-gate";
 import {
@@ -53,20 +53,25 @@ import {
  * PRODUCT MODEL (owner): a staff-fulfilled creator only films; the VA + editors
  * handle scheduling. So EVERY post of a ROSTERED creator is grid-managed,
  * brand-sponsored or not (the old brand-campaign requirement is retired).
- * Managed iff the creator holds a VaAssignment, via the shared
- * `isVaManagedCreator` predicate. Mirrors `loadVaRosterCampaignSlots`' roster
- * filter + `dispatchUltraPost`'s guard. NOT a plan check — spec Q17 deleted the
- * ULTRA tier this used to test; see lib/va/managed-creator.ts.
+ * Managed iff the creator holds a VaAssignment AND still holds the entitlement
+ * that pays for it, via the shared `isVaManagedFulfilmentActive` predicate.
+ * Mirrors `loadVaRosterCampaignSlots`' roster filter + `dispatchUltraPost`'s
+ * guard. See lib/va/managed-creator.ts.
+ *
+ * ⚠️ `creator` MUST be loaded with `MANAGED_FULFILMENT_SELECT`. A payload
+ * carrying only `managedByVa` fails closed here, which sends a genuinely managed
+ * row down the self-serve path (client-chosen time, no grid snap) rather than
+ * crashing — safe, but wrong, so widen the caller's `select`, don't paper over it.
  *
  * `campaign` is retained in the signature (call sites pass it) but no longer
- * consulted — the decision is membership-only.
+ * consulted — the decision is membership × entitlement only.
  */
 export function isVaGridManaged(
-  creator: ManagedCreator | null | undefined,
+  creator: ManagedFulfilmentUser | null | undefined,
   campaign?: BrandSponsoredCampaignInput | null | undefined,
 ): boolean {
   void campaign;
-  return isVaManagedCreator(creator);
+  return isVaManagedFulfilmentActive(creator);
 }
 
 export interface SnapUltraArgs {

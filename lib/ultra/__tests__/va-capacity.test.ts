@@ -29,6 +29,7 @@ import {
   MissingVaProfileError,
 } from "@/lib/ultra/va-capacity";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // A short 2-hour shift (09:00–11:00 = 120 usable min) makes the time budget easy
 // to blow past: each campaign-video costs VA_MIN_GAP (15) min.
 const SHORT_SHIFT = {
@@ -42,7 +43,9 @@ function campaign(
   dailyVideos: number,
   postIntervalMin = 120,
 ) {
-  return { id, userId, dailyVideos, postIntervalMin };
+  // The user relation is what loadVaRosterCampaignSlots evaluates the
+  // entitlement half of the fulfilment gate against (lib/va/managed-creator.ts).
+  return { id, userId, dailyVideos, postIntervalMin, user: ENTITLED_MANAGED_CREATOR };
 }
 
 beforeEach(() => {

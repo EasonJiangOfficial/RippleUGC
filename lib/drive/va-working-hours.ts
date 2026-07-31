@@ -5,8 +5,8 @@
  * ships, every managed creator gets the same Mon–Fri 09:00–17:00 Pacific window.
  */
 import {
-  isVaManagedCreator,
-  type ManagedCreator,
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 
 export interface VaWorkingHours {
@@ -292,14 +292,24 @@ export function driveImportSkipAlertMessage(
  * roster MEMBERSHIP, which is what "a VA is handling this creator's footage"
  * actually means (see lib/va/managed-creator.ts).
  *
+ * Re-keyed again to roster MEMBERSHIP × CURRENT ENTITLEMENT: staff only hold
+ * footage for a creator who is both on the roster and still paying for it, which
+ * restores the self-revocation the `plan === "ULTRA"` test used to provide.
+ *
  * ⚠️ The downgrade hazard this predicate carries is UNCHANGED and is the reason
  * it exists at all: when it flips false the worker stops holding footage and
  * starts auto-publishing it (see lib/drive/demote-ultra-folders.ts and
  * lib/drive/__tests__/downgrade-autopublish-blocker.test.ts). Taking a creator
- * OFF the roster now has exactly the effect a plan downgrade used to.
+ * OFF the roster — or letting their plan lapse — now has exactly the effect a
+ * plan downgrade used to.
+ *
+ * ⚠️ `owner` MUST be loaded with `MANAGED_FULFILMENT_SELECT` (worker/index.ts
+ * already widens the folder's `user` select). A payload carrying only
+ * `managedByVa` fails closed, i.e. it resumes AUTO-PUBLISH for a managed
+ * creator — the loud direction, but still wrong. Widen the select.
  */
 export function isVaManagedDriveOwner(
-  owner: ManagedCreator | null | undefined,
+  owner: ManagedFulfilmentUser | null | undefined,
 ): boolean {
-  return isVaManagedCreator(owner);
+  return isVaManagedFulfilmentActive(owner);
 }

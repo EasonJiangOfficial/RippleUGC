@@ -31,8 +31,8 @@ import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { demoteUltraDriveFolders } from "@/lib/drive/demote-ultra-folders";
 import { recordAlert } from "@/lib/alerts/record";
 import {
-  MANAGED_CREATOR_SELECT,
-  isVaManagedCreator,
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
 } from "@/lib/va/managed-creator";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import type { Platform } from "@prisma/client";
@@ -98,10 +98,17 @@ export async function recordFingerprintAndEnforce(
   // is unchanged.
   const connecting = await prisma.user.findUnique({
     where: { id: userId },
-    select: { stripeSubscriptionId: true, ...MANAGED_CREATOR_SELECT },
+    select: MANAGED_FULFILMENT_SELECT,
   });
-  const connectingIsManaged = isVaManagedCreator(connecting);
+  const connectingIsManaged = isVaManagedFulfilmentActive(connecting);
 
+  // ENTITLEMENT × MEMBERSHIP: the exemption below is a FULFILMENT privilege, so
+  // it now requires a live entitlement as well as a roster row. In practice the
+  // two agree on the case that matters — a creator still inside their trial
+  // resolves to MAX and keeps the exemption; one who already lapsed to FREE has
+  // no trial left to protect, so the guard has nothing to suppress. Their
+  // VaAssignment row is untouched either way.
+  //
   // A ROSTERED creator is done-for-you managed. Owner directive (2026-07-10),
   // originally phrased against the ULTRA tier: a managed creator may be
   // downgraded ONLY from the admin side — this AUTOMATIC guard must never drop

@@ -50,8 +50,8 @@ import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
-  MANAGED_CREATOR_SELECT,
-  isVaManagedCreator,
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
 } from "@/lib/va/managed-creator";
 
 /**
@@ -204,17 +204,18 @@ export async function ensureDailyRows(
 ): Promise<EnsureDailyRowsResult> {
   const { userId, today, tzOffsetMinutes } = args;
 
-  // ROSTERED creators receive script-filled rows from the daily script-drop
-  // cron (worker/ultra-script-drop.ts) — empty ensure-daily shells would
-  // collide. Membership, not plan (spec Q17 deleted the ULTRA tier this used to
-  // test); the script drop itself is roster-scoped, so keying the suppression
-  // off the same roster is what keeps the two in agreement. See
-  // lib/va/managed-creator.ts.
+  // ROSTERED + STILL-ENTITLED creators receive script-filled rows from the daily
+  // script-drop cron (worker/ultra-script-drop.ts) — empty ensure-daily shells
+  // would collide, so suppress them. The script drop applies the SAME
+  // entitlement × membership gate, which is what keeps the two in agreement: a
+  // creator whose plan lapses stops receiving dropped scripts, so they must
+  // start receiving ordinary self-serve daily rows again in the same instant, or
+  // they would get NO rows at all. See lib/va/managed-creator.ts.
   const owner = await prisma.user.findUnique({
     where: { id: userId },
-    select: MANAGED_CREATOR_SELECT,
+    select: MANAGED_FULFILMENT_SELECT,
   });
-  if (isVaManagedCreator(owner)) {
+  if (isVaManagedFulfilmentActive(owner)) {
     return { created: 0 };
   }
 

@@ -83,7 +83,7 @@ import {
   evaluateDriveWatchPlan,
   driveWatchPlanSkipMessage,
 } from "@/lib/drive/plan-gate";
-import { MANAGED_CREATOR_SELECT } from "@/lib/va/managed-creator";
+import { MANAGED_FULFILMENT_SELECT } from "@/lib/va/managed-creator";
 import {
   signalRawFootageArrived,
   restampFootageReadyForCreator,
@@ -3998,14 +3998,14 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           select: {
             id: true,
             email: true,
-            plan: true,
-            trialEndsAt: true,
-            stripeSubscriptionId: true,
-            trialDecisionMade: true,
-            // Spec Q17: the READY-import hold is keyed on roster MEMBERSHIP, not
-            // on a plan tier — see lib/va/managed-creator.ts. Selected here so
-            // `isVaManagedDriveOwner` can answer it with no extra query per tick.
-            ...MANAGED_CREATOR_SELECT,
+            // Spec Q17: the READY-import hold is keyed on roster MEMBERSHIP ×
+            // CURRENT ENTITLEMENT — see lib/va/managed-creator.ts. Selected here
+            // so `isVaManagedDriveOwner` can answer it with no extra query per
+            // tick. This spread SUPERSEDES the four plan columns that used to be
+            // listed individually here (plan / trialEndsAt /
+            // stripeSubscriptionId / trialDecisionMade) — it selects exactly the
+            // same set, and keeps selecting the right set if that set grows.
+            ...MANAGED_FULFILMENT_SELECT,
           },
         },
       },

@@ -71,8 +71,8 @@ import { postNeedsApproval } from "@/lib/approval/gate";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
-  MANAGED_CREATOR_SELECT,
-  type ManagedCreator,
+  MANAGED_FULFILMENT_SELECT,
+  type ManagedFulfilmentUser,
 } from "@/lib/va/managed-creator";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
@@ -2315,16 +2315,22 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     const [planUser, snapCampaign] = await Promise.all([
       prisma.user.findUnique({
         where: { id: userId! },
-        // MEMBERSHIP only — this row feeds the VA-grid snap decision and
-        // nothing else here (spec Q17; see lib/va/managed-creator.ts).
-        select: { ...MANAGED_CREATOR_SELECT } as const,
+        // MEMBERSHIP × ENTITLEMENT — this row feeds the VA-grid snap decision
+        // and nothing else here. The plan columns are required: a lapsed
+        // creator must fall back to the raw client time, and selecting
+        // membership alone would make `isVaGridManaged` fail closed for
+        // EVERYONE (see lib/va/managed-creator.ts).
+        select: MANAGED_FULFILMENT_SELECT,
       }),
       prisma.campaign.findUnique({
         where: { id: finalCampaignIdForSnap },
         select: { id: true, brandId: true, brand: { select: { orgType: true } } },
       }),
     ]);
-    managedSnap = isVaGridManaged(planUser as ManagedCreator | null, snapCampaign);
+    managedSnap = isVaGridManaged(
+      planUser as ManagedFulfilmentUser | null,
+      snapCampaign,
+    );
   }
 
   // `effectiveScheduledAt` is the time actually written + used for the publish-job

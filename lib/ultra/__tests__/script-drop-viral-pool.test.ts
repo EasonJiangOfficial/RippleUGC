@@ -62,6 +62,7 @@ vi.mock("@/lib/admin-recipients", () => ({
 
 import { runUltraScriptDrop } from "@/lib/ultra/script-drop";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const NOW = new Date("2026-07-13T07:00:00.000Z");
 const PAST = new Date("2026-01-01T00:00:00.000Z");
 
@@ -106,6 +107,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -151,6 +153,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -171,6 +174,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: null },
@@ -191,6 +195,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -230,6 +235,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -263,6 +269,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -295,6 +302,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -339,6 +347,7 @@ describe("runUltraScriptDrop — niche-matched viral pool, tier 3 (P1 §3.1, fix
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: "niche-1" },
@@ -372,6 +381,7 @@ describe("runUltraScriptDrop — planner-row write shape stays byte-compatible (
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: null },
@@ -423,6 +433,7 @@ describe("runUltraScriptDrop — empty pool vs pool-exhausted skip semantics (pl
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: null },
@@ -457,6 +468,7 @@ describe("runUltraScriptDrop — empty pool vs pool-exhausted skip semantics (pl
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null, nicheId: null },

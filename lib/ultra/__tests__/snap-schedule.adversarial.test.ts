@@ -33,6 +33,7 @@ import {
 } from "@/lib/va/schedule";
 import type { ManagedCreator } from "@/lib/va/managed-creator";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const PACIFIC = "America/Los_Angeles";
 const JITTER_MS = 3 * 60_000;
 // onBrandApproval's fill horizon is MAX_OVERFLOW_DAYS = 14 (lib/va/schedule/
@@ -60,7 +61,7 @@ const CAMPAIGN_C1: CampaignSlot = {
 
 /** ON the staff roster — holds a VaAssignment. */
 function rostered(): ManagedCreator {
-  return { managedByVa: { id: "va-assignment-1" } };
+  return { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS };
 }
 /** NOT on the roster — the shape every paying PRO/MAX creator has. */
 function unrostered(): ManagedCreator {

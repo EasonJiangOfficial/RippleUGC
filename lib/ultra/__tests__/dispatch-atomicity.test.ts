@@ -260,6 +260,7 @@ import {
   type CampaignSlot,
 } from "@/lib/va/schedule";
 
+import { ENTITLED_PLAN_FIELDS } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 /** A slot-unique P2002 targeting the (renamed) partial index. */
 function slotConflictP2002(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
@@ -318,7 +319,7 @@ function seedHeldPost(): void {
     creativePhase: "FEEDBACK",
     editorState: "DONE",
     // ROSTERED creator (spec Q17: dispatch gates on MEMBERSHIP, not the plan).
-    user: { managedByVa: { id: "va-assignment-1" } },
+    user: { managedByVa: { id: "va-assignment-1" }, ...ENTITLED_PLAN_FIELDS },
     campaign: { brandId: "brand-1", brand: { orgType: "BRAND" } },
   } satisfies PostRow;
   store.targets = [

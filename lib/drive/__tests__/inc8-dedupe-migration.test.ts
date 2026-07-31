@@ -110,6 +110,7 @@ import type { UltraReadyImportInput } from "@/lib/drive/ready-attach";
 import { getVaApprovalQueue } from "@/lib/va/approval-queue";
 import { POST } from "@/app/api/videos/from-drive-batch/route";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const BASELINE = path.join(
   REPO_ROOT,
@@ -580,7 +581,12 @@ function materialize(r: StoreRow) {
   const campaign = r.campaignId ? store.campaigns[r.campaignId] ?? null : null;
   return {
     ...r,
-    user: store.users[r.userId] ?? { id: r.userId, name: null },
+    // MANAGED_FULFILMENT_SELECT is now part of the queue's user select, so the
+    // fake must carry membership + plan columns or the gate denies every row.
+    user: {
+      ...ENTITLED_MANAGED_CREATOR,
+      ...(store.users[r.userId] ?? { id: r.userId, name: null }),
+    },
     campaign: campaign
       ? {
           id: campaign.id,

@@ -76,7 +76,7 @@ function row(overrides: Partial<Row> = {}): Row {
     createdAt: new Date("2026-07-01T00:00:00.000Z"),
     vaSentToBrandAt: null,
     vaDecidedAt: null,
-    user: { id: "cA", name: "Casey" },
+    user: { id: "cA", name: "Casey", ...ENTITLED_MANAGED_CREATOR },
     campaign: {
       id: "c1",
       name: "Nike",
@@ -146,6 +146,7 @@ vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: mockSignedUrl }));
 
 import { getVaApprovalQueue } from "../approval-queue";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   mockSignedUrl.mockResolvedValue("https://signed.example/x");

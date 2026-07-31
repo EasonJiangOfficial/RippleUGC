@@ -16,6 +16,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 const CREATOR = "creator-1";
 const CAMPAIGN = "camp-1";
@@ -66,7 +67,7 @@ function makeFakePrisma(
     campaign: {
       findMany: async () =>
         opts?.roster ?? [
-          { id: CAMPAIGN, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120 },
+          { id: CAMPAIGN, userId: CREATOR, dailyVideos: 3, postIntervalMin: 120, user: ENTITLED_MANAGED_CREATOR },
         ],
     },
     scheduledPost: {

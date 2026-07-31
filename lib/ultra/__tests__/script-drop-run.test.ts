@@ -53,6 +53,7 @@ vi.mock("@/lib/alerts/record", () => ({
 
 import { runUltraScriptDrop } from "@/lib/ultra/script-drop";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 const NOW = new Date("2026-07-08T07:00:00.000Z");
 const PAST = new Date("2026-01-01T00:00:00.000Z");
 
@@ -108,6 +109,7 @@ describe("runUltraScriptDrop — per-campaign isolation (4.0)", () => {
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null },
@@ -160,6 +162,7 @@ describe("runUltraScriptDrop — per-campaign isolation (4.0)", () => {
         id: "u-first",
         email: "first@example.com",
         name: "First",
+        ...ENTITLED_MANAGED_CREATOR,
         campaigns: [
           { id: "camp-1", name: "One", dailyVideos: 1, createdAt: PAST, brandId: null },
         ],
@@ -168,6 +171,7 @@ describe("runUltraScriptDrop — per-campaign isolation (4.0)", () => {
         id: "u-second",
         email: "second@example.com",
         name: "Second",
+        ...ENTITLED_MANAGED_CREATOR,
         campaigns: [
           { id: "camp-2", name: "Two", dailyVideos: 1, createdAt: PAST, brandId: null },
         ],
@@ -201,6 +205,7 @@ describe("runUltraScriptDrop — caption hashtag stripping (4.1)", () => {
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null },
@@ -236,6 +241,7 @@ describe("runUltraScriptDrop — caption hashtag stripping (4.1)", () => {
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null },
@@ -294,6 +300,7 @@ describe("runUltraScriptDrop — per-slot isolation (W3)", () => {
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 3, createdAt: PAST, brandId: null },
@@ -327,6 +334,7 @@ describe("runUltraScriptDrop — per-slot isolation (W3)", () => {
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null },
@@ -361,6 +369,7 @@ describe("runUltraScriptDrop — per-slot isolation (W3)", () => {
       {
         id: "u1",
         email: "creator@example.com",
+        ...ENTITLED_MANAGED_CREATOR,
         name: "Creator",
         campaigns: [
           { id: "camp-A", name: "Alpha", dailyVideos: 1, createdAt: PAST, brandId: null },

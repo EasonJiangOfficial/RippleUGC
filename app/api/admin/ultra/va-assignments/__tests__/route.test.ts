@@ -34,6 +34,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { GET, POST, DELETE } from "../route";
 
+import { ENTITLED_MANAGED_CREATOR } from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
@@ -247,7 +248,9 @@ describe("POST /api/admin/ultra/va-assignments", () => {
   it("rejects (409) and does NOT create when the roster over-fills the shift", async () => {
     const tx = makeTx({
       profile: { timezone: "America/Los_Angeles", workingHours: { start: "09:00", end: "10:00" } },
-      campaigns: [{ id: "camp-1", userId: "creator-1", dailyVideos: 40, postIntervalMin: 120 }],
+      campaigns: [
+        { id: "camp-1", userId: "creator-1", dailyVideos: 40, postIntervalMin: 120, user: ENTITLED_MANAGED_CREATOR },
+      ],
     });
     transactionMock.mockImplementation(async (fn: (t: unknown) => Promise<void>) => fn(tx));
 
