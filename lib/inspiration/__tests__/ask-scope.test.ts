@@ -261,7 +261,7 @@ describe("defect 2b: the @steveknowsfr leak ('now' is a substring of 'knows')", 
     // ranked list comes back rather than an empty result.
     expect(where.OR).toBeUndefined();
     expect(where.isPopular).toBe(true);
-    expect(out).toHaveLength(1);
+    expect(out.items).toHaveLength(1);
   });
 });
 
@@ -296,9 +296,9 @@ describe("defect 4: campaign + niche grounding", () => {
   it("puts the campaign name on the creator citation and in the prompt block", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValue([creatorRow]);
     const out = await searchCreators("Who are the top creators for Phrasly?");
-    expect(out[0]!.campaignName).toBe("Phrasly");
-    expect(out[0]!.nicheName).toBe("Study");
-    const block = formatCreatorBlock({ ...out[0]!, index: 1 });
+    expect(out.items[0]!.campaignName).toBe("Phrasly");
+    expect(out.items[0]!.nicheName).toBe("Study");
+    const block = formatCreatorBlock({ ...out.items[0]!, index: 1 });
     expect(block).toContain("campaign: Phrasly");
     expect(block).toContain("niche: Study");
   });
