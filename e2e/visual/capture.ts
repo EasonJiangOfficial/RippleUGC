@@ -1020,6 +1020,93 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+
+  // ── EDITOR marketplace (owner spec Q12.2 / Q12.4 / Q14) ──────────────────
+  // The REAL `EditorMarketplaceBoard` on fixtures with an INJECTED clock, so
+  // every countdown is byte-stable. `live` drives the REAL container over a
+  // stubbed fetch, which is the only capture that proves the page is wired.
+  {
+    slug: "editor-marketplace-empty",
+    path: "/review/harness/editor-marketplace?case=empty",
+  },
+  {
+    slug: "editor-marketplace-populated",
+    path: "/review/harness/editor-marketplace?case=populated",
+  },
+  {
+    slug: "editor-marketplace-claimed",
+    path: "/review/harness/editor-marketplace?case=claimed",
+  },
+  {
+    slug: "editor-marketplace-delivered",
+    path: "/review/harness/editor-marketplace?case=delivered",
+  },
+  {
+    // Q14's TWO outcomes in one frame. THIS is the evidence that
+    // "nobody claimed it" and "claimed then abandoned" do not collapse into
+    // one grey cancelled row.
+    slug: "editor-marketplace-timeouts",
+    path: "/review/harness/editor-marketplace?case=timeouts",
+  },
+  {
+    // Q15 — a team seat with no admin grant must be TOLD, not shown an empty
+    // pool that reads as a broken page.
+    slug: "editor-marketplace-inactive",
+    path: "/review/harness/editor-marketplace?case=inactive",
+  },
+  {
+    slug: "editor-marketplace-error",
+    path: "/review/harness/editor-marketplace?case=error",
+  },
+  {
+    // The REAL container, mounted and fetched. Needs a settle: the GET is a
+    // client-side stub that never touches the network, so `networkidle`
+    // resolves before the queue has rendered.
+    slug: "editor-marketplace-live",
+    path: "/review/harness/editor-marketplace?case=live",
+    settleMs: 500,
+  },
+  {
+    // LOSING THE RACE, driven through the REAL Claim button on the REAL
+    // container. `r2` is the contested row, so this is the 409 branch — and it
+    // must read as a normal outcome, never as the red failure tone.
+    slug: "editor-marketplace-claim-lost",
+    path: "/review/harness/editor-marketplace?case=live",
+    settleMs: 500,
+    action: async (page) => {
+      const rows = page.getByTestId("editor-pool-row");
+      await rows.nth(1).getByTestId("editor-claim-button").click();
+      await page.getByTestId("editor-claim-lost").first().waitFor({ timeout: 5000 });
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    // WINNING the race, same way: the row leaves "Open jobs" and appears under
+    // "Your active jobs" with a deliver form — driven by the real button and
+    // the real refetch, not by swapping a fixture.
+    slug: "editor-marketplace-claim-won",
+    path: "/review/harness/editor-marketplace?case=live",
+    settleMs: 500,
+    action: async (page) => {
+      const rows = page.getByTestId("editor-pool-row");
+      await rows.first().getByTestId("editor-claim-button").click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The delivery CONFIRMATION, driven through the real file input and the
+    // real Deliver button over the stubbed presign → PUT → deliver chain.
+    slug: "editor-marketplace-delivered-confirmation",
+    path: "/review/harness/editor-marketplace?case=claimed",
+    action: async (page) => {
+      await page.getByTestId("editor-deliver-file").setInputFiles([
+        { name: "final-cut.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096) },
+      ]);
+      await page.getByTestId("editor-deliver-button").click();
+      await page.getByTestId("editor-deliver-done").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(200);
+    },
+  },
 ];
 
 /**

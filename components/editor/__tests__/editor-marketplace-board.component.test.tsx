@@ -1,0 +1,283 @@
+// @vitest-environment jsdom
+/**
+ * The EDITOR marketplace surface — rendered, not described.
+ *
+ * ═══ THE HEADLINE CONTRACT: Q14's TWO OUTCOMES MUST NOT LOOK THE SAME ══════
+ * "Nobody claimed it, refunded" and "an editor claimed it and never delivered,
+ * refunded" are different stories. The read model keeps them apart
+ * (marketplace-request-queue.test.ts); these tests prove the UI does too — by
+ * comparing the two rows' RENDERED TEXT and asserting they differ, rather than
+ * by asserting a class name, which would keep passing if both rows said
+ * "Cancelled" in different colours.
+ *
+ * The second contract is the RACE: losing a claim is a normal outcome of a
+ * first-to-claim pool, so a 409 must not render in the failure tone.
+ */
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, within, waitFor, fireEvent } from "@testing-library/react";
+import { EditorMarketplaceBoard } from "@/components/editor/EditorMarketplaceBoard";
+import {
+  CLAIMED_ONLY_QUEUE,
+  DELIVERED_ONLY_QUEUE,
+  EMPTY_QUEUE,
+  INACTIVE_QUEUE,
+  LAPSED_ONLY_QUEUE,
+  NOW,
+  POPULATED_QUEUE,
+} from "@/e2e/visual/fixtures/editor-marketplace";
+
+// framer-motion's animation loop is irrelevant here and adds jsdom noise.
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false }),
+}));
+
+function renderBoard(props: Partial<Parameters<typeof EditorMarketplaceBoard>[0]> = {}) {
+  return render(
+    <EditorMarketplaceBoard queue={POPULATED_QUEUE} now={NOW} {...props} />,
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q14 — the two timeout outcomes are visibly different stories", () => {
+  it("renders a distinct badge, reason and copy for each cause", () => {
+    renderBoard({ queue: LAPSED_ONLY_QUEUE });
+
+    const badges = screen.getAllByTestId("editor-lapse-badge");
+    const reasons = badges.map((b) => b.getAttribute("data-lapse-reason"));
+    expect(reasons).toEqual([
+      "CLAIM_TIMEOUT",
+      "DELIVERY_TIMEOUT",
+      "DELIVERY_TIMEOUT",
+    ]);
+
+    const unclaimedBadge = badges[0].textContent ?? "";
+    const undeliveredBadge = badges[1].textContent ?? "";
+    // Not merely "different colours" — DIFFERENT WORDS.
+    expect(unclaimedBadge).not.toBe(undeliveredBadge);
+    expect(unclaimedBadge).toMatch(/nobody claimed it/i);
+    expect(undeliveredBadge).toMatch(/never delivered/i);
+
+    const notes = screen.getAllByTestId("editor-lapse-note").map((n) => n.textContent ?? "");
+    expect(notes[0]).not.toBe(notes[1]);
+    expect(notes[0]).toMatch(/no editor took it/i);
+    expect(notes[1]).toMatch(/an editor claimed this/i);
+
+    // Neither of them is allowed to be the generic grey fallback.
+    for (const badge of badges) {
+      expect(badge.textContent).not.toMatch(/^\s*Cancelled\s*$/);
+    }
+  });
+
+  it("says 'you' when the abandoned claim was the viewer's own", () => {
+    renderBoard({ queue: LAPSED_ONLY_QUEUE });
+
+    const rows = screen.getAllByTestId("editor-lapsed-row");
+    // r8 — someone else's abandoned claim.
+    expect(within(rows[1]).queryByTestId("editor-lapse-mine")).toBeNull();
+    expect(within(rows[1]).getByTestId("editor-lapse-note").textContent).toMatch(
+      /an editor claimed this/i,
+    );
+    // r9 — the viewer's own.
+    expect(within(rows[2]).getByTestId("editor-lapse-mine").textContent).toMatch(
+      /this was your claim/i,
+    );
+    expect(within(rows[2]).getByTestId("editor-lapse-note").textContent).toMatch(
+      /you claimed this/i,
+    );
+  });
+
+  it("marks a re-offered pool job so an editor knows why it is back", () => {
+    renderBoard();
+    const badges = screen.getAllByTestId("editor-reoffered-badge");
+    expect(badges).toHaveLength(1);
+    expect(badges[0].textContent).toMatch(/didn't deliver/i);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("Q12.2 — claiming, and losing the race", () => {
+  it("a 409 reads as 'someone got there first', NOT as an error", async () => {
+    const onClaim = vi.fn(async () => ({ ok: false, status: 409 }));
+    renderBoard({ onClaim });
+
+    fireEvent.click(screen.getAllByTestId("editor-claim-button")[0]);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("editor-claim-lost")).toBeTruthy(),
+    );
+    expect(screen.getByTestId("editor-claim-lost").textContent).toMatch(
+      /another editor claimed this one first/i,
+    );
+    // The failure channel stays EMPTY — this is the distinction the test exists
+    // for, and it is what stops a working marketplace from looking broken.
+    expect(screen.queryByTestId("editor-row-error")).toBeNull();
+  });
+
+  it("a real failure DOES surface in the error channel", async () => {
+    const onClaim = vi.fn(async () => ({
+      ok: false,
+      status: 500,
+      error: "Something went wrong.",
+    }));
+    renderBoard({ onClaim });
+
+    fireEvent.click(screen.getAllByTestId("editor-claim-button")[0]);
+
+    await waitFor(() => expect(screen.getByTestId("editor-row-error")).toBeTruthy());
+    expect(screen.queryByTestId("editor-claim-lost")).toBeNull();
+  });
+
+  it("a won claim refreshes the queue rather than mutating a local list", async () => {
+    const onClaim = vi.fn(async () => ({ ok: true, status: 200 }));
+    const onRefresh = vi.fn();
+    renderBoard({ onClaim, onRefresh });
+
+    fireEvent.click(screen.getAllByTestId("editor-claim-button")[0]);
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(onClaim).toHaveBeenCalledWith("r1");
+    // No local optimistic insert: the server's answer is the only source of
+    // truth for who owns a contested row.
+    expect(screen.queryByTestId("editor-claim-lost")).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the deliver flow", () => {
+  it("Deliver stays inert until a file is attached", () => {
+    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver: vi.fn() });
+    const button = screen.getByTestId("editor-deliver-button") as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
+  it("passes the chosen file and the note through to the caller", async () => {
+    const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
+    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+
+    const file = new File(["cut"], "final-cut.mp4", { type: "video/mp4" });
+    const input = screen.getByTestId("editor-deliver-file") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.change(screen.getByTestId("editor-deliver-note"), {
+      target: { value: "  Second version has the slower hook.  " },
+    });
+
+    const button = screen.getByTestId("editor-deliver-button") as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+
+    await waitFor(() => expect(onDeliver).toHaveBeenCalledTimes(1));
+    expect(onDeliver).toHaveBeenCalledWith(
+      "r4",
+      file,
+      "Second version has the slower hook.",
+    );
+  });
+
+  it("an empty note is sent as null, not as an empty string", async () => {
+    const onDeliver = vi.fn(
+      async (_id: string, _file: File, _note: string | null) => ({
+        ok: true,
+        status: 200,
+      }),
+    );
+    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+
+    const file = new File(["cut"], "final-cut.mp4", { type: "video/mp4" });
+    fireEvent.change(screen.getByTestId("editor-deliver-file"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByTestId("editor-deliver-button"));
+
+    await waitFor(() => expect(onDeliver).toHaveBeenCalledTimes(1));
+    expect(onDeliver.mock.calls[0][2]).toBeNull();
+  });
+
+  it("confirms delivery in place, and stops offering the form again", async () => {
+    const onDeliver = vi.fn(async () => ({ ok: true, status: 200 }));
+    renderBoard({ queue: CLAIMED_ONLY_QUEUE, onDeliver });
+
+    fireEvent.change(screen.getByTestId("editor-deliver-file"), {
+      target: { files: [new File(["c"], "c.mp4", { type: "video/mp4" })] },
+    });
+    fireEvent.click(screen.getByTestId("editor-deliver-button"));
+
+    await waitFor(() => expect(screen.getByTestId("editor-deliver-done")).toBeTruthy());
+    expect(screen.queryByTestId("editor-deliver-form")).toBeNull();
+    expect(screen.getByTestId("editor-deliver-done").textContent).toMatch(
+      /the creator has been notified/i,
+    );
+  });
+
+  it("a past-due claim says it is about to go back to the pool", () => {
+    renderBoard();
+    const deadlines = screen
+      .getAllByTestId("editor-delivery-deadline")
+      .map((n) => n.textContent ?? "");
+    expect(deadlines[0]).toMatch(/to deliver/i);
+    expect(deadlines[1]).toMatch(/past due/i);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("scope and empty states", () => {
+  it("an inactive editor is told WHO grants access, not shown an empty pool", () => {
+    renderBoard({ queue: INACTIVE_QUEUE });
+    const card = screen.getByTestId("editor-marketplace-inactive");
+    expect(card.textContent).toMatch(/granted by a ripple admin/i);
+    // The pool sections are not rendered at all — an empty list here would read
+    // as "the marketplace is broken".
+    expect(screen.queryByTestId("editor-marketplace-available")).toBeNull();
+    expect(screen.getByTestId("editor-scope-badge").textContent).toMatch(
+      /no marketplace access/i,
+    );
+  });
+
+  it("distinguishes a GLOBAL editor from a brand-scoped one", () => {
+    const { unmount } = renderBoard({ queue: EMPTY_QUEUE });
+    expect(screen.getByTestId("editor-scope-badge").textContent).toMatch(
+      /all of ripple/i,
+    );
+    unmount();
+
+    renderBoard({ queue: CLAIMED_ONLY_QUEUE });
+    expect(screen.getByTestId("editor-scope-badge").textContent).toMatch(
+      /your brand/i,
+    );
+  });
+
+  it("an empty pool explains itself instead of rendering nothing", () => {
+    renderBoard({ queue: EMPTY_QUEUE });
+    expect(
+      within(screen.getByTestId("editor-marketplace-available")).getByText(
+        /no open jobs right now/i,
+      ),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId("editor-marketplace-claimed")).getByText(
+        /you have not claimed anything yet/i,
+      ),
+    ).toBeTruthy();
+    // Nothing to show ⇒ no retrospective sections at all.
+    expect(screen.queryByTestId("editor-marketplace-lapsed")).toBeNull();
+    expect(screen.queryByTestId("editor-marketplace-delivered")).toBeNull();
+  });
+
+  it("renders a delivered-only queue without offering a deliver form", () => {
+    renderBoard({ queue: DELIVERED_ONLY_QUEUE });
+    expect(screen.getAllByTestId("editor-delivered-row")).toHaveLength(1);
+    expect(screen.queryByTestId("editor-deliver-form")).toBeNull();
+  });
+
+  it("a load failure is shown at page level, not as a silent empty pool", () => {
+    renderBoard({ queue: null, loadError: "Could not load the marketplace." });
+    expect(screen.getByTestId("editor-marketplace-error").textContent).toMatch(
+      /could not load the marketplace/i,
+    );
+  });
+
+  it("the loading state uses RippleLoader — `animate-spin` is banned repo-wide", () => {
+    const { container } = renderBoard({ queue: null, loading: true });
+    expect(screen.getByTestId("editor-marketplace-loading")).toBeTruthy();
+    expect(container.querySelector(".animate-spin")).toBeNull();
+  });
+});
