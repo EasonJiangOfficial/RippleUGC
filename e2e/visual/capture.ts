@@ -678,6 +678,67 @@ const SURFACES: Surface[] = [
     },
   },
 
+  // ── The TARGET-LESS DRAFT (owner bug 2026-07-30, round 3) ────────────────
+  // The surface the owner was actually looking at, and the one neither #1198
+  // nor #1199 covered. A planner-created row with ZERO targets takes the
+  // `isBlankDraftMode` branch and renders the COMPOSE form — so the existing-
+  // post toggle above never appears for it, and the compose toggle it DOES
+  // render used to read local `useState(true)` regardless of the column.
+  // Every earlier capture fixtured a post WITH targets, which is why two
+  // rounds of screenshots looked right while the reported screen stayed wrong.
+  {
+    // The owner's row verbatim: `creatorRequireApproval` null. Must read OFF,
+    // and the schedule field must say "Schedule" (not "Publish no earlier
+    // than") because nothing is holding this post.
+    slug: "planner-draft-approval-off",
+    path: "/review/harness/planner-creator-approval?state=draft-off",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
+    // field relabelled, purely from the column.
+    slug: "planner-draft-approval-persisted-on",
+    path: "/review/harness/planner-creator-approval?state=draft-on",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    // THE headline proof for this round: click the compose toggle on the
+    // owner's draft and it PERSISTS immediately (the stub applies the PATCH
+    // and echoes the row back), so the control follows the SERVER rather than
+    // a local optimistic flip. Before this change the click moved local state
+    // only and was thrown away on close.
+    slug: "planner-draft-approval-becomes-held",
+    path: "/review/harness/planner-creator-approval?state=draft-off",
+    settleMs: 600,
+    action: async (page) => {
+      const toggle = page.getByTestId("creator-require-approval-toggle");
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-testid="creator-require-approval-toggle"]')
+            ?.getAttribute("aria-checked") === "true",
+        undefined,
+        { timeout: 5000 },
+      );
+      await toggle.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
+    },
+  },
+
   // ── Onboarding-roadmap "plan" step honest copy ("Open your planner") ────
   // Both load via a client-side stubbed fetch on mount.
   {

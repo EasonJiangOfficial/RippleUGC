@@ -10,7 +10,10 @@ import { PlannerCreatorApprovalStates } from "@/e2e/visual/harness-components/Pl
  * publishing" toggle on the Auto Poster slideout, plus the held-post release
  * control. See `e2e/visual/README.md` and PlannerCreatorApprovalStates.
  *
- * `?state=` selects the surface: `on` (default), `off`, `held`.
+ * `?state=` selects the surface: `on` (default), `off`, `held`,
+ * `existing-off`, `existing-on`, and — the shape the owner actually reported —
+ * `draft-off` / `draft-on`, a target-less planner draft that renders the
+ * COMPOSE form and must reflect its PERSISTED column.
  *
  * Gated out of production builds (`next build` / `next start` / any Vercel
  * deploy always run with NODE_ENV=production): this route only renders under
