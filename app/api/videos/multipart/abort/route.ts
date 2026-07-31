@@ -92,6 +92,10 @@ async function postHandler(req: NextRequest) {
   // delete the object instead. Doing this server-side closes the race no
   // matter how the client is timed, which is why it belongs here rather than
   // only in the uploader.
+  // Whether storage is provably clear. Only a proven-clear bucket may release
+  // the Video row below — that row holds `storagePath`, the ONLY pointer this
+  // system has to the key.
+  let storageCleared = true;
   try {
     await abortMultipartUpload(video.storagePath, uploadId);
   } catch (err) {
@@ -101,32 +105,53 @@ async function postHandler(req: NextRequest) {
     try {
       await deleteStorageObject(video.storagePath);
     } catch (deleteErr) {
+      storageCleared = false;
       console.error(
         `[multipart/abort] upload ${uploadId} for video ${video.id} was already ` +
-          `complete and the finished object could not be deleted — ORPHANED at ` +
-          `${video.storagePath}, this key bills until removed manually:`,
+          `complete and the finished object could not be deleted — the object ` +
+          `REMAINS at ${video.storagePath} and bills until removed. Keeping the ` +
+          `Video row so the key stays tracked and recoverable:`,
         deleteErr,
       );
     }
   }
 
-  // Row cleanup is best-effort: the storage cost is already dealt with, and
-  // failing the request here would show the user an error for a cancel that
-  // actually succeeded.
-  try {
-    await prisma.video.deleteMany({
-      where: {
-        id: video.id,
-        userId: userId!,
-        scheduledPosts: { none: {} },
-        unifiedVideos: { none: {} },
-      },
-    });
-  } catch {
-    /* orphan row is harmless next to the storage charge we just freed */
+  // Row cleanup is best-effort AND conditional.
+  //
+  // The `storageCleared` guard is the whole point: this row carries
+  // `storagePath`, which is the ONLY record anywhere that a given S3 key
+  // belongs to this upload. Deleting it while the object survives converts a
+  // tracked, recoverable orphan into an invisible one — a key that bills
+  // indefinitely and can now only be found by manually listing the bucket.
+  // Nothing sweeps for that: `AbortIncompleteMultipartUpload` ignores
+  // completed objects, and every other cleanup path in this codebase starts
+  // from a Video row.
+  //
+  // So when storage is NOT provably clear, we deliberately leak a small DB row
+  // instead of a large S3 object. A stale Video row costs bytes and is
+  // reconcilable from `storagePath`; an untracked object costs money forever.
+  // That trade only goes one way.
+  if (storageCleared) {
+    try {
+      await prisma.video.deleteMany({
+        where: {
+          id: video.id,
+          userId: userId!,
+          scheduledPosts: { none: {} },
+          unifiedVideos: { none: {} },
+        },
+      });
+    } catch {
+      /* orphan row is harmless next to the storage charge we just freed */
+    }
   }
 
-  return NextResponse.json({ aborted: true });
+  // Still a 200: the user's cancel DID happen — the upload stopped and nothing
+  // will publish. Failing here would show an error toast for a successful
+  // cancel, which is the exact behaviour this flow was built to avoid.
+  // `storageCleared` reports the truth for callers and telemetry without
+  // turning a user action into an error.
+  return NextResponse.json({ aborted: true, storageCleared });
 }
 
 export const POST = withJsonErrorBoundary("videos/multipart/abort POST", postHandler);
