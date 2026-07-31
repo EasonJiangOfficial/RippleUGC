@@ -315,7 +315,7 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       await runWithCorpusEmpty(true);
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
-        { hasVideoLinks: false, emptyCorpus: true },
+        { hasVideoLinks: false, emptyCorpus: true, hasCorpusContext: false },
       );
     });
 
@@ -333,7 +333,7 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       await runWithCorpusEmpty(undefined);
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
-        { hasVideoLinks: false, emptyCorpus: false },
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: false },
       );
       expect(buildAskUserPromptMock).toHaveBeenCalledWith(
         "What's trending in this niche?",
@@ -595,7 +595,37 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
 
       expect(classifyAskModelTierMock).toHaveBeenCalledWith(
         "What's trending?",
-        { hasVideoLinks: true, emptyCorpus: false },
+        { hasVideoLinks: true, emptyCorpus: false, hasCorpusContext: false },
+      );
+    });
+
+    // 2026-07-31 corpus-first fix: when retrieval produced citations, the
+    // worker says so, and a soft-freshness cue can no longer buy a web grant
+    // for a question the corpus already answered (see
+    // lib/inspiration/ask.ts#classifyAskModelTier's hasCorpusContext).
+    it("classifies with hasCorpusContext: true when the job carries corpus blocks", async () => {
+      featureFlags.INSPIRATION_ASK_DISABLED = false;
+      prismaMock.trendAskQuery.findUnique.mockResolvedValue({
+        id: "ask-5c",
+        status: "pending",
+        userId: "user-test",
+      });
+      prismaMock.trendAskQuery.update.mockResolvedValue({});
+      mockOpenAiSuccess("Answer.");
+      await import("@/worker/inspiration-ask");
+
+      await capturedWorkerArgs.processor!({
+        id: "job-5c",
+        data: {
+          askQueryId: "ask-5c",
+          question: "most popular formats right now?",
+          context: { videoBlocks: ['[1] Format "DM Challenge"'] },
+        },
+      });
+
+      expect(classifyAskModelTierMock).toHaveBeenCalledWith(
+        "most popular formats right now?",
+        { hasVideoLinks: false, emptyCorpus: false, hasCorpusContext: true },
       );
     });
   });

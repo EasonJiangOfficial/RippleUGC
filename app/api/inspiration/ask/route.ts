@@ -45,6 +45,7 @@ import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
 import { retrieveAskContext } from "@/lib/inspiration/ask";
 import {
+  campaignNameTokens,
   matchAskCampaign,
   type AskCampaignScope,
 } from "@/lib/inspiration/ask-intent";
@@ -105,7 +106,11 @@ async function resolveAskCampaign(
     if (!owned) return null;
     const ids = new Set<string>([owned.id]);
     if (owned.masterCampaignId) ids.add(owned.masterCampaignId);
-    return { name: owned.name, ids: Array.from(ids) };
+    return {
+      name: owned.name,
+      ids: Array.from(ids),
+      nameTokens: campaignNameTokens(owned.name),
+    };
   }
   return matchAskCampaign(question, campaigns);
 }
@@ -234,6 +239,11 @@ export async function POST(req: NextRequest) {
       campaignIds: campaign?.ids,
       campaignName: campaign?.name ?? null,
       nicheName: niche?.name ?? null,
+      // A token that resolved to a campaign is a SCOPE, not a keyword — it
+      // must never re-enter retrieval as an ILIKE predicate. Leaving
+      // "phrasly" in is what zeroed the format retrieval and produced the
+      // Phrasly.AI web answer (2026-07-31 owner report).
+      consumedTokens: campaign?.nameTokens,
     });
 
     // 1b. Detect pasted video links — pure text scan, no I/O, safe on

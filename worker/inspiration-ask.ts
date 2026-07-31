@@ -488,6 +488,10 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     const modelTier = classifyAskModelTier(question, {
       hasVideoLinks: linkUrls.length > 0,
       emptyCorpus: Boolean(corpusEmpty),
+      // Retrieval actually produced corpus citations — a soft-freshness cue
+      // ("right now") must not buy a web grant that would let web content
+      // substitute for data the corpus already answered with.
+      hasCorpusContext: context.videoBlocks.length > 0,
     });
     console.log(
       `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${ASK_MODEL})`,

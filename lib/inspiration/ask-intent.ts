@@ -260,7 +260,29 @@ export function allowedEntityKinds(
  */
 export function describeAskScope(
   intent: AskIntent,
-  scope: { campaignName?: string | null; nicheName?: string | null } = {},
+  scope: {
+    campaignName?: string | null;
+    nicheName?: string | null;
+    /**
+     * Keyword tokens that matched NOTHING in the corpus, causing retrieval to
+     * WIDEN to the top of the scoped corpus instead of returning empty. The
+     * note makes the answer state that honestly — the corpus still answers
+     * (it holds the data the user is really after), but the answer must not
+     * pretend the retrieved set specifically matched those words, and must
+     * not wander off to a web topic that happens to share the name.
+     */
+    widenedTokens?: readonly string[] | null;
+    /**
+     * When a FORMAT retrieval was scoped by a campaign, formats carry no
+     * campaign link of their own — the scope is derived through the campaign's
+     * ATTACHED creators' niches. Announced so the model can explain the
+     * derivation instead of implying formats are campaign-tagged.
+     */
+    formatNicheSource?: {
+      campaignName: string;
+      nicheNames: readonly string[];
+    } | null;
+  } = {},
 ): string {
   const parts: string[] = [];
   if (intent.ambiguous) {
@@ -291,6 +313,35 @@ export function describeAskScope(
   if (scope.nicheName) {
     parts.push(`Niche filter applied: ${scope.nicheName}.`);
   }
+  if (scope.formatNicheSource) {
+    const niches =
+      scope.formatNicheSource.nicheNames.length > 0
+        ? scope.formatNicheSource.nicheNames.join(", ")
+        : "";
+    parts.push(
+      niches
+        ? `Formats have no direct campaign link, so they were scoped through the ` +
+            `"${scope.formatNicheSource.campaignName}" campaign's ATTACHED creators: ` +
+            `formats tagged to those creators' niches (${niches}). State the ` +
+            `derivation briefly when it matters.`
+        : `The "${scope.formatNicheSource.campaignName}" campaign's attached ` +
+            `creators carry no niche tags, so formats could not be narrowed to the ` +
+            `campaign — the retrieved set is the platform-wide published trending ` +
+            `format catalogue. Say so briefly, then answer from it.`,
+    );
+  }
+  if (scope.widenedTokens && scope.widenedTokens.length > 0) {
+    parts.push(
+      `No corpus items matched the keyword(s) ${scope.widenedTokens
+        .map((t) => `"${t}"`)
+        .join(", ")} by name or text, so the retrieved set is the TOP of the ` +
+        `corpus for this scope instead. Open the answer with one short clause ` +
+        `saying nothing specifically matched those words, then answer the ` +
+        `question from the retrieved items. Do NOT treat the keyword miss as ` +
+        `"no data", and do NOT answer about an unrelated web product or topic ` +
+        `that happens to share the name.`,
+    );
+  }
   parts.push(
     "Every retrieved item comes from a POPULAR (trending) creator — that gate " +
       "is applied in the database query, so the retrieved set IS the complete " +
@@ -319,6 +370,23 @@ export interface AskCampaignScope {
    * never widens tenancy.
    */
   readonly ids: readonly string[];
+  /**
+   * The normalized word tokens of the matched campaign NAME — the tokens the
+   * scope resolution CONSUMED out of the question.
+   *
+   * Why this exists (owner report, 2026-07-31): the question *"what are the
+   * most popular phrasly formats"* resolved "Phrasly" to a campaign, and then
+   * the SAME token flowed on into `searchFormats`' keyword predicates as a
+   * mandatory `name/description ILIKE '%phrasly%'` filter. No trending format
+   * contains the string "phrasly", so retrieval over a 41-format catalogue
+   * returned ZERO rows, the ask was flagged `corpusEmpty`, forced onto the
+   * web-enabled tier, and the web read "Phrasly" as Phrasly.AI — an unrelated
+   * SaaS — producing an essay citing opus.pro and aitoolnet.com while none of
+   * our own formats appeared. A token that resolved to a platform entity is a
+   * SCOPE, not a keyword: retrieval must drop it from every keyword predicate
+   * (see `AskRetrievalFilters.consumedTokens` in ./ask.ts).
+   */
+  readonly nameTokens: readonly string[];
 }
 
 /**
@@ -369,9 +437,29 @@ export function matchAskCampaign<
       ids.add(sibling.id);
       if (sibling.masterCampaignId) ids.add(sibling.masterCampaignId);
     }
-    return { name: c.name, ids: Array.from(ids) };
+    return {
+      name: c.name,
+      ids: Array.from(ids),
+      nameTokens: campaignNameTokens(c.name),
+    };
   }
   return null;
+}
+
+/**
+ * The normalized word tokens of a campaign name — the tokens scope resolution
+ * CONSUMES so they never re-enter keyword retrieval as mandatory ILIKE
+ * predicates (see {@link AskCampaignScope.nameTokens} for the production
+ * failure this prevents). Exported so the route's explicit-`campaignId` branch
+ * builds the same token set the free-text match does.
+ */
+export function campaignNameTokens(name: string): string[] {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'-]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 }
 
 /**

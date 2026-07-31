@@ -9,6 +9,7 @@ import {
   Users,
   Layers,
   Megaphone,
+  TrendingUp,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -17,7 +18,7 @@ import {
   proxiedThumbUrl,
   selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
-import { formatCompact } from "./format";
+import { formatCompact, formatRelativeDays } from "./format";
 import type {
   AskCitation,
   AskVideoCitation,
@@ -308,6 +309,12 @@ function FormatCitationCard({
   citation,
   baseClasses,
 }: VariantProps<AskFormatCitation>) {
+  // Optional on the wire — citations persisted before 2026-07-31 carry
+  // neither field and simply render without the stat row, as before.
+  const trendingLabel = citation.trendingSince
+    ? formatRelativeDays(citation.trendingSince)
+    : null;
+  const peakViews = citation.peakExampleViews ?? 0;
   return (
     <div id={`cite-${citation.index}`} className={baseClasses + " w-64 shrink-0"}>
       <div className="flex items-start gap-2">
@@ -326,6 +333,28 @@ function FormatCitationCard({
           </p>
         </div>
       </div>
+      {/* Popularity evidence — the numbers a "most popular formats" answer
+          ranks by, on the card so the ranking is verifiable at a glance. */}
+      {(peakViews > 0 || trendingLabel) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-themed-muted">
+          {peakViews > 0 && (
+            <span className="flex items-center gap-1">
+              <Eye className="h-3 w-3 text-themed-dim" />
+              <span className="tabular-nums">{formatCompact(peakViews)}</span>{" "}
+              peak views
+            </span>
+          )}
+          {trendingLabel && (
+            <span
+              className="flex items-center gap-1"
+              title={`Last confirmed trending ${citation.trendingSince?.slice(0, 10)}`}
+            >
+              <TrendingUp className="h-3 w-3 text-themed-dim" />
+              trending {trendingLabel}
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1">
         {citation.nicheNames.slice(0, 3).map((name) => (
           <Badge
