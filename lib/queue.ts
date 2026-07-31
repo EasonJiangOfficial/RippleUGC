@@ -617,7 +617,24 @@ export interface InspirationAskJobData {
   askQueryId: string;
   /** The user's research question. */
   question: string;
-  /** Retrieved grounding context (top-K videos) — built by the API route. */
+  /**
+   * Retrieved grounding context (top-K videos) — built by the API route.
+   *
+   * `context.widened` (lib/inspiration/ask.ts#AskRetrievalContext) is part of
+   * this payload's contract and NOT a detail the worker may ignore: it is TRUE
+   * when retrieval padded — a keyword miss that re-ran without its token
+   * predicates, a pgvector set entirely below the similarity floor, or a result
+   * set hanging on one low-signal caption word. Because retrieval widens rather
+   * than returning empty, `context.videoBlocks.length > 0` alone no longer
+   * means the corpus answered, so the worker's `hasCorpusContext` input to
+   * `classifyAskModelTier` must be
+   * `context.videoBlocks.length > 0 && !context.widened` — otherwise padded
+   * citations keep cancelling the web grant on questions the corpus genuinely
+   * cannot answer. It rides INSIDE `context` (not as a sibling field) so the
+   * flag can never drift from the citations it describes; a job enqueued before
+   * this shipped carries `undefined`, which is falsy and reads as the
+   * pre-change behaviour.
+   */
   context: AskRetrievalContext;
   /**
    * TikTok/Instagram/YouTube links detected in the question (capped to
