@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
@@ -470,6 +471,14 @@ export default function PostDetailPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const deletedRef = useRef(false);
 
+  // In-flight video replace, so it can actually be cancelled: aborting tears
+  // down every part XHR and fires AbortMultipartUpload (abandoned multipart
+  // parts are billed by S3 until aborted).
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort();
+  }, []);
+
   // Publishing-progress polling state
   const publishToastShownRef = useRef(false);
   // Monotonic request counter — guards against out-of-order poll responses
@@ -715,38 +724,19 @@ export default function PostDetailPage() {
   const handleFileUpload = async (file: File) => {
     setIsReplacing(true);
     setUploadProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      // Step 1: Get presigned URL
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: file.name,
-          contentType: file.type,
-          sizeBytes: file.size,
-        }),
-      });
-      if (!presignRes.ok) {
-        const err = await presignRes.json();
-        throw new Error(err.error ?? "Failed to get upload URL");
-      }
-      const { videoId, uploadUrl } = await presignRes.json();
-
-      // Step 2: Upload to Supabase Storage
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100));
-        });
-        xhr.addEventListener("load", () => {
-          if (xhr.status >= 200 && xhr.status < 300) resolve();
-          else reject(new Error("Upload failed"));
-        });
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", file.type);
-        xhr.send(file);
-      });
+      // Step 1+2: presign/multipart + upload, via the shared uploader. Large
+      // files go out as concurrent multipart parts instead of one long
+      // single-stream PUT. Bytes map to 0-98; the last 2% is the PATCH below.
+      const { videoId } = await uploadVideoFile(
+        file,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setUploadProgress(Math.round(pct * 0.98)),
+        },
+      );
 
       // Step 3: Update post with new video
       const patchRes = await fetch(`/api/posts/${id}`, {
@@ -758,13 +748,20 @@ export default function PostDetailPage() {
         const err = await patchRes.json();
         throw new Error(err.error ?? "Failed to update post");
       }
+      setUploadProgress(100);
 
       toast.success("Video replaced successfully!");
       setShowReplace(false);
       await fetchPost();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      // Cancelling is a user action — acknowledge, never toast as a failure.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsReplacing(false);
       setUploadProgress(0);
     }
@@ -1268,11 +1265,24 @@ export default function PostDetailPage() {
                     disabled={isReplacing}
                   />
                 </label>
-                {isReplacing && uploadProgress > 0 && (
+                {/* Shown for the whole upload, not only once progress > 0 —
+                    the cancel affordance has to exist from the first moment,
+                    which is exactly when a user realises the file is huge. */}
+                {isReplacing && (
                   <div className="mt-3">
-                    <div className="flex justify-between text-xs text-themed-dim mb-1">
+                    <div className="flex items-center justify-between text-xs text-themed-dim mb-1">
                       <span>Uploading...</span>
-                      <span>{uploadProgress}%</span>
+                      <div className="flex items-center gap-2">
+                        <span>{uploadProgress}%</span>
+                        <button
+                          type="button"
+                          onClick={() => uploadAbortRef.current?.abort()}
+                          aria-label="Cancel upload"
+                          className="rounded-full p-1 text-themed-dim hover:text-themed transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                       <div

@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud,
@@ -71,6 +72,16 @@ export function VideoUploadSection({
   const [showUploadSuccess, setShowUploadSuccess] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Holds the in-flight upload so the X can cancel it: aborts every part XHR
+  // and fires AbortMultipartUpload (abandoned parts bill until aborted).
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
+  };
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort();
+  }, []);
 
   // ── Video preview URL ──────────────────────────────────────────────────────
 
@@ -141,31 +152,20 @@ export function VideoUploadSection({
           clearInterval(progressInterval);
         }
       } else {
-        const presignRes = await fetch("/api/videos/presign", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filename: file!.name,
-            contentType: file!.type,
-            sizeBytes: file!.size,
-          }),
-        });
-        if (!presignRes.ok) {
-          const d = await presignRes.json();
-          throw new Error(d.error || "Failed to get upload URL");
+        // Was a plain `fetch` PUT behind a FAKE 10 -> 40 -> 100 bar: `fetch`
+        // reports no upload progress, so those numbers were unrelated to the
+        // bytes actually sent. The shared uploader reports real aggregated
+        // bytes and uses concurrent multipart above the size threshold.
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        try {
+          ({ videoId } = await uploadVideoFile(
+            file!,
+            { signal: controller.signal, onProgress: setUploadProgress },
+          ));
+        } finally {
+          if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
         }
-        const presignData = await presignRes.json();
-        videoId = presignData.videoId;
-        const uploadUrl = presignData.uploadUrl;
-
-        setUploadProgress(40);
-
-        const uploadRes = await fetch(uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": file!.type },
-          body: file,
-        });
-        if (!uploadRes.ok) throw new Error("Failed to upload video");
       }
 
       setUploadProgress(100);
@@ -207,9 +207,16 @@ export function VideoUploadSection({
 
       onVideoReady(videoId);
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "An unexpected error occurred";
-      toast.error(message);
+      // A cancel is a user action, not a failure — clear the picked file and
+      // acknowledge it neutrally instead of toasting an error.
+      if (isUploadCancelled(err)) {
+        setFile(null);
+        toast.info("Upload cancelled");
+      } else {
+        const message =
+          err instanceof Error ? err.message : "An unexpected error occurred";
+        toast.error(message);
+      }
     } finally {
       setIsUploading(false);
       setUploadProgress(0);
@@ -341,11 +348,15 @@ export function VideoUploadSection({
                     {(file.size / (1024 * 1024)).toFixed(2)} MB
                   </p>
                 </div>
+                {/* Real cancel while uploading — see PlannerSlideout for the
+                    same change. Previously disabled the whole time the upload
+                    ran, which is exactly when a user wants to stop it. */}
                 <button
                   type="button"
-                  onClick={() => !isUploading && setFile(null)}
-                  disabled={isUploading}
-                  className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
+                  onClick={() => (isUploading ? cancelUpload() : setFile(null))}
+                  aria-label={isUploading ? "Cancel upload" : "Remove selected video"}
+                  title={isUploading ? "Cancel upload" : "Remove selected video"}
+                  className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>

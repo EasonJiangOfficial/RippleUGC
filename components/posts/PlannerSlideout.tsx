@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import {
   UploadCloud,
@@ -897,6 +898,20 @@ export function PlannerSlideout({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Holds the in-flight upload so the X can actually cancel it. Aborting this
+  // kills every in-flight part XHR at once and triggers the S3
+  // AbortMultipartUpload call (abandoned parts are billed until aborted).
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const cancelUpload = () => {
+    uploadAbortRef.current?.abort();
+  };
+  // Abort on unmount too: closing the slideout mid-upload would otherwise leave
+  // the request running with nothing listening, and the multipart upload
+  // uncancelled.
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort();
+  }, []);
+
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
   const validAccounts = campaignAccounts.filter((a) => {
@@ -1648,26 +1663,20 @@ export function PlannerSlideout({
     if (!existingPost) return;
     setIsReplacing(true);
     setReplaceProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: replaceFile.name, contentType: replaceFile.type, sizeBytes: replaceFile.size }),
-      });
-      if (!presignRes.ok) throw new Error("Failed to get upload URL");
-      const { videoId, uploadUrl } = await presignRes.json();
-
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) setReplaceProgress(Math.round((e.loaded / e.total) * 100));
-        });
-        xhr.addEventListener("load", () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed")));
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", replaceFile.type);
-        xhr.send(replaceFile);
-      });
+      // Multipart + concurrency for large files, single PUT for small ones —
+      // the shared uploader picks. Byte progress maps to 0-98 and the last 2%
+      // covers the PATCH below, so the bar can't sit at 100% while the post is
+      // still being updated.
+      const { videoId } = await uploadVideoFile(
+        replaceFile,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setReplaceProgress(Math.round(pct * 0.98)),
+        },
+      );
 
       const patchRes = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
@@ -1675,14 +1684,19 @@ export function PlannerSlideout({
         body: JSON.stringify({ videoId }),
       });
       if (!patchRes.ok) throw new Error("Failed to update post");
+      setReplaceProgress(100);
 
       toast.success("Video replaced!");
       setShowReplace(false);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      // A cancel is a user action, not a failure — never toast it as an error.
+      if (!isUploadCancelled(err)) {
+        toast.error(err instanceof Error ? err.message : "Failed to replace video");
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsReplacing(false);
       setReplaceProgress(0);
     }
@@ -1826,45 +1840,35 @@ export function PlannerSlideout({
     setNeedsReattachVideo(false);
     setIsUploading(true);
     setUploadProgress(0);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      const presignRes = await fetch("/api/videos/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: uploadFile.name,
-          contentType: uploadFile.type,
-          sizeBytes: uploadFile.size,
-        }),
-      });
-      if (!presignRes.ok) throw new Error("Failed to get upload URL");
-      const { videoId, uploadUrl } = await presignRes.json();
+      // Large files go out as concurrent multipart parts; the bar below now
+      // tracks real aggregated bytes. Byte progress maps to 0-98 (it used to be
+      // scaled by `* 90`, so a fully-transferred file showed 90%) and the last
+      // 2% is the draft PATCH that follows.
+      const { videoId } = await uploadVideoFile(
+        uploadFile,
+        {
+          signal: controller.signal,
+          onProgress: (pct) => setUploadProgress(Math.round(pct * 0.98)),
+        },
+      );
 
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => {
-          if (e.lengthComputable) {
-            setUploadProgress(Math.round((e.loaded / e.total) * 90));
-          }
-        });
-        xhr.addEventListener("load", () =>
-          xhr.status >= 200 && xhr.status < 300
-            ? resolve()
-            : reject(new Error("Upload failed")),
-        );
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("PUT", uploadUrl);
-        xhr.setRequestHeader("Content-Type", uploadFile.type);
-        xhr.send(uploadFile);
-      });
-
-      setUploadProgress(95);
       await patchBlankDraftVideoId(videoId, uploadFile.name);
       setUploadProgress(100);
       toast.success("Video attached");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to attach video");
       setFile(null);
+      // Cancelling is a user action — show a neutral acknowledgement, never an
+      // error toast claiming the upload failed.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to attach video");
+      }
     } finally {
+      if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
       setIsUploading(false);
       setUploadProgress(0);
     }
@@ -2182,31 +2186,24 @@ export function PlannerSlideout({
         videoId = persistedVideoId;
         setUploadProgress(85);
       } else {
-        const presignRes = await fetch("/api/videos/presign", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filename: file!.name,
-            contentType: file!.type,
-            sizeBytes: file!.size,
-          }),
-        });
-        if (!presignRes.ok) {
-          const d = await presignRes.json();
-          throw new Error(d.error || "Failed to get upload URL");
+        // Was a plain `fetch` PUT with NO progress at all — the bar jumped
+        // 10 -> 40 -> 90 regardless of how many bytes had actually moved. Now
+        // the shared uploader reports real aggregated bytes (and uses
+        // concurrent multipart for large files). Bytes map to 0-90; the
+        // remaining 10% is the schedule POST that follows.
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        try {
+          ({ videoId } = await uploadVideoFile(
+            file!,
+            {
+              signal: controller.signal,
+              onProgress: (pct) => setUploadProgress(Math.round(pct * 0.9)),
+            },
+          ));
+        } finally {
+          if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
         }
-        const presignData = await presignRes.json();
-        videoId = presignData.videoId;
-        const uploadUrl = presignData.uploadUrl;
-
-        setUploadProgress(40);
-
-        const uploadRes = await fetch(uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": file!.type },
-          body: file,
-        });
-        if (!uploadRes.ok) throw new Error("Failed to upload video");
 
         // Persist the videoId NOW — before the schedule POST runs. This
         // closes the "upload succeeded, schedule failed, refresh, re-upload
@@ -2335,9 +2332,15 @@ export function PlannerSlideout({
       }
       onPostCreated();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "An unexpected error occurred";
-      toast.error(message);
+      // Cancelling the upload aborts the whole submit — acknowledge it, never
+      // report it as a failure.
+      if (isUploadCancelled(err)) {
+        toast.info("Upload cancelled");
+      } else {
+        const message =
+          err instanceof Error ? err.message : "An unexpected error occurred";
+        toast.error(message);
+      }
     } finally {
       setIsUploading(false);
       setIsSubmitting(false);
@@ -4048,11 +4051,19 @@ export function PlannerSlideout({
                         {(file.size / (1024 * 1024)).toFixed(2)} MB
                       </p>
                     </div>
+                    {/* During an upload this is a real CANCEL, not a disabled
+                        remove button. It used to be `disabled={isUploading}`,
+                        so the one moment a user most wants out — watching a
+                        222 MB file crawl — was the one moment the X did
+                        nothing. Aborting tears down every in-flight part XHR
+                        and fires AbortMultipartUpload so the parts already
+                        sent stop being billed. */}
                     <button
                       type="button"
-                      onClick={() => !isUploading && setFile(null)}
-                      disabled={isUploading}
-                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
+                      onClick={() => (isUploading ? cancelUpload() : setFile(null))}
+                      aria-label={isUploading ? "Cancel upload" : "Remove selected video"}
+                      title={isUploading ? "Cancel upload" : "Remove selected video"}
+                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
