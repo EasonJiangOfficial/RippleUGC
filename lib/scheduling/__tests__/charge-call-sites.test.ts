@@ -1,0 +1,203 @@
+/**
+ * PERMANENT SENTINEL — every `ScheduledPost` creator is accounted for.
+ *
+ * ═══ THE FAILURE THIS EXISTS TO PREVENT ════════════════════════════════════
+ * A missed creator is a FREE POST. The unit tests next door prove the hook
+ * charges correctly given an intent; nothing in them proves that the seven real
+ * call sites hand it a chargeable intent in the first place. Those are
+ * different claims, and the second one is the one that silently regresses —
+ * someone adds an eighth creator, copies an existing intent literal, and the
+ * charge is skipped forever with every unit test still green.
+ *
+ * So this walks the REAL SOURCE on disk and checks two things about every
+ * `createScheduledPostRow` / `createScheduledPostRows` call in the repo:
+ *
+ *   1. its `origin` is a member of the closed `ScheduleOrigin` union, and
+ *   2. if that origin is CHARGEABLE and the intent claims `hasVideo: true`,
+ *      the intent also passes `tx` — because without it, `hooks.ts` fails
+ *      closed and the route 500s for every credit-metered creator.
+ *
+ * ⚠️ IT IS A REGEX OVER SOURCE, NOT A TYPE CHECK, AND THAT IS THE POINT.
+ * `tx` is OPTIONAL on `ScheduleIntent` (it has to be — four of the seven
+ * origins are free and have no transaction to give), so `tsc` cannot ask this
+ * question. A static sweep can. The self-checks below guard the guard: if the
+ * extractor stopped matching, the suite would pass vacuously.
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+
+import { CHARGEABLE_SCHEDULE_ORIGINS, CHARGE_UNWIRED_ORIGINS } from "../hooks";
+import type { ScheduleOrigin } from "../types";
+
+const ROOT = path.resolve(__dirname, "..", "..", "..");
+
+const SEARCH_DIRS = ["app", "lib", "worker"];
+const SKIP_DIR = new Set(["node_modules", ".next", ".git", ".claude"]);
+
+const ALL_ORIGINS: readonly ScheduleOrigin[] = [
+  "CREATOR_API",
+  "CREATOR_DRAFT",
+  "DRIVE_BATCH_IMPORT",
+  "DRIVE_WATCH_WORKER",
+  "ULTRA_SCRIPT_DROP",
+  "PLANNER_DAILY_ROWS",
+  "EDIT_REQUEST_DELIVERY",
+];
+
+function sourceFiles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (SKIP_DIR.has(entry.name) || entry.name === "__tests__") continue;
+        walk(path.join(dir, entry.name));
+      } else if (/\.tsx?$/.test(entry.name)) {
+        out.push(path.join(dir, entry.name));
+      }
+    }
+  };
+  for (const d of SEARCH_DIRS) walk(path.join(ROOT, d));
+  return out;
+}
+
+interface CallSite {
+  file: string;
+  line: number;
+  origin: string;
+  /** The intent object literal's source text. */
+  intent: string;
+}
+
+/**
+ * Every `createScheduledPostRow(s)(` call whose FIRST argument is an inline
+ * object literal, with that literal's text.
+ *
+ * Brace-balanced rather than regex-bounded: the intent literals contain nested
+ * ternaries and `??` chains, and a lazy `\{[^}]*\}` would cut them off at the
+ * first `}` and silently drop the `tx` that follows.
+ */
+function callSites(): CallSite[] {
+  const found: CallSite[] = [];
+  const CALL = /createScheduledPostRows?\s*\(\s*\{/g;
+
+  for (const file of sourceFiles()) {
+    const src = fs.readFileSync(file, "utf8");
+    for (const m of src.matchAll(CALL)) {
+      const open = m.index! + m[0].length - 1;
+      let depth = 0;
+      let end = -1;
+      for (let i = open; i < src.length; i += 1) {
+        if (src[i] === "{") depth += 1;
+        else if (src[i] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end === -1) continue;
+      const intent = src.slice(open, end + 1);
+      const origin = /origin\s*:\s*"([A-Z_]+)"/.exec(intent)?.[1] ?? "";
+      found.push({
+        file: path.relative(ROOT, file),
+        line: src.slice(0, m.index!).split("\n").length,
+        origin,
+        intent,
+      });
+    }
+  }
+  return found;
+}
+
+const SITES = callSites();
+
+describe("every ScheduledPost creation site is a known, classified origin", () => {
+  it("finds all SEVEN production creators (a zero-site sweep would prove nothing)", () => {
+    // If the extractor broke, or the shared layer were bypassed, this is what
+    // catches it. Seven creators, one call each.
+    expect(
+      SITES.length,
+      `found: ${SITES.map((s) => `${s.file}:${s.line} ${s.origin}`).join(", ")}`,
+    ).toBeGreaterThanOrEqual(ALL_ORIGINS.length);
+    expect([...new Set(SITES.map((s) => s.origin))].sort()).toEqual([...ALL_ORIGINS].sort());
+  });
+
+  it("names an origin at every site — an unnamed intent could not be classified at all", () => {
+    const unnamed = SITES.filter((s) => !s.origin);
+    expect(
+      unnamed.map((s) => `${s.file}:${s.line}`),
+      "a ScheduledPost creator with no `origin` cannot be charge-classified",
+    ).toEqual([]);
+  });
+
+  it("uses only origins from the closed union", () => {
+    const unknown = SITES.filter((s) => !ALL_ORIGINS.includes(s.origin as ScheduleOrigin));
+    expect(unknown.map((s) => `${s.file}:${s.line} (${s.origin})`)).toEqual([]);
+  });
+});
+
+describe("every CHARGEABLE creator hands the hook a transaction to debit in", () => {
+  it("passes `tx` at each live chargeable site", () => {
+    const missing = SITES.filter(
+      (s) =>
+        CHARGEABLE_SCHEDULE_ORIGINS.has(s.origin as ScheduleOrigin) &&
+        !CHARGE_UNWIRED_ORIGINS.has(s.origin as ScheduleOrigin) &&
+        /hasVideo\s*:\s*true/.test(s.intent) &&
+        !/\btx\s*[:,]/.test(s.intent),
+    );
+
+    expect(
+      missing.map((s) => `${s.file}:${s.line} (${s.origin})`),
+      "a chargeable ScheduledPost creator with no `tx` on its intent: the credit " +
+        "debit cannot join the insert's transaction, so lib/scheduling/hooks.ts " +
+        "fails CLOSED and this path 500s for every PRO/MAX creator. Pass the " +
+        "transaction client as `tx` on the intent.",
+    ).toEqual([]);
+  });
+
+  it("passes the EFFECTIVE plan at each live chargeable site", () => {
+    // Not strictly required — the hook falls back to a Prisma read — but a
+    // route that already holds the plan should not make the hook re-query it
+    // inside an advisory-locked transaction.
+    const missing = SITES.filter(
+      (s) =>
+        CHARGEABLE_SCHEDULE_ORIGINS.has(s.origin as ScheduleOrigin) &&
+        !CHARGE_UNWIRED_ORIGINS.has(s.origin as ScheduleOrigin) &&
+        /hasVideo\s*:\s*true/.test(s.intent) &&
+        !/\bplan\s*:/.test(s.intent),
+    );
+    expect(missing.map((s) => `${s.file}:${s.line} (${s.origin})`)).toEqual([]);
+  });
+
+  it("GUARDS THE GUARD: the `tx` detector really can fail", () => {
+    // Without this, a broken regex would make the sweep above pass forever.
+    const withTx = `{ origin: "CREATOR_API", hasVideo: true, tx: db, plan: null }`;
+    const withoutTx = `{ origin: "CREATOR_API", hasVideo: true }`;
+    expect(/\btx\s*[:,]/.test(withTx)).toBe(true);
+    expect(/\btx\s*[:,]/.test(withoutTx)).toBe(false);
+    expect(/hasVideo\s*:\s*true/.test(withoutTx)).toBe(true);
+  });
+
+  it("GUARDS THE GUARD: the brace matcher captures past a nested object", () => {
+    // The real literals contain `?? null` and nested ternaries; a lazy
+    // `[^}]*` would truncate before `tx` and report a false pass.
+    const sites = SITES.filter((s) => s.origin === "CREATOR_API");
+    expect(sites.length).toBeGreaterThan(0);
+    expect(sites.every((s) => s.intent.trim().endsWith("}"))).toBe(true);
+  });
+});
+
+describe("the deliberately-unwired origin is recorded, not forgotten", () => {
+  it("DRIVE_WATCH_WORKER is the only chargeable origin still missing its `tx`", () => {
+    // ⚠️ CROSS-UNIT: worker/index.ts belongs to another unit this wave. When it
+    // starts passing `tx`, delete it from CHARGE_UNWIRED_ORIGINS and this test
+    // flips to enforcing the charge instead of documenting its absence.
+    const site = SITES.find((s) => s.origin === "DRIVE_WATCH_WORKER");
+    expect(site, "the Drive watch-folder creator disappeared").toBeTruthy();
+    expect(site!.file).toBe("worker/index.ts");
+    expect(/\btx\s*[:,]/.test(site!.intent)).toBe(false);
+    expect([...CHARGE_UNWIRED_ORIGINS]).toEqual(["DRIVE_WATCH_WORKER"]);
+  });
+});

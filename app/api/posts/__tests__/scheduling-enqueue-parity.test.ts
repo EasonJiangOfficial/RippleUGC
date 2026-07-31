@@ -48,6 +48,13 @@ const db = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
   campaign: { findFirst: vi.fn() },
   scheduledPost: { create: vi.fn(), update: vi.fn() },
+  /**
+   * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
+   * so the non-managed create path now opens one. Pass the same stub straight
+   * through: this suite asserts scheduling wiring, and running the callback
+   * inline preserves exactly the call sequence it was written against.
+   */
+  $transaction: async (fn: (tx: unknown) => unknown) => fn(db),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -64,6 +71,12 @@ const planMocks = vi.hoisted(() => ({
   canCreatePost: vi.fn(),
   incrementPostUsage: vi.fn(),
   EFFECTIVE_PLAN_SELECT: {},
+  /**
+   * The route resolves the EFFECTIVE plan and hands it to the scheduling seam.
+   * FREE is not credit-metered, so the credit gate returns before any balance
+   * read — keeping this suite about scheduling, which is what it tests.
+   */
+  effectivePlan: vi.fn(() => "FREE"),
 }));
 vi.mock("@/lib/plan", () => planMocks);
 

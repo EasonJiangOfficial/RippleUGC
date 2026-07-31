@@ -1,0 +1,167 @@
+/**
+ * `GET /api/credits/balance` — the balance surface, and the Q8 silence at the
+ * API boundary.
+ *
+ * The component test proves a LITE creator sees nothing on screen. This one
+ * proves something stronger and one layer earlier: the SERVER never sends them
+ * a number to render. `{ metered: false }` carries no balance, no price and no
+ * allotment, so no client refactor, no optimistic `?? 0` and no copy-paste of
+ * the metered branch can leak a credit figure to a creator who is outside the
+ * credit system.
+ *
+ * It also pins the read-side of Q8's stronger clause — "a credit check must
+ * never run for a LITE user" — by asserting that `CreditAccount` is never
+ * touched at all on that path, rather than that a zero came back.
+ */
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import type { Plan } from "@prisma/client";
+
+const session = vi.hoisted(() => ({
+  userId: "u1" as string | null,
+  plan: "PRO" as Plan | null,
+  error: null as unknown,
+}));
+
+vi.mock("@/lib/editor/creator-session", () => ({
+  requireCreatorWithPlan: vi.fn(async () => ({
+    userId: session.userId,
+    plan: session.plan,
+    error: session.error,
+  })),
+}));
+
+const balanceReads = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("@/lib/credits/account", () => ({
+  getCreditBalance: vi.fn(async (userId: string) => {
+    balanceReads.count += 1;
+    return {
+      creditAccountId: "acct_1",
+      userId,
+      balanceCredits: 42,
+      currentCycleKey: "2026-07",
+      status: "ACTIVE" as const,
+      lifetimeGrantedCredits: BigInt(100),
+      lifetimeSpentCredits: BigInt(58),
+    };
+  }),
+}));
+
+import { GET, LOW_BALANCE_THRESHOLD_CREDITS } from "../balance/route";
+import { getCreditBalance } from "@/lib/credits/account";
+
+beforeEach(() => {
+  session.userId = "u1";
+  session.plan = "PRO";
+  session.error = null;
+  balanceReads.count = 0;
+  vi.mocked(getCreditBalance).mockClear();
+});
+
+async function call() {
+  const res = await GET();
+  return { status: res.status, body: await res.json() };
+}
+
+describe("OWNER SPEC Q8 — a non-metered plan gets NO numbers", () => {
+  it.each(["LITE", "FREE", "ADMIN", "ULTRA"] as const)(
+    "%s receives { metered: false } and no numeric field whatsoever",
+    async (plan) => {
+      session.plan = plan;
+      const { status, body } = await call();
+
+      expect(status).toBe(200);
+      expect(body.metered).toBe(false);
+      expect(Object.keys(body).sort()).toEqual(["metered", "plan"]);
+      // Belt and braces: nothing numeric anywhere in the payload.
+      expect(JSON.stringify(body)).not.toMatch(/\d/);
+    },
+  );
+
+  it.each(["LITE", "FREE", "ADMIN", "ULTRA"] as const)(
+    "%s never READS a credit balance — the query is inside the metered branch",
+    async (plan) => {
+      // Q8: "A credit check must never run for a LITE user." Returning a zero
+      // and letting the client decide would satisfy the letter of that and not
+      // the substance — and it would materialise nothing, but it would still
+      // put a LITE creator on the credit read path.
+      session.plan = plan;
+      await call();
+      expect(balanceReads.count).toBe(0);
+      expect(getCreditBalance).not.toHaveBeenCalled();
+    },
+  );
+
+  it("PROVES THE ABOVE IS NOT VACUOUS: a PRO creator DOES get read", async () => {
+    session.plan = "PRO";
+    await call();
+    expect(balanceReads.count).toBe(1);
+  });
+});
+
+describe("a metered creator", () => {
+  it("returns the balance, the allotment, and both prices", async () => {
+    session.plan = "PRO";
+    const { body } = await call();
+
+    expect(body.metered).toBe(true);
+    expect(body.plan).toBe("PRO");
+    expect(body.balanceCredits).toBe(42);
+    // Owner spec Q7: PRO 100. Q1: a post is 1 credit, an edit is 4.
+    expect(body.monthlyAllotmentCredits).toBe(100);
+    expect(body.postCostCredits).toBe(1);
+    expect(body.editCostCredits).toBe(4);
+    expect(body.accountStatus).toBe("ACTIVE");
+    expect(body.currentCycleKey).toBe("2026-07");
+  });
+
+  it("uses MAX's allotment for a MAX creator (owner spec Q7: 500)", async () => {
+    session.plan = "MAX";
+    const { body } = await call();
+    expect(body.monthlyAllotmentCredits).toBe(500);
+  });
+
+  it("does not flag a healthy balance as low", async () => {
+    const { body } = await call();
+    expect(body.lowBalance).toBe(false);
+  });
+
+  it("flags a balance at or below the threshold as low", async () => {
+    vi.mocked(getCreditBalance).mockResolvedValueOnce({
+      creditAccountId: "acct_1",
+      userId: "u1",
+      balanceCredits: LOW_BALANCE_THRESHOLD_CREDITS,
+      currentCycleKey: "2026-07",
+      status: "ACTIVE",
+      lifetimeGrantedCredits: BigInt(100),
+      lifetimeSpentCredits: BigInt(95),
+    });
+    const { body } = await call();
+    expect(body.lowBalance).toBe(true);
+  });
+
+  it("passes an operator FREEZE through, so the client can say so instead of selling credits", async () => {
+    vi.mocked(getCreditBalance).mockResolvedValueOnce({
+      creditAccountId: "acct_1",
+      userId: "u1",
+      balanceCredits: 120,
+      currentCycleKey: "2026-07",
+      status: "FROZEN",
+      lifetimeGrantedCredits: BigInt(500),
+      lifetimeSpentCredits: BigInt(380),
+    });
+    const { body } = await call();
+    expect(body.accountStatus).toBe("FROZEN");
+  });
+});
+
+describe("auth", () => {
+  it("returns the session helper's error response untouched", async () => {
+    const { NextResponse } = await import("next/server");
+    session.error = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const res = await GET();
+    expect(res.status).toBe(401);
+    // No balance was read for an unauthenticated caller.
+    expect(getCreditBalance).not.toHaveBeenCalled();
+  });
+});

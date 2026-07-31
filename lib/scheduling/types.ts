@@ -31,6 +31,8 @@
  * touches no queue at all) merely because it needs `createScheduledPostRows`.
  * Import the specific submodule you need.
  */
+import type { Plan } from "@prisma/client";
+import type { PrismaTx } from "@/lib/credits/tx";
 
 /**
  * Which code path is creating/scheduling the row.
@@ -79,6 +81,40 @@ export type ScheduleOrigin =
  */
 export interface ScheduleIntent {
   origin: ScheduleOrigin;
+  /**
+   * The transaction the row insert runs inside, when there is one.
+   *
+   * ⚠️ THIS IS WHAT MAKES THE CREDIT DEBIT ATOMIC WITH THE POST, and it is the
+   * single field a new chargeable call site is most likely to forget. The
+   * 1-credit POST charge is posted by `recordScheduledPostsCreated` through
+   * `debitCreditsInTx` on THIS handle, so the charge and the `ScheduledPost`
+   * row commit or roll back together (lib/credits/debit.ts:31). A refusal
+   * throws, the caller's transaction unwinds, and there is no half-created
+   * post to reconcile.
+   *
+   * Omitting it on a CHARGEABLE intent for a credit-metered user is a
+   * programming error, and `lib/scheduling/hooks.ts` refuses loudly rather
+   * than falling back to a non-atomic debit — see `ScheduleChargeUnroutableError`.
+   * It is meaningless (and harmless) on a free intent.
+   *
+   * Typed as `PrismaTx` (lib/credits/tx.ts), which both `prisma` and a
+   * `Prisma.TransactionClient` satisfy structurally.
+   */
+  tx?: PrismaTx | null;
+  /**
+   * The row owner's **EFFECTIVE** plan (`effectivePlan(user)` from
+   * lib/plan.ts) — NOT the raw `User.plan` column. 135 of 139 production MAX
+   * users are trial-created and a lapsed trial still STORES `MAX`, so the raw
+   * column would meter people the product treats as FREE.
+   *
+   * Optional because `lib/scheduling` may not import `lib/plan.ts` (it pulls
+   * next-auth and would break the worker — see the boundary note above). Every
+   * Vercel route supplies it, since they already load `EFFECTIVE_PLAN_SELECT`
+   * for other reasons; when it is absent the hook resolves the same answer
+   * Prisma-only via `lib/credits/effective-plan.ts`. Absence is a fallback,
+   * never a licence to skip the charge.
+   */
+  plan?: Plan | null;
   /**
    * The row's OWNER (`ScheduledPost.userId`) — i.e. the creator whose plan
    * and (in V2) whose credit balance is at stake. For the worker-side Drive

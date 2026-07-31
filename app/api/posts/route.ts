@@ -13,8 +13,10 @@ import {
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
-import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, incrementPostUsage, effectivePlan, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
 import { createManagedUltraPost, isVaGridManaged } from "@/lib/ultra/snap-schedule";
 import { mintWarmupTasks } from "@/lib/ultra/dispatch-effects";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -472,8 +474,17 @@ export async function POST(req: NextRequest) {
   // `tx`) and the `include` are all unchanged, so the row written and the
   // shape returned are identical to before.
   //
-  // NOTE for the credits implementer: on the managed path this runs INSIDE
-  // createManagedUltraPost's advisory-locked snap transaction.
+  // On the managed path this runs INSIDE createManagedUltraPost's
+  // advisory-locked snap transaction.
+  //
+  // ⚠️ `db` IS PASSED AS `intent.tx` — that is what makes the 1-credit POST
+  // charge (owner spec Q1/Q3) commit with the row instead of beside it. The
+  // charge is posted by lib/scheduling/hooks.ts through `debitCreditsInTx`, so
+  // an insufficient balance throws and the insert unwinds with it: there is no
+  // half-created post to reconcile and no unbilled post to find later.
+  // `plan` is the EFFECTIVE plan, never the stored column — a lapsed trial
+  // still STORES `MAX` (see lib/plan.ts:150), and metering those users would
+  // charge people the product treats as FREE.
   const createScheduledPost = (
     db: typeof prisma | Prisma.TransactionClient,
     scheduledAt: Date,
@@ -486,6 +497,8 @@ export async function POST(req: NextRequest) {
         hasVideo: true,
         hasTargets: accounts.length > 0,
         willPublish: !needsApproval,
+        tx: db,
+        plan: planUser ? effectivePlan(planUser) : null,
       },
       () =>
         db.scheduledPost.create({
@@ -500,6 +513,7 @@ export async function POST(req: NextRequest) {
   let warmupMintVaUserId: string | null = null;
   let warmupPreMin: number | null = null;
   let warmupPostMin: number | null = null;
+  try {
   if (isManaged) {
     const managed = await createManagedUltraPost({
       campaignId: postCampaign!.id,
@@ -536,7 +550,44 @@ export async function POST(req: NextRequest) {
     warmupPreMin = managed.warmupPreMin;
     warmupPostMin = managed.warmupPostMin;
   } else {
-    post = await createScheduledPost(prisma, scheduledDate);
+    // ⚠️ WRAPPED IN A TRANSACTION *ONLY* SO THE CREDIT DEBIT HAS ONE TO JOIN.
+    // The insert itself is a single statement with a nested `targets.create`,
+    // which Postgres already runs atomically — this adds no atomicity to the
+    // row. What it adds is a handle: `intent.tx` is what lets
+    // lib/scheduling/hooks.ts post the 1-credit charge through
+    // `debitCreditsInTx` in the SAME transaction, so a refusal rolls the post
+    // back with it (lib/credits/debit.ts:31). Without it a metered creator's
+    // post would be created and THEN found to be unpayable.
+    //
+    // Explicit non-default timings (CREDIT_TX_OPTIONS: maxWait 5s / timeout
+    // 10s) because this transaction now takes the per-account advisory lock
+    // and can genuinely queue behind another writer on the same balance;
+    // Prisma's 2s/5s library defaults are not sized for that.
+    post = await prisma.$transaction(
+      (tx) => createScheduledPost(tx, scheduledDate),
+      CREDIT_TX_OPTIONS,
+    );
+  }
+  } catch (err) {
+    // ── OWNER SPEC Q6: BLOCK, WITH AN UPSELL TO BUY TOP-UPS ───────────────
+    // A refusal is an ORDINARY, EXPECTED outcome, not a server fault, so it
+    // gets 402 and the exact numbers the upsell needs — never a generic
+    // "something went wrong". Nothing was persisted: the debit and the insert
+    // shared a transaction and both unwound.
+    if (isScheduleCreditsRefusedError(err)) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          reason: err.reason,
+          requiredCredits: err.requiredCredits,
+          balanceCredits: err.balanceCredits,
+          shortfallCredits: err.shortfallCredits,
+          buyCreditsUrl: "/pricing",
+        },
+        { status: 402 },
+      );
+    }
+    throw err;
   }
 
   await incrementPostUsage(userId!);

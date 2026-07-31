@@ -1107,6 +1107,14 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(200);
     },
   },
+  {
+    // Hyper Credits balance card — every state a creator can land in, stacked
+    // on one page. The LITE case (owner spec Q8) must render an EMPTY slot: no
+    // balance, no price, no upsell.
+    slug: "credits-balance",
+    path: "/review/harness/credits-balance",
+    settleMs: 300,
+  },
 ];
 
 /**

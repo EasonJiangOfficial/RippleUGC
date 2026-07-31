@@ -149,6 +149,22 @@ export async function POST(req: NextRequest) {
     // construction (see the invariant documented in prisma/schema.prisma).
     // That is by design for a planner "+ Add" row — hence
     // `hasVideo/hasTargets/willPublish: false` rather than an omission.
+    //
+    // ⚠️ DELIBERATELY FREE, AND `hasVideo: false` IS WHAT MAKES IT SO. A "+ Add"
+    // shell has nothing to publish, so it costs no credit (owner spec Q1 prices
+    // a POST, not a row). It also matches the OLD daily quota, which counts only
+    // rows with a video — charging here would meter something neither system
+    // ever metered. Consequently NO `tx` and NO `plan` are passed: the charge
+    // path in lib/scheduling/hooks.ts returns before it reads either.
+    //
+    // ⚠️ THE MATCHING CHARGE DOES NOT EXIST YET. A shell becomes a real post
+    // when the creator attaches a video via `PATCH /api/posts/[id]`, which is
+    // an UPDATE and therefore never reaches this row-CREATION seam. That route
+    // already has the same hole in the OLD quota — the comment above claims the
+    // quota is "enforced via PATCH" and there is no such call — so a shell
+    // promoted to a real post is currently free in BOTH metering systems. It is
+    // not this unit's file to change; see the cross-unit note in
+    // lib/scheduling/hooks.ts (`PROMOTION_GAP`).
     const draft = await createScheduledPostRow(
       {
         origin: "CREATOR_DRAFT",
