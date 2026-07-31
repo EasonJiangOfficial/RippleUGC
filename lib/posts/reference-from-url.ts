@@ -51,9 +51,18 @@ import { prisma } from "@/lib/prisma";
 import {
   fetchSingleVideo,
   parseVideoUrl,
+  InstagramMetadataUnavailableError,
   type ParsedVideoUrl,
   type VideoPlatform,
 } from "@/lib/scrape/fetch-single-video";
+import {
+  canonicalPostUrlCandidates,
+  mediaKeyFromUrl,
+} from "@/lib/inspiration/media-key";
+import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
+import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import {
   mirrorThumbnails,
   thumbnailMirrorFields,
@@ -186,8 +195,9 @@ export async function resolvePublicCreatorVideoFromUrl(
   // it returns the resolved id, after which the upsert dedupes anyway.
   if (parsed.platformVideoId) {
     const existing = await findExistingReference(
-      toPrismaPlatform(parsed.platform),
+      parsed.platform,
       parsed.platformVideoId,
+      parsed.normalizedUrl,
     );
     if (existing) return existing;
   }
@@ -197,11 +207,12 @@ export async function resolvePublicCreatorVideoFromUrl(
   try {
     metadata = await fetchSingleVideo(rawUrl);
   } catch (err) {
-    throw new ReferenceScrapeError(
-      err instanceof Error
-        ? err.message
-        : "Could not fetch video metadata for that link.",
-    );
+    // Until 2026-07-30 this path recorded NOTHING — no alert, no
+    // console.error — so a provider outage was invisible until a user
+    // complained, and diagnosing it meant spending a metered call to
+    // reproduce. Fire-and-forget, deduped per (platform, mode).
+    await reportReferenceScrapeFailure(parsed, err);
+    throw new ReferenceScrapeError(userFacingScrapeMessage(err));
   }
 
   const platformVideoId = metadata.platformVideoId ?? parsed.platformVideoId;
@@ -216,7 +227,11 @@ export async function resolvePublicCreatorVideoFromUrl(
   // A short link may have resolved to an id we already hold — re-check
   // before creating so the (creator, id) upsert isn't the only dedupe.
   if (!parsed.platformVideoId) {
-    const existing = await findExistingReference(prismaPlatform, platformVideoId);
+    const existing = await findExistingReference(
+      metadata.platform,
+      platformVideoId,
+      parsed.normalizedUrl,
+    );
     if (existing) return existing;
   }
 
@@ -420,21 +435,53 @@ export async function resolvePublicCreatorVideoFromUrl(
 }
 
 /**
- * Look for an existing library row covering (platform, platformVideoId).
+ * Look for an existing library row covering this video, cheapest rung first.
  * Prefers an existing PublicCreatorVideo; falls back to a TrendVideo so a
  * paste that matches the discovered corpus reuses it rather than creating a
  * duplicate creator row.
+ *
+ * ─── Why there is a SECOND rung (the Instagram id-space bug) ────────────────
+ * Rung 1 matches on the `platformVideoId` COLUMN. For TikTok that is exactly
+ * right: TikTok's id is the same number in the URL and in the row.
+ *
+ * For Instagram the two id spaces DO NOT MEET. A pasted IG link yields the
+ * **shortcode** (`parseVideoUrl`'s `/(reel|reels|p|tv)/([\w-]+)` capture, e.g.
+ * `DVg3qhmDzH4`), while the library stores IG rows under the **numeric media
+ * pk** (`igMediaIdOf`, lib/scrape/instagram-inspiration.ts, e.g.
+ * `3900557621921709539`). A production count taken 2026-07-29:
+ *
+ *     PublicCreatorVideo INSTAGRAM: numeric-pk 11,754 / non-numeric 55
+ *     TrendVideo         INSTAGRAM: numeric-pk  2,562 / non-numeric 55
+ *     PublicCreatorVideo TIKTOK:    numeric     3,255 / non-numeric  0
+ *
+ * So rung 1 could never match ~99.5% of the Instagram library, and EVERY IG
+ * paste — including one for a video we already hold, already mirrored and
+ * already transcribed — fell through to a live, metered, fallback-less
+ * RapidAPI scrape. Rung 2 closes that: the shortcode IS present in `postUrl`
+ * on 100% of those rows (11,809/11,809 sampled), and both tables carry
+ * `@@index([postUrl])`.
+ *
+ * CORRECTNESS BEFORE COST. Rung 2 is an EXACT `postUrl IN (…)` over a closed
+ * candidate set, then re-verified by re-normalizing the matched row's OWN
+ * postUrl — see canonicalPostUrlCandidates. A substring/`contains` match would
+ * be both a full table scan and, far worse, WRONG: `/reel/ABC` is a substring
+ * of `/reel/ABCDEF`, and attaching someone else's video to a user's post is a
+ * much bigger failure than paying for a scrape we didn't need.
  */
 async function findExistingReference(
-  platform: Platform,
+  platform: VideoPlatform,
   platformVideoId: string,
+  normalizedUrl: string,
 ): Promise<ResolvedReference | null> {
+  const prismaPlatform = toPrismaPlatform(platform);
+
+  // ── Rung 1: the platformVideoId column ──
   // PublicCreatorVideo has no (platform, platformVideoId) index — it's keyed
   // on (creatorId, platformVideoId) — so match through the parent creator's
   // platform. platformVideoId is unique enough across creators in practice;
   // we still scope by platform to avoid a TikTok id colliding with an IG id.
   const pcv = await prisma.publicCreatorVideo.findFirst({
-    where: { platformVideoId, creator: { platform } },
+    where: { platformVideoId, creator: { platform: prismaPlatform } },
     select: { id: true },
   });
   if (pcv) {
@@ -446,7 +493,9 @@ async function findExistingReference(
   }
 
   const trend = await prisma.trendVideo.findUnique({
-    where: { platform_platformVideoId: { platform, platformVideoId } },
+    where: {
+      platform_platformVideoId: { platform: prismaPlatform, platformVideoId },
+    },
     select: { id: true },
   });
   if (trend) {
@@ -457,7 +506,183 @@ async function findExistingReference(
     };
   }
 
+  // ── Rung 2: normalized URL identity (indexed, exact, then verified) ──
+  return findExistingReferenceByUrl(
+    prismaPlatform,
+    platform,
+    platformVideoId,
+    normalizedUrl,
+  );
+}
+
+/**
+ * Rung 2 of {@link findExistingReference} — match on the row's `postUrl`
+ * rather than its `platformVideoId` column.
+ *
+ * Bounded by construction: at most 8 exact string literals (4 IG path kinds ×
+ * trailing-slash) against an indexed column, `take: 5` per table, two queries,
+ * and only ever on the path that was otherwise about to buy a scrape.
+ *
+ * Returns null rather than guessing whenever the URL can't be safely keyed
+ * (`mediaKeyFromUrl` rejects leaked numeric pks, truncated ids, and malformed
+ * YouTube ids) — a miss costs one redundant scrape, a false match corrupts a
+ * user's post.
+ */
+async function findExistingReferenceByUrl(
+  prismaPlatform: Platform,
+  platform: VideoPlatform,
+  platformVideoId: string,
+  normalizedUrl: string,
+): Promise<ResolvedReference | null> {
+  const candidates = canonicalPostUrlCandidates(
+    platform,
+    platformVideoId,
+    normalizedUrl,
+  );
+  if (candidates.length === 0) return null;
+
+  // The authoritative identity for this request. Derived through the SAME
+  // guard-carrying function every candidate row is re-checked with, so the
+  // comparison below is apples-to-apples.
+  const requestedKey = mediaKeyFromUrl(candidates[0]);
+  if (requestedKey === null) return null;
+
+  const [pcvRows, trendRows] = await Promise.all([
+    prisma.publicCreatorVideo.findMany({
+      where: {
+        postUrl: { in: candidates },
+        creator: { platform: prismaPlatform },
+      },
+      select: { id: true, postUrl: true },
+      take: 5,
+    }),
+    prisma.trendVideo.findMany({
+      where: { postUrl: { in: candidates }, platform: prismaPlatform },
+      select: { id: true, postUrl: true },
+      take: 5,
+    }),
+  ]);
+
+  // Re-normalization is the authority; the IN list was only a cheap filter.
+  const verify = (row: { id: string; postUrl: string }): boolean =>
+    mediaKeyFromUrl(row.postUrl)?.key === requestedKey.key;
+
+  const pcvHit = pcvRows.find(verify);
+  if (pcvHit) {
+    return {
+      type: ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      referenceVideoId: pcvHit.id,
+      created: false,
+    };
+  }
+
+  const trendHit = trendRows.find(verify);
+  if (trendHit) {
+    return {
+      type: ReferenceVideoType.TREND_VIDEO,
+      referenceVideoId: trendHit.id,
+      created: false,
+    };
+  }
+
   return null;
+}
+
+// ─── Failure reporting + user-facing copy ───────────────────────────────────
+
+/**
+ * Translate a scrape failure into something a creator can act on.
+ *
+ * The default (`err.message`) is preserved for TikTok / YouTube and for
+ * genuinely unexpected errors. The two overrides exist because their native
+ * messages describe OUR vendor relationship, not the user's link:
+ *   - {@link InstagramMetadataUnavailableError} carries purpose-built per-mode
+ *     copy (see INSTAGRAM_FAILURE_COPY) whose retry advice is only present
+ *     where retrying can actually work.
+ *   - {@link Looter2BudgetExhaustedError} names our internal daily spend gate.
+ *     A creator neither caused it nor can clear it; they just need to know the
+ *     link is fine and to come back later.
+ */
+function userFacingScrapeMessage(err: unknown): string {
+  if (err instanceof InstagramMetadataUnavailableError) return err.userMessage;
+  if (err instanceof Looter2BudgetExhaustedError) {
+    return (
+      "We've hit today's limit for looking up videos. Your link is fine — " +
+      "try attaching it again later."
+    );
+  }
+  return err instanceof Error
+    ? err.message
+    : "Could not fetch video metadata for that link.";
+}
+
+/**
+ * Record ONE alert for a failed paste-and-attach, so "is this a 402, a dead
+ * endpoint, or a dead post?" is answerable from the alert feed instead of by
+ * spending a metered call to reproduce it.
+ *
+ * NOT one alert per paste. `recordAlert` fingerprints on
+ * (source, code, entityType, entityId), and entityId here is
+ * `<platform>:<mode>` — never the URL — so a provider outage collapses into a
+ * single row with a rising occurrenceCount no matter how many users paste how
+ * many different links. The URL is kept in `context` for triage only.
+ *
+ * Severity comes from `classifyScrapeError`, the same classifier the scrape
+ * worker uses, so a 402 files as SCRAPE_PROVIDER_PAYMENT_REQUIRED / ERROR
+ * (owner action) and a 429 as SCRAPE_RATE_LIMITED / WARN — the distinction
+ * that this endpoint's untyped `/post` failures made impossible until now.
+ * A confirmed-gone post is NOT an operational problem, so it stays WARN and
+ * never pages anyone.
+ *
+ * Never throws: a telemetry failure must not turn a 422 into a 500.
+ */
+async function reportReferenceScrapeFailure(
+  parsed: ParsedVideoUrl,
+  err: unknown,
+): Promise<void> {
+  try {
+    const mode =
+      err instanceof InstagramMetadataUnavailableError
+        ? err.mode
+        : err instanceof Looter2BudgetExhaustedError
+          ? "our-daily-budget"
+          : "unclassified";
+    const classified = classifyScrapeError(err);
+    const isGone =
+      err instanceof InstagramMetadataUnavailableError &&
+      err.mode === "post-gone";
+
+    console.error(
+      `[reference-from-url] scrape failed platform=${parsed.platform} ` +
+        `mode=${mode} url=${parsed.normalizedUrl}: ` +
+        (err instanceof InstagramMetadataUnavailableError
+          ? err.diagnostic
+          : err instanceof Error
+            ? err.message
+            : String(err)),
+    );
+
+    await recordAlert({
+      severity: classified?.severity ?? (isGone ? "WARN" : "ERROR"),
+      source: ALERT_SOURCES.API_REFERENCE_ATTACH,
+      code: classified?.code ?? ALERT_CODES.SCRAPE_FAILED,
+      message: `Reference attach failed for ${parsed.platform} (${mode})`,
+      error: err,
+      entityType: "reference-attach",
+      entityId: `${parsed.platform}:${mode}`,
+      context: {
+        platform: parsed.platform,
+        mode,
+        url: parsed.normalizedUrl,
+        diagnostic:
+          err instanceof InstagramMetadataUnavailableError
+            ? err.diagnostic
+            : undefined,
+      },
+    });
+  } catch {
+    // Telemetry is best-effort — the caller's 422 is the real answer.
+  }
 }
 
 /**

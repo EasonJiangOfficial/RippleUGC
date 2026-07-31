@@ -25,7 +25,10 @@
  */
 import { prisma } from "@/lib/prisma";
 import { parseVideoUrl } from "@/lib/scrape/fetch-single-video";
-import { mediaKeyFromUrl, type Platform } from "@/lib/inspiration/media-key";
+import {
+  canonicalPostUrlCandidates,
+  mediaKeyFromUrl,
+} from "@/lib/inspiration/media-key";
 
 export type TranscriptCacheSourceType = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
 
@@ -39,41 +42,6 @@ interface HarvestCandidate {
   id: string;
   postUrl: string;
   transcript: string | null;
-}
-
-/** Toggle the trailing slash on a URL — returns `[as-is, toggled]`. */
-function withSlashVariants(url: string): string[] {
-  return url.endsWith("/") ? [url, url.slice(0, -1)] : [url, `${url}/`];
-}
-
-/**
- * Build the small set of exact candidate `postUrl` strings to probe the
- * corpus with. Purely a cheap pre-filter — every candidate that comes back
- * from the DB is re-verified via `mediaKeyFromUrl` before being trusted (see
- * module doc), so an incomplete variant list only risks a MISS, never a
- * false match.
- */
-function candidateVariants(
-  platform: Platform,
-  platformVideoId: string,
-  normalizedUrl: string,
-): string[] {
-  if (platform === "INSTAGRAM") {
-    // The same reel can be stored under any of these path kinds depending on
-    // which scrape wrote the row — probe all four.
-    const kinds = ["reel", "reels", "p", "tv"] as const;
-    const variants = kinds.flatMap((kind) =>
-      withSlashVariants(`https://www.instagram.com/${kind}/${platformVideoId}`),
-    );
-    return [...new Set(variants)];
-  }
-
-  // TikTok / YouTube — TikTok's stored postUrl always carries the @username
-  // segment (`https://www.tiktok.com/@user/video/<id>`), which can't be
-  // reconstructed from the id alone, so we reuse the REQUEST's own
-  // normalizedUrl (already the canonical stored shape for that platform)
-  // rather than guessing one.
-  return [...new Set(withSlashVariants(normalizedUrl))];
 }
 
 /**
@@ -110,7 +78,9 @@ export async function findCachedTranscript(
   // but keeps this function independently null-safe if that ever changes.
   if (parsed === null || parsed.platformVideoId === null) return null;
 
-  const variants = candidateVariants(
+  // Cheap pre-filter only — every candidate is re-verified against its OWN
+  // postUrl in step 3 below. See canonicalPostUrlCandidates' doc.
+  const variants = canonicalPostUrlCandidates(
     mediaKey.platform,
     parsed.platformVideoId,
     parsed.normalizedUrl,
