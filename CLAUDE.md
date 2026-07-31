@@ -53,3 +53,28 @@
 - A green suite with **`Errors 1 error`** and **zero failed tests** still exits 1. That is the
   teardown-error class fixed in #745 — an unhandled rejection, not a test failure. Read the `Errors` line.
 
+## Build heap (the same OOM, a second time — 2026-07-31)
+- **`npm run build` pins `NODE_OPTIONS=--max-old-space-size=6144`.** `next build` type-checks in a
+  build worker that outgrew Node's default ~4GB old-space, and it took **both** deploy targets down
+  at once while looking like two unrelated problems:
+  - **Railway (Portfolio-builder)** crashed outright — `Running TypeScript ...` →
+    `FATAL ERROR: ... JavaScript heap out of memory (4003 / 4128.6 MB)` → `SIGABRT`. **25+
+    consecutive deploys failed and the service still read `Online`**, serving a stale image from
+    ~07-27. Nothing alerted: a Railway service that fails to deploy keeps the last good container up.
+  - **Vercel** did *not* crash. On a roomier container the same step thrashed in mark-compact GC
+    (`average mu = 0.098` — ~90% of wall-clock in GC) until the **45-minute build timeout** killed it.
+    One **production** deploy died this way while other builds passed in the usual 4 min. That
+    intermittency is exactly why it got misread as flaky infrastructure.
+- **Diagnosing rule:** a Vercel build sitting on `Running TypeScript` past ~5 min is this bug, not a
+  slow queue. Vercel's log shows no heap error — read the **Railway** build log for the same commit,
+  which prints the OOM explicitly. `Duration 45m` + `Error` is the timeout signature, not a crash.
+- Bare `npx tsc --noEmit` is NOT a reproduction — it passes at a 4128MB cap in ~33s. The overflow is
+  tsc **plus** Next's build-worker overhead sharing one heap.
+- `$NODE_OPTIONS` is re-expanded *after* our value so a platform-set `NODE_OPTIONS` still wins (Node
+  takes the **last** duplicate `--max-old-space-size`). Guarded by
+  `__tests__/build-heap-config-guard.test.ts`, which asserts a floor, not an exact number — raising
+  it later is fine, losing it is not.
+- Still open: all three Railway services run `npm run build` (a full Next build) but only ever start
+  `npx tsx worker/start.ts`. They never serve the app, so that build is pure waste and pure risk.
+  Narrowing their build to `prisma generate` is the real fix; the heap bump is what unblocks them now.
+
