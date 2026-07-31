@@ -51,6 +51,16 @@ import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
+// ⛔ Ripple V2 (spec Q4). PRO/MAX posts are handed to a staff-operated Google
+// Sheet and a HUMAN publishes them; Ripple's own pipeline must never pick them
+// up. This sweep is the single most dangerous place for that to go wrong: it
+// finds any SCHEDULED row with a video and targets and re-enqueues a publish
+// job WITHOUT consulting `resolvePublishDestination`, so without this filter a
+// handed-off post is dragged back onto the publish queue within ~2 minutes and
+// auto-publishes to the platforms. `NOT_HANDED_OFF_WHERE` is `publishHandoff:
+// null` — the state of every row that exists today and of every LITE/FREE/ADMIN
+// row forever — so adding it changes nothing for anyone but PRO/MAX.
+import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
@@ -389,6 +399,9 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff, gte: floor },
     videoId: { not: null },
     targets: { some: {} },
+    // ⛔ THE LOAD-BEARING EXCLUSION. Without it this query re-publishes posts
+    // that were handed to staff. See the import's comment.
+    ...NOT_HANDED_OFF_WHERE,
   };
   const overdue = await prisma.scheduledPost.findMany({
     where: publishableWhere,
@@ -450,6 +463,11 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lt: floor },
     videoId: { not: null },
     targets: { some: {} },
+    // Alert-only, but still excluded: a handed-off post sitting past the floor
+    // is NOT "stranded content that will never auto-publish" — it was never
+    // going to auto-publish, by design. Paging an operator with the STRANDED
+    // message would send them to publish it a second time.
+    ...NOT_HANDED_OFF_WHERE,
   };
   const skippedAncientPublishable = await prisma.scheduledPost.count({
     where: ancientPublishableWhere,
@@ -677,6 +695,11 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff },
     videoId: { not: null },
     targets: { none: {} },
+    // A handed-off row cannot be targetless (the destination resolver only
+    // routes rows that are being enqueued WITH a video), but exclude it anyway:
+    // this bucket's whole message is "it can never publish on its own", which is
+    // the intended state for a handoff and not an incident.
+    ...NOT_HANDED_OFF_WHERE,
   };
   const skippedTargetlessWithVideo = await prisma.scheduledPost.count({
     where: targetlessWithVideoWhere,

@@ -1194,6 +1194,34 @@ enum CreativePhase {
   POSTED
 }
 
+// Ripple V2 (owner spec Q4) — the DURABLE marker that a scheduled post was
+// routed AWAY from Ripple's own publish pipeline and handed to the staff-
+// operated Google Sheet instead.
+//
+// ⚠️ THIS COLUMN IS A SAFETY DEVICE, NOT A LABEL. `resolvePublishDestination`
+// decides in-flight and is invisible to every recovery sweep: those find a
+// SCHEDULED row with a video and targets and re-enqueue it onto the publish
+// queue WITHOUT consulting it. Without a persisted marker the sweeps drag a
+// handed-off PRO/MAX post back onto the queue within ~2 minutes and it
+// auto-publishes to the platforms — the exact failure the V2 design calls its
+// most dangerous. Every sweep predicate therefore filters on
+// `publishHandoff IS NULL`; see `NOT_HANDED_OFF_WHERE` in
+// lib/scheduling/destination.ts, which is the ONE place that fragment is
+// written down.
+//
+// Two states, not one, because the marker must be written BEFORE the Sheet
+// call can fail. Marking first is the safe direction: an un-written row that
+// is nonetheless sweep-excluded fails to publish (recoverable — a human posts
+// it late), whereas an unmarked row publishes itself with no staff intent
+// (irreversible).
+enum PublishHandoff {
+  /// Routed to the Sheet; the row has NOT been confirmed written yet. Never
+  /// auto-publishes. Surfaced for operator follow-up.
+  SHEET_PENDING
+  /// The Sheet append returned success. Staff will publish it by hand.
+  SHEET_WRITTEN
+}
+
 model ScheduledPost {
   id              String     @id @default(cuid())
   userId          String
@@ -1501,6 +1529,21 @@ model ScheduledPost {
   // migration 20260708180000_scope_va_grid_slot_unique.
   vaGridManaged   Boolean   @default(false)
 
+  // ─── Ripple V2 external-Sheet handoff (owner spec Q4/Q9) ──────────────────
+  // NULL on every row today and on every LITE/FREE/ADMIN row forever: NULL
+  // means "this post belongs to Ripple's own publish pipeline", which is why
+  // adding the column is a no-op for existing data (no backfill).
+  // Non-NULL means "a human publishes this; the queue must never touch it".
+  // See the `PublishHandoff` enum docblock above for why marking precedes the
+  // Sheet write.
+  publishHandoff   PublishHandoff?
+  // When the Sheet append was CONFIRMED (set together with SHEET_WRITTEN).
+  // Stays NULL while SHEET_PENDING, which is precisely the "handed off but
+  // never actually written" set an operator must chase — spec Q10's stated
+  // mitigation is internal alerting on stale rows, and this is the column it
+  // reads.
+  publishHandoffAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1554,6 +1597,11 @@ model ScheduledPost {
   @@index([userId, creativePhase, sortOrder(sort: Desc)])
   // Editor-productivity read path — group DONE rows per editor.
   @@index([editedByUserId, editorState])
+  // V2 handoff: sparse (NULL on every non-PRO/MAX row), so it stays cheap. Read
+  // by the staff handoff queue and by the stale-SHEET_PENDING operator sweep.
+  // NOT read by the recovery sweeps — those filter `publishHandoff IS NULL`,
+  // which their existing (status, scheduledAt) indexes already serve.
+  @@index([publishHandoff, scheduledAt])
 }
 
 model PostTarget {
@@ -6598,8 +6646,23 @@ model EditorEarning {
   /// explainable after a rate change (the credits rate-table pattern).
   rateVersion Int    @default(1)
 
-  /// "RECORDED" only, today. A later payout unit owns any other value.
+  /// "RECORDED" | "PAID" | "FAILED". Bounded by a DB CHECK
+  /// (`EditorEarning_status_recorded_only`, widened in
+  /// 20260731130000_publish_handoff_and_editor_payout) so an unreviewed value
+  /// cannot be written even by raw SQL. RECORDED is still the ONLY status any
+  /// accrual path writes; PAID/FAILED are written exclusively by
+  /// `lib/editor/payout.ts`, which cannot run unless EDITOR_PAYOUT_ENABLED is
+  /// explicitly on.
   status String @default("RECORDED")
+
+  /// Provider-side payout identifier (Wise transferId / PayPal payout batch id)
+  /// once a send succeeds. The idempotency anchor for a retried payout: a row
+  /// that already carries one is never re-sent.
+  payoutProviderId String?
+  /// Which rail actually paid it — "WISE" | "PAYPAL". NULL until paid.
+  payoutRail       String?
+  /// When the provider accepted the send. NULL until paid.
+  paidAt           DateTime?
 
   recordedAt DateTime @default(now())
   createdAt  DateTime @default(now())

@@ -592,6 +592,22 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       return;
     }
 
+    // ⛔ Ripple V2 (owner spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
+    // A PRO/MAX post routed to the Google Sheet is published by a human. The
+    // handoff path never mints a publishJobId, so the `!post.publishJobId`
+    // refusal below already covers the normal case; this is the explicit,
+    // greppable second lock, placed FIRST because it is the one whose failure
+    // mode is a post going out to the platforms that a human is also about to
+    // post. Cheap (the column is already loaded by the `include` above) and
+    // unreachable for every LITE/FREE/ADMIN row, whose `publishHandoff` is NULL.
+    if (post.publishHandoff) {
+      console.log(
+        `[worker] Post ${scheduledPostId} was handed off to the staff Sheet ` +
+          `(${post.publishHandoff}) — refusing to publish; a human owns this post`,
+      );
+      return;
+    }
+
     // Stale job check:
     // Every code path that enqueues a publish-post job MUST set
     // `post.publishJobId = job.id` in the same flow (see: app/api/posts/route.ts,

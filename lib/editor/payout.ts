@@ -1,0 +1,368 @@
+/**
+ * lib/editor/payout.ts — PAY ONE EDITOR FOR ONE DELIVERED JOB. FLAG-GATED, OFF.
+ *
+ * Owner spec Q13: "Paid per job, Ripple pays them." This is the money-movement
+ * half. It is written, tested, and DISABLED: `EDITOR_PAYOUT_ENABLED` is absent
+ * in every environment, and absent means refuse (`./payout-flag.ts`).
+ *
+ * ═══ ⛔ THIS IS NOT ESCROW, AND IT MUST NEVER TOUCH ESCROW ══════════════════
+ * `EscrowAccount` / `EscrowLedgerEntry` / `EscrowDeposit` / `lib/escrow/**`
+ * model BRAND-FUNDED CREATOR earnings — Ripple holding a THIRD PARTY's money,
+ * which is the verified California escrow-licensing exposure behind the
+ * standing "never flip PAYMENT_MODE" block (task #37). Paying an editor out of
+ * RIPPLE'S OWN revenue for services rendered is an ordinary contractor payment
+ * and a legally different thing (spec Q13, "An important legal distinction").
+ *
+ * Mixing them corrupts BOTH audits: escrow reconciliation would see entries
+ * with no funding brand, and an editor-pay report would see brand float it has
+ * no claim on. So: no escrow import anywhere in this file (asserted by
+ * `./__tests__/payout.test.ts`), and no `Payment` / `PaymentTransaction` row.
+ *
+ * ⚠️ `PAYMENT_MODE` IS NOT READ HERE AND MUST NOT BECOME A REASON TO FLIP IT.
+ * Editor pay is not blocked by #37 and equally does not unblock it.
+ *
+ * ═══ WHICH RAILS ═══════════════════════════════════════════════════════════
+ * Q13: "Wise and PayPal rails already exist — reuse them; do NOT route editor
+ * pay through the escrow tables." So this calls
+ * `sendWisePayoutWithCredentials` / `sendPayPalPayoutWithCredentials` against
+ * RIPPLE'S OWN platform credentials (`lib/payout/platform-credentials.ts`,
+ * `PLATFORM_WISE_*` / `PLATFORM_PAYPAL_*`) — the same entry points the escrow
+ * disbursement router uses for a platform-funded send. No third rail is built.
+ *
+ * ═══ THE ORDER OF THE GATES IS DELIBERATE ══════════════════════════════════
+ * flag → row state → idempotency → destination → credentials → provider.
+ * The flag is FIRST and is checked before anything is read, so a disabled
+ * deployment cannot even be observed doing payout-shaped work. Nothing below
+ * the flag can run without it.
+ *
+ * ⚠️ CONTRACTOR TAX HANDLING IS NOT IMPLEMENTED, ON PURPOSE. Spec Q13: US
+ * editors crossing the annual reporting threshold need 1099 treatment, non-US
+ * editors are a separate matter, and it is an "Owner/counsel decision — flag,
+ * do not implement a guess." There is therefore NO W-9 collection, NO
+ * year-to-date threshold accumulator, and NO 1099 reporting here. This is
+ * flagged in the unit report; it must be resolved before the flag is turned on.
+ *
+ * lib-only + WORKER-SAFE: Prisma + the payout rails. No Next imports.
+ */
+import { prisma } from "@/lib/prisma";
+import {
+  getPlatformPayPalCredentials,
+  getPlatformWiseCredentials,
+  getPlatformWiseEffectiveMode,
+} from "@/lib/payout/platform-credentials";
+import { isUnresolvedPayPalSend } from "@/lib/payout/paypal-send-outcome";
+import { sendPayPalPayoutWithCredentials } from "@/lib/payout/paypal-payouts";
+import { sendWisePayoutWithCredentials } from "@/lib/payout/wise-payouts";
+import {
+  editorPayoutDisabledReason,
+  isEditorPayoutEnabled,
+  type PayoutEnv,
+} from "./payout-flag";
+
+/** Which existing rail pays this editor. No third option is ever added here. */
+export type EditorPayoutRail = "WISE" | "PAYPAL";
+
+/**
+ * Where the money goes. Supplied by the CALLER, not looked up here.
+ *
+ * ⚠️ DELIBERATELY NOT RESOLVED FROM `CreatorPayoutInfo`. That table is keyed
+ * `(creatorId, brandId)` — it models a BRAND paying a creator, and it is read
+ * by the escrow/pay-cycle path. Reusing it with a synthetic brandId would put
+ * editor payment details inside the brand-funded payout domain, which is
+ * exactly the audit-mixing this module refuses to do. Where an editor's payment
+ * details live (and the W-9 / tax-residency data that must be collected
+ * alongside them) is entangled with the unresolved 1099 question above, so it is
+ * an OWNER + COUNSEL decision, not one to guess at in a payout helper.
+ */
+export interface EditorPayoutDestination {
+  rail: EditorPayoutRail;
+  /** The editor's payout account email. */
+  email: string;
+  /** Legal name as it must appear to the provider. */
+  name: string;
+}
+
+export type EditorPayoutRefusal =
+  /** `EDITOR_PAYOUT_ENABLED` is absent, blank, or not affirmative. THE DEFAULT. */
+  | "PAYOUTS_DISABLED"
+  /** No such earning row. */
+  | "EARNING_NOT_FOUND"
+  /** Already carries a provider id — a completed send, never repeated. */
+  | "ALREADY_PAID"
+  /** The row is not in a payable state (e.g. a prior FAILED needs a human). */
+  | "NOT_PAYABLE"
+  /** Amount is zero or negative — never call a provider with it. */
+  | "INVALID_AMOUNT"
+  /** Ripple's own PLATFORM_* provider credentials are absent on this service. */
+  | "PLATFORM_CREDENTIALS_MISSING"
+  /** The provider refused the send. Definitive: money did NOT move. */
+  | "PROVIDER_REJECTED"
+  /**
+   * The send's outcome is UNKNOWN — a timeout or 5xx after the request went
+   * out. Money may or may not have moved. The row is deliberately left as it
+   * was (NOT marked FAILED, NOT marked PAID) because both would be a lie, and
+   * a human must reconcile against the provider before anything else happens.
+   */
+  | "PROVIDER_UNRESOLVED";
+
+export type EditorPayoutResult =
+  | {
+      readonly ok: true;
+      readonly rail: EditorPayoutRail;
+      readonly providerPayoutId: string;
+      readonly amountCents: number;
+    }
+  | {
+      readonly ok: false;
+      readonly refusal: EditorPayoutRefusal;
+      readonly error: string;
+    };
+
+/**
+ * Send one RECORDED `EditorEarning` to its editor.
+ *
+ * NEVER THROWS — every outcome is a structured refusal, because an admin
+ * surface has to be able to tell "we are switched off" from "the provider said
+ * no" from "we already paid this", and an exception cannot.
+ *
+ * IDEMPOTENCY. A row that already carries `payoutProviderId` is refused
+ * outright, and the DB holds a partial unique index on that column, so even two
+ * concurrent callers cannot produce two payments for one job. The send itself is
+ * additionally idempotent provider-side: both rails derive a deterministic
+ * client reference from the id passed as `paymentId` (here, the earning id).
+ *
+ * @param env injected only so tests can drive the flag; production reads `process.env`.
+ */
+export async function sendEditorPayout(
+  earningId: string,
+  destination: EditorPayoutDestination,
+  env: PayoutEnv = process.env,
+): Promise<EditorPayoutResult> {
+  // ═══ GATE 1 — THE FLAG. FIRST, BEFORE ANY READ. FAILS CLOSED. ═══════════
+  // Absent ⇒ disabled. This is the opposite of lib/escrow/kill-switch.ts and
+  // that asymmetry is intentional; see ./payout-flag.ts before changing it.
+  if (!isEditorPayoutEnabled(env)) {
+    return {
+      ok: false,
+      refusal: "PAYOUTS_DISABLED",
+      error:
+        editorPayoutDisabledReason(env) ??
+        "Editor payouts are disabled.",
+    };
+  }
+
+  const earning = await prisma.editorEarning.findUnique({
+    where: { id: earningId },
+    select: {
+      id: true,
+      amountCents: true,
+      currency: true,
+      status: true,
+      payoutProviderId: true,
+    },
+  });
+  if (!earning) {
+    return {
+      ok: false,
+      refusal: "EARNING_NOT_FOUND",
+      error: `No EditorEarning ${earningId}.`,
+    };
+  }
+
+  // ═══ GATE 2 — NEVER PAY THE SAME JOB TWICE ══════════════════════════════
+  if (earning.payoutProviderId || earning.status === "PAID") {
+    return {
+      ok: false,
+      refusal: "ALREADY_PAID",
+      error:
+        `EditorEarning ${earningId} was already paid ` +
+        `(provider ref ${earning.payoutProviderId ?? "unknown"}). Refusing to re-send.`,
+    };
+  }
+  if (earning.status !== "RECORDED") {
+    // A FAILED row is deliberately NOT auto-retried: something went wrong at a
+    // provider with real money in play, and a human should look before we try
+    // again. Clearing the status is that human's deliberate act.
+    return {
+      ok: false,
+      refusal: "NOT_PAYABLE",
+      error:
+        `EditorEarning ${earningId} has status ${earning.status}; only RECORDED ` +
+        `rows are payable. A FAILED row needs a human decision, not a retry loop.`,
+    };
+  }
+  if (earning.amountCents <= 0) {
+    return {
+      ok: false,
+      refusal: "INVALID_AMOUNT",
+      error: `EditorEarning ${earningId} has a non-positive amount (${earning.amountCents}).`,
+    };
+  }
+
+  const result =
+    destination.rail === "WISE"
+      ? await sendViaWise(earning.id, earning.amountCents, destination)
+      : await sendViaPayPal(earning.id, earning.amountCents, destination);
+
+  if (!result.ok) {
+    // ⚠️ ONLY a DEFINITIVE rejection marks the row FAILED. An UNRESOLVED send
+    // (timeout / 5xx after the request left) must not be written either way:
+    // FAILED would assert money did not move when it may have, and PAID would
+    // assert it did. The row stays RECORDED and a human reconciles — the same
+    // stance `isUnresolvedPayPalSend` exists to enforce on the escrow path.
+    if (result.refusal === "PROVIDER_REJECTED") {
+      // The CHECK constraint keeps provider columns NULL for a non-PAID row, so
+      // this write cannot pretend money moved.
+      await prisma.editorEarning.updateMany({
+        where: { id: earningId, status: "RECORDED" },
+        data: { status: "FAILED" },
+      });
+    }
+    return result;
+  }
+
+  // Persist PAID + full provenance in ONE write. The DB CHECK
+  // (`EditorEarning_paid_requires_provenance`) refuses a PAID row missing any
+  // of the three columns, so a partial write is impossible rather than merely
+  // discouraged. CAS on RECORDED so a concurrent caller cannot double-stamp.
+  await prisma.editorEarning.updateMany({
+    where: { id: earningId, status: "RECORDED", payoutProviderId: null },
+    data: {
+      status: "PAID",
+      payoutProviderId: result.providerPayoutId,
+      payoutRail: result.rail,
+      paidAt: new Date(),
+    },
+  });
+
+  return result;
+}
+
+async function sendViaWise(
+  earningId: string,
+  amountCents: number,
+  destination: EditorPayoutDestination,
+): Promise<EditorPayoutResult> {
+  const credentials = getPlatformWiseCredentials();
+  // Wise has no PLATFORM_WISE_MODE of its own; the environment actually
+  // contacted is whatever the app-wide PAYMENT_MODE gate resolves. Reading it
+  // through the shared helper means this cannot drift from what the escrow
+  // disbursement router contacts with the same credentials.
+  const live = getPlatformWiseEffectiveMode().effectiveMode === "live";
+  if (!credentials.configured) {
+    return {
+      ok: false,
+      refusal: "PLATFORM_CREDENTIALS_MISSING",
+      error:
+        "Ripple's own Wise credentials (PLATFORM_WISE_API_TOKEN / " +
+        "PLATFORM_WISE_PROFILE_ID) are not configured on this service, so no " +
+        "editor payout can be sent from the platform balance.",
+    };
+  }
+
+  const sent = await sendWisePayoutWithCredentials(
+    {
+      token: credentials.value.apiToken,
+      profileId: credentials.value.profileId,
+      live,
+    },
+    {
+      // The earning id IS the idempotency anchor: the rail derives a
+      // deterministic customerTransactionId from it, so a retry after a
+      // timeout re-uses the same transfer rather than creating a second.
+      paymentId: earningId,
+      recipientEmail: destination.email,
+      recipientName: destination.name,
+      // Wise takes major units. Cents are the stored truth; divide once, here.
+      amount: amountCents / 100,
+      currency: "USD",
+      reference: `Ripple editor job ${earningId}`,
+    },
+  );
+
+  if (!sent.ok || sent.transferId === undefined) {
+    // Wise creates the transfer and funds it in two calls, so "AMBIGUOUS"
+    // funding means a transfer EXISTS and may have been funded. Same rule as
+    // PayPal's unresolved case: write nothing, let a human reconcile.
+    if (sent.fundingOutcome === "AMBIGUOUS") {
+      return {
+        ok: false,
+        refusal: "PROVIDER_UNRESOLVED",
+        error:
+          `Wise editor payout for ${earningId} has an INDETERMINATE funding ` +
+          `outcome (${sent.error ?? "no error detail"}). The money may or may ` +
+          `not have moved. The earning was left RECORDED — reconcile against ` +
+          `Wise before re-sending.`,
+      };
+    }
+    return {
+      ok: false,
+      refusal: "PROVIDER_REJECTED",
+      error: `Wise refused the editor payout: ${sent.error ?? "unknown error"}`,
+    };
+  }
+  return {
+    ok: true,
+    rail: "WISE",
+    providerPayoutId: String(sent.transferId),
+    amountCents,
+  };
+}
+
+async function sendViaPayPal(
+  earningId: string,
+  amountCents: number,
+  destination: EditorPayoutDestination,
+): Promise<EditorPayoutResult> {
+  const credentials = getPlatformPayPalCredentials();
+  if (!credentials.configured) {
+    return {
+      ok: false,
+      refusal: "PLATFORM_CREDENTIALS_MISSING",
+      error:
+        "Ripple's own PayPal credentials (PLATFORM_PAYPAL_CLIENT_ID / " +
+        "PLATFORM_PAYPAL_CLIENT_SECRET) are not configured on this service, so " +
+        "no editor payout can be sent from the platform balance.",
+    };
+  }
+
+  const sent = await sendPayPalPayoutWithCredentials(
+    {
+      clientId: credentials.value.clientId,
+      clientSecret: credentials.value.clientSecret,
+      live: credentials.value.mode === "live",
+    },
+    {
+      paymentId: earningId,
+      recipientEmail: destination.email,
+      amount: amountCents / 100,
+      currency: "USD",
+      note: `Ripple editor job ${earningId}`,
+    },
+  );
+
+  if (!sent.ok || !sent.payoutBatchId) {
+    if (isUnresolvedPayPalSend(sent.sendOutcome)) {
+      return {
+        ok: false,
+        refusal: "PROVIDER_UNRESOLVED",
+        error:
+          `PayPal editor payout for ${earningId} has an INDETERMINATE outcome ` +
+          `(${sent.error ?? "no error detail"}). The money may or may not have ` +
+          `moved. The earning was left RECORDED — reconcile against PayPal ` +
+          `before re-sending.`,
+      };
+    }
+    return {
+      ok: false,
+      refusal: "PROVIDER_REJECTED",
+      error: `PayPal refused the editor payout: ${sent.error ?? "unknown error"}`,
+    };
+  }
+  return {
+    ok: true,
+    rail: "PAYPAL",
+    providerPayoutId: sent.payoutBatchId,
+    amountCents,
+  };
+}

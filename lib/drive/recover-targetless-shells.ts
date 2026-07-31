@@ -92,6 +92,7 @@ import {
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
 
 /** Don't touch shells younger than this — avoids racing an in-flight import. */
 export const TARGETLESS_GRACE_MS = 5 * 60 * 1000;
@@ -215,6 +216,14 @@ export async function recoverDriveTargetlessShells(
       targets: { none: {} },
       createdAt: { lte: createdBefore },
       video: { driveFileId: { not: null } },
+      // ⛔ Ripple V2 (spec Q4). This sweep REBUILDS targets and can dispatch the
+      // row onward, so a handed-off PRO/MAX post reaching it would be given a
+      // destination account and published by Ripple after staff had already been
+      // asked to publish it by hand — a double post. `publishHandoff: null` is
+      // the state of every row today and of every LITE/FREE/ADMIN row, so this
+      // is a no-op for everyone else. Written down once in
+      // lib/scheduling/destination.ts.
+      ...NOT_HANDED_OFF_WHERE,
     },
     orderBy: { createdAt: "asc" },
     take: SWEEP_BATCH,

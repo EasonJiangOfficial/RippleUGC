@@ -49,9 +49,22 @@ import { prisma } from "@/lib/prisma";
 type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
 
 /**
- * ⛔ THE PAYOUT KILL FLAG. Hard-coded `false` — see the header for why this is
- * not an env var. A later payout unit owns flipping it, together with the
- * `ALTER TABLE` that widens the EditorEarning status CHECK.
+ * ⛔ THE PAYOUT KILL FLAG *FOR THIS MODULE*. Still hard-coded `false`, and it
+ * stays that way: NOTHING in this file may ever move money, and there is still
+ * no payout rail imported here.
+ *
+ * ═══ THERE ARE NOW TWO GATES, AND THIS IS THE INNER ONE ════════════════════
+ * The payout RAIL lives in `lib/editor/payout.ts` and is gated on the
+ * `EDITOR_PAYOUT_ENABLED` environment variable (`lib/editor/payout-flag.ts`),
+ * which fails CLOSED — absent or blank means disabled. That is the flag Q13's
+ * build order asks for ("put the actual money movement behind a flag that is
+ * OFF until the owner turns it on"), because turning payouts on must not
+ * require a deploy.
+ *
+ * This constant is NOT that flag and is not redundant with it. It guards the
+ * ACCRUAL module: it is the assertion that the recording path has no money
+ * capability at all, independent of any environment. Flipping it would not
+ * enable payouts, and no environment variable can change it.
  */
 export const EDITOR_PAYOUTS_ENABLED = false as const;
 
@@ -65,23 +78,72 @@ export const EDITOR_EARNING_STATUS_RECORDED = "RECORDED" as const;
  * Which rate table priced an accrual, so a past accrual stays explainable after
  * a rate change. Same versioning discipline as `CREDIT_RATE_VERSION`.
  */
-export const EDITOR_PAY_RATE_VERSION = 1;
+export const EDITOR_PAY_RATE_VERSION = 2;
 
 /**
- * ⚠️ PROPOSED, NOT OWNER-CONFIRMED. Q13 says "paid per job" and gives NO figure.
- * $15.00 per delivered edit is a placeholder chosen only so the recording path is
- * exercisable end to end; it is flagged in the unit report as needing an owner
- * decision. Because nothing pays out, a wrong number here costs nothing today —
- * but it MUST be confirmed before the payout unit ships, and any correction
- * should ADD a rate version rather than edit this one.
+ * ⚠️ SUPERSEDED BY V2 — RETAINED, NOT DELETED, AND NOT EDITABLE.
+ *
+ * $15.00/job was an agent placeholder, never an owner number (spec Q16 says so
+ * explicitly). It is kept because `EditorEarning.rateVersion` records which
+ * table priced each accrual: every v1 row in the database was priced at THIS
+ * number, and editing the constant would silently re-price historical earnings
+ * the next time anything recomputed them. Correcting a rate ADDS a version.
  */
 export const EDITOR_PAY_RATE_CENTS_V1 = 1500;
 
-/** Price one delivered job, in whole cents. */
+/**
+ * THE CURRENT RATE — $2.00 per delivered edit. One line, one number; changing
+ * the rate is changing this constant and nothing else.
+ *
+ * ═══ WHY $15 COULD NOT STAND (spec Q16's own arithmetic) ═══════════════════
+ * Q16: "Lower editor pay to fit 4 credits" and "Editor pay must be set low
+ * enough that 4 credits is profitable." An edit costs the creator 4 credits out
+ * of the SAME monthly allotment (Q1/Q16 — no separate edit balance), and Q7
+ * fixes those allotments, so the maximum edits a seat can buy is arithmetic, not
+ * a guess:
+ *
+ *     PRO = 100 credits ÷ 4 = 25 edits/month
+ *     MAX = 500 credits ÷ 4 = 125 edits/month
+ *
+ * At $15/job that is 25 × $15 = **$375** and 125 × $15 = **$1,875** of editor
+ * cost PER SEAT PER MONTH — untenable unless plan prices exceed those figures,
+ * which they do not. The constraint Q16 states is
+ * `rate < (plan price ÷ max edits per month)`, with margin.
+ *
+ * ═══ WHY $2.00, GIVEN THE PRICE IS UNKNOWN ═════════════════════════════════
+ * Q16 is explicit that the RATE IS STILL UNDERDETERMINED — it depends on the
+ * dollar value of a credit, which depends on plan pricing, which is not
+ * specified. The owner has not answered and has declined to be asked again, so
+ * this is a DECIDED DEFAULT rather than a derived number, and it is recorded as
+ * such (see `docs/plans/ripple-v2-spec-decisions.md`, Q16, "DECIDED (agent,
+ * 2026-07-31)"). $2.00 caps worst-case editor cost at $50/seat/month (PRO) and
+ * $250/seat/month (MAX) — a 7.5× reduction that leaves headroom under any plan
+ * price the owner is plausibly considering, while staying a round, explainable
+ * number rather than a false-precision figure derived from a price nobody has
+ * set.
+ *
+ * ⚠️ THE RISK Q16 STATES AND THE OWNER ACCEPTED, RESTATED HERE BECAUSE IT LANDS
+ * ON THIS CONSTANT: with 2 editors in production, a rate low enough to fit
+ * inside 4 credits may not attract claims, and an unclaimed job just times out
+ * and auto-refunds (Q14) — i.e. the feature quietly does nothing. Claim rate is
+ * the leading indicator to watch, and this constant is the dial to turn. Any
+ * margin claim remains UNVERIFIED until plan pricing exists.
+ */
+export const EDITOR_PAY_RATE_CENTS_V2 = 200;
+
+/**
+ * Price one delivered job, in whole cents.
+ *
+ * Every historical version stays answerable forever: an accrual recorded under
+ * v1 must keep reporting $15.00, because that is what it was worth when it was
+ * earned. Re-pricing history is how an earnings report stops reconciling with
+ * what was actually promised.
+ */
 export function editorPayCents(
   version: number = EDITOR_PAY_RATE_VERSION,
 ): number {
   if (version === 1) return EDITOR_PAY_RATE_CENTS_V1;
+  if (version === 2) return EDITOR_PAY_RATE_CENTS_V2;
   // Fails CLOSED: an unknown version is never silently free.
   throw new Error(`editorPayCents: unknown EDITOR_PAY_RATE_VERSION ${version}`);
 }

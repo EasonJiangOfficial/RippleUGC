@@ -1,53 +1,202 @@
 /**
- * Shared scheduling layer — PUBLISH DESTINATION seam (inert).
+ * Shared scheduling layer — PUBLISH DESTINATION seam (LIVE as of Ripple V2).
  *
  * Ripple V2 routes PRO/MAX posts to an external Google Sheet instead of
  * auto-publishing, while LITE keeps publishing through Post-for-Me. That is a
  * decision about WHERE a scheduled post goes, and it needs exactly one home.
+ * This is that home, and `lib/plan/publish-routing.ts` — previously inert, with
+ * zero consumers — is the tier predicate it consumes.
  *
  * Nothing here may import `next/*`, `next-auth` or `@/lib/plan` — see the
- * boundary note in `./types.ts`. Resolving the destination from a plan tier
- * will therefore need a Prisma-only plan read (`lib/plan.ts` is NOT
- * importable from here; `EFFECTIVE_PLAN_SELECT`'s four columns can be read
- * directly, or the pure `effectivePlan` logic extracted to a Prisma-only
- * module first).
+ * boundary note in `./types.ts`, enforced by `./__tests__/import-boundary.test.ts`,
+ * which statically walks the real import graph on disk.
+ *
+ * ═══ WHY `effectivePlan` IS RE-STATED HERE INSTEAD OF IMPORTED ══════════════
+ * The canonical `effectivePlan` lives in `lib/plan.ts`, which pulls in
+ * `next/server` AND `next-auth` — unimportable from this layer, and named
+ * explicitly in the boundary test's FORBIDDEN_INTERNAL list. `import type`
+ * would not help: the boundary walker matches the specifier in the source text,
+ * not the emitted JS.
+ *
+ * So the twelve lines of the rule are restated below over the four
+ * `EFFECTIVE_PLAN_SELECT` columns read directly. That duplication is a drift
+ * risk and is therefore GUARDED, not merely commented: `__tests__/destination.test.ts`
+ * imports BOTH this copy and the real `effectivePlan` from `@/lib/plan` (a test
+ * may import Next; this module may not) and asserts they agree across the full
+ * plan × trial × subscription matrix. Change one without the other and the
+ * suite goes red naming the divergent case.
+ *
+ * `needsTrialDecision` is NOT duplicated — `lib/trial-gate.ts` has no imports at
+ * all, so this layer can and does use the real one.
  */
+import type { Plan, Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { needsTrialDecision } from "@/lib/trial-gate";
+import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import { missingHandoffSheetEnvVars } from "@/lib/sheets/handoff-config";
 import type { ScheduleIntent } from "./types";
 
 /**
  * Where a scheduled post's publish intent is delivered.
  *
- * - `PUBLISH_QUEUE` — today's ONLY behaviour: a delayed BullMQ `publish-post`
- *   job that the Railway worker picks up and pushes to Post-for-Me / a direct
- *   provider.
- * - `EXTERNAL_SHEET` — Ripple V2: append a row to an external Google Sheet
- *   and do NOT enqueue a publish job. NOT IMPLEMENTED.
+ * - `PUBLISH_QUEUE` — a delayed BullMQ `publish-post` job that the Railway
+ *   worker picks up and pushes to Post-for-Me / a direct provider. Still the
+ *   destination for LITE (spec Q4, verbatim: "for lite it uses postforme
+ *   still"), FREE and ADMIN.
+ * - `EXTERNAL_SHEET` — Ripple V2 for PRO and MAX: mark the row handed off,
+ *   append a row to the staff-operated Google Sheet, and enqueue NOTHING.
  */
 export type PublishDestination = "PUBLISH_QUEUE" | "EXTERNAL_SHEET";
 
 /**
- * ⛳ EXTENSION POINT 3 of 3 — DESTINATION CHOICE.
+ * ⛔ THE SWEEP-EXCLUSION FRAGMENT — THE SINGLE MOST LOAD-BEARING EXPORT HERE.
  *
- * INERT TODAY: unconditionally `PUBLISH_QUEUE`, for every plan, every origin.
- * That is exactly what all three pre-refactor enqueue sites did, so routing
- * them through this function changes nothing.
+ * Spread this into the `where` of ANY query that re-enqueues, dispatches, or
+ * otherwise pushes a `ScheduledPost` toward publishing. It is written down ONCE,
+ * here, next to the function that creates the marker, because the failure mode
+ * of one sweep forgetting it is a PRO/MAX post that was handed to a human
+ * silently publishing itself to the platforms.
  *
- * When the Sheet lands, this is the one function that decides. Because
- * `enqueueScheduledPublish` switches exhaustively on the result, adding a
- * branch here makes `tsc` demand the corresponding delivery path — the
- * failure mode is a compile error, not a silently unpublished post.
+ * Current consumers (all verified by test):
+ *   • `recoverOverdueScheduledPosts` — the re-enqueue query and both
+ *     alert-only count queries (`lib/posts/recover-scheduled.ts`)
+ *   • `recoverDriveTargetlessShells` (`lib/drive/recover-targetless-shells.ts`)
+ *   • the worker's publish claim (`worker/index.ts`)
  *
- * ⚠️ Whatever this returns must be DURABLE, not just decided in-flight. Every
- * recovery sweep in the system (`recoverOverdueScheduledPosts`,
- * `recoverDriveTargetlessShells`, the worker's early-fire re-enqueue) finds a
- * `SCHEDULED` row with a video and targets and re-enqueues it onto the publish
- * queue via `reEnqueueScheduledPublish`. Those sweeps do NOT consult this
- * function. A post routed to `EXTERNAL_SHEET` therefore needs a persisted
- * marker that those predicates exclude, or the sweeps will drag it back onto
- * the publish queue minutes later and it will auto-publish after all.
+ * `NULL` is the "belongs to Ripple's own publish pipeline" state, so this
+ * fragment is a no-op for every row that exists today and for every LITE /
+ * FREE / ADMIN row forever — which is why it can be added to a hot sweep query
+ * with no behaviour change for anyone but PRO/MAX.
  */
-export function resolvePublishDestination(
-  _intent: ScheduleIntent,
-): PublishDestination {
-  return "PUBLISH_QUEUE";
+export const NOT_HANDED_OFF_WHERE = Object.freeze({
+  publishHandoff: null,
+}) satisfies Prisma.ScheduledPostWhereInput;
+
+/**
+ * The four columns `effectivePlan` needs. Mirrors `EFFECTIVE_PLAN_SELECT`
+ * (`lib/plan.ts:143`) exactly — the drift guard in the tests asserts that too,
+ * so a column added there cannot be silently missed here.
+ */
+export const HANDOFF_PLAN_SELECT = {
+  plan: true,
+  trialEndsAt: true,
+  stripeSubscriptionId: true,
+  trialDecisionMade: true,
+} as const;
+
+export interface HandoffPlanUser {
+  plan: Plan;
+  trialEndsAt: Date | null;
+  stripeSubscriptionId: string | null;
+  trialDecisionMade: boolean;
+}
+
+/**
+ * PRISMA-ONLY RESTATEMENT of `effectivePlan` (`lib/plan.ts:150`). Pure.
+ *
+ * ⚠️ Keep byte-for-byte equivalent in BEHAVIOUR to that function. The routing
+ * predicate MUST see the effective plan, never the stored `User.plan` column:
+ * 135 of production's 139 MAX rows are trial-created, and a lapsed trial still
+ * STORES `MAX` while resolving to `FREE`. Keying the handoff off the raw column
+ * would route a lapsed free-rider's posts into the paid staff queue.
+ */
+export function effectivePlanForHandoff(user: HandoffPlanUser): Plan {
+  // ADMIN + ULTRA are operator-granted tiers, never trial-downgraded.
+  if (user.plan === "ADMIN" || user.plan === "ULTRA") return user.plan;
+  // Registration sets plan="MAX" and it is NEVER auto-downgraded, so an expired
+  // undecided trial must resolve to FREE rather than keep free MAX access.
+  if (needsTrialDecision(user)) return "FREE";
+  return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
+}
+
+function isTrialActive(trialEndsAt: Date | null): boolean {
+  if (!trialEndsAt) return false;
+  return trialEndsAt.getTime() > Date.now();
+}
+
+/**
+ * ⛳ EXTENSION POINT 3 of 3 — DESTINATION CHOICE. Spec Q4.
+ *
+ * ═══ WHY THIS ONLY ROUTES A ROW THAT WOULD OTHERWISE PUBLISH ════════════════
+ * `EXTERNAL_SHEET` is returned ONLY when the intent both `willPublish` and
+ * `hasVideo`. Every other row — a planner "+ Add" shell, an ULTRA script drop,
+ * a daily grid slot, a `PENDING_APPROVAL` hold, an `EDIT_REQUEST_DELIVERY`
+ * landing without targets — is not being enqueued for publish by this
+ * operation, so there is nothing to divert and nothing to write to a staff
+ * queue. Marking those would put empty rows in front of staff and, worse, would
+ * permanently sweep-exclude a shell that the creator has not finished yet.
+ * The row is re-evaluated when it is genuinely scheduled.
+ *
+ * ═══ DURABILITY IS THE CALLER'S OBLIGATION, AND IT IS NOT OPTIONAL ══════════
+ * This function decides IN FLIGHT and is invisible to every recovery sweep.
+ * `enqueueScheduledPublish` therefore persists `publishHandoff` BEFORE it can
+ * fail, and every sweep filters on {@link NOT_HANDED_OFF_WHERE}. Returning
+ * `EXTERNAL_SHEET` without both of those in place means the sweeps drag the row
+ * back onto the publish queue within ~2 minutes and it auto-publishes after all.
+ *
+ * ASYNC ON PURPOSE: resolving a tier requires reading the user's plan columns.
+ * All three production callers already `await` this path, so widening the
+ * signature touched no call site.
+ *
+ * FAILS SAFE FOR A MISSING USER: a row whose owner cannot be read routes to
+ * `PUBLISH_QUEUE` — the pre-V2 behaviour — rather than being marked handed-off
+ * to a queue no one is watching. A `ScheduledPost.userId` is a non-null FK with
+ * `onDelete: Cascade`, so this is unreachable in practice.
+ */
+export async function resolvePublishDestination(
+  intent: ScheduleIntent,
+  client: Pick<typeof prisma, "user"> = prisma,
+): Promise<PublishDestination> {
+  if (!intent.willPublish || !intent.hasVideo) return "PUBLISH_QUEUE";
+
+  const user = await client.user.findUnique({
+    where: { id: intent.userId },
+    select: HANDOFF_PLAN_SELECT,
+  });
+  if (!user) return "PUBLISH_QUEUE";
+
+  if (!isExternalHandoffPlan(effectivePlanForHandoff(user))) {
+    return "PUBLISH_QUEUE";
+  }
+
+  // ⚠️ ROLLOUT GATE — READ THIS BEFORE DELETING IT ═══════════════════════════
+  // The tier says HAND OFF. Whether we CAN hand off is a separate question, and
+  // right now, in every environment that exists, the answer is no: spec Q4
+  // records that Google Sheets access is entirely new to this repo — no
+  // `spreadsheets` scope is consented anywhere, no service account exists, and
+  // `HANDOFF_SHEET_ID` / `HANDOFF_SHEET_REFRESH_TOKEN` are set nowhere.
+  //
+  // Without this gate, merging Q4 would make EVERY PRO/MAX schedule request
+  // throw the instant it deployed — 139 MAX users and 1 PRO user unable to
+  // schedule anything, with no staff queue receiving the work either, because
+  // the Sheet those posts are "handed to" does not exist. That is strictly
+  // worse than the status quo for the owner AND the customer: today those posts
+  // publish, and a human queue that nobody can read is not an improvement on
+  // that.
+  //
+  // So the V2 routing ACTIVATES WITH ITS CONFIGURATION. Until the Sheet is
+  // provisioned this whole unit is a no-op and the existing publish pipeline
+  // serves PRO/MAX exactly as it does today; the moment an operator sets the
+  // four variables, handoff begins with no deploy. This is deliberately NOT
+  // silent — it is the one case where a PRO/MAX post auto-publishes contrary to
+  // Q4, so it says so, names the missing variables, and names the post.
+  //
+  // ⚠️ The gate is on CONFIGURATION ONLY, and it is checked HERE, at routing
+  // time, never inside the delivery path. Once configured, a Sheet write that
+  // FAILS must still refuse loudly and leave the post unpublished
+  // (`lib/sheets/handoff-writer.ts`) — a transient Google outage must never
+  // fall back to auto-publishing.
+  const missing = missingHandoffSheetEnvVars();
+  if (missing.length > 0) {
+    console.warn(
+      `[scheduling] post ${intent.userId}/${intent.origin} resolves to the V2 ` +
+        `staff-Sheet handoff by plan, but the handoff Sheet is NOT configured ` +
+        `on this service (${missing.join(", ")} missing or blank). Falling back ` +
+        `to the publish queue — this post WILL auto-publish, which spec Q4 says ` +
+        `it should not. Provision the Sheet to activate the handoff.`,
+    );
+    return "PUBLISH_QUEUE";
+  }
+
+  return "EXTERNAL_SHEET";
 }
