@@ -35,7 +35,22 @@ export async function resolveScanVideoUrl(raw: string): Promise<string> {
 
   const parsed = parseVideoUrl(url);
   if (parsed?.platform === "INSTAGRAM") {
-    const post = await fetchInstagramPostViaRapidApi(parsed.normalizedUrl);
+    // The looter2 layer THROWS typed denials (our daily budget, and — since
+    // /post started typing them — a provider 402 / 429) rather than returning
+    // null. None of those are actionable by the person pasting the link, and
+    // their messages name the provider and its billing state, so they must not
+    // escape as-is: collapse them into this surface's own guidance, which was
+    // already the answer for every other failure here.
+    let post: Awaited<ReturnType<typeof fetchInstagramPostViaRapidApi>> = null;
+    try {
+      post = await fetchInstagramPostViaRapidApi(parsed.normalizedUrl);
+    } catch (err) {
+      console.warn(
+        `[sapient/resolve-video-url] instagram lookup failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
     if (post?.mediaUrl) return post.mediaUrl;
     throw new Error(
       "Couldn't pull that Instagram video. Use the “Your posts” tab, upload the file, or paste a direct video URL / Google Drive link.",

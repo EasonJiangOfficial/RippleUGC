@@ -54,7 +54,11 @@ import {
 import { normalizeStoredMediaUrl } from "@/lib/storage-url";
 import { fetchInstagramPostViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError, type Looter2Tier } from "@/lib/scrape/looter2-budget";
-import { classifyLooter2PostFetch } from "@/lib/scrape/looter2";
+import {
+  classifyLooter2PostFetch,
+  Looter2PaymentRequiredError,
+  Looter2RateLimitError,
+} from "@/lib/scrape/looter2";
 import { getPublisher } from "@/lib/redis-pubsub";
 
 /**
@@ -284,6 +288,15 @@ async function recordScraperMiss(postUrl: string): Promise<void> {
  * `status: false` "post is gone" case) still writes one exactly as before —
  * weakening that would defeat the anti-fanout purpose the cache exists for
  * (a broken tile re-hitting RapidAPI on every page-view).
+ *
+ * TASK #46 RECURRENCE, ONE PATH OVER (fixed here): that exclusion covered only
+ * OUR budget gate, because the `/post` endpoint — unlike /id, /user-feeds and
+ * /reels — never typed a provider 402/429 at all; a RapidAPI billing denial
+ * arrived as an untyped "request-failed:402" and was therefore recorded as a
+ * 4h scraper miss on a post that was never broken. The exclusion now covers
+ * every PROVIDER-side denial as well ({@link isProviderDenial}). The
+ * distinction that matters is not "did it fail" but "did this failure tell us
+ * anything about THE POST" — a 402 and a 429 tell us nothing at all.
  */
 export async function recoverFreshInstagramUrlViaScraper(
   postUrl: string,
@@ -291,22 +304,42 @@ export async function recoverFreshInstagramUrlViaScraper(
   if (await hasRecentScraperMiss(postUrl)) return null;
 
   let freshUrl: string | null = null;
-  let isBudgetDenial = false;
+  let isDenial = false;
   try {
     const result = await fetchInstagramPostViaRapidApi(postUrl, {
       tier: SCRAPER_HEAL_TIER,
     });
     freshUrl = result?.thumbnailUrl ?? null;
   } catch (err) {
-    // Looter2BudgetExhaustedError (thrown, not returned-null, by the
-    // looter2 layer) or any other failure — fail closed to null so the
-    // caller falls through to the transparent pixel, never crashes.
-    if (err instanceof Looter2BudgetExhaustedError) isBudgetDenial = true;
+    // A budget/provider denial (all thrown, not returned-null, by the looter2
+    // layer) or any other failure — fail closed to null so the caller falls
+    // through to the transparent pixel, never crashes.
+    if (isProviderDenial(err)) isDenial = true;
     freshUrl = null;
   }
 
-  if (!freshUrl && !isBudgetDenial) await recordScraperMiss(postUrl);
+  if (!freshUrl && !isDenial) await recordScraperMiss(postUrl);
   return freshUrl;
+}
+
+/**
+ * True when a scrape failure was a DENIAL — ours (daily budget) or the
+ * provider's (HTTP 402 plan exhausted / HTTP 429 throttle) — rather than an
+ * answer about the post.
+ *
+ * This is the single predicate the negative cache keys off. A denial means the
+ * request never reached a verdict about the post's existence or its thumbnail,
+ * so recording a miss for it suppresses a perfectly recoverable tile for the
+ * full {@link SCRAPER_MISS_TTL_SECONDS} window for no reason. Every other
+ * failure — network, empty payload, missing key, `status: false` — still
+ * writes a miss, because the anti-fanout guarantee depends on it.
+ */
+function isProviderDenial(err: unknown): boolean {
+  return (
+    err instanceof Looter2BudgetExhaustedError ||
+    err instanceof Looter2PaymentRequiredError ||
+    err instanceof Looter2RateLimitError
+  );
 }
 
 /**
@@ -384,7 +417,7 @@ export async function classifyInstagramRecoveryAttempt(
   if (await hasRecentScraperMiss(postUrl)) return { kind: "skipped" };
 
   let outcome: RecoveryAttemptOutcome;
-  let isBudgetDenial = false;
+  let isDenial = false;
   try {
     const media = await classifyLooter2PostFetch(postUrl, {
       tier: SCRAPER_HEAL_TIER,
@@ -398,13 +431,16 @@ export async function classifyInstagramRecoveryAttempt(
       outcome = url ? { kind: "healed", url } : { kind: "indeterminate" };
     }
   } catch (err) {
-    if (err instanceof Looter2BudgetExhaustedError) isBudgetDenial = true;
+    if (isProviderDenial(err)) isDenial = true;
     outcome = { kind: "indeterminate" };
   }
 
-  // Same negative-cache write policy as recoverFreshInstagramUrlViaScraper —
-  // a budget denial must not poison the cache (see that function's doc).
-  if (outcome.kind !== "healed" && !isBudgetDenial) {
+  // Same negative-cache write policy as recoverFreshInstagramUrlViaScraper — a
+  // budget OR provider denial must not poison the cache (see isProviderDenial).
+  // Doubly load-bearing here: this function also feeds dead-state tracking, and
+  // a denial correctly stays `indeterminate`, which RESETS any in-progress
+  // confirmation streak rather than counting toward marking a row dead.
+  if (outcome.kind !== "healed" && !isDenial) {
     await recordScraperMiss(postUrl);
   }
   return outcome;
