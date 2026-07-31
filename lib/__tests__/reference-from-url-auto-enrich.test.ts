@@ -20,8 +20,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
-    publicCreatorVideo: { findFirst: vi.fn(), upsert: vi.fn() },
-    trendVideo: { findUnique: vi.fn() },
+    // findMany backs the postUrl-identity rung of findExistingReference (the
+    // Instagram shortcode-vs-pk bridge); default [] = library miss, which is
+    // what every test in this file assumes.
+    publicCreatorVideo: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(),
+    },
+    trendVideo: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
     publicCreator: { upsert: vi.fn() },
   },
 }));
@@ -93,6 +100,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
   prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  prismaMock.trendVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-1" });
   prismaMock.publicCreatorVideo.upsert.mockResolvedValue({
     id: "pcv-new",

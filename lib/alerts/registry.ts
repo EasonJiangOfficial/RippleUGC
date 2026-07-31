@@ -48,6 +48,16 @@ export const ALERT_SOURCES = {
   CRON_ALERT_CLEANUP: "cron/alert-cleanup",
   CRON_REFERRAL_WITHDRAWAL_RECONCILE: "cron/referral-withdrawal-reconcile",
   API_REFERRAL_WITHDRAWAL: "api/referral-withdrawal",
+  // Pasted-reference attach (lib/posts/reference-from-url.ts, behind
+  // app/api/posts/[id]/reference-video/from-url). This path runs an INLINE,
+  // metered single-post scrape on Vercel with no fallback rung, and until
+  // 2026-07-30 it failed COMPLETELY silently: the route returned 422 with the
+  // scraper's message and recorded nothing — no alert, not even a
+  // console.error — so "is this a billing 402, a dead provider, or a deleted
+  // post?" could only be answered by reproducing it live against a metered
+  // API. Alerts here are deduped per (platform, failure mode) rather than per
+  // URL, so a provider outage is ONE row no matter how many users paste.
+  API_REFERENCE_ATTACH: "api/reference-attach",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
